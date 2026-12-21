@@ -1446,6 +1446,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             service.content.schedules.expire_bot(grant['owner'], bot, 'bot-suspended')
             self.assertEqual([(item['id'], item.get('stop')) for item in host('job.due')],
                              [(stopping, 'agent-unavailable')])
+            bind(stopping)
             with self.assertRaisesRegex(ProviderDenied, 'not due'):
                 host('job.wake', id=stopping)
             host('job.state', id=stopping, state='stopped', outcome='agent-unavailable')

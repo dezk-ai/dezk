@@ -301,10 +301,11 @@ These choices apply:
   Another diagnostic gives `failed`, with that code.
 - A job that waits longer than its run time limit before it starts expires with the code `job-time-limit`.
 - A job that the host does not settle before its authority ends fails with `job-time-limit`, so that no job wakes its owner's host without end.
-- A job whose agent is suspended or deleted before it starts fails with the code `agent-unavailable`.
 - When an agent is suspended or deleted, each of its jobs that has not ended gets a stop request.
   The owner's host cancels the job's queued or running turn and ends the job as `stopped`, with the code `agent-unavailable`, in one transaction.
   The host then copies that end to the content service.
+  A job that ended before the stop keeps its own end.
+  A job whose agent is not available when the host wakes it fails with the code `agent-unavailable`.
 - Slice 2b measures the run time from the first start of a job, by the clock.
   This includes the waits between attempts, so it is stricter than the sum of attempts in decision 1.
 

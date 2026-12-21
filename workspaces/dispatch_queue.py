@@ -856,7 +856,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         """ADR 0316 section 3: cancel each queued or admitted turn of this owner's job and end the job as stopped
         with the closed ``outcome``, in one transaction. Trusted host recovery, as ``reject_queued`` is; the host
         stops an admitted turn's run, as for a cancel.
-        Return the job's state; a job that ended before keeps its end, and an unknown job gives None."""
+        Return the job's ``(state, outcome)``; a job that ended before keeps its end, and an unknown job gives None."""
         from .denials import CATALOG
         binding = owner_checked(owner)
         identifier(job)
@@ -867,12 +867,12 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             if row is None or row['owner'] != binding:
                 return None
             if row['state'] in JOB_ENDED:
-                return row['state']
+                return row['state'], row['outcome']
             for turn in self._execute(AdmissionOperation.JOB_LIVE_TURNS_SELECT, (job, binding)).fetchall():
                 self._cancel_in_transaction(owner, turn['id'], False, False)
             self._execute(AdmissionOperation.JOB_STATE_UPDATE, (
                 'stopped', None, float(self.wall()), outcome, job, binding, row['state']))
-        return 'stopped'
+        return 'stopped', outcome
 
     def settle_jobs(self, owner):
         """ADR 0316 section 3: move each unended job of this owner to what its latest turn shows, and return the

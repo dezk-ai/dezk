@@ -630,7 +630,8 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 continue
             stop = lambda job=job: self.queue.stop_job(self.owner, job, 'agent-unavailable')
             if end == 'stopped-queued':
-                self.assertEqual((stop(), stop(), self.turn_row(message)['state']), ('stopped', 'stopped', 'canceled'))
+                self.assertEqual((stop(), stop(), self.turn_row(message)['state']),
+                                 (('stopped', 'agent-unavailable'),) * 2 + ('canceled',))
                 self.assertIsNone(self.queue.stop_job(foreign, job, 'agent-unavailable'))
                 self.assertEqual(self.queue.settle_jobs(self.owner), [])
                 continue
@@ -639,7 +640,7 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.assertEqual((claim['slot'], self.queue.job(self.owner, job)['state'],
                               self.queue.job(self.owner, job)['attempts']), (message, 'running', 1))
             if end == 'stopped':
-                self.assertEqual((stop(), self.turn_row(message)['state']), ('stopped', 'canceling'))
+                self.assertEqual((stop(), self.turn_row(message)['state']), (('stopped', 'agent-unavailable'), 'canceling'))
                 self.assertEqual((self.queue.job(self.owner, job)['state'], self.queue.job(self.owner, job)['outcome']),
                                  ('stopped', 'agent-unavailable'))
             elif end != 'finished':
@@ -648,6 +649,9 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.queue.retire(self.owner, claim['slot'])
             self.assertEqual(self.queue.settle_jobs(self.owner), [] if end == 'stopped' else
                              [(job, 'finished', None) if end == 'finished' else (job, 'failed', end)])
+            # A later stop keeps the job's own end.
+            self.assertEqual(stop(), ('stopped', 'agent-unavailable') if end == 'stopped' else
+                             ('finished', None) if end == 'finished' else ('failed', end))
             self.assertEqual(self.queue.settle_jobs(self.owner), [])
 
     def test_two_connections_cannot_claim_same_workspace(self):

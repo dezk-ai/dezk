@@ -60,7 +60,8 @@ class ScheduleOperation(Enum):
         "UPDATE agent_jobs SET state=%s,ended=%s,outcome=%s WHERE id=%s AND state IN ('pending','queued',"
         "'running','resume_pending')")
     AGENT_JOB_WOKEN_UPDATE = (
-        "UPDATE agent_jobs SET job_conversation=%s,job_turn=%s WHERE id=%s AND state='pending' AND job_turn IS NULL")
+        "UPDATE agent_jobs SET job_conversation=%s,job_turn=%s WHERE id=%s AND state='pending' AND job_turn IS NULL "
+        'AND outcome IS NULL')
     AGENT_JOB_ERASE_DELETE = 'DELETE FROM agent_jobs WHERE tenant=%s AND subject=%s'
     # The stop request of a suspended or deleted agent; the owner's host ends the job (ADR 0316 section 3).
     AGENT_JOB_BOT_UPDATE = (
