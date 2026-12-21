@@ -1984,6 +1984,21 @@ class ChatHost:
         mine = [item for item in due if isinstance(item, dict) and item.get('owner') == self.owner.fields()]
         copies = {item['id']: item['state'] for item in mine}
         for item in mine:
+            if item.get('stop') is not None:
+                # A suspended or deleted agent: end the job here first, then copy its end.
+                try:
+                    with closing(self.queue()) as queue:
+                        # A job that ended before keeps its own end; one the host never took stops here.
+                        state, outcome = queue.stop_job(self.owner.fields(), item['id'], item['stop']) or (
+                            'stopped', item['stop'])
+                    rpc(target['socket'], {'action': 'job.state', 'id': item['id'], 'state': state,
+                                           **({'outcome': outcome} if outcome is not None else {})},
+                        expected_uid=target['uid'])
+                    copies.pop(item['id'])
+                except (ProviderDenied, OSError) as exc:
+                    logging.getLogger(__name__).warning('Background job not stopped: job=%s reason=%s',
+                                                        item['id'], type(exc).__name__)
+                continue
             if item['state'] != 'pending':
                 continue
             try:

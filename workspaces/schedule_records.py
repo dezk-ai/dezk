@@ -56,15 +56,20 @@ class ScheduleOperation(Enum):
     AGENT_JOB_BIND_UPDATE = (
         "UPDATE agent_jobs SET authority_digest=%s WHERE id=%s AND state IN ('pending','queued','running',"
         "'resume_pending')")
+    # A copy of a state that does not end the job keeps a stop request in its outcome.
+    AGENT_JOB_PROGRESS_UPDATE = (
+        "UPDATE agent_jobs SET state=%s WHERE id=%s AND state IN ('pending','queued','running','resume_pending')")
     AGENT_JOB_STATE_UPDATE = (
         "UPDATE agent_jobs SET state=%s,ended=%s,outcome=%s WHERE id=%s AND state IN ('pending','queued',"
         "'running','resume_pending')")
     AGENT_JOB_WOKEN_UPDATE = (
-        "UPDATE agent_jobs SET job_conversation=%s,job_turn=%s WHERE id=%s AND state='pending' AND job_turn IS NULL")
+        "UPDATE agent_jobs SET job_conversation=%s,job_turn=%s WHERE id=%s AND state='pending' AND job_turn IS NULL "
+        'AND outcome IS NULL')
     AGENT_JOB_ERASE_DELETE = 'DELETE FROM agent_jobs WHERE tenant=%s AND subject=%s'
+    # The stop request of a suspended or deleted agent; the owner's host ends the job (ADR 0316 section 3).
     AGENT_JOB_BOT_UPDATE = (
-        "UPDATE agent_jobs SET state='stopped',ended=%s,outcome=%s WHERE tenant=%s AND subject=%s AND agent=%s "
-        "AND state IN ('pending','queued','running','resume_pending')")
+        "UPDATE agent_jobs SET outcome='agent-unavailable' WHERE tenant=%s AND subject=%s AND agent=%s "
+        "AND state IN ('pending','queued','running','resume_pending') AND outcome IS NULL")
     AGENT_MESSAGE_TURN_SELECT = 'SELECT * FROM agent_messages WHERE target_turn=%s OR reply_turn=%s'
     AGENT_MESSAGE_BIND_UPDATE = (
         'UPDATE agent_messages SET authority_digest=%s WHERE id=%s AND state IN '

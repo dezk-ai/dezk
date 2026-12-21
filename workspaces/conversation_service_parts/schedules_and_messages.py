@@ -438,6 +438,10 @@ class ScheduleAndMessageMixin:
                 self.schedules.agent_job_state(row['id'], 'failed', outcome='job-time-limit', now=now)
                 continue
             owner = {'tenant': row['tenant'], 'subject': row['subject'], 'workspace': row['workspace']}
+            if row['outcome'] is not None:
+                # A stop request: the owner's host ends the job, also one that it has not taken.
+                due.append({'id': row['id'], 'state': row['state'], 'owner': owner, 'stop': row['outcome']})
+                continue
             if row['state'] == 'pending':
                 found = self.access(row['authority_digest']) if row['authority_digest'] is not None else None
                 if found is None:
@@ -454,7 +458,8 @@ class ScheduleAndMessageMixin:
         version and the job's limits. A retry writes nothing new and gives the same answer."""
         cs = _cs()
         row = self.schedules.agent_job(job)
-        if row is None or row['state'] != 'pending' or row['authority_digest'] is None:
+        if (row is None or row['state'] != 'pending' or row['authority_digest'] is None
+                or row['outcome'] is not None):
             raise cs.ProviderDenied('Background job not due.')
         found = self.access(row['authority_digest'])
         if found is None:

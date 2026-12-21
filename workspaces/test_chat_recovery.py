@@ -1485,6 +1485,17 @@ class ScheduledWakeTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         with patch('scripts.chat_host.rpc', side_effect=self.content):
             self.host.wake_due()
         self.assertNotIn('job.state', [call['action'] for call in self.calls[sent:]])
+        # A stop request of a suspended agent cancels the job's queued turn, ends the job and copies the end.
+        self.job_due = [{'id': job, 'state': 'queued', 'owner': self.owner, 'stop': 'agent-unavailable'}]
+        self.host.wake_checked = 0.0
+        with patch('scripts.chat_host.rpc', side_effect=self.content):
+            self.host.wake_due()
+        with closing(self.host.queue()) as queue:
+            self.assertEqual((queue.job(self.owner, job)['state'], queue.job(self.owner, job)['outcome']),
+                             ('stopped', 'agent-unavailable'))
+        self.assertNotIn(self.job_wake['message'], [row['id'] for row in self.queued()])
+        self.assertEqual([call for call in self.calls if call['action'] == 'job.state'][-1],
+                         {'action': 'job.state', 'id': job, 'state': 'stopped', 'outcome': 'agent-unavailable'})
 
     def queued(self):
         rows = self.controller_execute(

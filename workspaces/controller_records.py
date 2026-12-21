@@ -211,6 +211,9 @@ class AdmissionOperation(Enum):
         'turns.diagnostic FROM controller_execution.jobs jobs LEFT JOIN controller_execution.turns turns ON '
         'turns.store=jobs.store AND turns.job=jobs.id WHERE jobs.store=%(store)s AND jobs.owner=%(p0)s AND '
         "jobs.state IN ('queued','running','resume_pending') ORDER BY jobs.created,jobs.id,turns.position DESC")
+    JOB_LIVE_TURNS_SELECT = (
+        "SELECT id FROM controller_execution.turns WHERE store=%(store)s AND job=%(p0)s AND owner=%(p1)s AND state IN "
+        "('queued','admitted')")
     ACTIVE_JOBS_SELECT = (
         'SELECT count(*) FROM controller_execution.jobs WHERE store=%(store)s AND owner=%(p0)s AND '
         "agent=%(p1)s AND state IN ('running','resume_pending')")

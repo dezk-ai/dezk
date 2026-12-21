@@ -611,7 +611,9 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         # settlement copies the end of its turn to the job, and a queued job past its run time expires.
         for turn in turns[1:]:
             self.queue.cancel(self.owner, turn)
-        for job, end in ((str(uuid4()), 'finished'), (str(uuid4()), 'turn-failed'), (str(uuid4()), 'expired')):
+        # A stop of a suspended or deleted agent cancels the job's turn, queued or admitted, and ends the job at once.
+        for job, end in ((str(uuid4()), 'finished'), (str(uuid4()), 'turn-failed'), (str(uuid4()), 'expired'),
+                         (str(uuid4()), 'stopped-queued'), (str(uuid4()), 'stopped')):
             create()
             message = str(uuid4())
             context = {**self.context, 'conversation': str(uuid4()), 'message': message}
@@ -626,16 +628,31 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                     self.assertEqual(self.queue.settle_jobs(self.owner), [(job, 'expired', 'job-time-limit')])
                 self.assertEqual(self.turn_row(message)['state'], 'canceled')
                 continue
+            stop = lambda job=job: self.queue.stop_job(self.owner, job, 'agent-unavailable')
+            if end == 'stopped-queued':
+                self.assertEqual((stop(), stop(), self.turn_row(message)['state']),
+                                 (('stopped', 'agent-unavailable'),) * 2 + ('canceled',))
+                self.assertIsNone(self.queue.stop_job(foreign, job, 'agent-unavailable'))
+                self.assertEqual(self.queue.settle_jobs(self.owner), [])
+                continue
             self.assertEqual(self.queue.settle_jobs(self.owner), [])
             claim = self.queue.acquire(self.owner, 'bot')
             self.assertEqual((claim['slot'], self.queue.job(self.owner, job)['state'],
                               self.queue.job(self.owner, job)['attempts']), (message, 'running', 1))
-            if end != 'finished':
+            if end == 'stopped':
+                self.assertEqual((stop(), self.turn_row(message)['state']), (('stopped', 'agent-unavailable'), 'canceling'))
+                self.assertEqual((self.queue.job(self.owner, job)['state'], self.queue.job(self.owner, job)['outcome']),
+                                 ('stopped', 'agent-unavailable'))
+            elif end != 'finished':
                 self.queue.record_failure(self.owner, message, {'code': end})
             self.retired.add(claim['slot'])
             self.queue.retire(self.owner, claim['slot'])
-            self.assertEqual(self.queue.settle_jobs(self.owner),
-                             [(job, 'finished', None) if end == 'finished' else (job, 'failed', end)])
+            if end == 'finished':
+                # A stop that arrives before the settlement keeps the job's own end.
+                self.assertEqual((stop(), self.queue.settle_jobs(self.owner)), (('finished', None), []))
+                continue
+            self.assertEqual(self.queue.settle_jobs(self.owner), [] if end == 'stopped' else [(job, 'failed', end)])
+            self.assertEqual(stop(), ('stopped', 'agent-unavailable') if end == 'stopped' else ('failed', end))
             self.assertEqual(self.queue.settle_jobs(self.owner), [])
 
     def test_two_connections_cannot_claim_same_workspace(self):
