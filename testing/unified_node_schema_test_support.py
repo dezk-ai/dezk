@@ -260,3 +260,310 @@ def node_process_ddl():
         'node.node_process_preserve_run_tombstone() FROM PUBLIC',
     ))
     return tuple(statements)
+
+
+def browser_execution_ddl():
+    """Return DDL statements for unified ``node.browser_execution_*`` tables, functions, and triggers."""
+    return (
+        'CREATE TABLE IF NOT EXISTS node.browser_execution_configuration ('
+        'store UUID NOT NULL PRIMARY KEY, '
+        'database_identity UUID NOT NULL, '
+        'schema_version SMALLINT NOT NULL, '
+        'epoch BIGINT NOT NULL, '
+        'runtime_role TEXT NOT NULL, '
+        'singleton BOOLEAN NOT NULL DEFAULT TRUE, '
+        'CONSTRAINT node_browser_cfg_singleton CHECK (singleton), '
+        'CONSTRAINT node_browser_cfg_version CHECK (schema_version = 1), '
+        'CONSTRAINT node_browser_cfg_epoch CHECK (epoch > 0)'
+        ')',
+        'CREATE OR REPLACE FUNCTION node.browser_execution_store() RETURNS UUID '
+        'LANGUAGE sql STABLE SET search_path = pg_catalog AS $$ '
+        'SELECT store FROM node.browser_execution_configuration WHERE runtime_role = current_user '
+        '$$',
+        'CREATE TABLE IF NOT EXISTS node.browser_execution_namespaces ('
+        'namespace UUID NOT NULL, '
+        'epoch BIGINT NOT NULL, '
+        'tenant TEXT NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'workspace TEXT NOT NULL, '
+        'run TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'statement TEXT NOT NULL, '
+        'review_capacity BIGINT NOT NULL, '
+        'policy_capacity BIGINT NOT NULL, '
+        'closed_at DOUBLE PRECISION NULL, '
+        'retired_at DOUBLE PRECISION NULL, '
+        'cleanup_page BIGINT NOT NULL DEFAULT 0, '
+        'cleanup_result TEXT NULL, '
+        'cleanup_acknowledged BOOLEAN NOT NULL DEFAULT TRUE, '
+        'store UUID NOT NULL DEFAULT node.browser_execution_store(), '
+        'CONSTRAINT node_browser_namespace_capacities CHECK (policy_capacity = 128 AND review_capacity = 4096), '
+        'CONSTRAINT node_browser_namespace_epoch CHECK (epoch > 0), '
+        'CONSTRAINT node_browser_namespace_generation CHECK (generation >= 0), '
+        'CONSTRAINT node_browser_namespace_page CHECK (cleanup_page >= 0), '
+        'CONSTRAINT node_browser_retired_closed CHECK (retired_at IS NULL OR closed_at IS NOT NULL), '
+        'CONSTRAINT node_browser_namespace_owner UNIQUE (store, tenant, subject, workspace, run, generation), '
+        'PRIMARY KEY (store, namespace), '
+        'FOREIGN KEY (store) REFERENCES node.browser_execution_configuration (store) DEFERRABLE INITIALLY DEFERRED'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.browser_execution_policy_decisions ('
+        'request TEXT NOT NULL, '
+        'policy_input TEXT NOT NULL, '
+        'policy_input_digest TEXT NOT NULL, '
+        'decision TEXT NULL, '
+        'result_digest TEXT NULL, '
+        'state TEXT NOT NULL, '
+        'outcome TEXT NULL, '
+        'recorded_at DOUBLE PRECISION NOT NULL, '
+        'abandoned BOOLEAN NOT NULL DEFAULT FALSE, '
+        'namespace UUID NOT NULL, '
+        'store UUID NOT NULL DEFAULT node.browser_execution_store(), '
+        "CONSTRAINT node_browser_policy_state CHECK (state IN ('reserved', 'decided', 'finished')), "
+        'PRIMARY KEY (store, namespace, request), '
+        'FOREIGN KEY (store, namespace) REFERENCES node.browser_execution_namespaces (store, namespace) DEFERRABLE INITIALLY DEFERRED'
+        ')',
+        'CREATE INDEX IF NOT EXISTS node_browser_policy_retention '
+        'ON node.browser_execution_policy_decisions (store, namespace, recorded_at, request)',
+        'CREATE TABLE IF NOT EXISTS node.browser_execution_reviews ('
+        'request TEXT NOT NULL, '
+        'binding_digest TEXT NOT NULL, '
+        'proposal TEXT NOT NULL, '
+        'proposal_digest TEXT NOT NULL, '
+        'result TEXT NOT NULL, '
+        'result_digest TEXT NOT NULL, '
+        "state TEXT NOT NULL DEFAULT 'reviewed', "
+        'response TEXT NULL, '
+        'recorded_at DOUBLE PRECISION NOT NULL, '
+        'audit_prepared TEXT NULL, '
+        'audit_acknowledgement TEXT NULL, '
+        'namespace UUID NOT NULL, '
+        'store UUID NOT NULL DEFAULT node.browser_execution_store(), '
+        "CONSTRAINT node_browser_review_state CHECK (state IN ('reviewed', 'attempted', 'created', 'denied', 'unknown', 'abandoned')), "
+        'PRIMARY KEY (store, namespace, request), '
+        'FOREIGN KEY (store, namespace) REFERENCES node.browser_execution_namespaces (store, namespace) DEFERRABLE INITIALLY DEFERRED'
+        ')',
+        'CREATE INDEX IF NOT EXISTS node_browser_review_retention '
+        'ON node.browser_execution_reviews (store, namespace, recorded_at, request)',
+        'CREATE OR REPLACE FUNCTION node.browser_execution_preserve_configuration() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF NEW IS DISTINCT FROM OLD THEN '
+        "RAISE EXCEPTION 'Browser configuration binding is immutable' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION node.browser_execution_preserve_namespaces() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF ROW(NEW.store, NEW.namespace, NEW.epoch, NEW.tenant, NEW.subject, NEW.workspace, '
+        'NEW.run, NEW.generation, NEW.statement, NEW.review_capacity, NEW.policy_capacity) '
+        'IS DISTINCT FROM ROW(OLD.store, OLD.namespace, OLD.epoch, OLD.tenant, OLD.subject, OLD.workspace, '
+        'OLD.run, OLD.generation, OLD.statement, OLD.review_capacity, OLD.policy_capacity) '
+        'OR (OLD.closed_at IS NOT NULL AND NEW.closed_at IS DISTINCT FROM OLD.closed_at) '
+        'OR (OLD.retired_at IS NOT NULL AND NEW.retired_at IS DISTINCT FROM OLD.retired_at) '
+        'OR NEW.cleanup_page < OLD.cleanup_page THEN '
+        "RAISE EXCEPTION 'Browser evidence identity changed' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION node.browser_execution_preserve_policy_decisions() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF ROW(NEW.store, NEW.namespace, NEW.request, NEW.policy_input, NEW.policy_input_digest, NEW.recorded_at) '
+        'IS DISTINCT FROM ROW(OLD.store, OLD.namespace, OLD.request, OLD.policy_input, OLD.policy_input_digest, OLD.recorded_at) THEN '
+        "RAISE EXCEPTION 'Browser evidence identity changed' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION node.browser_execution_preserve_reviews() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF ROW(NEW.store, NEW.namespace, NEW.request, NEW.binding_digest, NEW.proposal, '
+        'NEW.proposal_digest, NEW.result, NEW.result_digest, NEW.recorded_at) '
+        'IS DISTINCT FROM ROW(OLD.store, OLD.namespace, OLD.request, OLD.binding_digest, OLD.proposal, '
+        'OLD.proposal_digest, OLD.result, OLD.result_digest, OLD.recorded_at) '
+        'OR (OLD.audit_prepared IS NOT NULL AND NEW.audit_prepared IS DISTINCT FROM OLD.audit_prepared) '
+        'OR (OLD.audit_acknowledgement IS NOT NULL AND NEW.audit_acknowledgement IS DISTINCT FROM OLD.audit_acknowledgement) THEN '
+        "RAISE EXCEPTION 'Browser evidence identity changed' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION node.browser_execution_require_delete_phase() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF NOT EXISTS (SELECT 1 FROM node.browser_execution_namespaces AS parent '
+        'WHERE parent.store = OLD.store AND parent.namespace = OLD.namespace '
+        'AND parent.closed_at IS NOT NULL AND parent.cleanup_page > 0 '
+        "AND NOT parent.cleanup_acknowledged AND parent.cleanup_result::jsonb->>'phase' = 'prepared') THEN "
+        "RAISE EXCEPTION 'Namespace evidence delete phase refused' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN OLD; '
+        'END; $$',
+        'DROP TRIGGER IF EXISTS node_browser_configuration ON node.browser_execution_configuration',
+        'CREATE TRIGGER node_browser_configuration BEFORE UPDATE ON node.browser_execution_configuration '
+        'FOR EACH ROW EXECUTE FUNCTION node.browser_execution_preserve_configuration()',
+        'DROP TRIGGER IF EXISTS node_browser_namespaces ON node.browser_execution_namespaces',
+        'CREATE TRIGGER node_browser_namespaces BEFORE UPDATE ON node.browser_execution_namespaces '
+        'FOR EACH ROW EXECUTE FUNCTION node.browser_execution_preserve_namespaces()',
+        'DROP TRIGGER IF EXISTS node_browser_policy_decisions ON node.browser_execution_policy_decisions',
+        'CREATE TRIGGER node_browser_policy_decisions BEFORE UPDATE ON node.browser_execution_policy_decisions '
+        'FOR EACH ROW EXECUTE FUNCTION node.browser_execution_preserve_policy_decisions()',
+        'DROP TRIGGER IF EXISTS node_browser_policy_delete_phase ON node.browser_execution_policy_decisions',
+        'CREATE TRIGGER node_browser_policy_delete_phase BEFORE DELETE ON node.browser_execution_policy_decisions '
+        'FOR EACH ROW EXECUTE FUNCTION node.browser_execution_require_delete_phase()',
+        'DROP TRIGGER IF EXISTS node_browser_reviews ON node.browser_execution_reviews',
+        'CREATE TRIGGER node_browser_reviews BEFORE UPDATE ON node.browser_execution_reviews '
+        'FOR EACH ROW EXECUTE FUNCTION node.browser_execution_preserve_reviews()',
+        'DROP TRIGGER IF EXISTS node_browser_review_delete_phase ON node.browser_execution_reviews',
+        'CREATE TRIGGER node_browser_review_delete_phase BEFORE DELETE ON node.browser_execution_reviews '
+        'FOR EACH ROW EXECUTE FUNCTION node.browser_execution_require_delete_phase()',
+        'REVOKE ALL ON FUNCTION node.browser_execution_store(), node.browser_execution_preserve_configuration(), '
+        'node.browser_execution_preserve_namespaces(), node.browser_execution_preserve_policy_decisions(), '
+        'node.browser_execution_preserve_reviews(), node.browser_execution_require_delete_phase() FROM PUBLIC',
+    )
+
+
+def reviewer_execution_ddl():
+    """Return DDL statements for unified ``node.reviewer_execution_*`` tables, functions, and triggers."""
+    return (
+        'CREATE TABLE IF NOT EXISTS node.reviewer_execution_configuration ('
+        'singleton BOOLEAN NOT NULL DEFAULT TRUE, '
+        'database_identity UUID NOT NULL, '
+        'service_store UUID NOT NULL PRIMARY KEY, '
+        'epoch BIGINT NOT NULL, '
+        'schema_version SMALLINT NOT NULL, '
+        'runtime_role TEXT NOT NULL, '
+        'operator_role TEXT NOT NULL, '
+        'CONSTRAINT node_reviewer_cfg_singleton CHECK (singleton), '
+        'CONSTRAINT node_reviewer_cfg_epoch CHECK (epoch > 0), '
+        'CONSTRAINT node_reviewer_cfg_version CHECK (schema_version = 2)'
+        ')',
+        'CREATE OR REPLACE FUNCTION node.reviewer_execution_service_store() RETURNS UUID '
+        'LANGUAGE sql STABLE SET search_path = pg_catalog AS $$ '
+        'SELECT service_store FROM node.reviewer_execution_configuration WHERE CURRENT_USER IN (runtime_role, operator_role) '
+        '$$',
+        'CREATE TABLE IF NOT EXISTS node.reviewer_execution_account ('
+        'store UUID NOT NULL, '
+        'identity TEXT NOT NULL, '
+        'initial_budget BIGINT NOT NULL, '
+        'available BIGINT NOT NULL, '
+        'capacity BIGINT NOT NULL, '
+        'performance_enabled BOOLEAN NOT NULL, '
+        'cleanup_acknowledged BOOLEAN NOT NULL DEFAULT TRUE, '
+        'cleanup_page BIGINT NOT NULL DEFAULT 0, '
+        'cleanup_result TEXT NULL, '
+        'closed_at DOUBLE PRECISION NULL, '
+        'lifecycle_binding TEXT NULL, '
+        'retired_at DOUBLE PRECISION NULL, '
+        'execution_provenance TEXT NULL, '
+        'service_store UUID NOT NULL DEFAULT node.reviewer_execution_service_store(), '
+        "CONSTRAINT node_reviewer_account_c0 CHECK (identity ~ '^[0-9a-f]{64}$'), "
+        'CONSTRAINT node_reviewer_account_c1 CHECK (initial_budget >= 0), '
+        'CONSTRAINT node_reviewer_account_c2 CHECK (available >= 0 AND available <= initial_budget), '
+        'CONSTRAINT node_reviewer_account_c3 CHECK (capacity >= 0), '
+        'CONSTRAINT node_reviewer_cleanup_page CHECK (cleanup_page >= 0), '
+        'CONSTRAINT node_reviewer_lifecycle_time CHECK ((closed_at IS NULL AND retired_at IS NULL) '
+        'OR (closed_at >= 0.0 AND retired_at IS NULL) OR (closed_at >= 0.0 AND retired_at >= closed_at)), '
+        'PRIMARY KEY (service_store, store), '
+        'FOREIGN KEY (service_store) REFERENCES node.reviewer_execution_configuration (service_store) DEFERRABLE INITIALLY DEFERRED'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.reviewer_execution_reviews ('
+        'store UUID NOT NULL, '
+        'nonce TEXT NOT NULL, '
+        'digest TEXT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'reserved BIGINT NOT NULL, '
+        'charged BIGINT NOT NULL, '
+        'result TEXT NULL, '
+        'usage TEXT NULL, '
+        'terminal BIGINT NOT NULL, '
+        'performance TEXT NULL, '
+        'performance_bound BIGINT NOT NULL DEFAULT 0, '
+        'audit_acknowledgement TEXT NULL, '
+        'service_store UUID NOT NULL DEFAULT node.reviewer_execution_service_store(), '
+        "CONSTRAINT node_reviewer_reviews_c0 CHECK (state IN ('reserved', 'unknown', 'completed', 'denied', 'failed')), "
+        'CONSTRAINT node_reviewer_reviews_c1 CHECK (reserved >= 0), '
+        'CONSTRAINT node_reviewer_reviews_c2 CHECK (charged >= 0 AND charged <= reserved), '
+        'CONSTRAINT node_reviewer_reviews_c3 CHECK (terminal IN (0, 1)), '
+        'CONSTRAINT node_reviewer_reviews_c4 CHECK (performance_bound IN (0, 1)), '
+        'PRIMARY KEY (service_store, store, nonce), '
+        'FOREIGN KEY (service_store, store) REFERENCES node.reviewer_execution_account (service_store, store) DEFERRABLE INITIALLY DEFERRED'
+        ')',
+        'CREATE OR REPLACE FUNCTION node.reviewer_execution_preserve_service_binding() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF NEW IS DISTINCT FROM OLD THEN '
+        "RAISE EXCEPTION 'Reviewer service binding is immutable'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION node.reviewer_execution_preserve_account_binding() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.service_store, NEW.store, NEW.identity, NEW.initial_budget, NEW.capacity, NEW.performance_enabled) '
+        'IS DISTINCT FROM (OLD.service_store, OLD.store, OLD.identity, OLD.initial_budget, OLD.capacity, OLD.performance_enabled) THEN '
+        "RAISE EXCEPTION 'Reviewer account binding is immutable'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION node.reviewer_execution_preserve_execution_provenance() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF NEW.execution_provenance IS DISTINCT FROM OLD.execution_provenance THEN '
+        "RAISE EXCEPTION 'Reviewer execution provenance changed' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION node.reviewer_execution_preserve_namespace_lifecycle() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (OLD.closed_at IS NOT NULL AND NEW.closed_at IS DISTINCT FROM OLD.closed_at) '
+        'OR (OLD.retired_at IS NOT NULL AND NEW.retired_at IS DISTINCT FROM OLD.retired_at) '
+        'OR NEW.cleanup_page < OLD.cleanup_page '
+        'OR NEW.lifecycle_binding IS DISTINCT FROM OLD.lifecycle_binding THEN '
+        "RAISE EXCEPTION 'Namespace lifecycle is monotonic' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION node.reviewer_execution_preserve_audit_acknowledgement() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF OLD.audit_acknowledgement IS NOT NULL AND NEW.audit_acknowledgement IS DISTINCT FROM OLD.audit_acknowledgement THEN '
+        "RAISE EXCEPTION 'Audit acknowledgement is immutable' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION node.reviewer_execution_require_delete_phase() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF NOT EXISTS (SELECT 1 FROM node.reviewer_execution_account AS parent '
+        'WHERE parent.service_store = OLD.service_store AND parent.store = OLD.store '
+        'AND parent.closed_at IS NOT NULL AND parent.cleanup_page > 0 '
+        "AND NOT parent.cleanup_acknowledged AND parent.cleanup_result::jsonb->>'state' = 'prepared') THEN "
+        "RAISE EXCEPTION 'Namespace evidence delete phase refused' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN OLD; '
+        'END; $$',
+        'DROP TRIGGER IF EXISTS node_reviewer_preserve_service_binding ON node.reviewer_execution_configuration',
+        'CREATE TRIGGER node_reviewer_preserve_service_binding BEFORE UPDATE ON node.reviewer_execution_configuration '
+        'FOR EACH ROW EXECUTE FUNCTION node.reviewer_execution_preserve_service_binding()',
+        'DROP TRIGGER IF EXISTS node_reviewer_preserve_account_binding ON node.reviewer_execution_account',
+        'CREATE TRIGGER node_reviewer_preserve_account_binding BEFORE UPDATE ON node.reviewer_execution_account '
+        'FOR EACH ROW EXECUTE FUNCTION node.reviewer_execution_preserve_account_binding()',
+        'DROP TRIGGER IF EXISTS node_reviewer_preserve_execution_provenance ON node.reviewer_execution_account',
+        'CREATE TRIGGER node_reviewer_preserve_execution_provenance BEFORE UPDATE ON node.reviewer_execution_account '
+        'FOR EACH ROW EXECUTE FUNCTION node.reviewer_execution_preserve_execution_provenance()',
+        'DROP TRIGGER IF EXISTS node_reviewer_preserve_namespace_lifecycle ON node.reviewer_execution_account',
+        'CREATE TRIGGER node_reviewer_preserve_namespace_lifecycle BEFORE UPDATE ON node.reviewer_execution_account '
+        'FOR EACH ROW EXECUTE FUNCTION node.reviewer_execution_preserve_namespace_lifecycle()',
+        'DROP TRIGGER IF EXISTS node_reviewer_preserve_audit_acknowledgement ON node.reviewer_execution_reviews',
+        'CREATE TRIGGER node_reviewer_preserve_audit_acknowledgement BEFORE UPDATE ON node.reviewer_execution_reviews '
+        'FOR EACH ROW EXECUTE FUNCTION node.reviewer_execution_preserve_audit_acknowledgement()',
+        'DROP TRIGGER IF EXISTS node_reviewer_require_delete_phase ON node.reviewer_execution_reviews',
+        'CREATE TRIGGER node_reviewer_require_delete_phase BEFORE DELETE ON node.reviewer_execution_reviews '
+        'FOR EACH ROW EXECUTE FUNCTION node.reviewer_execution_require_delete_phase()',
+        'REVOKE ALL ON FUNCTION node.reviewer_execution_service_store(), node.reviewer_execution_preserve_service_binding(), '
+        'node.reviewer_execution_preserve_account_binding(), node.reviewer_execution_preserve_execution_provenance(), '
+        'node.reviewer_execution_preserve_namespace_lifecycle(), node.reviewer_execution_preserve_audit_acknowledgement(), '
+        'node.reviewer_execution_require_delete_phase() FROM PUBLIC',
+    )

@@ -4,10 +4,13 @@ This module imports no operator models. Every source write takes the namespace
 row lock and checks closure in READ COMMITTED before changing evidence.
 """
 from contextlib import contextmanager
+from functools import cache
 import hashlib
 import json
+import re
 from uuid import UUID, uuid5
 
+from . import browser_execution_schema_generated as _schema_manifest
 from .browser_execution_contract import BrowserNamespace
 from .namespace_retirement_contract import CleanupResult
 from .conversations import identifier
@@ -15,7 +18,79 @@ from .desktop_authority import canonical_bytes
 from .admission_owner import owner_checked
 from .errors import ProviderDenied
 from .runtime_postgresql_records import CheckedServiceRecords
+from .runtime_postgresql_schema import (
+    UnifiedServiceSchemaSpec,
+    detect_unified_service_schema,
+    unified_rls_policies,
+    verify_unified_service_schema_once,
+)
 from .browser_execution_schema import REFUSAL, SCHEMA_POLICY
+
+_BROWSER_TABLE_PATTERN = re.compile(
+    r"('(?:''|[^'])*')|\bbrowser_execution\.(configuration|namespaces|policy_decisions|reviews)\b"
+)
+
+_UNIFIED_BROWSER_EXECUTION_SPEC = UnifiedServiceSchemaSpec(
+    target_schema='node',
+    legacy_schema='browser_execution',
+    columns={
+        'browser_execution_configuration': _schema_manifest.COLUMNS['configuration'],
+        'browser_execution_namespaces': _schema_manifest.COLUMNS['namespaces'] + (('store', 'uuid', True),),
+        'browser_execution_policy_decisions': _schema_manifest.COLUMNS['policy_decisions'] + (('store', 'uuid', True),),
+        'browser_execution_reviews': _schema_manifest.COLUMNS['reviews'] + (('store', 'uuid', True),),
+    },
+    table_privileges={
+        f'browser_execution_{table}': SCHEMA_POLICY.table_privileges[table]
+        for table in ('configuration', 'namespaces', 'policy_decisions', 'reviews')
+    },
+    updates={
+        f'browser_execution_{table}': SCHEMA_POLICY.updates[table]
+        for table in ('configuration', 'namespaces', 'policy_decisions', 'reviews')
+    },
+    policies=unified_rls_policies(
+        'browser_execution_configuration',
+        ('browser_execution_namespaces', 'browser_execution_policy_decisions', 'browser_execution_reviews'),
+    ),
+    checked_functions=(
+        'browser_execution_store',
+        'browser_execution_preserve_configuration',
+        'browser_execution_preserve_namespaces',
+        'browser_execution_preserve_policy_decisions',
+        'browser_execution_preserve_reviews',
+        'browser_execution_require_delete_phase',
+    ),
+    executable_functions=('node.browser_execution_store()',),
+    triggers=(
+        ('browser_execution_configuration', 'O', 'browser_execution_preserve_configuration', False),
+        ('browser_execution_namespaces', 'O', 'browser_execution_preserve_namespaces', False),
+        ('browser_execution_policy_decisions', 'O', 'browser_execution_preserve_policy_decisions', False),
+        ('browser_execution_policy_decisions', 'O', 'browser_execution_require_delete_phase', False),
+        ('browser_execution_reviews', 'O', 'browser_execution_require_delete_phase', False),
+        ('browser_execution_reviews', 'O', 'browser_execution_preserve_reviews', False),
+    ),
+    catalog_fingerprint='469db197b91219720782f581031be848aee6c34a8c2afc8084a5a1bd73a494b2',
+    refusal=REFUSAL,
+)
+
+
+@cache
+def _rewrite_browser_execution_sql(statement):
+    """Rewrite legacy ``browser_execution.<table>`` SQL to store-scoped ``node.browser_execution_*``."""
+    return _BROWSER_TABLE_PATTERN.sub(
+        lambda match: match.group(1) if match.group(1) is not None else 'node.browser_execution_' + match.group(2),
+        statement,
+    )
+
+
+def _browser_execution_is_unified(connect):
+    return detect_unified_service_schema(
+        connect,
+        target_schema='node',
+        target_table='browser_execution_configuration',
+        legacy_schema='browser_execution',
+        legacy_table='configuration',
+        refusal=REFUSAL,
+    )
 
 
 def encoded(value):
@@ -37,9 +112,39 @@ class PostgreSQLBrowserBackend(CheckedServiceRecords):
     schema_policy = SCHEMA_POLICY
     configuration = 'browser_execution.configuration'
     refusal = REFUSAL
+    _namespace_conflict = '(namespace)'
 
     def current_time(self):
         return float(self._execute('SELECT EXTRACT(EPOCH FROM clock_timestamp())').fetchone()[0])
+
+
+class UnifiedBrowserBackend(PostgreSQLBrowserBackend):
+    """Unified ``node.browser_execution_*`` adapter scoped by store RLS."""
+
+    _namespace_conflict = '(store,namespace)'
+
+    def _connection_schema(self):
+        return 'node'
+
+    def _verify_schema(self, connection):
+        verify_unified_service_schema_once(
+            connection,
+            self.role,
+            _UNIFIED_BROWSER_EXECUTION_SPEC,
+            (self.identity, self.store, self.epoch),
+        )
+
+    def _check_binding(self, connection):
+        actual = connection.execute(
+            'SELECT database_identity,store,epoch,schema_version,runtime_role '
+            'FROM node.browser_execution_configuration WHERE store=%s',
+            (self.store,),
+        ).fetchall()
+        if actual != [(self.identity, self.store, self.epoch, self.schema_version, self.role)]:
+            raise ProviderDenied(self.refusal)
+
+    def _prepare_query(self, query):
+        return _rewrite_browser_execution_sql(query)
 
 
 class BrowserExecutionRecords:
@@ -87,7 +192,11 @@ class BrowserExecutionRecords:
 
     def enroll(self):
         with self.backend.transaction():
-            self._execute('INSERT INTO browser_execution.namespaces(namespace,tenant,subject,workspace,run,generation,statement,review_capacity,policy_capacity,epoch) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(namespace) DO NOTHING', (self.namespace, *self._expected()))
+            self._execute(
+                f'INSERT INTO browser_execution.namespaces(namespace,tenant,subject,workspace,run,generation,statement,review_capacity,policy_capacity,epoch) '
+                f'VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT{self.backend._namespace_conflict} DO NOTHING',
+                (self.namespace, *self._expected()),
+            )
             if self._namespace(lock=True)[9] is not None:
                 raise ProviderDenied('Browser namespace cannot reopen.')
 

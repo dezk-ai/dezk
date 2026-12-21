@@ -489,10 +489,189 @@ class CurrentPostgreSQLBrowserTests(BrowserBehavior,unittest.TestCase):
                           "UPDATE browser_execution.configuration SET epoch=epoch+1"):
                 with self.assertRaises(psycopg.Error):
                     db.execute(query)
-        from .browser_execution_records import PostgreSQLBrowserBackend
+        from .browser_execution_records import (
+            BrowserPolicyRecords,
+            BrowserReviewRecords,
+            PostgreSQLBrowserBackend,
+            UnifiedBrowserBackend,
+            _browser_execution_is_unified,
+        )
+        from .browser_execution_schema import SCHEMA_POLICY
+        from .browser_execution_database import BrowserConnectionFactory, BrowserDatabaseProfile
+        from .runtime_postgresql_schema import forget_verified_schemas, unified_rls_policies
+        from scripts.current_leaf_database_launcher import LeafLauncher
+        from testing.postgresql_test_support import create_database
+        from testing.unified_node_schema_test_support import browser_execution_ddl
+        import hashlib
+
         with self.assertRaises(ProviderDenied):
             PostgreSQLBrowserBackend(self.fixture.connect,database_identity=self.fixture.identity,
                 store=self.fixture.store,runtime_role='foreign_role',epoch=1)
+
+        # Unified node.browser_execution_* schema detection, store RLS isolation, and fail-closed verification.
+        self.assertFalse(_browser_execution_is_unified(self.fixture.connect))
+        u_db = 'u_brw_' + uuid4().hex
+        u_role_1 = 'u_brw_' + uuid4().hex[:16]
+        u_role_2 = 'u_brw_' + uuid4().hex[:16]
+        u_store_1 = str(uuid4())
+        u_store_2 = str(uuid4())
+        with self.fixture.admin() as admin_db:
+            admin_db.execute(create_database(u_db))
+            for role in (u_role_1, u_role_2):
+                admin_db.execute(
+                    psycopg.sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION').format(
+                        psycopg.sql.Identifier(role), psycopg.sql.Literal(self.fixture.password),
+                    )
+                )
+
+        def _cleanup_unified_browser():
+            with self.fixture.admin() as cleanup_db:
+                cleanup_db.execute(psycopg.sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(psycopg.sql.Identifier(u_db)))
+                for role in (u_role_1, u_role_2):
+                    cleanup_db.execute(psycopg.sql.SQL('DROP ROLE IF EXISTS {}').format(psycopg.sql.Identifier(role)))
+
+        self.addCleanup(_cleanup_unified_browser)
+
+        def _connect_unified(role):
+            params = self.fixture.params | dict(user=role, password=self.fixture.password, dbname=u_db, autocommit=True, connect_timeout=5)
+            return psycopg.connect(**params)
+
+        with psycopg.connect(**(self.fixture.params | dict(user=settings.DATABASES['default']['USER'], password=settings.DATABASES['default']['PASSWORD'], dbname=u_db, autocommit=True))) as setup_db:
+            setup_db.execute(psycopg.sql.SQL('REVOKE ALL ON DATABASE {} FROM PUBLIC').format(psycopg.sql.Identifier(u_db)))
+            setup_db.execute('REVOKE ALL ON SCHEMA public FROM PUBLIC')
+            setup_db.execute('CREATE SCHEMA node')
+            setup_db.execute('REVOKE ALL ON SCHEMA node FROM PUBLIC')
+            for stmt in browser_execution_ddl():
+                setup_db.execute(stmt)
+            for table in ('configuration', 'namespaces', 'policy_decisions', 'reviews'):
+                utbl = f'browser_execution_{table}'
+                setup_db.execute(f'ALTER TABLE node.{utbl} ENABLE ROW LEVEL SECURITY')
+                setup_db.execute(f'ALTER TABLE node.{utbl} FORCE ROW LEVEL SECURITY')
+            for tbl, pname, _, _, _, using_expr, check_expr in unified_rls_policies(
+                'browser_execution_configuration',
+                ('browser_execution_namespaces', 'browser_execution_policy_decisions', 'browser_execution_reviews'),
+            ):
+                qual = using_expr.replace('FROM browser_execution_configuration ', 'FROM node.browser_execution_configuration ')
+                chk = check_expr.replace('FROM browser_execution_configuration ', 'FROM node.browser_execution_configuration ')
+                setup_db.execute(
+                    f'CREATE POLICY {pname} ON node.{tbl} AS PERMISSIVE FOR ALL '
+                    f'USING ({qual}) WITH CHECK ({chk})'
+                )
+            for role in (u_role_1, u_role_2):
+                setup_db.execute(psycopg.sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(psycopg.sql.Identifier(u_db), psycopg.sql.Identifier(role)))
+                setup_db.execute(psycopg.sql.SQL('GRANT USAGE ON SCHEMA node TO {}').format(psycopg.sql.Identifier(role)))
+                setup_db.execute(psycopg.sql.SQL('GRANT EXECUTE ON FUNCTION node.browser_execution_store() TO {}').format(psycopg.sql.Identifier(role)))
+                for table in ('configuration', 'namespaces', 'policy_decisions', 'reviews'):
+                    utbl = f'browser_execution_{table}'
+                    rights = sorted(SCHEMA_POLICY.table_privileges[table])
+                    if rights:
+                        setup_db.execute(psycopg.sql.SQL(f'GRANT {", ".join(rights)} ON node.{utbl} TO {{}}').format(psycopg.sql.Identifier(role)))
+                    updates = sorted(SCHEMA_POLICY.updates[table])
+                    if updates:
+                        setup_db.execute(psycopg.sql.SQL(f'GRANT UPDATE ({", ".join(updates)}) ON node.{utbl} TO {{}}').format(psycopg.sql.Identifier(role)))
+            for store_id, role in ((u_store_1, u_role_1), (u_store_2, u_role_2)):
+                setup_db.execute(
+                    'INSERT INTO node.browser_execution_configuration(database_identity, store, schema_version, epoch, runtime_role) '
+                    'VALUES(%s,%s,1,1,%s)',
+                    (self.fixture.identity, store_id, role),
+                )
+
+            u_conn_1 = lambda: _connect_unified(u_role_1)
+            u_conn_2 = lambda: _connect_unified(u_role_2)
+            self.assertTrue(_browser_execution_is_unified(u_conn_1))
+            forget_verified_schemas()
+            u_backend_1 = UnifiedBrowserBackend(u_conn_1, database_identity=self.fixture.identity, store=u_store_1, runtime_role=u_role_1, epoch=1)
+            u_backend_2 = UnifiedBrowserBackend(u_conn_2, database_identity=self.fixture.identity, store=u_store_2, runtime_role=u_role_2, epoch=1)
+            owner = {key: str(uuid4()) for key in ('tenant', 'subject', 'workspace')}
+            statement = dict(published=True, version=2, guidance='Unified browser review')
+            binding_1 = BrowserNamespace(owner, str(uuid4()), 1, statement)
+            binding_2 = BrowserNamespace(owner, str(uuid4()), 1, statement)
+            u_rec_1 = BrowserExecutionRecords(u_backend_1, binding_1)
+            u_rec_2 = BrowserExecutionRecords(u_backend_2, binding_2)
+            try:
+                u_rec_1.enroll()
+                u_rec_2.enroll()
+                policies_1 = BrowserPolicyRecords(u_rec_1)
+                request_id = str(uuid4())
+                policy_input = json.dumps(
+                    dict(owner=owner, run=binding_1.run, generation=binding_1.generation, request=request_id),
+                    sort_keys=True, separators=(',', ':'),
+                )
+                policies_1.policy_insert((request_id, policy_input, hashlib.sha256(policy_input.encode()).hexdigest(), time.time()))
+                policies_1.policy_decide(('{"effect":"allow"}', 'a' * 64, request_id))
+                policies_1.policy_finish(('{"state":"confirmed"}', request_id))
+                self.assertEqual(policies_1.policy_row(request_id)['state'], 'finished')
+                self.assertEqual(BrowserReviewRecords(u_rec_1).review_count(), 0)
+                u_rec_1.close_namespace()
+                self.assertEqual(u_rec_1.status()['state'], 'closed')
+                with u_conn_1() as db1:
+                    self.assertEqual(db1.execute('SELECT count(*) FROM node.browser_execution_configuration').fetchone()[0], 1)
+                    self.assertEqual(db1.execute('SELECT count(*) FROM node.browser_execution_namespaces').fetchone()[0], 1)
+                    self.assertEqual(db1.execute('SELECT count(*) FROM node.browser_execution_policy_decisions').fetchone()[0], 1)
+                with u_conn_2() as db2:
+                    self.assertEqual(db2.execute('SELECT count(*) FROM node.browser_execution_configuration').fetchone()[0], 1)
+                    self.assertEqual(db2.execute('SELECT count(*) FROM node.browser_execution_namespaces').fetchone()[0], 1)
+                    self.assertEqual(db2.execute('SELECT count(*) FROM node.browser_execution_policy_decisions').fetchone()[0], 0)
+            finally:
+                u_rec_1.close()
+                u_rec_2.close()
+
+            class _LocalBrowserFactory(BrowserConnectionFactory):
+                def __init__(self, profile, connect):
+                    self.profile = profile
+                    self._connect = connect
+                    self._unified = None
+                    self._closed = False
+
+                def __call__(self):
+                    return self._connect()
+
+                def transaction_connection(self):
+                    return self._connect()
+
+                def transaction_ended(self):
+                    pass
+
+                def release(self, connection):
+                    connection.close()
+
+            factory = _LocalBrowserFactory(
+                BrowserDatabaseProfile(
+                    database=u_db,
+                    user=u_role_1,
+                    password=self.fixture.password,
+                    host=self.fixture.params['host'],
+                    port=int(self.fixture.params['port']),
+                    sslrootcert=str(self.fixture.ca or ''),
+                    database_identity=self.fixture.identity,
+                    store=u_store_1,
+                    epoch=1,
+                    budget_directory='/unused',
+                    schema_version=1,
+                ),
+                u_conn_1,
+            )
+            forget_verified_schemas()
+            opened = LeafLauncher.open_records(None, factory)
+            self.assertIsInstance(opened, UnifiedBrowserBackend)
+            opened.close()
+            ns = factory.open_namespace(BrowserNamespace(owner, str(uuid4()), 1, statement), enroll=True)
+            ns.close()
+
+            setup_db.execute('CREATE POLICY evil_brw_allow ON node.browser_execution_reviews FOR SELECT USING (true)')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedBrowserBackend(u_conn_1, database_identity=self.fixture.identity, store=u_store_1, runtime_role=u_role_1, epoch=1)
+            setup_db.execute('DROP POLICY evil_brw_allow ON node.browser_execution_reviews')
+            setup_db.execute('ALTER TABLE node.browser_execution_reviews DROP CONSTRAINT node_browser_review_state')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedBrowserBackend(u_conn_1, database_identity=self.fixture.identity, store=u_store_1, runtime_role=u_role_1, epoch=1)
+            setup_db.execute("ALTER TABLE node.browser_execution_reviews ADD CONSTRAINT node_browser_review_state CHECK (state IN ('reviewed', 'attempted', 'created', 'denied', 'unknown', 'abandoned'))")
+            setup_db.execute('CREATE OR REPLACE FUNCTION node.browser_execution_store() RETURNS UUID LANGUAGE sql STABLE SET search_path = pg_catalog AS $$ SELECT NULL::uuid $$')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedBrowserBackend(u_conn_1, database_identity=self.fixture.identity, store=u_store_1, runtime_role=u_role_1, epoch=1)
 
     def test_review_replay_checks_its_binding_digest_and_proposal_shape(self):
         """The browser review store checked neither, where the automation store did."""

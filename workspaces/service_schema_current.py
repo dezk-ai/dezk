@@ -3,7 +3,11 @@
 These classes require explicit matched selection.
 They do not provision a namespace, select credentials or change a live store.
 """
+from functools import cache
 import logging
+import re
+
+from . import reviewer_execution_schema_generated
 
 from .errors import ProviderDenied
 from .model_worker_store_postgresql import PostgreSQLPolicyRecords, PostgreSQLObservationRecords
@@ -21,6 +25,7 @@ from .network_observation import (
     _UNIFIED_NETWORK_OBSERVATION_SPEC,
 )
 from .runtime_postgresql_schema import (
+    UnifiedServiceSchemaSpec,
     generated_service_policy,
     verify_service_schema_once,
     verify_unified_service_schema_once,
@@ -106,6 +111,20 @@ class CurrentModelLedgerRecords(PostgreSQLModelLedgerRecords):
     schema_policy = policy('model_ledger')
 
 
+_REVIEWER_TABLE_PATTERN = re.compile(
+    r"('(?:''|[^'])*')|(?<![_.])\b(?:reviewer_execution\.)?(configuration|account|reviews)\b"
+)
+
+
+@cache
+def _rewrite_reviewer_execution_sql(statement):
+    """Rewrite legacy reviewer SQL table names to store-scoped ``node.reviewer_execution_*``."""
+    return _REVIEWER_TABLE_PATTERN.sub(
+        lambda match: match.group(1) if match.group(1) is not None else 'node.reviewer_execution_' + match.group(2),
+        statement,
+    )
+
+
 class CurrentReviewerRecords(PostgreSQLReviewerRecords):
     from contextlib import contextmanager as _contextmanager
 
@@ -113,7 +132,7 @@ class CurrentReviewerRecords(PostgreSQLReviewerRecords):
     def transaction(self, *, readonly=False):
         with super().transaction(readonly=readonly):
             if not readonly and not getattr(self, '_namespace_maintenance', False):
-                row = self._db.execute('SELECT closed_at FROM account WHERE store=%s', (self.store,)).fetchone()
+                row = self._db.execute(f'SELECT closed_at FROM {self._account_table} WHERE store=%s', (self.store,)).fetchone()
                 if row is None or row[0] is not None:
                     raise ProviderDenied(self.schema_policy.refusal)
             yield
@@ -134,12 +153,115 @@ class CurrentReviewerRecords(PostgreSQLReviewerRecords):
         wanted=encoded(provenance())
         checked_execution_provenance(wanted,self.identity)
         with self.transaction(readonly=True):
-            row=self._db.execute('SELECT execution_provenance FROM account WHERE store=%s',(self.store,)).fetchone()
+            row=self._db.execute(f'SELECT execution_provenance FROM {self._account_table} WHERE store=%s',(self.store,)).fetchone()
             if row is None or row[0]!=wanted:
                 raise ProviderDenied(REFUSAL)
 
     schema_version = 2
     schema_policy = policy('reviewer_execution')
+
+
+_UNIFIED_REVIEWER_EXECUTION_SPEC = UnifiedServiceSchemaSpec(
+    target_schema='node',
+    legacy_schema='reviewer_execution',
+    columns={
+        'reviewer_execution_configuration': reviewer_execution_schema_generated.COLUMNS['configuration'] + (
+            ('operator_role', 'text', True),
+        ),
+        'reviewer_execution_account': reviewer_execution_schema_generated.COLUMNS['account'] + (
+            ('service_store', 'uuid', True),
+        ),
+        'reviewer_execution_reviews': reviewer_execution_schema_generated.COLUMNS['reviews'] + (
+            ('service_store', 'uuid', True),
+        ),
+    },
+    table_privileges={
+        f'reviewer_execution_{table}': CurrentReviewerRecords.schema_policy.table_privileges[table]
+        for table in ('configuration', 'account', 'reviews')
+    },
+    updates={
+        f'reviewer_execution_{table}': CurrentReviewerRecords.schema_policy.updates[table]
+        for table in ('configuration', 'account', 'reviews')
+    },
+    policies=(
+        (
+            'reviewer_execution_account',
+            'reviewer_execution_account_role_isolation',
+            'PERMISSIVE',
+            '{public}',
+            'ALL',
+            '(EXISTS ( SELECT 1 FROM reviewer_execution_configuration cfg '
+            'WHERE (((CURRENT_USER = cfg.runtime_role) OR (CURRENT_USER = cfg.operator_role)) '
+            'AND (cfg.service_store = reviewer_execution_account.service_store))))',
+            '(EXISTS ( SELECT 1 FROM reviewer_execution_configuration cfg '
+            'WHERE (((CURRENT_USER = cfg.runtime_role) OR (CURRENT_USER = cfg.operator_role)) '
+            'AND (cfg.service_store = reviewer_execution_account.service_store))))',
+        ),
+        (
+            'reviewer_execution_configuration',
+            'reviewer_execution_configuration_role_isolation',
+            'PERMISSIVE',
+            '{public}',
+            'ALL',
+            '((runtime_role = CURRENT_USER) OR (operator_role = CURRENT_USER))',
+            '((runtime_role = CURRENT_USER) OR (operator_role = CURRENT_USER))',
+        ),
+        (
+            'reviewer_execution_reviews',
+            'reviewer_execution_reviews_role_isolation',
+            'PERMISSIVE',
+            '{public}',
+            'ALL',
+            '(EXISTS ( SELECT 1 FROM reviewer_execution_configuration cfg '
+            'WHERE ((cfg.runtime_role = CURRENT_USER) '
+            'AND (cfg.service_store = reviewer_execution_reviews.service_store))))',
+            '(EXISTS ( SELECT 1 FROM reviewer_execution_configuration cfg '
+            'WHERE ((cfg.runtime_role = CURRENT_USER) '
+            'AND (cfg.service_store = reviewer_execution_reviews.service_store))))',
+        ),
+    ),
+    checked_functions=(
+        'reviewer_execution_service_store',
+        'reviewer_execution_preserve_service_binding',
+        'reviewer_execution_preserve_account_binding',
+        'reviewer_execution_preserve_execution_provenance',
+        'reviewer_execution_preserve_namespace_lifecycle',
+        'reviewer_execution_preserve_audit_acknowledgement',
+        'reviewer_execution_require_delete_phase',
+    ),
+    executable_functions=('node.reviewer_execution_service_store()',),
+    triggers=(
+        ('reviewer_execution_account', 'O', 'reviewer_execution_preserve_account_binding', False),
+        ('reviewer_execution_account', 'O', 'reviewer_execution_preserve_execution_provenance', False),
+        ('reviewer_execution_account', 'O', 'reviewer_execution_preserve_namespace_lifecycle', False),
+        ('reviewer_execution_configuration', 'O', 'reviewer_execution_preserve_service_binding', False),
+        ('reviewer_execution_reviews', 'O', 'reviewer_execution_preserve_audit_acknowledgement', False),
+        ('reviewer_execution_reviews', 'O', 'reviewer_execution_require_delete_phase', False),
+    ),
+    catalog_fingerprint='0f7a57d4e3548e272fd8c6f1e948e15b3d46f945d6c5c5087f44e2820ea2ed9e',
+    refusal=REVIEWER_REFUSAL,
+)
+
+
+class UnifiedReviewerRecords(CurrentReviewerRecords):
+    """Unified ``node.reviewer_execution_*`` adapter scoped by store RLS."""
+
+    _schema = 'node'
+    _config_table = 'node.reviewer_execution_configuration'
+    _account_table = 'node.reviewer_execution_account'
+    _reviews_table = 'node.reviewer_execution_reviews'
+    unified_schema_policy = _UNIFIED_REVIEWER_EXECUTION_SPEC
+
+    def _verify_schema(self, db):
+        verify_unified_service_schema_once(
+            db,
+            self.role,
+            _UNIFIED_REVIEWER_EXECUTION_SPEC,
+            (self.database_identity, self.service_store, self.epoch),
+        )
+
+    def _prepare_query(self, statement):
+        return _rewrite_reviewer_execution_sql(statement)
 
 
 class CurrentHostGateRecords(PostgreSQLHostGateRecords):

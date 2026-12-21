@@ -52,8 +52,8 @@ class NamespaceLifecycle:
             str(records.service_store if self.reviewer_binding else records.admission_store), records.epoch,
             str(records.store), owner['tenant'], owner['subject'], owner['workspace'], run,
             records.identity if self.reviewer_binding else None)
-        self.table = 'account' if self.reviewer_binding else 'configuration'
-        self.tables = ('reviews',) if self.reviewer_binding else MODEL_TABLES
+        self.table = getattr(records, '_account_table', 'account') if self.reviewer_binding else 'configuration'
+        self.tables = (getattr(records, '_reviews_table', 'reviews'),) if self.reviewer_binding else MODEL_TABLES
         with self._transaction() as db:
             self._binding(db)
 
@@ -76,7 +76,7 @@ class NamespaceLifecycle:
     def _binding(self, db):
         scope = self.scope
         if self.reviewer_binding:
-            row = db.execute('SELECT lifecycle_binding FROM account WHERE store=%s', (scope.namespace,)).fetchone()
+            row = db.execute(f'SELECT lifecycle_binding FROM {self.table} WHERE store=%s', (scope.namespace,)).fetchone()
             from .reviewer_database import reviewer_namespace
             if (row is None or row[0] != encoded(self.reviewer_binding)
                     or scope.namespace != reviewer_namespace(scope.service_store, scope.reviewer_identity)):
@@ -135,13 +135,13 @@ class NamespaceLifecycle:
         missing_provenance=False
         if self.reviewer_binding:
             from .reviewer_execution_provenance import checked_execution_provenance
-            row=db.execute('SELECT execution_provenance FROM account WHERE store=%s',(store,)).fetchone()
+            row=db.execute(f'SELECT execution_provenance FROM {self.table} WHERE store=%s',(store,)).fetchone()
             if row is None:raise ProviderDenied(REFUSAL)
             provenance=checked_execution_provenance(row[0],self.records.identity)
             missing_provenance=provenance is None
             projected=provenance is not None and provenance['kind'] not in ('scripted-no-provider','unprojected-provider')
-        checks = ((Block.PENDING, 'reviews', "terminal<>1 OR state NOT IN ('completed','denied','failed','unknown')"),
-                  (Block.UNRESOLVED, 'reviews', "state='unknown'")) if self.reviewer_binding else (
+        checks = ((Block.PENDING, self.tables[0], "terminal<>1 OR state NOT IN ('completed','denied','failed','unknown')"),
+                  (Block.UNRESOLVED, self.tables[0], "state='unknown'")) if self.reviewer_binding else (
             (Block.PENDING, 'calls', "state NOT IN ('completed','failed','canceled','denied','unknown')"),
             (Block.PENDING, 'rounds', "state NOT IN ('completed','failed','canceled','denied','unknown','tool_results_required','continuation_required','round_limit')"),
             (Block.PENDING, 'round_turns', "state='active'"),

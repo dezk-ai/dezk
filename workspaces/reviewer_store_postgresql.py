@@ -23,6 +23,10 @@ class PostgreSQLReviewerRecords:
     # A store of one schema version names its version and schema policy (service_schema_current.CurrentReviewerRecords);
     # this base keeps no store of its own (the open edition reads only version 2).
     schema_version = schema_policy = None
+    _schema = 'reviewer_execution'
+    _config_table = 'configuration'
+    _account_table = 'account'
+    _reviews_table = 'reviews'
     def __init__(self,connect,*,database_identity,service_store,store,runtime_role,identity,
                  budget,capacity,performance_enabled,epoch=1):
         if (self.schema_policy is None or not callable(connect) or type(runtime_role) is not str or not re.fullmatch('[a-z][a-z0-9_]{0,62}',runtime_role)
@@ -54,6 +58,12 @@ class PostgreSQLReviewerRecords:
             raise ProviderDenied(REFUSAL)
         self.operations=(*self.operations,operations)
 
+    def _verify_schema(self,db):
+        verify_service_schema_once(db,self.role,self.schema_policy,(self.database_identity,self.service_store,self.epoch))
+
+    def _prepare_query(self,statement):
+        return statement
+
     @contextmanager
     def transaction(self,*,readonly=False):
         self._thread_check()
@@ -69,15 +79,18 @@ class PostgreSQLReviewerRecords:
             db.isolation_level=IsolationLevel.REPEATABLE_READ if readonly else IsolationLevel.READ_COMMITTED
             db.read_only=True if readonly else None
             with db.transaction():
-                db.execute(transaction_settings('reviewer_execution'))
+                db.execute(transaction_settings(self._schema))
                 # The catalog check runs on the first transaction of the
                 # process, which the constructor opens; supported schema and
                 # grant changes stop the services. The service binding and the
                 # run account stay checked in each transaction, in one statement.
-                verify_service_schema_once(db,self.role,self.schema_policy,(self.database_identity,self.service_store,self.epoch))
-                rows=db.execute('SELECT c.database_identity,c.service_store,c.epoch,c.schema_version,c.runtime_role,'
-                    'a.identity,a.initial_budget,a.capacity,a.performance_enabled FROM configuration c, account a '
-                    'WHERE a.store=%s'+('' if readonly else ' FOR UPDATE OF a'),(self.store,)).fetchall()
+                self._verify_schema(db)
+                rows=db.execute(
+                    f'SELECT c.database_identity,c.service_store,c.epoch,c.schema_version,c.runtime_role,'
+                    f'a.identity,a.initial_budget,a.capacity,a.performance_enabled FROM {self._config_table} c, '
+                    f'{self._account_table} a WHERE c.service_store=%s AND a.store=%s'
+                    +('' if readonly else ' FOR UPDATE OF a'),
+                    (self.service_store,self.store)).fetchall()
                 if rows!=[(self.database_identity,self.service_store,self.epoch,self.schema_version,self.role,
                            self.identity,self.budget,self.capacity,self.performance_enabled)]:raise ProviderDenied(REFUSAL)
                 self._db=db
@@ -94,7 +107,7 @@ class PostgreSQLReviewerRecords:
         if self._db is None or not isinstance(operation,self.operations):raise ProviderDenied(REFUSAL)
         try:
             with self._db.cursor() as cursor:
-                cursor.execute(operation.value,(*parameters,self.store))
+                cursor.execute(self._prepare_query(operation.value),(*parameters,self.store))
                 return AuditRows(cursor.fetchall() if cursor.description else [],cursor.rowcount)
         except (psycopg.Error,OSError):raise ProviderDenied(REFUSAL) from None
 

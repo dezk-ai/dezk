@@ -483,6 +483,301 @@ print('Protected reviewer profile, verified TLS, two slots, and no SQLite: passe
         self.assertEqual(self.ledger.review_usage()['remaining'],98000)
         self.assertEqual(self.ledger.review_usage()['reviews'],1)
 
+        # Unified node.reviewer_execution_* schema detection, store RLS isolation, operator allocation, and fail-closed verification.
+        import json, subprocess
+        from scripts.published_reviewer_fixture import reviewer_budget, reviewer_profile
+        from scripts.reviewer_database_allocate import insert_account
+        from scripts.reviewer_database_launcher import check_service
+        from .reviewer_database import ReviewerConnectionFactory, ReviewerDatabaseProfile, reviewer_namespace
+        from .reviewer_transport import _digest
+        from .service_schema_current import UnifiedReviewerRecords
+        from .runtime_postgresql_schema import detect_unified_service_schema
+        from testing.postgresql_test_support import create_database, root_python_command
+        from testing.unified_node_schema_test_support import reviewer_execution_ddl
+
+        self.assertFalse(detect_unified_service_schema(
+            self.connect, target_schema='node', target_table='reviewer_execution_configuration',
+            legacy_schema='reviewer_execution', legacy_table='configuration', refusal=CurrentReviewerRecords.schema_policy.refusal,
+        ))
+        u_db = 'u_rev_' + uuid4().hex
+        u_role_1 = 'u_rev_' + uuid4().hex[:16]
+        u_role_2 = 'u_rev_' + uuid4().hex[:16]
+        u_op_1 = 'u_rop_' + uuid4().hex[:16]
+        u_op_2 = 'u_rop_' + uuid4().hex[:16]
+        u_anchor_1 = str(uuid4())
+        u_anchor_2 = str(uuid4())
+        self.admin.execute(create_database(u_db))
+        for role in (u_role_1, u_role_2, u_op_1, u_op_2):
+            self.admin.execute(
+                sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION').format(
+                    sql.Identifier(role), sql.Literal(self.password),
+                )
+            )
+
+        def _cleanup_unified_reviewer():
+            self.admin.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(u_db)))
+            for role in (u_role_1, u_role_2, u_op_1, u_op_2):
+                self.admin.execute(sql.SQL('DROP ROLE IF EXISTS {}').format(sql.Identifier(role)))
+
+        self.addCleanup(_cleanup_unified_reviewer)
+
+        def _u_connect(role):
+            params = self.params | dict(user=role, password=self.password, dbname=u_db, autocommit=True, connect_timeout=5)
+            return psycopg.connect(**params)
+
+        with psycopg.connect(**(self.params | dict(dbname=u_db, autocommit=True))) as setup_db:
+            setup_db.execute(sql.SQL('REVOKE ALL ON DATABASE {} FROM PUBLIC').format(sql.Identifier(u_db)))
+            setup_db.execute('REVOKE ALL ON SCHEMA public FROM PUBLIC')
+            setup_db.execute('CREATE SCHEMA node')
+            setup_db.execute('REVOKE ALL ON SCHEMA node FROM PUBLIC')
+            for stmt in reviewer_execution_ddl():
+                setup_db.execute(stmt)
+            for tbl in ('reviewer_execution_configuration', 'reviewer_execution_account', 'reviewer_execution_reviews'):
+                setup_db.execute(f'ALTER TABLE node.{tbl} ENABLE ROW LEVEL SECURITY')
+                setup_db.execute(f'ALTER TABLE node.{tbl} FORCE ROW LEVEL SECURITY')
+            setup_db.execute(
+                'CREATE POLICY reviewer_execution_configuration_role_isolation ON node.reviewer_execution_configuration '
+                'AS PERMISSIVE FOR ALL USING (runtime_role = current_user OR operator_role = current_user) '
+                'WITH CHECK (runtime_role = current_user OR operator_role = current_user)'
+            )
+            setup_db.execute(
+                'CREATE POLICY reviewer_execution_account_role_isolation ON node.reviewer_execution_account '
+                'AS PERMISSIVE FOR ALL '
+                'USING (EXISTS (SELECT 1 FROM node.reviewer_execution_configuration cfg '
+                'WHERE (current_user = cfg.runtime_role OR current_user = cfg.operator_role) '
+                'AND cfg.service_store = node.reviewer_execution_account.service_store)) '
+                'WITH CHECK (EXISTS (SELECT 1 FROM node.reviewer_execution_configuration cfg '
+                'WHERE (current_user = cfg.runtime_role OR current_user = cfg.operator_role) '
+                'AND cfg.service_store = node.reviewer_execution_account.service_store))'
+            )
+            setup_db.execute(
+                'CREATE POLICY reviewer_execution_reviews_role_isolation ON node.reviewer_execution_reviews '
+                'AS PERMISSIVE FOR ALL '
+                'USING (EXISTS (SELECT 1 FROM node.reviewer_execution_configuration cfg '
+                'WHERE cfg.runtime_role = current_user AND cfg.service_store = node.reviewer_execution_reviews.service_store)) '
+                'WITH CHECK (EXISTS (SELECT 1 FROM node.reviewer_execution_configuration cfg '
+                'WHERE cfg.runtime_role = current_user AND cfg.service_store = node.reviewer_execution_reviews.service_store))'
+            )
+            for role in (u_role_1, u_role_2):
+                setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(role)))
+                setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA node TO {}').format(sql.Identifier(role)))
+                setup_db.execute(sql.SQL('GRANT EXECUTE ON FUNCTION node.reviewer_execution_service_store() TO {}').format(sql.Identifier(role)))
+                for tbl in ('configuration', 'account', 'reviews'):
+                    rights = sorted(CurrentReviewerRecords.schema_policy.table_privileges[tbl])
+                    if rights:
+                        setup_db.execute(sql.SQL(f'GRANT {", ".join(rights)} ON node.reviewer_execution_{tbl} TO {{}}').format(sql.Identifier(role)))
+                    updates = sorted(CurrentReviewerRecords.schema_policy.updates[tbl])
+                    if updates:
+                        setup_db.execute(sql.SQL(f'GRANT UPDATE ({", ".join(updates)}) ON node.reviewer_execution_{tbl} TO {{}}').format(sql.Identifier(role)))
+            for op_role in (u_op_1, u_op_2):
+                setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(op_role)))
+                setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA node TO {}').format(sql.Identifier(op_role)))
+                setup_db.execute(sql.SQL('GRANT SELECT ON node.reviewer_execution_configuration TO {}').format(sql.Identifier(op_role)))
+                setup_db.execute(sql.SQL('GRANT INSERT ON node.reviewer_execution_account TO {}').format(sql.Identifier(op_role)))
+                setup_db.execute(sql.SQL('GRANT EXECUTE ON FUNCTION node.reviewer_execution_service_store() TO {}').format(sql.Identifier(op_role)))
+            for anchor, role, op_role in ((u_anchor_1, u_role_1, u_op_1), (u_anchor_2, u_role_2, u_op_2)):
+                setup_db.execute(
+                    'INSERT INTO node.reviewer_execution_configuration VALUES(true,%s,%s,1,2,%s,%s)',
+                    (self.identity, anchor, role, op_role),
+                )
+
+            u_conn_1 = lambda: _u_connect(u_role_1)
+            self.assertTrue(detect_unified_service_schema(
+                u_conn_1, target_schema='node', target_table='reviewer_execution_configuration',
+                legacy_schema='reviewer_execution', legacy_table='configuration', refusal=CurrentReviewerRecords.schema_policy.refusal,
+            ))
+
+            # Seed one account per service_store and verify UnifiedReviewerRecords + cross-store RLS isolation.
+            from scripts.reviewer_execution_provenance import execution_provenance
+            from .namespace_retirement import encoded
+            budget_value = reviewer_budget(dict(review_token_budget=100000))
+            exec_cfg_1 = dict(binding=self.binding, review_model=None, review_token_budget=budget_value)
+            u_profile_1 = reviewer_profile(exec_cfg_1)
+            acct_identity_1 = _digest(dict(binding=self.binding, profile=u_profile_1))
+            u_store_1 = reviewer_namespace(u_anchor_1, acct_identity_1)
+            binding_2 = deepcopy(self.binding)
+            binding_2['run'] = str(uuid4())
+            exec_cfg_2 = dict(binding=binding_2, review_model=None, review_token_budget=budget_value)
+            acct_identity_2 = _digest(dict(binding=binding_2, profile=reviewer_profile(exec_cfg_2)))
+            u_store_2 = reviewer_namespace(u_anchor_2, acct_identity_2)
+            prov_1 = execution_provenance(exec_cfg_1)
+            prov_2 = execution_provenance(exec_cfg_2)
+            setup_db.execute(
+                'INSERT INTO node.reviewer_execution_account(service_store,store,identity,initial_budget,available,capacity,performance_enabled,lifecycle_binding,execution_provenance) '
+                'VALUES(%s,%s,%s,100000,100000,4,false,%s,%s)',
+                (u_anchor_1, u_store_1, acct_identity_1, encoded(self.binding), encoded(prov_1)),
+            )
+            setup_db.execute(
+                'INSERT INTO node.reviewer_execution_account(service_store,store,identity,initial_budget,available,capacity,performance_enabled,lifecycle_binding,execution_provenance) '
+                'VALUES(%s,%s,%s,100000,100000,4,false,%s,%s)',
+                (u_anchor_2, u_store_2, acct_identity_2, encoded(binding_2), encoded(prov_2)),
+            )
+            forget_verified_schemas()
+            u_rec = UnifiedReviewerRecords(
+                u_conn_1, database_identity=self.identity, service_store=u_anchor_1,
+                store=u_store_1, runtime_role=u_role_1, identity=acct_identity_1,
+                budget=100000, capacity=4, performance_enabled=False,
+            )
+            u_ledger = ReviewerExecutionLedger.from_records(u_rec, binding=self.binding, profile=u_profile_1)
+            try:
+                u_rec.check_execution_provenance(lambda: prov_1)
+                u_ledger.reserve(self.request, 2000)
+                u_ledger.attempt(self.request)
+                u_ledger.finish(self.request, 'completed', result=self.result(), usage=dict(input_tokens=20, output_tokens=10))
+                self.assertEqual(u_ledger.review_usage()['remaining'], 99970)
+                with _u_connect(u_role_1) as db1:
+                    self.assertEqual(db1.execute('SELECT count(*) FROM node.reviewer_execution_configuration').fetchone()[0], 1)
+                    self.assertEqual(db1.execute('SELECT count(*) FROM node.reviewer_execution_account').fetchone()[0], 1)
+                with _u_connect(u_role_2) as db2:
+                    self.assertEqual(db2.execute('SELECT count(*) FROM node.reviewer_execution_configuration').fetchone()[0], 1)
+                    self.assertEqual(db2.execute('SELECT count(*) FROM node.reviewer_execution_account').fetchone()[0], 1)
+            finally:
+                u_ledger.close()
+            u_rec_lc = UnifiedReviewerRecords(
+                u_conn_1, database_identity=self.identity, service_store=u_anchor_1,
+                store=u_store_1, runtime_role=u_role_1, identity=acct_identity_1,
+                budget=100000, capacity=4, performance_enabled=False,
+            )
+            try:
+                lifecycle = u_rec_lc.lifecycle(binding=self.binding)
+                self.assertEqual(lifecycle.status().state.value, 'open')
+                self.assertEqual(lifecycle.close_namespace().state.value, 'closed')
+            finally:
+                u_rec_lc.close()
+
+            # Non-root in-process factory + check_service + insert_account verification (always runs in CI).
+            class _LocalReviewerFactory(ReviewerConnectionFactory):
+                def __init__(self, profile, connect):
+                    self.profile = profile
+                    self._connect = connect
+                    self._unified = None
+                    self._closed = False
+
+                def __call__(self):
+                    return self._connect()
+
+                def release(self, connection):
+                    connection.close()
+
+            binding_4 = deepcopy(self.binding)
+            binding_4['run'] = str(uuid4())
+            exec_cfg_4 = dict(binding=binding_4, review_model=None, review_token_budget=budget_value)
+            u_profile_4 = reviewer_profile(exec_cfg_4)
+            acct_id_4 = _digest(dict(binding=binding_4, profile=u_profile_4))
+            ns_4 = reviewer_namespace(u_anchor_2, acct_id_4)
+            rev_prof = ReviewerDatabaseProfile(
+                database=u_db, user=u_role_2, password=self.password, host=self.params['host'],
+                port=int(self.params['port']), sslrootcert=str(dezk_env.get('DEZK_TEST_POSTGRESQL_CA') or ''),
+                database_identity=self.identity, store=u_anchor_2, epoch=1, budget_directory='/unused', schema_version=2,
+            )
+            u_factory = _LocalReviewerFactory(rev_prof, lambda: _u_connect(u_role_2))
+            self.assertTrue(u_factory.is_unified())
+            self.assertIs(u_factory.records_type(), UnifiedReviewerRecords)
+            check_service(u_factory)
+            with _u_connect(u_op_2) as op_conn:
+                insert_account(
+                    op_conn, u_factory.profile,
+                    'INSERT INTO node.reviewer_execution_account(service_store,store,identity,initial_budget,available,capacity,performance_enabled,lifecycle_binding,execution_provenance) '
+                    'VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                    (u_anchor_2, ns_4, acct_id_4, budget_value, budget_value, 4, False, encoded(binding_4), encoded(execution_provenance(exec_cfg_4))),
+                    unified=True,
+                )
+            forget_verified_schemas()
+            opened_4 = u_factory.open_backend(
+                binding=binding_4, model_profile=u_profile_4, budget=budget_value, capacity=4, performance_enabled=False,
+            )
+            try:
+                self.assertIsInstance(opened_4, UnifiedReviewerRecords)
+            finally:
+                opened_4.close()
+
+            # Root ReviewerConnectionFactory + check_service + allocate_account on unified schema when root qualification is enabled.
+            if dezk_env.get('DEZK_NATIVE_REVIEWER_PROFILE') == '1':
+                binding_3 = deepcopy(self.binding)
+                binding_3['run'] = str(uuid4())
+                exec_cfg_3 = dict(binding=binding_3, review_model=None, review_token_budget=budget_value)
+                alloc_req = CurrentReviewerRecords.allocation_request(
+                    dict(binding=binding_3, profile=reviewer_profile(exec_cfg_3), budget=100000, capacity=4, performance_enabled=False),
+                    lambda: exec_cfg_3,
+                )
+                root_payload = dict(
+                    database=u_db, user=u_role_2, password=self.password, port=int(self.params['port']),
+                    database_identity=self.identity, store=u_anchor_2,
+                    certificate=Path(dezk_env.require('DEZK_TEST_POSTGRESQL_CA')).read_text(),
+                    root=str(Path(__file__).resolve().parents[1]),
+                    operator_user=u_op_2, operator_password=self.password,
+                    alloc_request=alloc_req, profile_fields=self.profile_fields,
+                )
+                root_program = r'''import json, os, sys, tempfile
+from pathlib import Path
+value = json.load(sys.stdin); sys.path.insert(0, value.pop('root'))
+from workspaces.reviewer_database import ReviewerConnectionFactory, read_reviewer_profile
+from workspaces.service_schema_current import UnifiedReviewerRecords
+from scripts.model_ledger_allocate import connect
+from scripts.reviewer_database_launcher import check_service
+from scripts.reviewer_database_allocate import allocate_account
+assert os.geteuid() == 0
+op_user = value.pop('operator_user'); op_pass = value.pop('operator_password')
+alloc_req = value.pop('alloc_request'); fields = value.pop('profile_fields')
+with tempfile.TemporaryDirectory(prefix='unified-reviewer-') as d:
+ root = Path(d); root.chmod(0o711)
+ ca = root / 'ca.crt'; ca.write_text(value.pop('certificate')); ca.chmod(0o644)
+ budget = root / (value['database_identity'] + '-' + value['store'] + '-1'); budget.mkdir(mode=0o700)
+ for n in ('0', '1'): (budget / n).touch(mode=0o600)
+ prof = value | dict(schema=1, service='reviewer-execution', host='127.0.0.1', sslrootcert=str(ca), epoch=1, budget_directory=str(budget)) | fields
+ rpath = root / 'runtime.json'; rpath.write_text(json.dumps(prof)); rpath.chmod(0o600)
+ opath = root / 'operator.json'; opath.write_text(json.dumps(prof | dict(user=op_user, password=op_pass))); opath.chmod(0o600)
+ alloc_dir = root / 'alloc'; alloc_dir.mkdir(mode=0o711); (alloc_dir / 'private').mkdir(mode=0o700)
+ fd = os.open(rpath, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+ ofd = os.open(opath, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+ try:
+  factory = ReviewerConnectionFactory(fd)
+  operator = read_reviewer_profile(ofd)
+  try:
+   assert factory.is_unified()
+   assert factory.records_type() is UnifiedReviewerRecords
+   check_service(factory)
+   with connect(operator) as db:
+    allocate_account(db, factory, alloc_req, directory=alloc_dir)
+  finally:
+   factory.close()
+ finally:
+  os.close(fd); os.close(ofd)
+print('unified-reviewer-root-ok')
+'''
+                cmd, c_env = root_python_command('-I', '-c', root_program)
+                res = subprocess.run(cmd, input=json.dumps(root_payload), text=True, capture_output=True, timeout=30, env=c_env)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn('unified-reviewer-root-ok', res.stdout)
+
+            # Tampering with unified policy, constraint, or function fails closed.
+            setup_db.execute('CREATE POLICY evil_rev_allow ON node.reviewer_execution_reviews FOR SELECT USING (true)')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedReviewerRecords(
+                    u_conn_1, database_identity=self.identity, service_store=u_anchor_1,
+                    store=u_store_1, runtime_role=u_role_1, identity=acct_identity_1,
+                    budget=100000, capacity=4, performance_enabled=False,
+                )
+            setup_db.execute('DROP POLICY evil_rev_allow ON node.reviewer_execution_reviews')
+            setup_db.execute('ALTER TABLE node.reviewer_execution_reviews DROP CONSTRAINT node_reviewer_reviews_c3')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedReviewerRecords(
+                    u_conn_1, database_identity=self.identity, service_store=u_anchor_1,
+                    store=u_store_1, runtime_role=u_role_1, identity=acct_identity_1,
+                    budget=100000, capacity=4, performance_enabled=False,
+                )
+            setup_db.execute('ALTER TABLE node.reviewer_execution_reviews ADD CONSTRAINT node_reviewer_reviews_c3 CHECK (terminal IN (0, 1))')
+            setup_db.execute('CREATE OR REPLACE FUNCTION node.reviewer_execution_service_store() RETURNS UUID LANGUAGE sql STABLE SET search_path = pg_catalog AS $$ SELECT NULL::uuid $$')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedReviewerRecords(
+                    u_conn_1, database_identity=self.identity, service_store=u_anchor_1,
+                    store=u_store_1, runtime_role=u_role_1, identity=acct_identity_1,
+                    budget=100000, capacity=4, performance_enabled=False,
+                )
+
 
 class MemoryReviewerRefusalTests(ReviewerRefusalCases, SimpleTestCase):
     """The shared refusal cases against the in-memory reviewer records."""
