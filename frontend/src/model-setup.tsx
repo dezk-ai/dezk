@@ -537,7 +537,7 @@ function KeyChoice({data,provider,required,managedAuto=false,url,providerLabel,e
   const normalizedLabel=(providerLabel||'').trim().toLowerCase();
   const matchedNameKey=normalizedLabel ? usable.find(key=>key.name.trim().toLowerCase()===normalizedLabel)?.id : undefined;
   const managedActiveKey=usable.find(key=>key.managed)?.id ?? matchedNameKey ?? matchedEndpointKey ?? '';
-  const boundIsManaged=Boolean(bound && (keys.find(key=>key.id===bound)?.managed || bound===managedActiveKey));
+  const boundIsManaged=Boolean(bound && (usable.some(key=>key.id===bound && key.managed) || bound===managedActiveKey));
   const managedChoice=boundIsManaged ? (bound ?? '') : managedActiveKey;
   const autoChoice=matchedEndpointKey ?? matchedNameKey ?? usable.find(key=>key.default)?.id ?? usable[0]?.id ?? (required && data.can_register_keys ? 'new' : '');
   const initial=drafted?.model_key!==undefined ? drafted.model_key : editing ? (bound ?? '') : autoChoice;

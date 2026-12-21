@@ -6913,9 +6913,18 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
       portal_tab:'overview',portal_tab_label:'Manage in Overview',key_managed:true,has_key:true,
       models:{enabled:true,model:'anthropic/claude-sonnet-5.5'},voice:{mode:'off',dictation:false,read_aloud:false},
       web_search:{available:true,mode:'off',has_key:false,provider_label:''}};
-    raw.model_keys=[...raw.model_keys,{id:'key-managed',name:'Dezk Managed AI',provider:'openai',provider_label:'OpenAI-compatible',
-      default:false,managed:true,state:'active',version:1,key_id:'dezk_gw_test1',workspace:'managed',registered:'today by Admin',models:[],stale_models:[]}];
-    raw.endpoints=[...raw.endpoints,{id:'endpoint-openrouter',label:'Company OpenRouter',kind:'openai',
+    raw.model_keys=[...raw.model_keys,
+      {id:'key-managed-retired',name:'Dezk Managed AI',provider:'openai',provider_label:'OpenAI-compatible',
+        default:false,managed:true,state:'retired',version:1,key_id:'dezk_gw_old',workspace:'managed',registered:'yesterday by Admin',models:[],stale_models:[]},
+      {id:'key-managed',name:'Dezk Managed AI',provider:'openai',provider_label:'OpenAI-compatible',
+        default:false,managed:true,state:'active',version:1,key_id:'dezk_gw_test1',workspace:'managed',registered:'today by Admin',models:[],stale_models:[]}];
+    raw.endpoints=[...raw.endpoints,
+      {id:'endpoint-managed-retired',label:'Legacy Managed Model',kind:'openai',
+        kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://managed-ai.example.test/v1',model:'anthropic/claude-sonnet-5',
+        context_tokens:131072,max_output_tokens:2048,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,
+        digest:'',test_text:'',tested:'',key:{id:'key-managed-retired',version:1,state:'Retired',named_key:'key-managed-retired',name:'Dezk Managed AI'},
+        registered:'yesterday by Admin',actions:{select:'/models/select',test:'/models/test',enable:'/models/mr/enable',remove:'/models/mr/remove'}},
+      {id:'endpoint-openrouter',label:'Company OpenRouter',kind:'openai',
       kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://openrouter.ai/api',model:'openai/gpt-5',
       context_tokens:131072,max_output_tokens:2048,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,
       digest:'',test_text:'',tested:'',key:{id:'key-lab',version:1,state:'Active',named_key:'key-lab',name:'lab vLLM'},
@@ -6965,6 +6974,9 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await page.locator('#model-box-endpoint-endpoint-openrouter').getByRole('button',{name:'Edit'}).click();
   await page.locator('#model-box-endpoint-endpoint-openrouter').getByLabel('Provider').selectOption('dezk-managed-ai');
   await expect(page.locator('#model-box-endpoint-endpoint-openrouter input[name="model_key"]')).toHaveValue('key-managed');
+  await page.locator('#model-box-endpoint-endpoint-managed-retired > details > summary').click();
+  await page.locator('#model-box-endpoint-endpoint-managed-retired').getByRole('button',{name:'Edit'}).click();
+  await expect(page.locator('#model-box-endpoint-endpoint-managed-retired input[name="model_key"]')).toHaveValue('key-managed');
 });
 
 test('Models Add has Cancel, and a new display name submits without asking',async({page})=>{
