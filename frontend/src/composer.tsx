@@ -10,7 +10,7 @@ import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
 import {MicButton, clearDictationNotice, playVoiceSendCue, useVoiceListening, voiceMode} from './dictation';
 import {hasModelLogo} from './model-logo';
-import {Badge, badgeText, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, RateLine, rateText, useCurrentModelPicker} from './model-pill';
+import {Badge, badgeText, hasRates, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, RateLine, rateText, useCurrentModelPicker} from './model-pill';
 import {extensionText} from './slots';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
@@ -496,28 +496,32 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       <div ref={modelListRef} className="promptbar-model-list" onMouseLeave={() => setModelHovered(null)}>
         <span aria-hidden="true" className="promptbar-glide"
           style={{top: modelBox?.top ?? 0, height: modelBox?.height ?? 0, opacity: modelBox && modelHovered !== null ? 1 : 0}}/>
-        {rankedModels.map(({item: choice, matched}, index) => <button key={choice.key} type="button" role="option" aria-selected={(modelPending ?? modelPicker.current) === choice.key}
-          aria-label={choice.label + (choice.key === modelPicker.default ? ' (default)' : '') + (badgeText(choice, 'word') ? ', ' + badgeText(choice, 'word') : '')}
-          ref={el => { modelRowRefs.current[index] = el; }} disabled={modelBusy || offline}
-          className={'promptbar-model-row' + (!matched ? ' is-dimmed' : '')}
-          onMouseDown={event => event.preventDefault()} onMouseEnter={() => setModelHovered(index)}
-          onClick={async () => {
-            if (choice.key === modelPicker.current) { setModelOpen(false); input.current?.focus(); return; }
-            const ok = await pickModel(choice.key);
-            if (ok) { setModelOpen(false); input.current?.focus(); }
-          }}>
-          {anyModelLogo && <span className="model-option-logo"><PickerModelLogo picker={modelPicker} modelKey={choice.key}/></span>}
-          <span className="promptbar-model-row-body">
-            <span className="promptbar-model-row-top">
-              <span className="promptbar-model-row-name" title={choice.label + (choice.key === modelPicker.default ? ' (default)' : '')}>{choice.label}{choice.key === modelPicker.default ? ' (default)' : ''}</span>
-              <Badge model={choice} place="compact"/>
+        {rankedModels.map(({item: choice, matched}, index) => {
+          const displayName = choice.name || choice.label;
+          const labelWithDefault = displayName + (choice.key === modelPicker.default ? ' (default)' : '');
+          return <button key={choice.key} type="button" role="option" aria-selected={(modelPending ?? modelPicker.current) === choice.key}
+            aria-label={labelWithDefault + (badgeText(choice, 'word') ? ', ' + badgeText(choice, 'word') : '')}
+            ref={el => { modelRowRefs.current[index] = el; }} disabled={modelBusy || offline}
+            className={'promptbar-model-row' + (!matched ? ' is-dimmed' : '')}
+            onMouseDown={event => event.preventDefault()} onMouseEnter={() => setModelHovered(index)}
+            onClick={async () => {
+              if (choice.key === modelPicker.current) { setModelOpen(false); input.current?.focus(); return; }
+              const ok = await pickModel(choice.key);
+              if (ok) { setModelOpen(false); input.current?.focus(); }
+            }}>
+            {anyModelLogo && <span className="model-option-logo"><PickerModelLogo picker={modelPicker} modelKey={choice.key}/></span>}
+            <span className="promptbar-model-row-body">
+              <span className="promptbar-model-row-top">
+                <span className="promptbar-model-row-name" title={labelWithDefault}>{labelWithDefault}</span>
+                <Badge model={choice} place="compact"/>
+              </span>
+              {hasRates(choice.rates) && <span className="promptbar-model-row-meta" title={rateText(choice.rates, choice.tier)}><RateLine rates={choice.rates} tier={choice.tier}/></span>}
             </span>
-            <span className="promptbar-model-row-meta" title={rateText(choice.rates, choice.tier)}><RateLine rates={choice.rates} tier={choice.tier}/></span>
-          </span>
-          <span className={'promptbar-model-row-check' + ((modelPending ?? modelPicker.current) === choice.key ? ' on' : '')} aria-hidden="true">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-          </span>
-        </button>)}
+            <span className={'promptbar-model-row-check' + ((modelPending ?? modelPicker.current) === choice.key ? ' on' : '')} aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+            </span>
+          </button>;
+        })}
       </div>
       {modelPicker.choice_dropped && <p className="promptbar-model-note" role="status">The model you chose for this agent is no longer allowed, so it uses the default.</p>}
       {extensionText('model.picker-note') && <p className="promptbar-model-note">{extensionText('model.picker-note')}</p>}

@@ -28,6 +28,10 @@ export {EFFORT_NAMES};
 const API = '/account/model/api/';
 const REFRESH_MS = 60_000;
 // The CSRF cookie is HttpOnly, so the token comes from the page.
+export function hasRates(rates: ModelChoice['rates']): rates is NonNullable<ModelChoice['rates']> {
+  return Boolean(rates && (rates.input !== null || rates.output !== null));
+}
+
 /** The cost tier, then the estimated dollars per million tokens, input and output; "not metered" without rates. */
 export function rateText(rates: ModelChoice['rates'], tier?: string) {
   if (!rates) return 'not metered';
@@ -271,7 +275,7 @@ export function CostTier({tier, className = ''}: {tier?: string; className?: str
 
 /** Formatted rate line with styled fixed-width cost slots when a tier is present. */
 export function RateLine({rates, tier}: {rates: ModelChoice['rates']; tier?: string}) {
-  if (!rates || (rates.input === null && rates.output === null)) return <>not metered</>;
+  if (!hasRates(rates)) return null;
   return <>{tier ? <><CostTier tier={tier}/>{' · '}</> : null}{rateText(rates)}</>;
 }
 
@@ -326,14 +330,17 @@ export function ModelPill() {
       <p><strong>Model for this agent</strong></p>
       <p className="muted">Your groups allow these models. The change applies from this agent's next turn, in chats, routines and rooms. Each of your agents has its own.</p>
       {value.choice_dropped && <p role="status">{DROPPED}</p>}
-      <div role="radiogroup" aria-label="Models">{rankModelChoices(value.choices, '').map(({item: choice}) =>
-        <label key={choice.key} className="check">
+      <div role="radiogroup" aria-label="Models">{rankModelChoices(value.choices, '').map(({item: choice}) => {
+        const displayName = choice.name || choice.label;
+        const labelWithDefault = displayName + (choice.key === value.default ? ' (default)' : '');
+        return <label key={choice.key} className="check">
           <input type="radio" name="bot-model" value={choice.key} checked={(pending ?? value.current) === choice.key} disabled={busy}
-            aria-label={choice.label + (choice.key === value.default ? ' (default)' : '') + (badgeText(choice, 'word') ? ', ' + badgeText(choice, 'word') : '')}
+            aria-label={labelWithDefault + (badgeText(choice, 'word') ? ', ' + badgeText(choice, 'word') : '')}
             onChange={() => void pick(choice.key)}/>
-          {' '}<ModelLogo model={choice.model}/>{choice.label}{choice.key === value.default ? ' (default)' : ''} <Badge model={choice} place="compact"/>
-          <span className="muted"> · <RateLine rates={choice.rates} tier={choice.tier}/></span>
-        </label>)}</div>
+          {' '}<ModelLogo model={choice.model}/>{labelWithDefault} <Badge model={choice} place="compact"/>
+          {hasRates(choice.rates) && <span className="muted"> · <RateLine rates={choice.rates} tier={choice.tier}/></span>}
+        </label>;
+      })}</div>
       {pending && <p role="status">Saving model choice…</p>}
       {error && <p role="alert">{error}</p>}
       {/* docs/editions.md (amendment of 2026-11-26): an extension may add a note under the choices; the open edition has none. */}
@@ -550,7 +557,7 @@ export function ModelSelect({
                   {item.key === picker.default && <span className="model-select-default">default</span>}
                   <Badge model={item} place="compact"/>
                 </span>
-                <span className="model-select-option-meta" title={rateText(item.rates, item.tier)}><RateLine rates={item.rates} tier={item.tier}/></span>
+                {hasRates(item.rates) && <span className="model-select-option-meta" title={rateText(item.rates, item.tier)}><RateLine rates={item.rates} tier={item.tier}/></span>}
               </span>
               <span className={'model-select-check' + (isCurrent ? ' on' : '')} aria-hidden="true">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
