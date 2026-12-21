@@ -474,6 +474,7 @@ Implementation choices of the retention (slice 2b, 2026-12-21):
 - An agent's deletion removes each ended job of the agent at once, also a job that finished or failed before.
   A job of the agent that ends after the deletion goes when it ends: at the host's copy of its stop, or at a wake that finds no agent.
   These removals read the state `deleted` of the agent.
+  Each pass also removes the ended jobs of a deleted agent, so it retries such a removal that did not complete.
 - A stop of a suspended agent ends its jobs with `agent-unavailable`; these jobs stay for their 7 days.
 - A member's erase already deletes the member's job rows and turns (`erase_member` and the member's turns).
 - The host deletes the controller jobs that ended 7 days ago, at most once an hour, from its job tick.

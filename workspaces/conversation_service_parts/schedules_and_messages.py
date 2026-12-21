@@ -460,8 +460,9 @@ class ScheduleAndMessageMixin:
     def remove_ended_jobs(self, now):
         """ADR 0316 retention: remove the jobs that ended 7 days ago, each with its hidden turn and then its row, so
         that no task or transcript stays after the record. Each pass removes at most ``JOB_REMOVE_LIMIT`` jobs. A
-        deleted agent's jobs go at once instead (``remove_deleted_agent_jobs``, ``remove_job_of_deleted_agent``);
-        a member's erase removes the member's jobs and turns on its own. An application guard."""
+        deleted agent's jobs go at once (``remove_deleted_agent_jobs``, ``remove_job_of_deleted_agent``); a pass
+        also removes each ended job of a deleted agent, so it retries one of these removals that did not complete.
+        A member's erase removes the member's jobs and turns on its own. An application guard."""
         from ..schedule_store import JOB_KEEP_SECONDS
         for row in self.schedules.agent_jobs_ended(now - JOB_KEEP_SECONDS):
             self._remove_job(row)

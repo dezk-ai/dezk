@@ -615,7 +615,8 @@ class ScheduleStore:
 
     @stored(readonly=True)
     def agent_jobs_ended(self, cutoff, *, limit=JOB_REMOVE_LIMIT):
-        """ADR 0316 retention: at most ``limit`` jobs that ended before ``cutoff``, oldest end first."""
+        """ADR 0316 retention: at most ``limit`` ended jobs, oldest end first, that ended before ``cutoff`` or whose
+        agent is deleted. So a pass retries a deleted agent's job whose removal at once did not complete."""
         if type(cutoff) not in (int, float) or not 0 < cutoff < 2**40 or type(limit) is not int or not 1 <= limit <= 256:
             raise ProviderDenied('Invalid job retention.')
         return [dict(row) for row in self.records.execute(ScheduleOperation.AGENT_JOB_ENDED_SELECT,
