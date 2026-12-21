@@ -66,6 +66,10 @@ FIRED_GRACE_SECONDS = 1800     # A fired schedule's authority stands this long, 
 # A model's list still names a schedule that ended this recently, so it can say
 # a routine was canceled rather than never set up (2026-10-11).
 RECALL_SECONDS = 7 * 86400
+# ADR 0316: an ended background job keeps its record, task and hidden turn this long; one pass removes at most
+# JOB_REMOVE_LIMIT of them.
+JOB_KEEP_SECONDS = 7 * 86400
+JOB_REMOVE_LIMIT = 32
 RECALL_BYTES = 2048            # Bytes of ended entries one list adds.
 RECALL_PROMPT = 160            # Characters of an ended entry's prompt.
 # A routine's optional short name, a label the owner or the model's
@@ -608,6 +612,21 @@ class ScheduleStore:
     def agent_job_woken(self, job, conversation, message):
         with self.records.transaction():
             self.records.execute(ScheduleOperation.AGENT_JOB_WOKEN_UPDATE, (conversation, message, job))
+
+    @stored(readonly=True)
+    def agent_jobs_ended(self, cutoff, *, limit=JOB_REMOVE_LIMIT):
+        """ADR 0316 retention: at most ``limit`` ended jobs, oldest end first, that ended before ``cutoff`` or with
+        ``agent-unavailable``; the caller removes the second kind only when the agent is deleted."""
+        if type(cutoff) not in (int, float) or not 0 < cutoff < 2**40 or type(limit) is not int or not 1 <= limit <= 256:
+            raise ProviderDenied('Invalid job retention.')
+        return [dict(row) for row in self.records.execute(ScheduleOperation.AGENT_JOB_ENDED_SELECT,
+                                                          (float(cutoff), limit)).fetchall()]
+
+    @stored()
+    def remove_agent_job(self, job):
+        """Delete one ended job's row, with its encrypted task; an unended job stays. Return whether it went."""
+        with self.records.transaction():
+            return self.records.execute(ScheduleOperation.AGENT_JOB_ENDED_DELETE, (_uuid(job, 'job'),)).rowcount == 1
 
     @stored()
     def agent_job_state(self, job, state, *, outcome=None, now=None):

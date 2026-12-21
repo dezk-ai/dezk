@@ -1462,6 +1462,21 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             host('job.state', id=stopping, state='stopped', outcome='agent-unavailable')
             self.assertEqual((job_rows()[stopping][0], job_rows()[stopping][3], host('job.due')),
                              ('stopped', 'agent-unavailable', []))
+            # ADR 0316 retention: an ended job keeps its row and hidden turn for 7 days. The stopped job of a
+            # suspended agent stays; that of a deleted agent goes at once. After 7 days each ended job goes, its
+            # hidden turn first.
+            live = lambda message: self.content_rows(
+                'SELECT count(*) FROM conversation_turns WHERE message=? AND expired_at IS NULL', (message,)).fetchone()[0]
+            self.assertEqual(live(woken['message']), 1)
+            for state, kept in (('suspended', True), ('deleted', False)):
+                with patch.object(service.content.bots, 'state', lambda owner, agent, state=state: state):
+                    host('job.due')
+                self.assertEqual(stopping in job_rows(), kept)
+            for late, rows in ((7 * 86400 - 60, {jobs[0], jobs[1], taken}), (7 * 86400 + 5402, set())):
+                with patch.object(service.content, 'wall', lambda late=late: time.time() + late):
+                    host('job.due')
+                self.assertEqual(set(job_rows()), rows)
+            self.assertEqual(live(woken['message']), 0)
             # Stop on the starting turn cancels a message that has not started.
             stopped = send(web)['delivery']
             self.user('cancel', conversation=conversation, message=self.context['message'])
