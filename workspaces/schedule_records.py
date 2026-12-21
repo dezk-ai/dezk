@@ -82,6 +82,10 @@ class ScheduleOperation(Enum):
         'b.id=j.agent AND b.tenant=j.tenant AND b.deleted IS NOT NULL)) ORDER BY ended LIMIT %s')
     AGENT_JOB_AGENT_ENDED_SELECT = (
         'SELECT * FROM agent_jobs WHERE tenant=%s AND subject=%s AND agent=%s AND ended IS NOT NULL')
+    # The jobs that one agent started for one owner: the unended ones first, then the newest.
+    AGENT_JOBS_OF_SELECT = (
+        'SELECT * FROM agent_jobs WHERE tenant=%s AND subject=%s AND agent=%s '
+        'ORDER BY ended IS NOT NULL, created DESC, id LIMIT %s')
     AGENT_JOB_ENDED_DELETE = 'DELETE FROM agent_jobs WHERE id=%s AND ended IS NOT NULL'
     # The stop request of a suspended or deleted agent; the owner's host ends the job (ADR 0316 section 3).
     AGENT_JOB_BOT_UPDATE = (

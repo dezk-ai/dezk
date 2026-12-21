@@ -556,6 +556,9 @@ class ConversationOperation(Enum):
     AGENT_JOB_ACTIVE_COUNT = (
         "SELECT count(*) FROM agent_jobs WHERE tenant=%(tenant)s AND subject=%(p0)s AND agent=%(p1)s AND state IN "
         "('pending','queued','running','resume_pending')")
+    AGENT_JOB_STOP_UPDATE = (
+        'UPDATE agent_jobs SET outcome=%(p3)s WHERE tenant=%(tenant)s AND subject=%(p0)s AND agent=%(p1)s AND '
+        "id=%(p2)s AND state IN ('pending','queued','running','resume_pending') AND outcome IS NULL")
     AGENT_JOB_INSERT = (
         'INSERT INTO agent_jobs (tenant,id,subject,workspace,agent,conversation,message,call,task_index,nonce,'
         'ciphertext,limits,state,run,session_digest,permission_revision,created) VALUES '

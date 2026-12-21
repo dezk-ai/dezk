@@ -471,10 +471,13 @@ class _RespondV2Round:
         from .connector_completion import SPOKEN_NOTE
         body = (self.steering[0]['text'] if len(self.steering) == 1
                 else '\n'.join(f'- {item["text"]}' for item in self.steering))
+        # ADR 0316 section 3: only the main agent can steer a background job; its note is not the member's word.
+        sender, tag = (('main agent', 'main_agent_steering') if getattr(self.broker, '_job_turn', False)
+                       else ('member', 'member_steering'))
         note = (
-            'The member sent this steering note while you were working. '
+            f'The {sender} sent this steering note while you were working. '
             'Adjust your current work and final answer accordingly without starting over:\n'
-            f'<member_steering>\n{body}\n</member_steering>')
+            f'<{tag}>\n{body}\n</{tag}>')
         if any(item.get('spoken') for item in self.steering):
             note += SPOKEN_NOTE
         self.raw_context['messages'].append({'role': 'user', 'content': note})

@@ -138,6 +138,10 @@ _OPEN_CATALOG = {
     'job-time-limit': ('host', 'The background job reached its run time limit before it finished. Steps it already '
                                'took may have completed.'),
     'agent-unavailable': ('host', 'The agent was suspended or deleted before its background job started.'),
+    'stopped-by-agent': ('host', 'The agent stopped this background job before it finished. Steps it already took '
+                                 'may have completed.'),
+    # A turn that already holds the most steering notes that one turn takes.
+    'note-limit': ('turn', 'This work already has the most notes that it can take.'),
     # ADR 0316 amendment of 2026-12-20: a job attempt that reached its run deadline; the next attempt continues it.
     'run-deadline': ('turn', 'The background job paused at the end of one run. It continues in its next run.'),
 }

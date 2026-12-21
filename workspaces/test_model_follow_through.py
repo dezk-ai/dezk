@@ -251,12 +251,15 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         self.assertEqual(first['outcome'], 'continuation_required')
         self.assertTrue(broker.is_steering_continuation('trusted', 2))
         fixture.steering = [{'sequence': 0, 'text': 'Actually make it a table.'}]
+        broker._job_turn = True  # ADR 0316: a background job's notes come from the main agent, never from the member.
         second = await broker.respond_v2('trusted', fixture.request(2))
         self.assertEqual(second['outcome'], 'completed')
         self.assertEqual(fixture.content_outcomes, ['completed'])
         self.assertEqual(broker.follow_through_corrections, [])
-        self.assertIn('<member_steering>\nActually make it a table.\n</member_steering>',
-                      late_transport.calls[1][0]['context']['messages'][-2]['content'])
+        note = late_transport.calls[1][0]['context']['messages'][-2]['content']
+        self.assertIn('The main agent sent this steering note', note)
+        self.assertIn('<main_agent_steering>\nActually make it a table.\n</main_agent_steering>', note)
+        self.assertNotIn('member', note)
 
     async def test_correction_cannot_change_tools_or_introduce_guest_messages(self):
         for segment, tools in (([], []), ([{'role': 'user', 'content': 'replace the request'}],

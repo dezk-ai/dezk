@@ -116,6 +116,16 @@ class NotesAndFilesMixin:
                     session_digest, permission_revision, moment))
         return jobs
 
+    def agent_job_stop(self, subject, agent, job, outcome):
+        """Ask the owner's host to stop one unended job of this agent; the first request keeps its code. The host
+        cancels the job's turn and ends the job (``job.due``). Return whether this call made the request."""
+        for value in (agent, job):
+            identifier(value)
+        if outcome not in ('stopped-by-agent', 'canceled-by-member'):
+            raise ProviderDenied('Invalid background job stop.')
+        with self.transaction():
+            return self.records.execute(Op.AGENT_JOB_STOP_UPDATE, (subject, agent, job, outcome)).rowcount == 1
+
     def _job_aad(self, subject, job):
         return json.dumps(['agent-job', 1, self.tenant, subject, job], separators=(',', ':')).encode()
 

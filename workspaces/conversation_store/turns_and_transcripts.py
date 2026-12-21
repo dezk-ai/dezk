@@ -697,7 +697,10 @@ class TurnsTranscriptsMixin:
                         raise ProviderDenied('Conflict.')
                     return {'message': message, 'sequence': seq}
             if len(sequences) >= self.MAX_STEERING_NOTES:
-                raise ProviderDenied('Too many steering notes for this turn.')
+                from ..denials import diagnostic
+                full = ProviderDenied('Too many steering notes for this turn.')
+                full.diagnostic = diagnostic('note-limit')
+                raise full
             sequence = len(sequences)
             payload = {'request': request, 'text': text, **({'spoken': True} if spoken else {})}
             self.write(cipher, subject, conversation, message, 'steer', sequence, payload)

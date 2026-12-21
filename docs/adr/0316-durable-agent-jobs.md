@@ -341,6 +341,34 @@ Slice 2 does not include the report of a finished job (section 4, slice 3).
 It does not include `action` with `list`, `steer` or `stop`, or the agent panel (slice 4).
 It does not include the model for background work or the spend limit (slice 5).
 
+#### Implementation choices of 2026-12-21: phase 2, slice 4
+
+Slice 4 has two parts.
+Slice 4a gives the agent `action` with `list`, `steer` and `stop`.
+Slice 4b adds the jobs and their stop to the agent panel, and the help text for background work.
+Background jobs stay off until slice 4b is complete.
+
+These choices apply to slice 4a:
+
+- `delegate_task` uses the argument names of Hermes: `action`, `subagent_id` for the job identifier, and `message` for the note.
+  A call without `action`, or with `spawn`, starts tasks as before.
+- Only a turn that may start a job can control jobs.
+  So a room turn, a read-only turn, an assistant turn and a job's own turn control none.
+- The content service takes the owner and the agent from the turn's grant.
+  A job of another owner or another agent appears not to exist.
+- `list` gives at most 20 jobs: the jobs that have not ended first, then the newest.
+  It gives each job's state, its age, its run time limit and its outcome code.
+  It gives the first 200 characters of the task only in the conversation that started the job, so a list shows no text of another conversation.
+- `steer` writes a note of at most 4 KiB to the job's own turn, with the store and the limit of a member's steering note (8 notes).
+  The job reads it at its next round.
+  The host tells the job that the note comes from the main agent, because it is not the member's word.
+  A job that has no turn yet, that ended, or that writes its final answer refuses the note with a closed reason.
+- `stop` records a stop request with the code `stopped-by-agent`, as the suspension of an agent does, and the owner's host ends the job.
+  The first request keeps its code.
+  The result says `stopping`, because the job ends after the call.
+- Each note and each stop has a reservation in the turn's audit before the write.
+- These are application guards in the model broker and the content service, not a security boundary.
+
 ### 4. A finished job reports to the conversation that started it
 
 When a job finishes, fails or stops, the host puts one completion event in the queue of the origin conversation.
