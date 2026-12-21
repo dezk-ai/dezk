@@ -445,7 +445,8 @@ class RejectionReasonTests(TestCase):
             self.assertEqual(e_result, [('ok', {'path': relay.SESSION_SOCKET % sess_e})])
 
             clock_ticks = iter([0.0, relay.SESSION_START_SECONDS + 1])
-            hung_proc = mock.Mock(poll=mock.Mock(return_value=None), terminate=mock.Mock())
+            hung_proc = mock.Mock(poll=mock.Mock(return_value=None), terminate=mock.Mock(), wait=mock.Mock(),
+                                  kill=mock.Mock())
             fail_router = relay.SessionRouter(
                 'controller', spawn=lambda _cmd, **_opts: hung_proc, forward=concurrent_forward,
                 available=lambda: relay.SESSION_MEMORY_KIB, clock=lambda: next(clock_ticks),
@@ -454,9 +455,82 @@ class RejectionReasonTests(TestCase):
                 fail_router.command({'action': 'read', 'session': sess_timeout})
             self.assertEqual(denied.exception.reason, 'unavailable')
             hung_proc.terminate.assert_called_once_with()
+            hung_proc.wait.assert_called_once_with(timeout=2)
+            hung_proc.kill.assert_not_called()
             self.assertEqual(fail_router._starting, {})
             self.assertNotIn(sess_timeout, fail_router.processes)
             self.assertEqual(fail_router._session_locks, {})
+
+            # If SIGTERM does not exit within the wait bound, escalate to kill and reap.
+            clock_ticks = iter([0.0, relay.SESSION_START_SECONDS + 1])
+            stubborn_proc = mock.Mock(
+                poll=mock.Mock(return_value=None), terminate=mock.Mock(), kill=mock.Mock(),
+                wait=mock.Mock(side_effect=[relay.subprocess.TimeoutExpired('session', 2), 0]))
+            fail_router.spawn = lambda _cmd, **_opts: stubborn_proc
+            with self.assertRaises(relay.ControllerRejected) as denied:
+                fail_router.command({'action': 'read', 'session': sess_timeout})
+            self.assertEqual(denied.exception.reason, 'unavailable')
+            stubborn_proc.terminate.assert_called_once_with()
+            stubborn_proc.kill.assert_called_once_with()
+            self.assertEqual(stubborn_proc.wait.call_args_list, [mock.call(timeout=2), mock.call(timeout=2)])
+
+            # 5. FENCE_REQUEST waits for an in-flight start, blocks new starts, and flushes the booted session.
+            sess_g, sess_h = str(uuid4()), str(uuid4())
+            g_probing, g_allow = threading.Event(), threading.Event()
+            gated_spawns[sess_g] = (g_probing, g_allow)
+            fenced_paths = []
+            fence_done = threading.Event()
+
+            def fence_forward(request, path):
+                if request == relay.FENCE_REQUEST:
+                    fenced_paths.append(path)
+                return {'path': path}
+
+            fence_router = relay.SessionRouter(
+                'controller', spawn=concurrent_spawn, forward=fence_forward,
+                available=lambda: relay.SESSION_LIMIT * relay.SESSION_MEMORY_KIB, sleep=concurrent_sleep)
+            g_result, fence_result = [], []
+
+            def run_g():
+                try:
+                    g_result.append(('ok', fence_router.command({'action': 'read', 'session': sess_g})))
+                except Exception as exc:
+                    g_result.append(('err', exc))
+
+            def run_fence():
+                try:
+                    fence_result.append(('ok', fence_router.command(dict(relay.FENCE_REQUEST))))
+                except Exception as exc:
+                    fence_result.append(('err', exc))
+                finally:
+                    fence_done.set()
+
+            g_thread = threading.Thread(target=run_g, daemon=True)
+            f_thread = threading.Thread(target=run_fence, daemon=True)
+            try:
+                g_thread.start()
+                self.assertTrue(g_probing.wait(5))
+                f_thread.start()
+                wait_deadline = time.monotonic() + 2
+                while fence_router._fencing < 1 and time.monotonic() < wait_deadline:
+                    time.sleep(0.005)
+                self.assertEqual(fence_router._fencing, 1)
+                self.assertFalse(fence_done.is_set())
+                with self.assertRaises(relay.ControllerRejected) as denied:
+                    fence_router.command({'action': 'read', 'session': sess_h})
+                self.assertEqual(denied.exception.reason, 'unavailable')
+            finally:
+                g_allow.set()
+                g_thread.join(5)
+                f_thread.join(5)
+            self.assertFalse(g_thread.is_alive())
+            self.assertFalse(f_thread.is_alive())
+            self.assertEqual(g_result, [('ok', {'path': relay.SESSION_SOCKET % sess_g})])
+            self.assertEqual(fence_result, [('ok', {'path': 'controller'})])
+            self.assertEqual(fenced_paths, [relay.SESSION_SOCKET % sess_g, 'controller'])
+            self.assertEqual(fence_router._fencing, 0)
+            self.assertEqual(fence_router._starting, {})
+            self.assertEqual(fence_router._session_locks, {})
 
             # The session process owns a profile of its own and takes the standalone commands.
             # It gives the address of its one page as Chrome's browser process reports it.

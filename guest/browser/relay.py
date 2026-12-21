@@ -2951,6 +2951,7 @@ class SessionRouter:
         self.processes = {}
         self._starting = {}
         self._session_locks = {}
+        self._fencing = 0
         self.lock = threading.Lock()
 
     @contextmanager
@@ -2974,19 +2975,26 @@ class SessionRouter:
 
     def command(self, request):
         if request == FENCE_REQUEST:
-            # Each hidden Chrome closes first, so its profile is flushed before the host stops the guest.
+            # Wait for any in-flight starts to settle and block new ones so every live
+            # hidden Chrome is flushed before the host stops the guest.
             with self.lock:
-                live = dict(self.processes)
-                for key, process in self._starting.items():
-                    if process is not None:
-                        live.setdefault(key, process)
-                keys = [key for key, process in live.items() if process.poll() is None]
-            for key in keys:
-                try:
-                    self.forward(dict(FENCE_REQUEST), SESSION_SOCKET % key)
-                except Exception:
-                    pass  # A session that does not answer has nothing this router can flush.
-            return self.forward(request, self.path)
+                self._fencing += 1
+                pending = sorted(self._starting)
+            try:
+                for key in pending:
+                    with self._session_guard(key):
+                        pass
+                with self.lock:
+                    keys = [key for key, process in self.processes.items() if process.poll() is None]
+                for key in keys:
+                    try:
+                        self.forward(dict(FENCE_REQUEST), SESSION_SOCKET % key)
+                    except Exception:
+                        pass  # A session that does not answer has nothing this router can flush.
+                return self.forward(request, self.path)
+            finally:
+                with self.lock:
+                    self._fencing -= 1
         if not isinstance(request, dict) or 'session' not in request:
             return self.forward(request, self.path)
         request = dict(request)
@@ -3007,11 +3015,15 @@ class SessionRouter:
         path = SESSION_SOCKET % key
         if not restart:
             with self.lock:
+                if self._fencing:
+                    raise ControllerRejected('unavailable')
                 process = self.processes.get(key)
                 if process is not None and key not in self._starting and process.poll() is None:
                     return path, process
         with self._session_guard(key):
             with self.lock:
+                if self._fencing:
+                    raise ControllerRejected('unavailable')
                 old = None
                 process = self.processes.get(key)
                 if process is not None:
@@ -3026,6 +3038,8 @@ class SessionRouter:
                 with self.lock:
                     if old is not None and self.processes.get(key) is old:
                         self.processes.pop(key, None)
+                    if self._fencing:
+                        raise ControllerRejected('unavailable')
                     self.processes = {name: live for name, live in self.processes.items() if live.poll() is None}
                     other_starting = sum(1 for name in self._starting if name != key and name not in self.processes)
                     if (len(self.processes) + other_starting >= SESSION_LIMIT
@@ -3050,16 +3064,38 @@ class SessionRouter:
                         return path, process
                     except OSError:
                         if process.poll() is not None or self.clock() >= deadline:
-                            if process.poll() is None and hasattr(process, 'terminate'):
-                                try:
-                                    process.terminate()
-                                except OSError:
-                                    pass
+                            _stop_process(process)
                             raise ControllerRejected('unavailable') from None
                         self.sleep(.1)
             finally:
                 with self.lock:
                     self._starting.pop(key, None)
+
+
+def _stop_process(process):
+    """Terminate and reap a timed-out session process before releasing its guard."""
+    if process.poll() is not None:
+        return
+    if hasattr(process, 'terminate'):
+        try:
+            process.terminate()
+        except OSError:
+            pass
+    if hasattr(process, 'wait'):
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            if hasattr(process, 'kill'):
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+                try:
+                    process.wait(timeout=2)
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
 
 def serve_session(key, *, browser=None, idle=SESSION_IDLE_SECONDS):
