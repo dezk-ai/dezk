@@ -217,6 +217,7 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
     setDetails(true);
   }
   const server=provider.servers;
+  const managedAuto=providerId==='dezk-managed-ai' && Boolean(data.managed_ai?.key_managed);
   useEffect(()=>{if(!savedKind)chooseModel(provider.models[0]?.id ?? '');else if(!provider.models.length)setDetails(true);},[]);
   return <section className="model-add">{!editing && <p className="muted small">Choose a provider and a model. Adding a model keeps the company default and group choices unchanged.</p>}
     {draft?.error && <p ref={errorRef} tabIndex={-1} role="alert" className="model-choice-warning is-failed">Changes were not saved. {draft.error}</p>}
@@ -233,7 +234,9 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
       <label htmlFor="model-endpoint-provider">Provider</label>
       <select id="model-endpoint-provider" value={providerId} onChange={event=>chooseProvider(event.target.value)}>
         {providers.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
-      </select><p className="muted small">{provider.help}</p>
+      </select><p className="muted small">{managedAuto
+        ? 'Uses your company’s Dezk Managed AI credit balance automatically. Pick a model from the list or load models from the server.'
+        : provider.help}</p>
       {server ? <><label htmlFor="model-endpoint-server">Server software</label>
         <select id="model-endpoint-server" value={kind} onChange={event=>{setKind(event.target.value);setUrl('');}}>
           {server.filter(item=>offered.has(item.kind)).map(item=><option key={item.kind} value={item.kind}>{item.label}</option>)}
@@ -287,7 +290,7 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
         <p className="muted small">These are configured limits, not detected capacities. A template fills them from the model’s published limits; check them against your provider or server.</p>
       </section>
       {keyed && <KeyChoice key={editing ? keyed : `${keyed}:${providerId}`} data={data} provider={keyed} required={requiredKey}
-        url={url} providerLabel={provider.label} editing={editing?.kind===kind ? editing : undefined}
+        managedAuto={managedAuto} url={url} providerLabel={provider.label} editing={editing?.kind===kind ? editing : undefined}
         drafted={values?.kind===kind ? values : undefined} onChange={setKeyChoice}/>}
       {editing && editing.kind===kind && <Effort endpoint={editing} drafted={values?.effort}/>}
       {kind==='anthropic' || kind==='bedrock' ? <PromptCache editing={editing?.kind===kind ? editing : undefined} drafted={values?.prompt_cache} kind={kind}/>
@@ -309,7 +312,7 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
         <span className="small">A model named “{replacing}” is already registered. Adding this replaces its registration; agents using it switch to the new settings on their next turn.</span>
         <button type="button" className="secondary small-button danger" autoFocus onClick={event=>{confirmed.current=replacing;const form=event.currentTarget.form;setReplacing('');form?.requestSubmit();}}>Replace {replacing}</button>
         <button type="button" className="quiet small-button" onClick={()=>setReplacing('')}>Keep the existing model</button></span>
-      : <div className="model-form-actions"><button type="submit" disabled={requiredKey && !keyChoice}>{editing ? 'Save changes' : 'Add model'}</button>
+      : <div className="model-form-actions"><button type="submit" disabled={(requiredKey || managedAuto) && !keyChoice}>{editing ? 'Save changes' : 'Add model'}</button>
         <button type="button" className="secondary" onClick={cancel}>Cancel</button></div>}
       <p className="muted small">{editing ? 'The existing revision remains in history.' : 'Using an existing name replaces its registration, after you confirm. Other models are kept.'}</p>
     </form>
@@ -523,8 +526,8 @@ function BedrockCredentialFields({fieldName,idPrefix,resetKey}:{fieldName:'api_k
   </div>;
 }
 
-function KeyChoice({data,provider,required,url,providerLabel,editing,drafted,onChange}: {data:SetupSnapshot;provider:Provider;required:boolean;
-  url?:string;providerLabel?:string;editing?:Endpoint;drafted?:Record<string,string>;onChange:(value:string)=>void}) {
+function KeyChoice({data,provider,required,managedAuto=false,url,providerLabel,editing,drafted,onChange}: {data:SetupSnapshot;provider:Provider;required:boolean;
+  managedAuto?:boolean;url?:string;providerLabel?:string;editing?:Endpoint;drafted?:Record<string,string>;onChange:(value:string)=>void}) {
   const keys=(data.model_keys||[]).filter(key=>key.provider===provider);
   const usable=keys.filter(key=>key.state==='active');
   const bound=editing?.key?.named_key;
@@ -533,6 +536,7 @@ function KeyChoice({data,provider,required,url,providerLabel,editing,drafted,onC
     && normalizeEndpointUrl(ep.base_url)===targetUrl && usable.some(key=>key.id===ep.key?.named_key))?.key?.named_key : undefined;
   const normalizedLabel=(providerLabel||'').trim().toLowerCase();
   const matchedNameKey=normalizedLabel ? usable.find(key=>key.name.trim().toLowerCase()===normalizedLabel)?.id : undefined;
+  const managedChoice=editing ? (bound ?? '') : (usable.find(key=>key.managed)?.id ?? matchedNameKey ?? matchedEndpointKey ?? '');
   const autoChoice=matchedEndpointKey ?? matchedNameKey ?? usable.find(key=>key.default)?.id ?? usable[0]?.id ?? (required && data.can_register_keys ? 'new' : '');
   const initial=drafted?.model_key!==undefined ? drafted.model_key : editing ? (bound ?? '') : autoChoice;
   const [choice,setChoice]=useState(initial);
@@ -541,7 +545,16 @@ function KeyChoice({data,provider,required,url,providerLabel,editing,drafted,onC
     if(editing || drafted?.model_key!==undefined || userPicked.current)return;
     setChoice(autoChoice);
   },[autoChoice,editing,drafted?.model_key]);
-  useEffect(()=>onChange(choice),[choice]);
+  const effectiveChoice=managedAuto ? managedChoice : choice;
+  useEffect(()=>onChange(effectiveChoice),[effectiveChoice]);
+  if(managedAuto){
+    return <section className="model-auth" id="model-endpoint-managed-auth"><h4>Authentication</h4>
+      {managedChoice && <input type="hidden" name="model_key" value={managedChoice}/>}
+      <p className="muted small">{managedChoice
+        ? 'Authenticated automatically with your company’s Dezk Managed AI credit balance. No separate API key is needed.'
+        : 'Set up Dezk Managed AI in Billing first to add hosted models without an API key.'}</p>
+    </section>;
+  }
   const retiredBound=keys.find(key=>key.id===bound && key.state!=='active');
   return <section className="model-auth"><h4>Authentication</h4>
     <label htmlFor="model-endpoint-key">{providerTypes[provider]} key</label>
