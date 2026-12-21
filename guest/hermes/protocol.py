@@ -259,6 +259,16 @@ DELEGATE_TASK_HOST_TOOLS_DECLARATION = json.loads(json.dumps(DELEGATE_TASK_DECLA
     "cannot delegate again and have no host tools.",
     "cannot delegate again and have the host tools of this turn except member messages and schedules."))
 
+# ADR 0316 section 3: the declaration of a turn whose host runs background jobs. A call with
+# ``background: true`` returns a job handle at once, and each task runs later as its own job.
+DELEGATE_TASK_BACKGROUND_DECLARATION = json.loads(json.dumps(DELEGATE_TASK_HOST_TOOLS_DECLARATION))
+DELEGATE_TASK_BACKGROUND_DECLARATION["function"]["description"] += (
+    " Set background to true for long work that need not finish in this turn: the call returns a job "
+    "id for each task at once, each task runs later as its own background job, and you can answer "
+    "the user now. A background job's result does not come back in this turn.")
+DELEGATE_TASK_BACKGROUND_DECLARATION["function"]["parameters"]["properties"]["background"] = {
+    "type": "boolean", "description": "True to run each task as a background job and return at once."}
+
 
 # ADR 0230: on an image with ``hermes-delegation-host-tools-v1`` a child also
 # gets the turn's host tools except these. Hermes's rule blocks the tools that talk to the user
@@ -286,9 +296,23 @@ def build_delegate_tool_frame(call_id, task, call):
     return {"operation": "tool.delegate", "schema": 1, "call_id": call_id, "task": task, "call": call}
 
 
+def delegation_request(arguments):
+    """ADR 0316 section 3: ``(tasks, background)`` of one delegate_task call, or None when the
+    arguments are not the closed declaration's shape. ``background`` is a boolean when given."""
+    if not isinstance(arguments, dict) or set(arguments) not in ({"tasks"}, {"tasks", "background"}):
+        return None
+    background = arguments.get("background", False)
+    if type(background) is not bool:
+        return None
+    tasks = delegated_tasks({"tasks": arguments["tasks"]})
+    return None if tasks is None else (tasks, background)
+
+
 def delegated_tasks(arguments):
-    """The tasks of one delegate_task call as ``[{'goal', 'context'}]``, or None when the
-    arguments are not the closed declaration's shape."""
+    """The tasks of one delegate_task call that runs in the turn as ``[{'goal', 'context'}]``, or
+    None when the arguments are not the closed declaration's shape or ask for background work."""
+    if isinstance(arguments, dict) and arguments.get("background") is False:
+        arguments = {name: value for name, value in arguments.items() if name != "background"}
     if not isinstance(arguments, dict) or set(arguments) != {"tasks"}:
         return None
     tasks = arguments["tasks"]

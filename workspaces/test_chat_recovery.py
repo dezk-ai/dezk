@@ -1394,6 +1394,12 @@ class ScheduledWakeTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                     'session_digest': 'b' * 64, 'permission_revision': 2}
         if request['action'] == 'room.ended':
             return {'closed': True}
+        if request['action'] == 'job.due':
+            return list(getattr(self, 'job_due', []))
+        if request['action'] == 'job.wake':
+            return self.job_wake
+        if request['action'] == 'job.state':
+            return {}
         raise AssertionError(request)
 
     def test_a_room_turn_whose_dispatch_fails_is_closed_as_unanswered(self):
@@ -1451,6 +1457,34 @@ class ScheduledWakeTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertEqual([call['id'] for call in wakes], [delivery])
         self.assertEqual(wakes[0]['request'], str(uuid5(UUID(delivery), 'agent-pending')))
         self.assertIs(json.loads(self.queued()[-1]['context'])['read_only'], True)
+        # ADR 0316 section 3: a job of this owner is recorded, bound to its hidden conversation and queued as a
+        # background turn, and the host copies its state; a foreign job is left to its own host.
+        self.message_due = []
+        job, agent = str(uuid4()), str(uuid4())
+        self.job_wake = {'job': job, 'message': str(uuid4()), 'conversation': str(uuid4()), 'owner': self.owner,
+                         'agent': agent, 'origin_conversation': str(uuid4()), 'session_digest': 'b' * 64,
+                         'permission_revision': 2, 'limits': {'run_seconds': 1800, 'spend_micros': 1, 'rounds': 50}}
+        self.job_due = [{'id': str(uuid4()), 'state': 'pending', 'owner': {**self.owner, 'workspace': str(uuid4())}},
+                        {'id': job, 'state': 'pending', 'owner': self.owner}]
+        for _ in range(2):  # A lost reply wakes the job again and queues nothing new.
+            self.host.wake_checked = 0.0
+            with patch('scripts.chat_host.rpc', side_effect=self.content):
+                self.host.wake_due()
+        self.assertEqual([call['id'] for call in self.calls if call['action'] == 'job.wake'], [job, job])
+        self.assertEqual([(row['id'], json.loads(row['context']).get('job')) for row in self.queued()
+                          if json.loads(row['context']).get('job')], [(self.job_wake['message'], job)])
+        with closing(self.host.queue()) as queue:
+            self.assertEqual((queue.job(self.owner, job)['state'], queue.job(self.owner, job)['conversation']),
+                             ('queued', self.job_wake['conversation']))
+        self.assertEqual([call for call in self.calls if call['action'] == 'job.state'][-1:],
+                         [{'action': 'job.state', 'id': job, 'state': 'queued'}])
+        # The copy of an unchanged state is not sent again; a refused wake queues nothing.
+        self.job_due = [{'id': job, 'state': 'queued', 'owner': self.owner}]
+        sent = len(self.calls)
+        self.host.wake_checked = 0.0
+        with patch('scripts.chat_host.rpc', side_effect=self.content):
+            self.host.wake_due()
+        self.assertNotIn('job.state', [call['action'] for call in self.calls[sent:]])
 
     def queued(self):
         rows = self.controller_execute(

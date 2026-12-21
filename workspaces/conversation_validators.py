@@ -54,6 +54,10 @@ class AgentMessageBusy(ProviderDenied):
     """ADR 0260 section 1: the owner's queue cannot take this message now."""
 
 
+class AgentJobBusy(ProviderDenied):
+    """ADR 0316 section 3: the agent has as many unended background jobs as it may have."""
+
+
 # ADR 0260 section 6: a turn that another agent's message started, and the reply turn.
 READ_ONLY_ORIGINS = ('agent-message', 'agent-reply')
 ANSWER_LIMIT = MAX_ANSWER_BYTES  # 128 KiB.

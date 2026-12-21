@@ -869,6 +869,9 @@ def host_loop_settings(broker, config, session):
     broker.runner_context = config.get('runner_context') is True
     broker.turn_name = config.get('parallel_turns_image') is True
     broker.note_session = session if callable(getattr(session, 'note_read', None)) else None
+    # ADR 0316 section 3: the host runs background jobs for this workspace only where it set this.
+    broker.job_content = (session.content if config.get('background_jobs') is True
+                          and callable(getattr(session, 'content', None)) else None)
 
 
 def assistant_config(config, mode):

@@ -571,6 +571,52 @@ class ScheduleStore:
         with self.records.transaction():
             self.records.execute(ScheduleOperation.AGENT_MESSAGE_REPLY_WOKEN_UPDATE, (turn, delivery))
 
+    # ADR 0316 section 3: the content service's copy of each background job. Its delivery-free authority is its own
+    # row, bound by the publisher as an agent message's is, until the job ends or its run time is past.
+    JOB_STANDING_GRACE = 3600
+
+    @stored(readonly=True)
+    def agent_jobs_standing(self, now=None):
+        rows = self.records.execute(ScheduleOperation.AGENT_JOB_STANDING_SELECT).fetchall()
+        return [{'id': row['id'], 'owner': {'tenant': row['tenant'], 'subject': row['subject'],
+                                            'workspace': row['workspace']},
+                 'conversation': row['conversation'], 'proposer_session_digest': row['session_digest'],
+                 'proposer_run': row['run'], 'permission_revision': row['permission_revision'],
+                 'ends': row['created'] + json.loads(row['limits'])['run_seconds'] + self.JOB_STANDING_GRACE,
+                 'authority_digest': row['authority_digest']} for row in rows]
+
+    @stored(readonly=True)
+    def agent_job_rows(self):
+        return [dict(row) for row in self.records.execute(ScheduleOperation.AGENT_JOB_STANDING_SELECT).fetchall()]
+
+    @stored(readonly=True)
+    def agent_job(self, job):
+        row = self.records.execute(ScheduleOperation.AGENT_JOB_ROW_SELECT, (job,)).fetchone()
+        return None if row is None else dict(row)
+
+    @stored(readonly=True)
+    def agent_job_for_turn(self, message):
+        row = self.records.execute(ScheduleOperation.AGENT_JOB_TURN_SELECT, (message,)).fetchone()
+        return None if row is None else dict(row)
+
+    @stored()
+    def agent_job_bind(self, job, digest):
+        with self.records.transaction():
+            self.records.execute(ScheduleOperation.AGENT_JOB_BIND_UPDATE, (digest, job))
+
+    @stored()
+    def agent_job_woken(self, job, conversation, message):
+        with self.records.transaction():
+            self.records.execute(ScheduleOperation.AGENT_JOB_WOKEN_UPDATE, (conversation, message, job))
+
+    @stored()
+    def agent_job_state(self, job, state, *, outcome=None, now=None):
+        """Copy the host's state of an unended job; an ended job keeps its end. Return whether it changed."""
+        ended = (time.time() if now is None else now) if state in ('finished', 'failed', 'stopped', 'expired') else None
+        with self.records.transaction():
+            return self.records.execute(ScheduleOperation.AGENT_JOB_STATE_UPDATE,
+                                        (state, ended, outcome, job)).rowcount == 1
+
     @stored(readonly=True)
     def standing(self, now=None):
         """Every schedule whose authority stands, for the publisher that keeps it
@@ -807,10 +853,14 @@ class ScheduleStore:
 
     @stored()
     def expire_bot(self, owner, bot, reason='bot-suspended'):
-        """ADR 0052: suspending or deleting a bot ends its pending schedules."""
+        """ADR 0052: suspending or deleting a bot ends its pending schedules. ADR 0316: its unended background jobs
+        stop too; the host stops a running one when it next copies the job's state."""
         owner = self._owner(owner)
+        now = time.time()
         with self.records.transaction():
-            return self.records.execute(ScheduleOperation.EXPIRE_BOT_UPDATE, (reason, time.time(), owner['tenant'], owner['subject'],
+            self.records.execute(ScheduleOperation.AGENT_JOB_BOT_UPDATE,
+                                 (now, reason, owner['tenant'], owner['subject'], _uuid(bot, 'bot')))
+            return self.records.execute(ScheduleOperation.EXPIRE_BOT_UPDATE, (reason, now, owner['tenant'], owner['subject'],
                                                     _uuid(bot, 'bot'))).rowcount
 
     @stored(readonly=True)
@@ -867,9 +917,11 @@ class ScheduleStore:
 
     @stored()
     def erase_member(self, tenant, subject):
-        """Delete a deleted member's schedules, pending or ended, with their prompts."""
+        """Delete a deleted member's schedules, pending or ended, with their prompts, and the member's background job
+        rows (ADR 0316). The jobs' hidden turns go with the member's other turns."""
         with self.records.transaction():
             target = (_uuid(tenant, 'tenant'), _uuid(subject, 'subject'))
+            self.records.execute(ScheduleOperation.AGENT_JOB_ERASE_DELETE, target)
             self.records.execute(ScheduleOperation.ERASE_MEMBER_TURNS_DELETE, target)
             return self.records.execute(ScheduleOperation.ERASE_MEMBER_DELETE, target).rowcount
 

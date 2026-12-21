@@ -15,7 +15,7 @@ import threading
 from uuid import uuid4
 
 from guest.hermes.protocol import (
-    DELEGATE_TASK_HOST_TOOLS_DECLARATION, build_delegate_tool_frame, build_tool_call, single_tool_search_call,
+    DELEGATE_TASK_BACKGROUND_DECLARATION, DELEGATE_TASK_HOST_TOOLS_DECLARATION, build_delegate_tool_frame, build_tool_call, single_tool_search_call,
 )
 from guest.hermes.tool_frames import (
     CONTEXT_EXPORT, NOTES_EXPORT, PARENT_TASK, TURN_CLOSE, FrameDenied, build_tool_cancel, build_tool_run,
@@ -817,6 +817,11 @@ class _TurnV2Session:
                                          [item[0] for item in self.round_state['calls']], self.round_state['calls'],
                                          self.round_state['resolved'], emit=_ignore_event, limit=limit)
 
+    async def run_background(self, call, round_number):
+        """ADR 0316 section 3: queue each task of a background delegate_task call as a job."""
+        from .model_delegation import background_delegation
+        return await asyncio.to_thread(background_delegation, self.broker, self.channel, call, round_number)
+
     async def respond_child(self, frame):
         events = []
 
@@ -933,7 +938,8 @@ class _TurnV2Session:
         due = await self._prepare_catalog(turn)
         await self._import_notes_if_due(due)
         if getattr(self.broker, 'host_delegation', False):
-            self.tools = [*self.tools, DELEGATE_TASK_HOST_TOOLS_DECLARATION]
+            self.tools = [*self.tools, DELEGATE_TASK_BACKGROUND_DECLARATION
+                          if getattr(self.broker, 'background_jobs', False) else DELEGATE_TASK_HOST_TOOLS_DECLARATION]
         if callable(getattr(self.broker, 'room_note_tools', None)):
             self.tools = self.broker.room_note_tools(self.tools)
         try:
@@ -957,6 +963,7 @@ class _TurnV2Session:
                 host_called=self.host_called,
                 run_context_tool=self.run_context_tool,
                 resume=getattr(self.broker, 'resume_plan', None),
+                run_background=self.run_background if getattr(self.broker, 'background_jobs', False) else None,
             ).run()
         finally:
             if self.attach_task is not None and not self.attach_task.done():

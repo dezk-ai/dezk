@@ -14,6 +14,7 @@ import asyncio as asyncio
 import aiohttp as aiohttp
 from guest.hermes.protocol import (DELEGATE_TASK as DELEGATE_TASK,
                                    DELEGATE_TASK_HOST_TOOLS_DECLARATION as DELEGATE_TASK_HOST_TOOLS_DECLARATION,
+                                   DELEGATE_TASK_BACKGROUND_DECLARATION as DELEGATE_TASK_BACKGROUND_DECLARATION,
                                    MCP_TOOL_DECLARATIONS as MCP_TOOL_DECLARATIONS,
                                    proxy_mcp_stub as proxy_mcp_stub,
                                    proxy_mcp_tool_name as proxy_mcp_tool_name,
@@ -33,7 +34,8 @@ from uuid import UUID as UUID, uuid5 as uuid5
 from .agent_message_tools import (TOOL_NAME as AGENT_MESSAGE_TOOL, refused as refused_agent_message,  # noqa: F401
                                   roster_note as roster_note)
 from .routine_problem_tools import TOOL_NAME as ROUTINE_PROBLEM_TOOL  # noqa: F401
-from .model_delegation import (CHILD_REFUSED_TOOLS as CHILD_REFUSED_TOOLS, PARENT as _PARENT_LANE,
+from .model_delegation import (BACKGROUND_TASK_GUIDANCE as BACKGROUND_TASK_GUIDANCE,
+                               CHILD_REFUSED_TOOLS as CHILD_REFUSED_TOOLS, PARENT as _PARENT_LANE,
                                claim_round as claim_round,
                                delegated_tool_broker as delegated_tool_broker,
                                respond_delegated as respond_delegated,
@@ -370,6 +372,10 @@ class ModelBroker(
     host_web_tools_factory = None  # ADR 0259: the host's web tools of this run, set by the worker.
     _host_web_tools = None
     host_delegation = False
+    # ADR 0316 section 3: the worker session's content effect for background jobs, set only where the host
+    # runs them; ``background_jobs`` is whether this turn may start one.
+    job_content = None
+    background_jobs = False
     _note_tool = None
     _room_notes = None
     _host_todo = None

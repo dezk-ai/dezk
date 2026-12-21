@@ -448,3 +448,64 @@ class AgentMessage(models.Model):
             CompositeForeignKey(fields=('tenant',), to='content_service.ConversationNamespace',
                                 to_fields=('tenant',), name='agent_message_namespace'),
         ]
+
+
+class AgentJob(models.Model):
+    """ADR 0316 section 3: one background job that an agent's turn started, and the host's copy of its state.
+
+    The task is encrypted under the key of the conversation that started the job, as an agent message is. The
+    wake writes it as the first turn of the job's own hidden conversation under the job's bound authority, and
+    records that conversation and turn here. The controller's job record is the source of the state once the host
+    queued the job; until then the job is ``pending`` here."""
+    pk = models.CompositePrimaryKey('tenant', 'id')
+    tenant = models.TextField()
+    id = models.TextField()
+    subject = models.TextField()
+    workspace = models.TextField()
+    agent = models.TextField()
+    conversation = models.TextField()
+    message = models.TextField()
+    call = models.TextField()
+    task_index = models.SmallIntegerField()
+    nonce = models.BinaryField()
+    ciphertext = models.BinaryField()
+    job_conversation = models.TextField(null=True)
+    job_turn = models.TextField(null=True)
+    limits = models.TextField()
+    state = models.TextField()
+    run = models.TextField()
+    session_digest = models.TextField()
+    permission_revision = models.BigIntegerField()
+    created = models.FloatField()
+    authority_digest = models.TextField(null=True)
+    ended = models.FloatField(null=True)
+    outcome = models.TextField(null=True)
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(('state', 'authority_digest', 'ended', 'outcome', 'job_conversation', 'job_turn'))
+
+    class Meta:
+        db_table = 'agent_jobs'
+        indexes = [
+            models.Index(fields=['tenant', 'subject', 'agent', 'state'], name='agent_job_agent'),
+            models.Index(fields=['tenant', 'message'], name='agent_job_origin_turn'),
+            models.Index(fields=['job_turn'], name='agent_job_turn'),
+            models.Index(fields=['state'], name='agent_job_state'),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(state__in=(
+                'pending', 'queued', 'running', 'resume_pending', 'finished', 'failed', 'stopped', 'expired')),
+                name='agent_job_closed_states'),
+            models.CheckConstraint(condition=models.Q(task_index__gte=0) & models.Q(task_index__lt=3),
+                                   name='agent_job_task_index'),
+            models.CheckConstraint(condition=(
+                models.Q(state__in=('finished', 'failed', 'stopped', 'expired'), ended__isnull=False)
+                | models.Q(state__in=('pending', 'queued', 'running', 'resume_pending'), ended__isnull=True)),
+                name='agent_job_ended_state'),
+            # The wake records the hidden conversation and its task turn together.
+            models.CheckConstraint(condition=(
+                models.Q(job_conversation__isnull=True, job_turn__isnull=True)
+                | models.Q(job_conversation__isnull=False, job_turn__isnull=False)),
+                name='agent_job_woken'),
+            CompositeForeignKey(fields=('tenant',), to='content_service.ConversationNamespace',
+                                to_fields=('tenant',), name='agent_job_namespace'),
+        ]

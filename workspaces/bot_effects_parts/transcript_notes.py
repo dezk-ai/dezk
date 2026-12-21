@@ -395,13 +395,13 @@ def stored_turn(store, owner, conversation, message):
 
 def may_message(turn):
     """ADR 0260 and its amendment of 2026-11-12: a member's turn or a routine turn can send a message,
-    and so can a reply turn whose chain has fewer than AGENT_MESSAGE_HOPS replies. A room turn and a
-    turn that a message started cannot."""
+    and so can a reply turn whose chain has fewer than AGENT_MESSAGE_HOPS replies. A room turn, a
+    background job's turn (ADR 0316) and a turn that a message started cannot."""
     from ..agent_message_tools import AGENT_MESSAGE_HOPS
     origin = turn.get('origin')
     if origin == 'agent-reply':
         return type(turn.get('hop')) is int and turn['hop'] < AGENT_MESSAGE_HOPS
-    return origin not in ('room', *_be().READ_ONLY_ORIGINS)
+    return origin not in ('room', 'job', *_be().READ_ONLY_ORIGINS)
 
 
 def run_effects():

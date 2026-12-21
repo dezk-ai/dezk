@@ -19,11 +19,12 @@ child model call stays inside the model broker boundary of a parent round.
 from copy import deepcopy
 import asyncio
 import hashlib
+import json
 import sys
 from uuid import UUID, uuid5
 
 from guest.hermes.protocol import (DELEGATE_BLOCKED_TOOLS, DELEGATE_TASK, MAX_DELEGATED_TASKS, child_host_tool,
-                                   delegated_tasks)
+                                   delegated_tasks, delegation_request)
 
 from .conversations import ConversationStore
 from .errors import ProviderDenied
@@ -38,6 +39,12 @@ DELEGATED_TASK_GUIDANCE = (
     'the user a question. Work only on this task, with the tools you have. When you finish, answer '
     'with a short summary of what you did and found, with the exact paths, identifiers and results '
     'the main agent needs. Your answer goes to the main agent, not to the user.')
+# ADR 0316 section 3: a background job's own turn. Its answer is the summary that the agent reads later.
+BACKGROUND_TASK_GUIDANCE = (
+    '\n\nBackground job: the main agent gave you the user message as one task to do in the background. You see no '
+    'conversation history, and you cannot ask the user a question. Work only on this task, with the tools you have. '
+    'When you finish, answer with a short summary of what you did and found, with the exact paths, identifiers and '
+    'results that the main agent needs. Your answer goes to the main agent later, not to the user.')
 # Per-broker lists of run-report details; a child starts its own.
 _REPORT_LISTS = ('tool_routing_reasons', 'argument_refusals', 'follow_through_corrections', 'ending_checks',
                  'provider_retries', 'round_timings', 'reply_observations')
@@ -365,3 +372,47 @@ def delegated_tool_broker(broker, channel, frame):
     if not any(call['id'] == key[0] and call['name'] == DELEGATE_TASK for call in broker._outstanding(records)):
         raise ProviderDenied('Delegated tool call has no outstanding delegate_task call.')
     return state['broker']
+
+
+# ADR 0316 section 3: the closed result of a background delegate_task call.
+JOB_REFUSALS = frozenset({'background-unavailable', 'busy', 'unavailable'})
+JOB_QUEUED_NOTE = ('Each task now runs as its own background job. Its result does not come back in this turn, '
+                   'so do not wait for it: answer the user now.')
+
+
+def _job_refused(reason):
+    note = {'busy': 'This agent has too many background jobs. Run the task in this turn without background, '
+                    'or try again later.'}.get(reason, 'Run the task in this turn without background.')
+    return json.dumps({'status': 'refused', 'reason': reason, 'note': note}, sort_keys=True)
+
+
+def background_delegation(broker, channel, call, round_number):
+    """Start one job of kind ``background`` for each task of an outstanding delegate_task call.
+
+    The content effect binds the owner, the agent, the conversation and the run to the turn's grant;
+    the model names only the tasks. A retried call returns the same jobs. An application guard in the
+    trusted model broker; the host admits each job later as its own turn."""
+    grant = broker.check(channel)
+    if not broker.background_jobs or not callable(broker.job_content):
+        return _job_refused('background-unavailable')
+    records = broker._turn_context(grant)['records']
+    rounds = [wrapper.get('round') for wrapper in records]
+    outstanding = next((item for item in broker._outstanding(records) if item['id'] == call.get('id')), None)
+    request = None if outstanding is None else delegation_request(outstanding['arguments'])
+    if (not rounds or rounds[-1] != round_number or outstanding is None or outstanding['name'] != DELEGATE_TASK
+            or outstanding['arguments'] != call.get('arguments') or request is None or not request[1]):
+        raise ProviderDenied('Background delegation has no outstanding call.')
+    result = broker.job_content(broker._effect_grant(grant), 'agent.job', schema=1, round=round_number,
+                                call=outstanding['id'], tasks=request[0])
+    broker.check(channel, grant)
+    if isinstance(result, dict) and result.get('status') == 'refused' and set(result) == {'status', 'reason'} \
+            and result['reason'] in JOB_REFUSALS:
+        return _job_refused(result['reason'])
+    jobs = result.get('jobs') if isinstance(result, dict) and set(result) == {'status', 'jobs'} \
+        and result['status'] == 'queued' else None
+    if (not isinstance(jobs, list) or len(jobs) != len(request[0])
+            or any(not isinstance(item, dict) or set(item) != {'task_index', 'job', 'state'}
+                   or item['task_index'] != index or item['state'] != 'queued' or type(item['job']) is not str
+                   for index, item in enumerate(jobs))):
+        raise ProviderDenied('Invalid background job result.')
+    return json.dumps({'status': 'queued', 'jobs': jobs, 'note': JOB_QUEUED_NOTE}, sort_keys=True)

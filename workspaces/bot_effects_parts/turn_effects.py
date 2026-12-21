@@ -15,6 +15,7 @@ EFFECT_FIELDS = {
     'steering.close': {'action', 'run'},
     'agent.sources': {'action', 'schema', 'run'},
     'agent.message': {'action', 'schema', 'run', 'round', 'call', 'target', 'text'},
+    'agent.job': {'action', 'schema', 'run', 'round', 'call', 'tasks'},
     'agent.note.read': {'action', 'schema', 'run', 'target'},
     'agent.note.write': {'action', 'schema', 'run', 'target', 'text'},
     'agent.note.import': {'action', 'schema', 'run', 'notes'},

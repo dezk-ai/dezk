@@ -309,7 +309,8 @@ class HistoryAndSearchMixin:
             with self.read_snapshot():
                 self.read(cipher, subject, conversation, conversation, 'conversation', 0)
                 first = self._past_first(cipher, subject, conversation)
-                if first is None or first.get('origin') == 'room':
+                # A room turn and a background job's task live in conversations that the member does not open.
+                if first is None or first.get('origin') in ('room', 'job'):
                     continue
                 chosen = self._chosen_title(cipher, subject, conversation)
                 text = ' '.join(str(first.get('text', '')).split())
@@ -328,7 +329,7 @@ class HistoryAndSearchMixin:
         """Make one of the owner's earlier conversations its bot's current one again.
 
         The conversation it replaces stays the owner's record and appears among the past ones.
-        A foreign, missing, empty or room record is not found, as the other owner paths refuse it."""
+        A foreign, missing, empty, room or job record is not found, as the other owner paths refuse it."""
         identifier(subject)
         identifier(conversation)
         if default_bot is not None:
@@ -342,7 +343,7 @@ class HistoryAndSearchMixin:
                 raise ProviderDenied('Content access denied.')
             cipher = self.key(subject, 'history', conversation)
             first = self._past_first(cipher, subject, conversation)
-            if first is None or first.get('origin') == 'room':
+            if first is None or first.get('origin') in ('room', 'job'):
                 raise ProviderDenied('Conversation not found.')
             binding = self.bot_of(subject, conversation)
             resolved = binding or default_bot

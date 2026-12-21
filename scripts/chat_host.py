@@ -394,6 +394,13 @@ class ChatHost:
         running = set(self.turn_threads or ())
         return running | {state.slot for state in (self.turns or {}).values() if state.turn in running}
 
+    def background_jobs_offered(self):
+        """ADR 0316 section 3: whether a turn of this host may start background jobs. A job runs in a parallel
+        slot of its agent, so only a persistent host that runs several turns offers them, and only where the
+        deployment enables them (``DEZK_BACKGROUND_JOBS=1``) until the member can stop a job (phase 2, slice 4)."""
+        return (dezk_env.get('DEZK_BACKGROUND_JOBS') == '1' and self.concurrent() and self.persistent
+                and not getattr(self, 'room_turn', False))
+
     def parallel_admissible(self, claim):
         """ADR 0300 step 4: whether this turn may run beside the turns of the workspace's held generation.
 
@@ -1941,6 +1948,7 @@ class ChatHost:
             except (ProviderDenied, OSError, KeyError, ValueError) as exc:
                 logging.getLogger(__name__).warning('Agent message not queued: id=%s reason=%s',
                                                     item.get('id'), type(exc).__name__)
+        self.wake_jobs(target)
         # ADR 0133: a room turn, bound to this fresh workspace by its authority.
         try:
             due = rpc(target['socket'], {'action': 'room.due'}, expected_uid=target['uid'])
@@ -1964,6 +1972,59 @@ class ChatHost:
                                                     item.get('id'), type(exc).__name__,
                                                     str(exc)[:160] if isinstance(exc, ProviderDenied) else '')
 
+    def wake_jobs(self, target):
+        """ADR 0316 section 3: queue each pending background job of this owner as its own turn, then settle the
+        owner's jobs from their turns and copy each changed state to the content service. The controller record is
+        the source of the state; the content copy only serves the agent's reads."""
+        try:
+            due = rpc(target['socket'], {'action': 'job.due'}, expected_uid=target['uid'])
+        except (ProviderDenied, OSError) as exc:
+            logging.getLogger(__name__).warning('Background jobs unavailable: %s', exc)
+            return
+        mine = [item for item in due if isinstance(item, dict) and item.get('owner') == self.owner.fields()]
+        copies = {item['id']: item['state'] for item in mine}
+        for item in mine:
+            if item['state'] != 'pending':
+                continue
+            try:
+                woken = rpc(target['socket'], {'action': 'job.wake', 'id': item['id']}, expected_uid=target['uid'])
+                if woken.get('job') != item['id']:
+                    raise ProviderDenied('Background job conflicts.')
+                self.queue_schedule_turn(woken, background=True, job=True)
+                copies[item['id']] = None  # The copy below says queued.
+                logging.getLogger(__name__).warning('Background job queued: job=%s message=%s', item['id'],
+                                                    woken['message'])
+            except (ProviderDenied, OSError, KeyError, ValueError, TypeError) as exc:
+                logging.getLogger(__name__).warning('Background job not queued: job=%s reason=%s',
+                                                    item.get('id'), type(exc).__name__)
+        if mine:
+            self.copy_job_states(target, copies)
+
+    def copy_job_states(self, target, copies=None):
+        """Settle this owner's jobs and copy each job state that differs from the content service's copy.
+        ``copies`` maps a job to its copied state; None copies only what the settlement changed."""
+        owner = self.owner.fields()
+        try:
+            with closing(self.queue()) as queue:
+                changed = {job: (state, outcome) for job, state, outcome in queue.settle_jobs(owner)}
+                for job, copied in (copies or {}).items():
+                    record = queue.job(owner, job)
+                    if record is not None and record['state'] != copied:
+                        changed[job] = (record['state'], record['outcome'])
+        except (ProviderDenied, OSError) as exc:
+            logging.getLogger(__name__).warning('Background jobs not settled: %s', type(exc).__name__)
+            return
+        for job, (state, outcome) in changed.items():
+            request = {'action': 'job.state', 'id': job, 'state': state}
+            if outcome is not None:
+                request['outcome'] = outcome
+            try:
+                rpc(target['socket'], request, expected_uid=target['uid'])
+            except (ProviderDenied, OSError) as exc:
+                # The next wake check copies it again.
+                logging.getLogger(__name__).warning('Background job state not copied: job=%s reason=%s', job,
+                                                    type(exc).__name__)
+
     def turn_admitted(self, turn, context):
         """docs/editions.md: an extension may end a queued turn before its computer starts
         (``workspaces.schedule_store.schedule_stops``, ``queued_turn_admitted(host, turn, context, log=...)``); the
@@ -1975,10 +2036,12 @@ class ChatHost:
             return True
         return stops.queued_turn_admitted(self, turn, context, log=logging.getLogger(__name__))
 
-    def queue_schedule_turn(self, woken, *, background=False):
-        """Enqueue a turn the content service wrote for a schedule, an agent message or a room, under
-        that login's eligibility. ``background`` (ADR 0287 rule 6) is set by this host from the wake
-        source: a routine or an agent message; a room turn answers a member and is interactive."""
+    def queue_schedule_turn(self, woken, *, background=False, job=False):
+        """Enqueue a turn the content service wrote for a schedule, an agent message, a room or a background job,
+        under that login's eligibility. ``background`` (ADR 0287 rule 6) is set by this host from the wake
+        source: a routine, an agent message or a job; a room turn answers a member and is interactive.
+        ``job`` (ADR 0316 section 3): first record the job and bind its hidden conversation; each step repeats
+        nothing, so a retry after a failure between them queues one turn."""
         source = self.source.session(woken['session_digest'])['payload']
         if source['owner'] != self.owner.fields():
             raise ProviderDenied('Schedule owner unavailable.')
@@ -1990,6 +2053,17 @@ class ChatHost:
                 and context['permission_revision'] == current['permission_revision']))
         with closing(WorkspaceAdmission(self.path, records=admission_records(self.controller, self.path), eligible=eligible,
                                         generation=self.admission_generation, fenced=self.fenced)) as queue:
+            if job:
+                queue.create_job(source['owner'], woken['job'], agent=woken['agent'],
+                                 origin_conversation=woken['origin_conversation'], kind='background',
+                                 limits=woken['limits'])
+                record = queue.job(source['owner'], woken['job'])
+                if record is None or record['state'] not in ('queued', 'running', 'resume_pending'):
+                    raise ProviderDenied('Background job not queued.')
+                if record['conversation'] is None:
+                    queue.bind_job_conversation(source['owner'], woken['job'], woken['conversation'])
+                elif record['conversation'] != woken['conversation']:
+                    raise ProviderDenied('Conflicting background job.')
             queue.enqueue(source['owner'], woken['message'], dict(
                 conversation=woken['conversation'], message=woken['message'],
                 bot_version=woken.get('bot_version') or self.model.bot_version,
@@ -1997,7 +2071,7 @@ class ChatHost:
                 session_digest=source['session_digest'],
                 permission_revision=source['permission_revision']),
                 read_only=woken.get('read_only') is True,  # ADR 0260 section 6
-                background=background)
+                background=background, job=woken['job'] if job else None)
         self.nudge()
 
     def continue_schedule(self, message, failure=None, **detail):
@@ -2319,7 +2393,8 @@ class ChatHost:
                                 raise DiagnosticDenied('worker-unavailable')
                             running.running = True
                         try:
-                            result = self.model.model(channel, running.run, launch_lock=running.launch_lock, **browser)
+                            result = self.model.model(channel, running.run, launch_lock=running.launch_lock,
+                                                      background_jobs=self.background_jobs_offered(), **browser)
                         finally:
                             with running.launch_lock:
                                 running.running = False

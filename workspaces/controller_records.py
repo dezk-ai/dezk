@@ -92,26 +92,31 @@ class AdmissionOperation(Enum):
     PARALLEL_GENERATION_DELETE = (
         'DELETE FROM controller_execution.parallel_bots WHERE workspace=%(p0)s AND store=%(store)s')
     # ADR 0300 step 4: the oldest queued turn whose conversation has no admitted or canceling turn.
+    # ADR 0316 section 3: a job's turn waits while 3 jobs of its agent run, as in Hermes.
     ACQUIRE_FREE_SELECT = (
-        'WITH turns AS (SELECT id,owner,context,state,conversation,position AS rowid FROM '
-        'controller_execution.turns WHERE store=%(store)s) SELECT id,owner,context,state FROM turns WHERE '
-        "owner=%(p0)s AND state='queued' AND conversation NOT IN (SELECT conversation FROM turns WHERE "
-        "owner=%(p0)s AND state IN ('admitted','canceling') AND conversation IS NOT NULL) ORDER BY "
+        'WITH turns AS (SELECT id,owner,context,state,conversation,job,position AS rowid FROM '
+        'controller_execution.turns WHERE store=%(store)s), jobs AS (SELECT id,agent,state FROM '
+        'controller_execution.jobs WHERE store=%(store)s AND owner=%(p0)s) SELECT id,owner,context,state,job FROM '
+        "turns WHERE owner=%(p0)s AND state='queued' AND conversation NOT IN (SELECT conversation FROM turns WHERE "
+        "owner=%(p0)s AND state IN ('admitted','canceling') AND conversation IS NOT NULL) AND (job IS NULL OR "
+        "(SELECT count(*) FROM jobs running WHERE running.state='running' AND running.agent=(SELECT agent FROM jobs "
+        'own WHERE own.id=turns.job)) < 3) ORDER BY '
         "(context::jsonb ? 'background'), rowid LIMIT 1")
     CHANNEL_SELECT = (
         'WITH coexisting_bots AS (SELECT workspace,owner,generation,slot,context,turn FROM '
         'controller_execution.coexisting_bots WHERE store=%(store)s) SELECT * FROM coexisting_bots WHERE '
         'workspace=%(p0)s')
     ENQUEUE_INSERT = (
-        'INSERT INTO controller_execution.turns (store,id,owner,context,state,position,conversation) VALUES '
-        "(%s,%s,%s,%s,'queued',%s,%s)")
+        'INSERT INTO controller_execution.turns (store,id,owner,context,state,position,conversation,job) VALUES '
+        "(%s,%s,%s,%s,'queued',%s,%s,%s)")
     ENQUEUE_INSERT_2 = 'SELECT owner,conversation FROM controller_execution.turns WHERE store=%s AND id=%s'
     ENQUEUE_SELECT = (
         'WITH turns AS (SELECT id,owner,context,state,position AS rowid FROM controller_execution.turns '
         'WHERE store=%(store)s) SELECT id,owner,context,state FROM turns WHERE id=%(p0)s')
+    # A job's turn does not fill the member's queue of 8 turns (ADR 0316 section 3).
     ENQUEUE_SELECT_2 = (
-        'WITH turns AS (SELECT id,owner,context,state,position AS rowid FROM controller_execution.turns '
-        "WHERE store=%(store)s) SELECT count(*) FROM turns WHERE owner=%(p0)s AND state='queued'")
+        'WITH turns AS (SELECT id,owner,context,state,job,position AS rowid FROM controller_execution.turns '
+        "WHERE store=%(store)s) SELECT count(*) FROM turns WHERE owner=%(p0)s AND state='queued' AND job IS NULL")
     ACQUIRE_INSERT = (
         'INSERT INTO controller_execution.workspaces (store,workspace,owner,generation,slot,kind,turn) VALUES '
         '(%(store)s,%(p0)s, %(p1)s, %(p2)s, %(p3)s, %(p4)s, %(p5)s) ON CONFLICT(store,workspace) DO UPDATE SET '
@@ -200,6 +205,12 @@ class AdmissionOperation(Enum):
         'SELECT id,owner,agent,origin_conversation,conversation,kind,state,attempts,limits,trigger_key,created,'
         'started,ended,outcome FROM controller_execution.jobs WHERE store=%(store)s AND owner=%(p0)s AND '
         'agent=%(p1)s ORDER BY created DESC,id LIMIT %(p2)s')
+    # ADR 0316 section 3: each unended job of an owner, with the latest turn that serves it, if any.
+    JOB_TURNS_SELECT = (
+        'SELECT jobs.id,jobs.state,jobs.limits,jobs.created,turns.id AS turn,turns.state AS turn_state,'
+        'turns.diagnostic FROM controller_execution.jobs jobs LEFT JOIN controller_execution.turns turns ON '
+        'turns.store=jobs.store AND turns.job=jobs.id WHERE jobs.store=%(store)s AND jobs.owner=%(p0)s AND '
+        "jobs.state IN ('queued','running','resume_pending') ORDER BY jobs.created,jobs.id,turns.position DESC")
     ACTIVE_JOBS_SELECT = (
         'SELECT count(*) FROM controller_execution.jobs WHERE store=%(store)s AND owner=%(p0)s AND '
         "agent=%(p1)s AND state IN ('running','resume_pending')")

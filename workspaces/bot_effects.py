@@ -27,6 +27,7 @@ from .conversations import (
     KEY_PAIR as KEY_PAIR,
     READ_ONLY_ORIGINS as READ_ONLY_ORIGINS,
     AgentMessageBusy as AgentMessageBusy,
+    AgentJobBusy as AgentJobBusy,
     AgentMessageLimit as AgentMessageLimit,
     ConversationStore as ConversationStore,
     alignment_checked as alignment_checked,
@@ -394,7 +395,8 @@ class BotEffectsService(
             if uid == self.config['caller_uid'] and action in (
                     'create', 'ensure', 'submit', 'steer', 'skill_install_prepare', 'history', 'history_page', 'shown_file', 'shown_versions', 'conversation_files', 'attachment_wrap', 'attachment_key', 'feedback', 'rename', 'conversation_search', 'learn_draft', 'learn_draft_close', 'changes', 'cancel', 'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_room',
                     'schedule_preview', 'schedule_edit',
-                    'schedule.due', 'schedule.wake', 'schedule.continue', 'message.due', 'message.wake', 'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.finished', 'run.bot',
+                    'schedule.due', 'schedule.wake', 'schedule.continue', 'message.due', 'message.wake',
+                    'job.due', 'job.wake', 'job.state', 'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.finished', 'run.bot',
                     'conversations', 'active', 'past_conversations', 'reopen_conversation',
                     'bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_delete', 'bot_share', 'bot_unshare',
                     'turn_bot', 'bot_proposal', 'bot_proposal_decide',
@@ -416,7 +418,8 @@ class BotEffectsService(
                     return self.content.handle(request, uid)
             if uid == self.config['broker_uid'] and action in (
                     'context', 'append', 'finish', 'agent.context', 'agent.round', 'steering.close', 'agent.append', 'agent.answer', 'agent.sources',
-                    'agent.note.read', 'agent.note.write', 'agent.note.import', 'agent.message', 'agent.summary', 'agent.plan',
+                    'agent.note.read', 'agent.note.write', 'agent.note.import', 'agent.message', 'agent.job', 'agent.summary',
+                    'agent.plan',
                     'alignment', 'source', 'citations', 'plugins', 'plugin_loads', 'schedule.propose', 'schedule.list', 'schedule.cancel',
                     'room.files.list', 'room.files.read', 'room.files.write', 'room.files.stage', 'room.skill.helper',
                     'desktop.alert', 'routine.problem', 'egress.propose', 'egress.list', 'app.propose', 'app.run', 'app.list',
@@ -470,6 +473,10 @@ class BotEffectsService(
             with self._open_effect_store(action, owner, conversation, message, key, state, current) as store:
                 if action == 'agent.message':
                     result = self.agent_message(grant, store, bot, request)
+                    current()
+                    return result
+                if action == 'agent.job':
+                    result = self.agent_job(grant, store, bot, request)
                     current()
                     return result
                 handler = getattr(self, self._STORE_EFFECT_HANDLERS[action])

@@ -1111,7 +1111,7 @@ class LiveModelFixture:
         answer = self.run_bot(binding)
         return answer is not None and answer[2]
 
-    def model(self, channel, run, browser=None, *, launch_lock=None):
+    def model(self, channel, run, browser=None, *, launch_lock=None, background_jobs=False):
         from workspaces.chat_phase_timing import PhaseTimeline
         from workspaces.denials import DiagnosticDenied
         launch = PhaseTimeline()
@@ -1383,6 +1383,9 @@ class LiveModelFixture:
                 config['runner_context'] = True
             if parallel_turns_image(self.serving_images.get(channel)):
                 config['parallel_turns_image'] = True
+                # ADR 0316 section 3: the host admits a job beside this turn only on such an image.
+                if background_jobs is True and room_turn is None:
+                    config['background_jobs'] = True
             profile_fds = ()
             ledger_launcher=getattr(self,'model_ledger_launcher',None)
             if ledger_launcher is not None:

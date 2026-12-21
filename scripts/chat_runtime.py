@@ -926,8 +926,10 @@ async def admit_finished_rooms(target, router, admit_owner, checked):
 
 
 async def admit_agent_messages(target, router, admit_owner):
-    """ADR 0260: a message or a reply waits for this read, as a due room turn does."""
+    """ADR 0260: a message or a reply waits for this read, as a due room turn does. ADR 0316 section 3: so does a
+    background job, until it ends; the owner's host queues a pending one and copies the state of the others."""
     await admit_due(target, router, admit_owner, 'message.due', room=False)
+    await admit_due(target, router, admit_owner, 'job.due', room=False)
 
 
 ROOM_DUE_AGAIN_SECONDS = 1.0

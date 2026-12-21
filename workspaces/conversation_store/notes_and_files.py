@@ -9,7 +9,7 @@ import uuid
 from cryptography.exceptions import InvalidTag
 
 from ..conversation_records import ConversationConflict, ConversationOperation as Op
-from ..conversation_validators import AgentMessageBusy, AgentMessageLimit, identifier
+from ..conversation_validators import AgentJobBusy, AgentMessageBusy, AgentMessageLimit, identifier
 from ..errors import ProviderDenied
 from . import _conv
 
@@ -78,6 +78,55 @@ class NotesAndFilesMixin:
                 delivery, subject, sender, sender_version, target, conversation, message, moment, nonce,
                 cipher.encrypt(nonce, text.encode('utf-8'), aad), workspace, run, session_digest,
                 permission_revision, sender_name, target_name))
+
+    # ADR 0316 section 3: at most 3 jobs of one agent run at once and more wait in the host's queue; an agent has
+    # at most this many jobs that have not ended.
+    AGENT_JOBS_UNENDED = 9
+
+    def agent_job_start(self, subject, conversation, message, call, tasks, *, agent, workspace, run,
+                        session_digest, permission_revision, limits, now=None):
+        """Store one pending background job for each task in one transaction, and return their identifiers in task
+        order. Each task is encrypted under this conversation's key, as an agent message is.
+
+        A job's identifier comes from the turn's message, the call and the task, so a repeated call returns the same
+        jobs and stores nothing new. Raise ``AgentJobBusy`` when the agent has too many unended jobs."""
+        for value in (conversation, message, agent, run):
+            identifier(value)
+        if type(call) is not str or not call or len(call) > 256 or not tasks or len(tasks) > 3:
+            raise ProviderDenied('Invalid background job.')
+        moment = _conv().time.time() if now is None else now
+        jobs = [str(uuid.uuid5(uuid.UUID(message), f'background\0{call}\0{index}')) for index in range(len(tasks))]
+        cipher = self.key(subject, 'append', conversation, message)
+        with self.transaction():
+            kept = self.records.execute(Op.AGENT_JOB_CALL_SELECT, (subject, message, call)).fetchall()
+            if kept:
+                if [(row[0], row[1]) for row in kept] != list(zip(jobs, range(len(jobs)), strict=True)):
+                    raise ProviderDenied('Conflicting background job.')
+                return jobs
+            if self.records.execute(Op.AGENT_JOB_ACTIVE_COUNT, (subject, agent)).fetchone()[0] + len(jobs) > (
+                    self.AGENT_JOBS_UNENDED):
+                raise AgentJobBusy('Background job limit.')
+            for index, task in enumerate(tasks):
+                text = task['goal'] if not task.get('context') else (
+                    f"{task['goal']}\n\nContext from the main agent:\n{task['context']}")
+                nonce = _conv().os.urandom(12)
+                self.records.execute(Op.AGENT_JOB_INSERT, (
+                    jobs[index], subject, workspace, agent, conversation, message, call, index, nonce,
+                    cipher.encrypt(nonce, text.encode('utf-8'), self._job_aad(subject, jobs[index])), limits, run,
+                    session_digest, permission_revision, moment))
+        return jobs
+
+    def _job_aad(self, subject, job):
+        return json.dumps(['agent-job', 1, self.tenant, subject, job], separators=(',', ':')).encode()
+
+    def agent_job_task(self, row):
+        """The task of one stored job, for the turn that the wake writes."""
+        cipher = self.key(row['subject'], 'history', row['conversation'])
+        try:
+            return cipher.decrypt(bytes(row['nonce']), bytes(row['ciphertext']),
+                                  self._job_aad(row['subject'], row['id'])).decode('utf-8')
+        except (InvalidTag, ValueError, TypeError):
+            raise ProviderDenied('Content authentication failed.') from None
 
     # ADR 0243 section 5: the notes of a member's workspace, on the host.
     NOTE_SCOPES = ('shared', 'profile', 'bot')

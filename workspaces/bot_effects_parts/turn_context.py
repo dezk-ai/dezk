@@ -1,6 +1,7 @@
 """Turn context assembly, agent roster/messaging, clock/timezone, and conversation search."""
 
 from . import _be
+from ..model_protocol import DEFAULT_TURN_ROUNDS
 from ..work_log import work_text
 
 
@@ -94,6 +95,53 @@ class TurnContextMixin:
             return refused('unavailable')
         return {'status': 'queued', 'delivery': delivery}
 
+    # ADR 0316 section 3 and its open decisions of 2026-12-20: a job's limits. The spend limit is recorded now and
+    # enforced with the background model (phase 2, slice 5).
+    JOB_LIMITS = {'run_seconds': 1800, 'spend_micros': 1_000_000, 'rounds': DEFAULT_TURN_ROUNDS}
+
+    def agent_job(self, grant, store, bot, request):
+        """ADR 0316 section 3: start one background job for each task of a delegate_task call. The owner, the
+        agent, the conversation and the run come from the grant; the tasks are the model's. The delivery broker
+        reserves the delivery before the store writes the jobs, so a reservation failure stores nothing."""
+        be = _be()
+        from guest.hermes.protocol import delegated_tasks
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        tasks = delegated_tasks({'tasks': request['tasks']})
+        if tasks is None or type(request['call']) is not str or not request['call'] or len(request['call']) > 256:
+            raise be.ProviderDenied('Invalid background job request.')
+        turn = next((item for item in store.history(owner['subject'], conversation, include_details=False)
+                     if item['message'] == message), None)
+        # A turn that may not message another agent may not start a job either: a room turn, a read-only turn
+        # and a job's own turn.
+        if turn is None or not be.may_message(turn):
+            return {'status': 'refused', 'reason': 'background-unavailable'}
+        if self.delivery_broker is None:
+            return {'status': 'refused', 'reason': 'unavailable'}
+        delivery = str(be.uuid5(be.UUID(grant['run']), 'job\0' + request['call']))
+        digest = be.hashlib.sha256(be.canonical_bytes({'agent': bot['bot'], 'call': request['call'],
+                                                     'tasks': tasks})).hexdigest()
+        limits = be.json.dumps(self.JOB_LIMITS, sort_keys=True, separators=(',', ':'))
+        start = lambda: store.agent_job_start(
+            owner['subject'], conversation, message, request['call'], tasks, agent=bot['bot'],
+            workspace=owner['workspace'], run=grant['run'], session_digest=grant['session_digest'],
+            permission_revision=grant['permission_revision'], limits=limits)
+        jobs = []
+        try:
+            self.delivery_broker.record(grant, 'agent.job', request['round'], int(be.UUID(delivery)) >> 65, digest,
+                                        ledger=store, effect=lambda: jobs.extend(start()))
+        except be.AgentJobBusy:
+            return {'status': 'refused', 'reason': 'busy'}
+        except be.ProviderDenied as exc:
+            if be.lapsed(exc):
+                raise
+            be.logging.getLogger(__name__).warning('Background job not stored: run=%s reason=%s', grant['run'], exc)
+            return {'status': 'refused', 'reason': 'unavailable'}
+        if not jobs:
+            # The delivery was recorded before: the jobs are the ones that call stored.
+            jobs = start()
+        return {'status': 'queued',
+                'jobs': [{'task_index': index, 'job': job, 'state': 'queued'} for index, job in enumerate(jobs)]}
+
     def session_zone(self, grant):
         """The person's IANA zone from their published content session (ADR 0071),
         or None when the session names none; never a reason to fail the turn."""
@@ -167,6 +215,8 @@ class TurnContextMixin:
             **({'host_notes': True} if notes_imported else {}),
             # ADR 0313: structured problem reporting is offered only on scheduled turns.
             **({'scheduled_turn': True} if turn.get('origin') == 'schedule' else {}),
+            # ADR 0316 section 3: a background job's own turn.
+            **({'job_turn': True} if turn.get('origin') == 'job' else {}),
             # The turn context fields of the answers of a connector kind; none in the open edition.
             **self._answer_context(answers, turn, bot),
             # Every skill this turn may read, as metadata for the broker.

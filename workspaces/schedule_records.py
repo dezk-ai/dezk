@@ -48,6 +48,23 @@ class ScheduleOperation(Enum):
     AGENT_MESSAGE_STANDING_SELECT = (
         "SELECT * FROM agent_messages WHERE state IN ('pending','running','answered','replying')")
     AGENT_MESSAGE_ROW_SELECT = 'SELECT * FROM agent_messages WHERE id=%s'
+    # ADR 0316 section 3: background jobs. A job's row stands until it ends; the host copies its state here.
+    AGENT_JOB_STANDING_SELECT = (
+        "SELECT * FROM agent_jobs WHERE state IN ('pending','queued','running','resume_pending') ORDER BY created")
+    AGENT_JOB_ROW_SELECT = 'SELECT * FROM agent_jobs WHERE id=%s'
+    AGENT_JOB_TURN_SELECT = 'SELECT * FROM agent_jobs WHERE job_turn=%s'
+    AGENT_JOB_BIND_UPDATE = (
+        "UPDATE agent_jobs SET authority_digest=%s WHERE id=%s AND state IN ('pending','queued','running',"
+        "'resume_pending')")
+    AGENT_JOB_STATE_UPDATE = (
+        "UPDATE agent_jobs SET state=%s,ended=%s,outcome=%s WHERE id=%s AND state IN ('pending','queued',"
+        "'running','resume_pending')")
+    AGENT_JOB_WOKEN_UPDATE = (
+        "UPDATE agent_jobs SET job_conversation=%s,job_turn=%s WHERE id=%s AND state='pending' AND job_turn IS NULL")
+    AGENT_JOB_ERASE_DELETE = 'DELETE FROM agent_jobs WHERE tenant=%s AND subject=%s'
+    AGENT_JOB_BOT_UPDATE = (
+        "UPDATE agent_jobs SET state='stopped',ended=%s,outcome=%s WHERE tenant=%s AND subject=%s AND agent=%s "
+        "AND state IN ('pending','queued','running','resume_pending')")
     AGENT_MESSAGE_TURN_SELECT = 'SELECT * FROM agent_messages WHERE target_turn=%s OR reply_turn=%s'
     AGENT_MESSAGE_BIND_UPDATE = (
         'UPDATE agent_messages SET authority_digest=%s WHERE id=%s AND state IN '

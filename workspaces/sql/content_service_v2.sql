@@ -675,4 +675,12 @@ FOR target IN SELECT DISTINCT r.rolname FROM pg_class c JOIN pg_namespace n ON n
   EXECUTE format('REVOKE UPDATE (retention_days) ON content_service.bots FROM %I', target);
 END LOOP;
 END $$;
+--
+-- Create model AgentJob
+--
+CREATE TABLE "agent_jobs" ("tenant" text NOT NULL, "id" text NOT NULL, "subject" text NOT NULL, "workspace" text NOT NULL, "agent" text NOT NULL, "conversation" text NOT NULL, "message" text NOT NULL, "call" text NOT NULL, "task_index" smallint NOT NULL, "nonce" bytea NOT NULL, "ciphertext" bytea NOT NULL, "job_conversation" text NULL, "job_turn" text NULL, "limits" text NOT NULL, "state" text NOT NULL, "run" text NOT NULL, "session_digest" text NOT NULL, "permission_revision" bigint NOT NULL, "created" double precision NOT NULL, "authority_digest" text NULL, "ended" double precision NULL, "outcome" text NULL, CONSTRAINT "agent_job_closed_states" CHECK ("state" IN ('pending', 'queued', 'running', 'resume_pending', 'finished', 'failed', 'stopped', 'expired')), CONSTRAINT "agent_job_task_index" CHECK (("task_index" >= 0 AND "task_index" < 3)), CONSTRAINT "agent_job_ended_state" CHECK ((("ended" IS NOT NULL AND "state" IN ('finished', 'failed', 'stopped', 'expired')) OR ("ended" IS NULL AND "state" IN ('pending', 'queued', 'running', 'resume_pending')))), CONSTRAINT "agent_job_woken" CHECK ((("job_conversation" IS NULL AND "job_turn" IS NULL) OR ("job_conversation" IS NOT NULL AND "job_turn" IS NOT NULL))), CONSTRAINT "agent_job_namespace" FOREIGN KEY ("tenant") REFERENCES "conversation_namespaces" ("tenant") DEFERRABLE INITIALLY DEFERRED, PRIMARY KEY ("tenant", "id"));
+CREATE INDEX "agent_job_agent" ON "agent_jobs" ("tenant", "subject", "agent", "state");
+CREATE INDEX "agent_job_origin_turn" ON "agent_jobs" ("tenant", "message");
+CREATE INDEX "agent_job_turn" ON "agent_jobs" ("job_turn");
+CREATE INDEX "agent_job_state" ON "agent_jobs" ("state");
 COMMIT;

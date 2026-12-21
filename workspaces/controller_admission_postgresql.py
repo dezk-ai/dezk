@@ -113,10 +113,17 @@ class ControllerAdmissionRecords:
                 conversation = None
             if not isinstance(conversation, str):
                 conversation = None
+            # ADR 0316: a job's turn names its job; the column is set here only.
+            try:
+                job = json.loads(values[2]).get('job')
+            except (ValueError, AttributeError, TypeError):
+                job = None
+            if not isinstance(job, str):
+                job = None
             position = self.backend._execute('UPDATE controller_execution.fleet_admission SET next_turn_position=next_turn_position+1 WHERE store=%s AND next_turn_position<9223372036854775807 RETURNING next_turn_position', (self.backend.store,)).fetchone()
             if position is None:
                 raise ProviderDenied(REFUSAL)
-            return detached(self.backend._execute(query, (self.backend.store, *values, position[0], conversation)))
+            return detached(self.backend._execute(query, (self.backend.store, *values, position[0], conversation, job)))
         if operation == Op.ENQUEUE_INSERT_2:
             # The primary insertion already binds the conversation in the same row.
             row = self.backend._execute(query, (self.backend.store, values[0])).fetchone()
