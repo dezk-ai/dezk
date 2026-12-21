@@ -24,7 +24,7 @@ import sys
 from uuid import UUID, uuid5
 
 from guest.hermes.protocol import (DELEGATE_BLOCKED_TOOLS, DELEGATE_TASK, MAX_DELEGATED_TASKS, child_host_tool,
-                                   delegated_tasks, delegation_request)
+                                   delegated_tasks, delegation_control, delegation_request)
 
 from .conversations import ConversationStore
 from .errors import ProviderDenied
@@ -395,12 +395,50 @@ def _job_refused(reason):
     return json.dumps({'status': 'refused', 'reason': reason, 'note': note}, sort_keys=True)
 
 
+# The closed refusals of ``list``, ``steer`` and ``stop``, each with the host's note for the model.
+JOB_CONTROL_REFUSALS = {
+    'background-unavailable': 'This turn cannot control background jobs.',
+    'unavailable': 'The job did not get this request. Try again later.',
+    'not-found': 'You started no job with this id. Use action list to see your jobs.',
+    'not-started': 'The job has not started, so it cannot read a note yet. Try again later, or stop it.',
+    'ended': 'The job already ended or is writing its final answer.',
+    'note-limit': 'The job already has the most notes that it can take. Stop it and start a new one instead.',
+}
+JOB_CONTROL_DONE = {
+    'steer': ('steered', 'The job reads the note at its next step. It does not answer in this turn.'),
+    'stop': ('stopping', 'The job stops soon. Steps that it already took stay.'),
+}
+JOB_FIELDS = {'job', 'state', 'stopping', 'outcome', 'age_seconds', 'run_seconds', 'task'}
+
+
+def _job_control(result, action):
+    """The model's result of one control call, from the content service's closed answer."""
+    if not isinstance(result, dict):
+        raise ProviderDenied('Invalid background job result.')
+    if result.get('status') == 'refused' and set(result) == {'status', 'reason'} \
+            and result['reason'] in JOB_CONTROL_REFUSALS:
+        return json.dumps({**result, 'note': JOB_CONTROL_REFUSALS[result['reason']]}, sort_keys=True)
+    if action == 'list':
+        jobs = result.get('jobs')
+        if (set(result) != {'status', 'jobs'} or result['status'] != 'listed' or not isinstance(jobs, list)
+                or any(not isinstance(item, dict) or set(item) != JOB_FIELDS for item in jobs)):
+            raise ProviderDenied('Invalid background job result.')
+        # A field with no value says nothing to the model.
+        jobs = [{name: value for name, value in item.items() if value not in (None, False)} for item in jobs]
+        return json.dumps({'status': 'listed', 'jobs': jobs}, sort_keys=True)
+    status, note = JOB_CONTROL_DONE[action]
+    if result != {'status': status}:
+        raise ProviderDenied('Invalid background job result.')
+    return json.dumps({'status': status, 'note': note}, sort_keys=True)
+
+
 def background_delegation(broker, channel, call, round_number):
-    """Start one job of kind ``background`` for each task of an outstanding delegate_task call.
+    """Start one job of kind ``background`` for each task of an outstanding delegate_task call, or list,
+    steer or stop the jobs that this agent started.
 
     The content effect binds the owner, the agent, the conversation and the run to the turn's grant;
-    the model names only the tasks. A retried call returns the same jobs. An application guard in the
-    trusted model broker; the host admits each job later as its own turn."""
+    the model names only the tasks, or one job and a note. A retried call returns the same jobs. An
+    application guard in the trusted model broker; the host admits each job later as its own turn."""
     grant = broker.check(channel)
     if not broker.background_jobs or not callable(broker.job_content):
         return _job_refused('background-unavailable')
@@ -408,9 +446,17 @@ def background_delegation(broker, channel, call, round_number):
     rounds = [wrapper.get('round') for wrapper in records]
     outstanding = next((item for item in broker._outstanding(records) if item['id'] == call.get('id')), None)
     request = None if outstanding is None else delegation_request(outstanding['arguments'])
+    control = None if outstanding is None else delegation_control(outstanding['arguments'])
     if (not rounds or rounds[-1] != round_number or outstanding is None or outstanding['name'] != DELEGATE_TASK
-            or outstanding['arguments'] != call.get('arguments') or request is None or not request[1]):
+            or outstanding['arguments'] != call.get('arguments')
+            or control is None and (request is None or not request[1])):
         raise ProviderDenied('Background delegation has no outstanding call.')
+    if control is not None:
+        action, job, text = control
+        result = broker.job_content(broker._effect_grant(grant), 'agent.jobs', schema=1, round=round_number,
+                                    call=outstanding['id'], operation=action, job=job, text=text)
+        broker.check(channel, grant)
+        return _job_control(result, action)
     result = broker.job_content(broker._effect_grant(grant), 'agent.job', schema=1, round=round_number,
                                 call=outstanding['id'], tasks=request[0])
     broker.check(channel, grant)

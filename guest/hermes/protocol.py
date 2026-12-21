@@ -265,9 +265,23 @@ DELEGATE_TASK_BACKGROUND_DECLARATION = json.loads(json.dumps(DELEGATE_TASK_HOST_
 DELEGATE_TASK_BACKGROUND_DECLARATION["function"]["description"] += (
     " Set background to true for long work that need not finish in this turn: the call returns a job "
     "id for each task at once, each task runs later as its own background job, and you can answer "
-    "the user now. A background job's result does not come back in this turn.")
-DELEGATE_TASK_BACKGROUND_DECLARATION["function"]["parameters"]["properties"]["background"] = {
-    "type": "boolean", "description": "True to run each task as a background job and return at once."}
+    "the user now. A background job's result does not come back in this turn. "
+    "The other actions control the background jobs that you started: list shows them, steer gives one "
+    "job a note that it reads at its next step, and stop ends one job early.")
+DELEGATE_TASK_BACKGROUND_DECLARATION["function"]["parameters"]["properties"].update({
+    "background": {
+        "type": "boolean", "description": "True to run each task as a background job and return at once."},
+    # The names of Hermes's own arguments, so a Hermes skill that uses them works without a change.
+    "action": {
+        "type": "string", "enum": ["spawn", "list", "steer", "stop"],
+        "description": "spawn (the default) runs tasks and needs tasks. list needs nothing else. steer needs "
+                       "subagent_id and message. stop needs subagent_id."},
+    "subagent_id": {
+        "type": "string", "description": "The job id for steer or stop, from the spawn result or from list."},
+    "message": {"type": "string", "description": "The note for steer: what the job must do differently."},
+})
+DELEGATE_TASK_BACKGROUND_DECLARATION["function"]["parameters"]["required"] = []
+MAX_STEER_MESSAGE_BYTES = 4096
 
 
 # ADR 0230: on an image with ``hermes-delegation-host-tools-v1`` a child also
@@ -299,6 +313,7 @@ def build_delegate_tool_frame(call_id, task, call):
 def delegation_request(arguments):
     """ADR 0316 section 3: ``(tasks, background)`` of one delegate_task call, or None when the
     arguments are not the closed declaration's shape. ``background`` is a boolean when given."""
+    arguments = _spawned(arguments)
     if not isinstance(arguments, dict) or set(arguments) not in ({"tasks"}, {"tasks", "background"}):
         return None
     background = arguments.get("background", False)
@@ -308,9 +323,36 @@ def delegation_request(arguments):
     return None if tasks is None else (tasks, background)
 
 
+def _spawned(arguments):
+    """The arguments without ``action: spawn``, which is the default."""
+    if isinstance(arguments, dict) and arguments.get("action") == "spawn":
+        return {name: value for name, value in arguments.items() if name != "action"}
+    return arguments
+
+
+def delegation_control(arguments):
+    """ADR 0316 section 3: ``(action, job, message)`` of a delegate_task call that controls background
+    jobs, or None for a spawn and for arguments outside the closed shape. The host checks the job."""
+    if not isinstance(arguments, dict):
+        return None
+    action = arguments.get("action")
+    fields = {"list": {"action"}, "steer": {"action", "subagent_id", "message"},
+              "stop": {"action", "subagent_id"}}.get(action if isinstance(action, str) else None)
+    if fields is None or set(arguments) != fields:
+        return None
+    job, message = arguments.get("subagent_id"), arguments.get("message")
+    if action != "list" and (not isinstance(job, str) or not 1 <= len(job) <= 64):
+        return None
+    if action == "steer" and (not isinstance(message, str) or not message.strip()
+                              or len(message.encode("utf-8", "replace")) > MAX_STEER_MESSAGE_BYTES):
+        return None
+    return action, job, message
+
+
 def delegated_tasks(arguments):
     """The tasks of one delegate_task call that runs in the turn as ``[{'goal', 'context'}]``, or
     None when the arguments are not the closed declaration's shape or ask for background work."""
+    arguments = _spawned(arguments)
     if isinstance(arguments, dict) and arguments.get("background") is False:
         arguments = {name: value for name, value in arguments.items() if name != "background"}
     if not isinstance(arguments, dict) or set(arguments) != {"tasks"}:

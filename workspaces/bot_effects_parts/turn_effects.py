@@ -16,6 +16,7 @@ EFFECT_FIELDS = {
     'agent.sources': {'action', 'schema', 'run'},
     'agent.message': {'action', 'schema', 'run', 'round', 'call', 'target', 'text'},
     'agent.job': {'action', 'schema', 'run', 'round', 'call', 'tasks'},
+    'agent.jobs': {'action', 'schema', 'run', 'round', 'call', 'operation', 'job', 'text'},
     'agent.note.read': {'action', 'schema', 'run', 'target'},
     'agent.note.write': {'action', 'schema', 'run', 'target', 'text'},
     'agent.note.import': {'action', 'schema', 'run', 'notes'},
@@ -483,6 +484,11 @@ class TurnEffectsMixin:
             if action == 'agent.plan':
                 return (tenant == owner['tenant'] and subject == owner['subject'] and target == conversation
                         and item is None and operation == 'plan')
+            # ADR 0316 section 3: a note for a job goes to the hidden conversation of the one job that the handler
+            # matched to this owner and agent (``agent_job_control``). It opens no other conversation.
+            if action == 'agent.jobs' and operation == 'submit':
+                return (tenant == owner['tenant'] and subject == owner['subject'] and item is None
+                        and target is not None and target == state.get('job_conversation'))
             # A room turn's context reads the agent's own note that its owner shares with the room.
             if operation == 'note-read' and action in ('context', 'agent.context', 'agent.round'):
                 return tenant == owner['tenant'] and subject == owner['subject'] and target == subject

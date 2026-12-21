@@ -418,7 +418,7 @@ class BotEffectsService(
                     return self.content.handle(request, uid)
             if uid == self.config['broker_uid'] and action in (
                     'context', 'append', 'finish', 'agent.context', 'agent.round', 'steering.close', 'agent.append', 'agent.answer', 'agent.sources',
-                    'agent.note.read', 'agent.note.write', 'agent.note.import', 'agent.message', 'agent.job', 'agent.summary',
+                    'agent.note.read', 'agent.note.write', 'agent.note.import', 'agent.message', 'agent.job', 'agent.jobs', 'agent.summary',
                     'agent.plan',
                     'alignment', 'source', 'citations', 'plugins', 'plugin_loads', 'schedule.propose', 'schedule.list', 'schedule.cancel',
                     'room.files.list', 'room.files.read', 'room.files.write', 'room.files.stage', 'room.skill.helper',
@@ -477,6 +477,10 @@ class BotEffectsService(
                     return result
                 if action == 'agent.job':
                     result = self.agent_job(grant, store, bot, request)
+                    current()
+                    return result
+                if action == 'agent.jobs':
+                    result = self.agent_job_control(grant, store, bot, request, state)
                     current()
                     return result
                 handler = getattr(self, self._STORE_EFFECT_HANDLERS[action])

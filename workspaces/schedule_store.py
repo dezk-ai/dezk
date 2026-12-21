@@ -638,6 +638,15 @@ class ScheduleStore:
         return None if row is None else dict(row)
 
     @stored(readonly=True)
+    def agent_jobs_of(self, owner, agent, *, limit):
+        """At most ``limit`` jobs that one agent started for this owner: the unended ones first, then the newest."""
+        owner = self._owner(owner)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ProviderDenied('Invalid job list limit.')
+        return [dict(row) for row in self.records.execute(ScheduleOperation.AGENT_JOBS_OF_SELECT, (
+            owner['tenant'], owner['subject'], _uuid(agent, 'bot'), limit)).fetchall()]
+
+    @stored(readonly=True)
     def agent_job_for_turn(self, message):
         row = self.records.execute(ScheduleOperation.AGENT_JOB_TURN_SELECT, (message,)).fetchone()
         return None if row is None else dict(row)

@@ -1258,6 +1258,46 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
                 with self.assertRaises(ProviderDenied):
                     background_delegation(stub, None, round_call, 1)
 
+        # Slice 4: a control call reaches the content service as its closed operation, and starts no job. A call
+        # outside the closed shape is neither, and its result is an error in the turn.
+        from guest.hermes.protocol import MAX_STEER_MESSAGE_BYTES, delegated_tasks, delegation_control
+        from .bot_turn_loop import background_call
+        job, tasks = jobs[0]['job'], background['tasks']
+        entry = {'job': job, 'state': 'running', 'stopping': False, 'outcome': None, 'age_seconds': 5,
+                 'run_seconds': 1800, 'task': 'first'}
+        for arguments, sent, answer, shown in (
+                ({'action': 'list'}, ('list', None, None), {'status': 'listed', 'jobs': [entry]},
+                 {'status': 'listed', 'jobs': [{name: value for name, value in entry.items()
+                                                if name not in ('stopping', 'outcome')}]}),
+                ({'action': 'steer', 'subagent_id': job, 'message': 'Shorter.'}, ('steer', job, 'Shorter.'),
+                 {'status': 'steered'}, {'status': 'steered'}),
+                ({'action': 'stop', 'subagent_id': job}, ('stop', job, None), {'status': 'stopping'},
+                 {'status': 'stopping'}),
+                ({'action': 'stop', 'subagent_id': job}, ('stop', job, None),
+                 {'status': 'refused', 'reason': 'not-found'}, {'status': 'refused', 'reason': 'not-found'})):
+            with self.subTest(arguments=arguments, answer=answer):
+                controlled = {**round_call, 'arguments': arguments}
+                records[0]['record']['arguments'] = arguments
+                stub.job_content = Mock(return_value=answer)
+                self.assertTrue(background_call(controlled))
+                result = json.loads(background_delegation(stub, None, controlled, 1))
+                self.assertEqual({name: value for name, value in result.items() if name != 'note'}, shown)
+                stub.job_content.assert_called_once_with(
+                    ModelBroker._effect_grant(grant), 'agent.jobs', schema=1, round=1, call='call-1',
+                    operation=sent[0], job=sent[1], text=sent[2])
+                stub.job_content.return_value = {'status': 'other'}
+                with self.assertRaises(ProviderDenied):
+                    background_delegation(stub, None, controlled, 1)
+        for arguments in ({'action': 'stop'}, {'action': 'steer', 'subagent_id': job, 'message': ' '},
+                          {'action': 'steer', 'subagent_id': job, 'message': 'x' * (MAX_STEER_MESSAGE_BYTES + 1)},
+                          {'action': 'list', 'tasks': tasks}, {'action': 'other'}, {'action': ['list']}):
+            with self.subTest(arguments=str(arguments)[:80]):
+                self.assertIsNone(delegation_control(arguments))
+                self.assertIsNone(delegated_tasks(arguments))
+                self.assertFalse(background_call({'arguments': arguments}))
+        self.assertTrue(background_call({'arguments': {'action': 'spawn', **background}}))
+        self.assertEqual(len(delegated_tasks({'action': 'spawn', 'tasks': tasks})), 2)
+
         # Contiguous read-only calls in a single round overlap concurrently and return results in
         # original call order, while mutating tools (terminal, todo_list) act as strict serial barriers.
         import threading

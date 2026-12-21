@@ -145,6 +145,76 @@ class TurnContextMixin:
         return {'status': 'queued',
                 'jobs': [{'task_index': index, 'job': job, 'state': 'queued'} for index, job in enumerate(jobs)]}
 
+    JOBS_LISTED = 20
+    JOB_TASK_CHARS = 200
+
+    def agent_job_control(self, grant, store, bot, request, state):
+        """ADR 0316 section 3: list, steer or stop the background jobs that this agent started for this owner. The
+        owner and the agent come from the grant; the model names one job, and a job of another owner or agent appears
+        not to exist. A stop is a request that the owner's host carries out; a note goes to the job's own turn. The
+        delivery broker reserves each write before the store makes it. An application guard."""
+        be = _be()
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        operation, job, text = request['operation'], request['job'], request['text']
+        refused = lambda reason: {'status': 'refused', 'reason': reason}
+        if (operation not in ('list', 'steer', 'stop') or type(request['call']) is not str
+                or not 1 <= len(request['call']) <= 256 or (job is None) != (operation == 'list')
+                or (text is None) == (operation == 'steer')):
+            raise be.ProviderDenied('Invalid background job request.')
+        turn = next((item for item in store.history(owner['subject'], conversation, include_details=False)
+                     if item['message'] == message), None)
+        # The rule of ``agent_job``: a turn that may start no job controls none.
+        if turn is None or not be.may_message(turn):
+            return refused('background-unavailable')
+        schedules = self.content.schedules
+        if self.delivery_broker is None or schedules is None:
+            return refused('unavailable')
+        if operation == 'list':
+            return {'status': 'listed', 'jobs': [
+                self._job_listed(store, row, conversation)
+                for row in schedules.agent_jobs_of(owner, bot['bot'], limit=self.JOBS_LISTED)]}
+        row = schedules.agent_job(job) if type(job) is str else None
+        if row is None or (row['tenant'], row['subject'], row['agent']) != (
+                owner['tenant'], owner['subject'], bot['bot']):
+            return refused('not-found')
+        if row['ended'] is not None or operation == 'steer' and row['outcome'] is not None:
+            return refused('ended')
+        delivery = str(be.uuid5(be.UUID(grant['run']), f"job-{operation}\0{request['call']}"))
+        if operation == 'stop':
+            effect = lambda: store.agent_job_stop(owner['subject'], bot['bot'], job, 'stopped-by-agent')
+        elif row['job_turn'] is None:
+            return refused('not-started')
+        else:
+            state['job_conversation'] = row['job_conversation']
+            effect = lambda: store.append_steering(
+                owner['subject'], row['job_conversation'], row['job_turn'], delivery, text)
+        digest = be.hashlib.sha256(be.canonical_bytes({'agent': bot['bot'], 'call': request['call'], 'job': job,
+                                                     'operation': operation, 'text': text})).hexdigest()
+        try:
+            self.delivery_broker.record(grant, 'agent.jobs', request['round'], int(be.UUID(delivery)) >> 65, digest,
+                                        ledger=store, effect=effect)
+        except be.ProviderDenied as exc:
+            if be.lapsed(exc):
+                raise
+            code = (getattr(exc, 'diagnostic', None) or {}).get('code')
+            be.logging.getLogger(__name__).warning('Background job not controlled: run=%s operation=%s reason=%s',
+                                                   grant['run'], operation, exc)
+            return refused({'turn-ended': 'ended', 'note-limit': 'note-limit'}.get(code, 'unavailable'))
+        finally:
+            state.pop('job_conversation', None)
+        return {'status': 'steered' if operation == 'steer' else 'stopping'}
+
+    def _job_listed(self, store, row, conversation):
+        """One job for the agent's list. The start of its task shows only in the conversation that started it, so a
+        list gives no text of another conversation."""
+        now, limits = self.content.wall(), json.loads(row['limits'])
+        task = store.agent_job_task(row) if row['conversation'] == conversation else None
+        return {'job': row['id'], 'state': row['state'],
+                'stopping': row['ended'] is None and row['outcome'] is not None,
+                'outcome': row['outcome'] if row['ended'] is not None else None,
+                'age_seconds': max(0, int(now - row['created'])), 'run_seconds': limits['run_seconds'],
+                'task': None if task is None else task[:self.JOB_TASK_CHARS]}
+
     def session_zone(self, grant):
         """The person's IANA zone from their published content session (ADR 0071),
         or None when the session names none; never a reason to fail the turn."""

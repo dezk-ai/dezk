@@ -18,7 +18,7 @@ from guest.hermes.bridge import REQUEST_NAMESPACE
 from guest.hermes.catalog import BRIDGE_BY_NAME
 from guest.hermes.protocol import (
     DELEGATE_BLOCKED_TOOLS, DELEGATE_TASK, MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, build_delegate_frame,
-    delegated_tasks, delegation_request,
+    delegated_tasks, delegation_control, delegation_request,
 )
 from workspaces.errors import ProviderDenied
 from workspaces.model_protocol import MAX_RECORD_BYTES
@@ -45,7 +45,9 @@ BACKGROUND_REFUSED = {'status': 'refused', 'reason': 'background-unavailable',
 
 
 def background_call(call):
-    """Whether a delegate_task call asks for background jobs; a malformed call is not one."""
+    """Whether a delegate_task call starts or controls background jobs; a malformed call does neither."""
+    if delegation_control(call.get('arguments')) is not None:
+        return True
     request = delegation_request(call.get('arguments'))
     return request is not None and request[1]
 
@@ -308,7 +310,8 @@ class TurnLoop:
                 continue
             if allow_delegate and item['name'] == DELEGATE_TASK and background_call(item):
                 await flush_concurrent_reads()
-                # No child runs in this turn: the host queues each task as a job and the parent continues.
+                # No child runs in this turn: the host queues each task as a job, or lists, steers or stops the
+                # agent's jobs, and the parent continues.
                 content = (json.dumps(BACKGROUND_REFUSED) if self.run_background is None
                            else await self.run_background(item, self.round))
                 segment.append({'role': 'tool', 'tool_call_id': item['id'], 'name': item['name'],

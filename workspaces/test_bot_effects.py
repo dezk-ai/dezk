@@ -1445,6 +1445,64 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 with patch.object(service.content, 'wall', lambda late=late: time.time() + late):
                     self.assertEqual([item['id'] for item in host('job.due')], listed)
             self.assertEqual((job_rows()[taken][0], job_rows()[taken][3]), ('failed', 'job-time-limit'))
+            # Slice 4: the agent lists, steers and stops the jobs that it started, and no other job. The list shows a
+            # task only in the conversation that started the job. A note goes to the job's own turn, once for a call.
+            control = lambda operation, job=None, text=None, call=None: self.model.content(
+                grant, 'agent.jobs', schema=1, round=1, call=call or str(uuid4()), operation=operation, job=job, text=text)
+            refusal = lambda reason: {'status': 'refused', 'reason': reason}
+            steered = start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job']
+            listed = control('list')
+            self.assertEqual((listed['status'], {item['job'] for item in listed['jobs']}), ('listed', {*jobs, taken, steered}))
+            self.assertEqual({name: value for name, value in listed['jobs'][0].items() if name != 'age_seconds'}, {
+                'job': steered, 'state': 'pending', 'stopping': False, 'outcome': None, 'run_seconds': 1800,
+                'task': 'Read the logs.'})
+            self.assertEqual(next(item['outcome'] for item in listed['jobs'] if item['job'] == taken), 'job-time-limit')
+            self.content_rows('UPDATE agent_jobs SET conversation=? WHERE id=?', (str(uuid4()), taken))
+            self.assertIsNone(next(item['task'] for item in control('list')['jobs'] if item['job'] == taken))
+            self.content_rows('UPDATE agent_jobs SET conversation=? WHERE id=?', (conversation, taken))
+            self.assertEqual(control('steer', steered, 'Only today.'), refusal('not-started'))
+            bind(steered)
+            running = host('job.wake', id=steered)
+
+            def notes():
+                hidden = service.content.open_conversation(
+                    grant['owner']['tenant'], authorize=lambda *args: True,
+                    resolve_key=service.content.access(authority)[1].resolve_key)
+                try:
+                    return [item['text'] for item in hidden.steering_notes(
+                        grant['owner']['subject'], running['conversation'], running['message'])]
+                finally:
+                    hidden.close()
+            once = str(uuid4())
+            for _ in range(2):
+                self.assertEqual(control('steer', steered, 'Only today.', call=once), {'status': 'steered'})
+            self.assertEqual(notes(), ['Only today.'])
+            with patch.object(ConversationStore, 'MAX_STEERING_NOTES', 1):
+                self.assertEqual(control('steer', steered, 'And short.'), refusal('note-limit'))
+            for column, other in (('agent', web), ('subject', str(uuid4()))):
+                kept = self.content_rows(f'SELECT {column} FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0]
+                self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (other, steered))
+                for operation, text in (('steer', 'Only today.'), ('stop', None)):
+                    self.assertEqual(control(operation, steered, text), refusal('not-found'))
+                self.assertNotIn(steered, [item['job'] for item in control('list')['jobs']])
+                self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (kept, steered))
+            for job in (str(uuid4()), 'job-1'):
+                self.assertEqual(control('stop', job), refusal('not-found'))
+            self.assertEqual(control('stop', taken), refusal('ended'))
+            # A turn that may start no job controls none.
+            with patch('workspaces.bot_effects.may_message', lambda turn: False):
+                self.assertEqual(control('stop', steered), refusal('background-unavailable'))
+            # A stop is a request that the owner's host carries out; the first one keeps its code.
+            for first in ('agent-unavailable', None):
+                self.content_rows('UPDATE agent_jobs SET outcome=? WHERE id=?', (first, steered))
+                self.assertEqual(control('stop', steered), {'status': 'stopping'})
+                self.assertEqual([(item['id'], item.get('stop')) for item in host('job.due')],
+                                 [(steered, first or 'stopped-by-agent')])
+            self.assertIs(next(item['stopping'] for item in control('list')['jobs'] if item['job'] == steered), True)
+            self.assertEqual(control('steer', steered, 'Too late.'), refusal('ended'))
+            host('job.state', id=steered, state='stopped', outcome='stopped-by-agent')
+            self.assertEqual(control('stop', steered), refusal('ended'))
+            self.content_rows('DELETE FROM agent_jobs WHERE id=?', (steered,))
             # A suspended or deleted agent: each unended job gets a stop request that job.due names, also a pending
             # one with no bound authority. The wake refuses it, and the host's copy of the stop ends it.
             stopping = start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job']
