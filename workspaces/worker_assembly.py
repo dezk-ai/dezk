@@ -455,17 +455,22 @@ def host_mcp_call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=
             cached = sessions.get(key)
         if cached is not None:
             request = {**request, 'opened': list(cached)}
+    def _evict_cached():
+        if key is None or cached is None:
+            return
+        if sessions_lock is not None:
+            with sessions_lock:
+                if sessions.get(key) == cached:
+                    sessions.pop(key, None)
+        elif sessions.get(key) == cached:
+            sessions.pop(key, None)
+
     deadline = clock() + APPROVAL_SECONDS
     while True:
         try:
             answer = rpc(tool['socket'], request, wait=HOST_MCP_WAIT_SECONDS, response_limit=RPC_MAX_RESPONSE_LIMIT)
         except ProviderDenied:
-            if key is not None and cached is not None:
-                if sessions_lock is not None:
-                    with sessions_lock:
-                        sessions.pop(key, None)
-                else:
-                    sessions.pop(key, None)
+            _evict_cached()
             raise
         opened = answer.get('opened')
         if (key is not None and isinstance(opened, (list, tuple)) and len(opened) == 2
@@ -478,6 +483,9 @@ def host_mcp_call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=
             else:
                 sessions[key] = value
             cached = value
+        elif key is not None and cached is not None:
+            _evict_cached()
+            cached = None
         if not answer.get('waiting'):
             return answer['result']
         if clock() >= deadline:

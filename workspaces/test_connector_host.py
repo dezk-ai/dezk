@@ -189,14 +189,28 @@ class ConnectorAuthorityTests(TestCase):
         import queue
         import socket
         import ssl
-        from .connector_host import MCP_UI_HEADROOM_THREADS, WEB_SEARCH_SERVER_THREADS, _server_threads
+        import time
+        from types import SimpleNamespace
+        from .connector_host import (
+            MCP_MIN_CALL_SLOTS, MCP_UI_HEADROOM_THREADS, WEB_SEARCH_SERVER_THREADS,
+            _mcp_call_slots, _proxy_workers, _server_threads,
+        )
         from .connector_host_mcp import HostCalls
-        from .connector_proxy_service import HTTPSUpstream
+        from .connector_proxy_service import (
+            HTTPSUpstream, MAX_WORKERS, _ChunkStream, _Deadline, _socket_idle_healthy,
+        )
         from .service_rpc import PooledServer
         self.assertEqual(_server_threads({'provider': 'web-search'}, 0), WEB_SEARCH_SERVER_THREADS)
-        self.assertEqual(_server_threads({'provider': 'mcp'}, 0), 1 + MCP_UI_HEADROOM_THREADS)
-        self.assertEqual(_server_threads({'provider': 'mcp'}, 6), 6 + MCP_UI_HEADROOM_THREADS)
+        self.assertEqual(_server_threads({'provider': 'mcp'}, 0), MCP_MIN_CALL_SLOTS + MCP_UI_HEADROOM_THREADS)
+        self.assertEqual(_server_threads({'provider': 'mcp'}, 6), MCP_MIN_CALL_SLOTS + MCP_UI_HEADROOM_THREADS)
+        self.assertEqual(_server_threads({'provider': 'mcp'}, 12), 12 + MCP_UI_HEADROOM_THREADS)
         self.assertIsNone(_server_threads({'provider': 'other'}, 4))
+        self.assertEqual(_mcp_call_slots(0), MCP_MIN_CALL_SLOTS)
+        self.assertEqual(_mcp_call_slots(12), 12)
+        self.assertEqual(_proxy_workers({'a': {}, 'b': {'proxy': None}, 'c': {'proxy': {'workers': None}},
+                                         'd': {'proxy': {'workers': True}}, 'e': {'proxy': {'workers': 0}},
+                                         'f': {'proxy': {'workers': -1}}}), 0)
+        self.assertEqual(_proxy_workers({'a': {'proxy': {'workers': 99}}}), MAX_WORKERS)
         self.assertTrue(issubclass(PooledServer, object))
 
         with self.assertRaises(ProviderDenied):
@@ -220,10 +234,11 @@ class ConnectorAuthorityTests(TestCase):
         t_first = threading.Thread(target=first_call, daemon=True)
         t_first.start()
         self.assertTrue(entered.wait(2))
-        with patch.object(limited._slots, 'acquire', return_value=False):
-            with self.assertRaises(ProviderDenied) as busy_err:
-                limited.submit(self.owner, self.dispatch, lambda _proxy: 'nope')
-            self.assertEqual(busy_err.exception.diagnostic['code'], 'service-unavailable')
+        busy_start = time.monotonic()
+        with self.assertRaises(ProviderDenied) as busy_err:
+            limited.submit(self.owner, self.dispatch, lambda _proxy: 'nope')
+        self.assertLess(time.monotonic() - busy_start, 0.5)
+        self.assertEqual(busy_err.exception.diagnostic['code'], 'service-unavailable')
         release.set()
         t_first.join(2)
         t_worker.join(2)
@@ -323,9 +338,104 @@ class ConnectorAuthorityTests(TestCase):
             self.assertEqual(b''.join(pool.request('POST', '/9', (), b'{}', limit=64)[2]), b'ok')
             self.assertTrue(created[4].closed)
             self.assertEqual(len(created), 6)
-            # close() closes idle pooled connections.
+            # close() closes idle pooled connections and prevents in-flight requests from re-pooling.
             pool.close()
             self.assertTrue(created[5].closed)
+            inflight_pool = HTTPSUpstream('mcp.example.test', context=ssl.create_default_context(), timeout=5,
+                                          connection=KeepAliveConn, pool_size=2, idle_seconds=10.0,
+                                          max_age_seconds=30.0, clock=lambda: now_box[0])
+            inflight_chunks = inflight_pool.request('POST', '/inflight', (), b'{}', limit=64)[2]
+            inflight_conn = created[-1]
+            inflight_pool.close()
+            self.assertEqual(b''.join(inflight_chunks), b'ok')
+            self.assertTrue(inflight_conn.closed)
+            self.assertEqual(inflight_pool._pool, [])
+
+            # _socket_idle_healthy rejects closed sockets (fd == -1) and buffered OpenSSL bytes (pending() > 0).
+            client_ok, peer_ok = socket.socketpair()
+            try:
+                self.assertTrue(_socket_idle_healthy(SimpleNamespace(sock=client_ok)))
+                self.assertFalse(_socket_idle_healthy(SimpleNamespace(sock=SimpleNamespace(fileno=lambda: -1))))
+                self.assertFalse(_socket_idle_healthy(SimpleNamespace(
+                    sock=SimpleNamespace(fileno=client_ok.fileno, pending=lambda: 4))))
+                client_ok.close()
+                self.assertEqual(client_ok.fileno(), -1)
+                self.assertFalse(_socket_idle_healthy(SimpleNamespace(sock=client_ok)))
+            finally:
+                for sock_item in (client_ok, peer_ok):
+                    try:
+                        sock_item.close()
+                    except OSError:
+                        pass
+
+            # _Deadline.cancel() prevents a racing callback from shutting down the socket,
+            # and reports False if cut() already fired so _ChunkStream closes instead of releasing.
+            shutdowns = []
+            race_conn = SimpleNamespace(sock=SimpleNamespace(shutdown=lambda how: shutdowns.append(how)),
+                                        closed=False, close=lambda: setattr(race_conn, 'closed', True))
+            captured_timers = []
+
+            class FakeTimer:
+                def __init__(self, _secs, fn):
+                    self.fn = fn
+                    self.daemon = False
+                    captured_timers.append(self)
+                def start(self):
+                    pass
+                def cancel(self):
+                    pass
+
+            with patch('workspaces.connector_proxy_service.threading.Timer', FakeTimer):
+                d_cancel_first = _Deadline(race_conn, 1.0)
+                self.assertTrue(d_cancel_first.cancel())
+                captured_timers[-1].fn()
+                self.assertFalse(d_cancel_first.passed.is_set())
+                self.assertEqual(shutdowns, [])
+
+                d_fired_first = _Deadline(race_conn, 1.0)
+                captured_timers[-1].fn()
+                self.assertTrue(d_fired_first.passed.is_set())
+                self.assertEqual(len(shutdowns), 1)
+                released = []
+                stream = _ChunkStream(
+                    race_conn,
+                    SimpleNamespace(will_close=False, isclosed=lambda: True),
+                    d_fired_first,
+                    release=lambda: released.append(True) or True,
+                )
+                stream._eof = True
+                stream.close()
+                self.assertEqual(released, [])
+                self.assertTrue(race_conn.closed)
+
+            # GET retry bypasses remaining stale pooled connections and opens a fresh one.
+            retry_created = []
+            fail_get = set()
+
+            class RetryConn(KeepAliveConn):
+                def __init__(self, host, port, *, context, timeout):
+                    super().__init__(host, port, context=context, timeout=timeout)
+                    retry_created.append(self)
+                def request(self, method, target, body, headers):
+                    if id(self) in fail_get:
+                        raise OSError('stale connection')
+                    super().request(method, target, body, headers)
+
+            retry_pool = HTTPSUpstream('mcp.example.test', context=ssl.create_default_context(), timeout=5,
+                                       connection=RetryConn, pool_size=2, idle_seconds=10.0,
+                                       max_age_seconds=30.0, clock=lambda: now_box[0])
+            try:
+                c1 = retry_pool.request('POST', '/seed1', (), b'{}', limit=64)[2]
+                c2 = retry_pool.request('POST', '/seed2', (), b'{}', limit=64)[2]
+                self.assertEqual((b''.join(c1), b''.join(c2)), (b'ok', b'ok'))
+                self.assertEqual(len(retry_created), 2)
+                fail_get.update((id(retry_created[0]), id(retry_created[1])))
+                self.assertEqual(b''.join(retry_pool.request('GET', '/retry', (), b'', limit=64)[2]), b'ok')
+                self.assertEqual(len(retry_created), 3)
+                self.assertTrue(retry_created[1].closed)
+                self.assertFalse(retry_created[2].closed)
+            finally:
+                retry_pool.close()
         finally:
             pool.close()
             for p in peers:

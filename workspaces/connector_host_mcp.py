@@ -241,21 +241,28 @@ def call_tool(proxy, label, tool, arguments, opened=None):
     and the session, which a repeat of a waiting call reuses. A refusal raises; the server's own
     HTTP 429 or 5xx is a result."""
     reused = _usable_opened(opened)
+    current = (opened[0], opened[1]) if reused else (None, None)
     try:
-        session, revision = (opened[0], opened[1]) if reused else _open(proxy, label)
+        if reused:
+            session, revision = current
+        else:
+            session, revision = _open(proxy, label)
+            current = (session, revision)
         reply = _post(proxy, label, session, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                               "params": {"name": tool, "arguments": arguments}}, revision)
         if (reused and session is not None and reply.status == 404
                 and not getattr(proxy, "refusal", None) and not getattr(proxy, "detail", None)):
             _body(reply)
+            current = (None, None)
             session, revision = _open(proxy, label)
+            current = (session, revision)
             reply = _post(proxy, label, session, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                                   "params": {"name": tool, "arguments": arguments}}, revision)
         if reply.status != 200:
             _body(reply)
             raise _failed(proxy, label, "call", reply.status)
     except ServerAnswered as answered:
-        return answered.result, False, (opened[0], opened[1]) if reused else (None, None)
+        return answered.result, False, current
     message = _message(reply)
     if "result" not in message:
         from .connector_proxy_mcp import rpc_refusal
@@ -301,7 +308,7 @@ class HostCalls:
         """Run ``work(proxy)`` on a route proxy worker, with this owner's and dispatch's proxy."""
         if self.accepted is None:
             raise _named(ProviderDenied("Host MCP calls are unavailable."), 'service-unavailable')
-        if self._slots is not None and not self._slots.acquire(timeout=5):
+        if self._slots is not None and not self._slots.acquire(blocking=False):
             raise _named(ProviderDenied("Host MCP calls are busy."), 'service-unavailable')
         try:
             done, answer = threading.Event(), {}

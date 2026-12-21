@@ -535,6 +535,18 @@ class RouteProxyCases(SeparateConnectorRecords):
         self.assertEqual([json.loads(entry[3])["method"] for entry in FakeHTTP.sent[before_404:]],
                          ["tools/call", "initialize", "notifications/initialized", "tools/call"])
         self.assertEqual(reopened[0], "s1")
+        # 404 recovery returning ServerAnswered on _open() clears stale session; on retried call keeps new session.
+        FakeHTTP.statuses[:] = [404, 503]
+        text_503, _, opened_503 = call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch),
+                                            "tracker", "list_issues", {}, opened=("stale", "2025-03-26"))
+        self.assertIn("HTTP 503", text_503)
+        self.assertEqual(opened_503, (None, None))
+        FakeHTTP.statuses[:] = [404, 200, 200, 429]
+        text_retry_429, _, opened_retry_429 = call_tool(
+            self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch),
+            "tracker", "list_issues", {}, opened=("stale", "2025-03-26"))
+        self.assertIn("HTTP 429", text_retry_429)
+        self.assertEqual(opened_retry_429[0], "s1")
         # Empty (None, None) opened tuple is ignored so _open() runs.
         before_empty = len(FakeHTTP.sent)
         call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch),

@@ -727,3 +727,32 @@ class SourceRangeTests(TestCase):
             self.assertEqual(rpc_calls[6]['opened'], ['s1', '2025-03-26'])
             self.assertEqual(turn_mcp(grant_a, tool_x, {}, check=lambda: None), 'r7')
             self.assertNotIn('opened', rpc_calls[7])
+        # Compare-and-delete on ProviderDenied and [None, None] does not clobber a newer session,
+        # while [None, None] still evicts a matching stale cached session.
+        import threading
+        shared_sessions, shared_lock = {}, threading.Lock()
+        key_a = ('t1', 'u1', 'run1', 'jira')
+        shared_sessions[key_a] = ('s_old', '2025-03-26')
+        cas_calls = []
+
+        def cas_rpc(_sock, req, **_kw):
+            cas_calls.append(dict(req))
+            if len(cas_calls) == 1:
+                shared_sessions[key_a] = ('s_fresh', '2025-03-26')
+                raise ProviderDenied('boom')
+            if len(cas_calls) == 2:
+                shared_sessions[key_a] = ('s_newer', '2025-03-26')
+                return {'result': '503', 'waiting': False, 'opened': [None, None]}
+            return {'result': '503', 'waiting': False, 'opened': [None, None]}
+
+        with mock.patch('workspaces.service_rpc.rpc', side_effect=cas_rpc):
+            with self.assertRaises(ProviderDenied):
+                worker_assembly.host_mcp_call(grant_a, tool_x, {}, check=lambda: None,
+                                              sessions=shared_sessions, sessions_lock=shared_lock)
+            self.assertEqual(shared_sessions[key_a], ('s_fresh', '2025-03-26'))
+            worker_assembly.host_mcp_call(grant_a, tool_x, {}, check=lambda: None,
+                                          sessions=shared_sessions, sessions_lock=shared_lock)
+            self.assertEqual(shared_sessions[key_a], ('s_newer', '2025-03-26'))
+            worker_assembly.host_mcp_call(grant_a, tool_x, {}, check=lambda: None,
+                                          sessions=shared_sessions, sessions_lock=shared_lock)
+            self.assertNotIn(key_a, shared_sessions)

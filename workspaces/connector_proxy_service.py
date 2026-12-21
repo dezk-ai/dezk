@@ -56,11 +56,25 @@ def _socket_idle_healthy(connection):
     sock = getattr(connection, "sock", None)
     if sock is None:
         return False
+    pending = getattr(sock, "pending", None)
+    if callable(pending):
+        try:
+            if pending() > 0:
+                return False
+        except (OSError, ValueError):
+            return False
     fileno = getattr(sock, "fileno", None)
     if callable(fileno):
         try:
             fd = fileno()
-            if type(fd) is int and fd >= 0:
+            if type(fd) is not int or fd < 0:
+                return False
+            if hasattr(select, "poll"):
+                poller = select.poll()
+                poller.register(fd, select.POLLIN)
+                if poller.poll(0):
+                    return False
+            else:
                 readable, _, _ = select.select([fd], [], [], 0)
                 if readable:
                     return False
@@ -95,15 +109,16 @@ class HTTPSUpstream:
         self.max_age_seconds = float(max_age_seconds)
         self.clock = clock
         self._pool = []
+        self._closed = False
         self._pool_lock = threading.Lock()
 
-    def _acquire(self):
+    def _acquire(self, *, fresh=False):
         stale = []
         try:
-            if self.pool_size > 0:
+            if not fresh and self.pool_size > 0:
                 now = self.clock()
                 with self._pool_lock:
-                    while self._pool:
+                    while not self._closed and self._pool:
                         connection, created_at, idle_since = self._pool.pop()
                         if (now - idle_since < self.idle_seconds
                                 and now - created_at < self.max_age_seconds
@@ -125,6 +140,8 @@ class HTTPSUpstream:
         kept = False
         try:
             with self._pool_lock:
+                if self._closed:
+                    return False
                 live = []
                 for entry in self._pool:
                     entry_conn, entry_created, entry_idle = entry
@@ -144,14 +161,15 @@ class HTTPSUpstream:
 
     def close(self):
         with self._pool_lock:
+            self._closed = True
             items, self._pool = self._pool, []
         for connection, _created_at, _idle_since in items:
             _close_quietly(connection)
 
     def request(self, method, target, headers, body, *, limit):
         # One more try for a GET only: a write may have reached the provider.
-        for retry in (method == "GET", False):
-            connection, created_at = self._acquire()
+        for attempt, retry in enumerate((method == "GET", False)):
+            connection, created_at = self._acquire(fresh=attempt > 0)
             deadline = _Deadline(connection, self.seconds)
             try:
                 connection.request(method, target, body or None, dict(headers, **{"host": self.host}))
@@ -160,11 +178,15 @@ class HTTPSUpstream:
                         _chunks(connection, response, deadline,
                                 release=lambda _c=connection, _t=created_at: self._release(_c, _t)))
             except (OSError, http.client.HTTPException, ssl.SSLError) as exc:
-                deadline.cancel()
+                deadline_ok = deadline.cancel()
                 connection.close()
                 # A timeout or a passed deadline has spent the call's time.
-                if not retry or isinstance(exc, TimeoutError) or deadline.passed.is_set():
+                if not retry or isinstance(exc, TimeoutError) or not deadline_ok:
                     raise TransportFailed("connection") from None
+            except BaseException:
+                deadline.cancel()
+                connection.close()
+                raise
 
 
 class _Deadline:
@@ -173,22 +195,31 @@ class _Deadline:
 
     def __init__(self, connection, seconds):
         self.passed, self.timer = threading.Event(), None
+        self._lock = threading.Lock()
+        self._cancelled = False
         if seconds is not None:
             def cut():
-                self.passed.set()
-                sock = getattr(connection, "sock", None)
-                if sock is not None:
-                    try:
-                        sock.shutdown(socket.SHUT_RDWR)
-                    except OSError:
-                        pass
+                with self._lock:
+                    if self._cancelled:
+                        return
+                    self.passed.set()
+                    sock = getattr(connection, "sock", None)
+                    if sock is not None:
+                        try:
+                            sock.shutdown(socket.SHUT_RDWR)
+                        except OSError:
+                            pass
             self.timer = threading.Timer(seconds, cut)
             self.timer.daemon = True
             self.timer.start()
 
     def cancel(self):
+        """Prevent future deadline expiry and return whether the deadline has not fired."""
         if self.timer is not None:
             self.timer.cancel()
+        with self._lock:
+            self._cancelled = True
+            return not self.passed.is_set()
 
 
 class _ChunkStream:
@@ -226,11 +257,11 @@ class _ChunkStream:
         if self._closed:
             return
         self._closed = True
-        self._deadline.cancel()
+        deadline_ok = self._deadline.cancel()
         reusable = (
             self._eof
             and self._release is not None
-            and not self._deadline.passed.is_set()
+            and deadline_ok
             and getattr(self._response, "will_close", True) is False
             and callable(getattr(self._response, "isclosed", None))
             and self._response.isclosed() is True
