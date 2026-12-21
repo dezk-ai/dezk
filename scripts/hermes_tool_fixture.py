@@ -205,8 +205,9 @@ def declarations():
 def bridge_provider_declarations():
     """Return fresh bridge declarations with the supported single-call schema."""
     from guest.hermes.catalog import BRIDGE_DECLARATIONS
-    from workspaces.model_broker import ModelBroker
-    return [deepcopy(ModelBroker._single_call_declaration(item)) for item in BRIDGE_DECLARATIONS]
+    from workspaces.model_broker import ModelBroker, _host_described
+    # The host gives tool_search and tool_describe its own descriptions, as it does for the direct tools.
+    return [_host_described(deepcopy(ModelBroker._single_call_declaration(item))) for item in BRIDGE_DECLARATIONS]
 
 
 def provider_declarations(catalog_bridge=False):
