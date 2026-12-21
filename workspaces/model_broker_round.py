@@ -65,6 +65,7 @@ class _RespondV2Round:
         self.outcome = 'denied'
         self.usage = self.charge = self.cache = self.policy_outcome = self.terminal_diagnostic = None
         self.observed, self.observation_receipts, self.host_results = [], [], []
+        self.round_records = []
         self.answered_pending, self.buffered_text, self.round_text = [], [], []
         self.clarification = self.clarification_questions = self.repeated_prose = self.host_answer = None
         self.observation_start = self.decoded_text_bytes = self.round_argument_bytes = 0
@@ -217,6 +218,7 @@ class _RespondV2Round:
             broker.check(self.channel, self.grant)
             self.receipts.append(receipt)
         broker._mark('round_segment_ready')
+        self._record_trajectory_facts()
         if broker.assistant is not None:
             broker._assistant_marks(self.grant, self.context, self.prior + self.expected)
         preload = broker._context_preload_round(
@@ -1281,7 +1283,7 @@ class _RespondV2Round:
                 }
             return canonical(correction).decode()
 
-    async def _emit_host_tool_result(self, call, observed_call, result_name, content):
+    async def _emit_host_tool_result(self, call, observed_call, result_name, content, *, record_result=True):
         mb = _mb()
         broker = self.broker
         result = {'type': 'tool_result', 'tool_call_id': call['id'],
@@ -1296,6 +1298,8 @@ class _RespondV2Round:
             resolved_call_ids=self.host_results)
         sequence = self.observation_start + len(self.observation_receipts)
         receipt = broker.agent_append(self.grant, self.round_number, sequence, 'host-observed', result)
+        if record_result:
+            self.round_records.append({'round': self.round_number, 'origin': 'host-observed', 'record': result})
         self.observation_receipts.append(receipt)
         self.host_results.append(call['id'])
         broker.check(self.channel, self.grant)
@@ -1374,6 +1378,7 @@ class _RespondV2Round:
         sequence = self.observation_start + len(self.observation_receipts)
         receipt = broker.agent_append(self.grant, self.round_number, sequence, 'host-observed', observed_call)
         self.observed.append(observed_call)
+        self.round_records.append({'round': self.round_number, 'origin': 'host-observed', 'record': observed_call})
         self.observation_receipts.append(receipt)
         broker.check(self.channel, self.grant)
         if self.deliver is not None:
@@ -1389,7 +1394,8 @@ class _RespondV2Round:
             # the event is checked against the wire (bridge) names.
             # A review block on a call made through tool_call once
             # failed here, ending the turn (iteration 506).
-            await self._emit_host_tool_result(call, observed_call, observed_call['name'], routing_correction)
+            await self._emit_host_tool_result(
+                call, observed_call, observed_call['name'], routing_correction, record_result=discovery)
             return
         if (broker.assistant is not None and broker.host_tools is not None
                 and reviewed_call['name'] in broker.host_tools
@@ -1456,6 +1462,7 @@ class _RespondV2Round:
                 resolved_call_ids=self.host_results)
             sequence = self.observation_start + len(self.observation_receipts)
             receipt = broker.agent_append(self.grant, self.round_number, sequence, 'host-observed', result)
+            self.round_records.append({'round': self.round_number, 'origin': 'host-observed', 'record': result})
             self.observation_receipts.append(receipt)
             self.host_results.append(call['id'])
             broker.check(self.channel, self.grant)
@@ -1508,6 +1515,15 @@ class _RespondV2Round:
             # closed, instead of ending with an empty answer, as Hermes retries an empty summary once.
             self.outcome = 'continuation_required'
             self.terminal_diagnostic = mb.FINAL_TOOL_CALL_RETRY
+
+    def _record_trajectory_facts(self):
+        mb = _mb()
+        base = self.provider_records if self.provider_records else self.prior + self.expected
+        extra = (self.round_records if self.round_records
+                 else self.existing[len(self.expected):] if len(self.existing) > len(self.expected)
+                 else [])
+        self.broker.trajectory_facts = mb._turn_trajectory_facts(
+            mb.without_context_preload(base + extra))
 
     async def _evaluate_completion_policy(self):
         mb = _mb()
@@ -1873,3 +1889,8 @@ class _RespondV2Round:
                 broker._record_round_timing(self.grant, self.request, self.round_started, self.spent)
                 if self.attempted and self.terminal:
                     broker._record_reply_observation(self.round_number, self.decoded_text_bytes, self.round_text)
+            # Closed numeric counts stay updated on failed, canceled, round-limit, and child rounds too.
+            try:
+                self._record_trajectory_facts()
+            except Exception:
+                pass

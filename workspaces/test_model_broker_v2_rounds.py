@@ -566,6 +566,119 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         terminal = await broker.respond_v2('trusted', self.request())
         self.assertEqual(terminal['outcome'], 'unknown')
         self.assertEqual(broker.last_diagnostic['code'], 'turn-time-limit')
+        self.assertEqual(broker.trajectory_facts, {
+            'tool_calls': 0, 'tool_errors': 0, 'tool_errors_unrecovered': 0, 'repeated_tool_calls': 0})
+
+        # Non-completed outcomes (round_limit, failed/unknown, canceled) and delegated children
+        # still populate closed trajectory_facts and per-child diagnostics without aliasing the parent.
+        import asyncio
+        from guest.hermes.protocol import DELEGATE_TASK, DELEGATE_TASK_HOST_TOOLS_DECLARATION
+
+        # 1. round_limit: repeated failing tool across both rounds.
+        limit_fx = self.subject_fixture(tenant=self.owner['tenant'])
+        c1, c2 = str(uuid4()), str(uuid4())
+        limit_ledger = limit_fx.model_ledger()
+        self.addCleanup(limit_ledger.close)
+        limit_broker = limit_fx.broker(BatchTransport([
+            completed(tool_event(c1, arguments={'command': 'pwd'})),
+            completed(tool_event(c2, arguments={'command': 'pwd'})),
+        ]), ledger=limit_ledger)
+        limit_broker.round_limit = 2
+        limit_broker.turn('trusted')
+        r1 = await limit_broker.respond_v2('trusted', limit_fx.request(tools=[limit_fx.declaration()]),
+                                           deliver=limit_fx.deliver)
+        self.assertEqual(r1['outcome'], 'tool_results_required')
+        r2 = await limit_broker.respond_v2('trusted', limit_fx.request(2, tools=[limit_fx.declaration()], segment=[{
+            'role': 'tool', 'tool_call_id': c1, 'name': 'terminal', 'content': '{"error": "boom"}',
+        }]), deliver=limit_fx.deliver)
+        self.assertEqual(r2['outcome'], 'round_limit')
+        self.assertEqual(limit_broker.trajectory_facts, {
+            'tool_calls': 2, 'tool_errors': 1, 'tool_errors_unrecovered': 1, 'repeated_tool_calls': 1})
+
+        # 2. Failed/unknown stream break and CancelledError both keep trajectory_facts up to the failure.
+        for mode in ('broken', 'canceled'):
+            fx = self.subject_fixture(tenant=self.owner['tenant'])
+            call = str(uuid4())
+            ledger = fx.model_ledger()
+            self.addCleanup(ledger.close)
+
+            class FailingRoundTwo(BatchTransport):
+                def __init__(self, batches, *, cancel_second=False):
+                    super().__init__(batches)
+                    self.cancel_second = cancel_second
+
+                async def events(self, payload, credential):
+                    if len(self.calls) == 1 and self.cancel_second:
+                        self.calls.append((deepcopy(payload), credential))
+                        raise asyncio.CancelledError()
+                    async for item in super().events(payload, credential):
+                        yield item
+
+            transport = FailingRoundTwo([completed(tool_event(call, arguments={'command': 'pwd'})),
+                                         [text_event('partial')]], cancel_second=(mode == 'canceled'))
+            b = fx.broker(transport, ledger=ledger)
+            b.turn('trusted')
+            self.assertEqual(
+                (await b.respond_v2('trusted', fx.request(tools=[fx.declaration()]), deliver=fx.deliver))['outcome'],
+                'tool_results_required')
+            seg = [{'role': 'tool', 'tool_call_id': call, 'name': 'terminal', 'content': '{"error": "503"}'}]
+            if mode == 'canceled':
+                with self.assertRaises(asyncio.CancelledError):
+                    await b.respond_v2('trusted', fx.request(2, tools=[fx.declaration()], segment=seg),
+                                       deliver=fx.deliver)
+            else:
+                out = await b.respond_v2('trusted', fx.request(2, tools=[fx.declaration()], segment=seg),
+                                         deliver=fx.deliver)
+                self.assertEqual(out['outcome'], 'unknown')
+            self.assertEqual(b.trajectory_facts, {
+                'tool_calls': 1, 'tool_errors': 1, 'tool_errors_unrecovered': 1, 'repeated_tool_calls': 0})
+
+        # 3. Delegated child records isolated trajectory_facts/round_timings/reply_observations and refusal_reason.
+        del_fx = self.subject_fixture(tenant=self.owner['tenant'])
+        del_ledger = del_fx.model_ledger()
+        self.addCleanup(del_ledger.close)
+        d_call, child_call = str(uuid4()), str(uuid4())
+        parent_transport = BatchTransport([
+            completed(tool_event(d_call, name=DELEGATE_TASK, arguments={'tasks': [{'goal': 'check logs'}]})),
+            completed(tool_event(child_call, arguments={'command': 'ls'})),
+            completed(text_event('child done')),
+        ])
+        del_broker = del_fx.broker(parent_transport, ledger=del_ledger)
+        del_broker.delegation = True
+        del_broker.turn('trusted')
+        first = await del_broker.respond_v2(
+            'trusted', del_fx.request(tools=[del_fx.declaration(), DELEGATE_TASK_HOST_TOOLS_DECLARATION]),
+            deliver=del_fx.deliver)
+        self.assertEqual(first['outcome'], 'tool_results_required')
+        child_r1 = await del_broker.respond_delegated('trusted', {
+            'operation': 'model.delegate', 'schema': 1, 'call_id': d_call, 'task': 0,
+            'respond': del_fx.request(2, tools=[del_fx.declaration()]),
+        })
+        self.assertEqual(child_r1['outcome'], 'tool_results_required')
+        child_r2 = await del_broker.respond_delegated('trusted', {
+            'operation': 'model.delegate', 'schema': 1, 'call_id': d_call, 'task': 0,
+            'respond': del_fx.request(3, tools=[del_fx.declaration()], segment=[{
+                'role': 'tool', 'tool_call_id': child_call, 'name': 'terminal', 'content': '{"error": "nope"}',
+            }]),
+        })
+        self.assertEqual(child_r2['outcome'], 'completed')
+        refused = await del_broker.respond_delegated('trusted', {
+            'operation': 'model.delegate', 'schema': 1, 'call_id': d_call, 'task': 1,
+            'respond': del_fx.request(4, tools=[del_fx.declaration()]),
+        })
+        self.assertEqual(refused['outcome'], 'denied')
+        child_state = del_broker._delegations[(d_call, 0)]
+        child_broker = child_state['broker']
+        self.assertFalse(child_state['refused'])
+        self.assertEqual(child_broker.trajectory_facts, {
+            'tool_calls': 1, 'tool_errors': 1, 'tool_errors_unrecovered': 1, 'repeated_tool_calls': 0})
+        self.assertEqual([item['round'] for item in child_broker.round_timings], [2, 3])
+        self.assertEqual([item['round'] for item in child_broker.reply_observations], [2, 3])
+        self.assertEqual(del_broker.trajectory_facts, {
+            'tool_calls': 1, 'tool_errors': 0, 'tool_errors_unrecovered': 0, 'repeated_tool_calls': 0})
+        self.assertEqual([item['round'] for item in del_broker.round_timings], [1])
+        self.assertEqual(del_broker._delegations[(d_call, 1)],
+                         {'refused': True, 'refusal_reason': 'task-out-of-range'})
 
 
     async def test_reordered_context_conflicts_before_second_attempt(self):

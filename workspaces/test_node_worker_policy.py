@@ -96,6 +96,56 @@ class NodeWorkerPolicyTests(NodeWorkerPolicyFixture):
         self.assertEqual(report['node_policy_revision'], 1)
         self.assertFalse((self.root / 'managed-policy').exists())
 
+        # Worker report persists parent trajectory_facts and delegated child diagnostics even on failure/cancel.
+        import asyncio
+        for failure in (ProviderDenied('turn failed'), asyncio.CancelledError()):
+            child = SimpleNamespace(
+                tool_routing_reasons=[], argument_refusals=[], follow_through_corrections=[],
+                follow_through_count=0, ending_checks=[{'round': 2, 'verdict': 'not_finished'}],
+                provider_retries=[{'round': 2, 'status': 502}],
+                trajectory_facts={'tool_calls': 1, 'tool_errors': 1, 'tool_errors_unrecovered': 1,
+                                  'repeated_tool_calls': 0},
+                hidden_context={}, repeat_stop=None,
+                round_timings=[{'round': 2, 'provider_seconds': 0.5, 'review_seconds': 0.0,
+                                'alignment_seconds': 0.0, 'host_seconds': 0.1}],
+                reply_observations=[], last_failure=None, last_review_failure=None, last_diagnostic=None,
+            )
+            fake_broker = SimpleNamespace(
+                tool_routing_reasons=['unknown-name'], argument_refusals=[],
+                follow_through_corrections=[], follow_through_count=0,
+                ending_checks=[{'round': 1, 'verdict': 'finished'}],
+                provider_retries=[{'round': 1, 'status': 503}],
+                trajectory_facts={'tool_calls': 2, 'tool_errors': 1, 'tool_errors_unrecovered': 1,
+                                  'repeated_tool_calls': 1},
+                hidden_context={}, repeat_stop=None, round_timings=[], reply_observations=[],
+                last_failure={'code': 'model_service_error', 'stage': 'stream'},
+                last_review_failure=None, last_diagnostic=None,
+                _delegations={(str(uuid4()), 0): {'broker': child, 'refused': False}},
+            )
+            fake_ledger = mock.MagicMock()
+            fake_ledger.open_worker_state.return_value = (mock.MagicMock(), mock.MagicMock())
+            sock_a, sock_b = socket.socketpair()
+            self.addCleanup(sock_b.close)
+            with _SelectedGate(), \
+                 mock.patch.object(worker, 'resolve_statement', return_value={'version': 1}), \
+                 mock.patch.object(worker, 'configured_model_session', return_value=mock.MagicMock()), \
+                 mock.patch.object(worker, 'open_model_ledger', return_value=fake_ledger), \
+                 mock.patch.object(worker, 'assemble', return_value=SimpleNamespace(
+                     broker=fake_broker, transport=SimpleNamespace(timings=[], gate_timings=None))), \
+                 mock.patch.object(worker, 'serve_turn_v2', side_effect=failure), \
+                 mock.patch('builtins.print'):
+                with self.assertRaises(type(failure)):
+                    await worker.run(self.config, sock_a.detach())
+            saved = json.loads((self.root / 'report.json').read_text())
+            self.assertEqual(saved['trajectory_facts'], fake_broker.trajectory_facts)
+            self.assertEqual(saved['provider_retries'], fake_broker.provider_retries)
+            self.assertEqual(saved['ending_checks'], fake_broker.ending_checks)
+            self.assertEqual(len(saved['delegations']), 1)
+            self.assertEqual(saved['delegations'][0]['round_timings'], child.round_timings)
+            self.assertEqual(saved['delegations'][0]['provider_retries'], child.provider_retries)
+            self.assertEqual(saved['delegations'][0]['ending_checks'], child.ending_checks)
+            self.assertEqual(saved['delegations'][0]['trajectory_facts'], child.trajectory_facts)
+
     async def test_scripted_local_tools_worker_uses_node_policy_without_legacy_receiver(self):
         self.install(revision=2, restriction=1)
         config = {**self.config, 'local_tools': True, 'model_transport': None, 'model_endpoint': None}

@@ -333,7 +333,12 @@ def _turn_trajectory_facts(records):
         if key in seen_calls:
             repeated_tool_calls += 1
         seen_calls.add(key)
-        outcome = _ending_check_outcome(results.get(record.get('id')))
+        result_content = results.get(record.get('id'))
+        if (isinstance(result_content, str)
+                and result_content.startswith('The final model round is reserved for the answer.')):
+            outcome = 'no result'
+        else:
+            outcome = _ending_check_outcome(result_content)
         if outcome == 'failed':
             tool_errors += 1
             unrecovered.add(key)

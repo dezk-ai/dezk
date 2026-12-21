@@ -35,6 +35,7 @@ from workspaces.host_model_gate_launch import protect_host_gate_profile
 from workspaces.async_host_gate import SelectedAsyncHostGate, gate_completion, gate_value
 from workspaces.model_ledger_launch import (ledger_run,open_model_ledger,protect_worker_profile,
     MODEL_ATTEMPT_LIMIT)
+from workspaces.model_delegation import DELEGATION_REFUSAL_REASONS
 from workspaces.model_protocol import MAX_FRAME_BYTES
 from workspaces.node_bot_runtime import configured_model_session
 from workspaces.model_worker_state import worker_lease
@@ -58,6 +59,80 @@ def persist_report(root, run_root, report):
     if run_root is not None:
         durable_json(run_root / "report.json", report)
     durable_json(root / "report.json", report)
+
+
+def broker_diagnostics(broker):
+    """Extract closed diagnostic fields from a parent or delegated child broker."""
+    if broker is None:
+        return {}
+    data = {
+        # Closed routing constants (alias-resolved, unknown-name, ...), never a name.
+        'tool_routing_reasons': list(getattr(broker, 'tool_routing_reasons', ()) or ())[:64],
+        'argument_refusals': list(getattr(broker, 'argument_refusals', ()) or ())[:32],
+        'follow_through_corrections': list(getattr(broker, 'follow_through_corrections', ()) or ())[:8],
+        # Every correction counts, though the list keeps the first 8; and the round whose answer stood
+        # because the model's correction limit was used up.
+        'follow_through_correction_count': int(getattr(broker, 'follow_through_count', 0) or 0),
+        # The ending checks (round and verdict), not corrections; a verdict holds no model text.
+        'ending_checks': list(getattr(broker, 'ending_checks', ()) or ())[:8],
+        # A round retried after a transient provider refusal or timeout, closed fields only.
+        'provider_retries': list(getattr(broker, 'provider_retries', ()) or ())[:8],
+    }
+    # Closed numeric trajectory counts (tool_calls, tool_errors, tool_errors_unrecovered, repeated_tool_calls).
+    if getattr(broker, 'trajectory_facts', None):
+        data['trajectory_facts'] = dict(broker.trajectory_facts)
+    if getattr(broker, 'correction_limit_reached', None):
+        data['correction_limit_reached'] = int(broker.correction_limit_reached)
+    if getattr(broker, 'correction_limit_final_round', None):
+        # The final answer round that the correction limit made.
+        data['correction_limit_final_round'] = int(broker.correction_limit_final_round)
+    # Rounds whose context hid tool results (cleared or condensed) or dropped old messages; the
+    # list keeps the first 8 and the last 8 rounds, and the peak counts cover every round.
+    hidden = [dict(value) for _, value in sorted((getattr(broker, 'hidden_context', None) or {}).items())]
+    if hidden:
+        data['context_hidden'] = hidden[:8] + hidden[8:][-8:]
+        data['tool_results_cleared'] = max(item['cleared'] + item['condensed'] for item in hidden)
+        data['context_window_dropped'] = max(item['window_dropped'] for item in hidden)
+    # The round that the repeated-work guard made final, or absent.
+    if getattr(broker, 'repeat_stop', None):
+        data['repeat_stop'] = dict(broker.repeat_stop)
+    return data
+
+
+def delegated_diagnostics(broker):
+    """Roll up closed per-child diagnostics from ``broker._delegations``, omitting task or provider IDs."""
+    delegations = getattr(broker, '_delegations', None)
+    if not isinstance(delegations, dict) or not delegations:
+        return []
+    entries = []
+    ordered = sorted(
+        (item for item in delegations.items() if isinstance(item[0], tuple) and len(item[0]) == 2),
+        key=lambda item: (str(item[0][0]), item[0][1] if type(item[0][1]) is int else 0),
+    )
+    for index, ((_call_id, task), state) in enumerate(ordered[:32]):
+        if not isinstance(state, dict):
+            continue
+        entry = {
+            'delegation': index,
+            'task': task if type(task) is int else 0,
+            'refused': bool(state.get('refused')),
+        }
+        reason = state.get('refusal_reason')
+        if isinstance(reason, str) and reason in DELEGATION_REFUSAL_REASONS:
+            entry['refusal_reason'] = reason
+        child = state.get('broker')
+        if child is not None:
+            entry.update(broker_diagnostics(child))
+            entry['round_timings'] = list(getattr(child, 'round_timings', None) or ())
+            entry['reply_observations'] = list(getattr(child, 'reply_observations', None) or ())
+            if getattr(child, 'last_failure', None) is not None:
+                entry['broker_failure'] = child.last_failure
+            if getattr(child, 'last_review_failure', None) is not None:
+                entry['review_failure'] = child.last_review_failure
+            if getattr(child, 'last_diagnostic', None) is not None:
+                entry['diagnostic'] = checked(child.last_diagnostic)
+        entries.append(entry)
+    return entries
 
 
 def measured_host_call(target, request, *, role, calls, calls_lock):
@@ -364,35 +439,6 @@ async def run(config, guest_fd):
             if (summary != expected or rounds != expected_rounds
                     or len(scripted_transport.calls) != expected_transport_calls):
                 raise ProviderDenied('Scripted local-tools evidence conflicts.')
-        # Closed routing constants (alias-resolved, unknown-name, ...), never a name.
-        report['tool_routing_reasons'] = list(getattr(broker, 'tool_routing_reasons', ()))
-        report['argument_refusals'] = list(getattr(broker, 'argument_refusals', ()))[:32]
-        report['follow_through_corrections'] = list(getattr(broker, 'follow_through_corrections', ()))[:8]
-        # Every correction counts, though the list keeps the first 8; and the round whose answer stood
-        # because the model's correction limit was used up.
-        report['follow_through_correction_count'] = int(getattr(broker, 'follow_through_count', 0) or 0)
-        # The ending checks (round and verdict), not corrections; a verdict holds no model text.
-        report['ending_checks'] = list(getattr(broker, 'ending_checks', ()))[:8]
-        # Closed numeric trajectory counts (tool_calls, tool_errors, tool_errors_unrecovered, repeated_tool_calls).
-        if getattr(broker, 'trajectory_facts', None):
-            report['trajectory_facts'] = dict(broker.trajectory_facts)
-        if getattr(broker, 'correction_limit_reached', None):
-            report['correction_limit_reached'] = int(broker.correction_limit_reached)
-        if getattr(broker, 'correction_limit_final_round', None):
-            # The final answer round that the correction limit made.
-            report['correction_limit_final_round'] = int(broker.correction_limit_final_round)
-        # Rounds whose context hid tool results (cleared or condensed) or dropped old messages; the
-        # list keeps the first 8 and the last 8 rounds, and the peak counts cover every round.
-        hidden = [dict(value) for _, value in sorted((getattr(broker, 'hidden_context', None) or {}).items())]
-        if hidden:
-            report['context_hidden'] = hidden[:8] + hidden[8:][-8:]
-            report['tool_results_cleared'] = max(item['cleared'] + item['condensed'] for item in hidden)
-            report['context_window_dropped'] = max(item['window_dropped'] for item in hidden)
-        # The round that the repeated-work guard made final, or absent.
-        if getattr(broker, 'repeat_stop', None):
-            report['repeat_stop'] = dict(broker.repeat_stop)
-        # A round retried after a provider HTTP 5xx, closed fields only.
-        report['provider_retries'] = list(getattr(broker, 'provider_retries', ()))[:8]
         if not report['completed']:
             report['broker_failure'] = getattr(broker, 'last_failure', None)
             report['review_failure'] = getattr(broker, 'last_review_failure', None)
@@ -467,6 +513,11 @@ async def run(config, guest_fd):
             gate_timings = getattr(getattr(assembly, 'transport', None), 'gate_timings', None)
             report['gate_timings'] = list(gate_timings.rows) if gate_timings is not None else []
             report['broker_timings'] = broker_timings
+            if broker is not None:
+                report.update(broker_diagnostics(broker))
+                delegations = delegated_diagnostics(broker)
+                if delegations:
+                    report['delegations'] = delegations
             # Per-round wall-time split: closed keys and seconds only.
             report['round_timings'] = list(getattr(broker, 'round_timings', None) or ())
             report['reply_observations'] = list(getattr(broker, 'reply_observations', None) or ())

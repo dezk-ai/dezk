@@ -48,6 +48,11 @@ BACKGROUND_TASK_GUIDANCE = (
 # Per-broker lists of run-report details; a child starts its own.
 _REPORT_LISTS = ('tool_routing_reasons', 'argument_refusals', 'follow_through_corrections', 'ending_checks',
                  'provider_retries', 'round_timings', 'reply_observations')
+# Closed reasons recorded when a delegated round is refused; never task or provider text.
+DELEGATION_REFUSAL_REASONS = frozenset({
+    'no-outstanding-call', 'not-delegate-task', 'task-out-of-range',
+    'round-limit', 'blocked-tool', 'child-round',
+})
 
 
 def child_message(message, call_id, task):
@@ -217,10 +222,13 @@ def _child_broker(parent, channel, grant, key, task, base):
     child.transport = _child_transport(parent.transport)
     for name in _REPORT_LISTS:
         setattr(child, name, [])
-    # A child counts its own corrections.
+    # A child counts its own corrections and diagnostics without aliasing the parent's.
     child.follow_through_count, child.follow_through_kinds, child.correction_limit_reached = 0, set(), None
     child.correction_limit_final_round = None
-    child.hidden_context, child._ending_open = {}, {}
+    child.hidden_context, child._ending_open, child.trajectory_facts = {}, {}, {}
+    child.repeat_stop = child.call_refusal = child.answer_restart = None
+    child.last_failure = child.last_review_failure = child.last_diagnostic = None
+    child._round_marks, child._last_round_end = [], None
     transcript = _ChildTranscript()
     message = child_message(grant['message'], *key)
 
@@ -333,7 +341,7 @@ async def respond_delegated(broker, channel, frame, *, deliver=None):
               else 'round-limit' if round_number >= broker.round_limit or broker.round_limit - 1 < MIN_ROUND_LIMIT
               else 'blocked-tool' if names & CHILD_REFUSED_TOOLS else None)
     if reason is not None:
-        broker._delegations[key] = {'refused': True}
+        broker._delegations[key] = {'refused': True, 'refusal_reason': reason}
         _refused(round_number, reason)
         return denied
     if state is None:
@@ -343,6 +351,7 @@ async def respond_delegated(broker, channel, frame, *, deliver=None):
         return await state['broker'].respond_v2(channel, inner, deliver=deliver)
     except ProviderDenied as exc:
         state['refused'] = True
+        state['refusal_reason'] = 'child-round'
         # The broker's own refusal messages are fixed platform text, never provider or task text.
         cause = exc.__cause__
         detail = '' if cause is None else f" cause={type(cause).__name__}" + (
