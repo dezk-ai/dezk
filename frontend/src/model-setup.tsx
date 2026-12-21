@@ -74,6 +74,7 @@ export type SetupSnapshot = {action: string; discover_action?: string; kinds: {v
   bounds: {context: [number,number]; output: [number,number]; known_output?: Record<string,number>; rounds?: [number,number]; run_seconds?: [number,number]}; task: string;
   keys: Record<Provider,boolean>; can_register_keys: boolean; endpoints: Endpoint[]; provider_urls?: Record<string,string>;
   managed_ai?: ManagedAiSetup;
+  model_rates?: Record<string, ModelRates>;
   credentials:Record<Provider,Credential>;model_keys?:NamedKey[];credential_actions:{register:string;disable:string;rebind?:string;rename?:string;default?:string;delete?:string};
   tests_offered:boolean};
 function normalizeEndpointUrl(value: string): string {
@@ -229,9 +230,10 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
     setDetails(true);
   }
   const server=provider.servers;
-  const managedAuto=providerId==='dezk-managed-ai' && Boolean(data.managed_ai?.key_managed);
-  const managedRates=providerId==='dezk-managed-ai' ? data.managed_ai?.rates : undefined;
-  const selectedRate=managedRates && model ? managedRates[model] : undefined;
+  const isManagedProvider=providerId==='dezk-managed-ai';
+  const managedAuto=isManagedProvider && Boolean(data.managed_ai?.key_managed);
+  const rateTable=isManagedProvider ? data.managed_ai?.rates : data.model_rates;
+  const selectedRate=rateTable && model ? rateTable[model] : undefined;
   useEffect(()=>{if(!savedKind)chooseModel(provider.models[0]?.id ?? '');else if(!provider.models.length)setDetails(true);},[]);
   return <section className="model-add">{!editing && <p className="muted small">Choose a provider and a model. Adding a model keeps the company default and group choices unchanged.</p>}
     {draft?.error && <p ref={errorRef} tabIndex={-1} role="alert" className="model-choice-warning is-failed">Changes were not saved. {draft.error}</p>}
@@ -257,10 +259,10 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
         </select></>
       : provider.models.length>0 && <><label htmlFor="model-endpoint-template">Model</label>
         <select id="model-endpoint-template" value={template ? model : ''} onChange={event=>chooseModel(event.target.value)}>
-          {provider.models.map(item=><option key={item.id} value={item.id}>{item.label}{managedRates?.[item.id] ? ` — ${formatRateOption(managedRates[item.id])}` : ''}</option>)}
+          {provider.models.map(item=><option key={item.id} value={item.id}>{item.label}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
           <option value="">Other model…</option>
         </select></>}
-      {selectedRate && <p className="muted small model-add-pricing" role="status"><strong>Pricing:</strong> {formatRateSummary(selectedRate)} · Dezk Managed AI</p>}
+      {selectedRate && <p className="muted small model-add-pricing" role="status"><strong>Pricing:</strong> {formatRateSummary(selectedRate)}{isManagedProvider ? ' · Dezk Managed AI' : ' · Estimated rate'}</p>}
       {data.discover_action && data.tests_offered && !editing && <div className="model-discover">
         <button type="button" className="secondary small" disabled={discovering || (kind!=='anthropic' && !url.trim())}
           onClick={()=>void loadModels()}>{discovering ? 'Loading models…' : 'Load models from server'}</button>
@@ -273,7 +275,7 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
           <select id="model-endpoint-discover-pick" value={filteredModels.some(item=>item.id===model) ? model : ''}
             onChange={event=>pickDiscovered(event.target.value)}>
             <option value="">Choose a loaded model…</option>
-            {filteredModels.map(item=><option key={item.id} value={item.id}>{item.label && item.label!==item.id ? `${item.label} (${item.id})` : item.id}{managedRates?.[item.id] ? ` — ${formatRateOption(managedRates[item.id])}` : ''}</option>)}
+            {filteredModels.map(item=><option key={item.id} value={item.id}>{item.label && item.label!==item.id ? `${item.label} (${item.id})` : item.id}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
           </select>
         </>}
       </div>}

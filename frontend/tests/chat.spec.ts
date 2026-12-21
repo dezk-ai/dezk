@@ -6914,6 +6914,7 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
       rates:{'anthropic/claude-sonnet-5.5':{input:3450000,output:17250000,cache_read:345000}},
       models:{enabled:true,model:'anthropic/claude-sonnet-5.5'},voice:{mode:'off',dictation:false,read_aloud:false},
       web_search:{available:true,mode:'off',has_key:false,provider_label:''}};
+    raw.model_rates={'claude-sonnet-5-5':{input:2000000,output:10000000,cache_read:200000}};
     raw.model_keys=[...raw.model_keys,
       {id:'key-managed-retired',name:'Dezk Managed AI',provider:'openai',provider_label:'OpenAI-compatible',
         default:false,managed:true,state:'retired',version:1,key_id:'dezk_gw_old',workspace:'managed',registered:'yesterday by Admin',models:[],stale_models:[]},
@@ -6950,6 +6951,10 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(page.locator('#model-endpoint-form')).toContainText('Uses your company’s Dezk Managed AI credit balance automatically.');
   await expect(page.locator('#model-endpoint-template option[value="anthropic/claude-sonnet-5.5"]')).toContainText('$3.45 in / $17.25 out per M');
   await expect(page.locator('#model-endpoint-form .model-add-pricing')).toContainText('Pricing: $3.45 in · $17.25 out per M tokens · $0.345 cache read · Dezk Managed AI');
+  await page.getByLabel('Provider').selectOption('anthropic');
+  await page.locator('#model-endpoint-template').selectOption('claude-sonnet-5-5');
+  await expect(page.locator('#model-endpoint-form .model-add-pricing')).toContainText('Pricing: $2 in · $10 out per M tokens · $0.20 cache read · Estimated rate');
+  await page.getByLabel('Provider').selectOption('dezk-managed-ai');
   await expect(page.locator('#model-endpoint-key')).toHaveCount(0);
   await expect(page.locator('#model-endpoint-managed-auth')).toContainText('Dezk Managed AI credit balance. No separate API key is needed.');
   await expect(page.locator('#model-endpoint-form input[name="model_key"]')).toHaveValue('key-managed');
