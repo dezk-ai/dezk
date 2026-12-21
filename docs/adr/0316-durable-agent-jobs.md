@@ -386,7 +386,8 @@ These choices apply to slice 4b:
 - The member's stop is a request with the code `canceled-by-member`, and the owner's host ends the job, as for the agent's stop.
   The first request keeps its code.
   The chat edge reserves an audit record that names the job before the stop, as it does for the cancel of a routine.
-- The page reads the jobs with the routines, and every 5 seconds while a job has not ended and the section is visible.
+- The page reads the jobs with the routines and when the section comes into view.
+  While the section is visible, the page reads them every 5 seconds when a job has not ended, and every 15 seconds otherwise, because another conversation or a routine can start a job.
 - These are application guards in the chat edge and the content service, not a security boundary.
 - Slice 4b does not turn background jobs on.
   The launcher setting `DEZK_BACKGROUND_JOBS` stays off by default until a live run shows a job, its panel entry and its stop on a real install.
