@@ -662,6 +662,12 @@ HOST_TOOL_DESCRIPTIONS = {
                 'numbered questions in plain text. Put independent questions in one call; include '
                 'placeholder for a short input hint when choices is omitted. The current turn ends '
                 'after the questions are shown; the user\'s next chat message supplies the answer.'),
+    'tool_search': ('Find eligible host tools by exact name or service and action. Top matches already include '
+                    'their full parameters schema so you can call them directly with tool_call; call '
+                    'tool_describe only when parameters were omitted.'),
+    'tool_describe': ('Load complete schemas for up to five eligible host tools when you already know their '
+                      'exact names from the manifest or when tool_search omitted parameters. Request fewer '
+                      'on response-budget.'),
 }
 
 

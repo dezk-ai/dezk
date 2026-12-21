@@ -87,6 +87,9 @@ class ExecutorMixin:
         if called == VISION_TOOL and self.screenshot is not None:
             self.images[call_id] = self.screenshot
         self.screenshot = None
+        reason = getattr(self.console, "last_rejection_reason", None)
+        if reason is not None:
+            content = bc.rejection_next_result(content, reason)
         return bc._named_result(content, self.features)
 
     def _landing_admitted(self, url):

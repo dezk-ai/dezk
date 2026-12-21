@@ -1015,10 +1015,11 @@ class BrowserToolServiceTests(SelectedHostnameStores, TestCase):
         self.assertRefused("does not exist", self.tool("browser.tabs"))
         # Rule A7: when the guest cannot start the session, the unknown result names the cause for the model.
         # Another guest rejection keeps the bare unknown result, and the next call starts clean.
-        from .browser_console import SESSION_UNAVAILABLE
+        from .browser_console import REJECTION_NEXT, SESSION_UNAVAILABLE
         replies = self.replies
         for reason, expected in (("unavailable", {**UNKNOWN_RESULT, "next": SESSION_UNAVAILABLE}),
-                                 ("timeout", UNKNOWN_RESULT)):
+                                 ("timeout", {**UNKNOWN_RESULT, "next": REJECTION_NEXT["timeout"]}),
+                                 ("other", UNKNOWN_RESULT)):
             with self.subTest(reason=reason):
                 rejected = GuestCommandRejected("Guest browser command rejected.")
                 rejected.reason = reason

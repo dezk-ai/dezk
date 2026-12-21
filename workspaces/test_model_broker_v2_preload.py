@@ -225,14 +225,26 @@ class ContextPreloadTests(ModelBrokerV2Fixture):
                           'read': 'catalog', 'revision': 1, **({'hints': words} if words else {})})
         checked(seeds)
         catalog = {'catalog_skills.view'}
-        # A message that names a skill lists it first, with its read route, though no keyword matches.
+        # A message that names a skill keeps <available_skills> byte-identical across turns
+        # for prompt caching, and surfaces matching overflow skills in the tail runtime block.
+        from .skill_index import overflow_matches, suggestion_notice, unread_notice
+        self.assertIn('before you answer: local-notes.', unread_notice(['local-notes']))
+        self.assertEqual(unread_notice([]), '')
+        baseline = guidance(seeds, catalog).split('<available_skills>\n')[1].split('\n</available_skills>')[0]
+        described_names = {line.split(' [')[0][2:] for line in baseline.splitlines() if line.startswith('- ')}
         for message, name in (('Make a project plan for launching our new website', 'project-plan'),
                               ('Can you make a 3D chart of these numbers?', 'interactive-charts'),
                               ('Use the project-plan skill. Save a tracked plan named "Copy check" with two tasks: '
                                'Draft, 2 days, starting Monday; Review, 1 day, after Draft.', 'project-plan')):
             with self.subTest(name=name):
-                shown = guidance(seeds, catalog, request=message).split('<available_skills>\n')[1]
-                self.assertTrue(shown.startswith(f'- {name} [catalog r1]: '), shown[:120])
+                shown = guidance(seeds, catalog, request=message).split('<available_skills>\n')[1].split('\n</available_skills>')[0]
+                self.assertEqual(shown, baseline)
+                overflow = overflow_matches(seeds, message, catalog)
+                if name in described_names:
+                    self.assertNotIn(name, [row['name'] for row in overflow])
+                else:
+                    self.assertIn(name, [row['name'] for row in overflow])
+                    self.assertIn(f'- {name} [catalog r1]: ', suggestion_notice(overflow))
                 self.assertEqual(matched(seeds, message, catalog), [])
 
     async def test_a_later_turn_with_files_keeps_its_own_position_for_round_two(self):

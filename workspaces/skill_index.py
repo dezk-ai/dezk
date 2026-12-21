@@ -193,6 +193,44 @@ def fitting_first(rows, text):
     return first + [row for row in rows or () if row not in first]
 
 
+def _partition_rows(readable, *, names_only=False):
+    lines, used, rest = [], 0, []
+    for row in readable:
+        line = f"- {row['name']} [{_tag(row)}]" if names_only else _line(row)
+        if not rest and used + len(line.encode('utf-8')) + 1 <= (INDEX_BYTES if names_only else DESCRIBED_BYTES):
+            lines.append((row, line))
+            used += len(line.encode('utf-8')) + 1
+        else:
+            rest.append(row)
+    return lines, used, rest
+
+
+def overflow_matches(rows, text, tool_names, exclude=()):
+    """Matched skills that fell past DESCRIBED_BYTES in the fixed-order index.
+
+    Surfacing these in the tail runtime block keeps `<available_skills>` byte-identical
+    across turns for prompt caching while preserving descriptions for name/keyword/hint hits."""
+    names = set(tool_names)
+    readable = [row for row in rows or () if ROUTES[row['read']][0] <= names]
+    if not readable:
+        return []
+    _, _, rest = _partition_rows(readable, names_only=False)
+    if not rest:
+        return []
+    reordered = fitting_first(readable, text)
+    if reordered == readable:
+        return []
+    return [row for row in reordered[:MATCHES] if row in rest and row not in exclude]
+
+
+def unread_notice(names):
+    """The runtime block line naming commanded or matched skills a non-preloading turn must read first."""
+    if not names:
+        return ''
+    return (f"These skills apply to this turn. Read each one once, before any other tool and "
+            f"before you answer: {', '.join(names)}.")
+
+
 def _description(text, limit=SHOWN_DESCRIPTION):
     """One plain line: no markup, no line breaks, at most `limit` characters."""
     text = ' '.join(re.sub(r'[<>`*#\[\]{}|\\]', ' ', text).split())
@@ -262,23 +300,20 @@ def guidance(rows, tool_names, *, local=False, public=False, unread=None, reques
 
     `unread` is None when the host reads a turn's skills in its opening round. On a model
     with no such round it names the always-loaded and commanded skills to read first.
+    `<available_skills>` always keeps its incoming fixed order so the system prefix stays
+    byte-identical across turns for prompt caching; per-turn matches that overflow
+    DESCRIBED_BYTES go to the tail runtime block via `overflow_matches`. `request` is kept
+    for caller compatibility.
     ADR 0289: `names_only` lists every entry without its description, in a fixed order, for a model whose skill
     list is names plus matches; the runtime block then describes the entries that match the message."""
     names = set(tool_names)
     readable = [row for row in rows or () if ROUTES[row['read']][0] <= names]
-    readable = readable if names_only else fitting_first(readable, request)
     if not (readable or local or public):
         return ''
     parts = ['\n\n# Skills']
     if readable:
-        lines, used, rest = [], 0, []
-        for row in readable:
-            line = f"- {row['name']} [{_tag(row)}]" if names_only else _line(row)
-            if not rest and used + len(line.encode('utf-8')) + 1 <= (INDEX_BYTES if names_only else DESCRIBED_BYTES):
-                lines.append(line)
-                used += len(line.encode('utf-8')) + 1
-            else:
-                rest.append(row)
+        described_items, used, rest = _partition_rows(readable, names_only=names_only)
+        lines = [line for _, line in described_items]
         # Names only before anything is left out, as Hermes demotes a category.
         shown_names, left = [], 0
         for row in rest:

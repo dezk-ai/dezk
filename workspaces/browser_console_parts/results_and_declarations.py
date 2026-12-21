@@ -53,7 +53,9 @@ REFUSALS = {
         "Call the same browser tool again; if the page still has not loaded, "
         "call browser.navigate again with the same address."),
     "Browser destination not admitted.": (
-        "That address is not allowed by this workspace's network policy."),
+        "That address is not allowed by this workspace's network policy. If the task requires "
+        "this site, call egress.propose with the hostname and reason so an administrator can "
+        "review it, or use web_search or another allowed source instead."),
     "Invalid browser tool arguments.": "The arguments are not valid for this tool.",
     # A model-supplied address or text the command check refuses: file:// ended
     # the turn instead of telling the model (iteration 354, 2026-09-27).
@@ -234,11 +236,16 @@ NAVIGATED_PAGE_NEXT = ("This is part 1 of the page text; do not call browser.rea
 # relay's error text (such as "net::ERR_NAME_NOT_RESOLVED") is untrusted and
 # only selects a code; it never reaches the model (2026-10-23).
 NAVIGATION_FAILURES = {
-    "dns": ("The computer could not resolve that site's name (DNS). The site may not exist "
-            "or its DNS answer could not be used. Try again or tell the user."),
-    "policy": "That address is blocked by this workspace's network policy. Nothing ran.",
-    "connect": "The computer could not connect to that site.",
-    "timeout": "The computer could not connect to that site.",
+    "dns": ("The computer could not resolve that site's name (DNS). Check the hostname spelling, "
+            "verify whether the site or a redirect host is blocked by network policy (call "
+            "egress.propose if needed), or try web_search or another source."),
+    "policy": ("That address is blocked by this workspace's network policy. Call egress.propose "
+               "with the hostname and reason if the task requires it, or use web_search or "
+               "another allowed source instead. Nothing ran."),
+    "connect": ("The computer could not connect to that site. Retry once if transient, try "
+                "web_extract or another source, or report that the site is unreachable."),
+    "timeout": ("The page timed out before loading. Retry browser.navigate once, try "
+                "web_extract or another source, or report that the site timed out."),
 }
 # A later action (click, press, back, reload, tab) that ends on Chrome's error
 # page: the relay reports only the error page's address, so the cause is unknown.

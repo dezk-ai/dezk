@@ -346,15 +346,22 @@ class ToolsAndGuidanceMixin:
         return isinstance(endpoint, dict) and endpoint.get('skill_list') == 'matches'
 
     def _skill_suggestions(self):
-        """ADR 0289: the runtime block's skill matches for a names-only model, without the skills the host
-        reads for this turn; empty otherwise."""
-        if not self._skill_matches_only():
-            return ''
-        from ..skill_index import commanded, matched, suggested, suggestion_notice
+        """Per-turn skill hints and unread-skill reminders for the tail runtime block.
+
+        Keeping these out of system instructions preserves prompt-cache stability across turns."""
+        from ..skill_index import commanded, matched, overflow_matches, suggested, suggestion_notice, unread_notice
         rows, request = getattr(self, '_skill_index', []), getattr(self, '_skill_request', '')
         names = getattr(self, '_skill_tool_names', set())
+        parts = []
+        if unread := self._skills_to_read_first(names):
+            parts.append(unread_notice(unread))
         read = commanded(rows, request, names) + matched(rows, request, names)
-        return suggestion_notice(suggested(rows, request, names, exclude=read))
+        hint = (suggestion_notice(suggested(rows, request, names, exclude=read))
+                if self._skill_matches_only()
+                else suggestion_notice(overflow_matches(rows, request, names, exclude=read)))
+        if hint:
+            parts.append(hint)
+        return '\n\n'.join(parts)
 
     def _proxy_mcp_wanted(self):
         """Whether the turn's message calls for a server: a word of its label or of one of its tool
@@ -441,7 +448,7 @@ class ToolsAndGuidanceMixin:
             'properties': {
                 'name': {'type': 'string', 'description': 'Exact deferred tool name from tool_search.'},
                 'arguments': {'type': 'object', 'additionalProperties': True,
-                              'description': 'Use the exact target schema from tool_describe.'},
+                              'description': 'Use the exact target parameters schema returned by tool_search or tool_describe.'},
             },
             'required': ['name', 'arguments'],
         }
@@ -453,7 +460,9 @@ class ToolsAndGuidanceMixin:
             'name': 'tool_call',
             'description': ('Invoke exactly one deferred tool per tool_call. '
                             'Batching is not supported, including connector batches. '
-                            'Read its schema with tool_describe and pass only its declared arguments. '
+                            'If tool_search already returned the tool\'s parameters, call tool_call directly '
+                            'without tool_describe; otherwise read its schema with tool_describe first and pass '
+                            'only its declared arguments. '
                             + ('Use calls with exactly one {name, arguments} entry.' if array
                                else 'Use the name and arguments fields.')),
             'parameters': parameters,
@@ -789,7 +798,9 @@ class ToolsAndGuidanceMixin:
                 'Report the current limitation and ask an administrator to check it; do not claim the '
                 'platform has no publishing feature or suggest external tunnels as a way around the restriction.\n')
             return ('\n\n# Available host capabilities\n'
-                    'Use tool_search, then tool_describe and tool_call for deferred tools. '
+                    'Use tool_search and tool_call for deferred tools; skip tool_describe when tool_search '
+                    'already returned parameters (or call tool_describe directly if you already know an exact '
+                    'tool name from the manifest). '
                     'Search the eligible catalog before declaring a host capability unavailable; '
                     'guest shell checks cannot establish which host tools are offered.\n'
                     + self._catalog.manifest(self._catalog_owner)
@@ -807,7 +818,8 @@ class ToolsAndGuidanceMixin:
             lines.append(f'- {name}' + (f': {summary}.' if summary else ''))
         return ('\n\n# Tools reachable through tool_search\n'
                 'These host tools are connected for this turn but are not attached directly. '
-                'Find one with tool_search, load its schema with tool_describe, and run it with tool_call. '
+                'Find one with tool_search (and call tool_describe only if parameters were omitted), '
+                'then run it with tool_call. '
                 'Never say one of them is unavailable without searching for it first.\n'
                 + '\n'.join(lines))
 
@@ -829,10 +841,12 @@ class ToolsAndGuidanceMixin:
         from ..skill_index import guidance
         from ..workspace_note_tools import folder_guidance
         self._skill_tool_names = names
+        host_reads = (not getattr(self.profile, 'preserves_thinking', False)
+                      or (self.context_preload and self.assistant is None))
         return (guidance(getattr(self, '_skill_index', []), names,
                          local={'skills_list', 'skill_view'} <= names,
                          public={'skills_search', 'skill_install', 'skill_view'} <= names,
-                         unread=self._skills_to_read_first(names), request=getattr(self, '_skill_request', ''),
+                         unread=None if host_reads else (), request='',
                          names_only=self._skill_matches_only())
                 + self._provider_guidance()
                 + folder_guidance(*getattr(self, '_folders', ((), True))))

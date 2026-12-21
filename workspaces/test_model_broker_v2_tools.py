@@ -88,6 +88,44 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
                         if 'more skills are not listed; find them with attached_skills.list' in line).split()[0])
         self.assertEqual(shown + len(named) + left, 256)
         self.assertEqual(named[0], f'skill-{shown:03}')
+        # Multi-turn prompt-cache stability: system instructions and tools[] stay byte-identical
+        # even when consecutive turns mention different overflow skills or when strict_tools is off.
+        cache_skills = [
+            {'name': f'alpha-{i:02}', 'description': 'x' * 190, 'source': 'catalog', 'read': 'catalog', 'revision': 1}
+            for i in range(40)
+        ] + [
+            {'name': 'interactive-charts', 'description': 'Build interactive 3D charts and plots.',
+             'source': 'catalog', 'read': 'catalog', 'revision': 1, 'hints': ['3d chart']},
+            {'name': 'project-plan', 'description': 'Track tasks, milestones, and deadlines.',
+             'source': 'catalog', 'read': 'catalog', 'revision': 1, 'hints': ['project plan']},
+        ]
+        from guest.hermes.catalog import BRIDGE_BY_NAME
+        captured = []
+        for turn_msg in ('Make a 3d chart of sales.', 'Now make a project plan for Q2.'):
+            fixture = self.subject_fixture()
+            fixture.prefix['messages'][-1]['content'] = turn_msg
+            original = fixture.agent_context
+            fixture.agent_context = lambda grant, _o=original: {**_o(grant), 'skill_index': cache_skills}
+            transport = BatchTransport([completed(text_event('Done.'))])
+            broker = fixture.broker(transport, host_tools=tools)
+            broker.profile.endpoint = {'strict_tools': False}
+            broker.turn('trusted')
+            await broker.respond_v2('trusted', fixture.request(
+                tools=[deepcopy(BRIDGE_BY_NAME[name]) for name in ('tool_search', 'tool_describe', 'tool_call')]),
+                deliver=fixture.deliver)
+            captured.append(transport.calls[0][0])
+        self.assertEqual(captured[0]['context']['instructions'], captured[1]['context']['instructions'])
+        self.assertEqual(captured[0]['tools'], captured[1]['tools'])
+        self.assertIn('interactive-charts [catalog r1]: Build interactive 3D charts',
+                      captured[0]['context']['messages'][-1]['content'])
+        self.assertIn('project-plan [catalog r1]: Track tasks, milestones',
+                      captured[1]['context']['messages'][-1]['content'])
+        self.assertIn('skip tool_describe when tool_search already returned parameters',
+                      captured[0]['context']['instructions'])
+        tool_descs = {item['function']['name']: item['function']['description'] for item in captured[0]['tools']}
+        self.assertIn('call them directly with tool_call', tool_descs['tool_search'])
+        self.assertIn('when tool_search omitted parameters', tool_descs['tool_describe'])
+        self.assertIn('call tool_call directly without tool_describe', tool_descs['tool_call'])
         # As in Hermes, the section ends after the list with the rule to read a relevant skill.
         self.assertIn('Only answer without reading a skill when none of the listed skills is relevant',
                       instructions[instructions.index('</available_skills>'):])

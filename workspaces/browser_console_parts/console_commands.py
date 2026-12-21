@@ -421,6 +421,8 @@ def _forward_command_to_relay(console, command, probe, request_id, event, policy
         if forwarded and unknown_result is not None:
             # The relay may have acted. Record uncertainty (below) and hand
             # the caller an explicit unknown result; never retry here.
+            if hasattr(exc, "reason"):
+                console.last_rejection_reason = exc.reason
             return copy.deepcopy(unknown_result)
         raise
     finally:
@@ -711,6 +713,7 @@ class ConsoleCommandMixin:
         re-resolves the admitted route immediately before the relay; anything
         but True denies without forwarding.
         """
+        self.last_rejection_reason = None
         request_id = authority["request"]
         probe = {"generation": authority["generation"], "window": authority["window"]}
         if "run" in authority:
