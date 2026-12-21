@@ -64,6 +64,7 @@ from .browser_console_parts.protocol import (  # noqa: F401
     READ_PART_LIMIT,
     READ_SOURCE_LIMIT,
     READ_TEXT_LIMIT,
+    REJECTION_NEXT,
     RELAY_EXTENSION_ACTIONS,
     SCROLL_COLLECT_LIMIT,
     SCROLL_DIRECTIONS,
@@ -115,6 +116,7 @@ from .browser_console_parts.protocol import (  # noqa: F401
     input_hint_valid,
     narrowed_browser_features,
     png_size,
+    rejection_next_result,
     route,
     session_unavailable_result,
 )

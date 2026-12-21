@@ -421,6 +421,10 @@ def _forward_command_to_relay(console, command, probe, request_id, event, policy
         if forwarded and unknown_result is not None:
             # The relay may have acted. Record uncertainty (below) and hand
             # the caller an explicit unknown result; never retry here.
+            if isinstance(exc, _bc().GuestCommandRejected):
+                reason = getattr(exc, "reason", None)
+                if reason is not None:
+                    console.__dict__.setdefault("_rejection_reasons", {})[request_id] = reason
             return copy.deepcopy(unknown_result)
         raise
     finally:
@@ -712,6 +716,7 @@ class ConsoleCommandMixin:
         but True denies without forwarding.
         """
         request_id = authority["request"]
+        getattr(self, "_rejection_reasons", {}).pop(request_id, None)
         probe = {"generation": authority["generation"], "window": authority["window"]}
         if "run" in authority:
             probe["run"] = authority["run"]

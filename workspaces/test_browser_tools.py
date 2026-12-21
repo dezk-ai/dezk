@@ -221,6 +221,53 @@ class BrowserToolTests(unittest.TestCase):
         self.assertEqual(len(self.forwarded), 1)
         self.assertEqual(self.execute(call), UNKNOWN_RESULT)
         self.assertEqual(len(self.forwarded), 1)
+        from .browser_console import BROWSER_CONSOLE_V2, BROWSER_HERMES, GuestCommandRejected, REJECTION_NEXT, rejection_next_result
+        self.assertTrue(all("whether any action already took effect" in text for text in REJECTION_NEXT.values()))
+        for reason in ("timeout", "unresponsive"):
+            def rejected_relay(request, *, _reason=reason):
+                self.forwarded.append(request)
+                err = GuestCommandRejected("Guest browser command rejected.")
+                err.reason = _reason
+                raise err
+            self.console.relay = rejected_relay
+            r_call = self.call("browser.read")
+            self.assertEqual(self.execute(r_call), {**UNKNOWN_RESULT, "next": REJECTION_NEXT[reason]})
+            self.assertEqual(getattr(self.console, "_rejection_reasons", {}), {})
+            rid = self.executor.request_id(r_call["id"])
+            stored = self.review_store.inspect(rid, self.review_store.records.rows[rid]["binding_digest"])
+            self.assertEqual((stored["state"], stored["response"]), ("unknown", None))
+        # Replay of a stored unknown result must not inherit a stale reason, and reasons are per request_id.
+        self.console.__dict__.setdefault("_rejection_reasons", {})[rid] = "timeout"
+        self.console._rejection_reasons["other-req-id"] = "unresponsive"
+        self.assertEqual(self.execute(r_call), UNKNOWN_RESULT)
+        self.assertEqual(self.console._rejection_reasons, {"other-req-id": "unresponsive"})
+        self.console._rejection_reasons.clear()
+        # Non-string / unhashable reasons and non-GuestCommandRejected exceptions add no hint.
+        raw_unknown = json.dumps(UNKNOWN_RESULT)
+        self.assertEqual(rejection_next_result(raw_unknown, ["timeout"]), raw_unknown)
+        def fake_reason_relay(request):
+            err = ProviderDenied("Guest relay unavailable.")
+            err.reason = "timeout"
+            raise err
+        self.console.relay = fake_reason_relay
+        self.assertEqual(self.execute(self.call("browser.read")), UNKNOWN_RESULT)
+        def reasonless_rejected_relay(request):
+            raise GuestCommandRejected("Guest browser command rejected.")
+        self.console.relay = reasonless_rejected_relay
+        self.assertEqual(self.execute(self.call("browser.read")), UNKNOWN_RESULT)
+        self.assertEqual(getattr(self.console, "_rejection_reasons", {}), {})
+        hermes_exec = BrowserToolExecutor(
+            self.console, run=self.run, window=self.window, features=(BROWSER_CONSOLE_V2, BROWSER_HERMES),
+            hostname_admitted=lambda hostname, **route: hostname in self.admitted)
+        def timeout_relay(request):
+            err = GuestCommandRejected("Guest browser command rejected.")
+            err.reason = "timeout"
+            raise err
+        self.console.relay = timeout_relay
+        hermes_out = json.loads(hermes_exec.execute(self.grant, {}, self.call("browser_read")))
+        self.assertEqual(hermes_out["outcome"], "unknown")
+        self.assertIn("browser_navigate", hermes_out["next"])
+        self.assertNotIn("browser.navigate", hermes_out["next"])
         self.console.relay = lambda request: {"matches": [{"label": "x", "role": "y", "x": 5000, "y": 0}]}
         self.assertEqual(self.execute(self.call("browser.find", text="x")), UNKNOWN_RESULT)
         self.assertEqual(self.audit[-2]["metadata"],
@@ -431,7 +478,10 @@ class BrowserToolTests(unittest.TestCase):
                 self.assertEqual(json.loads(_tool_result("browser.navigate", {"error": error})),
                                  {"error": NAVIGATION_FAILURES[code], "code": code})
         self.assertIn("could not resolve that site's name (DNS)", NAVIGATION_FAILURES["dns"])
-        self.assertEqual(NAVIGATION_FAILURES["connect"], "The computer could not connect to that site.")
+        self.assertIn("egress.propose", NAVIGATION_FAILURES["dns"])
+        self.assertTrue(NAVIGATION_FAILURES["connect"].startswith("The computer could not connect to that site."))
+        self.assertIn("Retry once", NAVIGATION_FAILURES["connect"])
+        self.assertIn("timed out", NAVIGATION_FAILURES["timeout"])
 
     def test_an_unresolved_name_current_policy_denies_is_reported_as_a_policy_block(self):
         def relay(request):
@@ -441,9 +491,9 @@ class BrowserToolTests(unittest.TestCase):
             return {"error": "net::ERR_NAME_NOT_RESOLVED"}
         self.console.relay = relay
         result = self.execute(self.call("browser.navigate", url="https://allowed.test/"))
-        self.assertEqual(result, {"error": "That address is blocked by this workspace's network "
-                                           "policy. Nothing ran.", "code": "policy"})
         self.assertEqual(result, {"error": NAVIGATION_FAILURES["policy"], "code": "policy"})
+        self.assertIn("blocked by this workspace's network policy", result["error"])
+        self.assertIn("egress.propose", result["error"])
 
     def test_host_tool_table_is_closed_and_bound_to_the_executor(self):
         tools = browser_host_tools(self.executor)

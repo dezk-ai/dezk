@@ -53,6 +53,51 @@ def session_unavailable_result(content):
     return canonical({**UNKNOWN_RESULT, "next": SESSION_UNAVAILABLE}) if value == UNKNOWN_RESULT else content
 
 
+# Closed recovery hints for guest relay rejections whose outcome stays unknown (never echoes guest text).
+# `"unavailable"` is intentionally omitted so browser_tool_service's SESSION_UNAVAILABLE handling stays intact.
+REJECTION_NEXT = {
+    "timeout": (
+        "The browser tab timed out before confirming this step. Check whether any action already "
+        "took effect before retrying; otherwise call browser.navigate to reload or open a fresh "
+        "page and try once more, or use web_extract."
+    ),
+    "unresponsive": (
+        "The browser tab stopped responding before confirming this step. Check whether any action "
+        "already took effect before retrying; otherwise call browser.navigate to open a fresh "
+        "page and try once more, or use web_extract."
+    ),
+    "cdp-error": (
+        "The browser session hit an internal error before confirming this step. Check whether "
+        "any action already took effect, or call browser.navigate to reload before continuing."
+    ),
+    "browser-closed": (
+        "The browser closed before confirming this step. Call browser.navigate to reopen the "
+        "page before continuing, and check whether any action already took effect."
+    ),
+    "selected-changed": (
+        "The active browser tab changed before confirming this step. Check whether any action "
+        "already took effect before retrying; otherwise call browser.tabs or browser.navigate "
+        "to select an allowed page, then try again."
+    ),
+    "selected-unavailable": (
+        "The selected browser tab is no longer available to confirm this step. Check whether "
+        "any action already took effect before retrying; otherwise call browser.tabs or "
+        "browser.navigate to select an allowed page, then try again."
+    ),
+}
+
+
+def rejection_next_result(content, reason):
+    """An unknown tool result with REJECTION_NEXT[reason] as its next step; any other result unchanged."""
+    if not isinstance(reason, str) or reason not in REJECTION_NEXT:
+        return content
+    try:
+        value = json.loads(content)
+    except (TypeError, ValueError):
+        return content
+    return canonical({**UNKNOWN_RESULT, "next": REJECTION_NEXT[reason]}) if value == UNKNOWN_RESULT else content
+
+
 # Tool name -> (relay action, closed argument names).
 BROWSER_TOOLS = {
     "browser.navigate": ("navigate", {"url"}),

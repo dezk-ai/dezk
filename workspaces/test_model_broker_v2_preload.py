@@ -1,5 +1,6 @@
 """ADR 0024 amendment 2026-10-07: a new conversation's host-authored first round."""
 from copy import deepcopy
+from unittest.mock import patch
 from uuid import uuid4
 
 from .firecracker import ProviderDenied
@@ -225,15 +226,75 @@ class ContextPreloadTests(ModelBrokerV2Fixture):
                           'read': 'catalog', 'revision': 1, **({'hints': words} if words else {})})
         checked(seeds)
         catalog = {'catalog_skills.view'}
-        # A message that names a skill lists it first, with its read route, though no keyword matches.
+        # A message that names a skill keeps <available_skills> byte-identical across turns
+        # for prompt caching, and surfaces matching overflow skills in the tail runtime block.
+        from .skill_index import overflow_matches, suggestion_notice, unread_notice
+        self.assertIn('before you answer: local-notes.', unread_notice(['local-notes']))
+        self.assertEqual(unread_notice([]), '')
+        baseline = guidance(seeds, catalog).split('<available_skills>\n')[1].split('\n</available_skills>')[0]
+        described_names = {line.split(' [')[0][2:] for line in baseline.splitlines() if line.startswith('- ')}
         for message, name in (('Make a project plan for launching our new website', 'project-plan'),
                               ('Can you make a 3D chart of these numbers?', 'interactive-charts'),
                               ('Use the project-plan skill. Save a tracked plan named "Copy check" with two tasks: '
                                'Draft, 2 days, starting Monday; Review, 1 day, after Draft.', 'project-plan')):
             with self.subTest(name=name):
-                shown = guidance(seeds, catalog, request=message).split('<available_skills>\n')[1]
-                self.assertTrue(shown.startswith(f'- {name} [catalog r1]: '), shown[:120])
+                shown = guidance(seeds, catalog, request=message).split('<available_skills>\n')[1].split('\n</available_skills>')[0]
+                self.assertEqual(shown, baseline)
+                overflow = overflow_matches(seeds, message, catalog)
+                if name in described_names:
+                    self.assertNotIn(name, [row['name'] for row in overflow])
+                else:
+                    self.assertIn(name, [row['name'] for row in overflow])
+                    self.assertIn(f'- {name} [catalog r1]: ', suggestion_notice(overflow))
                 self.assertEqual(matched(seeds, message, catalog), [])
+        # Overflow matching filters before slicing to MATCHES and never leaks unmatched rows.
+        filler = [{'name': f'filler-{i:02}', 'description': 'f' * 190, 'source': 'catalog', 'read': 'catalog',
+                   'revision': 1, **({'hints': ['alpha']} if i < 2 else {})} for i in range(30)]
+        overflow_hit = {'name': 'overflow-hit', 'description': 'Target overflow skill.', 'source': 'catalog',
+                        'read': 'catalog', 'revision': 1, 'hints': ['alpha']}
+        self.assertEqual([r['name'] for r in overflow_matches(filler + [overflow_hit], 'alpha', catalog)],
+                         ['overflow-hit'])
+        tight = [{'name': 'only-match', 'description': 'x' * 500, 'source': 'catalog', 'read': 'catalog',
+                  'revision': 1, 'hints': ['hit']},
+                 {'name': 'unmatched', 'description': 'y' * 500, 'source': 'catalog', 'read': 'catalog',
+                  'revision': 1}]
+        with patch('workspaces.skill_index.DESCRIBED_BYTES', 100):
+            self.assertEqual(overflow_matches(tight, 'hit', catalog), [tight[0]])
+            self.assertEqual(overflow_matches(tight, 'hit', catalog, exclude=[tight[0]]), [])
+        # Unread overflow skills keep their read route and description on non-preloading turns,
+        # and preserves_thinking sessions keep system-prompt skill guidance invariant across turns.
+        from .model_broker_parts.tools_and_guidance import ToolsAndGuidanceMixin
+
+        class _GuidanceProbe(ToolsAndGuidanceMixin):
+            def __init__(self, assistant, *, preserves_thinking=True, context_preload=True):
+                self.profile = ToolProfile()
+                self.profile.preserves_thinking = preserves_thinking
+                self.context_preload = context_preload
+                self.assistant = assistant
+                self._skill_index = filler + [overflow_hit]
+                self._skill_request = '/overflow-hit'
+                self._skill_tool_names = catalog
+                self._folders = ((), True)
+
+            def _provider_guidance(self):
+                return ''
+
+        declared = [{'function': {'name': 'catalog_skills.view'}}]
+        turn1 = _GuidanceProbe(assistant=None)
+        turn2 = _GuidanceProbe(assistant='turn-1')
+        self.assertEqual(turn1._skill_discovery_guidance(declared, (), None),
+                         turn2._skill_discovery_guidance(declared, (), None))
+        no_preload = _GuidanceProbe(assistant=None, preserves_thinking=False, context_preload=False)
+        self.assertIn('read it first and follow that text.', no_preload._skill_discovery_guidance(declared, (), None))
+        self.assertNotIn('the host reads it for you', no_preload._skill_discovery_guidance(declared, (), None))
+        with_preload = _GuidanceProbe(assistant=None, preserves_thinking=False, context_preload=True)
+        self.assertIn('the host reads it for you', with_preload._skill_discovery_guidance(declared, (), None))
+        turn2_suggestions = turn2._skill_suggestions()
+        self.assertIn(unread_notice(['overflow-hit']), turn2_suggestions)
+        self.assertIn('- overflow-hit [catalog r1]: Target overflow skill.', turn2_suggestions)
+        turn1_suggestions = turn1._skill_suggestions()
+        self.assertNotIn(unread_notice(['overflow-hit']), turn1_suggestions)
+        self.assertNotIn('- overflow-hit [catalog r1]:', turn1_suggestions)
 
     async def test_a_later_turn_with_files_keeps_its_own_position_for_round_two(self):
         # 2026-10-09: the opening round recorded position 1, and round two of a
