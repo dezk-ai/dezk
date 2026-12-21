@@ -86,10 +86,8 @@ class PostgreSQLCallRecords(CallQueries, CheckedServiceRecords):
 _UNIFIED_CONNECTOR_TOKEN = object()
 _UNIFIED_CONNECTOR_TABLES = tuple(sorted(SCHEMA_POLICY.columns))
 _UNIFIED_CONNECTOR_COLUMNS = {
-    f'connector_{table}': tuple(
-        [(col, dtype, 'NO' if not_null else 'YES') for col, dtype, not_null in cols]
-        + ([('member', 'text', 'NO')] if table == 'configuration' else [('store', 'uuid', 'NO')])
-    )
+    f'connector_{table}': tuple(cols)
+    + ((('member', 'text', True),) if table == 'configuration' else (('store', 'uuid', True),))
     for table, cols in SCHEMA_POLICY.columns.items()
 }
 _UNIFIED_CONNECTOR_POLICIES = [
@@ -170,19 +168,6 @@ def _normalize_connector_policy_row(row):
 def _verify_unified_connector_schema(connection, expected_role, policy):
     """Verify ``broker.connector_*`` structure, RLS policies, grants, functions, ACLs, and triggers."""
     table_names = sorted(_UNIFIED_CONNECTOR_COLUMNS)
-    rows = connection.execute(
-        'SELECT table_name, column_name, data_type, is_nullable '
-        'FROM information_schema.columns '
-        "WHERE table_schema = 'broker' AND table_name = ANY(%s) "
-        'ORDER BY table_name, ordinal_position',
-        (table_names,),
-    ).fetchall()
-    actual = {name: [] for name in table_names}
-    for table_name, column_name, data_type, is_nullable in rows:
-        if table_name in actual:
-            actual[table_name].append((column_name, data_type, is_nullable))
-    if any(sorted(actual[name]) != sorted(_UNIFIED_CONNECTOR_COLUMNS[name]) for name in table_names):
-        raise ProviderDenied(REFUSAL)
     rls_rows = connection.execute(
         'SELECT c.relname, (c.relrowsecurity AND c.relforcerowsecurity) '
         'FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace '
@@ -262,7 +247,10 @@ def _verify_unified_connector_schema(connection, expected_role, policy):
             continue
         if known:
             present.add(name)
-        for column, _, _ in access[oid].columns:
+        columns = access[oid].columns
+        if known and tuple(columns) != _UNIFIED_CONNECTOR_COLUMNS[name]:
+            raise ProviderDenied(REFUSAL)
+        for column, _, _ in columns:
             for right in COLUMN_RIGHTS:
                 wanted = known and (right in expected or (right == 'UPDATE' and column in updates))
                 actual_right, grantable = access[oid].column_privileges[column, right]

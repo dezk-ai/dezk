@@ -251,11 +251,7 @@ class RuntimeInstanceBindingTests(TestCase):
         ):
             tbls = sorted(_UNIFIED_CONNECTOR_COLUMNS)
             oid_map = {idx + 1: tbl for idx, tbl in enumerate(tbls)}
-            exp_cols = [(tbl, c, dt, nu) for tbl in tbls for c, dt, nu in _UNIFIED_CONNECTOR_COLUMNS[tbl]]
-
             def _exec(sql, params=()):
-                if 'information_schema.columns' in sql:
-                    return SimpleNamespace(fetchall=lambda: exp_cols)
                 if 'relforcerowsecurity' in sql:
                     return SimpleNamespace(fetchall=lambda: [(t, force_rls or t != tbls[-1]) for t in tbls])
                 if 'pg_catalog.pg_policies' in sql:
@@ -295,7 +291,7 @@ class RuntimeInstanceBindingTests(TestCase):
                         upd = policy.updates[orig]
                         for pos, (col, dt, nu) in enumerate(_UNIFIED_CONNECTOR_COLUMNS[tbl], 1):
                             actual = [r in allowed or (r == 'UPDATE' and col in upd) for r in COLUMN_RIGHTS]
-                            out.append((oid, pos, col, dt, nu == 'NO', actual, [False] * len(COLUMN_RIGHTS)))
+                            out.append((oid, pos, col, dt, nu, actual, [False] * len(COLUMN_RIGHTS)))
                     return SimpleNamespace(fetchall=lambda: out)
                 if 'regprocedure::oid' in sql:
                     return SimpleNamespace(fetchone=lambda: (1,))
