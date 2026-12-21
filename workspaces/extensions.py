@@ -137,6 +137,8 @@ class FeatureGroup(TypedDict):
     roles: tuple[str, ...]
     capabilities: tuple[str, ...]
     settings: tuple[str, ...]
+    setup_steps: NotRequired[tuple]
+    labels: NotRequired[Mapping[str, str]]
 
 
 class WebExtension(TypedDict):
@@ -157,6 +159,8 @@ class WebExtension(TypedDict):
     group: NotRequired[str]
     template_libraries: NotRequired[Mapping[str, str]]
     template_blocks: NotRequired[Mapping[str, tuple[str, ...]]]
+    page_actions: NotRequired[Mapping[str, Callable]]
+    page_context: NotRequired[Mapping[str, Callable]]
     bootstrap: NotRequired[Callable]
     bootstrap_fields: NotRequired[Callable]
     views: NotRequired[Mapping[str, str]]
@@ -323,6 +327,7 @@ class ChatAction(TypedDict):
     capability: str
     read: bool
     handler: Callable
+    stream_handler: NotRequired[Callable]
     audited: str | None
     target: NotRequired[Callable]
     file_schema: NotRequired[tuple[AbstractSet[str], ...]]
@@ -365,6 +370,7 @@ class LinkAction(TypedDict):
     fields: frozenset[str]
     stream: bool
     handler: Callable
+    stream_handler: NotRequired[Callable]
     guardian_read: NotRequired[bool]
     roles: NotRequired[frozenset[str]]
     source: NotRequired[Callable]
@@ -447,6 +453,7 @@ class Hook(TypedDict):
     event: str
     kind: Literal['notify', 'veto', 'around', 'contribute']
     handler: Callable
+    stream_handler: NotRequired[Callable]
     order: NotRequired[int]
 
 

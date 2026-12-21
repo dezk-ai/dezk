@@ -35,7 +35,7 @@ export function ModelPicker({snapshot, csrf}: {snapshot: Snapshot; csrf: string}
       {!selected && <option value="" disabled>No model selected</option>}
       {[...new Set(snapshot.choices.map(item => item.source))].map(source => <optgroup key={source} label={source}>
         {snapshot.choices.filter(item => item.source === source).map(item => <option key={item.id} value={item.id} disabled={item.disabled}>
-          {item.label}{badgeText(item, 'label') ? ` · ${badgeText(item, 'label')}` : ''}{item.tier ? ` · ${item.tier}` : ''}{item.disabled ? ' — unavailable' : ''}
+          {item.label}{badgeText(item, 'label') ? ` · ${badgeText(item, 'label')}` : ''}{item.tier ? ` · ${item.tier}` : ''}{item.disabled ? ' — unavailable' : item.warning ? ' — not served here' : ''}
         </option>)}
       </optgroup>)}
     </select></div>

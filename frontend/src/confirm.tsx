@@ -61,6 +61,22 @@ export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConf
     result.then(() => setAsking(false), () => undefined).finally(() => setPending(false));
   };
   if (modal) {
+    const submitForm = () => {
+      const form = trigger.current?.form;
+      if (form && submit) {
+        let input: HTMLInputElement | null = null;
+        if (submit.name) {
+          input = document.createElement('input');
+          input.type = 'hidden'; input.name = submit.name; input.value = submit.value ?? '';
+          form.appendChild(input);
+        }
+        setAsking(false);
+        try { form.requestSubmit(); }
+        finally { input?.remove(); }
+        return;
+      }
+      if (!pending) run();
+    };
     return <>
       {triggerButton}
       {createPortal(<div className="confirm-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) keep(); }}
@@ -71,7 +87,7 @@ export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConf
           <div className="confirm-modal-actions">
             <button ref={yes} type="button"
               className={danger ? 'secondary small-button danger' : 'small-button'} disabled={disabled || pending}
-              onClick={() => { if (!pending) run(); }}>{confirm}</button>
+              onClick={submit ? submitForm : () => { if (!pending) run(); }}>{confirm}</button>
             <button type="button" className="secondary small-button" disabled={pending} onClick={keep}>{cancel}</button>
           </div>
         </div>

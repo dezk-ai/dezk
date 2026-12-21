@@ -199,7 +199,7 @@ def network_observation_report(request):
         return JsonResponse({'error': 'No candidate is being observed.'}, status=404)
     report = fetch_report(row)
     return JsonResponse({'candidate_digest': row.candidate_digest, 'observed_revision': row.base_revision + 1,
-                         **report})
+                         'since': timezone.localtime(row.started_at).isoformat(), **report})
 
 
 def network_panel_snapshot(member):

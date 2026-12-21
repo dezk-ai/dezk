@@ -131,10 +131,11 @@ function Server({provider,snapshot,csrf,onConnected}:ProviderProps){
 function Connections({snapshot, csrf, onConnected}: {snapshot: Snapshot; csrf: string;onConnected:(data:unknown)=>void}) {
   const slots=snapshot.slots;const slotOver=!!slots&&slots.used>slots.bound;
   const budget=snapshot.mcp_budget;const budgetOver=!!budget&&(budget.tools>budget.limit_tools||budget.bytes>budget.limit_bytes);
-  const slotNotice=slots?<p id="connection-slots" className="muted small connection-slots-over">
-    {slotText('connections.slots-over', "You offer agents more connected tools ({used}) than an agent can use ({bound}). Revoke some, or your agents won't start.").replace('{used}', String(slots.used)).replace('{bound}', String(slots.bound))}</p>:null;
-  const budgetNotice=budget&&budget.tools>0?<p id="mcp-member-budget" className="muted small connection-slots-over">
-    {`Your agents can carry up to ${budget.tools} MCP tools (${(budget.bytes/1024).toFixed(1)} KB), past the ${budget.limit_tools} tools and ${(budget.limit_bytes/1024).toFixed(0)} KB a turn holds: an agent that uses them all has the rest dropped at turn time. Narrow the agent's tools, disconnect a server, or ask an administrator to enable fewer.`}</p>:null;
+  const slotNotice=slots?<p id="connection-slots" className={'muted small'+(slotOver?' connection-slots-over':'')}>
+    {slotOver?slotText('connections.slots-over', "You offer agents more connected tools ({used}) than an agent can use ({bound}). Revoke some, or your agents won't start.").replace('{used}', String(slots.used)).replace('{bound}', String(slots.bound)):`Agents can use ${slots.used} of ${slots.bound} connected tools.`}</p>:null;
+  const budgetNotice=budget&&budget.tools>0?<p id="mcp-member-budget" className={'muted small'+(budgetOver?' connection-slots-over':'')}>
+    {budgetOver?`Your agents can carry up to ${budget.tools} MCP tools (${(budget.bytes/1024).toFixed(1)} KB), past the ${budget.limit_tools} tools and ${(budget.limit_bytes/1024).toFixed(0)} KB a turn holds: an agent that uses them all has the rest dropped at turn time. Narrow the agent's tools, disconnect a server, or ask an administrator to enable fewer.`
+    :`Your agents carry up to ${budget.tools} of ${budget.limit_tools} MCP tools (${(budget.bytes/1024).toFixed(1)} of ${(budget.limit_bytes/1024).toFixed(0)} KB); an agent whose tools you narrowed carries fewer.`}</p>:null;
   const list=useId();
   // The status words of an earlier connection: an extension's, from its own fields of the row, or the row's status.
   const historyStatus=(row:HistoryRow)=>extensions().find(extension=>extension.history)?.history?.(row as HistoryRow&Record<string,unknown>)??row.status;
