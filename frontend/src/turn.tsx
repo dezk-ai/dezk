@@ -1,4 +1,5 @@
 import {Fragment, memo, useEffect, useMemo, useRef, useState} from 'react';
+import {ControlIcon} from './control-icons';
 import {useSimpleMode} from './interface-mode';
 import {ListenButton, isSilentIgnoreReply, replyText} from './read-aloud';
 import {withoutSilentMarker} from './silent-run';
@@ -144,17 +145,19 @@ function ActionButton({children, action, offline}: {children: ReactNode; action:
  * repeated clicks cannot queue duplicate turns (GUI sweep). The set
  * outlives the row, which the history list may unmount while scrolling. */
 const retried = new Set<string>();
-function RetryButton({turn, offline, run, children}: {turn: ChatTurn; offline: boolean; run: () => Promise<boolean>; children: ReactNode}) {
+function RetryButton({turn, offline, run, label, icon = false, children}: {turn: ChatTurn; offline: boolean; run: () => Promise<boolean>; label?: string; icon?: boolean; children?: ReactNode}) {
   const [used, setUsed] = useState(() => retried.has(turn.message));
   if (used) return <span className="muted small chat-retried">Sent again below</span>;
   // A send that fails brings the button back.
-  return <button className="secondary" disabled={offline} onClick={async () => {
-    if (retried.has(turn.message)) return;
-    retried.add(turn.message); setUsed(true);
-    let sent = false;
-    try { sent = await run(); } catch { sent = false; }
-    if (!sent) { retried.delete(turn.message); setUsed(false); }
-  }}>{children}</button>;
+  return <button type="button" className={icon ? 'quiet chat-retry-icon' : 'secondary small-button'} disabled={offline}
+    aria-label={icon ? label : undefined} title={icon ? label : undefined}
+    onClick={async () => {
+      if (retried.has(turn.message)) return;
+      retried.add(turn.message); setUsed(true);
+      let sent = false;
+      try { sent = await run(); } catch { sent = false; }
+      if (!sent) { retried.delete(turn.message); setUsed(false); }
+    }}>{icon ? <ControlIcon name="reload"/> : children}</button>;
 }
 // A read names its service. A company MCP connector tool is `connector.<label>.<tool>`, so its service is
 // the label. docs/editions.md: an extension names the service of its own tools (`turn.source`), and may give the
@@ -518,8 +521,6 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const shownAnswer = withoutSilentMarker(turn, answerText);
   // ADR 0305: the reply's text for Listen; the chat view follows completions for Auto-read (followTurns).
   const spoken = uuid(turn.message) && !ignoredChatter && !silentRun ? replyText(turn) : '';
-  const actionRows = turn.actions && <StepTable steps={turn.actions} current={active ? turn.actions.length - 1 : -1}
-    foot={uuid(turn.message) && <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open the steps beside</button>}/>;
   const {botSteps, platformSteps, calls, nowIndex} = useMemo(() => {
     type ActionItem = NonNullable<ChatTurn['actions']>[number];
     const actionsList = turn.actions;
@@ -540,7 +541,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const proposalsList = useMemo(() => instructionProposals(turn.actions), [turn.actions]);
   const draftsList = useMemo(() => skillDrafts(turn.actions), [turn.actions]);
   const botActions = botSteps.length;
-  const activityRef = useRef<HTMLDetailsElement>(null);
+  const [openToolCalls, setOpenToolCalls] = useState(0);
   const plan = useMemo(() => active && turn.actions ? planProgress(turn.actions) : null, [active, turn.actions]);
   const phaseLabel = useMemo(() => active ? livePhase(turn.actions, turn.chunks, turn.state, plan) : '', [active, turn.actions, turn.chunks, turn.state, plan]);
   const pairedBotSteps = useMemo(() => active && botSteps.length ? pairToolSteps(botSteps, active, turn.outcome) : [], [active, botSteps, turn.outcome]);
@@ -554,11 +555,8 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     };
   }, [active, pairedBotSteps, plan, turn.actions, turn.actions_omitted]);
   const planDisplay = useMemo(() => plan ? visiblePlan(plan.items) : null, [plan]);
-  const loadedOnly = !!turn.actions?.length && !botActions && !turn.actions_omitted;
   // Steps held back from the page are still steps, so the count includes them.
   const hidden = turn.actions_omitted || 0;
-  const actionCount = !turn.actions ? '' : loadedOnly ? 'No steps by the agent · background information was loaded for it'
-    : `${plural(botActions + hidden, 'step')} the agent took${botActions < turn.actions.length ? ' · background information loaded' : ''}${hidden ? ` · ${hidden} not shown` : ''}`;
   // The owner (2026-11-17): while it runs, the tokens the agent writes in this turn, never the earlier turns that
   // each call sends again as context; and the bar moves when a step, answer text or tokens arrive, not on a timer.
   const written = useLiveRunUsage(turn.run, active, turn.actions?.length || 0)?.output_tokens || 0;
@@ -574,6 +572,15 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const sourceOrigin = !webCount ? 'from your connected accounts' : webCount === turn.sources?.length ? 'from the web'
     : 'from the web and your connected accounts';
   const sourceCount = turn.sources?.length ? `${plural(turn.sources.length, 'source')} read ${sourceOrigin}${turn.citations?.length ? `, ${plural(turn.citations.length, 'verified citation')} in the answer` : active ? ', citations pending' : ', none cited in the answer'}` : '';
+  const sourceBadge = turn.sources?.length
+    ? `${plural(turn.sources.length, 'source')}${turn.citations?.length ? ` · ${plural(turn.citations.length, 'verified citation')}` : ''}`
+    : '';
+  const hasToolChips = botSteps.length > 0 || hidden > 0;
+  const canceled = turn.outcome !== 'completed' && (
+    ['canceled-by-member', 'stopped-by-administrator'].includes(turn.failure?.code || '')
+    || ((turn.outcome === 'canceled' || turn.state === 'canceled') && !turn.failure)
+  );
+  const showFooterMetadata = !canceled;
   // Console v2: the step it is on and what it read. The owner (2026-10-21): these sit inside the
   // running box's collapsed Steps, and what was read is counted by service, never listed as identifiers.
   const live = <>
@@ -590,10 +597,17 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
       {notice.reconnect && <> <button type="button" className="secondary small-button chat-reconnect" onClick={openConnections}>Reconnect in Connections</button></>}</p>)}
     {showAlignment && (!simple || a.decision !== 'pass') && <p className="muted chat-alignment">Checked against your company’s guidance: {labels[a.decision] || 'result unknown'}.{a.decision !== 'pass' && a.reason ? ' ' + (ALIGNMENT_REASONS[a.reason] || a.reason) : ''}</p>}
   </>;
+  const loadedContext = useMemo(() => platformSteps.length > 0 ? (
+    <details className="muted small chat-loaded-only"><summary>Background information loaded</summary>
+      <ul className="chat-loaded-list">{platformSteps.map((step, index) => <li key={index} className="chat-loaded-item">
+        <span className="chat-loaded-name" title={actionName(step.name)}>{step.name}{actionOrigin(step)}</span>
+        {step.text && <pre className="chat-action-code">{step.name}: {step.text}</pre>}
+      </li>)}</ul>
+    </details>
+  ) : undefined, [platformSteps]);
   const diagnostics = <>
     {!simple && checks}
-    {active && turn.actions && (!!turn.actions.length || !!turn.actions_omitted)
-      && <div className="chat-actions"><p className="chat-activity-heading">{actionCount}</p>{actionRows}</div>}
+    {active && !hasToolChips && loadedContext}
     {!!turn.plugins?.length && <details className="muted chat-plugins"><summary>Company add-ons available to this reply: {turn.plugins.map(plugin => plugin.name).join(', ')}</summary>
       {turn.plugins.map(plugin => <p key={plugin.name} className="muted small">{plugin.name} · version {plugin.revision}{plugin.reported ? ` · ${PLUGIN_STATES[plugin.reported] || 'status unknown'}` : ''}</p>)}</details>}
     {!!turn.sources?.length && active
@@ -633,7 +647,8 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     {/* Owner, 2026-11-19: the reply stream broke and the agent started the answer again. */}
     {setAside > 0 && turn.answer_restarted && <p className="muted chat-answer-restarted" role="note">The connection to the model dropped, so the agent started this answer again.</p>}
     {banner && <p className="chat-ungrounded" role="note">Not based on your connected data · The agent answered without reading the source this request needed. Nothing below was checked against your data.</p>}
-    {(botSteps.length > 0 || hidden > 0) && <ToolResultList steps={botSteps} active={active} outcome={turn.outcome} omitted={hidden}
+    {hasToolChips && <ToolResultList steps={botSteps} active={active} outcome={turn.outcome} omitted={hidden} openSignal={openToolCalls}
+      extra={showFooterMetadata ? loadedContext : undefined}
       foot={uuid(turn.message) ? <button type="button" className="quiet small-button chat-action-beside" onClick={() => openBeside({kind: 'steps', message: turn.message})}>Open tool calls beside</button> : undefined}/>}
     {silentRun ? <p className="muted chat-silent-run" role="note">Nothing to report.</p>
       : ignoredChatter
@@ -668,7 +683,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
         && <button type="button" className="secondary small-button" onClick={actions.openModelKeys}>Check model keys</button>}
       {spoken && <ListenButton text={spoken} message={turn.message} conversation={conversation}/>}
       {paused(turn) ? <RetryButton turn={turn} offline={offline} run={() => actions.retry(CONTINUE_TEXT)}>Continue</RetryButton>
-        : failed(turn) && turn.text && <RetryButton turn={turn} offline={offline} run={() => actions.retry(turn.text, (turn.attachments || []).flatMap(item => item.id || []))}>{contextLimited(turn) || modelConfiguration(turn) ? 'Retry after changes' : 'Retry'}</RetryButton>}
+        : failed(turn) && turn.text && <RetryButton turn={turn} offline={offline} icon label={contextLimited(turn) || modelConfiguration(turn) ? 'Retry after changes' : 'Retry'} run={() => actions.retry(turn.text, (turn.attachments || []).flatMap(item => item.id || []))}/>}
       {/* The owner (2026-11-16): the steps are the part of this line with value; the rating, the time and the
         * no-tools note are gone. Retry, Continue, sharing, sources and a warning status stay. */}
       {/* The owner (2026-10-21): the steps start collapsed, also on a failed run or one with an
@@ -676,6 +691,16 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
           approval cards are inside them (owner, 2026-11-25). One
           Details per turn; a failed turn's support code is inside it, and Simple mode hides the code. */}
       {/* The owner (2026-11-17): the line under an answer is one arrow. The steps, what was read and Share open under it. */}
+      {showFooterMetadata && !!turn.sources?.length && <details className="chat-sources">
+        <summary>{sourceBadge}</summary>
+        <div className="chat-sources-head">
+          <p className="muted small chat-sources-detail">{sourceCount}</p>
+          <button type="button" className="quiet small-button chat-sources-beside"
+            onClick={() => openBeside({kind: 'sources', message: turn.message})}>Show sources<span className="source-beside-label"> beside</span></button>
+        </div>
+        {read && <p className="muted chat-no-actions">{read}</p>}
+        {turn.sources.map((source, index) => <SourceRecord key={index} source={source} index={index} message={turn.message} cited={!!turn.citations?.includes(source)}/>)}
+      </details>}
       {share}
       {!simple && (asked || took) && (
         <span className="chat-turn-meta muted num">
@@ -683,19 +708,10 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
           {took && <>{asked ? ' · ' : ''}{took}</>}
         </span>
       )}
-      {read && <span className="muted chat-no-actions">{read}</span>}
-      {!!turn.sources?.length && <button type="button" className="quiet small-button chat-sources-beside"
-        onClick={() => openBeside({kind: 'sources', message: turn.message})}>Show sources<span className="source-beside-label"> beside</span></button>}
-      {!!turn.sources?.length && <details className="chat-sources"><summary>{sourceCount}</summary>{turn.sources.map((source, index) => <SourceRecord key={index} source={source} index={index} message={turn.message} cited={!!turn.citations?.includes(source)}/>)}</details>}
+      {showFooterMetadata && !hasToolChips && loadedContext}
     </div>}
     {!active && !simple && supportCode && <p className="muted small chat-failure-code full-only">Code for support: <code>{supportCode}</code></p>}
     {!active && approvals?.done}
-    {!active && platformSteps.length > 0 && <details className="muted small chat-loaded-only"><summary>Background information loaded</summary>
-      <ul className="chat-loaded-list">{platformSteps.map((step, index) => <li key={index} className="chat-loaded-item">
-        <span className="chat-loaded-name" title={actionName(step.name)}>{step.name}{actionOrigin(step)}</span>
-        {step.text && <pre className="chat-action-code">{step.name}: {step.text}</pre>}
-      </li>)}</ul>
-    </details>}
     {!active && setAside > 0 && <details className="chat-set-aside-details"><summary className="muted small">{turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}</summary>
       <section className="chat-set-aside" aria-label={turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}>
         <p className="muted small chat-set-aside-label">{turn.answer_restarted
@@ -709,7 +725,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     {active && steeringNotes}
     {/* The owner (2026-11-17): less clutter, more movement. A running turn is one arrow and a moving bar; the
       * arrow opens the live steps. No box, no Working text, no clock; Stop is only in the composer. */}
-    {active ? <div className="run-box"><details ref={activityRef} className="chat-activity">
+    {active ? <div className="run-box"><details className="chat-activity">
       <summary title={simple ? 'Details' : 'Tool Calls'}><span className="visually-hidden">{simple ? 'Details' : 'Tool Calls'}</span>
         <span className="run-track"><span className="run-bar" role="progressbar" aria-label={turn.state === 'canceling' ? 'Stopping' : 'Working'}
           {...(plan ? {'aria-valuemin': 0, 'aria-valuemax': plan.total, 'aria-valuenow': plan.done} : {})}>
@@ -725,7 +741,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     </details>
     <p key={phaseLabel} className="run-status-text"><span className="run-status-dot" aria-hidden="true"/><span>{phaseLabel}</span></p>
     {trailItems.length > 0 && <div className="run-trail">
-      {earlierSteps > 0 && <button type="button" className="quiet small-button run-trail-more" onClick={() => { if (activityRef.current) activityRef.current.open = true; }}>{plural(earlierSteps, 'earlier step')}</button>}
+      {earlierSteps > 0 && <button type="button" className="quiet small-button run-trail-more" onClick={() => setOpenToolCalls(count => count + 1)}>{plural(earlierSteps, 'earlier step')}</button>}
       <ul className="run-trail-list" aria-label="Recent steps">{trailItems.map(item => <li key={item.key} className={`run-trail-row is-${item.status}`}>
         <span className="run-trail-icon" aria-hidden="true">{trailMark(item.status)}</span>
         <span className="run-trail-label">{item.label}</span>

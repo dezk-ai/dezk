@@ -10495,9 +10495,12 @@ test('ADR 0080: a web search result source shows its host name and opens the pag
     source_details: [{title, snippet}, null],
     actions: [{type: 'tool_call', round: 1, name: 'web_search', origin: 'host-observed', text: '{"query":"release"}'}]}];
   await start(page, {hash: '#conversation=' + conversation + '&pane=steps', chat: action => action === 'history_page' ? {json: {turns, next_before: null}} : undefined});
+  const sources = page.locator('details.chat-sources');
+  await expect(sources.locator(':scope > summary')).toHaveText('2 sources');
+  await sources.locator(':scope > summary').click();
+  await expect(sources.locator('.chat-sources-detail')).toHaveText('2 sources read from the web and your connected accounts, none cited in the answer');
   const line = page.locator('.chat-turn .chat-no-actions');
   await expect(line).toContainText(`read Web source 1 (news.example.org), ${driveSource}`);
-  await expect(page.locator('details.chat-sources > summary')).toHaveText('2 sources read from the web and your connected accounts, none cited in the answer');
   // A source link opens a card at the link with the page link, and All sources opens the pane.
   const link = line.getByRole('link', {name: 'Web source 1 (news.example.org)'});
   await link.click();
@@ -10562,12 +10565,9 @@ test('ADR 0080: a web search result source shows its host name and opens the pag
   await expect(pane.locator('.source-selected')).toBeFocused();
   await pane.getByRole('button', {name: 'Close the pane Sources'}).click();
   await page.getByRole('button', {name: 'Close the pane Tool Calls'}).click();
-  const sources = page.locator('details.chat-sources');
-  await sources.locator(':scope > summary').click();
   const connector = sources.locator('details.chat-source').nth(1);
   await connector.locator(':scope > summary').click();
   await expect(connector.locator('p').last()).toHaveText('Recorded source and version read during this reply.');
-  await sources.locator(':scope > summary').click();
   await page.setViewportSize({width: 390, height: 570});
   await page.getByRole('button', {name: 'Show sources', exact: true}).click();
   await expect(pane.getByRole('button', {name: '← Back to the chat'})).toBeVisible();
@@ -10586,7 +10586,8 @@ test('#190: an open finished turn shows its steps as a table and links what it r
   const head = turn.locator('.toolchips-header');
   await expect(head).toHaveText('7 tool calls · 5 not shown');
   await expect(head).toHaveAttribute('aria-expanded', 'false');
-  // Read links sit in the turn footer and open the source card at the link.
+  // Read links sit inside the compact sources disclosure and open the source card at the link.
+  await turn.locator('details.chat-sources > summary').click();
   await turn.getByRole('link', {name: driveSource}).click();
   await expect(page.getByRole('dialog', {name: driveSource})).toContainText('drive:birch@2');
   await page.keyboard.press('Escape');
