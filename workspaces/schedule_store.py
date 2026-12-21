@@ -609,11 +609,12 @@ class ScheduleStore:
             owner['tenant'], owner['subject'], _uuid(conversation, 'conversation'))).fetchall()]
 
     @stored()
-    def agent_job_report_turn(self, job, message):
-        """Record the turn that carries a waiting report; a report keeps its first turn."""
+    def agent_job_report_turn(self, jobs, message):
+        """Record the turn that carries waiting reports, in one transaction; a report keeps its first turn."""
+        values = [(_uuid(message, 'message'), _uuid(job, 'job')) for job in jobs]
         with self.records.transaction():
-            self.records.execute(ScheduleOperation.AGENT_JOB_REPORT_TURN_UPDATE,
-                                 (_uuid(message, 'message'), _uuid(job, 'job')))
+            for value in values:
+                self.records.execute(ScheduleOperation.AGENT_JOB_REPORT_TURN_UPDATE, value)
 
     @stored()
     def agent_job_report_end(self, job, report):

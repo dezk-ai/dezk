@@ -374,6 +374,8 @@ The summary is model output, so each prompt treats it as untrusted data.
   A report turn with a job that failed, stopped or expired stays visible, also when its answer is `[SILENT]`.
 - A report is delivered when its turn ends, at the host's `schedule.continue`.
   A retry of `job.report` returns the turn that is written and has not ended, so the host queues one turn.
+  Before it returns or delivers a turn, `job.report` links every report that the turn's own record carries, in one transaction.
+  So a write or a link that stopped part way repeats no report in another turn.
   When the turn ended and its end was not recorded, the next `job.report` records its reports as delivered.
   A crash of the report turn uses the resume of section 2, with its resumed marker.
   A report turn that a crash stopped before the host queued it is queued on the next pass; the model has not seen it, so it gets no marker.

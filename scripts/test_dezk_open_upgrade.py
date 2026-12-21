@@ -1438,11 +1438,6 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
         if str(SCRIPTS) not in _sys.path:
             _sys.path.insert(0, str(SCRIPTS))
         import check_adr_gate
-        post_spec = importlib.util.spec_from_file_location(
-            'agent_review_post', SCRIPTS.parent / '.github/agent-review/post.py',
-        )
-        agent_review_post = importlib.util.module_from_spec(post_spec)
-        post_spec.loader.exec_module(agent_review_post)
 
         self.assertEqual(
             check_adr_gate.adr_reasons([
@@ -1487,6 +1482,14 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
         self.assertFalse(check_adr_gate.maintainer_approved([human_ok, human_same_req], head_sha))
         self.assertFalse(check_adr_gate.maintainer_approved([human_ok, human_req], head_sha))
 
+        # The GitHub review workflow ships in this repository's .github only; a tree that holds this test elsewhere
+        # does not run that workflow, so it has no script to check.
+        post = SCRIPTS.parent / '.github/agent-review/post.py'
+        if not post.exists():
+            return
+        post_spec = importlib.util.spec_from_file_location('agent_review_post', post)
+        agent_review_post = importlib.util.module_from_spec(post_spec)
+        post_spec.loader.exec_module(agent_review_post)
         repo = 'dezk-ai/dezk'
         base_pull = {
             'draft': False, 'auto_merge': None, 'user': {'login': 'dezk-gemini[bot]'},

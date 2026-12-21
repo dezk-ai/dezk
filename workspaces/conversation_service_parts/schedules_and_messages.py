@@ -494,8 +494,10 @@ class ScheduleAndMessageMixin:
     def agent_job_report(self, job):
         """Write the waiting reports of one job's origin conversation as one turn there, under the job's bound
         authority, and return what the host needs to queue it. A report turn that is written and has not ended is
-        returned again, so a retry queues one turn. When the origin conversation was deleted or has expired, the
-        reports go to no other conversation and end as ``undeliverable``."""
+        returned again, so a retry queues one turn. Each written turn first links every report that it carries, from
+        its own record: a write or a link that stopped part way repeats no report in another turn. When the origin
+        conversation was deleted or has expired, the reports go to no other conversation and end as
+        ``undeliverable``."""
         cs = _cs()
         from ..conversation_validators import JOB_REPORTS_PER_TURN
         from ..job_reports import report_text
@@ -520,22 +522,31 @@ class ScheduleAndMessageMixin:
                 for item in rows:
                     self.schedules.agent_job_report_end(item['id'], 'undeliverable')
                 return {'undeliverable': len(rows)}
-            written = next((item['report_turn'] for item in rows if item['report_turn'] is not None), None)
-            if written is not None and store.terminal_exists(owner['subject'], conversation, written):
+            for _ in range(len(rows) + 1):
+                written = next((item['report_turn'] for item in rows if item['report_turn'] is not None), None)
+                if written is None:
+                    batch = [item for item in rows if item['report_turn'] is None][:JOB_REPORTS_PER_TURN]
+                    if not batch:
+                        break
+                    request = str(uuid.uuid5(uuid.UUID(batch[0]['id']), 'report'))
+                    earlier = store.submitted(owner['subject'], request)
+                    if earlier is None:
+                        items = [self._job_report_item(store, owner, item) for item in batch]
+                        written = store.submit(owner['subject'], conversation, request,
+                                               cs.fitted(report_text(items), cs.MESSAGE_LIMIT), origin='job-report',
+                                               reports=[[item['id'], item['state']] for item in batch])
+                    else:
+                        written = earlier[1]
+                carried = store.history_turn(owner['subject'], conversation, written, prior=False,
+                                             include_details=False, include_requests=False)
+                self.schedules.agent_job_report_turn([job for job, _ in carried.get('reports', ())], written)
+                if not store.terminal_exists(owner['subject'], conversation, written):
+                    break
                 # The turn ended and its end was not recorded: its reports are delivered.
                 self.schedules.agent_jobs_reported(written)
                 rows, written = self.schedules.agent_job_reports(owner, conversation), None
             if written is None:
-                batch = [item for item in rows if item['report_turn'] is None][:JOB_REPORTS_PER_TURN]
-                if not batch:
-                    raise cs.ProviderDenied('Job report not due.')
-                items = [self._job_report_item(store, owner, item) for item in batch]
-                request = str(uuid.uuid5(uuid.UUID(batch[0]['id']), 'report'))
-                written = store.submit(owner['subject'], conversation, request,
-                                       cs.fitted(report_text(items), cs.MESSAGE_LIMIT), origin='job-report',
-                                       reports=[[item['id'], item['state']] for item in batch])
-                for item in batch:
-                    self.schedules.agent_job_report_turn(item['id'], written)
+                raise cs.ProviderDenied('Job report not due.')
         finally:
             store.close()
         self.changed(owner, conversation)
