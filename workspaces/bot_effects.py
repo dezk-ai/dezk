@@ -393,7 +393,7 @@ class BotEffectsService(
                     raise ProviderDenied('Alert reader denied.')
                 return self.content.handle(request, uid)
             if uid == self.config['caller_uid'] and action in (
-                    'create', 'ensure', 'submit', 'steer', 'skill_install_prepare', 'history', 'history_page', 'shown_file', 'shown_versions', 'conversation_files', 'attachment_wrap', 'attachment_key', 'feedback', 'rename', 'conversation_search', 'learn_draft', 'learn_draft_close', 'changes', 'cancel', 'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_room',
+                    'create', 'ensure', 'submit', 'steer', 'skill_install_prepare', 'history', 'history_page', 'shown_file', 'shown_versions', 'conversation_files', 'attachment_wrap', 'attachment_key', 'feedback', 'rename', 'conversation_search', 'learn_draft', 'learn_draft_close', 'changes', 'cancel', 'jobs', 'job_stop', 'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_room',
                     'schedule_preview', 'schedule_edit',
                     'schedule.due', 'schedule.wake', 'schedule.continue', 'message.due', 'message.wake',
                     'job.due', 'job.wake', 'job.state', 'job.reports', 'job.report', 'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.finished', 'run.bot',

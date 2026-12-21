@@ -4,6 +4,7 @@ import type {mount} from '../chat-mount';
 import type {ClientError} from '../client';
 import type {mountComposer} from '../composer';
 import type {Page, PageHistory, Turn} from '../history';
+import type {mountJobs} from '../jobs';
 import type {mountRoutines} from '../routines';
 import {parseRoute} from '../route';
 import type {mountSkills, Skill} from '../skills';
@@ -31,6 +32,8 @@ export type ChatPage = {
   composer: HTMLElement;
   /** The routines panel, when the page has one. */
   schedules?: HTMLElement | null;
+  /** The agent's background jobs, above its routines, when the page has them. */
+  jobs?: HTMLElement | null;
   /** The conversation skills drawer's container, when the page has one. */
   skills?: HTMLElement | null;
   /** Opens skill management from the bot context panel. */
@@ -102,6 +105,7 @@ export type OpenRetryResult = 'opened' | 'missing' | 'stopped' | ClientError;
 
 export type ComposerHandle = ReturnType<typeof mountComposer>;
 export type HistoryViewHandle = ReturnType<typeof mount>;
+export type JobsViewHandle = ReturnType<typeof mountJobs>;
 export type RoutinesViewHandle = ReturnType<typeof mountRoutines>;
 export type SkillsViewHandle = ReturnType<typeof mountSkills>;
 export type BotsViewHandle = ReturnType<typeof mountBots>;
@@ -325,6 +329,7 @@ export type ChatTransport = {
 export type ChatViews = {
   view: HistoryViewHandle;
   routinesView: RoutinesViewHandle | null;
+  jobsView: JobsViewHandle | null;
   skillsView: SkillsViewHandle | null;
   botsView: BotsViewHandle;
 };
@@ -355,6 +360,7 @@ export type ChatOps = {
   rememberedBot: () => Bot | undefined;
   openingContext: () => string | null;
   refreshSchedules: (attempt: number) => Promise<void>;
+  refreshJobs: (attempt: number) => Promise<void>;
   seedSkillsFromCache: (owner: string, botId: string | null, attached: Skill[] | null) => void;
   refreshSkills: (attempt: number) => Promise<void>;
   refreshSelectedSkills: (attempt: number, bot: string, serial?: number, showFailure?: boolean, fresh?: boolean) => Promise<void>;

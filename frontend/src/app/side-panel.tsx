@@ -227,6 +227,7 @@ export function SidePanel({
       <section id="chat-bot-edit" className="bot-edit-panel" aria-label="Edit agent" hidden={shownPanelView !== 'edit'}></section>
       <section id="chat-bot-skills" className="bot-skills-panel" aria-label="Agent skills" hidden={shownPanelView !== 'skills'}><div id="chat-skills-root"></div></section>
       <section id="chat-schedules" className="routines" aria-label="Routines" hidden={shownPanelView !== 'routines'}>
+        <div id="chat-job-root" hidden={assistantBot}></div>
         <div id="chat-schedule-root" hidden={assistantBot}></div>
         {shell.assistant_bots && <div id="assistant-bot-routines" hidden={!assistantBot}></div>}</section>
     </>}

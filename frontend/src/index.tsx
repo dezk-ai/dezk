@@ -10,6 +10,7 @@ import './activity';
 import './rail-sections';
 
 export {mountBots} from './bots';
+export {mountJobs} from './jobs';
 export {mountRoutines} from './routines';
 export {mountSkills} from './skills';
 

@@ -51,6 +51,9 @@ class DispatchMixin:
         # The owner edits a routine in place, after a preview.
         'schedule_preview': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'spec', 'timezone'}),),
         'schedule_edit': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'revision', 'spec', 'timezone'}),),
+        # ADR 0316 section 3: the background jobs of the conversation's agent, and the member's stop of one.
+        'jobs': (frozenset({'action', 'cookie', 'conversation'}),),
+        'job_stop': (frozenset({'action', 'cookie', 'conversation', 'job'}),),
         'cancel': (frozenset({'action', 'cookie', 'conversation', 'message'}),),
         'steer': (
             frozenset({'action', 'cookie', 'conversation', 'message', 'request', 'text'}),
@@ -177,6 +180,7 @@ class DispatchMixin:
     _ACTIVE_CONVERSATION_ACTIONS = frozenset({
         'submit', 'cancel', 'steer', 'feedback', 'rename', 'history', 'history_page',
         'shown_file', 'shown_versions', 'conversation_files', 'learn_draft', 'learn_draft_close',
+        'jobs', 'job_stop',
     })
 
     _STORE_ACTION_HANDLERS = MappingProxyType({
@@ -186,6 +190,8 @@ class DispatchMixin:
         'cancel': '_handle_store_cancel',
         'steer': '_handle_store_steer',
         'feedback': '_handle_store_feedback',
+        'jobs': '_handle_store_jobs',
+        'job_stop': '_handle_store_job_stop',
         'rename': '_handle_store_rename',
         'conversation_search': 'conversation_search',
         'learn_draft': '_handle_store_learn_draft',

@@ -356,6 +356,55 @@ class StoreActionsAndHistoryMixin:
         self.changed(owner, request['conversation'])
         return result
 
+    # ADR 0316 section 3: the most jobs that the agent panel lists, and the length of a task that it shows.
+    JOBS_SHOWN = 20
+    JOB_TASK_SHOWN = 1000
+
+    def _handle_store_jobs(self, store, owner, request):
+        """The background jobs that this conversation's agent started for its owner: the unended ones first, then the
+        newest. Times, limits and closed codes are the host's; the task and the latest step are the owner's content."""
+        cs = _cs()
+        if self.schedules is None or self.bots is None:
+            return {'agent': None, 'jobs': []}
+        from ..denials import CATALOG
+
+        def readable(read, row):
+            # The conversation that started a job can have expired; the job still shows and stops.
+            try:
+                return read(row)
+            except cs.ProviderDenied:
+                return None
+        agent, shown = self.conversation_bot(owner, request['conversation']), []
+        for row in self.schedules.agent_jobs_of(owner, agent, limit=self.JOBS_SHOWN):
+            running = row['ended'] is None
+            task = readable(store.agent_job_task, row)
+            failed = row['state'] in ('failed', 'expired') and row['outcome'] in CATALOG
+            shown.append({
+                'id': row['id'], 'state': row['state'], 'stopping': running and row['outcome'] is not None,
+                'outcome': None if running else row['outcome'],
+                'detail': CATALOG[row['outcome']][1] if failed else None,
+                'created': row['created'], 'ended': row['ended'],
+                'run_seconds': cs.json.loads(row['limits'])['run_seconds'],
+                'task': None if task is None else task[:self.JOB_TASK_SHOWN],
+                'step': readable(store.agent_job_step, row) if running and row['job_turn'] is not None else None,
+                'turn': row['job_turn']})
+        return {'agent': agent, 'jobs': shown}
+
+    def _handle_store_job_stop(self, store, owner, request):
+        """The member's stop of one background job of this conversation's agent. It is a request that the owner's
+        host carries out, as the agent's own stop is. Return whether the job had not ended."""
+        cs = _cs()
+        cs.identifier(request['job'])
+        row = self.schedules.agent_job(request['job']) if self.schedules is not None and self.bots is not None else None
+        agent = None if row is None else self.conversation_bot(owner, request['conversation'])
+        if row is None or (row['tenant'], row['subject'], row['agent']) != (owner['tenant'], owner['subject'], agent):
+            raise cs.ProviderDenied('Background job not found.')
+        if row['ended'] is not None:
+            return {'stopping': False}
+        store.agent_job_stop(owner['subject'], agent, row['id'], 'canceled-by-member')
+        self.changed(owner, request['conversation'])
+        return {'stopping': True}
+
     def _handle_store_feedback(self, store, owner, request):
         result = store.record_feedback(owner['subject'], request['conversation'], request['message'],
                                        request['rating'], request['comment'])

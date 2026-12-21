@@ -16,6 +16,7 @@
         history: document.getElementById('chat-history'),
         composer: document.getElementById('chat-composer') || document.getElementById('chat-form'),
         schedules: document.getElementById('chat-schedules'),
+        jobs: document.getElementById('chat-job-root'),
         skills: document.getElementById('chat-skills-root'),
         botSkills: document.getElementById('chat-bot-skills'),
         openSkills: () => document.dispatchEvent(new Event('platform-open-skills')),

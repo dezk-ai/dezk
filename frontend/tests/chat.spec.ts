@@ -4979,6 +4979,12 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   const bot = '30000000-0000-4000-8000-000000000001';
   let current = a;
   let releaseOld: (() => void) | undefined;
+  // ADR 0316 section 3: the agent's background jobs are above its routines, and only when it has some.
+  const job = {id: 'job-b', state: 'running', stopping: false, outcome: null, detail: null, created: Date.now() / 1000 - 125,
+    ended: null as number | null, run_seconds: 1800, task: 'Sort the archive <img src=x>\nby year', step: {name: 'read_file', text: '{"path":"/w/a.log"}'},
+    usage: {models: ['Ours'], estimated_micro_usd: 42000 as number | null, unpriced: false}};
+  let jobs: unknown[] = [{...job, id: 'job-c', task: null, usage: null, step: null, state: 'failed', ended: job.created + 5, detail: 'It reached its limit.'}];
+  const stops: unknown[] = [];
   await page.route('https://chat.test/chat/**', async route => {
     const action = route.request().url().split('/').at(-1), body = route.request().postDataJSON();
     let result: unknown = [];
@@ -4986,16 +4992,22 @@ test('late routine reads cannot replace the newly opened conversation list', asy
     if (action === 'conversations') result = [{conversation: current, bot, turns: 1, updated: null, title: ''}];
     if (action === 'active') result = [{conversation: current, bot}];
     if (action === 'conversation_bot') result = {bot, name: 'Assistant'};
-    if (action === 'history_page') result = {turns: [turn(body.conversation === a ? 1 : 2)], next_before: null};
+    // The resume token lets a conversation that opens again show its cached turns and routines.
+    if (action === 'history_page') return route.fulfill({headers: {'X-Chat-Resume': 'resume-' + body.conversation},
+      json: {turns: [turn(body.conversation === a ? 1 : 2)], next_before: null}});
     if (action === 'stream_page') return route.fulfill({status: 503});
     if (action === 'schedules') {
       if (body.conversation === a) await new Promise<void>(resolve => {releaseOld = resolve;});
       result = [{id: body.conversation, prompt: body.conversation === a ? 'Old routine' : 'Current routine', due: '2026-09-21T20:00:00Z', every_seconds: 300}];
     }
+    if (action === 'jobs') result = body.conversation === a ? [{...job, id: 'job-a', task: 'Old job'}] : jobs;
+    if (action === 'job_stop') { stops.push(body); jobs = [{...job, stopping: true}]; result = {stopping: true}; }
     await route.fulfill({json: result});
   });
+  await page.clock.install();
   await page.addScriptTag({content: harness('chat.js')});
   await expect.poll(() => !!releaseOld).toBe(true);
+  await expect(page.locator('#chat-job-list summary')).toHaveText('Old job');
   current = b;
   await page.evaluate(id => {location.hash = 'conversation=' + id;}, b);
   await expect(page.locator('#chat-schedule-list summary')).toHaveText('Current routine');
@@ -5003,6 +5015,42 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   releaseOld!(); await oldResponse;
   await expect(page.locator('#chat-schedule-list summary')).toHaveText('Current routine');
   await expect(page.getByText('Old routine', {exact: true})).toHaveCount(0);
+  const list = page.locator('#chat-job-list');
+  await expect(list.locator('summary')).toHaveText('Background job');
+  await expect(list).toContainText('Failed');
+  await expect(list).toContainText('It reached its limit.');
+  await expect(list.getByRole('button')).toHaveCount(0);
+  // An ended job is not read again; a job that runs is, until it ends. A routine read brings the new job.
+  jobs = [job];
+  current = a;
+  await page.evaluate(id => {location.hash = 'conversation=' + id;}, a);
+  await expect(list.locator('summary')).toHaveText('Old job');
+  current = b;
+  await page.evaluate(id => {location.hash = 'conversation=' + id;}, b);
+  await expect(list.locator('summary')).toHaveText('Sort the archive <img src=x>');
+  await expect(list.locator('.routine-when')).toHaveText(/^Running · 2 min \d+ s of 30 min$/);
+  await expect(list.locator('.routine-line')).toHaveText(['Ours · $0.04', 'Last step: Reading a file · /w/a.log']);
+  jobs = [{...job, usage: {models: ['Ours'], estimated_micro_usd: null, unpriced: true}}];
+  await page.clock.fastForward(5000);
+  await expect(list.locator('.routine-line').first()).toHaveText('Ours · cost not metered');
+  await list.getByRole('button', {name: 'Stop background job: Sort the archive <img src=x>'}).click();
+  await page.getByRole('button', {name: 'Keep running'}).click();
+  expect(stops).toEqual([]);
+  await list.getByRole('button', {name: /^Stop background job:/}).click();
+  await page.getByRole('button', {name: 'Stop job', exact: true}).click();
+  await expect(list.locator('.routine-when')).toHaveText(/^Stopping… · /);
+  expect(stops).toEqual([{conversation: b, job: 'job-b'}]);
+  await expect(list.getByRole('button')).toHaveCount(0);
+  jobs = [{...job, state: 'stopped', outcome: 'canceled-by-member', ended: job.created + 130}];
+  await page.clock.fastForward(5000);
+  await expect(list.locator('.routine-when')).toHaveText(/^Stopped by you .* · 2 min 10 s$/);
+  jobs = [];
+  current = a;
+  await page.evaluate(id => {location.hash = 'conversation=' + id;}, a);
+  await expect(list.locator('summary')).toHaveText('Old job');
+  current = b;
+  await page.evaluate(id => {location.hash = 'conversation=' + id;}, b);
+  await expect(page.getByRole('heading', {name: 'Background jobs'})).toHaveCount(0);
 });
 
 test('a turn the member canceled says so, without an internal code', async ({page}) => {
