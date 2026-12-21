@@ -1318,6 +1318,44 @@ test('phone bot switching reopens both saved conversations without creating repl
   await expect.poll(() => pendingBeta.length).toBe(2);
   while (pendingBeta.length) pendingBeta.shift()!();
   await expect(page.getByText('Question 3', {exact: true})).toBeVisible();
+  // A cached conversation that was deleted elsewhere: the revisit does not stay on it. It opens the agent's
+  // latest conversation, as a revisit with nothing cached does.
+  const c = '20000000-0000-4000-8000-000000000003';
+  let deleted = false;
+  await page.unroute('https://chat.test/chat/**');
+  await page.route('https://chat.test/chat/**', async route => {
+    const action = route.request().url().split('/').at(-1)!;
+    const data = route.request().postDataJSON();
+    if (action === 'conversations') return route.fulfill({json: [
+      {conversation: a, bot: botA, turns: 1, updated: null, title: ''},
+      {conversation: deleted ? c : b, bot: botB, turns: 2, updated: null, title: ''}]});
+    if (deleted && data?.conversation === b && ['conversation_bot', 'history_page'].includes(action)) {
+      return route.fulfill({status: 404, json: {}});
+    }
+    if (action === 'conversation_bot') {
+      return route.fulfill({json: {bot: data.conversation === a ? botA : botB, name: data.conversation === a ? 'Alpha' : 'Beta'}});
+    }
+    if (action === 'history_page') {
+      const number = data.conversation === a ? 1 : data.conversation === c ? 4 : 2;
+      return route.fulfill({json: {turns: [turn(number)], next_before: null}, headers: {'X-Chat-Resume': 'resume-token-0000000000002'}});
+    }
+    if (action === 'stream_page') return route.fulfill({status: 503});
+    return route.fulfill({json: []});
+  });
+  for (const [bot, text] of [[botA, 'Question 1'], [botB, 'Question 2'], [botA, 'Question 1']]) {
+    await page.getByRole('button', {name: 'Open navigation'}).click();
+    await page.locator(`#bot-list [data-bot="${bot}"]`).click();
+    await expect(page.getByText(text, {exact: true})).toBeVisible();
+  }
+  deleted = true;
+  await page.evaluate(b => {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('ap.') && key.includes('.missing.')) localStorage.removeItem(key);
+    localStorage.setItem(`ap.missing.${b}`, String(Date.now() - 61_000));
+  }, b);
+  await page.getByRole('button', {name: 'Open navigation'}).click();
+  await page.locator(`#bot-list [data-bot="${botB}"]`).click();
+  await expect(page.getByText('Question 4', {exact: true})).toBeVisible();
+  await expect(page.getByText('Question 2', {exact: true})).toHaveCount(0);
   expect(creates).toBe(0); expect(errors).toEqual([]);
   expect(await page.evaluate(() => (window as any).originalFrame === document.querySelector('#desktop-frame'))).toBe(true);
 });

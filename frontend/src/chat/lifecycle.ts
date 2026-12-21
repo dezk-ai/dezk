@@ -125,10 +125,19 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   // already painted. Attach stream_page with `since` right away to revalidate in 0 bytes (or
   // stream only if changed) instead of redundantly re-fetching a full 50-turn history_page.
   if (cached && cached.resumeToken) {
-    storage.forget('missing.' + id);
-    page.clearFailure();
     const botFetch = ctx.ops.fetchConversationBot(id);
     botFetch.catch(() => {});
+    // The cached turns are painted, but the server still decides whether the conversation exists. A conversation
+    // deleted elsewhere opens as an uncached one: its read refuses, so that the caller can recover (open the
+    // agent's latest conversation or start a new one) as on a first visit.
+    const gone = await botFetch.then(() => false, exc => (exc as ClientError).status === 404);
+    if (attempt !== state.epoch || state.stopped) return;
+    if (gone) {
+      ctx.cache.deleteConversation(id);
+      return openConversation(ctx, id);
+    }
+    storage.forget('missing.' + id);
+    page.clearFailure();
     void ctx.ops.showBot(0, botFetch).then(() => {
       if (attempt !== state.epoch || state.stopped) return;
       composer.setAvailability({disabled: !state.conversationBotAvailable});
