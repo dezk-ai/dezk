@@ -1,15 +1,7 @@
-"""Canonical unified ``node.*`` PostgreSQL DDL and catalog fingerprints.
-
-Defines the fixed table, constraint, index, function, and trigger DDL shared by
-runtime verification and isolated tests for consolidated node stores.
-"""
+"""Canonical unified ``node.*`` DDL builders for isolated PostgreSQL tests."""
 import re
 
 _IDENT_RE = re.compile(r'^[a-z][a-z0-9_]{0,62}\Z')
-
-HOST_MODEL_GATE_UNIFIED_FINGERPRINT = 'd61ae82b5c2ef73e79ad3fb05d6502a6be7bf97779387c9da4036064f14a2bb6'
-NETWORK_OBSERVATION_UNIFIED_FINGERPRINT = 'bc826d8a7fac58788f857df50a3458524d4c9c650a1a0e751c852e168610abbf'
-NODE_PROCESS_UNIFIED_FINGERPRINT = 'eaac59158010cfa0455634b73c2a8c768fad55c888cdc297e1decada1da12feb'
 
 
 def _validate_schema(schema):
@@ -111,16 +103,6 @@ def network_observation_ddl(target_schema='node'):
         f'ON {s}.network_observation_observations (store, tenant, policy_revision, last_seen)',
         f'CREATE INDEX IF NOT EXISTS node_netobs_expiry_idx '
         f'ON {s}.network_observation_observations (store, last_seen)',
-    )
-
-
-def node_process_runs_delete_trigger_ddl(target_schema='node'):
-    """Return DDL statements installing ``node_guard_runs_delete`` on ``node_process_runs``."""
-    s = _validate_schema(target_schema)
-    return (
-        f'DROP TRIGGER IF EXISTS node_guard_runs_delete ON {s}.node_process_runs',
-        f'CREATE TRIGGER node_guard_runs_delete BEFORE DELETE ON {s}.node_process_runs '
-        f'FOR EACH ROW EXECUTE FUNCTION {s}.node_process_preserve_run_tombstone()',
     )
 
 
@@ -284,9 +266,11 @@ def node_process_ddl(target_schema='node'):
             f'CREATE TRIGGER {tname} BEFORE UPDATE ON {s}.node_process_{tbl} '
             f'FOR EACH ROW EXECUTE FUNCTION {s}.node_process_preserve_node()',
         ))
-    statements.extend(node_process_runs_delete_trigger_ddl(s))
-    statements.append(
+    statements.extend((
+        f'DROP TRIGGER IF EXISTS node_guard_runs_delete ON {s}.node_process_runs',
+        f'CREATE TRIGGER node_guard_runs_delete BEFORE DELETE ON {s}.node_process_runs '
+        f'FOR EACH ROW EXECUTE FUNCTION {s}.node_process_preserve_run_tombstone()',
         f'REVOKE ALL ON FUNCTION {s}.node_process_store(), {s}.node_process_preserve_node(), '
-        f'{s}.node_process_preserve_run_tombstone() FROM PUBLIC'
-    )
+        f'{s}.node_process_preserve_run_tombstone() FROM PUBLIC',
+    ))
     return tuple(statements)

@@ -19,7 +19,6 @@ from uuid import UUID
 from .errors import ProviderDenied
 from .node_process_store import NodeProcessQueries
 from .runtime_postgresql_records import CheckedServiceRecords, ThreadTransactions
-from .unified_node_schema_ddl import NODE_PROCESS_UNIFIED_FINGERPRINT
 
 _NODE_PROCESS_TABLES = (
     'configuration',
@@ -324,7 +323,7 @@ _UNIFIED_NODE_PROCESS_SPEC = UnifiedServiceSchemaSpec(
             for table, enabled, func, secdef in _schema_manifest.TRIGGERS
         )
     ),
-    catalog_fingerprint=NODE_PROCESS_UNIFIED_FINGERPRINT,
+    catalog_fingerprint='eaac59158010cfa0455634b73c2a8c768fad55c888cdc297e1decada1da12feb',
     refusal=REFUSAL,
 )
 

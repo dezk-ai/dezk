@@ -263,7 +263,7 @@ class NodeProcessCases:
             _rewrite_node_process_sql,
         )
         from .runtime_postgresql_schema import forget_verified_schemas
-        from .unified_node_schema_ddl import node_process_ddl
+        from testing.unified_node_schema_test_support import node_process_ddl
         from psycopg import sql
         from testing.postgresql_test_support import create_database
 

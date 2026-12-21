@@ -248,7 +248,7 @@ class PostgreSQLObservationTests(ObservationBehaviorTests, ObservationPostgreSQL
         # Unified node.network_observation_* store detection, catalog check, operations, and fail-closed checks.
         from .network_observation_database import _network_observation_is_unified
         from .service_schema_current import UnifiedNetworkObservationStore
-        from .unified_node_schema_ddl import network_observation_ddl
+        from testing.unified_node_schema_test_support import network_observation_ddl
         from testing.postgresql_test_support import create_database
 
         self.assertFalse(_network_observation_is_unified(self.connect_runtime))

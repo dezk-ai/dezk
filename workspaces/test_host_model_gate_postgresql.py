@@ -271,7 +271,7 @@ print('Root profile, verified TLS, service UID, process loss and retained inode:
         # Unified node.host_model_gate verification, detection, and runtime path on an isolated DB.
         from .host_model_gate_database import _host_model_gate_is_unified
         from .service_schema_current import UnifiedHostGateRecords
-        from .unified_node_schema_ddl import host_model_gate_ddl
+        from testing.unified_node_schema_test_support import host_model_gate_ddl
         from testing.postgresql_test_support import create_database
 
         self.assertFalse(_host_model_gate_is_unified(self.connect))
