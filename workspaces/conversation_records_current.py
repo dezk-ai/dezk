@@ -151,7 +151,7 @@ class CurrentConversationRecords(BoundNamespaceRecords):
         elif isinstance(operation, ConversationOperation) or not isinstance(parameters, dict):
             if not isinstance(parameters, (tuple, list)):
                 raise ProviderDenied('Conversation operation values denied.')
-            if prefetch is not None:
+            if prefetch is not None and type(parameters) is not tuple:
                 answered = prefetch.answer(operation, tuple(parameters))
                 if answered is not None:
                     return answered

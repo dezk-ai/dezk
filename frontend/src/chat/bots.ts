@@ -93,9 +93,12 @@ async function refreshConversations(ctx: ChatContext, local: BotsLocal): Promise
   state.recent = (items as Recent[]).filter(item => uuid(item?.conversation));
   for (const item of state.recent) {
     if (uuid(item.bot)) {
-      local.botListFreshAt.set(item.bot, now);
-      if (!ctx.cache.getBotConversation(item.bot)) {
+      const cachedConv = ctx.cache.getBotConversation(item.bot);
+      if (!cachedConv) {
         ctx.cache.seedBotConversation(item.bot, item.conversation);
+        local.botListFreshAt.set(item.bot, now);
+      } else if (cachedConv === item.conversation) {
+        local.botListFreshAt.set(item.bot, now);
       }
     }
   }

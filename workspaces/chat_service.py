@@ -14,7 +14,7 @@ import re
 import secrets
 import sqlite3
 import threading
-from contextlib import asynccontextmanager, closing, contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager, suppress
 
 from aiohttp import web
 
@@ -545,8 +545,6 @@ class ChatCoordinator:
         # The page's workspace, states and failures in one read-only transaction.
         with self.read_queue() as queue, queue.read_snapshot():
             workspace = queue.workspace(source['owner'])
-            resumed = set()
-            states = queue.states(source['owner'], messages, resumed=resumed)
             if version is not None:
                 conv_rows = queue.conversation_turns(source['owner'], request['conversation'])
                 all_ids = list(dict.fromkeys([*messages, *(row['id'] for row in conv_rows)]))
@@ -554,6 +552,8 @@ class ChatCoordinator:
             else:
                 conv_rows = None
                 failures = queue.failures(source['owner'], messages)
+            resumed = set()
+            states = queue.states(source['owner'], messages, resumed=resumed)
         stopped = []
         # ADR 0300: a conversation runs one turn at a time, and turns of other conversations run beside it.
         busy = any(state in ('admitted', 'canceling') for state in states.values())
@@ -1618,25 +1618,32 @@ class _ChatStreamHandler:
         loop = asyncio.get_running_loop()
         started = loop.time()
         deadline = started + interval
-        while True:
-            if _client_disconnected(request):
-                raise _StreamEnded()
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                return interval
-            slice_wait = min(remaining, _STREAM_DISCONNECT_POLL_SECONDS)
-            if follow is None:
-                await asyncio.sleep(slice_wait)
-                continue
-            try:
-                await asyncio.wait_for(follow.event.wait(), slice_wait)
-            except TimeoutError:
-                continue
-            waited = loop.time() - started
-            if waited < WAKE_SPACING:
-                await asyncio.sleep(WAKE_SPACING - waited)
-                waited = WAKE_SPACING
-            return waited
+        waiter = asyncio.create_task(follow.event.wait()) if follow is not None else None
+        try:
+            while True:
+                if _client_disconnected(request):
+                    raise _StreamEnded()
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    return interval
+                slice_wait = min(remaining, _STREAM_DISCONNECT_POLL_SECONDS)
+                if waiter is None:
+                    await asyncio.sleep(slice_wait)
+                    continue
+                done, _ = await asyncio.wait({waiter}, timeout=slice_wait)
+                if not done:
+                    continue
+                waiter.result()
+                waited = loop.time() - started
+                if waited < WAKE_SPACING:
+                    await asyncio.sleep(WAKE_SPACING - waited)
+                    waited = WAKE_SPACING
+                return waited
+        finally:
+            if waiter is not None and not waiter.done():
+                waiter.cancel()
+                with suppress(asyncio.CancelledError):
+                    await waiter
 
     async def run_stream(self, request, pollers, response, keyed, reads, lifetime):
         """Tick each due poller after one login check, write what changed, and

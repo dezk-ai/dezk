@@ -76,6 +76,8 @@ async function handleStreamNotOk(ctx: ChatContext, attempt: number, responseStat
   if (responseStatus === 404 && state.conversation && storage.missingLongEnough(state.conversation)) {
     // The same grace as a saved link: a restarted host answers
     // not-found while it republishes this login.
+    ctx.cache.deleteConversation(state.conversation);
+    state.resumeToken = '';
     status('Unavailable');
     failure('This conversation is no longer available. Choose another conversation or start a new one.');
     return 'stop';
@@ -89,6 +91,7 @@ async function readStreamResponse(
   response: Response,
   windowed: boolean,
   onDelivered: () => void,
+  onCurrent?: () => void,
 ): Promise<'stop' | 'done'> {
   const {state, status} = ctx;
   const reader = response.body!.getReader();
@@ -116,6 +119,7 @@ async function readStreamResponse(
       const event = buffer.slice(0, end);
       buffer = buffer.slice(end + 2);
       if (event === ': push' || event === ': poll') notePush(event === ': push' ? 'push' : 'poll');
+      else if (event === ': current') onCurrent?.();
       else if (event === ': changed') noteChanged();
       else if (event === ': push account' || event === ': poll account') noteAccountPush(event === ': push account');
       else if (event.startsWith(': account ')) {
@@ -126,6 +130,7 @@ async function readStreamResponse(
         if (windowed ? parts.length === 2 && parts[0] === 'conversation:' + state.conversation : parts.length === 1) {
           state.resumeToken = parts[parts.length - 1];
           if (state.conversation) ctx.cache.patchConversation(state.conversation, {resumeToken: state.resumeToken});
+          onCurrent?.();
         }
       } else if (event.startsWith('data: ')) {
         if (attempt !== state.epoch || state.stopped) return 'stop';
@@ -173,12 +178,19 @@ export function createStreamController(ctx: ChatContext) {
     // it now backs off to 30 s, and a sustained not-found ends it.
     let failures = 0;
     let needsFallbackRead = revalidateOnFail;
+    let needsFollowConfirm = revalidateOnFail;
+    const confirmAutoRead = () => {
+      if (!needsFollowConfirm || state.stopped || attempt !== state.epoch || !state.conversation) return;
+      needsFollowConfirm = false;
+      ctx.views.view.confirmTurns(state.conversation, state.lastTurns);
+    };
     const fallbackRead = () => {
       if (!needsFallbackRead || state.stopped || attempt !== state.epoch) return;
       needsFallbackRead = false;
       const owner = state.conversation;
       void ctx.ops.readHistory(owner).then(turns => {
         if (attempt === state.epoch && !state.stopped && owner === state.conversation && turns) {
+          needsFollowConfirm = false;
           ctx.ops.render(turns);
           const signature = outcomes(turns);
           if (signature !== state.scheduleSignature) {
@@ -186,7 +198,16 @@ export function createStreamController(ctx: ChatContext) {
             void ctx.ops.refreshSchedules(attempt);
           }
         }
-      }).catch(() => {});
+      }).catch(exc => {
+        if ((exc as ClientError).status === 404 && owner) {
+          ctx.cache.deleteConversation(owner);
+          if (attempt === state.epoch && !state.stopped && owner === state.conversation && storage.missingLongEnough(owner)) {
+            state.resumeToken = '';
+            status('Unavailable');
+            failure('This conversation is no longer available. Choose another conversation or start a new one.');
+          }
+        }
+      });
     };
     while (!state.stopped && attempt === state.epoch) {
       state.stream = new AbortController();
@@ -238,7 +259,7 @@ export function createStreamController(ctx: ChatContext) {
           delivered = true;
           needsFallbackRead = false;
           failures = 0;
-        });
+        }, confirmAutoRead);
         if (outcome === 'stop') return;
       } catch (exc) {
         if (state.resubscribing) { state.resubscribing = false; continue; }

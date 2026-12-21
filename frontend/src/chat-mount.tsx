@@ -270,6 +270,9 @@ export function mount(container: HTMLElement, options: Options) {
       // ADR 0305: Auto-read follows every admitted turn of the open conversation, skipping stale SWR snapshots and client-only optimistic placeholders.
       if (!fromCache) followTurns(conversation, (turns as ChatTurn[]).filter(turn => !turn.optimistic));
     },
+    confirmTurns(conversation: string, turns: Turn[]) {
+      followTurns(conversation, (turns as ChatTurn[]).filter(turn => !turn.optimistic));
+    },
     loading() {
       isLoading = true;
       lastConversation = '';
@@ -280,6 +283,6 @@ export function mount(container: HTMLElement, options: Options) {
       root.render(<ChatShell state={{conversation: '', turns: [], hasOlder: false, botNames: lastBotNames, botName: null, loading: true}} options={options}/>);
       publishTurns('', []);
     },
-    clear() { isLoading = false; lastConversation = ''; delete container.dataset.loading; clearLocalNotices(); root.render(null); publishTurns('', []); },
+    clear() { isLoading = false; lastConversation = ''; lastBotNames = {}; delete container.dataset.loading; clearLocalNotices(); root.render(null); publishTurns('', []); },
   };
 }
