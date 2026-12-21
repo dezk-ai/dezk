@@ -3,7 +3,7 @@ import {createContext, useContext, useEffect, useId, useLayoutEffect, useRef, us
 import {ConnectorRow, type Status} from './connector-row';
 import {ModelLogo} from './model-logo';
 import {ModelPicker, type Snapshot as ModelsSnapshot} from './models';
-import {Badge, badgeText, EFFORT_NAMES as effortNames} from './model-pill';
+import {Badge, badgeText, EFFORT_NAMES as effortNames, rateText} from './model-pill';
 import {MODEL_PROVIDERS, providerOf} from './model-templates';
 import {Slot, slotText, useSlot} from './slots';
 import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
@@ -15,10 +15,11 @@ type TuningReport = {status:'completed'|'partial'|'failed'|'not-run'; message:st
   probes:TuningProbe[]; recommendations:TuningRecommendation[]; advisories:string[]; suite_version?:number; config_fingerprint?:string};
 type TuningState = {status:'tuned'|'recommendations'|'untuned'|'stale'|'unsupported'; needs_tuning:boolean; summary:string; pending_count:number; suite_version:number};
 type PromptResult = {status:'passed'|'failed'|'not-run';response?:string;message?:string;code?:string;connection_error?:string;shortened?:boolean;tuning?:TuningReport};
+type ModelRates = {input: number; output: number; cache_read?: number; cache_write?: number};
 type Endpoint = {id: string; label: string; registration_label?:string; kind: string; kind_label: string; base_url: string; model: string;
   test_ok?:boolean|null; generation?:PromptResult|null; tuning?:{report:TuningReport; tested:string}|null; tuning_state?:TuningState;
   context_tokens: number; max_output_tokens: number; use_key: boolean; enabled: boolean; revision: number;
-  effort?: string; efforts?: string[]; prompt_cache?: boolean; family?: string; families?: [string, string][]; reads_images?: boolean; round_limit?: number; run_seconds?: number; sampling?: Record<string,number>; sampling_offered?: boolean; strict_tool_rules?: boolean; skill_list?: string; compact_at?: number; cache_warmup?: boolean; check_ending?: boolean; x_search?: boolean; x_search_offered?: boolean; correction_limit?: number;
+  effort?: string; efforts?: string[]; prompt_cache?: boolean; family?: string; families?: [string, string][]; reads_images?: boolean; round_limit?: number; run_seconds?: number; sampling?: Record<string,number>; sampling_offered?: boolean; strict_tool_rules?: boolean; skill_list?: string; compact_at?: number; cache_warmup?: boolean; check_ending?: boolean; x_search?: boolean; x_search_offered?: boolean; correction_limit?: number; rates?: ModelRates | null;
   selectable: boolean; reason: string; selected: boolean; digest: string; test_text: string; tested: string;
   key: null|{id:string;version:number;state:string;named_key?:string;name?:string}; registered: string;
   // An extension may add entries of the endpoint and show them with a model badge (Badge, badgeText).
@@ -63,6 +64,7 @@ export type ManagedAiSetup = {
   portal_tab_label?: string;
   key_managed?: boolean;
   has_key: boolean;
+  rates?: Record<string, ModelRates>;
   models: {enabled: boolean; model: string};
   voice: {mode: 'managed' | 'partial' | 'byok' | 'off'; dictation: boolean; read_aloud: boolean; dictation_managed?: boolean; read_aloud_managed?: boolean};
   web_search: {available: boolean; mode: 'managed' | 'byok' | 'off'; has_key: boolean; provider_label: string};
@@ -72,6 +74,7 @@ export type SetupSnapshot = {action: string; discover_action?: string; kinds: {v
   bounds: {context: [number,number]; output: [number,number]; known_output?: Record<string,number>; rounds?: [number,number]; run_seconds?: [number,number]}; task: string;
   keys: Record<Provider,boolean>; can_register_keys: boolean; endpoints: Endpoint[]; provider_urls?: Record<string,string>;
   managed_ai?: ManagedAiSetup;
+  model_rates?: Record<string, ModelRates>;
   credentials:Record<Provider,Credential>;model_keys?:NamedKey[];credential_actions:{register:string;disable:string;rebind?:string;rename?:string;default?:string;delete?:string};
   tests_offered:boolean};
 function normalizeEndpointUrl(value: string): string {
@@ -93,6 +96,16 @@ export type ModelProviderSlotProps = {
   openManage: () => void;
 };
 const providerNames:Record<Provider,string>={anthropic:'Anthropic API key',openai:'OpenAI-compatible bearer key','openai-api':'OpenAI API key','aws-bedrock':'AWS Bedrock key'};
+function formatUsdPerM(micro: number): string {
+  const value = micro / 1e6;
+  return '$' + (Number.isInteger(value) ? String(value) : value.toFixed(value < 1 && (micro % 10_000) !== 0 ? 3 : 2));
+}
+function formatRateSummary(rates: ModelRates): string {
+  return `${rateText(rates)}${rates.cache_read ? ` · ${formatUsdPerM(rates.cache_read)} cache read` : ''}`;
+}
+function formatRateOption(rates: ModelRates): string {
+  return `${formatUsdPerM(rates.input)} in / ${formatUsdPerM(rates.output)} out per M`;
+}
 // Menus name the provider, not the wire protocol.
 const providerTypes:Record<Provider,string>={anthropic:'Anthropic (Claude)',openai:'Other service or your own server','openai-api':'OpenAI (GPT)','aws-bedrock':'AWS Bedrock (IAM / Access Key)'};
 function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data: SetupSnapshot; csrf: string; editing?: Endpoint;draft?:SetupSnapshot["draft"];initialProviderId?:string;cancel:()=>void}) {
@@ -217,7 +230,10 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
     setDetails(true);
   }
   const server=provider.servers;
-  const managedAuto=providerId==='dezk-managed-ai' && Boolean(data.managed_ai?.key_managed);
+  const isManagedProvider=providerId==='dezk-managed-ai';
+  const managedAuto=isManagedProvider && Boolean(data.managed_ai?.key_managed);
+  const rateTable=isManagedProvider ? data.managed_ai?.rates : data.model_rates;
+  const selectedRate=rateTable && model ? rateTable[model] : undefined;
   useEffect(()=>{if(!savedKind)chooseModel(provider.models[0]?.id ?? '');else if(!provider.models.length)setDetails(true);},[]);
   return <section className="model-add">{!editing && <p className="muted small">Choose a provider and a model. Adding a model keeps the company default and group choices unchanged.</p>}
     {draft?.error && <p ref={errorRef} tabIndex={-1} role="alert" className="model-choice-warning is-failed">Changes were not saved. {draft.error}</p>}
@@ -243,9 +259,10 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
         </select></>
       : provider.models.length>0 && <><label htmlFor="model-endpoint-template">Model</label>
         <select id="model-endpoint-template" value={template ? model : ''} onChange={event=>chooseModel(event.target.value)}>
-          {provider.models.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
+          {provider.models.map(item=><option key={item.id} value={item.id}>{item.label}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
           <option value="">Other model…</option>
         </select></>}
+      {selectedRate && <p className="muted small model-add-pricing" role="status"><strong>Pricing:</strong> {formatRateSummary(selectedRate)}{isManagedProvider ? ' · Dezk Managed AI' : ' · Estimated rate'}</p>}
       {data.discover_action && data.tests_offered && !editing && <div className="model-discover">
         <button type="button" className="secondary small" disabled={discovering || (kind!=='anthropic' && !url.trim())}
           onClick={()=>void loadModels()}>{discovering ? 'Loading models…' : 'Load models from server'}</button>
@@ -258,7 +275,7 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
           <select id="model-endpoint-discover-pick" value={filteredModels.some(item=>item.id===model) ? model : ''}
             onChange={event=>pickDiscovered(event.target.value)}>
             <option value="">Choose a loaded model…</option>
-            {filteredModels.map(item=><option key={item.id} value={item.id}>{item.label && item.label!==item.id ? `${item.label} (${item.id})` : item.id}</option>)}
+            {filteredModels.map(item=><option key={item.id} value={item.id}>{item.label && item.label!==item.id ? `${item.label} (${item.id})` : item.id}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
           </select>
         </>}
       </div>}
@@ -777,6 +794,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDra
       : <><p className="model-card-id">{endpoint.model}</p>
     <p className="muted small">{endpoint.kind_label}</p>
     <p className="small model-card-limits">Context window: {endpoint.context_tokens.toLocaleString('en-US')} tokens · Maximum response: {endpoint.max_output_tokens.toLocaleString('en-US')} tokens{endpoint.effort ? ` · Effort: ${effortNames[endpoint.effort] ?? endpoint.effort}` : ''}{` · Prompt caching: ${cacheText(endpoint)}`}{endpoint.reads_images && endpoint.kind!=='anthropic' ? ' · Reads images' : ''}{endpoint.round_limit ? ` · Step limit: ${endpoint.round_limit}` : ''}{endpoint.run_seconds ? ` · Run time: ${endpoint.run_seconds} s` : ''}{Object.keys(endpoint.sampling ?? {}).length ? ' · Custom sampling' : ''}{endpoint.strict_tool_rules===false ? ' · Strict tool rules: off' : ''}{endpoint.skill_list==='matches' ? ' · Skill list: names plus matches' : ''}{endpoint.compact_at ? ` · Compact at ${endpoint.compact_at}%` : ''}{endpoint.cache_warmup ? ' · Cache warm-up' : ''}{endpoint.check_ending ? ' · Check before ending' : ''}{endpoint.x_search ? ' · Built-in X search' : ''}{endpoint.correction_limit ? ` · Corrections: at most ${endpoint.correction_limit}` : ''}{endpoint.family ? ` · Behaves like ${endpoint.families?.find(([key])=>key===endpoint.family)?.[1] ?? endpoint.family}` : ''}</p>
+    {endpoint.rates && <p className="small model-card-pricing"><strong>Pricing:</strong> {formatRateSummary(endpoint.rates)}</p>}
     <p className="muted small">{endpoint.key && provider ? `Uses company key ${endpoint.key.name ?? providerNames[provider]} · version ${endpoint.key.version} · ${endpoint.key.state}.` : 'No company API key is attached to this model.'}</p>
     <Badge model={endpoint} place="line"/>{endpoint.reason&&<p className="model-choice-warning">{endpoint.reason}</p>}
     <div className="model-card-actions"><button type="button" className="secondary" aria-label={`Edit ${endpoint.label}`} onClick={()=>onEdit(endpoint.id)}>Edit</button>
