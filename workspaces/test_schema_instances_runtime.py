@@ -176,7 +176,7 @@ class RuntimeInstanceBindingTests(TestCase):
                         self.assertEqual(result,{p:p+'-capability'for p in entries})
             self.assertEqual(calls,sorted(pair))
 
-        # Slice 5.3f (#1875): unified broker.connector_* SQL rewriting, catalog checks, probe, and hooks.
+        # Slice 5.3f: unified broker.connector_* SQL rewriting, catalog checks, probe, and hooks.
         from contextlib import nullcontext
         from .connector_call_database import ConnectorCallConnectionFactory, _connector_calls_is_unified
         from .connector_call_postgresql import (

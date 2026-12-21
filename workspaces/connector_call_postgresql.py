@@ -168,7 +168,7 @@ def _normalize_connector_policy_row(row):
 
 
 def _verify_unified_connector_schema(connection, expected_role, policy):
-    """Verify ``broker.connector_*`` structure, RLS policies, grants, functions, ACLs, and triggers (#1875)."""
+    """Verify ``broker.connector_*`` structure, RLS policies, grants, functions, ACLs, and triggers."""
     table_names = sorted(_UNIFIED_CONNECTOR_COLUMNS)
     rows = connection.execute(
         'SELECT table_name, column_name, data_type, is_nullable '
@@ -301,7 +301,7 @@ def _verify_unified_connector_schema(connection, expected_role, policy):
 
 
 class UnifiedPostgreSQLCallRecords(PostgreSQLCallRecords):
-    """Unified ``broker.connector_*`` call-log adapter scoped by store RLS (#1875 slice 5.3f)."""
+    """Unified ``broker.connector_*`` call-log adapter scoped by store RLS."""
 
     def _connection_schema(self):
         return 'broker'
