@@ -176,20 +176,26 @@ def _hits(row, message, fields=('keywords',)):
                if re.search(r'(?<![\w-])' + re.escape(word) + r'(?![\w-])', message))
 
 
-def fitting_first(rows, text):
+def fitting_first(rows, text, *, limit=MATCHES, matched_only=False):
     """The rows, with at most MATCHES rows whose keywords or hints appear in the member's message
     first, most words first, so that their descriptions are within DESCRIBED_BYTES. A new agent that selected
     no skill gets every catalog skill as an unselected row, and with 42 platform skills `project-plan` and
     `interactive-charts` were names only. Hints only order the index; they never make the host read a skill.
     A row whose name the message names comes before them. With seven skills selected, "Use the
     project-plan skill" left project-plan a name only, with no read route, and Haiku 5.5 looked for it with
-    attached_skills.view and the hub, never catalog_skills.view."""
+    attached_skills.view and the hub, never catalog_skills.view.
+
+    With ``matched_only=True``, returns only rows that matched ``text`` in priority order (no unmatched
+    trailing rows), bounded by ``limit`` (or unbounded when ``limit is None``)."""
     message = message_text(text)
     if not message:
-        return list(rows or ())
+        return [] if matched_only else list(rows or ())
     scored = [(-bool(re.search(r'(?<![\w-])' + re.escape(row['name'].casefold()) + r'(?![\w-])', message)),
                -_hits(row, message, ('keywords', 'hints')), index, row) for index, row in enumerate(rows or ())]
-    first = [item[-1] for item in sorted(item for item in scored if item[0] or item[1])[:MATCHES]]
+    matched = [item[-1] for item in sorted(item for item in scored if item[0] or item[1])]
+    first = matched if limit is None else matched[:limit]
+    if matched_only:
+        return first
     return first + [row for row in rows or () if row not in first]
 
 
@@ -217,10 +223,8 @@ def overflow_matches(rows, text, tool_names, exclude=()):
     _, _, rest = _partition_rows(readable, names_only=False)
     if not rest:
         return []
-    reordered = fitting_first(readable, text)
-    if reordered == readable:
-        return []
-    return [row for row in reordered[:MATCHES] if row in rest and row not in exclude]
+    matched_rows = fitting_first(readable, text, limit=None, matched_only=True)
+    return [row for row in matched_rows if row in rest and row not in exclude][:MATCHES]
 
 
 def unread_notice(names):

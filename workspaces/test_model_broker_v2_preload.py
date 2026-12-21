@@ -1,5 +1,6 @@
 """ADR 0024 amendment 2026-10-07: a new conversation's host-authored first round."""
 from copy import deepcopy
+from unittest.mock import patch
 from uuid import uuid4
 
 from .firecracker import ProviderDenied
@@ -246,6 +247,20 @@ class ContextPreloadTests(ModelBrokerV2Fixture):
                     self.assertIn(name, [row['name'] for row in overflow])
                     self.assertIn(f'- {name} [catalog r1]: ', suggestion_notice(overflow))
                 self.assertEqual(matched(seeds, message, catalog), [])
+        # Overflow matching filters before slicing to MATCHES and never leaks unmatched rows.
+        filler = [{'name': f'filler-{i:02}', 'description': 'f' * 190, 'source': 'catalog', 'read': 'catalog',
+                   'revision': 1, **({'hints': ['alpha']} if i < 2 else {})} for i in range(30)]
+        overflow_hit = {'name': 'overflow-hit', 'description': 'Target overflow skill.', 'source': 'catalog',
+                        'read': 'catalog', 'revision': 1, 'hints': ['alpha']}
+        self.assertEqual([r['name'] for r in overflow_matches(filler + [overflow_hit], 'alpha', catalog)],
+                         ['overflow-hit'])
+        tight = [{'name': 'only-match', 'description': 'x' * 500, 'source': 'catalog', 'read': 'catalog',
+                  'revision': 1, 'hints': ['hit']},
+                 {'name': 'unmatched', 'description': 'y' * 500, 'source': 'catalog', 'read': 'catalog',
+                  'revision': 1}]
+        with patch('workspaces.skill_index.DESCRIBED_BYTES', 100):
+            self.assertEqual(overflow_matches(tight, 'hit', catalog), [tight[0]])
+            self.assertEqual(overflow_matches(tight, 'hit', catalog, exclude=[tight[0]]), [])
 
     async def test_a_later_turn_with_files_keeps_its_own_position_for_round_two(self):
         # 2026-10-09: the opening round recorded position 1, and round two of a

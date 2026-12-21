@@ -221,8 +221,9 @@ class BrowserToolTests(unittest.TestCase):
         self.assertEqual(len(self.forwarded), 1)
         self.assertEqual(self.execute(call), UNKNOWN_RESULT)
         self.assertEqual(len(self.forwarded), 1)
-        from .browser_console import BROWSER_CONSOLE_V2, BROWSER_HERMES, GuestCommandRejected, REJECTION_NEXT
+        from .browser_console import BROWSER_CONSOLE_V2, BROWSER_HERMES, GuestCommandRejected, REJECTION_NEXT, rejection_next_result
         for reason in ("timeout", "unresponsive"):
+            self.assertIn("whether any action already took effect", REJECTION_NEXT[reason])
             def rejected_relay(request, *, _reason=reason):
                 self.forwarded.append(request)
                 err = GuestCommandRejected("Guest browser command rejected.")
@@ -231,9 +232,23 @@ class BrowserToolTests(unittest.TestCase):
             self.console.relay = rejected_relay
             r_call = self.call("browser.read")
             self.assertEqual(self.execute(r_call), {**UNKNOWN_RESULT, "next": REJECTION_NEXT[reason]})
+            self.assertIsNone(self.console.last_rejection_reason)
             rid = self.executor.request_id(r_call["id"])
             stored = self.review_store.inspect(rid, self.review_store.records.rows[rid]["binding_digest"])
             self.assertEqual((stored["state"], stored["response"]), ("unknown", None))
+        # Replay of a stored unknown result must not inherit a stale rejection reason.
+        self.console.last_rejection_reason = "timeout"
+        self.assertEqual(self.execute(r_call), UNKNOWN_RESULT)
+        self.assertIsNone(self.console.last_rejection_reason)
+        # Non-string / unhashable reasons and non-GuestCommandRejected exceptions add no hint.
+        raw_unknown = json.dumps(UNKNOWN_RESULT)
+        self.assertEqual(rejection_next_result(raw_unknown, ["timeout"]), raw_unknown)
+        def fake_reason_relay(request):
+            err = ProviderDenied("Guest relay unavailable.")
+            err.reason = "timeout"
+            raise err
+        self.console.relay = fake_reason_relay
+        self.assertEqual(self.execute(self.call("browser.read")), UNKNOWN_RESULT)
         hermes_exec = BrowserToolExecutor(
             self.console, run=self.run, window=self.window, features=(BROWSER_CONSOLE_V2, BROWSER_HERMES),
             hostname_admitted=lambda hostname, **route: hostname in self.admitted)

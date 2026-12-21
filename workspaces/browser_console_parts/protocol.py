@@ -57,12 +57,14 @@ def session_unavailable_result(content):
 # `"unavailable"` is intentionally omitted so browser_tool_service's SESSION_UNAVAILABLE handling stays intact.
 REJECTION_NEXT = {
     "timeout": (
-        "The browser tab timed out before finishing. Call browser.navigate to reload or open "
-        "a fresh page and retry once; if it repeats, try web_extract or report that the page timed out."
+        "The browser tab timed out before confirming this step. Check whether any action already "
+        "took effect before retrying; otherwise call browser.navigate to reload or open a fresh "
+        "page and try once more, or use web_extract."
     ),
     "unresponsive": (
-        "The browser tab stopped responding. Call browser.navigate to open a fresh page and "
-        "retry once; if it repeats, try web_extract or report that the page is unresponsive."
+        "The browser tab stopped responding before confirming this step. Check whether any action "
+        "already took effect before retrying; otherwise call browser.navigate to open a fresh "
+        "page and try once more, or use web_extract."
     ),
     "cdp-error": (
         "The browser session hit an internal error before confirming this step. Check whether "
@@ -85,7 +87,7 @@ REJECTION_NEXT = {
 
 def rejection_next_result(content, reason):
     """An unknown tool result with REJECTION_NEXT[reason] as its next step; any other result unchanged."""
-    if reason not in REJECTION_NEXT:
+    if not isinstance(reason, str) or reason not in REJECTION_NEXT:
         return content
     try:
         value = json.loads(content)

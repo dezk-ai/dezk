@@ -421,7 +421,7 @@ def _forward_command_to_relay(console, command, probe, request_id, event, policy
         if forwarded and unknown_result is not None:
             # The relay may have acted. Record uncertainty (below) and hand
             # the caller an explicit unknown result; never retry here.
-            if hasattr(exc, "reason"):
+            if isinstance(exc, _bc().GuestCommandRejected):
                 console.last_rejection_reason = exc.reason
             return copy.deepcopy(unknown_result)
         raise

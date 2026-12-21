@@ -67,6 +67,7 @@ class ExecutorMixin:
         # is told so and may correct itself.
         called, sent = name, arguments
         self.screenshot = None
+        self.console.last_rejection_reason = None
         try:
             if self.features - OPEN_BROWSER_FEATURES:
                 # docs/editions.md: the tools of a relay feature that a tool kind adds, and their executors.
@@ -88,6 +89,7 @@ class ExecutorMixin:
             self.images[call_id] = self.screenshot
         self.screenshot = None
         reason = getattr(self.console, "last_rejection_reason", None)
+        self.console.last_rejection_reason = None
         if reason is not None:
             content = bc.rejection_next_result(content, reason)
         return bc._named_result(content, self.features)
