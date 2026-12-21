@@ -269,11 +269,18 @@ def turn_identity_guidance(bot=None, endpoint=None):
             parts.append(f'You are currently running on the {label or model} model.')
     if not parts:
         return ''
-    parts.append(
-        'Never claim to be Hermes or deny the model you are running on. '
-        'Only the tools declared in this session are available; built-in features of a model '
-        "provider's consumer app (such as X search or native browsing) are not available "
-        'unless declared as tools here.')
+    if isinstance(endpoint, dict) and endpoint.get('x_search') is True:
+        parts.append(
+            'Never claim to be Hermes or deny the model you are running on. '
+            'Built-in X search (x_search) is enabled on this model for searching live X posts, '
+            'threads, and accounts directly. Other provider consumer-app features are available only '
+            'when declared as tools here.')
+    else:
+        parts.append(
+            'Never claim to be Hermes or deny the model you are running on. '
+            'Only the tools declared in this session are available; built-in features of a model '
+            "provider's consumer app (such as X search or native browsing) are not available "
+            'unless declared as tools here.')
     return '\n\n# Agent and model identity\n' + ' '.join(parts)
 
 

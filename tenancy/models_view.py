@@ -2,7 +2,7 @@
 from django.urls import reverse
 from django.utils import timezone
 from .people import display_name
-from workspaces.model_endpoint import sampling_kind
+from workspaces.model_endpoint import sampling_kind, x_search_capable
 
 
 def _when(value):
@@ -111,6 +111,7 @@ def model_setup_snapshot(context):
             sampling=record.sampling, sampling_offered=sampling_kind(record.kind, record.base_url),
             strict_tool_rules=record.strict_tool_rules, skill_list=record.skill_list,
             compact_at=record.compact_at, cache_warmup=record.cache_warmup, check_ending=record.check_ending,
+            x_search=record.x_search, x_search_offered=x_search_capable(record.kind, record.base_url, record.model),
             correction_limit=record.correction_limit,
             revision=record.revision, selectable=row['selectable'], reason=row['reason'],
             selected=bool(selection and selection.transport == 'endpoint' and selection.endpoint_id == record.pk),

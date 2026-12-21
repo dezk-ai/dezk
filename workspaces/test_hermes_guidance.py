@@ -62,6 +62,13 @@ class HermesGuidanceTests(unittest.TestCase):
         self.assertIn('Your agent name in Dezk is "Daily Brief Agent".', identity)
         self.assertIn('You are currently running on the Grok 4.7 (x-ai/grok-4.7) model.', identity)
         self.assertIn('Never claim to be Hermes or deny the model you are running on.', identity)
+        self.assertIn('not available unless declared as tools here.', identity)
+        with_x = turn_identity_guidance(
+            {'name': 'Research'},
+            {'label': 'Grok 4.7', 'model': 'xai/grok-4.7', 'x_search': True},
+        )
+        self.assertIn('Built-in X search (x_search) is enabled on this model', with_x)
+        self.assertNotIn('(such as X search', with_x)
         deduped = turn_identity_guidance(None, {'label': 'grok-4.7', 'model': 'Grok-4.7'})
         self.assertIn('You are currently running on the grok-4.7 model.', deduped)
         self.assertNotIn('(Grok-4.7)', deduped)

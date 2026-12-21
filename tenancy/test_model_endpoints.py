@@ -551,6 +551,15 @@ class ModelEndpointTests(TestCase):
                                      model=own.model, context_tokens=131072, max_output_tokens=2048)
         self.assertEqual(['check_ending' in endpoint_answer(warmed), endpoint_checked(endpoint_answer(kept))['check_ending']],
                          [False, True])
+        # Built-in X search is admitted only for openai-compatible Grok endpoints and preserved across revisions.
+        grok = register_model_endpoint(self.admin, label='Grok 4.7', kind='openai', base_url='https://api.x.ai/v1',
+                                       model='grok-4.7', context_tokens=256000, max_output_tokens=16384,
+                                       use_key=False, x_search=True)
+        grok_kept = revise_model_endpoint(self.admin, grok, kind='openai', base_url='https://api.x.ai/v1',
+                                          model='grok-4.7', context_tokens=256000, max_output_tokens=16384,
+                                          use_key=False)
+        self.assertEqual([endpoint_checked(endpoint_answer(grok_kept))['x_search'],
+                          'x_search' in endpoint_answer(kept)], [True, False])
         # Maximum corrections is absent for no limit; a limit reaches the answer and a later save keeps it.
         limited = revise_model_endpoint(self.admin, kept, kind='llama-server', base_url=own.base_url,
                                         model=own.model, context_tokens=131072, max_output_tokens=4096, correction_limit=3)

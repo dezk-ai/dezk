@@ -22,7 +22,8 @@ from workspaces.model_endpoint import (ANTHROPIC_API_BASE, CONTEXT_TOKENS, EFFOR
                                        OUTPUT_TOKENS, EndpointInvalid, anthropic_alias_refusal,
                                        bedrock_base_url_checked, checked_kind, checked_tokens,
                                        clamp_effort, discover_result_checked, efforts_checked, endpoint_key_provider,
-                                       normalized_base_url, normalized_label, normalized_model, result_checked, sampling_kind)
+                                       normalized_base_url, normalized_label, normalized_model, result_checked,
+                                       sampling_kind, x_search_capable)
 from workspaces.model_family import admin_efforts
 from .model_provider_keys import current_key, current_version, named_key_checked
 from .model_access import UNRESOLVED
@@ -292,6 +293,7 @@ def endpoint_answer(record):
             **({'cache_warmup': True} if record.cache_warmup and sampling_kind(record.kind, record.base_url) else {}),
             # The owner's per-model check before a tool turn ends early.
             **({'check_ending': True} if record.check_ending else {}),
+            **({'x_search': True} if record.x_search and x_search_capable(record.kind, record.base_url, record.model) else {}),
             # The owner's per-model limit on follow-through corrections in one turn.
             **({'correction_limit': record.correction_limit} if record.correction_limit else {})}
 
@@ -474,7 +476,8 @@ def register_model_endpoint(member, *, label, kind, base_url, model, context_tok
                             use_key=False, enabled=True, display_name="", model_key=None, effort="", probed=False,
                             prompt_cache=True, family="", reads_images=False, round_limit=0, run_seconds=0,
                             sampling=None, strict_tool_rules=None, skill_list="described", compact_at=0,
-                            cache_warmup=False, check_ending=False, correction_limit=0, probed_thinking=None):
+                            cache_warmup=False, check_ending=False, correction_limit=0, probed_thinking=None,
+                            x_search=False):
     """Record a new immutable revision of one of the tenant's model endpoints.
 
     ADR 0199: `model_key` names the company key to bind, by id; its current
@@ -522,6 +525,7 @@ def register_model_endpoint(member, *, label, kind, base_url, model, context_tok
         strict_tool_rules=strict_tool_rules is not False, skill_list=_skill_list(skill_list or "described"),
         compact_at=_compact_at(compact_at or 0), cache_warmup=cache_warmup is True,
         check_ending=check_ending is True, correction_limit=_correction_limit(correction_limit or 0),
+        x_search=x_search is True and x_search_capable(kind, _registered_base_url(kind, base_url), model),
         created_by=member)
     # ADR 0289: a choice only for a model name the family table does not list; a listed name keeps its own.
     from workspaces.model_endpoint import endpoint_dialect
@@ -568,7 +572,7 @@ def set_enabled(member, record, enabled, probed=False):
         round_limit=record.round_limit, run_seconds=record.run_seconds, sampling=record.sampling,
         strict_tool_rules=record.strict_tool_rules, skill_list=record.skill_list, compact_at=record.compact_at,
         cache_warmup=record.cache_warmup, check_ending=record.check_ending,
-        correction_limit=record.correction_limit)
+        correction_limit=record.correction_limit, x_search=record.x_search)
     # Notify an extension when a model endpoint is revised; none in the open edition.
     from workspaces.model_class import model_calls
     extension = model_calls()
@@ -615,7 +619,7 @@ def rebind_to_current_version(member, named_key):
 def name_only(record, *, kind, base_url, model, context_tokens, max_output_tokens, use_key, enabled, effort,
               model_key, prompt_cache=None, family=None, reads_images=None, round_limit=None, run_seconds=None,
               sampling=None, strict_tool_rules=None, skill_list=None, compact_at=None, cache_warmup=None,
-              check_ending=None, correction_limit=None):
+              check_ending=None, correction_limit=None, x_search=None):
     """Whether a revision of `record` with these fields changes nothing but its display name.
     `model_key` and `effort` are as revise_model_endpoint resolves them."""
     return (kind == record.kind and base_url.rstrip('/') == record.base_url
@@ -633,6 +637,7 @@ def name_only(record, *, kind, base_url, model, context_tokens, max_output_token
             and (compact_at is None or compact_at == record.compact_at)
             and (cache_warmup is None or cache_warmup == record.cache_warmup)
             and (check_ending is None or check_ending == record.check_ending)
+            and (x_search is None or x_search == record.x_search)
             and (correction_limit is None or correction_limit == record.correction_limit)
             and str(model_key or '') == str(record.key.named_key_id if record.key is not None else ''))
 
@@ -640,7 +645,7 @@ def name_only(record, *, kind, base_url, model, context_tokens, max_output_token
 def needs_test(previous, *, kind, base_url, model, context_tokens, max_output_tokens, use_key, enabled,
                model_key, effort, prompt_cache=None, family=None, reads_images=None, round_limit=None,
                run_seconds=None, sampling=None, strict_tool_rules=None, skill_list=None, compact_at=None,
-               cache_warmup=None, check_ending=None, correction_limit=None):
+               cache_warmup=None, check_ending=None, correction_limit=None, x_search=None):
     """Whether a save of these fields must pass a Test first: every enabled save but a
     display-name change, resolving the kept key and effort as revise_model_endpoint does."""
     if not enabled:
@@ -656,7 +661,7 @@ def needs_test(previous, *, kind, base_url, model, context_tokens, max_output_to
                          # ADR 0289: caching, Behaves like, image input and turn limits change no connection.
                          prompt_cache=None, family=None, reads_images=None, round_limit=None, run_seconds=None,
                          sampling=None, strict_tool_rules=None, skill_list=None, compact_at=None, cache_warmup=None,
-                         check_ending=None, correction_limit=None)
+                         check_ending=None, correction_limit=None, x_search=None)
 
 
 @transaction.atomic
@@ -665,7 +670,7 @@ def revise_model_endpoint(member, record, *, kind, base_url, model, context_toke
                           effort=None, probed=False, prompt_cache=None, family=None, reads_images=None,
                           round_limit=None, run_seconds=None, sampling=None, strict_tool_rules=None,
                           skill_list=None, compact_at=None, cache_warmup=None,
-              check_ending=None, correction_limit=None):
+              check_ending=None, correction_limit=None, x_search=None):
     """Replace a current tenant endpoint with a new immutable revision."""
     _administrator(member)
     Organization.objects.select_for_update().get(pk=member.organization_id)
@@ -696,6 +701,7 @@ def revise_model_endpoint(member, record, *, kind, base_url, model, context_toke
     compact_at = record.compact_at if compact_at is None else compact_at
     cache_warmup = record.cache_warmup if cache_warmup is None else cache_warmup
     check_ending = record.check_ending if check_ending is None else check_ending
+    x_search = record.x_search if x_search is None else x_search
     correction_limit = record.correction_limit if correction_limit is None else correction_limit
     # A display name is presentation metadata. A name-only save must not
     # invalidate model tests, review settings or a bot's selected revision.
@@ -705,7 +711,7 @@ def revise_model_endpoint(member, record, *, kind, base_url, model, context_toke
             prompt_cache=prompt_cache, family=family, reads_images=reads_images, round_limit=round_limit,
             run_seconds=run_seconds, sampling=sampling, strict_tool_rules=strict_tool_rules, skill_list=skill_list,
             compact_at=compact_at, cache_warmup=cache_warmup, check_ending=check_ending,
-            correction_limit=correction_limit):
+            x_search=x_search, correction_limit=correction_limit):
         name = display_name
         _check_display_name(member.organization, name, record.label)
         record.display_name = name
@@ -721,7 +727,7 @@ def revise_model_endpoint(member, record, *, kind, base_url, model, context_toke
         use_key=use_key, enabled=enabled, model_key=model_key, effort=effort, prompt_cache=prompt_cache, family=family,
         reads_images=reads_images, round_limit=round_limit, run_seconds=run_seconds, sampling=sampling,
         strict_tool_rules=strict_tool_rules, skill_list=skill_list, compact_at=compact_at, cache_warmup=cache_warmup,
-        check_ending=check_ending, correction_limit=correction_limit,
+        check_ending=check_ending, correction_limit=correction_limit, x_search=x_search,
         display_name=record.display_name if display_name is None else display_name, probed=probed)
     # Notify an extension when a model endpoint is revised; none in the open edition.
     from workspaces.model_class import model_calls
@@ -748,7 +754,7 @@ def remove_model_endpoint(member, record):
         prompt_cache=record.prompt_cache, family=record.family, reads_images=record.reads_images,
         round_limit=record.round_limit, run_seconds=record.run_seconds, sampling=record.sampling,
         strict_tool_rules=record.strict_tool_rules, skill_list=record.skill_list, compact_at=record.compact_at,
-        cache_warmup=record.cache_warmup, check_ending=record.check_ending,
+        cache_warmup=record.cache_warmup, check_ending=record.check_ending, x_search=record.x_search,
         correction_limit=record.correction_limit, enabled=False, removed=True,
         created_by=member)
 

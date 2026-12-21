@@ -35,6 +35,8 @@ RESPONSES_FRAME_LIMIT = 1024 * 1024
 # The encrypted reasoning this worker keeps for one turn; past it the oldest is
 # not sent again, which the API accepts without item ids (owner decision).
 REASONING_REPLAY_LIMIT = 256 * 1024
+# Server-side tool items emitted by OpenAI / xAI Responses API when opt-in server tools (e.g. x_search) run.
+SERVER_TOOL_ITEM_TYPES = frozenset({'x_search_call', 'web_search_call', 'custom_tool_call', 'custom_tool_call_output'})
 
 
 def openai_api(endpoint):
@@ -85,9 +87,12 @@ class OpenAIProfile(RemoteLlamaProfileV2):
                 raise ProviderDenied('Unsupported model effort.')
             self.presentation = replace(self.presentation, reasoning_effort=effort)
             self.version += '+effort-' + effort
-        # The Responses API for every OpenAI API model except a measured Chat Completions family.
-        # A model name the code does not list, such as gpt-6.9-unlisted, needs no table entry or test.
-        self.responses = self.dialect == 'openai-api' and not self.presentation.chat_completions
+        # The Responses API for every OpenAI API model except a measured Chat Completions family,
+        # and for any OpenAI-compatible Grok endpoint opting in to native server-side x_search.
+        self.x_search = self.endpoint.get('x_search') is True
+        self.responses = (self.dialect == 'openai-api' and not self.presentation.chat_completions) or self.x_search
+        if self.x_search:
+            self.version += '+x-search'
         # ADR 0289: the administrator says whether this model reads the member's images.
         self.accepts_images = self.endpoint.get('images') is True
         if self.accepts_images:
@@ -119,9 +124,11 @@ class ResponsesDecoder(SSEDecoder):
     deltas, calls and reasoning from output_item.done, and usage and status from
     the terminal frame, never its repeated output. Call ids stay the host's."""
 
-    def __init__(self, *args, on_terminal=None, **kwargs):
+    def __init__(self, *args, on_terminal=None, allow_server_tools=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.reasoning, self.on_terminal = [], on_terminal
+        self.allow_server_tools = bool(allow_server_tools)
+        self.server_tool_calls = 0
 
     def feed(self, chunk):
         self.total += len(chunk)
@@ -191,6 +198,10 @@ class ResponsesDecoder(SSEDecoder):
             encrypted = item.get('encrypted_content')
             if isinstance(encrypted, str) and encrypted:
                 self.reasoning.append({'type': 'reasoning', 'encrypted_content': encrypted, 'summary': []})
+            unobserved_output(self)
+        elif self.allow_server_tools and kind in SERVER_TOOL_ITEM_TYPES:
+            if kind != 'custom_tool_call_output':
+                self.server_tool_calls += 1
             unobserved_output(self)
         elif kind != 'message':  # A message's text arrived as output_text deltas.
             raise ProviderDenied('Unsupported model output.')
@@ -302,13 +313,17 @@ class OpenAITransport(RemoteLlamaTransport):
                 items.append({'type': 'function_call_output', 'call_id': message['tool_call_id'],
                               'output': message['content']})
         result = {'model': wire['model'], 'instructions': messages[0]['content'], 'input': items,
-                  'stream': True, 'store': False, 'max_output_tokens': wire['max_completion_tokens']}
+                  'stream': True, 'store': False,
+                  'max_output_tokens': wire['max_completion_tokens'] if 'max_completion_tokens' in wire else wire['max_tokens']}
         if 'tools' in wire:
             result['tools'] = [{'type': 'function', 'name': tool['function']['name'],
                                 'description': tool['function'].get('description', ''),
                                 'parameters': tool['function']['parameters'], 'strict': False}
                                for tool in wire['tools']]
             result['tool_choice'] = wire['tool_choice']
+        if getattr(self.profile, 'x_search', False):
+            result.setdefault('tools', []).append({'type': 'x_search'})
+            result.setdefault('tool_choice', 'auto')
         if 'reasoning_effort' in wire:
             effort = wire['reasoning_effort']
             result['reasoning'] = {'effort': effort}
@@ -347,15 +362,16 @@ class OpenAITransport(RemoteLlamaTransport):
         return wire
 
     def _decoder(self, request_scope, payload):
-        if not openai_api(self.endpoint) and not payload['tools'] and payload.get('tool_choice') == 'none':
+        responses = getattr(self.profile, 'responses', False)
+        if not responses and not openai_api(self.endpoint) and not payload['tools'] and payload.get('tool_choice') == 'none':
             return super()._decoder(request_scope, payload)
         aliases = self._aliases(payload)
         declared = {item['function']['name'] for item in payload['tools']}
-        responses = getattr(self.profile, 'responses', False)
         decoder = (ResponsesDecoder if responses else SSEDecoder)(
             request_scope, declared, text_batch_seconds=self.text_batch_seconds,
             aliases={aliases[name]: name for name in declared},
-            **({'on_terminal': self.profile.remember_reasoning} if responses else {}))
+            **({'on_terminal': self.profile.remember_reasoning,
+                'allow_server_tools': getattr(self.profile, 'x_search', False)} if responses else {}))
         self._last_decoder = decoder  # Its shape is read by last_stream.
         return decoder
 

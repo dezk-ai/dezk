@@ -231,7 +231,7 @@ FIELDS = frozenset({
     'title', 'importance', 'starts_at', 'ends_at', 'time_zone', 'popup', 'repeat', 'schedule', 'announcement',
     # Model price, new model, and tuning fields (ADR 0310).
     'model', 'models', 'rates', 'input', 'output', 'cache_read', 'cache_write', 'provider', 'base_url', 'model_key',
-    'context_tokens', 'max_output_tokens', 'strict_tool_rules', 'check_ending', 'skill_list', 'effort',
+    'context_tokens', 'max_output_tokens', 'strict_tool_rules', 'check_ending', 'x_search', 'skill_list', 'effort',
     'cache_warmup', 'reads_images',
     *_added('FIELDS', str)})
 
@@ -926,12 +926,12 @@ def _changes_model_status(value):
 
 def _changes_model_tuning(value):
     from workspaces.model_endpoint import EFFORTS, OUTPUT_TOKENS
-    value = _object(value, (), ('strict_tool_rules', 'check_ending', 'cache_warmup', 'reads_images',
+    value = _object(value, (), ('strict_tool_rules', 'check_ending', 'x_search', 'cache_warmup', 'reads_images',
                                 'skill_list', 'effort', 'max_output_tokens'), 'changes')
     if not value:
         raise _invalid('strict_tool_rules', R.MISSING)
     changes = {}
-    for field in ('strict_tool_rules', 'check_ending', 'cache_warmup', 'reads_images'):
+    for field in ('strict_tool_rules', 'check_ending', 'x_search', 'cache_warmup', 'reads_images'):
         if field in value:
             if type(value[field]) is not bool:
                 raise _invalid(field, R.WRONG_TYPE)

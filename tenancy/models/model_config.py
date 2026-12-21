@@ -200,6 +200,8 @@ class ModelEndpoint(models.Model):
     # Owner, 2026-11-17: a tool turn that ends with text before half its round limit gets a host check:
     # continue, or give the final answer. For a model that stops between steps, such as Qwen 3.8.
     check_ending = models.BooleanField(default=False, db_default=False)
+    # Opt-in native server-side X search (`x_search` tool) over the Responses API for Grok models.
+    x_search = models.BooleanField(default=False, db_default=False)
     # Owner, 2026-11-19: the most follow-through corrections one turn may take on this model; 0 keeps the
     # Default, no fixed limit. Qwen 3.8 re-ran a finished task after 8 or more corrections.
     correction_limit = models.PositiveSmallIntegerField(default=0, db_default=0)
