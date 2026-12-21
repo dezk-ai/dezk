@@ -6911,6 +6911,7 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
     raw.provider_urls={'dezk-managed-ai':'https://managed-ai.example.test/v1'};
     raw.managed_ai={action:'/company/managed-ai/connect',origin:'https://managed-ai.example.test',portal_url:'/managed-ai/portal/',
       portal_tab:'overview',portal_tab_label:'Manage in Overview',key_managed:true,has_key:true,
+      rates:{'anthropic/claude-sonnet-5.5':{input:3450000,output:17250000,cache_read:345000}},
       models:{enabled:true,model:'anthropic/claude-sonnet-5.5'},voice:{mode:'off',dictation:false,read_aloud:false},
       web_search:{available:true,mode:'off',has_key:false,provider_label:''}};
     raw.model_keys=[...raw.model_keys,
@@ -6947,6 +6948,8 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://managed-ai.example.test/v1');
   await expect(page.locator('#model-endpoint-form')).not.toContainText('console.dezk.ai/managed-ai/portal');
   await expect(page.locator('#model-endpoint-form')).toContainText('Uses your company’s Dezk Managed AI credit balance automatically.');
+  await expect(page.locator('#model-endpoint-template option[value="anthropic/claude-sonnet-5.5"]')).toContainText('$3.45 in / $17.25 out per M');
+  await expect(page.locator('#model-endpoint-form .model-add-pricing')).toContainText('Pricing: $3.45 in · $17.25 out per M tokens · $0.345 cache read · Dezk Managed AI');
   await expect(page.locator('#model-endpoint-key')).toHaveCount(0);
   await expect(page.locator('#model-endpoint-managed-auth')).toContainText('Dezk Managed AI credit balance. No separate API key is needed.');
   await expect(page.locator('#model-endpoint-form input[name="model_key"]')).toHaveValue('key-managed');
@@ -7054,6 +7057,7 @@ test('Models Manage separates the company default from other enabled models',asy
   const tuneBase={...base,actions:{...base.actions,tune:'/models/tune',apply_tune:'/models/tune/apply'}};
   await modelsFlowShell(page,true,'manage',[
     {...tuneBase,id:'tuned-1',label:'Tuned Opus',registration_label:'tuned-opus',enabled:true,
+      rates:{input:3450000,output:17250000,cache_read:345000},
       tuning_state:{status:'tuned',needs_tuning:false,summary:'Tuned for the current model configuration.',pending_count:0,suite_version:1}},
     {...tuneBase,id:'stale-1',label:'Stale Sonnet',registration_label:'stale-sonnet',enabled:true,
       tuning_state:{status:'stale',needs_tuning:true,summary:'Model settings changed since last tuning.',pending_count:0,suite_version:1},
@@ -7066,6 +7070,8 @@ test('Models Manage separates the company default from other enabled models',asy
     {...tuneBase,id:'disabled-1',label:'Off Model',registration_label:'off-model',enabled:false,selectable:false,
       tuning_state:{status:'untuned',needs_tuning:true,summary:'This model has not been tuned yet.',pending_count:0,suite_version:1}},
   ]);
+  await open('tuned-1');
+  await expect(card('tuned-1').locator('.model-card-pricing')).toContainText('Pricing: $3.45 in · $17.25 out per M tokens · $0.345 cache read');
   await expect(state('tuned-1')).toContainText('Tuned');
   await expect(state('stale-1')).toContainText('Needs re-tuning');
   await expect(state('untuned-1')).toContainText('Not tuned');
