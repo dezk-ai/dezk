@@ -25,11 +25,9 @@ from .anthropic_bedrock_common import (
     BLOCK_KINDS,
     ERROR_BODY_LIMIT,
     FRAME_LIMIT,
-    PROVIDER_TOOL_NAME as PROVIDER_TOOL_NAME,
     REFUSED_STOP_REASONS,
     STREAM_END as _STREAM_END,
     STREAM_LIMIT,
-    THINKING_REPLAY_LIMIT as THINKING_REPLAY_LIMIT,
     BaseClaudeProfile,
     BaseClaudeStreamDecoder,
     BaseClaudeTransport,
@@ -900,7 +898,6 @@ class AnthropicTransport(BaseClaudeTransport):
                         thinking=getattr(self.profile, "preserves_thinking", None),
                         closed_tools=payload.get("closed_tool_names", ()),
                     )
-                    self.last_cache_usage = decoder.cache_usage if cache else None
                     await self._consume_stream_chunks(
                         response, decoder, request, began, queue, timing, stream_state
                     )

@@ -137,10 +137,8 @@ class NodeEffectAuthority:
         return {'payload': self.consumer.read_dispatch(run)}
 
     def checked_dispatch(self, run):
-        """The run's current reference and its grant, from one dispatch read: a check of a fresh reference would
-        only read the same record again."""
-        grant = self.consumer.read_dispatch(run)
-        return {'payload': json_copy(grant)}, grant
+        """The run's current grant, from one dispatch read."""
+        return self.consumer.read_dispatch(run)
 
     def handle(self, request, uid):
         if type(uid) is not int or uid not in (self.controller_uid, self.reader_uid):

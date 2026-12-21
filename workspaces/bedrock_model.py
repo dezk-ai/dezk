@@ -853,7 +853,6 @@ class BedrockTransport(BaseClaudeTransport):
                         thinking=getattr(self.profile, 'preserves_thinking', False),
                         closed_tools=payload.get('closed_tool_names', ()),
                     )
-                    self.last_cache_usage = decoder.cache_usage if cache else None
                     await self._consume_stream_chunks(
                         response, decoder, request, began, queue, timing, stream_state
                     )

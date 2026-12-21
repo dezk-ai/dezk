@@ -5,7 +5,7 @@ from uuid import uuid4
 from workspaces.firecracker import ProviderDenied
 
 
-def node_world_probe(capability, root, sockets, binding, placements, profile, node_uid, model_uid, operator_uid,
+def node_world_probe(capability, root, sockets, binding, placements, profile, node_uid, model_uid,
                      document, other_document, channel, ready):
     """Actual selected NodeWorldRuntime under a reserved UID and protected FD."""
     import os
@@ -198,7 +198,7 @@ try:
     root=root,ca=ca,port=v['port'],node=v['node'],node_uid=node_uid,operator_uid=operator_uid,model_uid=model_uid))
    with activity_member as activity,launcher.turn() as capability:
     child=context.Process(target=node_world_probe,args=(capability,root,run/'node',v['launch_binding'],placements,activity,
-     node_uid,model_uid,operator_uid,v['document'],v['other_document'],remote,ready));child.start()
+     node_uid,model_uid,v['document'],v['other_document'],remote,ready));child.start()
    remote.close();ready.set()
    assert parent.poll(30),'Node world did not answer'
    try:response=parent.recv()

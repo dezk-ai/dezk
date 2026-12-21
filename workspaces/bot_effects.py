@@ -361,9 +361,6 @@ class BotEffectsService(
         if action == 'generation.describe' or self.activity_journal is not None and _journal_takes(action):
             from .firecracker import node_groups
             return node_groups().effect_handle(self, request, uid)
-        if uid == self.authority.publisher_uid and action == 'session':
-            # Retain the content and key source pair used by browser history.
-            return self.content.handle(request, uid)
         if uid == self.authority.publisher_uid and (action in PUBLISHER_ACTIONS or publisher_request(action) is not None):
             # ADR 0053: the publisher keeps each pending schedule's authority.
             return self.content.handle(request, uid)
@@ -402,7 +399,7 @@ class BotEffectsService(
                     'turn_bot', 'bot_proposal', 'bot_proposal_decide',
                     'assistant_calls', 'assistant_result', 'assistant_unavailable',
                     'rooms', 'room_reviews', 'room_history', 'room_post', 'room_changes', 'room_consent', 'room_routine',
-                    'room_share_preview', 'room_share', 'room_folder', 'room_file', 'room_context', 'room_context_chunk', 'room_context_file',
+                    'room_share_preview', 'room_share', 'room_file', 'room_context', 'room_context_chunk', 'room_context_file',
                     'room_context_file_remove',
                     'skills', 'skill_attach', 'skill_detach', 'bot_skills', 'bot_skill_select', 'bot_skill_remove',
                     'bot_skill_catalog_select', 'bot_skill_catalog_remove',
@@ -442,7 +439,7 @@ class BotEffectsService(
         run = request['run']
         state, current = self._make_dispatch_check(run)
         # The authority validates the record once and returns that grant.
-        _, grant = self.authority.checked_dispatch(run)
+        grant = self.authority.checked_dispatch(run)
         activity = (self.activity_journal.effect(grant, action)
                     if self.activity_journal is not None else nullcontext())
         with activity:

@@ -337,7 +337,7 @@ class ContentDeliveryBroker:
         if not callable(recheck) or not callable(effect) or not callable(recover):
             raise ProviderDenied('Trusted content delivery effect or recovery is unavailable.')
         self._ledger_checked(ledger)
-        request, value = self._input(grant, operation, position, arguments)
+        _, value = self._input(grant, operation, position, arguments)
         decision = evaluate_policy(value)
         if decision['decision'] != 'allow':
             raise ProviderDenied('Content delivery policy denied.')

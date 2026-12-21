@@ -119,11 +119,6 @@ class PostgreSQLAlertRecords:
         return bool(self.db.execute('''SELECT 1 FROM events WHERE source=%s AND subject=%s AND kind=%s AND created>%s''',
                                     (source, subject, kind, since)).fetchone())
 
-    def clarification_exists(self, tenant, subject, conversation, kind, text, since):
-        return bool(self.db.execute('''SELECT 1 FROM events WHERE tenant=%s AND subject=%s AND conversation=%s
-            AND kind=%s AND text=%s AND read_at IS NULL AND resolved_at IS NULL AND created>%s LIMIT 1''',
-            (tenant, subject, conversation, kind, text, since)).fetchone())
-
     def due(self, now):
         return self.db.execute('''SELECT d.event,d.tenant,d.subject,d.device,d.attempts,e.kind,
             s.endpoint,s.p256dh,s.auth FROM deliveries d JOIN events e ON e.id=d.event

@@ -55,7 +55,7 @@ class AppRegistry:
         self.halter = callback
 
     async def halt(self, halt):
-        """End the program of one stopped app; returns one of HALT_RESULTS. The owner and
+        """End the program of one stopped app; returns stopped, idle, asleep or unavailable. The owner and
         port come from the record, so a halt reaches only a port that a stopped app named."""
         value = checked_halt(halt)
         record = self.apps.get(value['app'])

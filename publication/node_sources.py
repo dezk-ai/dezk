@@ -159,7 +159,7 @@ class Fingerprint:
     parts: dict = field(default_factory=dict)  # source names and digests only
 
 
-def _subquery(name, source, tenant, since, renewable_bounds=True):
+def _subquery(source, tenant, since, renewable_bounds=True):
     model = apps.get_model(source.model)
     rows = model.objects.filter(source.scope(tenant)).order_by()
     if source.aggregates is not None:
@@ -230,7 +230,7 @@ def _settings_stamp():
 def _query(tenant, since, renewable_bounds):
     from tenancy.models import Organization
     return Organization.objects.filter(pk=tenant).values(**{
-        'source_' + name: _subquery(name, source, tenant, since, renewable_bounds)
+        'source_' + name: _subquery(source, tenant, since, renewable_bounds)
         for name, source in SOURCES.items()}).order_by('pk')[:1]
 
 

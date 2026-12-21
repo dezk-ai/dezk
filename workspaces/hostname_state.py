@@ -977,12 +977,6 @@ class ScopedQueries:
 
 # Checked current PostgreSQL groups; no ORM, serving DDL or fallback.
 
-# docs/editions.md (amendment): the generated catalog and the record backend of each other group come with its
-# part from the extension (_records_part); the open edition has none.
-_MANIFESTS = {'state': import_module('.hostname_state_schema_generated', __package__)}
-TRIGGERS = {group: manifest.TRIGGERS for group, manifest in _MANIFESTS.items()}
-
-
 def schema_policy(schema):
     """The generated service policy of one hostname schema."""
     import_module('workspaces.'+schema+'_schema_generated')

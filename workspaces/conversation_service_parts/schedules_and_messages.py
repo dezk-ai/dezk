@@ -164,7 +164,7 @@ class ScheduleAndMessageMixin:
         cs = _cs()
         found = self.access(row['authority_digest']) if row['authority_digest'] is not None else None
         if found is not None:
-            content, access = found
+            _, access = found
             store = self.open_conversation(row['tenant'], authorize=access.authorize, resolve_key=access.resolve_key)
             try:
                 store.record_paused_alert(row['subject'], row['conversation'], row['message'], cs.FAILED_NOTE,

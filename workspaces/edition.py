@@ -36,82 +36,6 @@ class EditionRefused(ValueError):
 
 
 @runtime_checkable
-class AuditSink(Protocol):
-    """Reserve, annotate, finish and ping, in the current dictionary call shape.
-
-    A reservation returns its event identifier; any other request returns ``True`` when it is recorded.
-    The open edition's ``NullAudit`` records nothing: it answers a record request with :data:`UNRECORDED`,
-    never with ``True``. A caller checks an answer with :func:`audit_accepted`, which takes UNRECORDED only in an open tree.
-    """
-
-    def __call__(self, request: dict) -> object: ...
-
-
-@runtime_checkable
-class ContentCipher(Protocol):
-    """Seal and open stored conversation content for one context (tenant, subject, record)."""
-
-    def seal(self, context: dict, data: bytes) -> bytes: ...
-
-    def open(self, context: dict, sealed: bytes) -> bytes: ...
-
-
-@runtime_checkable
-class SecretStore(Protocol):
-    """Model provider keys and connector tokens; a value stays on the host and never goes to a guest."""
-
-    def resolve(self, scope: dict) -> bytes: ...
-
-
-@runtime_checkable
-class KeyRetirement(Protocol):
-    """Whether a key is retired (decision 4); the open edition does not use it."""
-
-    def retired(self, key: dict) -> bool: ...
-
-
-@runtime_checkable
-class DeliveryRecorder(Protocol):
-    """Record a transcript delivery before the transcript write."""
-
-    def record(self, delivery: dict) -> object: ...
-
-
-@runtime_checkable
-class RetentionPolicy(Protocol):
-    """Remove conversation rows and files whose retention has ended.
-
-    The registered value of the point (``workspaces.extensions.provider``) gives the other calls of its extension;
-    its registration names them (``members``), as the module comment below says."""
-
-    def expire(self, now: float) -> int: ...
-
-
-@runtime_checkable
-class HostSet(Protocol):
-    """The hosts that can take a computer.
-
-    The registered value of the point (``workspaces.extensions.provider``) gives the other calls of its extension;
-    its registration names them (``members``), as the module comment below says."""
-
-    def hosts(self) -> tuple: ...
-
-
-@runtime_checkable
-class ServiceSet(Protocol):
-    """The long-running services that a launch starts, by name."""
-
-    def services(self) -> tuple: ...
-
-
-@runtime_checkable
-class FeatureSet(Protocol):
-    """The Django apps, routes, panels and tools that a plugin adds, as identifiers of :func:`feature_groups`."""
-
-    def features(self) -> tuple: ...
-
-
-@runtime_checkable
 class ComputerDensity(Protocol):
     """Decision 2e: how many computers one host holds. The open default charges declared memory,
     reads a level from the declared charges, never rests a computer and keeps the root of each boot configuration
@@ -129,10 +53,10 @@ class ComputerDensity(Protocol):
 
 
 EXTENSION_POINTS = {
-    'audit': AuditSink, 'content_cipher': ContentCipher, 'secret_store': SecretStore,
-    'key_retirement': KeyRetirement, 'delivery_recorder': DeliveryRecorder,
-    'retention': RetentionPolicy, 'hosts': HostSet, 'services': ServiceSet,
-    'features': FeatureSet, 'density': ComputerDensity,
+    'audit': object, 'content_cipher': object, 'secret_store': object,
+    'key_retirement': object, 'delivery_recorder': object,
+    'retention': object, 'hosts': object, 'services': object,
+    'features': object, 'density': ComputerDensity,
 }
 
 # docs/editions.md decisions 1, 2b and 2c, amendment of 2026-11-26: the feature groups are the entries of

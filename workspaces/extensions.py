@@ -85,7 +85,6 @@ from typing import (AbstractSet, Callable, Generic, Literal, Mapping, NotRequire
 from .edition import COMMERCIAL, EDITION_ENVIRONMENT, EditionRefused, selected_edition
 from .errors import ProviderDenied
 from . import plugins
-from .plugins import SCOPES as SCOPES
 
 # The version of the registry interface. An extension manifest names the version that it was built against.
 # 2 (R18-27): ``audited`` of a chat action is required, and the registry checks each entry against its shape.
@@ -138,8 +137,6 @@ class FeatureGroup(TypedDict):
     roles: tuple[str, ...]
     capabilities: tuple[str, ...]
     settings: tuple[str, ...]
-    setup_steps: NotRequired[tuple]
-    labels: NotRequired[Mapping[str, str]]
 
 
 class WebExtension(TypedDict):
@@ -160,8 +157,6 @@ class WebExtension(TypedDict):
     group: NotRequired[str]
     template_libraries: NotRequired[Mapping[str, str]]
     template_blocks: NotRequired[Mapping[str, tuple[str, ...]]]
-    page_actions: NotRequired[Mapping[str, Callable]]
-    page_context: NotRequired[Mapping[str, Callable]]
     bootstrap: NotRequired[Callable]
     bootstrap_fields: NotRequired[Callable]
     views: NotRequired[Mapping[str, str]]
@@ -370,7 +365,6 @@ class LinkAction(TypedDict):
     fields: frozenset[str]
     stream: bool
     handler: Callable
-    stream_handler: NotRequired[Callable]
     guardian_read: NotRequired[bool]
     roles: NotRequired[frozenset[str]]
     source: NotRequired[Callable]
@@ -966,8 +960,8 @@ def _merged(handlers, event, arguments):
 # the launcher attributes and the features of the services before it, ``environ`` is None for a selection that
 # exists, and ValueError refuses the selection), prepare
 # (``prepare(experiment, publisher_uid)``), environment (``environment(experiment, public_origin,
-# launcher_environment, web_uid)``, a mapping for the web process), connect and connected (:class:`ConnectHandoff`,
-# before and after the connector chain starts), start (``start(experiment, **context)``, a mapping of launcher
+# launcher_environment, web_uid)``, a mapping for the web process), connect and connected (before and after the
+# connector chain starts), start (``start(experiment, **context)``, a mapping of launcher
 # handoffs or None), attach (``attach(experiment, gateway, **context)``), tick (``tick(experiment, report)``, once for
 # each turn of the serve loop) and finish (``finish(experiment, report, cleanup_errors)``).
 LAUNCH_PHASES = ('options', 'check', 'compose', 'prepare', 'environment', 'connect', 'connected', 'start', 'attach',
@@ -975,27 +969,8 @@ LAUNCH_PHASES = ('options', 'check', 'compose', 'prepare', 'environment', 'conne
 CONNECT_INPUTS = frozenset({'readiness'})
 
 
-class ConnectHandoff(TypedDict):
-    """The result of a ``connect`` phase. The chat launcher calls
-    ``connect(experiment, backend=, store=, node=, admission_path=, registrar_uid=, audit=)`` once for each service,
-    in ``after`` order, after the audit sink starts and before the connector chain starts. ``node`` is None without
-    node sessions. A service returns None, or this mapping: ``environment`` (settings for the web process, added in
-    service order), ``host_inputs`` (host inputs of the connector chain, only names of :data:`CONNECT_INPUTS`, and
-    no name from two services) and ``close`` (a callable without arguments).
-    The launcher calls each ``close`` in reverse order when the chat edge stops, before it waits for the edge
-    thread. After the chain starts and its web settings are complete, and before the web process starts, the
-    launcher calls ``connected(experiment, model, service=, publisher_uid=, django_groups=, environment=,
-    report=)`` for each service. It may add settings to ``environment`` and run the management commands of the web
-    identity with it. An exception from either phase stops the start; nothing catches it. The open edition has no
-    service, so a start without services gives the chain no host input of these names and the web process no
-    setting from them."""
-    environment: NotRequired[Mapping[str, str]]
-    host_inputs: NotRequired[Mapping[str, object]]
-    close: NotRequired[Callable]
-
-
 def connect_services(experiment, **inputs):
-    """Call the ``connect`` phase (:class:`ConnectHandoff`): returns the web settings, the chain host inputs and
+    """Call the ``connect`` phase: returns the web settings, the chain host inputs and
     the closes in call order. A result of another shape, an unknown key, a host input outside
     :data:`CONNECT_INPUTS`, or one host input from two services refuses (``EditionRefused``)."""
     environment, host_inputs, closes = {}, {}, []

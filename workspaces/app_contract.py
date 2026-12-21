@@ -85,8 +85,6 @@ RELAY_REASONS = ('port', 'start', 'timeout')
 # The relay answers `stopped` when it ended a program, or `idle` when none listened.
 HALT_FIELDS = frozenset({'schema', 'app'})
 RELAY_STOP_STATES = ('stopped', 'idle')
-# `asleep`: the computer is not running, so nothing runs; `unavailable`: the relay did not confirm.
-HALT_RESULTS = (*RELAY_STOP_STATES, 'asleep', 'unavailable')
 
 # First-slice edge limits (ADR 0138).
 REQUEST_BODY_LIMIT = 1024 * 1024
@@ -214,7 +212,7 @@ class AppGuest(Protocol):
 
     async def halt(self, owner: dict, port: int) -> str:
         """End the program on `port` in the owner's running computer, never waking it;
-        return one of HALT_RESULTS and never raise."""
+        return one of ``(*RELAY_STOP_STATES, 'asleep', 'unavailable')`` and never raise."""
 
 
 class AppWake(Protocol):

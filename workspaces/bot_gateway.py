@@ -417,11 +417,6 @@ class BotGateway:
         return self.content({'action': 'room_share', 'cookie': cookie, 'room': room, 'conversation': conversation,
                              'message': message, 'request': request, 'digest': digest})
 
-    def room_folder(self, cookie, room):
-        _session(cookie)
-        identifier(room)
-        return self.content({'action': 'room_folder', 'cookie': cookie, 'room': room})
-
     def room_file(self, cookie, room, name, post=None):
         """One room folder file's bytes for a current member, read part by part
         and checked against its digest, as a shown file is. ``post`` names the

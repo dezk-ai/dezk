@@ -185,9 +185,8 @@ class HostnameParentFixture:
     def selected_world(self,root,*,parent=None,**options):
         """Build the egress world on a parent; each generation it starts is enrolled first."""
         from workspaces.hostname_egress_world import build_hostname_egress
-        audit=self.audit
         if parent is None:parent=self.parent
-        else:parent,audit=parent
+        else:parent,_=parent
         parent.world_root=str(Path(root).resolve())
         options.setdefault('enroll',True)
         return build_hostname_egress(root,records_parent=parent,**options)

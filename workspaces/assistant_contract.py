@@ -98,7 +98,6 @@ TIMEOUT_RESULT = json.dumps({'error': 'unavailable', 'message': TIMEOUT_MESSAGE}
 UNAVAILABLE_RESULT = json.dumps({'error': 'unavailable', 'message': UNAVAILABLE_MESSAGE}, sort_keys=True,
                                 separators=(',', ':'))
 # The states of an outstanding call.
-STATES = ('pending', 'answered', 'expired', 'failed')
 # Refusal codes of the answer path, as the chat edge and the content service return them.
 REFUSALS = ('not_found', 'answered', 'expired', 'invalid', 'signature', 'unavailable')
 
@@ -178,13 +177,6 @@ class Answer(TypedDict):
     status: str
     content: str
     signature: str
-
-
-class KindSummary(TypedDict, total=False):
-    """Base summary fields; registered kinds may add fields validated by their ``summary_check``."""
-    section: str
-    tools: list[str]
-    read_kinds: list[str]
 
 
 EVENT_KEYS = frozenset(('schema', 'call', 'kind', 'bot', 'conversation', 'name', 'arguments', 'outside',
@@ -351,7 +343,7 @@ MAX_TOOLS = 64
 
 
 def summary_checked(value):
-    """The published assistant summary of one subject: {kind: KindSummary}.
+    """The published assistant summary of one subject: {kind: summary}.
 
     The control plane builds it from the member's current authority and any
     kind-specific fields. The host builds the "Your access" section
@@ -382,7 +374,7 @@ def summary_checked(value):
 
 class Outstanding(TypedDict):
     event: CallEvent
-    state: str  # one of STATES
+    state: str  # pending, answered, expired or failed
     answer: Answer | None
 
 

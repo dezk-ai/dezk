@@ -876,14 +876,6 @@ class ScheduleStore:
             return True
 
     @stored(readonly=True)
-    def proposed_by(self, owner, conversation, run):
-        """The schedules this run proposed in the owner's conversation, in any state."""
-        owner = self._owner(owner)
-        return [row['id'] for row in self.records.execute(
-            ScheduleOperation.PROPOSED_BY_SELECT,
-            (owner['tenant'], owner['subject'], _uuid(conversation, 'conversation'), _uuid(run, 'proposer')))]
-
-    @stored(readonly=True)
     def chain(self, message):
         """ADR 0131: the schedule row and chain place of a turn a schedule woke (or continued, before an internal issue), or None."""
         turn = self.records.execute(ScheduleOperation.CHAIN_SELECT, (_uuid(message, 'message'),)).fetchone()

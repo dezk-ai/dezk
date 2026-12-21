@@ -18,16 +18,15 @@ class FixturePolicyRecords:
     ``reopen`` gives a new view of the same rows, as a restarted process sees its store.
     """
 
-    def __init__(self, capacity=4096, *, rows=None, attempts=None, lock=None, turns=None):
+    def __init__(self, capacity=4096, *, rows=None, lock=None, turns=None):
         self.capacity = capacity
         self.rows = {} if rows is None else rows
-        self.attempts = {} if attempts is None else attempts
         self.turns = {} if turns is None else turns
         self.lock = threading.RLock() if lock is None else lock
         self.closed = False
 
     def reopen(self):
-        return FixturePolicyRecords(self.capacity, rows=self.rows, attempts=self.attempts, lock=self.lock,
+        return FixturePolicyRecords(self.capacity, rows=self.rows, lock=self.lock,
                                     turns=self.turns)
 
     def close(self):
@@ -42,11 +41,11 @@ class FixturePolicyRecords:
         self._check()
         with self.lock:
             # Writes replace whole rows, so shallow copies restore the old state.
-            saved = dict(self.rows), dict(self.attempts), dict(self.turns)
+            saved = dict(self.rows), dict(self.turns)
             try:
                 yield
             except BaseException:
-                for table, rows in zip((self.rows, self.attempts, self.turns), saved, strict=True):
+                for table, rows in zip((self.rows, self.turns), saved, strict=True):
                     table.clear()
                     table.update(rows)
                 raise
@@ -104,39 +103,12 @@ class FixturePolicyRecords:
             expired = [request for request, row in self.rows.items()
                        if row['recorded_at'] < cutoff and row['state'] == 'finished']
             for request in expired:
-                # The delivery attempt goes with its finished decision.
-                self.attempts.pop(request, None)
                 del self.rows[request]
             return len(expired)
 
     # The content delivery broker keeps one delivery attempt beside each decision.
     def delivery_initialize(self):
         self._check()
-
-    def delivery_attempt(self, request):
-        self._check()
-        row = self.attempts.get(request)
-        return None if row is None else (row['digest'], row['state'])
-
-    def delivery_insert_attempt(self, request, digest):
-        with self.transaction():
-            if request in self.attempts:
-                raise ProviderDenied('Duplicate delivery attempt.')
-            self.attempts[request] = {'digest': digest, 'state': 'reserved'}
-
-    def delivery_transition_attempt(self, state, request):
-        with self.transaction():
-            row = self.attempts.get(request)
-            if row is None or row['state'] not in ('reserved', 'lapsed'):
-                return False
-            self.attempts[request] = {**row, 'state': state}
-            return True
-
-    def delivery_lapse_attempt(self, request):
-        with self.transaction():
-            row = self.attempts.get(request)
-            if row is not None and row['state'] == 'attempted':
-                self.attempts[request] = {**row, 'state': 'lapsed'}
 
     def turn_row(self, request):
         row = self.turns.get(request)

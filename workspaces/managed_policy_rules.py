@@ -297,7 +297,7 @@ def _meet(left, right):
     elif kind == 'content-capture':
         if a != b and {a, b} == {'forbidden', 'required'}:
             raise ProviderDenied('Policy capture constraints conflict.')
-        value = b if a == 'disabled' else a if b == 'disabled' else a
+        value = b if a == 'disabled' else a
     else:
         raise ProviderDenied('Unsupported policy dimension combination.')
     return Dimension(left.name, kind, value)

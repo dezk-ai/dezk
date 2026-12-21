@@ -50,8 +50,6 @@ CREDENTIAL_MODES = ('per-user', 'team', 'none')
 TRUST_STORES = ('system', 'launcher')
 SYSTEM_CA = '/etc/ssl/certs/ca-certificates.crt'
 EVERYONE = 'everyone'
-ACTIONS = ('current', 'memberships', 'catalog', 'company_skills', 'company_skill', 'catalog_skill', 'company_plugins', 'company_plugin',
-           'egress_propose', 'egress_list')
 ANSWER_FIELDS = {'tenant', 'provider', 'label', 'kind', 'revision', 'origin', 'path', 'ca', 'addresses', 'allow_private',
                  'operations', 'effects', 'tools', 'protocol_revision', 'audience', 'credential_mode', 'enabled'}
 ROUTE_FIELDS = {'schema', 'route'}

@@ -25,11 +25,11 @@ class ControllerAdmissionPostgreSQLFixture:
         super().setUpClass()
         from workspaces import controller_execution_schema_generated as generated
         cls.controller_identity, cls.controller_store = str(uuid4()), str(uuid4())
-        database = cls.controller_private = PrivateSchemaDatabase('controller_execution', 'controller', owner=True)
+        database = PrivateSchemaDatabase('controller_execution', 'controller', owner=True)
         cls.addClassCleanup(database.close)
         database.create()
         cls.controller_params, cls.controller_database = database.params, database.database
-        cls.controller_owner, cls.controller_role = database.owner, database.role
+        cls.controller_role = database.role
         cls.controller_password = database.password
         cls.controller_operator = operator = database.operator
         owner = sql.Identifier(database.owner)

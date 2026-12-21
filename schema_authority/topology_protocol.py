@@ -1,6 +1,6 @@
 """Operator-only topology metadata; no credentials, SQL, DDL or authorization."""
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal
 
 from .registry import ServiceSchema
 
@@ -33,13 +33,3 @@ class TopologyLayout:
     schema: Literal[1]
     groups: tuple[DatabaseGroup, ...]
     bindings: tuple[MemberBinding, ...]
-
-
-class TopologySelector(Protocol):
-    def bind(self, member: str) -> MemberBinding:
-        """Bind one closed member to its current canonical model authority."""
-        ...
-
-    def select(self, members: frozenset[str]) -> TopologyLayout:
-        """Return the exact closed layout, or raise ValueError without effects."""
-        ...

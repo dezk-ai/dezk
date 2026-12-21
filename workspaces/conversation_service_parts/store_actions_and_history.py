@@ -23,12 +23,6 @@ def _strip_turn(turn):
     return stripped, actions, len(cs.canonical(stripped).encode('utf-8'))
 
 
-def _smallest_size(turn):
-    """The turn's encoded size with every action preview held back, as
-    bounded_history_response first sizes it: its smallest possible size."""
-    return _strip_turn(turn)[2]
-
-
 def _display_cut(turn, response_limit):
     """A copy of ``turn`` whose text fits ``response_limit`` with actions and
     the trailing part of the answer removed; the note says so. Sizes are

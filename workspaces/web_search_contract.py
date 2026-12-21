@@ -38,7 +38,6 @@ MAX_LIMIT = 10
 # companies used it all on searches and could read none of its sources. The daily cap still bounds cost.
 TURN_LIMIT = 16
 EXTRACT_TURN_LIMIT = 16
-DAILY_CAP_DEFAULT = 500
 DAILY_CAP_MAX = 10000
 RESULT_BYTES = 16 * 1024
 # ADR 0259: a host `web_extract`. The Hermes default page length, and a whole result that fits one string frame.

@@ -59,7 +59,6 @@ from .conversation_service_parts.store_actions_and_history import (
     KEPT_RECORDS_LIMIT as KEPT_RECORDS_LIMIT,
     StoreActionsAndHistoryMixin as _StoreActionsAndHistoryMixin,
     _display_cut as _display_cut,
-    _smallest_size as _smallest_size,
     bounded_history_page as bounded_history_page,
     bounded_history_response as bounded_history_response,
 )

@@ -44,8 +44,6 @@ class RoomAndActivityMixin:
                                                  request['decision'], now=self.wall())
             self.room_changed(tenant, request['room'])
             return result
-        if action == 'room_folder':
-            return self.rooms.folder(tenant, subject, request['room'])
         if action == 'room_file':
             # ADR 0145 as amended by ADR 0178: a preview from a post's file chip names the post.
             return self.rooms.file_part(tenant, subject, request['room'], request['name'], request['part'],

@@ -676,7 +676,7 @@ class RoomStore:
     def share(self, tenant, subject, room, request, text, shared_from, digest, now=None):
         """A member's post of one of their own bot's answers, as they reviewed
         it: refused when the text or the room's members changed since."""
-        row, members = self._room(tenant, subject, room)
+        _, members = self._room(tenant, subject, room)
         identifier(request)
         bounded_text(text, POST_LIMIT)
         shared_from = _text(shared_from, 254, 'agent name') or 'an agent'
@@ -952,7 +952,7 @@ class RoomStore:
     def add_context_file(self, tenant, subject, room, room_bot, name, data, now=None, upload=None):
         """A file the owner gives their bot for this room: it goes into the room
         folder, where every member sees it."""
-        row, members, _bot = self._owned_bot(tenant, subject, room, room_bot)
+        _, members, _bot = self._owned_bot(tenant, subject, room, room_bot)
         name = file_name(name)
         if type(data) is not bytes or not data or len(data) > FILE_LIMIT:
             raise ProviderDenied('A file added to a room is at most 10 MB.')
@@ -1828,7 +1828,7 @@ class RoomStore:
                                 (now, schedule))
                 self._alert_transition('relays', schedule, now)
                 return {'state': 'ended'}
-            room_row, members = self._room(tenant, subject, relay['room'])
+            _, members = self._room(tenant, subject, relay['room'])
             audience = [m['subject'] for m in members]
             if digest != self.relay_digest(relay['room'], audience):
                 return {'approved': False, 'changed': True, 'room': self.relay_view(tenant, subject, schedule)}

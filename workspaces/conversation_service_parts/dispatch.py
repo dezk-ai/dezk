@@ -99,7 +99,6 @@ class DispatchMixin:
         # ADR 0133, 2026-10-11: the room a private routine posts to.
         'schedule_room': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'decision'}),
                           frozenset({'action', 'cookie', 'conversation', 'schedule', 'decision', 'digest'})),
-        'room_folder': (frozenset({'action', 'cookie', 'room'}),),
         'room_file': (frozenset({'action', 'cookie', 'room', 'name', 'part'}),
                       frozenset({'action', 'cookie', 'room', 'name', 'part', 'post'})),
         'room_context': (frozenset({'action', 'cookie', 'room', 'room_bot', 'notes'}),),
@@ -135,7 +134,7 @@ class DispatchMixin:
 
     _HOST_ACTION_HANDLERS = MappingProxyType({
         **{name: 'wake' for name in (
-            'schedule.due', 'schedule.wake', 'schedule.standing', 'schedule.bind', 'schedule.continue')},
+            'schedule.due', 'schedule.wake', 'schedule.continue')},
         'message.due': '_handle_message_due',
         'message.wake': '_handle_message_wake',
         **{name: '_handle_job' for name in ('job.due', 'job.wake', 'job.state', 'job.reports', 'job.report')},
@@ -156,7 +155,7 @@ class DispatchMixin:
         'skill_install_prepare': '_handle_skill_install_prepare',
         **{name: 'room_action' for name in (
             'rooms', 'room_reviews', 'room_history', 'room_post', 'room_changes', 'room_consent', 'room_routine',
-            'room_folder', 'room_file', 'room_context', 'room_context_chunk', 'room_context_file',
+            'room_file', 'room_context', 'room_context_chunk', 'room_context_file',
             'room_context_file_remove')},
         **{name: 'assistant_page_action' for name in (
             'assistant_calls', 'assistant_result', 'assistant_unavailable')},

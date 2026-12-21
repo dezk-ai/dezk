@@ -552,7 +552,7 @@ class InstanceStop(ServiceStop):
     ``ServiceStop`` ones."""
 
     def __init__(self):
-        self.requested, self.requested_at = False, None
+        self.requested = False
         self._lock, self._server = threading.Lock(), None
 
     def release(self):
@@ -562,7 +562,7 @@ class InstanceStop(ServiceStop):
         with self._lock:
             if self.requested:
                 return
-            self.requested_at, self.requested = time.monotonic(), True
+            self.requested = True
             server = self._server
         if server is not None:
             # ``shutdown`` waits for ``serve_forever``; the domain loop does not.

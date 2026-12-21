@@ -102,7 +102,7 @@ ADMISSION_CAPABILITIES = {
     'room_post': 'shared_publication', 'room_stream': 'shared_publication',
     'room_consent': 'shared_publication', 'room_routine': 'shared_publication',
     'room_share_preview': 'shared_publication', 'room_share': 'shared_publication',
-    'room_folder': 'shared_publication', 'room_file': 'shared_publication',
+    'room_file': 'shared_publication',
     'room_context': 'shared_publication', 'room_context_file': 'shared_publication',
     'room_context_file_remove': 'shared_publication',
     # ADR 0178: company-wide metadata under the tenant deployment ceiling; the content
@@ -1124,7 +1124,6 @@ _ACTION_SCHEMAS = {
     'room_routine': (frozenset({'room', 'routine', 'decision'}),),
     'room_share_preview': (frozenset({'room', 'conversation', 'message'}),),
     'room_share': (frozenset({'room', 'conversation', 'message', 'request', 'digest'}),),
-    'room_folder': (frozenset({'room'}),),
     'room_context': (frozenset({'room', 'room_bot', 'notes'}),),
     'room_context_file_remove': (frozenset({'room', 'room_bot', 'name'}),),
     'conversation_bot': (frozenset({'conversation'}),),

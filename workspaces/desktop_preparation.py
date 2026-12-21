@@ -6,14 +6,7 @@ An internal issue had already left them without a caller in a supported profile.
 """
 from uuid import uuid4
 
-from .desktop_authority import decode_envelope
 from .firecracker import durable_json
-
-
-def read(path):
-    from .desktop_provider import private_regular
-    raw = private_regular(path)
-    return None if raw is None else decode_envelope(raw)
 
 
 def placement_path(backend, owner):

@@ -138,8 +138,6 @@ class ScheduleOperation(Enum):
         'revision=revision+1 WHERE id=%s')
     SKIP_UPDATE = "UPDATE schedules SET state='expired', reason='room-not-approved', ended_at=%s WHERE id=%s"
     SKIP_UPDATE_2 = 'UPDATE schedules SET due=%s WHERE id=%s'
-    PROPOSED_BY_SELECT = (
-        'SELECT id FROM schedules WHERE tenant=%s AND subject=%s AND conversation=%s AND proposer_run=%s')
     CHAIN_SELECT = 'SELECT * FROM schedule_turns WHERE message=%s'
     BACK_OFF_UPDATE = (
         "UPDATE schedules SET due=%s, stopped_reason=%s, stopped_at=%s WHERE id=%s AND state='pending'")

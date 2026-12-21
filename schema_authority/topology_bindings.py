@@ -66,7 +66,7 @@ _REFUSAL = 'Unsupported ordinary database topology.'
 
 
 class OrdinaryTopologySelector:
-    """Pure implementation of TopologySelector for the closed ordinary profile."""
+    """Pure selector for the closed ordinary profile."""
 
     def bind(self, member: str) -> MemberBinding:
         if type(member) is not str:

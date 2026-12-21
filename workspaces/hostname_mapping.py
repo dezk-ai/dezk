@@ -689,7 +689,6 @@ class SyntheticAddressAllocator:
             raise SyntheticAddressAllocationError(
                 "Invalid synthetic address allocator configuration.") from exc
         self.path = Path(path)
-        self.context_digest = context_digest
         self.capacity = capacity
         self.ipv4_network = ipv4
         self.ipv6_network = ipv6

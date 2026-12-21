@@ -19,7 +19,7 @@ BINDING = {'database', 'user', 'host', 'port', 'database_identity', 'store', 'ep
 __all__ = (
     'BINDING', 'MAX_BYTES', 'MAX_ROWS', 'actor', 'binding_checked',
     'canonical', 'digest', 'identifier', 'is_fresh_creation',
-    'read_record', 'register_fresh_creation_type', 'sha',
+    'read_record', 'register_fresh_creation_type',
 )
 
 _FRESH_CREATION_TYPE = None
@@ -41,11 +41,6 @@ def is_fresh_creation(value):
 def actor(value):
     if type(value) is not str or not re.fullmatch(r'operator:[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}', value):
         raise ValueError('Invalid operator actor identifier.')
-
-
-def sha(value):
-    if type(value) is not str or not re.fullmatch('[0-9a-f]{64}', value):
-        raise ValueError('Invalid SHA-256 hex digest.')
 
 
 def digest(value):
