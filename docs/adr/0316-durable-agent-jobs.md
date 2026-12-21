@@ -267,6 +267,48 @@ Other choices of phase 2:
   Where the workspace cannot admit a parallel turn, `background: true` is refused with a clear tool result, until phase 3.
 - A job ends when the member's sign-in authority ends, as a routine does.
 
+#### Implementation choices of 2026-12-21: phase 2, slice 2
+
+Slice 2 has two parts.
+Slice 2a makes background `delegate_task` work from the call to the end of one attempt.
+In slice 2a, a job has one attempt.
+An attempt that reaches its run deadline ends the job as `failed`, with the code of its turn.
+Slice 2b adds the chain of attempts of decision 1 and the retention of 7 days.
+Background jobs are off until the member can stop a job in the agent panel (slice 4).
+The launcher setting `DEZK_BACKGROUND_JOBS=1` turns them on for a workspace image that runs parallel turns.
+
+These choices apply:
+
+- Each task of a call is one job.
+  The job identifier comes from the message, the call and the task index, so a repeated call makes no new job.
+- The task is stored encrypted under the key of the conversation that started the job, as an agent message is (ADR 0260).
+  The wake writes the task as the first turn of the hidden conversation, under the job's own bound authority.
+- A job takes its own standing authority, as a routine and an agent message do.
+  That authority stands until the job's run time limit plus 1 hour.
+- An agent has at most 9 jobs that have not ended, and a call for more jobs gets the result `busy`.
+  At most 3 jobs of one agent run at the same time; the admission keeps more in the queue.
+  These are application guards.
+- The round limit of a job applies to all its attempts together, because the attempts share one ledger turn.
+  This replaces "Each attempt has the round limit of a turn".
+- A job's turn is a background turn with the guidance for a background task.
+  It delegates nothing and starts no job, as a Hermes child does not.
+- A room turn, a read-only turn and an assistant turn start no job.
+- The host copies the state of a job to the content service when it queues the job and when it settles the jobs of its owner.
+  The controller record stays the source of the state.
+- The end of the job's turn sets the job's state.
+  A turn that ends with no diagnostic gives `finished`.
+  A stop by the member or by an administrator gives `stopped`.
+  Another diagnostic gives `failed`, with that code.
+- A job that waits longer than its run time limit before it starts expires with the code `job-time-limit`.
+- A job that the host does not settle before its authority ends fails with `job-time-limit`, so that no job wakes its owner's host without end.
+- A job whose agent is suspended or deleted before it starts fails with the code `agent-unavailable`.
+- Slice 2b measures the run time from the first start of a job, by the clock.
+  This includes the waits between attempts, so it is stricter than the sum of attempts in decision 1.
+
+Slice 2 does not include the report of a finished job (section 4, slice 3).
+It does not include `action` with `list`, `steer` or `stop`, or the agent panel (slice 4).
+It does not include the model for background work or the spend limit (slice 5).
+
 ### 4. A finished job reports to the conversation that started it
 
 When a job finishes, fails or stops, the host puts one completion event in the queue of the origin conversation.

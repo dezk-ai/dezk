@@ -5,7 +5,7 @@ import json
 from io import StringIO
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from guest.hermes.catalog import acknowledgement
@@ -1194,6 +1194,69 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         parallel = json.loads(broker.calls[1]['segment'][0]['content'])['results']
         self.assertEqual([(item['task_index'], item['status'], item['summary']) for item in parallel],
                          [(0, 'completed', 'child 0'), (1, 'completed', 'child 1')])
+        # ADR 0316 section 3: a background call runs no child in the turn. The host queues its jobs and the parent
+        # reads the handle; a turn that starts no job declares no background and refuses one.
+        from guest.hermes.protocol import DELEGATE_TASK_BACKGROUND_DECLARATION
+        from .bot_turn_loop import BACKGROUND_REFUSED
+        from .model_broker import ModelBroker
+        from .model_delegation import background_delegation
+        background = {'tasks': [{'goal': 'first'}, {'goal': 'second'}], 'background': True}
+
+        class BackgroundDelegating(Delegating):
+            async def respond_v2(self, channel, request, *, deliver):
+                self.calls.append(request)
+                if request['round'] == 1:
+                    self.call_id = str(uuid4())
+                    await deliver(build_tool_call_event(request['request'], 1, self.call_id, DELEGATE_TASK, background,
+                                                        declared_tools=[DELEGATE_TASK_BACKGROUND_DECLARATION]))
+                    return build_terminal_event(request['request'], 1, 'tool_results_required')
+                await deliver(build_text_event(request['request'], request['round'], 'parent done'))
+                return build_terminal_event(request['request'], request['round'], 'completed')
+
+            async def respond_delegated(self, channel, frame, *, deliver):
+                raise AssertionError('A background task runs no child in the turn.')
+
+        handle = json.dumps({'status': 'queued', 'jobs': []})
+        for offered in (True, False):
+            reader, writer = asyncio.StreamReader(), Writer()
+            reader.feed_data(encoded(acknowledgement(descriptor))
+                             + encoded(build_tool_catalog([*LOCAL_TOOL_DECLARATIONS, *BRIDGE_DECLARATIONS])))
+            broker = BackgroundDelegating(reader)
+            broker.background_jobs = offered
+            with self.subTest(offered=offered), patch('workspaces.model_delegation.background_delegation',
+                                                      return_value=handle) as started:
+                self.assertEqual(await serve_turn_v2(reader, writer, broker, 'host-bound', turn_seconds=2), 'completed')
+                declared = next(item for item in broker.calls[0]['tools'] if item['function']['name'] == DELEGATE_TASK)
+                self.assertEqual('background' in declared['function']['parameters']['properties'], offered)
+                self.assertEqual(json.loads(broker.calls[1]['segment'][0]['content']),
+                                 json.loads(handle) if offered else BACKGROUND_REFUSED)
+                self.assertEqual([call.args[2:] for call in started.call_args_list],
+                                 [({'id': broker.call_id, 'name': DELEGATE_TASK, 'arguments': background}, 1)][:offered])
+        # The broker starts jobs only for the outstanding call of the current round, and checks the closed result.
+        grant, round_call = {'run': str(uuid4())}, {'id': 'call-1', 'name': DELEGATE_TASK, 'arguments': background}
+        records = [{'round': 1, 'record': {'type': 'tool_call', **round_call}}]
+        jobs = [{'task_index': index, 'job': str(uuid4()), 'state': 'queued'} for index in range(2)]
+        stub = SimpleNamespace(background_jobs=True, check=lambda channel, original=None: grant,
+                               _turn_context=lambda grant: {'records': records}, _outstanding=ModelBroker._outstanding,
+                               _effect_grant=ModelBroker._effect_grant, job_content=Mock(
+                                   return_value={'status': 'queued', 'jobs': jobs}))
+        self.assertEqual(json.loads(background_delegation(stub, None, round_call, 1))['jobs'], jobs)
+        stub.job_content.assert_called_once_with(ModelBroker._effect_grant(grant), 'agent.job', schema=1, round=1,
+                                                 call='call-1', tasks=[{'goal': 'first', 'context': None},
+                                                                       {'goal': 'second', 'context': None}])
+        for call, number in (({**round_call, 'id': 'other'}, 1), (round_call, 2),
+                             ({**round_call, 'arguments': {**background, 'background': False}}, 1)):
+            with self.subTest(call=call, number=number), self.assertRaises(ProviderDenied):
+                background_delegation(stub, None, call, number)
+        for answer in ({'status': 'refused', 'reason': 'busy'}, {'status': 'queued', 'jobs': jobs[:1]},
+                       {'status': 'refused', 'reason': 'other'}):
+            stub.job_content.return_value = answer
+            with self.subTest(answer=answer):
+                if answer['status'] == 'refused' and answer['reason'] == 'busy':
+                    self.assertEqual(json.loads(background_delegation(stub, None, round_call, 1))['reason'], 'busy')
+                    continue
+                with self.assertRaises(ProviderDenied):
+                    background_delegation(stub, None, round_call, 1)
 
         # Contiguous read-only calls in a single round overlap concurrently and return results in
         # original call order, while mutating tools (terminal, todo_list) act as strict serial barriers.

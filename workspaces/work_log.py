@@ -27,7 +27,7 @@ FILE_WRITE_TOOLS = ('write_file', 'patch')
 OUTCOMES = ('completed', 'unverified', 'failed', 'canceled', 'round_limit')
 # The closed origins of a stored user record (conversation_store/turns_and_transcripts.py); None is a member turn.
 # The agent-message origins come from the stored record's own list, so a new one there cannot refuse a finish here.
-ORIGINS = {None: 'member', 'schedule': 'routine', 'room': 'room',
+ORIGINS = {None: 'member', 'schedule': 'routine', 'room': 'room', 'job': 'background job',
            **{origin: origin.replace('-', ' ') for origin in READ_ONLY_ORIGINS}}
 TALLY_FIELDS = {'tools', 'more_tools', 'files', 'more_files'}
 FIELDS = TALLY_FIELDS | {'at', 'origin', 'outcome', 'answer'}

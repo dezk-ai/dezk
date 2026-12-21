@@ -506,6 +506,7 @@ class AssistantAndPreloadMixin:
         # request for those sources; the owner reviews a sourced answer.
         self._room_turn = isinstance(context.get('bot'), dict) and 'families' in context['bot']
         self._scheduled_turn = context.get('scheduled_turn') is True
+        self._job_turn = context.get('job_turn') is True
         self._read_only_turn = isinstance(context.get('bot'), dict) and context['bot'].get('read_only') is True
         self._agent_reply_turn = isinstance(context.get('bot'), dict) and context['bot'].get('agent_reply') is True
         # ADR 0266: before the catalog, which is how a model finds this tool, and before
@@ -596,7 +597,11 @@ class AssistantAndPreloadMixin:
         if self._room_turn:
             self.runner_notes = self.runner_context = False
         read_only = self._read_only_turn
-        self.host_delegation = bool(self.delegation) and not read_only
+        # ADR 0316 section 3: a job's own turn delegates nothing, as a Hermes child does not.
+        self.host_delegation = bool(self.delegation) and not read_only and context.get('job_turn') is not True
+        # A room turn and an assistant turn start no background job.
+        self.background_jobs = (self.host_delegation and callable(self.job_content) and not self._room_turn
+                                and self.assistant is None)
         # A room turn reaches the notes only where its owner shares them with the room.
         self._room_notes = (bot.get('room_notes') if self._room_turn and isinstance(bot, dict)
                             and isinstance(bot.get('room_notes'), str) else None)

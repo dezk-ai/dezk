@@ -28,7 +28,7 @@ DELIVERY_NAMESPACE = UUID('ad89f56c-7b6f-4ae6-b0a4-5c72203fd781')
 RECORD_OPERATIONS = frozenset({'conversation.agent-record', 'conversation.alignment',
                                'conversation.source', 'conversation.citations',
                                'conversation.plugins', 'conversation.plugin-loads',
-                               'conversation.bot-alert', 'agent.message'})
+                               'conversation.bot-alert', 'agent.message', 'agent.job'})
 TURN_WRITE_BUDGET = 4096
 TURN_CLOSE_MARGIN = 300  # Seconds after the grant expires before maintenance closes an open turn.
 # A write under a later grant moves the turn's deadline once it is this many seconds later, so a

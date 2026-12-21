@@ -135,6 +135,7 @@ class DispatchMixin:
             'schedule.due', 'schedule.wake', 'schedule.standing', 'schedule.bind', 'schedule.continue')},
         'message.due': '_handle_message_due',
         'message.wake': '_handle_message_wake',
+        **{name: '_handle_job' for name in ('job.due', 'job.wake', 'job.state')},
         **{name: 'room_turns' for name in (
             'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.finished')},
         'run.bot': '_handle_run_bot',

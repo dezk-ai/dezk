@@ -129,6 +129,10 @@ _OPEN_CATALOG = {
     'stopped-by-administrator': ('admission', 'A company administrator stopped this reply. Anything the agent had '
                                               'already started may have completed; check its steps before sending it again.'),
     'turn-failed': ('turn', 'Something went wrong and the reply stopped. Try again; if it repeats, tell your company administrator.'),
+    # ADR 0316 section 3: a background job that did not end within its run time.
+    'job-time-limit': ('host', 'The background job reached its run time limit before it finished. Steps it already '
+                               'took may have completed.'),
+    'agent-unavailable': ('host', 'The agent was suspended or deleted before its background job started.'),
 }
 
 # docs/editions.md: the codes whose member text an extension may give. An extension gives its own text for

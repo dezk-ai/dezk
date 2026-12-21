@@ -45,7 +45,7 @@ BOT_CONTEXT_FIELDS = frozenset({
 })
 # The flags a queued bot turn may carry besides its context: ADR 0260 read_only and ADR 0287 background.
 QUEUED_FLAG_SETS = (frozenset(), frozenset({'read_only'}), frozenset({'background'}),
-                    frozenset({'read_only', 'background'}))
+                    frozenset({'read_only', 'background'}), frozenset({'background', 'job'}))
 
 
 # ADR 0316 phase 1: a turn that a restart interrupted goes back to the queue for its next attempt, within these
@@ -580,15 +580,19 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             raise ProviderDenied('Current host generation unavailable.')
         return generation
 
-    def enqueue(self, owner, turn, context, *, manual_handoff=False, read_only=False, background=False):
+    def enqueue(self, owner, turn, context, *, manual_handoff=False, read_only=False, background=False, job=None):
         """``read_only`` (ADR 0260) is the flag the connector authority reads for the route
         proxy, which has no turn record. The caller also marks the turn's stored origin.
         ``background`` (ADR 0287 rule 6) marks a turn that a routine or an agent message
-        started; only the host that wakes it sets it, and a member's turn never has it."""
+        started; only the host that wakes it sets it, and a member's turn never has it.
+        ``job`` (ADR 0316 section 3) names the background job whose turn this is; such a turn is background."""
         identifier(turn)
         if (type(manual_handoff) is not bool or type(read_only) is not bool or type(background) is not bool
-                or manual_handoff and (read_only or background)):
+                or manual_handoff and (read_only or background)
+                or job is not None and (read_only or not background)):
             raise ProviderDenied('Invalid desktop handoff request.')
+        if job is not None:
+            identifier(job)
         if not isinstance(context, dict) or set(context) != BOT_CONTEXT_FIELDS:
             raise ProviderDenied('Invalid queued context.')
         for name in ('conversation', 'message', 'bot_version'):
@@ -611,7 +615,8 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 if (old['owner'] != binding or base != context
                         or (not manual_handoff and 'manual_handoff' in retained)
                         or read_only != ('read_only' in retained)
-                        or background != ('background' in retained)):
+                        or background != ('background' in retained)
+                        or job != retained.get('job')):
                     raise ProviderDenied('Conflicting queued turn.')
                 return old['state']
             count = self._execute(AdmissionOperation.ENQUEUE_SELECT_2, (binding,)).fetchone()[0]
@@ -626,6 +631,8 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 context = {**context, 'read_only': True}
             if background:
                 context = {**context, 'background': True}
+            if job is not None:
+                context = {**context, 'job': job}
             encoded = json.dumps(context, sort_keys=True, separators=(',', ':'))
             self._execute(AdmissionOperation.ENQUEUE_INSERT, (turn, binding, encoded))
             self._execute(AdmissionOperation.ENQUEUE_INSERT_2,
@@ -695,7 +702,8 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                         'slot': slot, 'kind': 'bot', 'context': context,
                         'channel_class': 'coexisting',
                     }
-                    if (row['kind'] != 'desktop'
+                    # A job's turn never runs beside a desktop; it waits for the bot channel (ADR 0316).
+                    if (row['kind'] != 'desktop' or turn['job'] is not None
                             or self.coexisting(candidate) is not True):
                         raise ProviderDenied('Workspace busy; retirement required.')
                     if (not callable(self.coexisting_use)
@@ -713,6 +721,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                     self.check(owner, 'acquire-bot')
                     return candidate
                 self._execute(AdmissionOperation.ACQUIRE_UPDATE, (turn['id'],))
+                self._job_admitted(binding, turn)
             else:
                 if row is not None and row['slot'] is not None:
                     raise ProviderDenied('Workspace busy; retirement required.')
@@ -733,6 +742,8 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 or retained.get('read_only', True) is not True
                 or retained.get('background', True) is not True):
             raise ProviderDenied('Invalid queued context.')
+        if 'job' in retained:
+            identifier(retained['job'])
         if 'manual_handoff' in retained:
             desktop = retained['manual_handoff']
             if desktop is not None:
@@ -820,10 +831,65 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                        json.dumps(context, sort_keys=True, separators=(',', ':')),
                        None if slot == turn['id'] else turn['id']))
         self._execute(AdmissionOperation.ACQUIRE_UPDATE, (turn['id'],))
+        self._job_admitted(binding, turn)
         if self.current_generation(owner) != generation:
             raise ProviderDenied('Host generation changed during admission.')
         self.check(owner, 'acquire-bot')
         return candidate
+
+    def _job_admitted(self, binding, turn):
+        """ADR 0316 section 3: an admitted job turn moves its job to running and counts one attempt, in the
+        admission's own transaction. A later attempt of a crashed turn finds its job still running until the host
+        settles it. An ended or foreign job refuses the admission."""
+        if turn['job'] is None:
+            return
+        row = self._execute(AdmissionOperation.JOB_SELECT, (turn['job'],)).fetchone()
+        if row is None or row['owner'] != binding or row['state'] not in ('queued', 'running', 'resume_pending'):
+            raise ProviderDenied('Job state changed.')
+        if row['state'] != 'running' and self._execute(AdmissionOperation.JOB_STATE_UPDATE, (
+                'running', float(self.wall()), None, None, turn['job'], binding, row['state'])).rowcount != 1:
+            raise ProviderDenied('Job state changed.')
+        if self._execute(AdmissionOperation.JOB_ATTEMPT_UPDATE, (turn['job'], binding)).fetchone() is None:
+            raise ProviderDenied('Job not found.')
+
+    def settle_jobs(self, owner):
+        """ADR 0316 section 3: move each unended job of this owner to what its latest turn shows, and return the
+        changes as ``[(job, state, outcome)]`` for the content service's copy.
+
+        A retired turn with no diagnostic finished its job; a member's or an administrator's stop stopped it; any
+        other diagnostic failed it with that code. A crashed attempt waits as resume_pending. A queued job past its
+        run time expires, and its queued turn is canceled. A job with no turn is left to its wake."""
+        from .denials import CATALOG
+        binding = owner_checked(owner)
+        now = float(self.wall())
+        changes = []
+        with self.workspace_lock(owner), self.transaction(owner):
+            seen = set()
+            for row in self._execute(AdmissionOperation.JOB_TURNS_SELECT, (binding,)).fetchall():
+                if row['id'] in seen or row['turn'] is None:
+                    continue
+                seen.add(row['id'])
+                state, outcome = row['state'], None
+                code = json.loads(row['diagnostic']).get('code') if row['diagnostic'] else None
+                if row['turn_state'] in ('retired', 'canceled'):
+                    state = ('finished' if code is None and row['turn_state'] == 'retired'
+                             else 'stopped' if code in STOP_CODES or code is None else 'failed')
+                    outcome = code if state == 'failed' else None
+                elif row['turn_state'] == 'queued' and row['state'] == 'running':
+                    state = 'resume_pending'
+                elif (row['turn_state'] == 'queued' and row['state'] == 'queued'
+                        and now - row['created'] > json.loads(row['limits'])['run_seconds']):
+                    self._execute(AdmissionOperation.REJECT_QUEUED_UPDATE, (row['turn'],))
+                    state, outcome = 'expired', 'job-time-limit'
+                if state == row['state']:
+                    continue
+                if state not in JOB_TRANSITIONS[row['state']] or outcome is not None and outcome not in CATALOG:
+                    state, outcome = 'failed', 'turn-failed'
+                self._execute(AdmissionOperation.JOB_STATE_UPDATE, (
+                    state, now if state == 'running' else None, now if state in JOB_ENDED else None, outcome,
+                    row['id'], binding, row['state']))
+                changes.append((row['id'], state, outcome))
+        return changes
 
     def reserve_repair(self, owner, command, expected_generation, context=None):
         """Reserve the workspace slot for a generation-bound repair command."""

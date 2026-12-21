@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event
+import time
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -551,7 +552,7 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         with self.assertRaises(ProviderDenied):
             self.queue.enqueue(self.owner, turns[0], {**self.context, 'message': str(uuid4())})
         self.queue.cancel(self.owner, turns[0])
-        self.enqueue()
+        turns.append(self.enqueue())
         # ADR 0316 phase 2: a job record retries and conflicts the same way, and only its owner sees it.
         job, agent, origin = (str(uuid4()) for _ in range(3))
         limits = {'run_seconds': 1800, 'spend_micros': 1_000_000, 'rounds': 50}
@@ -606,6 +607,36 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertEqual(self.queue.delete_ended_jobs(ended['ended'] - 1), 0)
         self.assertEqual(self.queue.delete_ended_jobs(ended['ended'] + 1), 1)
         self.assertIsNone(self.queue.job(self.owner, job))
+        # ADR 0316 section 3: a job's turn is background. Its admission runs the job and counts the attempt; the
+        # settlement copies the end of its turn to the job, and a queued job past its run time expires.
+        for turn in turns[1:]:
+            self.queue.cancel(self.owner, turn)
+        for job, end in ((str(uuid4()), 'finished'), (str(uuid4()), 'turn-failed'), (str(uuid4()), 'expired')):
+            create()
+            message = str(uuid4())
+            context = {**self.context, 'conversation': str(uuid4()), 'message': message}
+            for flags in ({}, {'background': True, 'read_only': True}):
+                with self.subTest(flags=flags), self.assertRaises(ProviderDenied):
+                    self.queue.enqueue(self.owner, message, context, job=job, **flags)
+            self.assertEqual(self.queue.enqueue(self.owner, message, context, background=True, job=job), 'queued')
+            with self.assertRaises(ProviderDenied):
+                self.queue.enqueue(self.owner, message, context, background=True, job=str(uuid4()))
+            if end == 'expired':
+                with patch.object(self.queue, 'wall', lambda: time.time() + 1801):
+                    self.assertEqual(self.queue.settle_jobs(self.owner), [(job, 'expired', 'job-time-limit')])
+                self.assertEqual(self.turn_row(message)['state'], 'canceled')
+                continue
+            self.assertEqual(self.queue.settle_jobs(self.owner), [])
+            claim = self.queue.acquire(self.owner, 'bot')
+            self.assertEqual((claim['slot'], self.queue.job(self.owner, job)['state'],
+                              self.queue.job(self.owner, job)['attempts']), (message, 'running', 1))
+            if end != 'finished':
+                self.queue.record_failure(self.owner, message, {'code': end})
+            self.retired.add(claim['slot'])
+            self.queue.retire(self.owner, claim['slot'])
+            self.assertEqual(self.queue.settle_jobs(self.owner),
+                             [(job, 'finished', None) if end == 'finished' else (job, 'failed', end)])
+            self.assertEqual(self.queue.settle_jobs(self.owner), [])
 
     def test_two_connections_cannot_claim_same_workspace(self):
         self.enqueue()

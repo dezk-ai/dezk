@@ -44,7 +44,7 @@ class TurnsTranscriptsMixin:
                routine=None, agent=None, hop=None, spoken=False):
         identifier(request)
         bounded_text(text, MESSAGE_LIMIT)
-        if origin not in (None, 'schedule', 'room', *READ_ONLY_ORIGINS):
+        if origin not in (None, 'schedule', 'room', 'job', *READ_ONLY_ORIGINS):
             raise ProviderDenied('Invalid turn origin.')
         record = {'text': text, 'request': request}
         if (agent is not None) != (origin in READ_ONLY_ORIGINS):

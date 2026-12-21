@@ -1,5 +1,7 @@
 """Schedule wake, continuation, reconciliation, and agent-message handlers for ``ConversationService``."""
 
+import uuid
+
 from . import _cs
 
 # ADR 0131: the host diagnostics that mean a turn stopped at its time or round
@@ -50,12 +52,15 @@ class ScheduleAndMessageMixin:
             if set(request) != {'action'}:
                 raise cs.ProviderDenied('Content operation denied.')
             self.reconcile_schedules()
-            return self.schedules.standing(self.wall()) + self.schedules.agent_messages_standing(self.wall())
+            return (self.schedules.standing(self.wall()) + self.schedules.agent_messages_standing(self.wall())
+                    + self.schedules.agent_jobs_standing(self.wall()))
         if action == 'schedule.bind':
             if set(request) != {'action', 'schedule', 'authority_digest', 'conversation'}:
                 raise cs.ProviderDenied('Content operation denied.')
             if self.schedules.agent_message(request['schedule']) is not None:
                 return self.schedules.agent_message_bind(request['schedule'], request['authority_digest'])
+            if self.schedules.agent_job(request['schedule']) is not None:
+                return self.schedules.agent_job_bind(request['schedule'], request['authority_digest'])
             return self.schedules.bind(request['schedule'], request['authority_digest'], request['conversation'])
         if action == 'schedule.continue':
             stops = cs.schedule_stops()
@@ -389,6 +394,105 @@ class ScheduleAndMessageMixin:
         cs.identifier(request['id'])
         cs.identifier(request['request'])
         return self.agent_message_wake(request)
+
+    # ADR 0316 section 3: the states that the host copies to a job's row; ``pending`` is the content service's own.
+    JOB_HOST_STATES = ('queued', 'running', 'resume_pending', 'finished', 'failed', 'stopped', 'expired')
+
+    def _handle_job(self, action, request):
+        """ADR 0316 section 3: ``job.due`` names each pending job under an authority that still stands, and each
+        unended job whose row the host should check; ``job.wake`` gives the host what it needs to queue one job's
+        turn and changes nothing; ``job.state`` copies the host's state of a job to its row."""
+        cs = _cs()
+        if self.schedules is None:
+            raise cs.ProviderDenied('Content operation denied.')
+        if action == 'job.due':
+            if set(request) != {'action'}:
+                raise cs.ProviderDenied('Content operation denied.')
+            return self.agent_jobs_due()
+        if action == 'job.wake':
+            if set(request) != {'action', 'id'} or self.bots is None:
+                raise cs.ProviderDenied('Content operation denied.')
+            cs.identifier(request['id'])
+            return self.agent_job_wake(request['id'])
+        if (not {'action', 'id', 'state'} <= set(request) <= {'action', 'id', 'state', 'outcome'}
+                or request['state'] not in self.JOB_HOST_STATES
+                or request.get('outcome') is not None and (type(request['outcome']) is not str
+                                                          or not 1 <= len(request['outcome']) <= 64)):
+            raise cs.ProviderDenied('Content operation denied.')
+        cs.identifier(request['id'])
+        return {'changed': self.schedules.agent_job_state(request['id'], request['state'],
+                                                          outcome=request.get('outcome'), now=self.wall())}
+
+    def agent_jobs_due(self):
+        """The unended jobs, each with its owner: a ``pending`` one only under a bound authority that still
+        stands. A pending job past its run time expires here; the host never saw it. A job that the host took
+        and did not settle by the end of its authority fails here, so that no job wakes its owner's host forever."""
+        cs = _cs()
+        due, now = [], self.wall()
+        for row in self.schedules.agent_job_rows():
+            run_seconds = cs.json.loads(row['limits'])['run_seconds']
+            if row['state'] == 'pending' and now >= row['created'] + run_seconds:
+                self.schedules.agent_job_state(row['id'], 'expired', outcome='job-time-limit', now=now)
+                continue
+            if now >= row['created'] + run_seconds + self.schedules.JOB_STANDING_GRACE:
+                self.schedules.agent_job_state(row['id'], 'failed', outcome='job-time-limit', now=now)
+                continue
+            owner = {'tenant': row['tenant'], 'subject': row['subject'], 'workspace': row['workspace']}
+            if row['state'] == 'pending':
+                found = self.access(row['authority_digest']) if row['authority_digest'] is not None else None
+                if found is None:
+                    continue
+                owner = found[0]['payload']['owner']
+                if owner['subject'] != row['subject'] or owner['tenant'] != row['tenant']:
+                    continue
+            due.append({'id': row['id'], 'state': row['state'], 'owner': owner})
+        return due
+
+    def agent_job_wake(self, job):
+        """Write a pending job's task as the first turn of its own hidden conversation, under the job's bound
+        authority, and return what the host needs to queue that turn: its owner and authority, the agent's current
+        version and the job's limits. A retry writes nothing new and gives the same answer."""
+        cs = _cs()
+        row = self.schedules.agent_job(job)
+        if row is None or row['state'] != 'pending' or row['authority_digest'] is None:
+            raise cs.ProviderDenied('Background job not due.')
+        found = self.access(row['authority_digest'])
+        if found is None:
+            raise cs.ProviderDenied('Background job authority unavailable.')
+        content = found[0]
+        owner = content['payload']['owner']
+        if owner['subject'] != row['subject'] or owner['tenant'] != row['tenant']:
+            raise cs.ProviderDenied('Background job owner conflicts.')
+        try:
+            version = self.bots.current(owner, row['agent'])['bot_version']
+        except cs.ProviderDenied:
+            # A suspended or deleted agent takes no turn.
+            self.schedules.agent_job_state(job, 'failed', outcome='agent-unavailable', now=self.wall())
+            raise
+        if row['job_turn'] is None:
+            access, default = found[1], self.default_bot(owner)
+            store = self.open_conversation(owner['tenant'], authorize=access.authorize,
+                                           resolve_key=access.resolve_key, owner=owner)
+            try:
+                request = str(uuid.uuid5(uuid.UUID(job), 'task'))
+                # An earlier attempt that stored the turn is this wake's turn, so no attempt adds a conversation.
+                earlier = store.submitted(owner['subject'], request)
+                if earlier is None:
+                    hidden = store.create(owner['subject'], bot=None if row['agent'] == default else row['agent'],
+                                          default_bot=default, active=False)
+                    earlier = (hidden, store.submit(owner['subject'], hidden, request, store.agent_job_task(row),
+                                                    origin='job'))
+            finally:
+                store.close()
+            self.schedules.agent_job_woken(job, *earlier)
+            row = self.schedules.agent_job(job)
+            if row['job_turn'] != earlier[1]:
+                raise cs.ProviderDenied('Background job conflicts.')
+        self.consumer.check(content)
+        return {'job': job, 'message': row['job_turn'], 'conversation': row['job_conversation'], 'owner': owner,
+                'agent': row['agent'], 'origin_conversation': row['conversation'],
+                'limits': cs.json.loads(row['limits']), 'session_digest': row['authority_digest'],
+                'permission_revision': content['payload']['permission_revision'], 'bot_version': version}
 
     def _handle_schedule_action(self, action, request, owner, content):
         # The owner's view of the bot's pending schedules (ADR 0042): host

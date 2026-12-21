@@ -9,7 +9,7 @@ import threading
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 from uuid import uuid4
 
 from .room_admission import DEFAULT_BOUND, BoundedAdmissions
@@ -131,12 +131,14 @@ class RuntimeAdmissionTests(TestCase):
         known, absent = self.fields(), self.fields()
         router = SimpleNamespace(hosts={known['workspace']: object()}, due=Mock())
         admit = Mock()
+        # ADR 0316 section 3: a background job waits for the next read in the same way.
         with patch.object(self.runtime.asyncio, 'to_thread', new_callable=AsyncMock,
-                          return_value=[{'owner': known}, {'owner': absent}]) as read:
+                          side_effect=[[{'owner': known}, {'owner': absent}], [{'owner': known}]]) as read:
             asyncio.run(self.runtime.admit_agent_messages(self.target, router, admit))
-        read.assert_awaited_once_with(self.runtime.rpc, self.target['socket'], {'action': 'message.due'},
-                                      expected_uid=123)
-        router.due.assert_called_once_with(known)
+        self.assertEqual(read.await_args_list, [
+            call(self.runtime.rpc, self.target['socket'], {'action': action}, expected_uid=123)
+            for action in ('message.due', 'job.due')])
+        self.assertEqual(router.due.call_args_list, [call(known), call(known)])
         admit.assert_called_once_with(absent, room=False)
         # The poll reads all due work every DUE_SECONDS; a room-due notice reads the room
         # turns at once and once more a second later. A notice for another key reads nothing.

@@ -510,6 +510,18 @@ class ConversationOperation(Enum):
         'message,state,created,nonce,ciphertext,workspace,run,session_digest,permission_revision,sender_name,'
         "target_name) VALUES (%(tenant)s,%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,%(p5)s,%(p6)s,'pending',%(p7)s,"
         '%(p8)s,%(p9)s,%(p10)s,%(p11)s,%(p12)s,%(p13)s,%(p14)s,%(p15)s)')
+    # ADR 0316 section 3: the jobs of one delegate_task call, and the unended jobs of one agent.
+    AGENT_JOB_CALL_SELECT = (
+        'SELECT id,task_index FROM agent_jobs WHERE tenant=%(tenant)s AND subject=%(p0)s AND message=%(p1)s AND '
+        'call=%(p2)s ORDER BY task_index')
+    AGENT_JOB_ACTIVE_COUNT = (
+        "SELECT count(*) FROM agent_jobs WHERE tenant=%(tenant)s AND subject=%(p0)s AND agent=%(p1)s AND state IN "
+        "('pending','queued','running','resume_pending')")
+    AGENT_JOB_INSERT = (
+        'INSERT INTO agent_jobs (tenant,id,subject,workspace,agent,conversation,message,call,task_index,nonce,'
+        'ciphertext,limits,state,run,session_digest,permission_revision,created) VALUES '
+        "(%(tenant)s,%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,%(p5)s,%(p6)s,%(p7)s,%(p8)s,%(p9)s,%(p10)s,'pending',"
+        '%(p11)s,%(p12)s,%(p13)s,%(p14)s)')
     # ADR 0275: an entry is stored in the transaction of its write, within the turn budget.
     DELIVERY_TURN_ENTRY_INSERT = (
         'INSERT INTO delivery_turn_entries (tenant,entry,turn,operation,round,position,digest,result_digest,'

@@ -1382,6 +1382,64 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertEqual(host('message.due'), [])
             self.assertEqual(states()[expiring], 'expired')
             vars(service.content).pop('wall')
+            # ADR 0316 section 3: a background delegation queues one job for each task. Each job has a hidden
+            # conversation and a task turn, and takes its own standing authority; the same call again changes nothing.
+            service.content.wall = time.time
+            job_call, tasks = str(uuid4()), [{'goal': 'Read the logs.'}, {'goal': 'Count the files.', 'context': 'In /w.'}]
+            start = lambda call=job_call, tasks=tasks: self.model.content(
+                grant, 'agent.job', schema=1, round=1, call=call, tasks=tasks)
+            queued = start()
+            self.assertEqual((queued['status'], [item['task_index'] for item in queued['jobs']]), ('queued', [0, 1]))
+            self.assertEqual(start(), queued)
+            jobs = [item['job'] for item in queued['jobs']]
+            job_rows = lambda: {row[0]: tuple(row[1:]) for row in self.content_rows(
+                'SELECT id,state,job_conversation,job_turn,outcome FROM agent_jobs')}
+            self.assertEqual(job_rows(), dict.fromkeys(jobs, ('pending', None, None, None)))
+            self.assertNotIn(b'Count the files', b''.join(bytes(row[0]) for row in self.content_rows(
+                'SELECT ciphertext FROM agent_jobs')))
+            self.assertEqual(host('job.due'), [])
+            for job in jobs:
+                self.assertIn(job, [item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)])
+                bind(job)
+            self.assertEqual([(item['id'], item['state']) for item in host('job.due')], [(job, 'pending') for job in jobs])
+            woken = host('job.wake', id=jobs[1])
+            self.assertEqual(host('job.wake', id=jobs[1]), woken)
+            self.assertEqual((woken['conversation'], woken['message']), job_rows()[jobs[1]][1:3])
+            self.assertEqual((woken['origin_conversation'], woken['session_digest'], woken['limits']['run_seconds']),
+                             (conversation, authority, 1800))
+            self.assertNotEqual(woken['conversation'], conversation)
+            self.assertNotIn(woken['conversation'], [item.get('id', item.get('conversation')) for item in self.user('conversations')])
+            # The member's history refuses the hidden conversation; the store holds the job's task turn.
+            with self.assertRaisesRegex(ProviderDenied, 'not found'):
+                self.user('history', conversation=woken['conversation'])
+            access = service.content.access(authority)[1]
+            hidden = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
+                                                       resolve_key=access.resolve_key)
+            try:
+                shown = hidden.history(grant['owner']['subject'], woken['conversation'])
+            finally:
+                hidden.close()
+            self.assertEqual([(turn['origin'], turn['message']) for turn in shown], [('job', woken['message'])])
+            self.assertEqual(shown[0]['text'], 'Count the files.\n\nContext from the main agent:\nIn /w.')
+            # The host's copy of its state; an ended job keeps its end, and job.due no longer names it.
+            for state in ('queued', 'running', 'finished', 'running'):
+                host('job.state', id=jobs[1], state=state)
+            self.assertEqual((job_rows()[jobs[1]][0], [item['id'] for item in host('job.due')]), ('finished', jobs[:1]))
+            with self.assertRaises(ProviderDenied):
+                host('job.state', id=jobs[0], state='pending')
+            # A busy agent refuses a new job; a job that never started expires after its run time.
+            with patch.object(ConversationStore, 'AGENT_JOBS_UNENDED', 1):
+                self.assertEqual(start(call=str(uuid4())), {'status': 'refused', 'reason': 'busy'})
+            with patch.object(service.content, 'wall', lambda: time.time() + 1801):
+                self.assertEqual(host('job.due'), [])
+            self.assertEqual((job_rows()[jobs[0]][0], job_rows()[jobs[0]][3]), ('expired', 'job-time-limit'))
+            # A job that the host took and never settled fails at the end of its authority.
+            taken = start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job']
+            host('job.state', id=taken, state='running')
+            for late, listed in ((1801, [taken]), (1800 + 3601, [])):
+                with patch.object(service.content, 'wall', lambda late=late: time.time() + late):
+                    self.assertEqual([item['id'] for item in host('job.due')], listed)
+            self.assertEqual((job_rows()[taken][0], job_rows()[taken][3]), ('failed', 'job-time-limit'))
             # Stop on the starting turn cancels a message that has not started.
             stopped = send(web)['delivery']
             self.user('cancel', conversation=conversation, message=self.context['message'])
