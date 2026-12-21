@@ -287,18 +287,6 @@ class GatewayBackend:
         rpc(self.audit_socket, {'action': 'annotate', 'event': event, 'metadata': metadata})
         rpc(self.audit_socket, {'action': 'finish', 'event': event, 'outcome': 'created' if confirmed else 'denied'})
 
-    def reserve_renewal(self, binding, grant):
-        return rpc(self.audit_socket, {'action': 'reserve', 'metadata': launch_record('desktop-renewal', {
-            'owner': binding['owner'], 'attachment': grant['attachment'], 'window': grant['window'],
-            'generation': grant['generation'], 'sequence': grant['sequence'],
-            'expires_at': grant['expires_at'], 'eligibility_revision': grant['eligibility_revision']}, getattr(self, 'launch_composer', None))})
-
-    def finish_renewal(self, event, grant, confirmed):
-        rpc(self.audit_socket, {'action': 'annotate', 'event': event,
-                               'metadata': {'observed': 'confirmed' if confirmed else 'uncertain'}})
-        rpc(self.audit_socket, {'action': 'finish', 'event': event,
-                               'outcome': 'created' if confirmed else 'denied'})
-
     def renew_node_desktop(self, placement, payload):
         state = self.store.inspect(self.owner(placement))
         if (state['state'] != 'running' or state['owner'] != placement['owner']

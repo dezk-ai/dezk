@@ -399,7 +399,6 @@ class HostExperiment:
         audit_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
         os.chown(audit_dir, self.audit_uid, self.custody_uid)
         self.null_audit = serve_null_audit(self.audit_config['socket'], uid=self.audit_uid, gid=self.custody_uid)
-        self.tenant_names = {}
         creation = getattr(self, '_fresh_current_creation', None)
         if creation is not None:
             # A fresh preparation is sealed once the services have started.

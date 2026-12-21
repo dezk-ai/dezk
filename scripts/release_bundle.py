@@ -38,7 +38,6 @@ MANIFEST_FIELDS_2 = MANIFEST_FIELDS | {'version', 'built_at'}
 FILES_FT = ('python-ft.tar.gz', 'wheels-ft.tar.gz')
 PYTHON_FT_DIR = 'cpython-3.14.7-linux-x86_64-gnu-freethreaded'
 # The python-build-standalone freethreaded archive (owner answer 1), pinned as ROOT_SHA pins the guest image.
-PYTHON_FT_ARCHIVE = 'cpython-3.14.7+20260901-x86_64-unknown-linux-gnu-freethreaded-install_only_stripped.tar.gz'
 PYTHON_FT_ARCHIVE_SHA = '0b3b601668f43582f6cdb1c49664a328ea4c48619fe0fd246416b56420965b92'
 CONTENT_REQUIREMENTS = 'scripts/content_runtime_requirements.txt'
 CONTENT_BUILD_REQUIREMENTS = 'scripts/content_build_requirements.txt'
@@ -1295,7 +1294,7 @@ def main(edition=OPEN, description=__doc__):
     builder.add_argument('--commit', required=True)
     builder.add_argument('--python-tree', type=Path, required=True)
     builder.add_argument('--python-ft-archive', type=Path,
-                         help='ADR 0279 release amendment: the python-build-standalone archive PYTHON_FT_ARCHIVE.')
+                         help='ADR 0279 release amendment: the pinned python-build-standalone free-threaded archive.')
     builder.add_argument('--guest-image', type=Path, required=True)
     builder.add_argument('--kernel', type=Path, required=True)
     builder.add_argument('--output', type=Path, required=True)

@@ -403,8 +403,6 @@ class TurnBridge:
                                   for entry in self.turn.get("plugins", ()))
         # The loaded plugins' declarations; set once the agent is built.
         self.plugin_tools = ()
-        # ADR 0230: the proxy MCP tools Hermes registered; set once the agent is built.
-        self.proxy_mcp_names = frozenset()
         self.sensor = GuestObservationSensor(
             connection, sequence_start=self.turn.get("observation_sequence_start", 1))
         console("")
@@ -419,15 +417,6 @@ class TurnBridge:
         self._fatal_error = None
         self._own_round = 0
 
-    @property
-    def _round(self):
-        """The next round number of the turn."""
-        return self._turn_state["round"]
-
-    @_round.setter
-    def _round(self, value):
-        self._turn_state["round"] = value
-
     def plugins_loaded(self, company):
         """ADR 0096: keep the loaded plugins' declarations and report each outcome."""
         self.plugin_tools = tuple(company.declarations)
@@ -435,7 +424,7 @@ class TurnBridge:
             self.sensor.report_plugins(1, company.loads)
 
     def proxy_mcp_loaded(self, names):
-        """ADR 0230: keep the tool names Hermes registered in the
+        """ADR 0230: validate the tool names Hermes registered in the
         ``mcp-<label>`` toolsets of this turn's ``mcp_servers``."""
         names = frozenset(names)
         if not self.turn.get("mcp_servers") and names:
@@ -443,7 +432,6 @@ class TurnBridge:
         if any(not isinstance(name, str) or not name.startswith("mcp__")
                or NAME_PATTERN.fullmatch(name) is None for name in names):
             raise HostProtocolError("Unsupported local tool surface.")
-        self.proxy_mcp_names = names
 
     @property
     def cache_label(self):
