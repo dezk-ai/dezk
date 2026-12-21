@@ -1470,10 +1470,28 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.assertEqual([index for index, action in enumerate(actions) if 'omitted_after' in action], [31])
         self.assertEqual(actions[31]['omitted_after'], 8)
         self.assertEqual([action['call_id'] for action in actions[32:]], ids[-32:])
-        self.submit('later question')
+        later = self.submit('later question')
         limited = self.store.history(self.subject, self.conversation, cursor=2)
         self.assertEqual(len(limited[0]['actions']), 64)
         self.assertEqual(limited[1]['actions'], [])
+        self.store.finish(self.subject, self.conversation, message, 'completed')
+        self.store.finish(self.subject, self.conversation, later, 'completed')
+        # A todo_list call in the elided middle is preserved so live plan progress keeps updating past 64 actions.
+        todo_message = self.submit('plan across many steps')
+        self.store.begin_agent_turn(self.subject, self.conversation, todo_message)
+        todo_payload = {'todos': [{'id': '1', 'content': 'Keep plan visible', 'status': 'in_progress'}]}
+        todo_id = str(uuid4())
+        for seq in range(72):
+            if seq == 35:
+                self.store.append_agent_record(self.subject, self.conversation, todo_message, seq, 1, 'host-observed',
+                    {'type': 'tool_call', 'id': todo_id, 'name': 'todo_list', 'arguments': todo_payload})
+            else:
+                self.store.append_agent_record(self.subject, self.conversation, todo_message, seq, 1, 'host-observed',
+                    {**call, 'id': str(uuid4())})
+        todo_actions = self.store.history(self.subject, self.conversation)[-1]['actions']
+        self.assertEqual(len(todo_actions), 64)
+        self.assertEqual(sum(action.get('omitted_after', 0) for action in todo_actions), 8)
+        self.assertTrue(any(action['name'] == 'todo_list' and action['call_id'] == todo_id for action in todo_actions))
 
     def test_agent_tool_results_match_one_outstanding_observed_call(self):
         message = self.submit()

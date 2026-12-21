@@ -327,12 +327,47 @@ class EvidenceFinishMixin:
                 summary['provenance'] = self.provenance_summary(label)
             summaries.append(summary)
         # A long turn keeps its first and its last steps, so the owner sees how it ended.
-        # The gap follows the last kept first step; the frontend numbers the later steps after it.
+        # Preserve the newest accepted todo_list call from the middle if the tail has none
+        # so the live plan progress stays visible past ACTION_HISTORY_LIMIT actions.
         omitted = max(0, len(summaries) - ACTION_HISTORY_LIMIT)
         if omitted:
             head = ACTION_HISTORY_LIMIT // 2
-            summaries = (summaries[:head - 1] + [{**summaries[head - 1], 'omitted_after': omitted}]
-                         + summaries[head + omitted:])
+            bridge = summaries[head - 1]
+            middle = summaries[head:head + omitted]
+            tail = summaries[head + omitted:]
+
+            def _accepted_todo(items, later_items):
+                refused = set()
+                for entry in reversed(items + later_items):
+                    if entry.get('name') != 'todo_list':
+                        continue
+                    try:
+                        payload = json.loads(entry.get('text', ''))
+                    except (ValueError, TypeError):
+                        continue
+                    if entry.get('type') != 'tool_call' and isinstance(payload, dict) and payload.get('error') and entry.get('call_id'):
+                        refused.add(entry['call_id'])
+                for idx in range(len(items) - 1, -1, -1):
+                    entry = items[idx]
+                    if entry.get('name') != 'todo_list' or entry.get('type') != 'tool_call':
+                        continue
+                    if entry.get('call_id') and entry['call_id'] in refused:
+                        continue
+                    try:
+                        payload = json.loads(entry.get('text', ''))
+                    except (ValueError, TypeError):
+                        continue
+                    if isinstance(payload, dict) and isinstance(payload.get('todos'), list):
+                        return idx
+                return None
+
+            todo_idx = _accepted_todo(middle, tail) if _accepted_todo(tail, []) is None else None
+            if todo_idx is not None:
+                kept_bridge = {**bridge, 'omitted_after': todo_idx} if todo_idx > 0 else bridge
+                kept_todo = {**middle[todo_idx], 'omitted_after': omitted - todo_idx}
+                summaries = summaries[:head - 1] + [kept_bridge, kept_todo] + tail[1:]
+            else:
+                summaries = summaries[:head - 1] + [{**bridge, 'omitted_after': omitted}] + tail
         return summaries
 
     def connector_health(self, cipher, subject, conversation, message):

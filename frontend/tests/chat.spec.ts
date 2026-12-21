@@ -1523,6 +1523,11 @@ test('a running turn offers one animated activity disclosure for its recorded de
   await expect(live).toHaveText('Now · Step 1 · Opened a web page');
   await expect(live).toBeHidden();
   await expect(activity.locator('.toolchips-header')).not.toBeVisible();
+  // Collapsed, the running box surfaces the active phase and recent paired trail without needing to expand.
+  const statusText = page.locator('.run-status-text');
+  await expect(statusText).toHaveText('Opening a web page · https://portal.example.com/');
+  await expect(page.locator('.run-trail-row')).toHaveCount(1);
+  await expect(page.locator('.run-trail-row')).toHaveClass(/is-running/);
   // Stop is in the place of Send; a typed next message brings Send back beside it.
   // The owner (2026-11-17): only there, and in the alert colour.
   await expect(page.locator('.chat-turn').getByRole('button', {name: 'Stop'})).toHaveCount(0);
@@ -1573,12 +1578,27 @@ test('a running turn offers one animated activity disclosure for its recorded de
   const lefts = await ticks.evaluateAll(items => items.map(item => item.getBoundingClientRect().left));
   expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
   expect(new Set(lefts).size).toBe(4);
-  // A cancelled item does not count; with a plan the bar fills to the plan's own count, not a time estimate.
+  // A cancelled item does not count; with a plan the bar fills to the plan's own count, and the live checklist stays visible.
   await expect(page.locator('.run-box-plan')).toHaveText('Plan 1 of 3 done · Draft the summary');
+  await expect(page.locator('.run-plan-list .run-plan-item')).toHaveText([
+    '✓Read the portal', '●Draft the summary', '○Send it',
+  ]);
   const bar = page.getByRole('progressbar', {name: 'Working'});
   await expect(bar).toHaveAttribute('aria-valuenow', '1');
   await expect(bar).toHaveAttribute('aria-valuemax', '3');
   await expect(bar.locator('.run-bar-done')).toHaveAttribute('style', /width: 33\./);
+  // Collapsing the details shows the status dot with reduced-motion off and surfaces Thinking once calls settle.
+  await activity.locator('summary').click();
+  await expect(statusText).toHaveText(/gitlab-mcp · get repository tree.*\(\+3 more\)/);
+  await expect(page.locator('.run-status-dot')).toHaveCSS('animation-name', 'none');
+  await expect(statusText).toHaveCSS('animation-name', 'none');
+  await expect(page.locator('.run-trail-row')).toHaveCount(3);
+  (turns[0] as any).actions.push(
+    {type: 'tool_result', round: 1, name: 'browser.navigate', origin: 'host-observed', text: 'ok'},
+    {type: 'tool_result', round: 2, name: 'todo_list', origin: 'host-observed', call_id: 'plan', text: '{"ok":true}'},
+    {type: 'tool_result', round: 3, name: 'connector.mail.search', origin: 'host-observed', text: 'ok'},
+    {type: 'tool_result', round: 4, name: 'mcp__gitlab-mcp__get_repository_tree', origin: 'host-observed', text: 'ok'});
+  await expect(statusText).toHaveText('Thinking · Draft the summary');
   turns[0] = {...turns[0], state: 'retired', outcome: 'completed', chunks: ['Done.']};
   await expect(page.getByText('Done.', {exact: true})).toBeVisible();
   await expect(activity).toHaveCount(0);
