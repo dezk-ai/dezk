@@ -12,6 +12,8 @@ import {useSyncExternalStore} from 'react';
 export type RailSection = 'rooms' | 'menu' | 'list';
 const SECTIONS: RailSection[] = ['rooms', 'menu', 'list'];
 const ROOMS_ATTRIBUTE = 'railRooms';
+// The menu state last announced, so a resize that changes the unchosen default updates the toggles.
+let menuCollapsed: boolean | null = null;
 // Below this height the menu starts compact unless the viewer chose otherwise,
 // so the bot list keeps a usable number of rows.
 export const SHORT_WINDOW = 760;
@@ -42,12 +44,13 @@ function apply() {
   const root = document.documentElement;
   const rooms = railCollapsed('rooms');
   if (rooms) root.dataset[ROOMS_ATTRIBUTE] = 'collapsed'; else delete root.dataset[ROOMS_ATTRIBUTE];
+  menuCollapsed = railCollapsed('menu');
   const list = railCollapsed('list');
   if (list) root.dataset.railList = 'collapsed'; else delete root.dataset.railList;
   if (splitFold) root.dataset.railSplit = 'fold'; else delete root.dataset.railSplit;
   if (!list && !splitFold) delete root.dataset.railFlyout;
   for (const section of SECTIONS) {
-    const collapsed = section === 'rooms' ? rooms : section === 'list' ? list || splitFold : railCollapsed('menu');
+    const collapsed = section === 'rooms' ? rooms : section === 'list' ? list || splitFold : menuCollapsed;
     for (const button of document.querySelectorAll<HTMLElement>(`[data-rail-toggle="${section}"]`)) {
       button.setAttribute('aria-expanded', String(!collapsed));
       button.dataset.railTooltip = railToggleTip(section, collapsed, section === 'list' && railFlyout());
@@ -149,4 +152,6 @@ if (typeof document !== 'undefined' && document.documentElement && typeof docume
     const choice = target?.closest('.bot-item, [role="treeitem"]:not([aria-expanded])');
     if (!rail || choice && !choice.closest('#rail-files')) setRailFlyout(false);
   });
+  // Only the unchosen menu default depends on the window height.
+  window.addEventListener('resize', () => { if (railCollapsed('menu') !== menuCollapsed) apply(); });
 }

@@ -21,6 +21,7 @@ class RetirementBlocker(Enum):
     PENDING = 'pending'
     UNRESOLVED = 'unresolved'
     AUDIT = 'audit'
+    HOLD = 'hold'
     RETENTION = 'retention'
 
 

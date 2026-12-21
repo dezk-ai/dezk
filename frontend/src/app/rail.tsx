@@ -4,7 +4,7 @@ import {createPortal} from 'react-dom';
 import type {Bootstrap} from '../app-types';
 import {SharedApps} from '../bots';
 import {NavGlyph, NavIcon, type NavIconDrawn, type NavIconName} from '../nav-icons';
-import {closeRailList, setRailCollapsed, setRailFlyout, setRailView, useRailFlyout, useRailFolded, type RailView} from '../rail-sections';
+import {closeRailList, setRailCollapsed, setRailFlyout, setRailView, useRailFlyout, useRailFolded, useRailSection, type RailView} from '../rail-sections';
 import type {Drawer, Tab} from '../route';
 import {SetupBadge} from '../setup-todos';
 import {RailFiles} from '../workspace-files';
@@ -185,6 +185,7 @@ export function NavigationRail({
   roomOpen, assistantOpen, drawer, tab, companyTabs, companyTab, peopleTabs, peoplePage,
   railTabs, drawers, rails, alertUnread, onOpen, onToggleDrawer, onClose, onSetTab, onOpenFiles,
 }: NavigationRailProps) {
+  const menuCollapsed = useRailSection('menu');
   // The Company group shows only the entries this member's capabilities open (ADR 0178).
   const company = Boolean(member) || drawers.length > 0 || shell.settings || Boolean(shell.activity);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -252,8 +253,9 @@ export function NavigationRail({
     {shell.rooms && <div id="room-rail" className="room-rail"></div>}
     {member && <SharedApps/>}
     {filesRail && <RailFiles csrf={csrf}/>}
-    {/* data-phone keeps the strip's icon column, which the stylesheet places, to the wide rail. */}
-    <div id="rail-menu" className="rail-bottom" data-phone={phone ? '' : undefined}>
+    {/* data-icon-menu is the folded menu on short windows (<760px) where a pointer can hover for names;
+      * data-phone keeps the strip's icon column, which the stylesheet places, to the wide rail. */}
+    <div id="rail-menu" className="rail-bottom" data-phone={phone ? '' : undefined} data-icon-menu={menuFolds && menuCollapsed ? '' : undefined}>
       {/* My Work names the first group; screen readers keep its heading while the strip hides it. */}
       <div className="rail-menu-head"><span className="eyebrow rail-group-name" id="rail-work-name">My Work</span></div>
       <div className="rail-group" data-rail-group="work" role="group" aria-labelledby="rail-work-name">
