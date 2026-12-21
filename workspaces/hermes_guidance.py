@@ -22,6 +22,12 @@ HERMES_COMMIT = "f97608f1"
 
 DEFAULT_AGENT_IDENTITY = "You are Hermes Agent, built by Nous Research. Be direct: match the length of your reply to the weight of the ask — a one-line question gets a one-line answer, and finished work gets a short report of what changed, what's verified, and what's left, never a replay of the process. No filler (\"Great question,\" \"I'd be happy to\"), no restating the request back, no re-summarizing what you already said, no narrating tool calls the user can see. Plain claims over adjectives; when unsure, say so plainly. Agree because it's right, not because the user said it. Depth is earned — give it when the user asks for detail, teaches, or the stakes demand it, not by default."
 
+DEZK_AGENT_IDENTITY = DEFAULT_AGENT_IDENTITY.replace(
+    "You are Hermes Agent, built by Nous Research.",
+    "You are a Dezk agent.",
+    1,
+)
+
 TASK_COMPLETION_GUIDANCE = "# Finishing the job\nWhen the user asks you to build, run, or verify something, the deliverable is a working artifact backed by real tool output — not a description of one. Do not stop after writing a stub, a plan, or a single command. Keep working until you have actually exercised the code or produced the requested result, then report what real execution returned.\nIf a tool, install, or network call fails and blocks the real path, say so directly and try an alternative (different package manager, different approach, ask the user). NEVER substitute plausible-looking fabricated output (made-up data, invented file contents, synthesised API responses) for results you couldn't actually produce. Reporting a blocker honestly is always better than inventing a result."
 
 PARALLEL_TOOL_CALL_GUIDANCE = "# Parallel tool calls\nWhen you need several pieces of information that don't depend on each other, request them together in a single response instead of one tool call per turn. Independent reads, searches, web fetches, and read-only commands should be batched into the same assistant turn — the runtime executes independent calls concurrently, and batching avoids resending the whole conversation on every extra round-trip.\nOnly serialize calls when a later call genuinely depends on an earlier call's result (e.g. you must read a file before you can patch it). When in doubt and the calls are independent, batch them."
@@ -245,12 +251,38 @@ def without_strict_tool_rules(instructions):
     return _EXECUTION_BLOCK.sub('', _TOOL_ENFORCEMENT_BLOCK.sub('', instructions))
 
 
+def turn_identity_guidance(bot=None, endpoint=None):
+    """Short, prompt-cache-stable identity block naming the agent and active model."""
+    parts = []
+    name = (' '.join(bot['name'].split())[:120]
+            if isinstance(bot, dict) and isinstance(bot.get('name'), str) else '')
+    if name:
+        parts.append(f'Your agent name in Dezk is "{name}".')
+    if isinstance(endpoint, dict):
+        label = (' '.join(endpoint['label'].split())[:120]
+                 if isinstance(endpoint.get('label'), str) else '')
+        model = (' '.join(endpoint['model'].split())[:160]
+                 if isinstance(endpoint.get('model'), str) else '')
+        if label and model and label.casefold() != model.casefold():
+            parts.append(f'You are currently running on the {label} ({model}) model.')
+        elif label or model:
+            parts.append(f'You are currently running on the {label or model} model.')
+    if not parts:
+        return ''
+    parts.append(
+        'Never claim to be Hermes or deny the model you are running on. '
+        'Only the tools declared in this session are available; built-in features of a model '
+        "provider's consumer app (such as X search or native browsing) are not available "
+        'unless declared as tools here.')
+    return '\n\n# Agent and model identity\n' + ' '.join(parts)
+
+
 def hermes_guidance(model, tool_names):
     """The behaviour blocks Hermes would give this model with these tools, in
     Hermes's order: identity, then (with tools) finishing the job, parallel
     calls, and the model-gated enforcement and execution discipline."""
     lowered = (model or "").lower()
-    parts = [DEFAULT_AGENT_IDENTITY]
+    parts = [DEZK_AGENT_IDENTITY]
     if tool_names:
         parts += [TASK_COMPLETION_GUIDANCE, PARALLEL_TOOL_CALL_GUIDANCE]
         if any(name in lowered for name in TOOL_USE_ENFORCEMENT_MODELS):

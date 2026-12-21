@@ -24,6 +24,10 @@ class WorkspaceContextGuidanceTests(TestCase):
             platform = module.prompt_parts(False, True, False)[1]
         self.assertNotIn('device.', platform)
         self.assertIn(' act in the VM, not the user\'s computer. To show a file you made in the VM, ', platform)
+        connector = module.connector_platform()
+        for text in (platform, connector):
+            self.assertNotIn('say you are Hermes', text)
+            self.assertIn('private Dezk workspace agent', text)
 
 
 class ProactiveSavingGuidanceTests(TestCase):

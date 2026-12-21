@@ -6,7 +6,8 @@ from pathlib import Path
 
 from . import hermes_guidance as guidance
 from .hermes_guidance import (HERMES_COMMIT, TOOL_USE_ENFORCEMENT_GUIDANCE, OPENAI_MODEL_EXECUTION_GUIDANCE,
-                              DEFAULT_AGENT_IDENTITY, hermes_guidance, execution_guidance_text, without_strict_tool_rules)
+                              DEFAULT_AGENT_IDENTITY, DEZK_AGENT_IDENTITY, hermes_guidance,
+                              execution_guidance_text, turn_identity_guidance, without_strict_tool_rules)
 
 # The blocks that match the pinned Hermes source (formerly hermes_guidance.PINNED).
 PINNED = {name: getattr(guidance, name) for name in (
@@ -47,10 +48,24 @@ class HermesGuidanceTests(unittest.TestCase):
                 self.assertNotIn(GENERIC_LOOKUP, text)
 
     def test_guidance_follows_hermes_gating_and_names_the_agent(self):
+        self.assertTrue(DEFAULT_AGENT_IDENTITY.startswith('You are Hermes Agent, built by Nous Research.'))
         plain = hermes_guidance('claude-x', frozenset())
-        self.assertEqual(plain, DEFAULT_AGENT_IDENTITY)
+        self.assertEqual(plain, DEZK_AGENT_IDENTITY)
         qwen = hermes_guidance('qwen3-8b', frozenset({'terminal', 'read_file'}))
-        self.assertTrue(qwen.startswith('You are Hermes Agent, built by Nous Research.'))
+        self.assertTrue(qwen.startswith('You are a Dezk agent.'))
+        self.assertNotIn('Hermes Agent', qwen)
+        self.assertNotIn('Nous Research', qwen)
+        identity = turn_identity_guidance(
+            {'name': 'Daily   Brief\nAgent'},
+            {'label': 'Grok 4.7', 'model': 'x-ai/grok-4.7'},
+        )
+        self.assertIn('Your agent name in Dezk is "Daily Brief Agent".', identity)
+        self.assertIn('You are currently running on the Grok 4.7 (x-ai/grok-4.7) model.', identity)
+        self.assertIn('Never claim to be Hermes or deny the model you are running on.', identity)
+        deduped = turn_identity_guidance(None, {'label': 'grok-4.7', 'model': 'Grok-4.7'})
+        self.assertIn('You are currently running on the grok-4.7 model.', deduped)
+        self.assertNotIn('(Grok-4.7)', deduped)
+        self.assertEqual(turn_identity_guidance(None, None), '')
         self.assertIn(TOOL_USE_ENFORCEMENT_GUIDANCE, qwen)
         self.assertIn('# Execution discipline', qwen)
         self.assertNotIn('web_search', qwen)  # no such tool in the session
