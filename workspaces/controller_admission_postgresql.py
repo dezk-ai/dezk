@@ -1,19 +1,103 @@
 """Closed controller records with separate admission and dispatch transactions."""
 from contextlib import contextmanager
+from functools import cache
 import json
 import re
 
 from .controller_records import AdmissionOperation as Op, ControllerBinding
+from . import controller_execution_schema_generated as _schema_manifest
 from .controller_execution_schema import SCHEMA_POLICY, REFUSAL, FINGERPRINT
 from .content_operation_records import ContentRow, ContentRows
 from .errors import ProviderDenied
 from .runtime_postgresql_records import CheckedServiceRecords
+from .runtime_postgresql_schema import (
+    UnifiedServiceSchemaSpec,
+    detect_unified_service_schema,
+    unified_rls_policies,
+    verify_unified_service_schema_once,
+)
+
+_CONTROLLER_TABLES = tuple(sorted(_schema_manifest.COLUMNS))
+_CONTROLLER_CHILD_TABLES = tuple(table for table in _CONTROLLER_TABLES if table != 'configuration')
+_CONTROLLER_TABLE_PATTERN = re.compile(
+    r"('(?:''|[^'])*')|\bcontroller_execution\.(" + '|'.join(_CONTROLLER_TABLES) + r')\b'
+)
+
+_UNIFIED_CONTROLLER_EXECUTION_SPEC = UnifiedServiceSchemaSpec(
+    target_schema='node',
+    legacy_schema='controller_execution',
+    columns={
+        f'controller_execution_{table}': _schema_manifest.COLUMNS[table]
+        for table in _CONTROLLER_TABLES
+    },
+    table_privileges={
+        f'controller_execution_{table}': SCHEMA_POLICY.table_privileges[table]
+        for table in _CONTROLLER_TABLES
+    },
+    updates={
+        f'controller_execution_{table}': SCHEMA_POLICY.updates[table]
+        for table in _CONTROLLER_TABLES
+    },
+    policies=unified_rls_policies(
+        'controller_execution_configuration',
+        tuple(f'controller_execution_{table}' for table in _CONTROLLER_CHILD_TABLES),
+    ),
+    checked_functions=(
+        'controller_execution_preserve_coexisting_bots',
+        'controller_execution_preserve_configuration',
+        'controller_execution_preserve_fleet_admission',
+        'controller_execution_preserve_jobs',
+        'controller_execution_preserve_link_hosts',
+        'controller_execution_preserve_link_placements',
+        'controller_execution_preserve_link_replays',
+        'controller_execution_preserve_parallel_bots',
+        'controller_execution_preserve_policy_decisions',
+        'controller_execution_preserve_repair_audit_events',
+        'controller_execution_preserve_repair_claims',
+        'controller_execution_preserve_repair_releases',
+        'controller_execution_preserve_turns',
+        'controller_execution_preserve_workspaces',
+        'controller_execution_require_finished_policy',
+        'controller_execution_require_repair_capacity',
+        'controller_execution_require_turn_position',
+    ),
+    executable_functions=(),
+    triggers=tuple(
+        sorted(
+            (f'controller_execution_{table}', enabled, f'controller_execution_{proc}', secdef)
+            for table, enabled, proc, secdef in _schema_manifest.TRIGGERS
+        )
+    ),
+    catalog_fingerprint='154432946a4800d5bec61ad43a6470a0481b294ce62624aeac41222591fb1342',
+    refusal=REFUSAL,
+)
+
+
+@cache
+def _rewrite_controller_execution_sql(statement):
+    """Rewrite legacy ``controller_execution.<table>`` SQL to store-scoped ``node.controller_execution_*``."""
+    return _CONTROLLER_TABLE_PATTERN.sub(
+        lambda match: match.group(1) if match.group(1) is not None else 'node.controller_execution_' + match.group(2),
+        statement,
+    )
+
+
+def _controller_execution_is_unified(connect):
+    return detect_unified_service_schema(
+        connect,
+        target_schema='node',
+        target_table='controller_execution_configuration',
+        legacy_schema='controller_execution',
+        legacy_table='configuration',
+        refusal=REFUSAL,
+    )
 
 
 class PostgreSQLControllerBackend(CheckedServiceRecords):
     schema_version = 2
     schema_policy = SCHEMA_POLICY
     configuration = 'controller_execution.configuration'
+    schema_fingerprint = FINGERPRINT
     refusal = REFUSAL
 
     def controller_binding(self, fleet_identity):
@@ -25,7 +109,36 @@ class PostgreSQLControllerBackend(CheckedServiceRecords):
                     or type(capacity) is not int or capacity < 65536):  # The ceiling only rises
                 raise ProviderDenied(REFUSAL)
         return ControllerBinding('controller-admission', str(self.identity), str(self.store),
-            self.epoch, self.role, FINGERPRINT, fleet_identity, capacity)
+            self.epoch, self.role, self.schema_fingerprint, fleet_identity, capacity)
+
+
+class UnifiedControllerBackend(PostgreSQLControllerBackend):
+    """Unified ``node.controller_execution_*`` adapter scoped by store RLS."""
+
+    schema_fingerprint = _UNIFIED_CONTROLLER_EXECUTION_SPEC.catalog_fingerprint
+
+    def _connection_schema(self):
+        return 'node'
+
+    def _verify_schema(self, connection):
+        verify_unified_service_schema_once(
+            connection,
+            self.role,
+            _UNIFIED_CONTROLLER_EXECUTION_SPEC,
+            (self.identity, self.store, self.epoch),
+        )
+
+    def _check_binding(self, connection):
+        actual = connection.execute(
+            'SELECT database_identity,store,epoch,schema_version,runtime_role '
+            'FROM node.controller_execution_configuration WHERE store=%s',
+            (self.store,),
+        ).fetchall()
+        if actual != [(self.identity, self.store, self.epoch, self.schema_version, self.role)]:
+            raise ProviderDenied(self.refusal)
+
+    def _prepare_query(self, query):
+        return _rewrite_controller_execution_sql(query)
 
 
 def detached(cursor):

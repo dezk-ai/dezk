@@ -899,3 +899,498 @@ def model_ledger_ddl():
         'broker.model_ledger_require_delete_phase() FROM PUBLIC'
     )
     return tuple(statements)
+
+
+def controller_execution_ddl():
+    """Return DDL statements for unified ``node.controller_execution_*`` tables, indexes, functions, and triggers."""
+    cfg_fk = (
+        'FOREIGN KEY (store) REFERENCES node.controller_execution_configuration (store) '
+        'DEFERRABLE INITIALLY DEFERRED'
+    )
+    return (
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_configuration ('
+        'store UUID NOT NULL PRIMARY KEY, '
+        'database_identity UUID NOT NULL, '
+        'singleton BOOLEAN NOT NULL DEFAULT TRUE, '
+        'schema_version SMALLINT NOT NULL, '
+        'epoch BIGINT NOT NULL, '
+        'runtime_role TEXT NOT NULL, '
+        'policy_capacity BIGINT NOT NULL DEFAULT 2097152, '
+        'repair_capacity BIGINT NOT NULL DEFAULT 1024, '
+        'CONSTRAINT controller_configuration_c0 CHECK ((epoch > 0 AND policy_capacity >= 65536 '
+        'AND repair_capacity = 1024 AND schema_version = 2 AND singleton))'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_coexisting_bots ('
+        'workspace TEXT NOT NULL, '
+        'owner TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'slot TEXT NOT NULL, '
+        'context TEXT NOT NULL, '
+        'store UUID NOT NULL, '
+        'turn TEXT NULL, '
+        'CONSTRAINT controller_coexisting_bots_c0 CHECK (generation >= 1), '
+        'CONSTRAINT controller_coexisting_bots_u0 UNIQUE (store, slot), '
+        'PRIMARY KEY (store, workspace), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_fleet_admission ('
+        'store UUID NOT NULL PRIMARY KEY, '
+        'identity UUID NOT NULL, '
+        'incarnation UUID NULL, '
+        'drain UUID NULL, '
+        'next_turn_position BIGINT NOT NULL DEFAULT 0, '
+        'CONSTRAINT controller_fleet_admission_c0 CHECK (next_turn_position >= 0), '
+        'CONSTRAINT controller_fleet_admission_c1 CHECK (drain IS NULL OR incarnation IS NOT NULL), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_jobs ('
+        'id TEXT NOT NULL, '
+        'owner TEXT NOT NULL, '
+        'agent TEXT NOT NULL, '
+        'origin_conversation TEXT NOT NULL, '
+        'conversation TEXT NULL, '
+        'kind TEXT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'attempts BIGINT NOT NULL DEFAULT 0, '
+        'limits TEXT NOT NULL, '
+        'trigger_key TEXT NULL, '
+        'created DOUBLE PRECISION NOT NULL, '
+        'started DOUBLE PRECISION NULL, '
+        'ended DOUBLE PRECISION NULL, '
+        'outcome TEXT NULL, '
+        'store UUID NOT NULL, '
+        "CONSTRAINT controller_jobs_c0 CHECK (kind IN ('turn', 'background', 'event', 'goal')), "
+        "CONSTRAINT controller_jobs_c1 CHECK (state IN ('queued', 'running', 'resume_pending', "
+        "'finished', 'failed', 'stopped', 'expired')), "
+        'CONSTRAINT controller_jobs_c2 CHECK ((attempts >= 0 AND created > 0.0)), '
+        "CONSTRAINT controller_jobs_c3 CHECK (((ended IS NOT NULL AND state IN ('finished', 'failed', "
+        "'stopped', 'expired')) OR (ended IS NULL AND state IN ('queued', 'running', 'resume_pending')))), "
+        'PRIMARY KEY (store, id), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS controller_jobs_agent '
+        'ON node.controller_execution_jobs (store, owner, agent, state)',
+        'CREATE INDEX IF NOT EXISTS controller_jobs_retention '
+        'ON node.controller_execution_jobs (store, ended)',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_link_egress_records ('
+        'kind TEXT NOT NULL, '
+        'host TEXT NOT NULL, '
+        'workspace TEXT NOT NULL, '
+        'item TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'tenant TEXT NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'body TEXT NOT NULL, '
+        'batch TEXT NOT NULL, '
+        'received_at BIGINT NOT NULL, '
+        'dns_used BIGINT NOT NULL DEFAULT 0, '
+        'connection_used BIGINT NOT NULL DEFAULT 0, '
+        'store UUID NOT NULL, '
+        "CONSTRAINT controller_link_egress_records_c0 CHECK (kind IN ('gateway', 'address', 'succession', 'total')), "
+        'CONSTRAINT controller_link_egress_records_c1 CHECK ((connection_used >= 0 AND dns_used >= 0 '
+        'AND generation >= 0 AND received_at > 0)), '
+        'PRIMARY KEY (store, kind, host, workspace, item), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS controller_link_egress_owner '
+        'ON node.controller_execution_link_egress_records (store, workspace, generation)',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_link_hosts ('
+        'host TEXT NOT NULL, '
+        'install TEXT NOT NULL, '
+        'join_digest TEXT NULL, '
+        'join_expires_at BIGINT NULL, '
+        'join_used BOOLEAN NOT NULL, '
+        'incarnation TEXT NULL, '
+        'store UUID NOT NULL, '
+        'budget_mib BIGINT NOT NULL DEFAULT 0, '
+        "CONSTRAINT controller_link_hosts_c0 CHECK (((join_digest IS NULL AND join_expires_at IS NULL) "
+        "OR (join_digest ~ '^[0-9a-f]{64}$' AND join_expires_at > 0))), "
+        'CONSTRAINT controller_link_hosts_c1 CHECK (budget_mib >= 0), '
+        'PRIMARY KEY (store, host), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_link_placements ('
+        'workspace TEXT NOT NULL, '
+        'host TEXT NOT NULL, '
+        'tenant TEXT NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'size TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'store UUID NOT NULL, '
+        'CONSTRAINT controller_link_placements_c0 CHECK (generation >= 0), '
+        "CONSTRAINT controller_link_placements_c1 CHECK (size IN ('small', 'medium', 'large')), "
+        'PRIMARY KEY (store, workspace), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS controller_link_placement_host '
+        'ON node.controller_execution_link_placements (store, host)',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_link_replays ('
+        'request TEXT NOT NULL, '
+        'digest TEXT NOT NULL, '
+        'expires_at BIGINT NOT NULL, '
+        'reply TEXT NULL, '
+        'store UUID NOT NULL, '
+        'CONSTRAINT controller_link_replays_c0 CHECK (expires_at > 0), '
+        'PRIMARY KEY (store, request), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS controller_link_replay_expiry '
+        'ON node.controller_execution_link_replays (store, expires_at)',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_parallel_bots ('
+        'workspace TEXT NOT NULL, '
+        'owner TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'slot TEXT NOT NULL, '
+        'context TEXT NOT NULL, '
+        'store UUID NOT NULL, '
+        'turn TEXT NULL, '
+        'CONSTRAINT controller_parallel_bots_c0 CHECK (generation >= 1), '
+        'PRIMARY KEY (store, slot), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS controller_parallel_bots_ws '
+        'ON node.controller_execution_parallel_bots (store, workspace)',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_policy_decisions ('
+        'request TEXT NOT NULL, '
+        'policy_input TEXT NOT NULL, '
+        'policy_input_digest TEXT NOT NULL, '
+        'decision TEXT NULL, '
+        'result_digest TEXT NULL, '
+        'state TEXT NOT NULL, '
+        'outcome TEXT NULL, '
+        'recorded_at DOUBLE PRECISION NOT NULL, '
+        'store UUID NOT NULL, '
+        "CONSTRAINT controller_policy_decisions_c0 CHECK ((recorded_at >= 0.0 AND state IN ('reserved', 'decided', 'finished'))), "
+        'PRIMARY KEY (store, request), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS controller_policy_retention '
+        'ON node.controller_execution_policy_decisions (store, state, recorded_at)',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_repair_audit_events ('
+        'event TEXT NOT NULL, '
+        'request TEXT NOT NULL, '
+        'binding TEXT NOT NULL, '
+        'binding_digest TEXT NOT NULL, '
+        'status TEXT NOT NULL, '
+        'reason TEXT NULL, '
+        'store UUID NOT NULL, '
+        'CONSTRAINT controller_repair_audit_request UNIQUE (store, request), '
+        "CONSTRAINT controller_repair_audit_outcome CHECK (((reason IS NULL AND status = 'reserved') "
+        "OR (reason = 'completed' AND status = 'completed') "
+        "OR (reason = 'unknown' AND status = 'unresolved') "
+        "OR (reason IN ('invalid_request', 'revision_conflict', 'missing_authority', 'active_lease', "
+        "'audit_unavailable', 'incompatible_home', 'replacement_failed', 'readiness_failed', 'fenced') "
+        "AND status = 'failed')) AND (status = 'reserved' OR reason IS NOT NULL)), "
+        'PRIMARY KEY (store, event), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_repair_claims ('
+        'workspace TEXT NOT NULL, '
+        'command TEXT NOT NULL, '
+        'owner TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'context TEXT NOT NULL, '
+        'store UUID NOT NULL, '
+        'CONSTRAINT controller_repair_claims_c0 CHECK (generation >= 0), '
+        'PRIMARY KEY (store, workspace, command), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_repair_releases ('
+        'workspace TEXT NOT NULL, '
+        'command TEXT NOT NULL, '
+        'owner TEXT NOT NULL, '
+        'result TEXT NOT NULL, '
+        'store UUID NOT NULL, '
+        'PRIMARY KEY (store, workspace, command), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_turns ('
+        'id TEXT NOT NULL, '
+        'owner TEXT NOT NULL, '
+        'context TEXT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'position BIGINT NOT NULL, '
+        'conversation TEXT NULL, '
+        'diagnostic TEXT NULL, '
+        'member_cancellation_prior BIGINT NULL, '
+        'administrator_cancellation_prior BIGINT NULL, '
+        'store UUID NOT NULL, '
+        'resume TEXT NULL, '
+        'job TEXT NULL, '
+        'CONSTRAINT controller_turns_c0 CHECK (position > 0), '
+        "CONSTRAINT controller_turns_c1 CHECK (state IN ('queued', 'admitted', 'canceling', 'canceled', 'retired')), "
+        'CONSTRAINT controller_turns_c2 CHECK ((member_cancellation_prior IS NULL OR member_cancellation_prior IN (0, 1))), '
+        'CONSTRAINT controller_turns_c3 CHECK ((administrator_cancellation_prior IS NULL OR administrator_cancellation_prior IN (0, 1))), '
+        'CONSTRAINT controller_turns_u0 UNIQUE (store, position), '
+        'PRIMARY KEY (store, id), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS controller_turns_conversation '
+        'ON node.controller_execution_turns (store, owner, conversation, position)',
+        'CREATE INDEX IF NOT EXISTS controller_turns_queue '
+        'ON node.controller_execution_turns (store, owner, state, position)',
+        'CREATE TABLE IF NOT EXISTS node.controller_execution_workspaces ('
+        'workspace TEXT NOT NULL, '
+        'owner TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'slot TEXT NULL, '
+        'kind TEXT NULL, '
+        'store UUID NOT NULL, '
+        'turn TEXT NULL, '
+        'CONSTRAINT controller_workspaces_c0 CHECK (generation >= 0), '
+        "CONSTRAINT controller_workspaces_c1 CHECK (((kind IS NULL AND slot IS NULL) "
+        "OR (kind IN ('desktop', 'bot', 'repair') AND slot IS NOT NULL))), "
+        'PRIMARY KEY (store, workspace), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_coexisting_bots() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.workspace IS DISTINCT FROM OLD.workspace) '
+        'OR (NEW.owner IS DISTINCT FROM OLD.owner) OR (NEW.generation IS DISTINCT FROM OLD.generation) '
+        'OR (NEW.slot IS DISTINCT FROM OLD.slot) OR (NEW.context IS DISTINCT FROM OLD.context) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_configuration() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.database_identity IS DISTINCT FROM OLD.database_identity) '
+        'OR (NEW.singleton IS DISTINCT FROM OLD.singleton) OR (NEW.schema_version IS DISTINCT FROM OLD.schema_version) '
+        'OR (NEW.epoch IS DISTINCT FROM OLD.epoch) OR (NEW.runtime_role IS DISTINCT FROM OLD.runtime_role) '
+        'OR (NEW.policy_capacity < OLD.policy_capacity) '
+        'OR (NEW.policy_capacity <> OLD.policy_capacity AND current_user::text = OLD.runtime_role) '
+        'OR (NEW.repair_capacity IS DISTINCT FROM OLD.repair_capacity) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_fleet_admission() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.identity IS DISTINCT FROM OLD.identity) '
+        'OR (NEW.next_turn_position < OLD.next_turn_position) '
+        'OR (OLD.incarnation IS NOT NULL AND NEW.incarnation IS DISTINCT FROM OLD.incarnation) '
+        'OR (OLD.drain IS NOT NULL AND NEW.drain IS DISTINCT FROM OLD.drain) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_jobs() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.id IS DISTINCT FROM OLD.id) '
+        'OR (NEW.owner IS DISTINCT FROM OLD.owner) OR (NEW.agent IS DISTINCT FROM OLD.agent) '
+        'OR (NEW.origin_conversation IS DISTINCT FROM OLD.origin_conversation) OR (NEW.kind IS DISTINCT FROM OLD.kind) '
+        'OR (NEW.limits IS DISTINCT FROM OLD.limits) OR (NEW.trigger_key IS DISTINCT FROM OLD.trigger_key) '
+        'OR (NEW.created IS DISTINCT FROM OLD.created) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; '
+        "IF OLD.state IN ('finished', 'failed', 'stopped', 'expired') THEN "
+        "RAISE EXCEPTION 'Controller ended job changed' USING ERRCODE = '23514'; "
+        'END IF; '
+        'IF NEW.attempts < OLD.attempts THEN '
+        "RAISE EXCEPTION 'Controller job attempts decreased' USING ERRCODE = '23514'; "
+        'END IF; '
+        'IF (OLD.conversation IS NOT NULL AND NEW.conversation IS DISTINCT FROM OLD.conversation) '
+        'OR (OLD.started IS NOT NULL AND NEW.started IS DISTINCT FROM OLD.started) THEN '
+        "RAISE EXCEPTION 'Controller job binding changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_link_hosts() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.host IS DISTINCT FROM OLD.host) '
+        'OR (NEW.install IS DISTINCT FROM OLD.install) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_link_placements() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.workspace IS DISTINCT FROM OLD.workspace) '
+        'OR (NEW.tenant IS DISTINCT FROM OLD.tenant) OR (NEW.subject IS DISTINCT FROM OLD.subject) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_link_replays() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.request IS DISTINCT FROM OLD.request) '
+        'OR (NEW.digest IS DISTINCT FROM OLD.digest) OR (NEW.expires_at IS DISTINCT FROM OLD.expires_at) '
+        'OR (OLD.reply IS NOT NULL AND NEW.reply IS DISTINCT FROM OLD.reply) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_parallel_bots() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.workspace IS DISTINCT FROM OLD.workspace) '
+        'OR (NEW.owner IS DISTINCT FROM OLD.owner) OR (NEW.generation IS DISTINCT FROM OLD.generation) '
+        'OR (NEW.slot IS DISTINCT FROM OLD.slot) OR (NEW.context IS DISTINCT FROM OLD.context) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_policy_decisions() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.request IS DISTINCT FROM OLD.request) '
+        'OR (NEW.policy_input IS DISTINCT FROM OLD.policy_input) '
+        'OR (NEW.policy_input_digest IS DISTINCT FROM OLD.policy_input_digest) '
+        'OR (NEW.recorded_at IS DISTINCT FROM OLD.recorded_at) '
+        'OR (OLD.decision IS NOT NULL AND NEW.decision IS DISTINCT FROM OLD.decision) '
+        'OR (OLD.result_digest IS NOT NULL AND NEW.result_digest IS DISTINCT FROM OLD.result_digest) '
+        'OR (OLD.outcome IS NOT NULL AND NEW.outcome IS DISTINCT FROM OLD.outcome '
+        "AND NOT COALESCE((OLD.outcome::jsonb->>'state') = 'unknown' "
+        "AND (NEW.outcome::jsonb->>'state') IN ('confirmed', 'failed'), false)) "
+        "OR ((CASE NEW.state WHEN 'reserved' THEN 0 WHEN 'decided' THEN 1 WHEN 'finished' THEN 2 ELSE -1 END) "
+        "< (CASE OLD.state WHEN 'reserved' THEN 0 WHEN 'decided' THEN 1 WHEN 'finished' THEN 2 ELSE -1 END)) THEN "
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_repair_audit_events() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        "IF TG_OP = 'DELETE' THEN "
+        "RAISE EXCEPTION 'Retained repair event deletion refused' USING ERRCODE = '23514'; "
+        'END IF; '
+        'IF NEW.store IS DISTINCT FROM OLD.store OR NEW.event IS DISTINCT FROM OLD.event '
+        'OR NEW.request IS DISTINCT FROM OLD.request OR NEW.binding IS DISTINCT FROM OLD.binding '
+        'OR NEW.binding_digest IS DISTINCT FROM OLD.binding_digest '
+        "OR (OLD.status IN ('completed', 'failed') AND "
+        '(NEW.status IS DISTINCT FROM OLD.status OR NEW.reason IS DISTINCT FROM OLD.reason)) '
+        "OR (OLD.status = 'unresolved' AND NEW.status = 'reserved') THEN "
+        "RAISE EXCEPTION 'Repair event binding or outcome changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_repair_claims() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.workspace IS DISTINCT FROM OLD.workspace) '
+        'OR (NEW.command IS DISTINCT FROM OLD.command) OR (NEW.owner IS DISTINCT FROM OLD.owner) '
+        'OR (NEW.context IS DISTINCT FROM OLD.context) OR (NEW.generation < OLD.generation) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_repair_releases() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.workspace IS DISTINCT FROM OLD.workspace) '
+        'OR (NEW.command IS DISTINCT FROM OLD.command) OR (NEW.owner IS DISTINCT FROM OLD.owner) '
+        'OR (NEW.result IS DISTINCT FROM OLD.result) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_turns() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.id IS DISTINCT FROM OLD.id) '
+        'OR (NEW.owner IS DISTINCT FROM OLD.owner) OR (NEW.context IS DISTINCT FROM OLD.context) '
+        'OR (NEW.position IS DISTINCT FROM OLD.position) '
+        'OR (NEW.conversation IS DISTINCT FROM OLD.conversation) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_preserve_workspaces() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.workspace IS DISTINCT FROM OLD.workspace) '
+        'OR (NEW.owner IS DISTINCT FROM OLD.owner) THEN '
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; '
+        'IF NEW.generation < OLD.generation AND NOT ('
+        "OLD.kind = 'repair' AND NEW.slot IS NULL AND NEW.kind IS NULL "
+        'AND NOT EXISTS (SELECT 1 FROM node.controller_execution_repair_claims c '
+        'WHERE c.store = OLD.store AND c.workspace = OLD.workspace AND c.command = OLD.slot) '
+        'AND EXISTS (SELECT 1 FROM node.controller_execution_repair_releases r '
+        'WHERE r.store = OLD.store AND r.workspace = OLD.workspace AND r.command = OLD.slot '
+        'AND r.owner = OLD.owner AND r.xmin = pg_current_xact_id()::xid '
+        "AND (r.result::jsonb->>'generation') = NEW.generation::text "
+        "AND (r.result::jsonb->>'status') IN ('completed', 'failed'))) AND NOT ("
+        "OLD.kind = 'bot' AND NEW.slot IS NULL AND NEW.kind IS NULL "
+        'AND NEW.generation = OLD.generation - 2 '
+        'AND EXISTS (SELECT 1 FROM node.controller_execution_turns t '
+        'WHERE t.store = OLD.store AND t.id = COALESCE(OLD.turn, OLD.slot) AND t.owner = OLD.owner '
+        'AND t.xmin = pg_current_xact_id()::xid '
+        "AND t.state IN ('queued', 'retired'))) THEN "
+        "RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_require_finished_policy() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        "IF OLD.state <> 'finished' THEN "
+        "RAISE EXCEPTION 'Pending controller policy deletion refused' USING ERRCODE = '23514'; "
+        'END IF; RETURN OLD; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_require_repair_capacity() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'DECLARE capacity bigint; '
+        'BEGIN '
+        'SELECT repair_capacity INTO capacity FROM node.controller_execution_configuration '
+        'WHERE store = NEW.store FOR UPDATE; '
+        'IF capacity IS NULL OR (SELECT count(*) FROM node.controller_execution_repair_audit_events '
+        'WHERE store = NEW.store) >= capacity THEN '
+        "RAISE EXCEPTION 'Repair audit capacity unavailable' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.controller_execution_require_turn_position() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF NOT EXISTS (SELECT 1 FROM node.controller_execution_fleet_admission '
+        'WHERE store = NEW.store AND next_turn_position >= NEW.position) THEN '
+        "RAISE EXCEPTION 'Controller turn position floor unavailable' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_coexisting_bots ON node.controller_execution_coexisting_bots',
+        'CREATE TRIGGER node_ce_preserve_coexisting_bots BEFORE UPDATE ON node.controller_execution_coexisting_bots '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_coexisting_bots()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_configuration ON node.controller_execution_configuration',
+        'CREATE TRIGGER node_ce_preserve_configuration BEFORE UPDATE ON node.controller_execution_configuration '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_configuration()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_fleet_admission ON node.controller_execution_fleet_admission',
+        'CREATE TRIGGER node_ce_preserve_fleet_admission BEFORE UPDATE ON node.controller_execution_fleet_admission '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_fleet_admission()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_jobs ON node.controller_execution_jobs',
+        'CREATE TRIGGER node_ce_preserve_jobs BEFORE UPDATE ON node.controller_execution_jobs '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_jobs()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_link_hosts ON node.controller_execution_link_hosts',
+        'CREATE TRIGGER node_ce_preserve_link_hosts BEFORE UPDATE ON node.controller_execution_link_hosts '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_link_hosts()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_link_placements ON node.controller_execution_link_placements',
+        'CREATE TRIGGER node_ce_preserve_link_placements BEFORE UPDATE ON node.controller_execution_link_placements '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_link_placements()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_link_replays ON node.controller_execution_link_replays',
+        'CREATE TRIGGER node_ce_preserve_link_replays BEFORE UPDATE ON node.controller_execution_link_replays '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_link_replays()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_parallel_bots ON node.controller_execution_parallel_bots',
+        'CREATE TRIGGER node_ce_preserve_parallel_bots BEFORE UPDATE ON node.controller_execution_parallel_bots '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_parallel_bots()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_policy_decisions ON node.controller_execution_policy_decisions',
+        'CREATE TRIGGER node_ce_preserve_policy_decisions BEFORE UPDATE ON node.controller_execution_policy_decisions '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_policy_decisions()',
+        'DROP TRIGGER IF EXISTS node_ce_require_finished_policy ON node.controller_execution_policy_decisions',
+        'CREATE TRIGGER node_ce_require_finished_policy BEFORE DELETE ON node.controller_execution_policy_decisions '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_require_finished_policy()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_repair_audit_events ON node.controller_execution_repair_audit_events',
+        'CREATE TRIGGER node_ce_preserve_repair_audit_events BEFORE DELETE OR UPDATE '
+        'ON node.controller_execution_repair_audit_events '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_repair_audit_events()',
+        'DROP TRIGGER IF EXISTS node_ce_require_repair_capacity ON node.controller_execution_repair_audit_events',
+        'CREATE TRIGGER node_ce_require_repair_capacity BEFORE INSERT ON node.controller_execution_repair_audit_events '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_require_repair_capacity()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_repair_claims ON node.controller_execution_repair_claims',
+        'CREATE TRIGGER node_ce_preserve_repair_claims BEFORE UPDATE ON node.controller_execution_repair_claims '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_repair_claims()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_repair_releases ON node.controller_execution_repair_releases',
+        'CREATE TRIGGER node_ce_preserve_repair_releases BEFORE UPDATE ON node.controller_execution_repair_releases '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_repair_releases()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_turns ON node.controller_execution_turns',
+        'CREATE TRIGGER node_ce_preserve_turns BEFORE UPDATE ON node.controller_execution_turns '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_turns()',
+        'DROP TRIGGER IF EXISTS node_ce_require_turn_position ON node.controller_execution_turns',
+        'CREATE TRIGGER node_ce_require_turn_position BEFORE INSERT ON node.controller_execution_turns '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_require_turn_position()',
+        'DROP TRIGGER IF EXISTS node_ce_preserve_workspaces ON node.controller_execution_workspaces',
+        'CREATE TRIGGER node_ce_preserve_workspaces BEFORE UPDATE ON node.controller_execution_workspaces '
+        'FOR EACH ROW EXECUTE FUNCTION node.controller_execution_preserve_workspaces()',
+        'REVOKE ALL ON FUNCTION '
+        'node.controller_execution_preserve_coexisting_bots(), '
+        'node.controller_execution_preserve_configuration(), '
+        'node.controller_execution_preserve_fleet_admission(), '
+        'node.controller_execution_preserve_jobs(), '
+        'node.controller_execution_preserve_link_hosts(), '
+        'node.controller_execution_preserve_link_placements(), '
+        'node.controller_execution_preserve_link_replays(), '
+        'node.controller_execution_preserve_parallel_bots(), '
+        'node.controller_execution_preserve_policy_decisions(), '
+        'node.controller_execution_preserve_repair_audit_events(), '
+        'node.controller_execution_preserve_repair_claims(), '
+        'node.controller_execution_preserve_repair_releases(), '
+        'node.controller_execution_preserve_turns(), '
+        'node.controller_execution_preserve_workspaces(), '
+        'node.controller_execution_require_finished_policy(), '
+        'node.controller_execution_require_repair_capacity(), '
+        'node.controller_execution_require_turn_position() FROM PUBLIC',
+    )

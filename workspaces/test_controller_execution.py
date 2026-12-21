@@ -135,6 +135,281 @@ class CurrentControllerPostgreSQLTests(ServiceDatabaseFixture, TestCase):
         self.assertEqual(self.queue.turn_record(self.owner,turn)['state'],'queued')
         self.policy_replay_checks()
 
+        # Phase 5.3i-2 (#1875): unified node.controller_execution_* detection, RLS isolation, trigger checks, and marker advance.
+        import json
+        from pathlib import Path
+        import tempfile
+        from psycopg import sql
+        from testing.postgresql_test_support import create_database
+        from testing.unified_node_schema_test_support import controller_execution_ddl
+        from . import controller_execution_schema_generated as _ce_manifest
+        from .controller_admission_postgresql import (
+            ControllerPolicyRecords,
+            ControllerRepairAuditRecords,
+            UnifiedControllerBackend,
+            _UNIFIED_CONTROLLER_EXECUTION_SPEC,
+            _controller_execution_is_unified,
+            _rewrite_controller_execution_sql,
+        )
+        from .controller_database import ControllerConnectionFactory
+        from .controller_execution_schema import FINGERPRINT as _LEGACY_CE_FP
+        from .controller_records import AdmissionOperation
+        from .controller_selection import ControllerSource, selected_marker
+        from .policy_decision import compile_terminal_outcome
+        from .runtime_postgresql_schema import forget_verified_schemas
+        from .test_network_observation_database import synthetic_root_metadata
+
+        self.assertFalse(_controller_execution_is_unified(self.connect))
+        self.assertEqual(
+            _rewrite_controller_execution_sql(
+                "WITH turns AS (SELECT id FROM controller_execution.turns WHERE store=%s) "
+                "SELECT 'controller_execution.turns' FROM turns"
+            ),
+            "WITH turns AS (SELECT id FROM node.controller_execution_turns WHERE store=%s) "
+            "SELECT 'controller_execution.turns' FROM turns",
+        )
+
+        u_db = 'u_ce_' + uuid4().hex
+        u_rt_1 = 'u_ce_r1_' + uuid4().hex[:12]
+        u_rt_2 = 'u_ce_r2_' + uuid4().hex[:12]
+        u_none = 'u_ce_no_' + uuid4().hex[:12]
+        u_store_1 = str(uuid4())
+        u_store_2 = str(uuid4())
+        u_fleet_1 = str(uuid4())
+        u_fleet_2 = str(uuid4())
+        self.admin.execute(create_database(u_db))
+        for rname in (u_rt_1, u_rt_2, u_none):
+            self.admin.execute(
+                sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION').format(
+                    sql.Identifier(rname), sql.Literal(self.password),
+                )
+            )
+
+        def _cleanup_unified_ce():
+            self.admin.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(u_db)))
+            for rname in (u_rt_1, u_rt_2, u_none):
+                self.admin.execute(sql.SQL('DROP ROLE IF EXISTS {}').format(sql.Identifier(rname)))
+
+        self.addCleanup(_cleanup_unified_ce)
+
+        ce_tables = tuple(sorted(_ce_manifest.COLUMNS))
+        ca_path = dezk_env.get('DEZK_TEST_POSTGRESQL_CA')
+
+        def _connect(role_name, dbname=u_db):
+            extra = (
+                {}
+                if not ca_path
+                else {'sslmode': 'verify-full', 'sslrootcert': ca_path, 'require_auth': 'scram-sha-256'}
+            )
+            return psycopg.connect(
+                **(self.params | dict(user=role_name, password=self.password, dbname=dbname, autocommit=True) | extra)
+            )
+
+        with psycopg.connect(**(self.params | dict(dbname=u_db, autocommit=True))) as setup_db:
+            setup_db.execute(sql.SQL('REVOKE ALL ON DATABASE {} FROM PUBLIC').format(sql.Identifier(u_db)))
+            setup_db.execute('REVOKE ALL ON SCHEMA public FROM PUBLIC')
+            setup_db.execute('CREATE SCHEMA node')
+            setup_db.execute('REVOKE ALL ON SCHEMA node FROM PUBLIC')
+            for stmt in controller_execution_ddl():
+                setup_db.execute(stmt)
+            for tbl in ce_tables:
+                setup_db.execute(f'ALTER TABLE node.controller_execution_{tbl} ENABLE ROW LEVEL SECURITY')
+                setup_db.execute(f'ALTER TABLE node.controller_execution_{tbl} FORCE ROW LEVEL SECURITY')
+            setup_db.execute(
+                'CREATE POLICY controller_execution_configuration_role_isolation ON node.controller_execution_configuration '
+                'AS PERMISSIVE FOR ALL USING (runtime_role = CURRENT_USER) WITH CHECK (runtime_role = CURRENT_USER)'
+            )
+            for tbl in ce_tables:
+                if tbl == 'configuration':
+                    continue
+                setup_db.execute(
+                    f'CREATE POLICY controller_execution_{tbl}_role_isolation ON node.controller_execution_{tbl} '
+                    'AS PERMISSIVE FOR ALL '
+                    'USING (EXISTS (SELECT 1 FROM node.controller_execution_configuration cfg '
+                    f'WHERE cfg.runtime_role = CURRENT_USER AND cfg.store = node.controller_execution_{tbl}.store)) '
+                    'WITH CHECK (EXISTS (SELECT 1 FROM node.controller_execution_configuration cfg '
+                    f'WHERE cfg.runtime_role = CURRENT_USER AND cfg.store = node.controller_execution_{tbl}.store))'
+                )
+            setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(u_none)))
+            for role in (u_rt_1, u_rt_2):
+                setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(role)))
+                setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA node TO {}').format(sql.Identifier(role)))
+                for tbl in ce_tables:
+                    rights = sorted(SCHEMA_POLICY.table_privileges[tbl])
+                    if rights:
+                        setup_db.execute(
+                            sql.SQL(f'GRANT {", ".join(rights)} ON node.controller_execution_{tbl} TO {{}}').format(sql.Identifier(role))
+                        )
+                    updates = sorted(SCHEMA_POLICY.updates[tbl])
+                    if updates:
+                        setup_db.execute(
+                            sql.SQL(f'GRANT UPDATE ({", ".join(updates)}) ON node.controller_execution_{tbl} TO {{}}').format(sql.Identifier(role))
+                        )
+            for s_id, fl_id, role in ((u_store_1, u_fleet_1, u_rt_1), (u_store_2, u_fleet_2, u_rt_2)):
+                setup_db.execute(
+                    'INSERT INTO node.controller_execution_configuration'
+                    '(store,database_identity,singleton,schema_version,epoch,runtime_role,policy_capacity,repair_capacity) '
+                    'VALUES(%s,%s,true,2,1,%s,2097152,1024)',
+                    (s_id, self.identity, role),
+                )
+                setup_db.execute(
+                    'INSERT INTO node.controller_execution_fleet_admission(store,identity,next_turn_position) '
+                    'VALUES(%s,%s,0)',
+                    (s_id, fl_id),
+                )
+
+            with self.assertRaises(ProviderDenied):
+                _controller_execution_is_unified(lambda: _connect(u_none))
+            setup_db.execute('CREATE SCHEMA controller_execution')
+            setup_db.execute('CREATE TABLE controller_execution.configuration (store UUID NOT NULL PRIMARY KEY)')
+            setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA controller_execution TO {}').format(sql.Identifier(u_rt_1)))
+            setup_db.execute(sql.SQL('GRANT SELECT ON controller_execution.configuration TO {}').format(sql.Identifier(u_rt_1)))
+            try:
+                with self.assertRaises(ProviderDenied):
+                    _controller_execution_is_unified(lambda: _connect(u_rt_1))
+            finally:
+                setup_db.execute('DROP SCHEMA controller_execution CASCADE')
+
+        self.assertTrue(_controller_execution_is_unified(lambda: _connect(u_rt_1)))
+        self.assertTrue(_controller_execution_is_unified(lambda: _connect(u_rt_2)))
+
+        with tempfile.TemporaryDirectory() as td:
+            import hashlib
+            import os
+            from .runtime_postgresql_primitives import _BudgetedConnection
+            root = Path(td)
+            private_dir = root / 'controller'
+            private_dir.mkdir(mode=0o700)
+            ca_file = private_dir / 'ca.crt'
+            ca_file.write_bytes(Path(ca_path).read_bytes() if ca_path else b'unused')
+            ca_file.chmod(0o644)
+            budget_dir = private_dir / f'{self.identity}-{u_store_1}-1'
+            budget_dir.mkdir(mode=0o700)
+            for slot_idx in range(2):
+                (budget_dir / str(slot_idx)).touch(mode=0o600)
+            prof_path = private_dir / 'controller.json'
+            prof_doc = {
+                'schema': 1, 'schema_version': 2, 'service': 'controller-admission',
+                'database': u_db, 'user': u_rt_1, 'password': self.password,
+                'host': '127.0.0.1', 'port': int(self.params['port']),
+                'sslrootcert': str(ca_file), 'database_identity': self.identity,
+                'store': u_store_1, 'epoch': 1, 'budget_directory': str(budget_dir),
+                'fleet_identity': u_fleet_1, 'policy_capacity': 2097152,
+            }
+            prof_bytes = json.dumps(prof_doc, sort_keys=True).encode('utf-8')
+            prof_path.write_bytes(prof_bytes)
+            prof_path.chmod(0o600)
+            prof_sha = hashlib.sha256(prof_bytes).hexdigest()
+            marker_root = private_dir / 'controller.db'
+            marker = selected_marker(marker_root)
+            marker.write_text(json.dumps({
+                'schema': 1, 'service': 'controller-admission', 'profile_sha256': prof_sha,
+                'database_identity': self.identity, 'store': u_store_1, 'epoch': 1,
+                'fleet_identity': u_fleet_1, 'schema_fingerprint': _LEGACY_CE_FP,
+            }, sort_keys=True, separators=(',', ':')) + '\n')
+            marker.chmod(0o600)
+
+            original_budgeted_connect = _BudgetedConnection.connect
+
+            def _ci_connect(**kwargs):
+                extra = (
+                    {}
+                    if not ca_path
+                    else {'sslmode': 'verify-full', 'sslrootcert': kwargs['sslrootcert'], 'require_auth': 'scram-sha-256'}
+                )
+                return original_budgeted_connect(
+                    **(self.params | dict(
+                        user=kwargs['user'], password=kwargs['password'], dbname=kwargs['dbname'],
+                        autocommit=kwargs.get('autocommit', True),
+                        connect_timeout=kwargs.get('connect_timeout', 2),
+                        application_name=kwargs.get('application_name', ''),
+                    ) | extra)
+                )
+
+            with synthetic_root_metadata(private_dir), patch('os.geteuid', return_value=0), patch(
+                'workspaces.runtime_postgresql_primitives._BudgetedConnection.connect',
+                side_effect=_ci_connect,
+            ):
+                forget_verified_schemas()
+                fd_1 = os.open(prof_path, os.O_RDONLY | os.O_CLOEXEC)
+                try:
+                    factory = ControllerConnectionFactory({'profile_fd': fd_1, 'profile_sha256': prof_sha}, expected_uid=0)
+                    self.addCleanup(factory.close)
+                    self.assertTrue(factory.is_unified())
+                finally:
+                    try:
+                        os.close(fd_1)
+                    except OSError:
+                        pass
+                fd_2 = os.open(prof_path, os.O_RDONLY | os.O_CLOEXEC)
+                try:
+                    src = ControllerSource(marker_root, {'profile_fd': fd_2, 'profile_sha256': prof_sha})
+                    self.addCleanup(src.close)
+                    self.assertEqual(src.binding.schema_fingerprint, _UNIFIED_CONTROLLER_EXECUTION_SPEC.catalog_fingerprint)
+                    self.assertEqual(json.loads(marker.read_text())['schema_fingerprint'], _UNIFIED_CONTROLLER_EXECUTION_SPEC.catalog_fingerprint)
+                finally:
+                    try:
+                        os.close(fd_2)
+                    except OSError:
+                        pass
+
+                u_b1 = UnifiedControllerBackend(
+                    lambda: _connect(u_rt_1), database_identity=self.identity, store=u_store_1, runtime_role=u_rt_1,
+                )
+                u_b2 = UnifiedControllerBackend(
+                    lambda: _connect(u_rt_2), database_identity=self.identity, store=u_store_2, runtime_role=u_rt_2,
+                )
+                u_adm1 = ControllerAdmissionRecords(u_b1, fleet_identity=u_fleet_1)
+                u_adm2 = ControllerAdmissionRecords(u_b2, fleet_identity=u_fleet_2)
+                u_pol1 = ControllerPolicyRecords(u_b1, fleet_identity=u_fleet_1)
+                u_rep1 = ControllerRepairAuditRecords(u_b1, fleet_identity=u_fleet_1)
+                try:
+                    t1_id = str(uuid4())
+                    t2_id = str(uuid4())
+                    with u_adm1.transaction(exclusive=True):
+                        u_adm1.operation(AdmissionOperation.ENQUEUE_INSERT, (t1_id, 'owner-1', json.dumps({'conversation': 'c1'})))
+                    with u_adm2.transaction(exclusive=True):
+                        u_adm2.operation(AdmissionOperation.ENQUEUE_INSERT, (t2_id, 'owner-2', json.dumps({'conversation': 'c2'})))
+                    with u_adm1.transaction(readonly=True):
+                        states = u_adm1.operation(AdmissionOperation.STATES_SELECT, ('owner-1', t1_id))
+                        self.assertEqual([(r['id'], r['state']) for r in states.rows], [(t1_id, 'queued')])
+                        self.assertEqual(u_adm1.operation(AdmissionOperation.STATES_SELECT, ('owner-2', t2_id)).rows, [])
+                    req_id = str(uuid4())
+                    with u_pol1.transaction():
+                        u_pol1.policy_insert((req_id, '{}', 'a' * 64, 1.0))
+                        u_pol1.policy_decide(('{"ok":true}', 'b' * 64, req_id))
+                        u_pol1.policy_finish((json.dumps(compile_terminal_outcome(state='confirmed', result={'ok': True}, evidence={'src': 'p'})), req_id))
+                        self.assertEqual(u_pol1.policy_purge(10.0), 1)
+                    with u_rep1.transaction():
+                        ev_id = str(uuid4())
+                        u_rep1.insert({'event': ev_id, 'request': req_id, 'binding': '{}', 'binding_digest': 'c' * 64, 'status': 'reserved', 'reason': None})
+                        u_rep1.outcome(ev_id, req_id, 'completed', 'completed')
+                        self.assertEqual(u_rep1.count(), 1)
+                    with _connect(u_rt_1) as r1_raw:
+                        self.assertEqual(r1_raw.execute('SELECT count(*) FROM node.controller_execution_turns').fetchone()[0], 1)
+                        with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                            r1_raw.execute('INSERT INTO node.controller_execution_fleet_admission(store,identity) VALUES(%s,%s)', (u_store_2, u_fleet_2))
+                    with self.assertRaises(ProviderDenied), u_b1.transaction():
+                        u_b1._execute('UPDATE controller_execution.configuration SET policy_capacity=policy_capacity+1 WHERE store=%s', (u_store_1,))
+                finally:
+                    u_adm1.close()
+                    u_adm2.close()
+                    u_pol1.close()
+                    u_rep1.close()
+
+        with psycopg.connect(**(self.params | dict(dbname=u_db, autocommit=True))) as tamper_db:
+            tamper_db.execute('CREATE POLICY evil_ce_53i2 ON node.controller_execution_turns FOR SELECT USING (true)')
+        forget_verified_schemas()
+        try:
+            with self.assertRaises(ProviderDenied):
+                UnifiedControllerBackend(
+                    lambda: _connect(u_rt_1), database_identity=self.identity, store=u_store_1, runtime_role=u_rt_1,
+                )
+        finally:
+            with psycopg.connect(**(self.params | dict(dbname=u_db, autocommit=True))) as tamper_db:
+                tamper_db.execute('DROP POLICY IF EXISTS evil_ce_53i2 ON node.controller_execution_turns')
+            forget_verified_schemas()
+
     def test_floor_and_binding_guards_refuse_regression(self):
         self.enqueue()
         # Only stopped maintenance completion lowers a generation, with its receipt from the same transaction.
