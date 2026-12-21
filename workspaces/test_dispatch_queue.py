@@ -647,11 +647,12 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 self.queue.record_failure(self.owner, message, {'code': end})
             self.retired.add(claim['slot'])
             self.queue.retire(self.owner, claim['slot'])
-            self.assertEqual(self.queue.settle_jobs(self.owner), [] if end == 'stopped' else
-                             [(job, 'finished', None) if end == 'finished' else (job, 'failed', end)])
-            # A later stop keeps the job's own end.
-            self.assertEqual(stop(), ('stopped', 'agent-unavailable') if end == 'stopped' else
-                             ('finished', None) if end == 'finished' else ('failed', end))
+            if end == 'finished':
+                # A stop that arrives before the settlement keeps the job's own end.
+                self.assertEqual((stop(), self.queue.settle_jobs(self.owner)), (('finished', None), []))
+                continue
+            self.assertEqual(self.queue.settle_jobs(self.owner), [] if end == 'stopped' else [(job, 'failed', end)])
+            self.assertEqual(stop(), ('stopped', 'agent-unavailable') if end == 'stopped' else ('failed', end))
             self.assertEqual(self.queue.settle_jobs(self.owner), [])
 
     def test_two_connections_cannot_claim_same_workspace(self):

@@ -56,6 +56,9 @@ class ScheduleOperation(Enum):
     AGENT_JOB_BIND_UPDATE = (
         "UPDATE agent_jobs SET authority_digest=%s WHERE id=%s AND state IN ('pending','queued','running',"
         "'resume_pending')")
+    # A copy of a state that does not end the job keeps a stop request in its outcome.
+    AGENT_JOB_PROGRESS_UPDATE = (
+        "UPDATE agent_jobs SET state=%s WHERE id=%s AND state IN ('pending','queued','running','resume_pending')")
     AGENT_JOB_STATE_UPDATE = (
         "UPDATE agent_jobs SET state=%s,ended=%s,outcome=%s WHERE id=%s AND state IN ('pending','queued',"
         "'running','resume_pending')")

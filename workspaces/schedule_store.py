@@ -614,6 +614,8 @@ class ScheduleStore:
         """Copy the host's state of an unended job; an ended job keeps its end. Return whether it changed."""
         ended = (time.time() if now is None else now) if state in ('finished', 'failed', 'stopped', 'expired') else None
         with self.records.transaction():
+            if ended is None:
+                return self.records.execute(ScheduleOperation.AGENT_JOB_PROGRESS_UPDATE, (state, job)).rowcount == 1
             return self.records.execute(ScheduleOperation.AGENT_JOB_STATE_UPDATE,
                                         (state, ended, outcome, job)).rowcount == 1
 

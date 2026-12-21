@@ -1449,6 +1449,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             bind(stopping)
             with self.assertRaisesRegex(ProviderDenied, 'not due'):
                 host('job.wake', id=stopping)
+            host('job.state', id=stopping, state='queued')  # A copy that does not end the job keeps the request.
+            self.assertEqual([item.get('stop') for item in host('job.due')], ['agent-unavailable'])
             host('job.state', id=stopping, state='stopped', outcome='agent-unavailable')
             self.assertEqual((job_rows()[stopping][0], job_rows()[stopping][3], host('job.due')),
                              ('stopped', 'agent-unavailable', []))

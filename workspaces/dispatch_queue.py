@@ -863,6 +863,8 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         if outcome not in CATALOG:
             raise ProviderDenied('Invalid job stop.')
         with self.workspace_lock(owner), self.transaction(owner):
+            # A turn that retired before the stop ended its job first: settle before the read.
+            self._settle_jobs(binding, float(self.wall()))
             row = self._execute(AdmissionOperation.JOB_SELECT, (job,)).fetchone()
             if row is None or row['owner'] != binding:
                 return None
@@ -881,36 +883,38 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         A retired turn with no diagnostic finished its job; a member's or an administrator's stop stopped it; any
         other diagnostic failed it with that code. A crashed attempt waits as resume_pending. A queued job past its
         run time expires, and its queued turn is canceled. A job with no turn is left to its wake."""
-        from .denials import CATALOG
         binding = owner_checked(owner)
-        now = float(self.wall())
-        changes = []
         with self.workspace_lock(owner), self.transaction(owner):
-            seen = set()
-            for row in self._execute(AdmissionOperation.JOB_TURNS_SELECT, (binding,)).fetchall():
-                if row['id'] in seen or row['turn'] is None:
-                    continue
-                seen.add(row['id'])
-                state, outcome = row['state'], None
-                code = json.loads(row['diagnostic']).get('code') if row['diagnostic'] else None
-                if row['turn_state'] in ('retired', 'canceled'):
-                    state = ('finished' if code is None and row['turn_state'] == 'retired'
-                             else 'stopped' if code in STOP_CODES or code is None else 'failed')
-                    outcome = code if state == 'failed' else None
-                elif row['turn_state'] == 'queued' and row['state'] == 'running':
-                    state = 'resume_pending'
-                elif (row['turn_state'] == 'queued' and row['state'] == 'queued'
-                        and now - row['created'] > json.loads(row['limits'])['run_seconds']):
-                    self._execute(AdmissionOperation.REJECT_QUEUED_UPDATE, (row['turn'],))
-                    state, outcome = 'expired', 'job-time-limit'
-                if state == row['state']:
-                    continue
-                if state not in JOB_TRANSITIONS[row['state']] or outcome is not None and outcome not in CATALOG:
-                    state, outcome = 'failed', 'turn-failed'
-                self._execute(AdmissionOperation.JOB_STATE_UPDATE, (
-                    state, now if state == 'running' else None, now if state in JOB_ENDED else None, outcome,
-                    row['id'], binding, row['state']))
-                changes.append((row['id'], state, outcome))
+            return self._settle_jobs(binding, float(self.wall()))
+
+    def _settle_jobs(self, binding, now):
+        """The settlement of ``settle_jobs`` in the caller's transaction."""
+        from .denials import CATALOG
+        changes, seen = [], set()
+        for row in self._execute(AdmissionOperation.JOB_TURNS_SELECT, (binding,)).fetchall():
+            if row['id'] in seen or row['turn'] is None:
+                continue
+            seen.add(row['id'])
+            state, outcome = row['state'], None
+            code = json.loads(row['diagnostic']).get('code') if row['diagnostic'] else None
+            if row['turn_state'] in ('retired', 'canceled'):
+                state = ('finished' if code is None and row['turn_state'] == 'retired'
+                         else 'stopped' if code in STOP_CODES or code is None else 'failed')
+                outcome = code if state == 'failed' else None
+            elif row['turn_state'] == 'queued' and row['state'] == 'running':
+                state = 'resume_pending'
+            elif (row['turn_state'] == 'queued' and row['state'] == 'queued'
+                    and now - row['created'] > json.loads(row['limits'])['run_seconds']):
+                self._execute(AdmissionOperation.REJECT_QUEUED_UPDATE, (row['turn'],))
+                state, outcome = 'expired', 'job-time-limit'
+            if state == row['state']:
+                continue
+            if state not in JOB_TRANSITIONS[row['state']] or outcome is not None and outcome not in CATALOG:
+                state, outcome = 'failed', 'turn-failed'
+            self._execute(AdmissionOperation.JOB_STATE_UPDATE, (
+                state, now if state == 'running' else None, now if state in JOB_ENDED else None, outcome,
+                row['id'], binding, row['state']))
+            changes.append((row['id'], state, outcome))
         return changes
 
     def reserve_repair(self, owner, command, expected_generation, context=None):
