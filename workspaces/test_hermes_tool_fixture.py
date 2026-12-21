@@ -210,6 +210,11 @@ class HermesToolFixtureTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, 
 
     async def test_catalog_fixture_requires_exact_normalized_bridge(self):
         tools = provider_declarations(True)
+        # The bridge tools carry the host's descriptions, as the broker sends them.
+        from workspaces.model_ledger import HOST_TOOL_DESCRIPTIONS
+        self.assertEqual({item['function']['name']: item['function']['description'] for item in tools
+                          if item['function']['name'] in ('tool_search', 'tool_describe')},
+                         {name: HOST_TOOL_DESCRIPTIONS[name] for name in ('tool_search', 'tool_describe')})
         context = {'instructions': 'fixed', 'messages': [{'role': 'user', 'content': REQUEST_TEXT}],
                    'tools': tools}
         payload, _, _ = ScriptedToolProfile(catalog_bridge=True).request(context)
