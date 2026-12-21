@@ -3393,10 +3393,10 @@ test('each bot has its own model, picked from the model pill and back to the def
   await pill.click();
   const picker = page.getByRole('listbox', {name: 'Choose a model'});
   await expect(picker.getByRole('option')).toHaveCount(3);
-  await expect(picker).toContainText('Sonnet · claude-sonnet-5 (default)');
+  await expect(picker).toContainText('Sonnet (default)');
   await expect(picker).toContainText('$2 in · $10 out per M tokens');
-  await expect(picker).toContainText('Qwen · qwen');
-  await expect(picker).toContainText('not metered');
+  await expect(picker).toContainText('Qwen');
+  await expect(picker).not.toContainText('not metered');
   await picker.getByRole('option', {name: /Haiku/}).click();
   await expect(pill).toHaveText('Haiku');
   await pill.click();
@@ -3423,10 +3423,10 @@ test('the model picker, Edit bot and the composer line name each model', async (
   const pill = page.locator('.promptbar-model-btn');
   await expect(pill).toHaveText('Qwen');
   await pill.click();
-  await expect(picker.getByRole('option', {name: 'Qwen · qwen', exact: true})).toBeVisible();
-  await expect(picker.getByRole('option', {name: /Sonnet · claude-sonnet-5 \(default\)/}).locator('.promptbar-model-row-name')).toHaveAttribute('title', / \(default\)$/);
+  await expect(picker.getByRole('option', {name: 'Qwen', exact: true})).toBeVisible();
+  await expect(picker.getByRole('option', {name: /Sonnet \(default\)/}).locator('.promptbar-model-row-name')).toHaveAttribute('title', / \(default\)$/);
   await expect(picker.locator('.promptbar-model-row-name')).toHaveText([
-    'Custom · custom-local', 'Haiku · claude-haiku-4-5', 'Qwen · qwen', 'Sonnet · claude-sonnet-5 (default)',
+    'Custom', 'Haiku', 'Qwen', 'Sonnet (default)',
   ]);
   const promptBodies = picker.locator('.promptbar-model-row-body');
   const promptCount = await promptBodies.count();
@@ -3452,7 +3452,8 @@ test('the model picker, Edit bot and the composer line name each model', async (
     expect(optBoxes[i]!.y).toBeGreaterThanOrEqual(optBoxes[i - 1]!.y + optBoxes[i - 1]!.height - 0.5);
   }
   const metas = listbox.locator('.model-select-option-meta');
-  for (let i = 0; i < count; i++) {
+  const metaCount = await metas.count();
+  for (let i = 0; i < metaCount; i++) {
     const metaBox = await metas.nth(i).boundingBox();
     expect(metaBox!.height).toBeLessThanOrEqual(24);
   }
@@ -12596,7 +12597,7 @@ test('model family logos follow chat and bot setup selections without changing t
   await pill.click();
   const picker = page.getByRole('listbox', {name: 'Choose a model'});
   await expect(picker.getByRole('img', {name: 'Qwen model family'})).toBeVisible();
-  await picker.getByRole('option', {name: 'Qwen · qwen'}).click();
+  await picker.getByRole('option', {name: 'Qwen'}).click();
   await expect(pill.getByRole('img', {name: 'Qwen model family'})).toBeVisible();
   await page.locator('#edit-bot-tab').click();
   const field = page.locator('div.bot-model-field');
