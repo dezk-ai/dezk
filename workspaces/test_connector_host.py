@@ -189,7 +189,6 @@ class ConnectorAuthorityTests(TestCase):
         import queue
         import socket
         import ssl
-        import time
         from .connector_host import MCP_UI_HEADROOM_THREADS, WEB_SEARCH_SERVER_THREADS, _server_threads
         from .connector_host_mcp import HostCalls
         from .connector_proxy_service import HTTPSUpstream
