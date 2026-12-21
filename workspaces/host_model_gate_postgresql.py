@@ -34,6 +34,7 @@ _UNIFIED_HOST_GATE_SPEC = UnifiedServiceSchemaSpec(
     checked_functions=('preserve_host_model_gate_binding',),
     executable_functions=(),
     triggers=(('host_model_gate', 'O', 'preserve_host_model_gate_binding', False),),
+    catalog_fingerprint='d61ae82b5c2ef73e79ad3fb05d6502a6be7bf97779387c9da4036064f14a2bb6',
     refusal=REFUSAL,
 )
 

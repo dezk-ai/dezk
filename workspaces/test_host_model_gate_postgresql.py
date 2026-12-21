@@ -271,6 +271,7 @@ print('Root profile, verified TLS, service UID, process loss and retained inode:
         # Unified node.host_model_gate verification, detection, and runtime path on an isolated DB.
         from .host_model_gate_database import _host_model_gate_is_unified
         from .service_schema_current import UnifiedHostGateRecords
+        from testing.unified_node_schema_test_support import host_model_gate_ddl
         from testing.postgresql_test_support import create_database
 
         self.assertFalse(_host_model_gate_is_unified(self.connect))
@@ -300,22 +301,8 @@ print('Root profile, verified TLS, service UID, process loss and retained inode:
             setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(u_role)))
             setup_db.execute('CREATE SCHEMA node')
             setup_db.execute('REVOKE ALL ON SCHEMA node FROM PUBLIC')
-            setup_db.execute(
-                'CREATE TABLE node.host_model_gate ('
-                'singleton boolean DEFAULT true NOT NULL, database_identity uuid NOT NULL, '
-                'store uuid NOT NULL PRIMARY KEY, epoch bigint NOT NULL, schema_version smallint NOT NULL, '
-                'runtime_role text NOT NULL, service_uid bigint NOT NULL, lock_device bigint NOT NULL, '
-                'lock_inode bigint NOT NULL, busy bigint NOT NULL CHECK (busy IN (0, 1, 2)))'
-            )
-            setup_db.execute(
-                'CREATE FUNCTION node.preserve_host_model_gate_binding() RETURNS trigger '
-                'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ BEGIN RETURN NEW; END; $$'
-            )
-            setup_db.execute(
-                'CREATE TRIGGER preserve_host_model_gate_binding BEFORE UPDATE ON node.host_model_gate '
-                'FOR EACH ROW EXECUTE FUNCTION node.preserve_host_model_gate_binding()'
-            )
-            setup_db.execute('REVOKE ALL ON FUNCTION node.preserve_host_model_gate_binding() FROM PUBLIC')
+            for stmt in host_model_gate_ddl():
+                setup_db.execute(stmt)
             setup_db.execute('ALTER TABLE node.host_model_gate ENABLE ROW LEVEL SECURITY')
             setup_db.execute('ALTER TABLE node.host_model_gate FORCE ROW LEVEL SECURITY')
             setup_db.execute(
@@ -370,6 +357,16 @@ print('Root profile, verified TLS, service UID, process loss and retained inode:
                     runtime_role=u_role, service_uid=os.geteuid(), lock_device=self.device, lock_inode=self.inode,
                 )
             setup_db.execute('DROP POLICY evil_hmg_allow ON node.host_model_gate')
+            setup_db.execute('ALTER TABLE node.host_model_gate DROP CONSTRAINT node_host_model_gate_c6')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedHostGateRecords(
+                    u_connect, database_identity=self.identity, store=u_store,
+                    runtime_role=u_role, service_uid=os.geteuid(), lock_device=self.device, lock_inode=self.inode,
+                )
+            setup_db.execute(
+                'ALTER TABLE node.host_model_gate ADD CONSTRAINT node_host_model_gate_c6 CHECK (busy IN (0, 1, 2))'
+            )
             setup_db.execute('ALTER TABLE node.host_model_gate ADD COLUMN extra text')
             forget_verified_schemas()
             with self.assertRaises(ProviderDenied):

@@ -131,6 +131,7 @@ _UNIFIED_NETWORK_OBSERVATION_SPEC = UnifiedServiceSchemaSpec(
     checked_functions=(),
     executable_functions=(),
     triggers=(),
+    catalog_fingerprint='bc826d8a7fac58788f857df50a3458524d4c9c650a1a0e751c852e168610abbf',
     refusal=REFUSAL,
 )
 

@@ -296,10 +296,10 @@ _UNIFIED_NODE_PROCESS_SPEC = UnifiedServiceSchemaSpec(
         'node_process_runs': _schema_manifest.COLUMNS['runs'] + (('store', 'uuid', True),),
     },
     table_privileges={
-        f'node_process_{table}': rights for table, rights in _schema_manifest.TABLE_PRIVILEGES.items()
+        f'node_process_{table}': rights for table, rights in SCHEMA_POLICY.table_privileges.items()
     } | {'node_process_activities': frozenset()},
     updates={
-        f'node_process_{table}': cols for table, cols in _schema_manifest.UPDATES.items()
+        f'node_process_{table}': cols for table, cols in SCHEMA_POLICY.updates.items()
     } | {'node_process_activities': frozenset()},
     policies=unified_rls_policies(
         'node_process_configuration',
@@ -323,6 +323,7 @@ _UNIFIED_NODE_PROCESS_SPEC = UnifiedServiceSchemaSpec(
             for table, enabled, func, secdef in _schema_manifest.TRIGGERS
         )
     ),
+    catalog_fingerprint='eaac59158010cfa0455634b73c2a8c768fad55c888cdc297e1decada1da12feb',
     refusal=REFUSAL,
 )
 

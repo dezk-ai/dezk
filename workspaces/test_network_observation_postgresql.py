@@ -248,6 +248,7 @@ class PostgreSQLObservationTests(ObservationBehaviorTests, ObservationPostgreSQL
         # Unified node.network_observation_* store detection, catalog check, operations, and fail-closed checks.
         from .network_observation_database import _network_observation_is_unified
         from .service_schema_current import UnifiedNetworkObservationStore
+        from testing.unified_node_schema_test_support import network_observation_ddl
         from testing.postgresql_test_support import create_database
 
         self.assertFalse(_network_observation_is_unified(self.connect_runtime))
@@ -275,23 +276,8 @@ class PostgreSQLObservationTests(ObservationBehaviorTests, ObservationPostgreSQL
             setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(u_role)))
             setup_db.execute('CREATE SCHEMA node')
             setup_db.execute('REVOKE ALL ON SCHEMA node FROM PUBLIC')
-            setup_db.execute(
-                'CREATE TABLE node.network_observation_configuration ('
-                'store uuid NOT NULL PRIMARY KEY, database_identity uuid NOT NULL, '
-                'schema_version integer NOT NULL, capacity bigint NOT NULL, runtime_role text NOT NULL)'
-            )
-            setup_db.execute(
-                'CREATE TABLE node.network_observation_tenant_locks ('
-                'store uuid NOT NULL, tenant text NOT NULL, PRIMARY KEY (store, tenant))'
-            )
-            setup_db.execute(
-                'CREATE TABLE node.network_observation_observations ('
-                'store uuid NOT NULL, tenant text NOT NULL, subject text NOT NULL, '
-                'policy_revision bigint NOT NULL, policy_digest text NOT NULL, kind text NOT NULL, '
-                'destination text NOT NULL, reason text NOT NULL, count bigint NOT NULL, '
-                'first_seen bigint NOT NULL, last_seen bigint NOT NULL, '
-                'PRIMARY KEY (store, tenant, subject, policy_revision, policy_digest, kind, destination, reason))'
-            )
+            for stmt in network_observation_ddl():
+                setup_db.execute(stmt)
             for tbl in ('network_observation_configuration', 'network_observation_tenant_locks', 'network_observation_observations'):
                 setup_db.execute(f'ALTER TABLE node.{tbl} ENABLE ROW LEVEL SECURITY')
                 setup_db.execute(f'ALTER TABLE node.{tbl} FORCE ROW LEVEL SECURITY')
@@ -330,6 +316,13 @@ class PostgreSQLObservationTests(ObservationBehaviorTests, ObservationPostgreSQL
                 u_obs.close()
 
             setup_db.execute('CREATE POLICY evil_obs_allow ON node.network_observation_observations FOR SELECT USING (true)')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedNetworkObservationStore(
+                    u_obs_connect, database_identity=self.identity, store=u_store_id, runtime_role=u_role, capacity=6,
+                )
+            setup_db.execute('DROP POLICY evil_obs_allow ON node.network_observation_observations')
+            setup_db.execute('ALTER TABLE node.network_observation_observations DROP CONSTRAINT node_netobs_obs_c3')
             forget_verified_schemas()
             with self.assertRaises(ProviderDenied):
                 UnifiedNetworkObservationStore(
