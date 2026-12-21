@@ -29,11 +29,12 @@ _ABSENT = object()
 
 class BotGateway:
     def __init__(self, *, content: PrivateContent, dispatch, history, cancel=None, activity=None, run_usage=None,
-                 activity_stop=None):
+                 activity_stop=None, jobs=None):
         self.content, self.dispatch, self.history_reader = content, dispatch, history
         self.cancel_reader = cancel
         self.activity_reader = activity
         self.run_usage_reader = run_usage
+        self.jobs_reader = jobs
         self.activity_stopper = activity_stop
 
     def create(self, cookie, bot=None, previous=None):
@@ -532,6 +533,20 @@ class BotGateway:
             search_cursor_checked(cursor)
             request['cursor'] = cursor
         return self.content(request)
+
+    def jobs(self, cookie, conversation):
+        """ADR 0316 section 3: the background jobs of this conversation's agent, for its owner."""
+        _session(cookie)
+        identifier(conversation)
+        if not callable(self.jobs_reader):
+            raise ProviderDenied('Background jobs unavailable.')
+        return self.jobs_reader(cookie, conversation)
+
+    def job_stop(self, cookie, conversation, job):
+        _session(cookie)
+        identifier(conversation)
+        identifier(job)
+        return self.content({'action': 'job_stop', 'cookie': cookie, 'conversation': conversation, 'job': job})
 
     def schedules(self, cookie, conversation):
         _session(cookie)

@@ -106,7 +106,7 @@ export function useMountControllers({
     if (shell.chat) {
       const status = byId('chat-status')!, error = byId('chat-error')!, botLine = byId('chat-bot-line')!;
       const chat = startChat({
-        history: byId('chat-history')!, composer: byId('chat-composer')!, schedules: byId('chat-schedule-root'),
+        history: byId('chat-history')!, composer: byId('chat-composer')!, schedules: byId('chat-schedule-root'), jobs: byId('chat-job-root'),
         skills: byId('chat-skills-root'),
         openSkills: () => window.dispatchEvent(new CustomEvent('platform:bot-skills')), openComputers: member ? () => window.dispatchEvent(new CustomEvent('platform:manage-computer')) : undefined, botsSection: byId('chat-bots'), csrf, assistantBots: Boolean(shell.assistant_bots),
         computerSetup: member?.computer_setup,

@@ -23,7 +23,7 @@ from .bot_gateway import BotGateway
 from .cancellation_audit import CancellationAudit
 from .conversations import bounded_text, conversation_title_checked, identifier
 from .desktop_gateway import allowed_origins
-from .dispatch_queue import STOP_CODES, STOPPED_BY_ADMINISTRATOR, WorkspaceAdmission
+from .dispatch_queue import STOP_CODES, STOPPED_BY_ADMINISTRATOR, WorkspaceAdmission, attempt_run
 from .admission_owner import owner_checked
 from .controller_selection import admission_records
 from .errors import FreshnessUnavailable, ProviderDenied
@@ -64,6 +64,9 @@ ADMISSION_CAPABILITIES = {
     'stream': 'private_chat',
     # ADR 0178: one stream per window; each subscription is admitted for its own capability.
     'window_stream': 'private_chat',
+    # ADR 0316 section 3: the background jobs in the agent panel, and the member's stop of one.
+    'jobs': 'private_chat',
+    'job_stop': 'private_chat',
     'schedules': 'schedules',
     'schedule_cancel': 'schedules',
     'schedule_pause': 'schedules',
@@ -144,7 +147,8 @@ ADMISSION_CAPABILITIES = {
 # audit sink before it is forwarded. Note: open code names only the action and its outcome
 # fields; the sink of the tree composes any record (:func:`member_record`).
 RECORDED_ACTIONS = frozenset({
-    'warmup', 'rename', 'reopen_conversation', 'schedule_cancel', 'schedule_pause', 'schedule_edit', 'schedule_room',
+    'warmup', 'rename', 'reopen_conversation', 'job_stop',
+    'schedule_cancel', 'schedule_pause', 'schedule_edit', 'schedule_room',
     'bot_skill_catalog_select', 'bot_skill_catalog_remove', 'bot_personal_select', 'bot_personal_remove',
     'personal_skill_forget', 'skill_personal_attach', 'skill_personal_detach',
     'room_post', 'room_consent', 'room_routine', 'room_share', 'room_context', 'room_context_file',
@@ -288,6 +292,17 @@ def run_usage_entry(value):
     return entry
 
 
+def job_usage(attempts):
+    """The usage of one background job's attempts together, or None before its first model call.
+    ``estimated_micro_usd`` is None when no model call had a price; ``unpriced`` says that at least one had none."""
+    if not attempts:
+        return None
+    priced = [value['estimated_micro_usd'] for value in attempts if value.get('estimated_micro_usd') is not None]
+    return {'models': list(dict.fromkeys(item['label'] for value in attempts for item in value.get('models', ())))[:4],
+            'estimated_micro_usd': sum(priced) if priced else None,
+            'unpriced': len(priced) < len(attempts) or any(value.get('unpriced') for value in attempts)}
+
+
 class ChatCoordinator:
     audit_sink = None  # ADR 0103: an AuditSinkClient, set by the launcher
 
@@ -322,7 +337,8 @@ class ChatCoordinator:
         # queues; see ``read_queue``.
         self.readers_lock, self.readers, self.readers_epoch = threading.Lock(), [], 0
         self.gateway = BotGateway(content=content, dispatch=self.enqueue, history=self.history, cancel=self.cancel,
-                                  run_usage=self.run_usage, activity=self.activity_state, activity_stop=self.activity_stop)
+                                  run_usage=self.run_usage, activity=self.activity_state, activity_stop=self.activity_stop,
+                                  jobs=self.jobs)
 
     # ADR 0209 phase 2: (tenant, subject) -> (call key, assistant summary) from the
     # published model settings; None where the launcher serves no node document.
@@ -391,6 +407,31 @@ class ChatCoordinator:
         if self.identity(cookie)['owner'] != source['owner']:
             raise ProviderDenied('Run usage read denied.')
         return {'schema': 1, 'runs': {run: run_usage_entry(value) for run, value in usage['runs'].items()}}
+
+    def jobs(self, cookie, conversation):
+        """ADR 0316 section 3: the background jobs of this conversation's agent, from the content service, each with
+        the usage of its attempts' runs. The queue counts the attempts, and each attempt is its own run. A usage read
+        that fails leaves the usage out: the member still sees each job and can stop it."""
+        source = self.identity(cookie)
+        listed = self.content({'action': 'jobs', 'cookie': cookie, 'conversation': conversation})
+        jobs, runs = listed['jobs'], {}
+        turns = {job['id']: job.pop('turn') for job in jobs}
+        try:
+            if any(turns.values()):
+                with closing(self.queue(source)) as queue:
+                    rows = queue.agent_jobs(source['owner'], listed['agent'])
+                runs = {row['id']: [attempt_run(turns[row['id']], number + 1) for number in range(row['attempts'])]
+                        for row in rows if turns.get(row['id'])}
+            wanted, usage = [run for part in runs.values() for run in part], {}
+            for start in range(0, len(wanted), 100):
+                usage.update(self.run_usage(cookie, wanted[start:start + 100])['runs'])
+        except (ProviderDenied, OSError):
+            usage = {}
+        for job in jobs:
+            job['usage'] = job_usage([usage[run] for run in runs.get(job['id'], ()) if run in usage])
+        if self.identity(cookie)['owner'] != source['owner']:
+            raise ProviderDenied('Background jobs read denied.')
+        return jobs
 
     def identity(self, cookie):
         if not isinstance(cookie, str) or not cookie or len(cookie) > 4096:
@@ -1031,6 +1072,8 @@ _ACTION_SCHEMAS = {
     'past_conversations': (frozenset({'bot'}), frozenset({'bot', 'before'})),
     'reopen_conversation': (frozenset({'conversation'}),),
     'conversation_search': (frozenset({'query'}), frozenset({'query', 'cursor'})),
+    'jobs': (frozenset({'conversation'}),),
+    'job_stop': (frozenset({'conversation', 'job'}),),
     'schedules': (frozenset({'conversation'}),),
     'schedule_cancel': (frozenset({'conversation', 'schedule'}),),
     'schedule_pause': (frozenset({'conversation', 'schedule', 'paused'}),),

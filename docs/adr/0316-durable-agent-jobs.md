@@ -369,6 +369,28 @@ These choices apply to slice 4a:
 - Each note and each stop has a reservation in the turn's audit before the write.
 - These are application guards in the model broker and the content service, not a security boundary.
 
+These choices apply to slice 4b:
+
+- The jobs of the agent are in the Routines tab of the agent panel, above the routines.
+  The section shows only when the agent has jobs, so the panel has no new tab.
+- The section shows at most 20 jobs: the jobs that have not ended first, then the newest.
+  It shows each job's task, state, run time and run time limit, its models, its cost and, while it runs, its last tool call.
+  A failed or expired job shows the text of its closed outcome code.
+- The content service takes the owner from the login and the agent from the open conversation.
+  A job of another owner or another agent appears not to exist.
+- The chat edge adds the cost.
+  The queue counts the attempts of a job, each attempt is a run, and the edge adds the usage of those runs.
+  It uses the usage reader of the answers, so the cost is the estimate that the member sees under an answer.
+  The panel says "cost not metered" for a model with no price.
+  When the usage or a job's content cannot be read, the job still shows, and the member can still stop it.
+- The member's stop is a request with the code `canceled-by-member`, and the owner's host ends the job, as for the agent's stop.
+  The first request keeps its code.
+  The chat edge reserves an audit record that names the job before the stop, as it does for the cancel of a routine.
+- The page reads the jobs with the routines, and every 5 seconds while a job has not ended and the section is visible.
+- These are application guards in the chat edge and the content service, not a security boundary.
+- Slice 4b does not turn background jobs on.
+  The launcher setting `DEZK_BACKGROUND_JOBS` stays off by default until a live run shows a job, its panel entry and its stop on a real install.
+
 ### 4. A finished job reports to the conversation that started it
 
 When a job finishes, fails or stops, the host puts one completion event in the queue of the origin conversation.

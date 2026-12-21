@@ -2,12 +2,15 @@
 import type {Proposal} from '../bot-proposals';
 import {mount} from '../chat-mount';
 import type {Page} from '../history';
+import {mountJobs, unended, type Job} from '../jobs';
 import type {RoutineEditResult} from '../routine-edit';
 import type {Routine} from '../routine-types';
 import {mountRoutines} from '../routines';
 import type {SkillDraft} from '../skill-draft';
 import type {ChatTurn} from '../turn';
 import type {ChatContext} from './types';
+
+const JOBS_READ_MS = 5000;
 
 export function mountChatPanels(ctx: ChatContext) {
   const {page, state, composer} = ctx;
@@ -135,7 +138,52 @@ export function mountChatPanels(ctx: ChatContext) {
 
   let scheduleRead = 0;
 
+  // ADR 0316 section 3: the agent's background jobs. They are read with the routines, and then every few seconds while
+  // one has not ended and the member can see the panel.
+  const jobsRoot = page.jobs || null;
+  const jobsView = jobsRoot && mountJobs(jobsRoot, {
+    stop: async (owner, id) => {
+      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.epoch;
+      await ctx.transport.request('job_stop', {conversation: owner, job: id});
+      if (!state.stopped && attempt === state.epoch) await refreshJobs(attempt);
+    },
+  });
+  let jobRead = 0;
+  let jobTimer: number | undefined;
+  let jobsShown: {owner: string | null; items: Job[]} = {owner: null, items: []};
+
+  async function refreshJobs(attempt: number) {
+    if (!jobsView || !jobsRoot) return;
+    const owner = state.conversation;
+    const serial = ++jobRead;
+    window.clearTimeout(jobTimer);
+    if (jobsShown.owner !== owner) {
+      jobsShown = {owner, items: []};
+      jobsView.update(owner || '', []);
+    }
+    if (!owner) return;
+    try {
+      const items = await ctx.transport.request('jobs', {conversation: owner});
+      if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
+      if (Array.isArray(items)) {
+        jobsShown = {owner, items: items as Job[]};
+        jobsView.update(owner, jobsShown.items);
+      }
+    } catch {
+      // The jobs of the last read stay; the next read replaces them.
+      if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
+    }
+    const again = () => {
+      if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
+      if (document.hidden || !jobsRoot.getClientRects().length) jobTimer = window.setTimeout(again, JOBS_READ_MS);
+      else void refreshJobs(attempt);
+    };
+    if (jobsShown.items.some(unended)) jobTimer = window.setTimeout(again, JOBS_READ_MS);
+  }
+
   async function refreshSchedules(attempt: number) {
+    void refreshJobs(attempt);
     const owner = state.conversation;
     const serial = ++scheduleRead;
     try {
@@ -207,5 +255,5 @@ export function mountChatPanels(ctx: ChatContext) {
     return acceptPage(data, active, attempt);
   }
 
-  return {view, routinesView, refreshSchedules, acceptPage, readHistory};
+  return {view, routinesView, jobsView, refreshSchedules, refreshJobs, acceptPage, readHistory};
 }

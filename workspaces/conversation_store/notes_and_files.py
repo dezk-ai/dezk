@@ -13,6 +13,9 @@ from ..conversation_validators import AgentJobBusy, AgentMessageBusy, AgentMessa
 from ..errors import ProviderDenied
 from . import _conv
 
+# ADR 0316 section 3: the characters of a job's latest tool call that the agent panel gets.
+JOB_STEP_CHARS = 500
+
 
 class NotesAndFilesMixin:
     """Encrypted agent messages, member workspace notes, skill drafts, attachments, and shown files."""
@@ -115,6 +118,14 @@ class NotesAndFilesMixin:
                     cipher.encrypt(nonce, text.encode('utf-8'), self._job_aad(subject, jobs[index])), limits, run,
                     session_digest, permission_revision, moment))
         return jobs
+
+    def agent_job_step(self, row):
+        """The latest tool call of one job's turn as ``{'name', 'text'}``, or None before its first call."""
+        cipher = self.key(row['subject'], 'history', row['job_conversation'])
+        with self.read_snapshot():
+            calls = [item for item in self.actions(cipher, row['subject'], row['job_conversation'], row['job_turn'])
+                     if item.get('type') == 'tool_call']
+        return None if not calls else {'name': calls[-1]['name'], 'text': calls[-1]['text'][:JOB_STEP_CHARS]}
 
     def agent_job_stop(self, subject, agent, job, outcome):
         """Ask the owner's host to stop one unended job of this agent; the first request keeps its code. The host

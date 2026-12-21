@@ -114,6 +114,8 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     });
     state.lastTurns = [];
   }
+  // The jobs belong to the agent of the conversation that the member left; the next read shows this agent's.
+  ctx.views.jobsView?.update(id, []);
   // The drawer and tab parts of the route stay (ADR 0084 standalone entry).
   state.routed = id;
   storage.noteTab('opened', id);
@@ -145,6 +147,7 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     });
     const cacheAge = Date.now() - cached.updatedAt;
     if (!cached.schedules || cacheAge >= PREFETCH_FRESH_MS) void ctx.ops.refreshSchedules(attempt);
+    else void ctx.ops.refreshJobs(attempt);
     const botId = cached.botMeta?.bot ?? null;
     const botOwned = !!botId && state.knownBots.some(item => item.id === botId && !item.shared);
     const botSkills = botOwned && botId ? ctx.cache.getBotSkills(botId) : undefined;

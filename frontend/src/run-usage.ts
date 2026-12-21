@@ -84,7 +84,7 @@ const LIVE_USAGE_MS = 4000;
 
 export const tokenLabel = (count: number) => count >= 10000 ? `${(count / 1000).toFixed(1)}k tokens` : `${count} tokens`;
 /** The run's estimated cost; '' when the run has no cost at all (docs/editions.md decision 2g: no company price). */
-export const costLabel = (usage: RunUsage) => usage.estimated_micro_usd === undefined ? ''
+export const costLabel = (usage: Pick<RunUsage, 'estimated_micro_usd' | 'unpriced'>) => usage.estimated_micro_usd === undefined ? ''
   : usage.unpriced && !usage.estimated_micro_usd ? 'no price'
   : '$' + (usage.estimated_micro_usd / 1e6).toFixed(usage.estimated_micro_usd < 10000 ? 4 : 2) + (usage.unpriced ? ' + unpriced' : '');
 export function durationLabel(seconds: number) {

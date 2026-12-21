@@ -879,6 +879,37 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             'models': [{'model': 'm', 'label': 'm', 'revision': None, 'effort': None}]})
         self.assertEqual([(item['runs'], bool(item['cookie'])) for item in asked], [([run], True)])
         self.assertEqual(len(reads), 1)
+        # ADR 0316 section 3: a background job shows the usage of all its attempts together. Each attempt is its own
+        # run, and the queue counts them. A job with no attempt has none, and a usage read that fails still lists the
+        # jobs. The page gets no turn identifier.
+        from .dispatch_queue import attempt_run
+        job, waiting, agent, turn = (str(uuid4()) for _ in range(4))
+        runs = [attempt_run(turn, 1), attempt_run(turn, 2)]
+        with closing(self.coordinator.queue(self.coordinator.identity(self.cookie))) as queue:
+            queue.create_job(self.owner, job, agent=agent, origin_conversation=self.conversation, kind='background',
+                             limits={'run_seconds': 1800, 'spend_micros': None, 'rounds': 50})
+            queue.move_job(self.owner, job, 'queued', 'running')
+            for _ in runs:
+                queue.count_job_attempt(self.owner, job)
+        listing = lambda: {'agent': agent, 'jobs': [{'id': job, 'turn': turn}, {'id': waiting, 'turn': None}]}
+        self.coordinator.content = lambda request: listing() if request['action'] == 'jobs' else original_content(request)
+        spent = {runs[0]: {'estimated_micro_usd': 40, 'unpriced': False}, runs[1]: {'estimated_micro_usd': 2, 'unpriced': True}}
+        model = [{'model': 'm', 'label': 'Ours', 'revision': 2, 'effort': None}]
+
+        def usage_of(answers):
+            self.coordinator.run_usage_reader = lambda owner, asked: {'schema': 1, 'runs': {
+                name: {**answers[name], 'models': model} for name in asked}}
+        for answers, expected in (
+                (spent, {'models': ['Ours'], 'estimated_micro_usd': 42, 'unpriced': True}),
+                (dict.fromkeys(runs, {}), {'models': ['Ours'], 'estimated_micro_usd': None, 'unpriced': True}),
+                ({}, None)):
+            with self.subTest(answers=answers):
+                usage_of(answers)
+                if not answers:
+                    self.coordinator.run_usage_reader = lambda owner, asked: (_ for _ in ()).throw(ProviderDenied('No.'))
+                answer = await self.post('jobs', {'conversation': self.conversation})
+                self.assertEqual((answer.status, await answer.json()), (200, [
+                    {'id': job, 'usage': expected}, {'id': waiting, 'usage': None}]))
 
     async def test_admission_guard_binds_private_chat_to_the_authenticated_owner_and_peer(self):
         calls = []
@@ -1027,6 +1058,16 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                                                    'X-CSRFToken': 'y' * 32})
         self.assertEqual(response.status, 404)
         self.assertEqual(self.renames, ['  Budget review ', ''])
+        # ADR 0316 section 3: so is the member's stop of a background job, and its record names the job.
+        job, original_content = str(uuid4()), self.coordinator.gateway.content
+        self.coordinator.gateway.content = lambda request: (
+            {'stopping': True} if request['action'] == 'job_stop' else original_content(request))
+        calls.clear()
+        audit.clear()
+        stop = {'conversation': self.conversation, 'job': job}
+        self.assertEqual(await (await self.post('job_stop', stop)).json(), {'stopping': True})
+        self.assertEqual((calls, audit), ([('private_chat', self.owner['subject'])], [
+            (member_record(self.owner, 'job_stop', stop), outcome) for outcome in ('reserved', 'succeeded')]))
 
     async def test_conversation_search_is_private_chat_unaudited_and_closed(self):
         """ADR 0204: the owner's search is a private_chat read with a closed body. Like the

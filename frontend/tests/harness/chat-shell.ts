@@ -27,7 +27,7 @@ export async function shell(page: BrowserPage) {
     <section id="chat-starters" class="chat-starters"><h3>Try a starting question</h3><div><button class="chip">A web page to summarize</button><button class="chip">A file to review</button><button class="chip">Plan my week</button></div></section>
     <p id="chat-error" hidden></p></section>
     <form id="chat-form" class="composer"><button type="button" id="new-conversation">+</button><textarea id="chat-text"></textarea><button id="send-chat">Send</button></form>
-    <select id="chat-bot" hidden><option value="">Assistant</option></select><div id="chat-bots" class="drawer" hidden><div id="bot-editor"></div></div><div id="chat-schedules"><ul id="chat-schedule-list"></ul></div></main>
+    <select id="chat-bot" hidden><option value="">Assistant</option></select><div id="chat-bots" class="drawer" hidden><div id="bot-editor"></div></div><div id="chat-job-root"></div><div id="chat-schedules"><ul id="chat-schedule-list"></ul></div></main>
     <aside class="panel"><section id="chat-bot-edit" aria-label="Edit agent"></section><iframe id="desktop-frame" src="about:blank"></iframe></aside></div>
     <section id="approval-management" class="drawer" hidden><h2>Connections</h2><div id="saved-write-approvals-container"></div></section></body></html>`}));
   await page.goto('https://chat.test/');

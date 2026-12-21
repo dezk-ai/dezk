@@ -1490,6 +1490,51 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             for job in (str(uuid4()), 'job-1'):
                 self.assertEqual(control('stop', job), refusal('not-found'))
             self.assertEqual(control('stop', taken), refusal('ended'))
+            # The member sees the same jobs in the agent panel, with the latest step of one that runs and the reason of
+            # one that failed, and stops one there; the first request keeps its code. A job of another agent or another
+            # member appears not to exist, and a conversation of another member shows nothing.
+            seen = lambda: {item['id']: item for item in self.user('jobs', conversation=conversation)['jobs']}
+            self.assertIsNone(seen()[steered]['step'])
+            store = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
+                                                      resolve_key=service.content.access(authority)[1].resolve_key)
+            try:
+                store.begin_agent_turn(grant['owner']['subject'], running['conversation'], running['message'])
+                for index, path in enumerate(('/w/a.log', '/w/' + 'b' * 600)):
+                    store.append_agent_record(grant['owner']['subject'], running['conversation'], running['message'], index, 1,
+                                              'host-observed', {
+                                                  'type': 'tool_call', 'id': str(uuid4()), 'name': 'read_file',
+                                                  'arguments': {'path': path}})
+            finally:
+                store.close()
+            listed = self.user('jobs', conversation=conversation)
+            self.assertEqual((listed['agent'], list(seen())[0], set(seen())), (bot, steered, {*jobs, taken, steered}))
+            shown = dict(seen()[steered])
+            self.assertEqual((shown.pop('step'), shown.pop('created') > 0), (
+                {'name': 'read_file', 'text': ('{"path":"/w/' + 'b' * 600)[:500]}, True))
+            self.assertEqual(shown, {
+                'id': steered, 'state': 'pending', 'stopping': False, 'outcome': None, 'detail': None, 'ended': None,
+                'run_seconds': 1800, 'task': 'Read the logs.', 'turn': running['message']})
+            self.assertEqual((seen()[taken]['outcome'], seen()[taken]['step']), ('job-time-limit', None))
+            # Content that cannot be read is left out: the member still sees the job and can stop it.
+            with patch.object(ConversationStore, 'actions', side_effect=ProviderDenied('No.')), patch.object(
+                    ConversationStore, 'agent_job_task', side_effect=ProviderDenied('No.')):
+                self.assertEqual((seen()[steered]['step'], seen()[steered]['task']), (None, None))
+            self.assertIn('run time limit', seen()[taken]['detail'])
+            self.assertIsNone(seen()[jobs[1]]['detail'])
+            for column, other in (('agent', web), ('subject', str(uuid4()))):
+                kept = self.content_rows(f'SELECT {column} FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0]
+                self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (other, steered))
+                self.assertNotIn(steered, seen())
+                with self.assertRaisesRegex(ProviderDenied, 'not found'):
+                    self.user('job_stop', conversation=conversation, job=steered)
+                self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (kept, steered))
+            with self.assertRaises(ProviderDenied):
+                self.user('jobs', conversation=str(uuid4()))
+            self.assertEqual(self.user('job_stop', conversation=conversation, job=taken), {'stopping': False})
+            for _ in range(2):
+                self.assertEqual(self.user('job_stop', conversation=conversation, job=steered), {'stopping': True})
+            self.assertEqual((seen()[steered]['stopping'], [item.get('stop') for item in host('job.due')]),
+                             (True, ['canceled-by-member']))
             # A turn that may start no job controls none.
             with patch('workspaces.bot_effects.may_message', lambda turn: False):
                 self.assertEqual(control('stop', steered), refusal('background-unavailable'))
