@@ -259,6 +259,7 @@ class NodeProcessCases:
         from .node_process_postgresql import (
             ConcurrentUnifiedNodeProcessRecords,
             DISPATCH_VIEW,
+            SCHEMA_POLICY,
             UnifiedNodeProcessRecords,
             _rewrite_node_process_sql,
         )
@@ -333,11 +334,19 @@ class NodeProcessCases:
                     )
             setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA node TO {}').format(sql.Identifier(u_role)))
             setup_db.execute(sql.SQL('GRANT EXECUTE ON FUNCTION node.node_process_store() TO {}').format(sql.Identifier(u_role)))
-            setup_db.execute(sql.SQL('GRANT SELECT, UPDATE(launch_binding) ON node.node_process_configuration TO {}').format(sql.Identifier(u_role)))
-            setup_db.execute(sql.SQL('GRANT SELECT, INSERT, UPDATE(candidate, required_revision) ON node.node_process_authorities TO {}').format(sql.Identifier(u_role)))
-            setup_db.execute(sql.SQL('GRANT SELECT ON node.node_process_service_groups TO {}').format(sql.Identifier(u_role)))
-            setup_db.execute(sql.SQL('GRANT SELECT ON node.node_process_generation_seals TO {}').format(sql.Identifier(u_role)))
-            setup_db.execute(sql.SQL('GRANT SELECT, INSERT, DELETE, UPDATE(claim, generation, "grant", owner, retired, retired_at) ON node.node_process_runs TO {}').format(sql.Identifier(u_role)))
+            for tbl in ('configuration', 'authorities', 'service_groups', 'generation_seals', 'runs'):
+                fq = f'node.node_process_{tbl}'
+                rights = sorted(SCHEMA_POLICY.table_privileges.get(tbl, ()))
+                if rights:
+                    setup_db.execute(
+                        sql.SQL(f'GRANT {", ".join(rights)} ON {fq} TO {{}}').format(sql.Identifier(u_role))
+                    )
+                update_cols = sorted(SCHEMA_POLICY.updates.get(tbl, ()))
+                if update_cols:
+                    cols_sql = ', '.join(f'"{col}"' if col == 'grant' else col for col in update_cols)
+                    setup_db.execute(
+                        sql.SQL(f'GRANT UPDATE({cols_sql}) ON {fq} TO {{}}').format(sql.Identifier(u_role))
+                    )
             setup_db.execute(
                 'INSERT INTO node.node_process_configuration VALUES (%s,%s,2,1,%s,%s,%s)',
                 (u_binding['store'], u_binding['database_identity'], u_role, self.node, u_binding['launch_binding']),
