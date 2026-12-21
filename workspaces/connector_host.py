@@ -42,6 +42,32 @@ from .errors import ProviderDenied
 # ADR 0080: host-relayed web search, with the company's key from its own
 # custody instance; it reads the company entry through the endpoint registry.
 WEB_SEARCH_PROVIDER = 'web-search'
+WEB_SEARCH_SERVER_THREADS = 8
+MCP_MIN_CALL_SLOTS = 8
+MCP_UI_HEADROOM_THREADS = 4
+
+
+def _proxy_workers(providers):
+    from .connector_proxy_service import MAX_WORKERS
+    counts = []
+    for entry in providers.values():
+        proxy = entry.get('proxy')
+        workers = proxy.get('workers') if isinstance(proxy, dict) else None
+        if type(workers) is int and workers > 0:
+            counts.append(min(workers, MAX_WORKERS))
+    return max(counts, default=0)
+
+
+def _mcp_call_slots(proxy_workers):
+    return max(MCP_MIN_CALL_SLOTS, proxy_workers)
+
+
+def _server_threads(config, proxy_workers):
+    if config['provider'] == WEB_SEARCH_PROVIDER:
+        return WEB_SEARCH_SERVER_THREADS
+    if config['provider'] == MCP_PROVIDER:
+        return _mcp_call_slots(proxy_workers) + MCP_UI_HEADROOM_THREADS
+    return None
 
 
 def service_providers():
@@ -656,7 +682,8 @@ def serve_connector_table(providers, group=None, *, stop=None,
         raise ProviderDenied('Conflicting web-search bookkeeping capabilities.')
     stop = threading.Event() if stop is None else stop
     from .connector_host_mcp import HostCalls
-    host_calls = HostCalls()  # ADR 0263: the MCP service hands a host call to the route proxy.
+    proxy_workers = _proxy_workers(providers)
+    host_calls = HostCalls(max_concurrent=_mcp_call_slots(proxy_workers))  # ADR 0263: the MCP service hands a host call to the route proxy.
     # The MCP approval cards and a connector kind's write approval cards refuse a decision on a run
     # that ended. In the open edition the MCP approvals name the node dispatch; two dispatches conflict.
     dispatches = [value for value in [(config.get('writes') or {}).get('dispatch') for config in providers.values()]
@@ -700,7 +727,10 @@ def serve_connector_table(providers, group=None, *, stop=None,
                 # its route proxy and to the run check of its write approval cards.
                 kind['attach'](core, config, connection, run_current)
             ledgers = provider_ledgers(core)
-            with refusal_log(config, core) as refusals, serve(config['socket'], core, group) as server:
+            threads = _server_threads(config, proxy_workers)
+            server_cm = (serve(config['socket'], core, group, threads) if threads is not None
+                         else serve(config['socket'], core, group))
+            with refusal_log(config, core) as refusals, server_cm as server:
                 server.refusal_log = refusals
                 server.timeout = 0.1
                 while not stop.is_set():

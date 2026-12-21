@@ -526,6 +526,52 @@ class RouteProxyCases(SeparateConnectorRecords):
                 self.assertIn(b"notifications/progress", guest_calls[0])
                 self.assertIn(b"id: 42\n", guest_calls[0])
 
+        # Reused session returning HTTP 404 re-opens once and returns the new (session, revision).
+        FakeHTTP.reply, FakeHTTP.kind = b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}', "application/json"
+        before_404 = len(FakeHTTP.sent)
+        FakeHTTP.statuses[:] = [404, 200, 200, 200]
+        _, _, reopened = call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch),
+                                   "tracker", "list_issues", {}, opened=("stale", "2025-03-26"))
+        self.assertEqual([json.loads(entry[3])["method"] for entry in FakeHTTP.sent[before_404:]],
+                         ["tools/call", "initialize", "notifications/initialized", "tools/call"])
+        self.assertEqual(reopened[0], "s1")
+        # 404 recovery returning ServerAnswered on _open() clears stale session; on retried call keeps new session.
+        FakeHTTP.statuses[:] = [404, 503]
+        text_503, _, opened_503 = call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch),
+                                            "tracker", "list_issues", {}, opened=("stale", "2025-03-26"))
+        self.assertIn("HTTP 503", text_503)
+        self.assertEqual(opened_503, (None, None))
+        FakeHTTP.statuses[:] = [404, 200, 200, 429]
+        text_retry_429, _, opened_retry_429 = call_tool(
+            self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch),
+            "tracker", "list_issues", {}, opened=("stale", "2025-03-26"))
+        self.assertIn("HTTP 429", text_retry_429)
+        self.assertEqual(opened_retry_429[0], "s1")
+        # Empty (None, None) opened tuple is ignored so _open() runs.
+        before_empty = len(FakeHTTP.sent)
+        call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch),
+                  "tracker", "list_issues", {}, opened=(None, None))
+        self.assertEqual([json.loads(entry[3])["method"] for entry in FakeHTTP.sent[before_empty:]],
+                         ["initialize", "notifications/initialized", "tools/call"])
+        # MCPRoutes._upstream evicts only the oldest entry and closes it at MAX_UPSTREAMS.
+        from .connector_proxy_mcp import MAX_UPSTREAMS
+        evict_routes = MCPRoutes(FakeEndpoints(), connect=FakeHTTP)
+        closed_keys = []
+        class DummyUpstream:
+            def __init__(self, key):
+                self.key = key
+            def close(self):
+                closed_keys.append(self.key)
+        for idx in range(MAX_UPSTREAMS):
+            evict_routes.upstreams[("t", "l", idx)] = DummyUpstream(idx)
+        evict_routes._upstream("t", "new", {"revision": 99, "transport": {
+            "api_base": "https://mcp.example", "ca": "/etc/ssl/certs/ca-certificates.crt", "timeout": 5,
+            "addresses": [], "path": "/v1/mcp"}})
+        self.assertEqual(closed_keys, [0])
+        self.assertEqual(len(evict_routes.upstreams), MAX_UPSTREAMS)
+        self.assertNotIn(("t", "l", 0), evict_routes.upstreams)
+        self.assertIn(("t", "l", 1), evict_routes.upstreams)
+
         # Sanitized SSE events stream incrementally before upstream EOF instead of waiting for connection close.
         class StreamingHTTP(FakeHTTP):
             pulled_past_result = False

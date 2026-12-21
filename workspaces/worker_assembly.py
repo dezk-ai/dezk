@@ -434,7 +434,8 @@ HOST_MCP_WAIT_SECONDS = 120
 APPROVAL_SECONDS, APPROVAL_POLL_SECONDS = 240, 2
 
 
-def host_mcp_call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=time.sleep):
+def host_mcp_call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=time.sleep,
+                  sessions=None, sessions_lock=None):
     """ADR 0263: one remote MCP call, by the connector service. The grant names the run.
 
     A write that waits for the member repeats the same call, as the guest's wrapper does. The
@@ -443,16 +444,64 @@ def host_mcp_call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=
     from .service_rpc import RPC_MAX_RESPONSE_LIMIT, rpc
     request = {'action': 'mcp.call', 'owner': dict(grant['owner']), 'dispatch': grant['run'],
                'label': tool['label'], 'tool': tool['tool'], 'arguments': arguments}
+    key = None
+    cached = None
+    if sessions is not None:
+        key = (grant['owner']['tenant'], grant['owner']['subject'], grant['run'], tool['label'])
+        if sessions_lock is not None:
+            with sessions_lock:
+                cached = sessions.get(key)
+        else:
+            cached = sessions.get(key)
+        if cached is not None:
+            request = {**request, 'opened': list(cached)}
+    def _evict_cached():
+        if key is None or cached is None:
+            return
+        if sessions_lock is not None:
+            with sessions_lock:
+                if sessions.get(key) == cached:
+                    sessions.pop(key, None)
+        elif sessions.get(key) == cached:
+            sessions.pop(key, None)
+
     deadline = clock() + APPROVAL_SECONDS
     while True:
-        answer = rpc(tool['socket'], request, wait=HOST_MCP_WAIT_SECONDS, response_limit=RPC_MAX_RESPONSE_LIMIT)
+        try:
+            answer = rpc(tool['socket'], request, wait=HOST_MCP_WAIT_SECONDS, response_limit=RPC_MAX_RESPONSE_LIMIT)
+        except ProviderDenied:
+            _evict_cached()
+            raise
+        opened = answer.get('opened')
+        if (key is not None and isinstance(opened, (list, tuple)) and len(opened) == 2
+                and (opened[0] is None or isinstance(opened[0], str))
+                and isinstance(opened[1], str) and opened[1]):
+            value = (opened[0], opened[1])
+            if sessions_lock is not None:
+                with sessions_lock:
+                    sessions[key] = value
+            else:
+                sessions[key] = value
+            cached = value
+        elif key is not None and cached is not None:
+            _evict_cached()
+            cached = None
         if not answer.get('waiting'):
             return answer['result']
         if clock() >= deadline:
             return json.dumps({'error': 'Approval wait ended. Check the approval result before trying again.'})
         sleep(APPROVAL_POLL_SECONDS)
         check()
-        request = {**request, 'opened': answer['opened']}
+        request = {**request, 'opened': opened}
+
+
+def _turn_host_mcp_call():
+    sessions, lock = {}, threading.Lock()
+
+    def call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=time.sleep):
+        return host_mcp_call(grant, tool, arguments, check=check, clock=clock, sleep=sleep,
+                             sessions=sessions, sessions_lock=lock)
+    return call
 
 
 def schedule_tools(config, *, session, mode):
@@ -800,7 +849,7 @@ def assemble(config, *, session, ledger, audit, gate, policy_store=None, host_to
     tool_kind_settings(broker, config)
     host_loop_settings(broker, config, session)
     broker.native_mcp_tools = native_mcp_tool_table(config, mode)
-    broker.host_mcp_call = host_mcp_call
+    broker.host_mcp_call = _turn_host_mcp_call()
     broker.host_mcp_labels = frozenset(config.get('host_mcp_labels') or ())
     if kind_calls is not None:
         kind_calls(broker, connector_sources)

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import re
+import threading
 from uuid import UUID, uuid5
 
 from .connector_proxy_service import HTTPSUpstream
@@ -344,6 +345,7 @@ class MCPRoutes:
                for route, runtime in runtimes.items()):
             raise ProviderDenied("MCP route runtime unavailable.")
         self.endpoints, self.connect, self.upstreams, self.runtimes = endpoints, connect, {}, runtimes
+        self._upstreams_lock = threading.Lock()
 
     def admit(self, owner, label, body, *, from_host=False):
         """ADR 0263 slice 4: a guest reaches no host route. ``from_host`` marks a call
@@ -380,18 +382,38 @@ class MCPRoutes:
 
     def _upstream(self, tenant, label, resolved):
         key = (tenant, label, resolved["revision"])
-        upstream = self.upstreams.get(key)
-        if upstream is None:
-            from .mcp_transport import MCPTransport
-            transport = MCPTransport(resolved["transport"])
-            host = transport.host if transport.port in (80, 443) else f"{transport.host}:{transport.port}"
-            upstream = HTTPSUpstream(host, context=transport.context, timeout=transport.timeout,
-                                     connection=lambda *_args, **_kwargs: self.connect(transport),
-                                     seconds=MCP_REPLY_SECONDS)
+        with self._upstreams_lock:
+            upstream = self.upstreams.get(key)
+            if upstream is not None:
+                return upstream
+        from .mcp_transport import MCPTransport
+        transport = MCPTransport(resolved["transport"])
+        host = transport.host if transport.port in (80, 443) else f"{transport.host}:{transport.port}"
+        candidate = HTTPSUpstream(host, context=transport.context, timeout=transport.timeout,
+                                  connection=lambda *_args, **_kwargs: self.connect(transport),
+                                  seconds=MCP_REPLY_SECONDS)
+        evicted = None
+        with self._upstreams_lock:
+            existing = self.upstreams.get(key)
+            if existing is not None:
+                return existing
             if len(self.upstreams) >= MAX_UPSTREAMS:
-                self.upstreams = {}
-            self.upstreams[key] = upstream
-        return upstream
+                oldest = next(iter(self.upstreams))
+                evicted = self.upstreams.pop(oldest)
+            self.upstreams[key] = candidate
+        close = getattr(evicted, "close", None)
+        if callable(close):
+            close()
+        return candidate
+
+    def close(self):
+        with self._upstreams_lock:
+            items = list(self.upstreams.values())
+            self.upstreams.clear()
+        for upstream in items:
+            close = getattr(upstream, "close", None)
+            if callable(close):
+                close()
 
 
 # A company's MCP server answers one call within this time in all, or the worker that all
