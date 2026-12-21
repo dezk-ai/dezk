@@ -10,7 +10,10 @@ import type {SkillDraft} from '../skill-draft';
 import type {ChatTurn} from '../turn';
 import type {ChatContext} from './types';
 
+// The time between two reads of the visible jobs, and the time when none of them runs: another conversation of the
+// agent or a routine can start one.
 const JOBS_READ_MS = 5000;
+const JOBS_IDLE_READ_MS = 15000;
 
 export function mountChatPanels(ctx: ChatContext) {
   const {page, state, composer} = ctx;
@@ -138,8 +141,8 @@ export function mountChatPanels(ctx: ChatContext) {
 
   let scheduleRead = 0;
 
-  // ADR 0316 section 3: the agent's background jobs. They are read with the routines, and then every few seconds while
-  // one has not ended and the member can see the panel.
+  // ADR 0316 section 3: the agent's background jobs. They are read with the routines and when the section comes into
+  // view, and then every few seconds while the member can see it.
   const jobsRoot = page.jobs || null;
   const jobsView = jobsRoot && mountJobs(jobsRoot, {
     stop: async (owner, id) => {
@@ -150,11 +153,12 @@ export function mountChatPanels(ctx: ChatContext) {
     },
   });
   let jobRead = 0;
+  let jobsVisible = false;
   let jobTimer: number | undefined;
   let jobsShown: {owner: string | null; items: Job[]} = {owner: null, items: []};
 
   async function refreshJobs(attempt: number) {
-    if (!jobsView || !jobsRoot) return;
+    if (!jobsView || state.stopped) return;
     const owner = state.conversation;
     const serial = ++jobRead;
     window.clearTimeout(jobTimer);
@@ -171,16 +175,23 @@ export function mountChatPanels(ctx: ChatContext) {
         jobsView.update(owner, jobsShown.items);
       }
     } catch {
-      // The jobs of the last read stay; the next read replaces them.
+      // The jobs of the last read stay, and a failed read is tried again below.
       if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
     }
+    const wait = jobsShown.items.some(unended) ? JOBS_READ_MS : JOBS_IDLE_READ_MS;
     const again = () => {
-      if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
-      if (document.hidden || !jobsRoot.getClientRects().length) jobTimer = window.setTimeout(again, JOBS_READ_MS);
+      // A hidden section is read again when it comes into view.
+      if (attempt !== state.epoch || state.stopped || serial !== jobRead || !jobsVisible) return;
+      if (document.hidden) jobTimer = window.setTimeout(again, wait);
       else void refreshJobs(attempt);
     };
-    if (jobsShown.items.some(unended)) jobTimer = window.setTimeout(again, JOBS_READ_MS);
+    jobTimer = window.setTimeout(again, wait);
   }
+  if (jobsRoot) new IntersectionObserver(entries => {
+    const shown = entries[entries.length - 1].isIntersecting;
+    if (shown && !jobsVisible) void refreshJobs(state.epoch);
+    jobsVisible = shown;
+  }).observe(jobsRoot);
 
   async function refreshSchedules(attempt: number) {
     void refreshJobs(attempt);

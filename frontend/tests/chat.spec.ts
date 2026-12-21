@@ -4985,6 +4985,7 @@ test('late routine reads cannot replace the newly opened conversation list', asy
     usage: {models: ['Ours'], estimated_micro_usd: 42000 as number | null, unpriced: false}};
   let jobs: unknown[] = [{...job, id: 'job-c', task: null, usage: null, step: null, state: 'failed', ended: job.created + 5, detail: 'It reached its limit.'}];
   const stops: unknown[] = [];
+  let jobReads = 0, refuseJobs = false;
   await page.route('https://chat.test/chat/**', async route => {
     const action = route.request().url().split('/').at(-1), body = route.request().postDataJSON();
     let result: unknown = [];
@@ -5000,6 +5001,8 @@ test('late routine reads cannot replace the newly opened conversation list', asy
       if (body.conversation === a) await new Promise<void>(resolve => {releaseOld = resolve;});
       result = [{id: body.conversation, prompt: body.conversation === a ? 'Old routine' : 'Current routine', due: '2026-09-21T20:00:00Z', every_seconds: 300}];
     }
+    if (action === 'jobs') jobReads += 1;
+    if (action === 'jobs' && refuseJobs) return route.fulfill({status: 503});
     if (action === 'jobs') result = body.conversation === a ? [{...job, id: 'job-a', task: 'Old job'}] : jobs;
     if (action === 'job_stop') { stops.push(body); jobs = [{...job, stopping: true}]; result = {stopping: true}; }
     await route.fulfill({json: result});
@@ -5051,6 +5054,28 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   current = b;
   await page.evaluate(id => {location.hash = 'conversation=' + id;}, b);
   await expect(page.getByRole('heading', {name: 'Background jobs'})).toHaveCount(0);
+  // Another conversation of the agent starts a job: the open panel finds it, also after a read that failed, and a
+  // panel that was closed finds it when it opens. A closed panel reads nothing.
+  jobs = [job]; refuseJobs = true;
+  let reads = jobReads;
+  await page.clock.fastForward(15000);
+  await expect.poll(() => jobReads).toBe(reads + 1);
+  refuseJobs = false;
+  await page.clock.fastForward(15000);
+  await expect(list.locator('summary')).toHaveText('Sort the archive <img src=x>');
+  const show = (shown: boolean) => page.evaluate(value => {
+    document.getElementById('chat-job-root')!.style.display = value ? '' : 'none';
+    // The observer reports after the next frame.
+    return new Promise<void>(done => new IntersectionObserver((_, own) => { own.disconnect(); done(); }).observe(document.body));
+  }, shown);
+  await show(false);
+  await expect(list).toBeHidden();
+  reads = jobReads;
+  jobs = [{...job, id: 'job-d', task: 'New job'}];
+  await page.clock.fastForward(30000);
+  expect(jobReads).toBe(reads);
+  await show(true);
+  await expect(list.locator('summary')).toHaveText('New job');
 });
 
 test('a turn the member canceled says so, without an internal code', async ({page}) => {
