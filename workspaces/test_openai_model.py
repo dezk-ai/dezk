@@ -664,6 +664,39 @@ class OpenAIAPIDialectTests(OpenAIHTTPTests):
                          ['message', 'reasoning', 'message', 'function_call', 'function_call_output'])
         self.assertEqual(replay[1], {'type': 'reasoning', 'encrypted_content': 'SEALED', 'summary': []})
         self.assertEqual((replay[3]['call_id'], replay[4]['call_id']), (call['call_id'], call['call_id']))
+        # Native x_search on a Grok endpoint routes via /v1/responses with max_output_tokens, injects
+        # {"type": "x_search"} even on a plain-chat round, and decodes server tool items only when opted in.
+        xai_ep = {**ENDPOINT, 'base_url': 'https://api.x.ai', 'model': 'grok-4.7', 'x_search': True}
+        xai_prof = OpenAIProfile(xai_ep)
+        self.assertTrue((xai_prof.responses and xai_prof.x_search and '+x-search' in xai_prof.version))
+        plain_payload, _, _ = xai_prof.request({'instructions': 'Be brief.', 'tools': [],
+                                                'messages': [{'role': 'user', 'content': 'What is trending on X?'}]})
+        xai_transport = OpenAITransport(xai_ep, xai_prof)
+        xai_wire = xai_transport._wire(plain_payload)
+        self.assertEqual((xai_transport._path(plain_payload), xai_wire['tools'], xai_wire['tool_choice'],
+                          xai_wire['max_output_tokens']),
+                         ('/v1/responses', [{'type': 'x_search'}], 'auto', 1024))
+        dec = xai_transport._decoder('scope-xsearch', plain_payload)
+        self.assertTrue(dec.allow_server_tools)
+        dec_events = dec.feed(frames(
+            {'type': 'response.output_item.done', 'item': {'type': 'x_search_call', 'id': 'xs_1', 'status': 'completed'}},
+            {'type': 'response.output_item.done', 'item': {'type': 'web_search_call', 'id': 'ws_1', 'status': 'completed'}},
+            {'type': 'response.output_text.delta', 'delta': 'Trending now.'},
+            {'type': 'response.completed', 'response': {'usage': {'input_tokens': 10, 'output_tokens': 5}}},
+        ))
+        self.assertEqual((dec.server_tool_calls, dec_events[-1]['type']), (2, 'response.completed'))
+        # Tool-free calls (tool_choice='none') do not inject x_search or admit server tool items.
+        no_tool_payload, _, _ = xai_prof.request({'instructions': 'Check ending.', 'tools': [],
+                                                  'messages': [{'role': 'user', 'content': 'Done?'}]}, allow_tools=False)
+        no_tool_wire = xai_transport._wire(no_tool_payload)
+        self.assertFalse(('tools' in no_tool_wire or 'tool_choice' in no_tool_wire))
+        self.assertFalse(xai_transport._decoder('scope-notool', no_tool_payload).allow_server_tools)
+        from .openai_model import ResponsesDecoder
+        for bad_item in ({'type': 'x_search_call', 'id': 'xs_2'}, {'type': 'custom_tool_call', 'id': 'ct_1'}):
+            with self.assertRaises(ProviderDenied):
+                ResponsesDecoder('scope-strict', {'connector.mail.search'},
+                                 allow_server_tools=(bad_item['type'] == 'custom_tool_call')).feed(
+                    frames({'type': 'response.output_item.done', 'item': bad_item}))
 
 
     async def test_refusal_and_content_filter_are_named_denials_without_provider_text(self):

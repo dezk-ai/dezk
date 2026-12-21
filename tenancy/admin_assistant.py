@@ -233,6 +233,7 @@ TOOLS = [
                        'required': ['endpoint', 'expected_revision'], 'properties': {
                            'endpoint': {'type': 'string'}, 'expected_revision': _REVISION,
                            'strict_tool_rules': {'type': 'boolean'}, 'check_ending': {'type': 'boolean'},
+                           'x_search': {'type': 'boolean', 'description': 'Grok models only.'},
                            'cache_warmup': {'type': 'boolean', 'description': 'Self-hosted only.'},
                            'reads_images': {'type': 'boolean', 'description': 'OpenAI and llama-server only.'},
                            'skill_list': {'type': 'string', 'enum': ['described', 'matches']},

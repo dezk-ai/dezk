@@ -362,6 +362,10 @@
        },
        "strict_tool_rules": {
         "type": "boolean"
+       },
+       "x_search": {
+        "description": "Grok models only.",
+        "type": "boolean"
        }
       },
       "required": [

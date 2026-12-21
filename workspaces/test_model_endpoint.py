@@ -112,6 +112,8 @@ class EndpointShapeTests(TestCase):
         self.assertEqual(endpoint_checked({**LLAMA, 'compact_at': 75})['compact_at'], 75)  # ADR 0290
         self.assertIs(endpoint_checked({**LLAMA, 'cache_warmup': True})['cache_warmup'], True)  # ADR 0289 §8
         self.assertIs(endpoint_checked({**ANTHROPIC, 'check_ending': True})['check_ending'], True)  # An internal issue
+        self.assertIs(endpoint_checked({**endpoint(kind='openai', base_url='https://api.x.ai', model='grok-4.7',
+                                                   key=KEY, digest=None), 'x_search': True})['x_search'], True)
         self.assertEqual(endpoint_checked({**LLAMA, 'correction_limit': 3})['correction_limit'], 3)  # An internal issue
         # ADR 0289: the administrator's round limit and run time reach the profile's presentation and version.
         from .model_endpoint_transport import select_endpoint_profile
@@ -171,6 +173,10 @@ class EndpointShapeTests(TestCase):
                     {**LLAMA, 'sampling': {'temperature': 1}}, {**ANTHROPIC, 'sampling': {'temperature': 0.5}},
                     {**ANTHROPIC, 'strict_tools': True}, {**LLAMA, 'strict_tools': 'off'}, {**LLAMA, 'skill_list': 'described'}, {**LLAMA, 'compact_at': 0}, {**LLAMA, 'compact_at': '75'},
                     {**ANTHROPIC, 'cache_warmup': True}, {**LLAMA, 'cache_warmup': False}, {**LLAMA, 'check_ending': False},
+                    {**LLAMA, 'x_search': True},
+                    {**endpoint(kind='openai', base_url='https://api.openai.com', model='grok-4.7', key=KEY, digest=None), 'x_search': True},
+                    {**endpoint(kind='openai', base_url='https://api.x.ai', model='grok-4.7', key=KEY, digest=None), 'x_search': False},
+                    {**endpoint(kind='openai', base_url='https://api.x.ai', model='gpt-5', key=KEY, digest=None), 'x_search': True},
                     {**LLAMA, 'correction_limit': 0}, {**LLAMA, 'correction_limit': 100}, {**LLAMA, 'correction_limit': '3'},
                     endpoint(kind='openai'), endpoint(base_url='https://x/v1'),
                     endpoint(base_url='https://ollama.example.test:11434/'), endpoint(model=''),

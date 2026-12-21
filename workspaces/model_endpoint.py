@@ -91,7 +91,7 @@ ANSWER_FIELDS = frozenset({'revision', 'label', 'kind', 'base_url', 'model', 'co
                            'max_output_tokens', 'digest', 'key'})
 OPTIONAL_ANSWER_FIELDS = frozenset({'thinking', 'effort', 'prompt_cache', 'family', 'images', 'rounds',
                                     'run_seconds', 'sampling', 'strict_tools', 'skill_list', 'compact_at', 'cache_warmup',
-                                    'check_ending', 'correction_limit'})
+                                    'check_ending', 'correction_limit', 'x_search'})
 # ADR 0290: the range of a model's Compact at setting, in percent of its context window.
 COMPACT_AT = (20, 95)
 # ADR 0289: the kinds whose profile has a family presentation, which holds a turn's round limit and run time.
@@ -338,6 +338,9 @@ def endpoint_checked(value):
     # Present only as True, when an administrator turned on the check before a turn ends early.
     if 'check_ending' in value and value['check_ending'] is not True:
         raise ProviderDenied('Invalid model endpoint.')
+    if 'x_search' in value and (value['x_search'] is not True
+                                or not x_search_capable(value.get('kind'), value.get('base_url'), value.get('model'))):
+        raise ProviderDenied('Invalid model endpoint.')
     # Present only when an administrator set a limit on corrections in one turn.
     if 'correction_limit' in value and (type(value['correction_limit']) is not int
                                         or not CORRECTION_LIMIT[0] <= value['correction_limit'] <= CORRECTION_LIMIT[1]):
@@ -424,7 +427,14 @@ def endpoint_checked(value):
             **({'compact_at': value['compact_at']} if 'compact_at' in value else {}),
             **({'cache_warmup': True} if value.get('cache_warmup') is True else {}),
             **({'check_ending': True} if value.get('check_ending') is True else {}),
+            **({'x_search': True} if value.get('x_search') is True else {}),
             **({'correction_limit': value['correction_limit']} if 'correction_limit' in value else {})}
+
+
+def x_search_capable(kind, base_url, model=''):
+    """Whether an endpoint may opt in to Grok's native server-side x_search tool:
+    an OpenAI-compatible server (never the OpenAI API itself) serving a Grok model."""
+    return kind == 'openai' and base_url != OPENAI_API_BASE and 'grok' in (model or '').lower()
 
 
 def sampling_kind(kind, base_url):

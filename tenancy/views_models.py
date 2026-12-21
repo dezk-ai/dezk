@@ -300,6 +300,8 @@ def model_endpoint_update(request):
                       # 'on' or 'off'; a form without the field keeps the saved setting.
                       check_ending=None if request.POST.get('check_ending') is None
                       else request.POST.get('check_ending') == 'on',
+                      x_search=None if request.POST.get('x_search') is None
+                      else request.POST.get('x_search') == 'on',
                       # Empty for no limit; a form without the field keeps the saved value.
                       correction_limit=_turn_limit(request.POST.get('correction_limit')))
         endpoint = request.POST.get('endpoint', '')
@@ -340,7 +342,7 @@ def model_endpoint_update(request):
                 ('prompt_cache', 3), ('family', 32), ('reads_images', 3), ('round_limit', 4),
                 ('run_seconds', 4), *((f'sampling_{name}', 8) for name in SAMPLING_FIELDS),
                 ('strict_tool_rules', 3), ('skill_list', 16), ('compact_at', 3), ('cache_warmup', 3),
-                ('check_ending', 3), ('correction_limit', 3))},
+                ('check_ending', 3), ('x_search', 3), ('correction_limit', 3))},
             'error': '; '.join(exc.messages)}
         if '@' in request.session['model_endpoint_draft']['values']['base_url']:
             request.session['model_endpoint_draft']['values']['base_url'] = ''

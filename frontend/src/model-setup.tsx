@@ -18,7 +18,7 @@ type PromptResult = {status:'passed'|'failed'|'not-run';response?:string;message
 type Endpoint = {id: string; label: string; registration_label?:string; kind: string; kind_label: string; base_url: string; model: string;
   test_ok?:boolean|null; generation?:PromptResult|null; tuning?:{report:TuningReport; tested:string}|null; tuning_state?:TuningState;
   context_tokens: number; max_output_tokens: number; use_key: boolean; enabled: boolean; revision: number;
-  effort?: string; efforts?: string[]; prompt_cache?: boolean; family?: string; families?: [string, string][]; reads_images?: boolean; round_limit?: number; run_seconds?: number; sampling?: Record<string,number>; sampling_offered?: boolean; strict_tool_rules?: boolean; skill_list?: string; compact_at?: number; cache_warmup?: boolean; check_ending?: boolean; correction_limit?: number;
+  effort?: string; efforts?: string[]; prompt_cache?: boolean; family?: string; families?: [string, string][]; reads_images?: boolean; round_limit?: number; run_seconds?: number; sampling?: Record<string,number>; sampling_offered?: boolean; strict_tool_rules?: boolean; skill_list?: string; compact_at?: number; cache_warmup?: boolean; check_ending?: boolean; x_search?: boolean; x_search_offered?: boolean; correction_limit?: number;
   selectable: boolean; reason: string; selected: boolean; digest: string; test_text: string; tested: string;
   key: null|{id:string;version:number;state:string;named_key?:string;name?:string}; registered: string;
   // An extension may add entries of the endpoint and show them with a model badge (Badge, badgeText).
@@ -305,6 +305,7 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
       {editing && editing.kind===kind && <CompactAt endpoint={editing} drafted={values?.compact_at}/>}
       {editing && editing.kind===kind && editing.sampling_offered && <CacheWarmup endpoint={editing} drafted={values?.cache_warmup}/>}
       {editing && editing.kind===kind && <CheckEnding endpoint={editing} drafted={values?.check_ending}/>}
+      {kind==='openai' && ((editing && editing.kind===kind && editing.x_search_offered) || (!editing && /grok/i.test(model))) && <XSearch editing={editing?.kind===kind ? editing : undefined} drafted={values?.x_search}/>}
       {editing && editing.kind===kind && <CorrectionLimit endpoint={editing} drafted={values?.correction_limit}/>}
       <label className="check"><input type="checkbox" name="enabled" defaultChecked={values ? values.enabled==='on' : editing?.enabled ?? true}/> Available for selection</label>
       {!editing && data.tests_offered && <label className="check"><input type="checkbox" name="auto_tune" defaultChecked={values ? values.auto_tune==='on' : true}/> Tune settings automatically (runs up to 8 short prompts, max $1.00, and applies recommended behavior settings)</label>}
@@ -418,6 +419,15 @@ function CheckEnding({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
       <option value="off">Off</option><option value="on">On</option>
     </select>
     <p id="model-check-ending-help" className="muted small">Some models, such as Qwen 3.8, reply with a progress line between steps and so end the turn before the work is done. With this on, when the agent has used tools and ends with text before half its step limit, Dezk sends the model one short check without tools: is the work finished? Only when the check says that work is still open does Dezk ask the agent to continue, up to the turn's correction limit (default three). A finished reply costs one short check, not an extra step. Leave it off for models that finish on their own. Changing this needs no new test.</p></>;
+}
+
+function XSearch({editing,drafted}:{editing?:Endpoint;drafted?:string}) {
+  const saved=drafted ? drafted : editing?.x_search ? 'on' : 'off';
+  return <><label htmlFor="model-endpoint-x-search">Built-in X search</label>
+    <select id="model-endpoint-x-search" name="x_search" defaultValue={saved} aria-describedby="model-x-search-help">
+      <option value="off">Off</option><option value="on">On</option>
+    </select>
+    <p id="model-x-search-help" className="muted small">Lets this Grok model search live posts, threads, and accounts on X through the server-side x_search tool over the Responses API. Use only with xAI (api.x.ai) or a compatible gateway serving Grok over /v1/responses. Changing this switches the wire format and requires a new test.</p></>;
 }
 
 // Owner, 2026-11-19: the most times Dezk asks this model to finish its work in one turn.
@@ -766,7 +776,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDra
         </div>
       : <><p className="model-card-id">{endpoint.model}</p>
     <p className="muted small">{endpoint.kind_label}</p>
-    <p className="small model-card-limits">Context window: {endpoint.context_tokens.toLocaleString('en-US')} tokens · Maximum response: {endpoint.max_output_tokens.toLocaleString('en-US')} tokens{endpoint.effort ? ` · Effort: ${effortNames[endpoint.effort] ?? endpoint.effort}` : ''}{` · Prompt caching: ${cacheText(endpoint)}`}{endpoint.reads_images && endpoint.kind!=='anthropic' ? ' · Reads images' : ''}{endpoint.round_limit ? ` · Step limit: ${endpoint.round_limit}` : ''}{endpoint.run_seconds ? ` · Run time: ${endpoint.run_seconds} s` : ''}{Object.keys(endpoint.sampling ?? {}).length ? ' · Custom sampling' : ''}{endpoint.strict_tool_rules===false ? ' · Strict tool rules: off' : ''}{endpoint.skill_list==='matches' ? ' · Skill list: names plus matches' : ''}{endpoint.compact_at ? ` · Compact at ${endpoint.compact_at}%` : ''}{endpoint.cache_warmup ? ' · Cache warm-up' : ''}{endpoint.check_ending ? ' · Check before ending' : ''}{endpoint.correction_limit ? ` · Corrections: at most ${endpoint.correction_limit}` : ''}{endpoint.family ? ` · Behaves like ${endpoint.families?.find(([key])=>key===endpoint.family)?.[1] ?? endpoint.family}` : ''}</p>
+    <p className="small model-card-limits">Context window: {endpoint.context_tokens.toLocaleString('en-US')} tokens · Maximum response: {endpoint.max_output_tokens.toLocaleString('en-US')} tokens{endpoint.effort ? ` · Effort: ${effortNames[endpoint.effort] ?? endpoint.effort}` : ''}{` · Prompt caching: ${cacheText(endpoint)}`}{endpoint.reads_images && endpoint.kind!=='anthropic' ? ' · Reads images' : ''}{endpoint.round_limit ? ` · Step limit: ${endpoint.round_limit}` : ''}{endpoint.run_seconds ? ` · Run time: ${endpoint.run_seconds} s` : ''}{Object.keys(endpoint.sampling ?? {}).length ? ' · Custom sampling' : ''}{endpoint.strict_tool_rules===false ? ' · Strict tool rules: off' : ''}{endpoint.skill_list==='matches' ? ' · Skill list: names plus matches' : ''}{endpoint.compact_at ? ` · Compact at ${endpoint.compact_at}%` : ''}{endpoint.cache_warmup ? ' · Cache warm-up' : ''}{endpoint.check_ending ? ' · Check before ending' : ''}{endpoint.x_search ? ' · Built-in X search' : ''}{endpoint.correction_limit ? ` · Corrections: at most ${endpoint.correction_limit}` : ''}{endpoint.family ? ` · Behaves like ${endpoint.families?.find(([key])=>key===endpoint.family)?.[1] ?? endpoint.family}` : ''}</p>
     <p className="muted small">{endpoint.key && provider ? `Uses company key ${endpoint.key.name ?? providerNames[provider]} · version ${endpoint.key.version} · ${endpoint.key.state}.` : 'No company API key is attached to this model.'}</p>
     <Badge model={endpoint} place="line"/>{endpoint.reason&&<p className="model-choice-warning">{endpoint.reason}</p>}
     <div className="model-card-actions"><button type="button" className="secondary" aria-label={`Edit ${endpoint.label}`} onClick={()=>onEdit(endpoint.id)}>Edit</button>

@@ -101,7 +101,7 @@ def model_endpoints(member, call):
             'endpoint': str(record.pk), 'key': key, 'name': record.name, 'label': record.label,
             'kind': record.kind, 'kind_label': record.get_kind_display(), 'model': record.model,
             'context_tokens': record.context_tokens, 'max_output_tokens': record.max_output_tokens,
-            'strict_tool_rules': record.strict_tool_rules, 'check_ending': record.check_ending,
+            'strict_tool_rules': record.strict_tool_rules, 'check_ending': record.check_ending, 'x_search': record.x_search,
             'skill_list': record.skill_list, 'effort': record.effort, 'cache_warmup': record.cache_warmup,
             'reads_images': record.reads_images,
             'last_tuning': last_tuning,
