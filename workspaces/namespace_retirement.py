@@ -52,8 +52,9 @@ class NamespaceLifecycle:
             str(records.service_store if self.reviewer_binding else records.admission_store), records.epoch,
             str(records.store), owner['tenant'], owner['subject'], owner['workspace'], run,
             records.identity if self.reviewer_binding else None)
-        self.table = getattr(records, '_account_table', 'account') if self.reviewer_binding else 'configuration'
-        self.tables = (getattr(records, '_reviews_table', 'reviews'),) if self.reviewer_binding else MODEL_TABLES
+        self._table_prefix = '' if self.reviewer_binding else getattr(records, '_table_prefix', '')
+        self.table = getattr(records, '_account_table', 'account') if self.reviewer_binding else f'{self._table_prefix}configuration'
+        self.tables = (getattr(records, '_reviews_table', 'reviews'),) if self.reviewer_binding else tuple(f'{self._table_prefix}{t}' for t in MODEL_TABLES)
         with self._transaction() as db:
             self._binding(db)
 
@@ -82,7 +83,7 @@ class NamespaceLifecycle:
                     or scope.namespace != reviewer_namespace(scope.service_store, scope.reviewer_identity)):
                 raise ProviderDenied(REFUSAL)
         else:
-            row = db.execute('SELECT tenant,subject,workspace,run FROM worker_configuration WHERE store=%s',
+            row = db.execute(f'SELECT tenant,subject,workspace,run FROM {self._table_prefix}worker_configuration WHERE store=%s',
                              (scope.namespace,)).fetchone()
             if row != (scope.tenant, scope.subject, scope.workspace, scope.run):
                 raise ProviderDenied(REFUSAL)
@@ -100,7 +101,7 @@ class NamespaceLifecycle:
         if not self.reviewer_binding:
             # The model owns the configuration lock. Worker writes retain
             # their separate worker lock and never wait for the counter lock.
-            worker = db.execute('SELECT store FROM worker_configuration WHERE store=%s FOR UPDATE',
+            worker = db.execute(f'SELECT store FROM {self._table_prefix}worker_configuration WHERE store=%s FOR UPDATE',
                                 (self.scope.namespace,)).fetchone()
             if worker is None:
                 raise ProviderDenied(REFUSAL)
@@ -158,7 +159,8 @@ class NamespaceLifecycle:
             (Block.AUDIT, 'round_tool_reviews', 'audit_projected<>1'))
         found = [Block.AUDIT] if missing_provenance else []
         for reason, table, predicate in checks:
-            if reason not in found and db.execute(f'SELECT 1 FROM {table} WHERE store=%s AND ({predicate}) LIMIT 1',
+            table_name = table if self.reviewer_binding else f'{self._table_prefix}{table}'
+            if reason not in found and db.execute(f'SELECT 1 FROM {table_name} WHERE store=%s AND ({predicate}) LIMIT 1',
                                                   (store,)).fetchone():
                 found.append(reason)
         # A projected review provenance exists only where a registered projection accepted it: that projection says
@@ -263,7 +265,8 @@ def check_model_open(records, db, *, write):
         # The owning ledger or worker lock is already held. This fresh READ
         # COMMITTED read follows that lock. Maintenance takes both existing
         # locks in ledger-then-worker order before it can close the namespace.
-        row = db.execute('SELECT closed_at FROM configuration WHERE store=%s', (records.store,)).fetchone()
+        table_prefix = getattr(records, '_table_prefix', '')
+        row = db.execute(f'SELECT closed_at FROM {table_prefix}configuration WHERE store=%s', (records.store,)).fetchone()
         if row is None or row[0] is not None:
             raise ProviderDenied(REFUSAL)
 
@@ -278,7 +281,8 @@ def acknowledge_model(records, *, subject, message, binding, request, frame):
         raise ProviderDenied(REFUSAL)
     event, outcome = frame['event'], frame['outcome']
     round_request = request.get('schema') == 2
-    table = 'rounds' if round_request else 'calls'
+    table_prefix = getattr(records, '_table_prefix', '')
+    table = f'{table_prefix}{"rounds" if round_request else "calls"}'
     parameters = [records.store, subject, message, binding, event]
     predicate = 'store=%s AND subject=%s AND message=%s AND binding=%s AND audit_event=%s'
     if round_request:
