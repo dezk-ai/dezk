@@ -5,6 +5,7 @@ import os
 import threading
 import sys
 import time
+from collections import Counter
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -1500,6 +1501,10 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                                  [(steered, first or 'stopped-by-agent')])
             self.assertIs(next(item['stopping'] for item in control('list')['jobs'] if item['job'] == steered), True)
             self.assertEqual(control('steer', steered, 'Too late.'), refusal('ended'))
+            # The turn's audit holds an entry for each write: the note, once for its call, the refused note and the two
+            # stops. A request that wrote nothing has none.
+            self.assertEqual(Counter(entry['outcome'] for entry in self.stored_entries(grant)
+                                     if entry['operation'] == 'agent.jobs'), {'confirmed': 3, 'denied': 1})
             host('job.state', id=steered, state='stopped', outcome='stopped-by-agent')
             self.assertEqual(control('stop', steered), refusal('ended'))
             self.content_rows('DELETE FROM agent_jobs WHERE id=?', (steered,))
