@@ -905,7 +905,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 state = ('finished' if code is None and row['turn_state'] == 'retired'
                          else 'stopped' if code in STOP_CODES or code is None else 'failed')
                 outcome = code if state == 'failed' else None
-            elif row['turn_state'] == 'queued' and now - row['created'] > json.loads(row['limits'])['run_seconds']:
+            elif row['turn_state'] == 'queued' and now >= row['created'] + json.loads(row['limits'])['run_seconds']:
                 # Past its run time, a job's queued turn never starts: a first or a later attempt.
                 self._execute(AdmissionOperation.REJECT_QUEUED_UPDATE, (row['turn'],))
                 state, outcome = 'expired', 'job-time-limit'

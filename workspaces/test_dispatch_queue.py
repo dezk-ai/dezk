@@ -613,6 +613,7 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.queue.cancel(self.owner, turn)
         # A stop of a suspended or deleted agent cancels the job's turn, queued or admitted, and ends the job at once.
         for job, end in ((str(uuid4()), 'finished'), (str(uuid4()), 'turn-failed'), (str(uuid4()), 'expired'),
+                         (str(uuid4()), 'expired-queued'),
                          (str(uuid4()), 'stopped-queued'), (str(uuid4()), 'stopped')):
             create()
             message = str(uuid4())
@@ -623,6 +624,13 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.assertEqual(self.queue.enqueue(self.owner, message, context, background=True, job=job), 'queued')
             with self.assertRaises(ProviderDenied):
                 self.queue.enqueue(self.owner, message, context, background=True, job=str(uuid4()))
+            if end == 'expired-queued':
+                # A first attempt past the job's run time: admission skips it, and the settlement expires the job.
+                with patch.object(self.queue, 'wall', lambda: time.time() + 1801):
+                    self.assertIsNone(self.queue.acquire(self.owner, 'bot'))
+                    self.assertEqual(self.queue.settle_jobs(self.owner), [(job, 'expired', 'job-time-limit')])
+                self.assertEqual(self.turn_row(message)['state'], 'canceled')
+                continue
             stop = lambda job=job: self.queue.stop_job(self.owner, job, 'agent-unavailable')
             if end == 'stopped-queued':
                 self.assertEqual((stop(), stop(), self.turn_row(message)['state']),
@@ -635,11 +643,12 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.assertEqual((claim['slot'], self.queue.job(self.owner, job)['state'],
                               self.queue.job(self.owner, job)['attempts']), (message, 'running', 1))
             if end == 'expired':
-                # A restart requeues the attempt. Past the job's run time, also with no settlement since a host
-                # outage, admission never starts it; the settlement expires the job and cancels the turn.
+                # A restart requeues the attempt. Past the job's run time, with no settlement since a host outage
+                # (the job is still running), admission never starts it; the settlement expires the job and
+                # cancels the turn.
                 self.retired.add(claim['slot'])
                 self.queue.retire(self.owner, claim['slot'], resume=('host-restart', time.time()))
-                self.assertEqual(self.queue.settle_jobs(self.owner), [(job, 'resume_pending', None)])
+                self.assertEqual(self.queue.job(self.owner, job)['state'], 'running')
                 with patch.object(self.queue, 'wall', lambda: time.time() + 1801):
                     self.assertIsNone(self.queue.acquire(self.owner, 'bot'))
                     self.assertEqual(self.turn_row(message)['state'], 'queued')
