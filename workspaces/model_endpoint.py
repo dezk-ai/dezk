@@ -50,7 +50,6 @@ KINDS_WITH_KEY = ('anthropic', 'openai', 'bedrock')
 # tenant's `openai-api` key; every other `openai` endpoint sends the
 # OpenAI-compatible `openai` key. An exact match, never a pattern.
 OPENAI_API_BASE = 'https://api.openai.com'
-XAI_API_BASE = 'https://api.x.ai'
 # The only origin an `anthropic` endpoint names, because its key is the
 # company's Anthropic key; another origin would receive that key.
 ANTHROPIC_API_BASE = 'https://api.anthropic.com'
@@ -430,12 +429,6 @@ def endpoint_checked(value):
             **({'check_ending': True} if value.get('check_ending') is True else {}),
             **({'x_search': True} if value.get('x_search') is True else {}),
             **({'correction_limit': value['correction_limit']} if 'correction_limit' in value else {})}
-
-
-def xai_api(base_url):
-    """Whether `base_url` targets the direct xAI API origin."""
-    parts = urlsplit((base_url or '').strip())
-    return parts.scheme == 'https' and parts.hostname == 'api.x.ai' and parts.port is None
 
 
 def x_search_capable(kind, base_url, model=''):
