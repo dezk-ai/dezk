@@ -20,6 +20,7 @@ from .runtime_postgresql_schema import (
     unified_rls_policies,
     verify_service_schema_once,
 )
+from .unified_node_schema_ddl import HOST_MODEL_GATE_UNIFIED_FINGERPRINT
 from .boot_identity import same_file
 
 REFUSAL='Host model gate unavailable or conflicting.'
@@ -34,6 +35,7 @@ _UNIFIED_HOST_GATE_SPEC = UnifiedServiceSchemaSpec(
     checked_functions=('preserve_host_model_gate_binding',),
     executable_functions=(),
     triggers=(('host_model_gate', 'O', 'preserve_host_model_gate_binding', False),),
+    catalog_fingerprint=HOST_MODEL_GATE_UNIFIED_FINGERPRINT,
     refusal=REFUSAL,
 )
 

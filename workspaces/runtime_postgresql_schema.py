@@ -318,6 +318,7 @@ class UnifiedServiceSchemaSpec:
     checked_functions: tuple
     executable_functions: tuple
     triggers: tuple
+    catalog_fingerprint: str
     refusal: str
 
 
@@ -362,6 +363,55 @@ def _normalize_policy_row(row):
         ' '.join((qual or '').split()),
         ' '.join((with_check or '').split()),
     )
+
+
+def unified_schema_fingerprint(connection, *, target_schema, tables, functions):
+    """Compute a deterministic SHA-256 catalog fingerprint for unified target objects."""
+    table_names = sorted(tables)
+    function_names = sorted(functions)
+    queries = (
+        (
+            'constraints',
+            'SELECT c.relname, k.contype, pg_get_constraintdef(k.oid), '
+            'k.convalidated, k.condeferrable, k.condeferred '
+            'FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid '
+            'JOIN pg_namespace n ON n.oid=c.relnamespace '
+            'WHERE n.nspname=%s AND c.relname=ANY(%s::text[]) ORDER BY 1,2,3',
+            (target_schema, table_names),
+        ),
+        (
+            'defaults',
+            'SELECT c.relname, a.attname, pg_get_expr(d.adbin, d.adrelid) '
+            'FROM pg_attrdef d JOIN pg_class c ON c.oid=d.adrelid '
+            'JOIN pg_namespace n ON n.oid=c.relnamespace '
+            'JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=d.adnum '
+            'WHERE n.nspname=%s AND c.relname=ANY(%s::text[]) ORDER BY 1,2',
+            (target_schema, table_names),
+        ),
+        (
+            'functions',
+            'SELECT p.proname, pg_get_functiondef(p.oid) '
+            'FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace '
+            'WHERE n.nspname=%s AND p.proname=ANY(%s::text[]) ORDER BY 1,2',
+            (target_schema, function_names),
+        ),
+        (
+            'triggers',
+            'SELECT c.relname, pg_get_triggerdef(t.oid), t.tgenabled '
+            'FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid '
+            'JOIN pg_namespace n ON n.oid=c.relnamespace '
+            'WHERE n.nspname=%s AND c.relname=ANY(%s::text[]) AND NOT t.tgisinternal ORDER BY 1,2',
+            (target_schema, table_names),
+        ),
+    )
+    metadata = {
+        key: sorted(
+            connection.execute(query, params).fetchall(),
+            key=lambda row: json.dumps(list(row), sort_keys=True, separators=(',', ':')),
+        )
+        for key, query, params in queries
+    }
+    return hashlib.sha256(json.dumps(metadata, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def verify_unified_service_schema(connection, expected_role, spec):
@@ -484,6 +534,15 @@ def verify_unified_service_schema(connection, expected_role, spec):
         (target, table_names),
     ).fetchall()
     require(triggers == list(spec.triggers))
+
+    require(
+        unified_schema_fingerprint(
+            connection,
+            target_schema=target,
+            tables=table_names,
+            functions=spec.checked_functions,
+        ) == spec.catalog_fingerprint
+    )
 
     require(not connection.execute(
         'SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace '

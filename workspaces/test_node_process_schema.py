@@ -263,6 +263,7 @@ class NodeProcessCases:
             _rewrite_node_process_sql,
         )
         from .runtime_postgresql_schema import forget_verified_schemas
+        from .unified_node_schema_ddl import node_process_ddl
         from psycopg import sql
         from testing.postgresql_test_support import create_database
 
@@ -313,76 +314,8 @@ class NodeProcessCases:
             setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(u_role)))
             setup_db.execute('CREATE SCHEMA node')
             setup_db.execute('REVOKE ALL ON SCHEMA node FROM PUBLIC')
-            setup_db.execute(
-                'CREATE TABLE node.node_process_configuration ('
-                'store uuid NOT NULL PRIMARY KEY, database_identity uuid NOT NULL, '
-                'schema_version integer NOT NULL, epoch bigint NOT NULL, runtime_role text NOT NULL, '
-                'node uuid NOT NULL, launch_binding text NOT NULL)'
-            )
-            setup_db.execute(
-                'CREATE FUNCTION node.node_process_store() RETURNS uuid LANGUAGE sql STABLE SET search_path = pg_catalog '
-                'AS $$ SELECT store FROM node.node_process_configuration WHERE runtime_role = current_user $$'
-            )
-            setup_db.execute(
-                'CREATE TABLE node.node_process_authorities ('
-                'tenant uuid NOT NULL, binding text NOT NULL, required_revision bigint NOT NULL, '
-                'candidate bytea NULL, store uuid NOT NULL DEFAULT node.node_process_store(), '
-                'PRIMARY KEY (store, tenant))'
-            )
-            setup_db.execute(
-                'CREATE TABLE node.node_process_service_groups ('
-                'role text NOT NULL, identity uuid NOT NULL UNIQUE, service text NOT NULL, '
-                'incarnation uuid NULL, drain uuid NULL, store uuid NOT NULL DEFAULT node.node_process_store(), '
-                'PRIMARY KEY (store, role))'
-            )
-            setup_db.execute(
-                'CREATE TABLE node.node_process_generation_seals ('
-                'owner text NOT NULL, generation bigint NOT NULL, command uuid NOT NULL, '
-                'incarnation uuid NOT NULL, group_role text NOT NULL, '
-                'store uuid NOT NULL DEFAULT node.node_process_store(), '
-                'PRIMARY KEY (store, group_role, owner, generation))'
-            )
-            setup_db.execute(
-                'CREATE TABLE node.node_process_activities ('
-                'activity uuid NOT NULL, owner text NOT NULL, generation bigint NOT NULL, '
-                'run uuid NOT NULL, action text NOT NULL, state text NOT NULL, receipt text NULL, '
-                'repair text NULL, repair_state text NULL, group_role text NOT NULL, '
-                'store uuid NOT NULL DEFAULT node.node_process_store(), PRIMARY KEY (store, group_role, activity))'
-            )
-            setup_db.execute(
-                'CREATE TABLE node.node_process_runs ('
-                'run uuid NOT NULL, owner text NULL, generation bigint NULL, claim text NOT NULL, '
-                '"grant" text NOT NULL, retired boolean NOT NULL, retired_at double precision NULL, '
-                'store uuid NOT NULL DEFAULT node.node_process_store(), PRIMARY KEY (store, run))'
-            )
-            setup_db.execute(
-                'CREATE FUNCTION node.node_process_preserve_node() RETURNS trigger '
-                'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ BEGIN RETURN NEW; END; $$'
-            )
-            setup_db.execute(
-                'CREATE FUNCTION node.node_process_preserve_run_tombstone() RETURNS trigger '
-                'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ BEGIN RETURN OLD; END; $$'
-            )
-            for tbl, tname in (
-                ('configuration', 'node_guard_configuration'),
-                ('authorities', 'node_guard_authorities'),
-                ('service_groups', 'node_guard_service_groups'),
-                ('generation_seals', 'node_guard_generation_seals'),
-                ('activities', 'node_guard_activities'),
-                ('runs', 'node_guard_runs'),
-            ):
-                setup_db.execute(
-                    f'CREATE TRIGGER {tname} BEFORE UPDATE ON node.node_process_{tbl} '
-                    'FOR EACH ROW EXECUTE FUNCTION node.node_process_preserve_node()'
-                )
-            setup_db.execute(
-                'CREATE TRIGGER node_guard_runs_delete BEFORE DELETE ON node.node_process_runs '
-                'FOR EACH ROW EXECUTE FUNCTION node.node_process_preserve_run_tombstone()'
-            )
-            setup_db.execute(
-                'REVOKE ALL ON FUNCTION node.node_process_store(), node.node_process_preserve_node(), '
-                'node.node_process_preserve_run_tombstone() FROM PUBLIC'
-            )
+            for stmt in node_process_ddl():
+                setup_db.execute(stmt)
             for tbl in ('configuration', 'authorities', 'service_groups', 'generation_seals', 'activities', 'runs'):
                 fq = f'node.node_process_{tbl}'
                 setup_db.execute(f'ALTER TABLE {fq} ENABLE ROW LEVEL SECURITY')
@@ -435,6 +368,31 @@ class NodeProcessCases:
                 u_np.close()
 
             setup_db.execute('CREATE POLICY evil_np_allow ON node.node_process_runs FOR SELECT USING (true)')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedNodeProcessRecords(
+                    u_np_connect, binding=u_binding, database_identity=u_binding['database_identity'],
+                    store=u_binding['store'], runtime_role=u_role, epoch=1,
+                )
+            setup_db.execute('DROP POLICY evil_np_allow ON node.node_process_runs')
+            setup_db.execute(
+                'CREATE OR REPLACE FUNCTION node.node_process_preserve_run_tombstone() RETURNS trigger '
+                'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ BEGIN RETURN OLD; END; $$'
+            )
+            setup_db.execute('REVOKE ALL ON FUNCTION node.node_process_preserve_run_tombstone() FROM PUBLIC')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedNodeProcessRecords(
+                    u_np_connect, binding=u_binding, database_identity=u_binding['database_identity'],
+                    store=u_binding['store'], runtime_role=u_role, epoch=1,
+                )
+            for stmt in node_process_ddl():
+                setup_db.execute(stmt)
+            setup_db.execute('DROP TRIGGER node_guard_runs_delete ON node.node_process_runs')
+            setup_db.execute(
+                'CREATE TRIGGER node_guard_runs_delete AFTER DELETE ON node.node_process_runs '
+                'FOR EACH ROW EXECUTE FUNCTION node.node_process_preserve_run_tombstone()'
+            )
             forget_verified_schemas()
             with self.assertRaises(ProviderDenied):
                 UnifiedNodeProcessRecords(

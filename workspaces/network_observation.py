@@ -47,6 +47,7 @@ from .errors import ProviderDenied
 from .identifiers import canonical_uuid
 from .runtime_postgresql_profile import end_service_connection
 from .runtime_postgresql_schema import UnifiedServiceSchemaSpec, transaction_settings, unified_rls_policies
+from .unified_node_schema_ddl import NETWORK_OBSERVATION_UNIFIED_FINGERPRINT
 
 
 STORE_FILE = 'network-observations.sqlite3'
@@ -131,6 +132,7 @@ _UNIFIED_NETWORK_OBSERVATION_SPEC = UnifiedServiceSchemaSpec(
     checked_functions=(),
     executable_functions=(),
     triggers=(),
+    catalog_fingerprint=NETWORK_OBSERVATION_UNIFIED_FINGERPRINT,
     refusal=REFUSAL,
 )
 

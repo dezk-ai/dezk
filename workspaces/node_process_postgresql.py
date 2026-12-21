@@ -19,6 +19,7 @@ from uuid import UUID
 from .errors import ProviderDenied
 from .node_process_store import NodeProcessQueries
 from .runtime_postgresql_records import CheckedServiceRecords, ThreadTransactions
+from .unified_node_schema_ddl import NODE_PROCESS_UNIFIED_FINGERPRINT
 
 _NODE_PROCESS_TABLES = (
     'configuration',
@@ -296,10 +297,10 @@ _UNIFIED_NODE_PROCESS_SPEC = UnifiedServiceSchemaSpec(
         'node_process_runs': _schema_manifest.COLUMNS['runs'] + (('store', 'uuid', True),),
     },
     table_privileges={
-        f'node_process_{table}': rights for table, rights in _schema_manifest.TABLE_PRIVILEGES.items()
+        f'node_process_{table}': rights for table, rights in SCHEMA_POLICY.table_privileges.items()
     } | {'node_process_activities': frozenset()},
     updates={
-        f'node_process_{table}': cols for table, cols in _schema_manifest.UPDATES.items()
+        f'node_process_{table}': cols for table, cols in SCHEMA_POLICY.updates.items()
     } | {'node_process_activities': frozenset()},
     policies=unified_rls_policies(
         'node_process_configuration',
@@ -323,6 +324,7 @@ _UNIFIED_NODE_PROCESS_SPEC = UnifiedServiceSchemaSpec(
             for table, enabled, func, secdef in _schema_manifest.TRIGGERS
         )
     ),
+    catalog_fingerprint=NODE_PROCESS_UNIFIED_FINGERPRINT,
     refusal=REFUSAL,
 )
 
