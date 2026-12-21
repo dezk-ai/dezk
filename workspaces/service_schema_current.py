@@ -112,7 +112,8 @@ class CurrentModelLedgerRecords(PostgreSQLModelLedgerRecords):
 
 
 _REVIEWER_TABLE_PATTERN = re.compile(
-    r"('(?:''|[^'])*')|(?<![_.])\b(?:reviewer_execution\.)?(configuration|account|reviews)\b"
+    r"('(?:''|[^'])*')|(\b(?:FROM|JOIN|UPDATE|INTO)\s+)(?:reviewer_execution\.)?(configuration|account|reviews)\b",
+    re.IGNORECASE,
 )
 
 
@@ -120,7 +121,11 @@ _REVIEWER_TABLE_PATTERN = re.compile(
 def _rewrite_reviewer_execution_sql(statement):
     """Rewrite legacy reviewer SQL table names to store-scoped ``node.reviewer_execution_*``."""
     return _REVIEWER_TABLE_PATTERN.sub(
-        lambda match: match.group(1) if match.group(1) is not None else 'node.reviewer_execution_' + match.group(2),
+        lambda match: (
+            match.group(1)
+            if match.group(1) is not None
+            else match.group(2) + 'node.reviewer_execution_' + match.group(3).lower()
+        ),
         statement,
     )
 

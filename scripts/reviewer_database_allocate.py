@@ -18,7 +18,7 @@ from workspaces.reviewer_transport import _binding,_digest
 from workspaces.runtime_postgresql_profile import protect_service_profile
 from scripts.model_ledger_allocate import connect
 from scripts.reviewer_database_launcher import check_service
-from workspaces.service_schema_current import CurrentReviewerRecords
+from workspaces.service_schema_current import CurrentReviewerRecords, UnifiedReviewerRecords
 
 
 # allocation_values, account_target, insert_account and open_account are the steps that an allocation shares with
@@ -74,11 +74,11 @@ def open_account(factory,binding,profile,budget,capacity,performance):
 def allocate_account(operator,factory,request,*,directory):
     if os.geteuid()!=0 or type(request) is not dict:raise ValueError
     records=factory.records_type()
-    if not issubclass(records,CurrentReviewerRecords):
+    if records not in (CurrentReviewerRecords,UnifiedReviewerRecords):
         # Note: a store of an earlier schema version allocates through its own records class.
         records.allocate_account(operator,factory,request,directory=directory)
         return
-    unified=getattr(records,'unified_schema_policy',None) is not None
+    unified=records is UnifiedReviewerRecords
     from workspaces.reviewer_store_contract import CURRENT_ALLOCATION_FIELDS
     if set(request)!=CURRENT_ALLOCATION_FIELDS or type(request['schema']) is not int or request['schema']!=2:raise ValueError
     binding,profile,budget,capacity,performance=allocation_values(request)

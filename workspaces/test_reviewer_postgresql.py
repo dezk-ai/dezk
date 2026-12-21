@@ -490,7 +490,11 @@ print('Protected reviewer profile, verified TLS, two slots, and no SQLite: passe
         from scripts.reviewer_database_launcher import check_service
         from .reviewer_database import ReviewerConnectionFactory, ReviewerDatabaseProfile, reviewer_namespace
         from .reviewer_transport import _digest
-        from .service_schema_current import UnifiedReviewerRecords
+        from .service_schema_current import UnifiedReviewerRecords, _rewrite_reviewer_execution_sql
+        self.assertEqual(
+            _rewrite_reviewer_execution_sql("SELECT count(*) AS reviews FROM reviews WHERE note='account'"),
+            "SELECT count(*) AS reviews FROM node.reviewer_execution_reviews WHERE note='account'",
+        )
         from .runtime_postgresql_schema import detect_unified_service_schema
         from testing.postgresql_test_support import create_database, root_python_command
         from testing.unified_node_schema_test_support import reviewer_execution_ddl

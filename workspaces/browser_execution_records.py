@@ -192,9 +192,10 @@ class BrowserExecutionRecords:
 
     def enroll(self):
         with self.backend.transaction():
+            conflict = getattr(self.backend, '_namespace_conflict', '(namespace)')
             self._execute(
                 f'INSERT INTO browser_execution.namespaces(namespace,tenant,subject,workspace,run,generation,statement,review_capacity,policy_capacity,epoch) '
-                f'VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT{self.backend._namespace_conflict} DO NOTHING',
+                f'VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT{conflict} DO NOTHING',
                 (self.namespace, *self._expected()),
             )
             if self._namespace(lock=True)[9] is not None:
