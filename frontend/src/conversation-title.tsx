@@ -5,7 +5,7 @@
  * module keeps what the header shows and checks the limits before a call, so a
  * refusal is a plain message. The chat edge and the content service check the
  * same limits and the owner again; this check is an application guard only. */
-import {useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent} from 'react';
+import {useSyncExternalStore} from 'react';
 
 export const TITLE_LIMIT = 120;
 // Control, format, surrogate, private-use, unassigned, and line or paragraph separators.
@@ -51,55 +51,10 @@ export class TitleRefused extends Error {}
 
 export function ConversationTitle() {
   const current = useConversationTitle();
-  const [editing, setEditing] = useState(false), [value, setValue] = useState(''), [problem, setProblem] = useState('');
-  const [busy, setBusy] = useState(false), [said, setSaid] = useState('');
-  const field = useRef<HTMLInputElement>(null), control = useRef<HTMLButtonElement>(null);
-  const focusAfterCommit = useRef(false);
-  useLayoutEffect(() => {
-    if (!focusAfterCommit.current) return;
-    const target = editing ? field.current : control.current;
-    if (!target) return;
-    focusAfterCommit.current = false;
-    target.focus();
-    if (editing) field.current?.select();
-  }, [editing]);
-  if (!current.conversation || current.title === null) return null;
+  if (!current.conversation || current.title === null || !current.renamed) return null;
   const shown = current.title || 'New conversation';
-  const close = (message = '') => {
-    focusAfterCommit.current = true;
-    setEditing(false); setProblem(''); setSaid(message);
-  };
-  async function save(event?: FormEvent) {
-    event?.preventDefault();
-    if (busy) return;
-    setBusy(true); setProblem('');
-    try {
-      const result = await renameConversation(value);
-      close(result.renamed ? `Conversation renamed to ${result.title}.` : 'The conversation title is its first message again.');
-    } catch (error) {
-      setProblem(error instanceof TitleRefused ? error.message : 'The title could not be saved. Try again in a moment.');
-      field.current?.focus();
-    } finally { setBusy(false); }
-  }
-  const keys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-  };
-  if (!editing && !current.renamed) return null;
   return <span className="chat-conversation-title" id="chat-conversation-title">
     <span className="crumb-sep" aria-hidden="true">›</span>
-    {editing
-      ? <form className="chat-rename-form" onSubmit={save} aria-label="Rename conversation">
-          <label className="visually-hidden" htmlFor="chat-rename-input">Conversation title</label>
-          <input id="chat-rename-input" ref={field} value={value} disabled={busy} autoComplete="off" enterKeyHint="done"
-            placeholder={current.renamed ? '' : current.title || 'Title'} aria-invalid={!!problem}
-            aria-describedby={'chat-rename-hint' + (problem ? ' chat-rename-problem' : '')}
-            onChange={event => { setProblem(''); setValue(event.target.value); }} onKeyDown={keys}/>
-          <button type="submit" className="secondary" disabled={busy}>Save</button>
-          <button type="button" className="secondary" disabled={busy} onClick={() => close()}>Cancel</button>
-          <span id="chat-rename-hint" className="visually-hidden">Up to {TITLE_LIMIT} characters. Leave it empty to use the first message as the title. Enter saves and Escape cancels.</span>
-          {problem && <span id="chat-rename-problem" className="chat-rename-problem" role="alert">{problem}</span>}
-        </form>
-      : <span className="chat-conversation-name" title={shown}>{shown}</span>}
-    <span className="visually-hidden" role="status">{said}</span>
+    <span className="chat-conversation-name" title={shown}>{shown}</span>
   </span>;
 }

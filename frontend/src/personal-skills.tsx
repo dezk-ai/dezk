@@ -12,10 +12,8 @@ import {readComputer, type ComputerStatus} from './computer-state';
 import {deletePersonalSkill, listPersonalSkills, readPersonalSkill, savePersonalSkill, SKILL_NAME, SKILL_REFUSALS,
   SKILL_UNCONFIRMED, SkillsError, subscribePersonalSkillDraft, template, type PersonalActions, type PersonalSelection,
   type PersonalSkill, type PersonalSkillDraft, type PersonalSkillListing} from './personal-skills-api';
-export {assistantSkillAnswer, editPersonalSkillDraft, knownPersonalSkills, listedSkillDigest, personalSkillDigest,
-  readPersonalSkill, savePersonalSkill, SKILL_MESSAGES, SKILL_NAME, skillErrorText, skillFailure, skillTextTooLarge,
-  subscribePersonalSkills, template, type AssistantSkillAnswer, type PersonalActions, type PersonalSelection,
-  type PersonalSkill, type SkillFailure} from './personal-skills-api';
+export {assistantSkillAnswer, knownPersonalSkills, subscribePersonalSkills,
+  type PersonalActions, type PersonalSelection} from './personal-skills-api';
 
 type Status = ComputerStatus;
 type Listing = PersonalSkillListing;

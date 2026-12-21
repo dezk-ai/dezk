@@ -21,7 +21,7 @@ import {BOT_MAIN, BOT_PANEL, SNAPSHOT_URL, type Done, type Open, type RoomsSnaps
 import {RoomView} from './rooms/view';
 
 export type {PaneIconDrawn} from './rooms/pane';
-export {ASKED_PER_POST, roomInitials, type Room, type RoomHeader, type RoomItem, type RoomPlace, type RoomsSnapshot} from './rooms/types';
+export {type Room, type RoomHeader, type RoomPlace} from './rooms/types';
 
 /* ---------- the shell: portals into the rail, the main column and the panel ---------- */
 
@@ -68,10 +68,9 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
     return () => { poller.stop(); off(); };
   }, [refresh]);
   // Opening a room swaps the main column and the panel; a bot click swaps them back.
-  const shownFor = useRef('');
   useEffect(() => {
     const showing = open !== null;
-    if (!showing) { shownFor.current = ''; return; }
+    if (!showing) return;
     for (const id of BOT_MAIN) { const element = document.getElementById(id); if (element) element.hidden = true; }
     targets.main.hidden = false;
     const line = document.getElementById('chat-bot-line'), status = document.getElementById('chat-status');
@@ -87,7 +86,6 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
     const roomPanel = open.kind === 'room' && room !== null;
     for (const id of BOT_PANEL) { const element = document.getElementById(id); if (element) element.hidden = roomPanel ? true : element.hidden; }
     targets.panel.hidden = !roomPanel;
-    shownFor.current = roomPanel ? room!.id : '';
     document.body.classList.add('room-open');
     return () => {
       if (avatar && saved) { avatar.classList.remove('room-avatar'); if (saved.style === null) avatar.removeAttribute('style'); else avatar.setAttribute('style', saved.style); }

@@ -32,8 +32,6 @@ export type SlotName = 'shell.start' | 'shell.rail' | 'shell.drawer' | 'settings
   'bot.template' | 'bot.state' |
   // docs/editions.md decision 2f: the reaches that a share offers (reach.ts).
   'share.reach' |
-  // The facts that an extension adds to the About box after the build facts (about.tsx).
-  'about.facts' |
   // Note: the words that an extension shows in place of the switch of a catalog skill row that it marks
   // (skills.tsx).
   'skill.control';

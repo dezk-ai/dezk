@@ -28,7 +28,6 @@ export {setFeatures} from './features';
 // docs/editions.md (amendment of 2026-11-26): a page or a test harness that mounts a view without startApp records its
 // offered slot entries.
 export {offerSlots} from './slots';
-export {mountRoomShell} from './rooms';
 export {mountDesktopControls} from './desktop';
 export {mountAuthShell, mountSessionRecovery} from './auth';
 export {startChat} from './chat-controller';
@@ -48,5 +47,3 @@ export {mountSharedFile} from './shared-file';
 export {resolveAlert} from './alerts';
 export {mountVmRecovery} from './vm-recovery';
 export {wireMobileNavigation} from './navigation';
-
-export {mountAssistantShell} from './admin-assistant';

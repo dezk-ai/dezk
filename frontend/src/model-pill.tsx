@@ -41,14 +41,6 @@ export function rateText(rates: ModelChoice['rates'], tier?: string) {
   return `${tier ? tier + ' · ' : ''}${usd(rates.input)} in · ${usd(rates.output)} out per M tokens`;
 }
 
-/** A model's line in a list: the admin's name, (default), the cost tier and an extension's badge text. The model id
- * and the rates show under the list for the chosen model, so each line stays short (owner, 2026-11-21).
- * The owner (2026-11-25): the tier comes first. */
-export function optionText(choice: ModelChoice, fallback: string) {
-  return [(choice.name || choice.label) + (choice.key === fallback ? ' (default)' : ''), choice.tier, badgeText(choice, 'option')]
-    .filter(Boolean).join(' · ');
-}
-
 /** The chosen model's id and estimated rates, under a model list. */
 export function ModelDetails({choice}: {choice?: ModelChoice}) {
   if (!choice) return null;

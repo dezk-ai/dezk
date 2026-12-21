@@ -29,13 +29,10 @@ export function createInitialWakeState(sessionId: number): WakeMonitorState {
     wakeInitTimer: 0,
     wakeCheckTimer: 0,
     activeWorker: null,
-    diagNeural: null,
     diagEngine: 'asr',
     diagLastScore: 0,
     diagFrames: 0,
-    diagMaxRms: 0,
     diagMaxProb: 0,
-    diagChecks: 0,
     diagLastHeard: '',
     diagLastError: '',
     owwReady: false,
@@ -79,14 +76,10 @@ export function buildWakeDiagnostics(
   return {
     audioState,
     micSettings,
-    ready: state.wakeReady,
-    neural: state.diagNeural,
     engine: state.diagEngine,
     lastScore: state.diagLastScore,
     frames: state.diagFrames,
-    maxRms: state.diagMaxRms,
     maxProb: state.diagMaxProb,
-    checks: state.diagChecks,
     lastHeard: state.diagLastHeard,
     lastError: state.diagLastError,
   };
@@ -247,7 +240,6 @@ function requestWakeCheckFor(state: WakeMonitorState, wasPause: boolean): void {
   state.checkedPhrase = wakePhrase();
   state.postCheckSpeech = [];
   state.pendingRequestId = ++state.nextRequestId;
-  state.diagChecks++;
   if (state.wakeCheckTimer) clearTimeout(state.wakeCheckTimer);
   const reqId = state.pendingRequestId;
   state.wakeCheckTimer = window.setTimeout(() => {

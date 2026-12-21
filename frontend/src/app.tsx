@@ -37,9 +37,6 @@ import {extensionPages, PEOPLE_TABS, resolveShellCaps, useBodyClass, useIsAssist
 import {readSavedPanelWidth, SidePanel} from './app/side-panel';
 import {buildCompanyPages, useAssistantPanel, useDrawerNavigation, usePanelEvents, useShellPolicies} from './app/use-shell-sync';
 
-export type {AccountIdentityProps, AccountPageEntry, AccountPageProps, ApprovalListData, Bootstrap, MovedSection,
-  PeoplePanelProps, SettingsTabData, SettingsTabProps, ShellDrawer, ShellRail, ShellStart} from './app-types';
-
 function App({data, options}: {data: Bootstrap; options: Options}) {
   const simple = useSimpleMode();
   const {shell, member, snapshots} = data;

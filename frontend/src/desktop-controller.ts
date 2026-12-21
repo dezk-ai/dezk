@@ -185,9 +185,6 @@ export function startDesktop(page: DesktopPage) {
     updateControls(changes) {
       ctx.desktopState = {...ctx.desktopState, ...changes};
       controls.update(changes);
-      // Files starts the computer through this controller and shows its outcome (owner, 2026-10-19).
-      if ('error' in changes || 'phase' in changes)
-        window.dispatchEvent(new CustomEvent('platform-desktop-state', {detail: {phase: ctx.desktopState.phase, error: ctx.desktopState.error}}));
     },
     announce(message, phase) { ctx.updateControls({status: message, ...(phase ? {phase} : {})}); },
     failure(message) { ctx.updateControls({error: message, phase: 'failed'}); },

@@ -172,8 +172,8 @@ export function sizedPeopleFixture(theme = 'graphite') {
   return data;
 }
 
-export const MODEL_NAMES: Record<string, string> = {'endpoint:haiku': 'Haiku', 'endpoint:sonnet': 'Sonnet', 'endpoint:qwen': 'Qwen'};
-export const MODEL_IDS: Record<string, string> = {'endpoint:haiku': 'claude-haiku-4-5', 'endpoint:sonnet': 'claude-sonnet-5', 'endpoint:qwen': 'qwen'};
+const MODEL_NAMES: Record<string, string> = {'endpoint:haiku': 'Haiku', 'endpoint:sonnet': 'Sonnet', 'endpoint:qwen': 'Qwen'};
+const MODEL_IDS: Record<string, string> = {'endpoint:haiku': 'claude-haiku-4-5', 'endpoint:sonnet': 'claude-sonnet-5', 'endpoint:qwen': 'qwen'};
 export function modelPicker(forBot: string, current: string, choice = '', dropped = false) {
   // As the server answers: `current_label` and each choice's `name` are the display name alone; each label adds the model id.
   return {bot: forBot, current, current_label: MODEL_NAMES[current], current_model: MODEL_IDS[current],
@@ -268,7 +268,7 @@ export async function pausedRequestClock(page: Page, {observe, timestamps = []}:
   await observeFixtureRequests(page, {observe, timestamps});
 }
 
-export const fixtureTaskTurnPages = new WeakSet<Page>();
+const fixtureTaskTurnPages = new WeakSet<Page>();
 
 export async function installFixtureTaskTurn(page: Page) {
   if (fixtureTaskTurnPages.has(page)) return;
@@ -437,7 +437,7 @@ export async function assistantRoutinesView(page: Page) {
   await expect(views.getByRole('button', {name: 'Routines'})).toHaveAttribute('aria-pressed', 'true');
 }
 /* The speaker fixtures. Screenshots go to SPEAKER_SHOTS when it is set; the suite never needs them. */
-export const SHOTS = process.env.SPEAKER_SHOTS;
+const SHOTS = process.env.SPEAKER_SHOTS;
 export const shot = async (page: Page, name: string) => { if (SHOTS) await page.screenshot({path: `${SHOTS}/${name}.png`, animations: 'disabled'}); };
 export const suggested = {id: 'call-1', after: 1, name: 'Daily active users', prompt: 'List the members with status active.',
   schedule: {frequency: 'daily', days: [], month_day: null, time: '08:00', time_zone: 'America/New_York'},
@@ -474,7 +474,7 @@ export const SCHEME_SURFACES: Record<string, string[]> = {
 export const SCHEME_BACKGROUND: Record<string, string> = {graphite: '#0e1013', daylight: '#eceff2', paper: '#ece6da', sage: '#e6ebe6', dusk: '#1f2227', contrast: '#000000'};
 // The six schemes and the names a member sees in Preferences (owner, 2026-10-20).
 export const SCHEMES = [['graphite', 'Graphite'], ['daylight', 'Daylight'], ['paper', 'Paper'], ['sage', 'Sage'], ['dusk', 'Dusk'], ['contrast', 'High Contrast']] as const;
-export const rgbOf = (hex: string) => [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16));
+const rgbOf = (hex: string) => [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16));
 export const cssRgb = (hex: string) => `rgb(${rgbOf(hex).join(', ')})`;
 
 /* ADR 0209 phase 2: the built-in assistants as bots on the member's computer (app.spec.ts). The specs of an extension
@@ -588,7 +588,7 @@ export async function openRecovery(page: Page, data = bootstrap(), phone = false
 /** A role of the rail menu fixtures; an extension's harness adds the shell fields of its roles to MENU_FIELDS. */
 export type MenuRole = string;
 export const MENU_FIELDS: Record<MenuRole, Record<string, unknown>> = {};
-export function menuData(role: MenuRole, overrides: Record<string, unknown> = {}) {
+function menuData(role: MenuRole, overrides: Record<string, unknown> = {}) {
   const data = bootstrap();
   const admin = role === 'owner' || role === 'administrator';
   Object.assign(data.shell, {alerts: true, settings: admin,

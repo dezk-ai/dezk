@@ -4,7 +4,7 @@ import {RoutineEditForm, type RoutineEditResult, type RoutineSpec} from './routi
 import {deleteQuestion, RoutineItem, RoutineSection} from './routine-ui';
 import {Slot} from './slots';
 import type {RoomDecision, Routine} from './routine-types';
-export type {RoomDecision, Routine, RoutineRoom} from './routine-types';
+export type {Routine} from './routine-types';
     function whenText(item: Routine) {
         // "Daily at 6:00 AM", "Every Monday at 9:00 AM", "Every 30 min", or the date,
         // in the zone the schedule was made in (ADR 0071) so a travelling viewer

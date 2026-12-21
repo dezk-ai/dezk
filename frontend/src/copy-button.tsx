@@ -3,8 +3,6 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 export interface CopyButtonProps {
   text: string;
   label?: string;
-  copiedLabel?: string;
-  failedLabel?: string;
   className?: string;
   icon?: boolean;
   ariaLabel?: string;
@@ -13,8 +11,6 @@ export interface CopyButtonProps {
 export function CopyButton({
   text,
   label = 'Copy',
-  copiedLabel = 'Copied',
-  failedLabel = 'Copy failed',
   className = 'secondary small-button',
   icon = false,
   ariaLabel,
@@ -38,7 +34,7 @@ export function CopyButton({
     timer.current = window.setTimeout(() => setState('idle'), 1800);
   }, [text]);
 
-  const shown = state === 'copied' ? copiedLabel : state === 'failed' ? failedLabel : label;
+  const shown = state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : label;
   const cls = [className, state === 'copied' ? 'is-copied' : ''].filter(Boolean).join(' ');
 
   return (

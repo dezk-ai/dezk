@@ -6,7 +6,7 @@ import {bargeInSupported} from '../vad-worker-client';
 import {attachCaptureWorklet, attachVoiceMeter} from './audio-meter';
 import {readMicProcessingSettings, resetMicLevel} from './mic-level';
 import {
-  MAX_SECONDS, MIN_SECONDS, TYPES,
+  MIN_SECONDS, TYPES,
   clearDictationNotice, formatDuration, getVoiceSnapshot, returnToWakeStandby, setVoiceMode,
 } from './store';
 import type {CaptureSession, RecorderHandle, RecordingRuntime} from './types';

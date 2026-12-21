@@ -10,10 +10,10 @@ import {Slot, useSlot} from '../slots';
 import {Account} from './account';
 import {extensionPages, type ResolvedDrawer, type ResolvedRailTab} from './shell';
 
-function DrawerFrame({id, title, open, wide, page, onClose, label, crumbs, children}: {id: Drawer; title: ReactNode; open: boolean; wide?: boolean;
+function DrawerFrame({id, title, open, page, onClose, label, crumbs, children}: {id: Drawer; title: ReactNode; open: boolean;
     page?: boolean; onClose: () => void; label?: string; crumbs?: {group: string; tab?: string}; children: ReactNode}) {
   // A page covers the application and returns to the chat; a drawer slides over it.
-  return <section className={'drawer' + (page ? ' page' : wide ? ' wide' : '')} id={id} aria-label={label} hidden={!open}>
+  return <section className={'drawer' + (page ? ' page' : '')} id={id} aria-label={label} hidden={!open}>
     <div className="drawer-head">{page
       ? <nav className="breadcrumb" aria-label="Breadcrumb"><button className="page-back" type="button" data-close aria-label="Back to chat" onClick={onClose}>← Chat</button>
         {crumbs && <><span className="crumb">{crumbs.group}</span><span className="crumb-sep" aria-hidden="true">›</span></>}

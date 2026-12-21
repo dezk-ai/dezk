@@ -1,5 +1,5 @@
 /* WAI-ARIA file tree with inline creation/rename, multi-select, drag-and-drop, and row menu. */
-import {memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode} from 'react';
+import {memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent} from 'react';
 import {sizeLabel} from '../file-preview';
 import {useUtc} from '../time';
 import {Mark, useConversationFiles} from './conversation';

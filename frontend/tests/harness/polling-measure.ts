@@ -201,7 +201,7 @@ export async function buildPills(temporary: string, versions: string[], baseline
 
 /** What an extension's status pills add: the routes that each read asks, the answers of those routes, the
  * delays of their own timers and the count of their lifetime listeners. The open pills add nothing. */
-export type PillExtra = {reads: string[]; answers: Record<string, unknown>; timers: number[]; listeners: number};
+type PillExtra = {reads: string[]; answers: Record<string, unknown>; timers: number[]; listeners: number};
 
 /** Measure the reads, timers and listeners of the actual global pill of ``kind``. */
 export async function measurePill(page: Page, testInfo: TestInfo, bundle: string, label: string, kind: 'status' | 'model', baseline: string,

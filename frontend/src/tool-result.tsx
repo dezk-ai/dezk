@@ -9,23 +9,10 @@ import {
 import {
   pairToolSteps,
   type PairedToolStep,
-  type ToolChipIcon,
   type ToolDiff,
-  type ToolDiffLine,
-  type ToolResultStatus,
 } from './tool-result/formatters';
 import {Chevron} from './tool-result/icons';
 import {ToolChipRow} from './tool-result/row';
-
-export type {
-  PairedToolStep,
-  ToolChipIcon,
-  ToolDiff,
-  ToolDiffLine,
-  ToolResultStatus,
-};
-
-export {pairToolSteps};
 
 export const ToolResultList = memo(function ToolResultList({
   steps,

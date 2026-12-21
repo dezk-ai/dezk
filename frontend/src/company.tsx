@@ -136,7 +136,7 @@ const sizeLabel = (sizes: Sizes, value: string) => sizes.choices.find(choice => 
 const sizeName = (value: string) => value ? value[0].toUpperCase() + value.slice(1) : value;
 const sizeOption = (_sizes: Sizes, choice: SizeChoice) => choice.label;
 /** What choosing another size changes: the computer changes size at its next cold start (ADR 0139). */
-function SizeChange({from, to, members}: {sizes: Sizes; from: string; to: string; members?: number}) {
+function SizeChange({from, to, members}: {from: string; to: string; members?: number}) {
   if (from === to) return null;
   if (members === 0) return <p className="muted small size-change" role="status">No member follows the company default now; new members will.</p>;
   return <p className="muted small size-change" role="status">{`${members === undefined ? 'The computer changes' : 'Their computers change'} to ${sizeName(to)} the next time ${members === undefined ? 'it starts' : 'each starts'} from cold.`}</p>;
@@ -154,7 +154,7 @@ function SizeForm({person, data, csrf}: {person: Person; data: PeopleSnapshot; c
       <option value="">Company default ({sizeOption(data.sizes, data.sizes.choices.find(choice => choice.value === data.sizes.default) || {value: data.sizes.default, label: sizeLabel(data.sizes, data.sizes.default)})})</option>
       {data.sizes.choices.map(choice => <option key={choice.value} value={choice.value}>{sizeOption(data.sizes, choice)}</option>)}
     </select><button className="secondary" type="submit" disabled={size === person.computer_size}>Save size</button></div>
-    <SizeChange sizes={data.sizes} from={person.computer_size || data.sizes.default} to={size || data.sizes.default}/>
+    <SizeChange from={person.computer_size || data.sizes.default} to={size || data.sizes.default}/>
   </form>;
 }
 function DefaultSize({data, csrf}: {data: PeopleSnapshot; csrf: string}) {
@@ -169,7 +169,7 @@ function DefaultSize({data, csrf}: {data: PeopleSnapshot; csrf: string}) {
     <div className="company-role-controls"><select id="company-default-size" name="size" value={size} onChange={e => setSize(e.target.value)}>
       {data.sizes.choices.map(choice => <option key={choice.value} value={choice.value}>{sizeOption(data.sizes, choice)}</option>)}
     </select><button className="secondary" type="submit" disabled={size === data.sizes.default}>Save default</button></div>
-    <SizeChange sizes={data.sizes} from={data.sizes.default} to={size} members={following}/>
+    <SizeChange from={data.sizes.default} to={size} members={following}/>
   </form>;
 }
 /* Resetting wipes a member's computer; account, roles, agents and connections stay. */

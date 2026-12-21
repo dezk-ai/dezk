@@ -77,7 +77,6 @@ function extendWakeLoadTimer(loaded: number) {
 }
 
 export function nextVadSessionId(): number { return ++nextSessionId; }
-export function isWakeModelLoaded(): boolean { return sharedWorker?.asrReady === true; }
 export function vadWorkletUrl(): string { return chatAsset(__VAD_WORKLET__); }
 export function vadDirUrl(): string { return new URL('/static/tenancy/chat-assets/' + __VAD_DIR__, window.location.href).href; }
 export function vadFileHashes(): Record<string, string> {

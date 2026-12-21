@@ -109,7 +109,7 @@ export function wireMobileNavigation() {
   });
   // Close before the existing bot/drawer handler runs, without replacing it.
   rail.addEventListener('click', event => {
-    if ((event.target as Element).closest('.bot-item:not(:disabled), .recent-item:not(:disabled), .rail-link, #new-bot')) close(false);
+    if ((event.target as Element).closest('.bot-item:not(:disabled), .rail-link, #new-bot')) close(false);
   }, true);
   mobile.addEventListener('change', () => { if (!mobile.matches) close(false); });
 }

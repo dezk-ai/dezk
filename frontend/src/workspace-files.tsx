@@ -12,27 +12,19 @@ import {useComputer} from './computer-state';
 import {setRailView, useRailView} from './rail-sections';
 import {Explorer} from './workspace-files/explorer';
 import {FilesPaneTitle, FilesTabStrip, FileView} from './workspace-files/file-view';
-import {canManage} from './workspace-files/manage';
 import {
   offClick, retryComputerSession, startComputerFromChip, useComputerSnapshot, useFilesSession,
   type ComputerSnapshot,
 } from './workspace-files/session';
 import {useFiles} from './workspace-files/store';
 import {closeTab, openFile, renderShownDeck, useShownDeckReady} from './workspace-files/tabs';
-import {nameOf, nameProblem, parentOf} from './workspace-files/types';
-import {canUpload, uploadFolder} from './workspace-files/upload';
+import {nameOf, parentOf} from './workspace-files/types';
 
 export {
-  canManage,
-  canUpload,
   FilesPaneTitle,
-  FilesTabStrip,
-  nameProblem,
-  parentOf,
   renderShownDeck,
   retryComputerSession,
   startComputerFromChip,
-  uploadFolder,
   useComputerSnapshot,
   useShownDeckReady,
   type ComputerSnapshot,

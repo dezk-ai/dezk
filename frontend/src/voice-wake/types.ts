@@ -39,14 +39,10 @@ export type {WakeStripMode};
 export type WakeDiagnostics = {
   audioState: string;
   micSettings?: WakeMicSettings | null;
-  ready: boolean;
-  neural: boolean | null;
   engine: WakeEngineKind;
   lastScore: number;
   frames: number;
-  maxRms: number;
   maxProb: number;
-  checks: number;
   lastHeard: string;
   lastError: string;
 };
@@ -125,13 +121,10 @@ export type WakeMonitorState = {
   wakeInitTimer: number;
   wakeCheckTimer: number;
   activeWorker: WorkerHandle | null;
-  diagNeural: boolean | null;
   diagEngine: WakeEngineKind;
   diagLastScore: number;
   diagFrames: number;
-  diagMaxRms: number;
   diagMaxProb: number;
-  diagChecks: number;
   diagLastHeard: string;
   diagLastError: string;
   owwReady: boolean;

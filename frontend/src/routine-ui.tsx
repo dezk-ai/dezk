@@ -53,12 +53,11 @@ export type RoutineItemProps = {
   /** The editor, drawn under the item while `editing`. */
   edit?: {editing: boolean; open: () => void; editor: ReactNode};
   remove: {run: () => Promise<unknown>; question: string};
-  busy?: boolean;
 };
 
 /** One routine in a compact list: name, schedule, next and last run, paused state, and its actions. */
 export function RoutineItem({id, label, prompt, when, paused, lines = [], notes, details, extra, results, run, pause, edit,
-    remove, busy = false}: RoutineItemProps) {
+    remove}: RoutineItemProps) {
   const [working, setWorking] = useState<'' | 'pause' | 'run'>(''), [error, setError] = useState('');
   const locked = useRef(false), editButton = useRef<HTMLButtonElement>(null), wasEditing = useRef(false);
   // A closed editor gives focus back to its Edit button.
@@ -77,7 +76,7 @@ export function RoutineItem({id, label, prompt, when, paused, lines = [], notes,
     try { await remove.run(); }
     catch (problem) { setError(failure(problem, 'Deletion could not be confirmed. Refresh before trying again.')); throw problem; }
   };
-  const idle = busy || working !== '';
+  const idle = working !== '';
   return <li className={'chat-schedule routine-item' + (paused ? ' paused' : '')} data-routine={id}>
     <details className="prompt" data-schedule={id}><summary>{label}</summary><p className="routine-instructions">{prompt}</p>{details}</details>
     <span className="muted routine-when">{paused ? 'Paused · ' : ''}{when}</span>
@@ -86,7 +85,7 @@ export function RoutineItem({id, label, prompt, when, paused, lines = [], notes,
     {extra}
     {error && <p className="routine-error" role="alert">{error}</p>}
     <div className="routine-buttons">
-      {results && <button type="button" className="quiet routine-results-trigger" disabled={busy}
+      {results && <button type="button" className="quiet routine-results-trigger"
         aria-label={`Results of routine: ${label}`} onClick={results}>Results</button>}
       {run && <button type="button" className="quiet routine-run" disabled={idle || run.disabled}
         aria-label={`Run routine now: ${label}`}

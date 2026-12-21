@@ -22,26 +22,15 @@ import {registerMicLevelTarget, registerWakePulseTarget} from './dictation/mic-l
 import {dictationSupported, useVoiceSnapshot} from './dictation/store';
 import {DictationStatusBar} from './dictation/status';
 
-export {playVoiceSendCue, playVoiceWakeCue} from './dictation/cues';
+export {playVoiceSendCue} from './dictation/cues';
 export {DictationSettings, mountDictationSettings} from './dictation/settings';
 export {
-  MAX_SECONDS,
-  NO_SPEECH_MS,
-  PAUSE_MS,
-  SEND_DELAY_MS,
-  beginWakeTraining,
-  cancelWakeTraining,
   clearDictationNotice,
   dictationSupported,
   setDictation,
-  setVoiceMode,
-  setWakeStandby,
   setWakeWordPolicy,
   useVoiceListening,
-  useVoiceMode,
   voiceMode,
-  voiceModeSupported,
-  wakeStandby,
 } from './dictation/store';
 
 registerVoiceCommand();

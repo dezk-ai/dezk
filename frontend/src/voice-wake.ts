@@ -31,8 +31,6 @@ import {
   WAKE_MAX_INIT_MS,
   WAKE_STALL_TIMEOUT_MS,
   type WakeDiagnostics,
-  type WakeEngineKind,
-  type WakeEnrollOptions,
   type WakeEnrollSession,
   type WakeLoadStage,
   type WakeOptions,
@@ -42,11 +40,8 @@ import {
 
 export type {
   WakeDiagnostics,
-  WakeEngineKind,
-  WakeEnrollOptions,
   WakeEnrollSession,
   WakeLoadStage,
-  WakeOptions,
   WakeSession,
   WakeStripMode,
 };

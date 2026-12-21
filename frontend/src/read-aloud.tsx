@@ -35,31 +35,11 @@ import {ProviderVoiceTestButton, SpeedSlider, VoicePicker, VoiceTestButton} from
 import {voiceDisplayName} from './voice-templates';
 
 export {
-  PART_CHARS,
-  STREAM_FIRST_CLAUSE_CHARS,
-  STREAM_FIRST_CLAUSE_WORDS,
-  STREAM_FIRST_MIN_CHARS,
-  STREAM_FIRST_MIN_WORDS,
-  STREAM_FIRST_PART_CHARS,
-  STREAM_MIN_CHARS,
-  STREAM_MIN_WORDS,
-  STREAM_PART_CHARS,
   isSilentIgnoreReply,
   replyText,
-  speechParts,
-  speechText,
-  stableStreamingMarkdown,
-  streamingMarkdownParts,
-  streamingSpeechParts,
-  type SpokenTurn,
 } from './read-aloud/text';
 
 export {
-  DEFAULT_NOISE_FILTER,
-  DEFAULT_NO_SPEECH,
-  DEFAULT_PAUSE,
-  DEFAULT_SEND_DELAY,
-  NOISE_FILTER_LEVELS,
   NO_SPEECH_SECONDS,
   PAUSE_SECONDS,
   RATES,
@@ -68,17 +48,13 @@ export {
   chosenProviderVoice,
   chosenVoice,
   defaultProviderVoice,
-  defaultVoice,
   interruptsReading,
-  listedVoices,
   noSpeechSeconds,
   noiseFilterLevel,
-  offeredVoices,
   onReplyRead,
   pauseSeconds,
   providerVoice,
   providerVoiceChoices,
-  providerVoiceOverride,
   readAloudOffered,
   readAloudSupported,
   readRate,
@@ -112,12 +88,10 @@ export {
 } from './read-aloud/store';
 
 export {
-  WAKE_GREETING_TEXT,
   followTurns,
   forgetRunningReplies,
   holdReading,
   primeSpeech,
-  readCompleted,
   replayLastReply,
   resumeSteeredReply,
   setAutoRead,

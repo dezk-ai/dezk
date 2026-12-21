@@ -255,7 +255,7 @@ export function TopBar({organization, logoUrl, lost, account, rooms = false, com
   </header>;
 }
 
-type MoreItem = {label: string; group: string; element: HTMLElement; note?: string; icon?: NavIconDrawn};
+type MoreItem = {label: string; group: string; element: HTMLElement; icon?: NavIconDrawn};
 
 /* The rail's My Work and Company entries, read when More opens, so More offers exactly
  * what the rail offers this member and no entry its capabilities do not open. An entry

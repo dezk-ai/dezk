@@ -219,7 +219,6 @@ async function refreshSkills(ctx: ChatContext, local: SkillsLocal, attempt: numb
   seedSkillsView(ctx, local, owner, bot, cachedConv?.attachedSkills ?? null);
   if (botOwned) void refreshSelectedSkills(ctx, local, attempt, bot, serial, true);
   const personalRead = botOwned ? refreshPersonalSelections(ctx, local, attempt, bot, serial) : null;
-  local.skillsView?.company([]);
   try {
     const items = await ctx.transport.request('skills', {conversation: owner});
     if (attempt !== state.epoch || state.stopped || serial !== local.skillRead || !Array.isArray(items)) return;

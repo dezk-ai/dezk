@@ -84,23 +84,7 @@ const RunDetails = memo(function RunDetails({id, state, calls, started, finished
   </>;
 });
 
-/* The owner (2026-11-02): Simple mode hides the idle chat header, so the composer line carries the
- * latest run's details button; since 2026-11-03 Full mode does too on a wide screen. The run strip handles Escape. */
 let latestRun: RunStripDetail = null;
-export function RunInfo() {
-  const [run, setRun] = useState<RunStripDetail>(() => latestRun);
-  useEffect(() => {
-    const listener = (event: Event) => setRun((event as CustomEvent<RunStripDetail>).detail);
-    document.addEventListener(RUN_STRIP_EVENT, listener);
-    return () => document.removeEventListener(RUN_STRIP_EVENT, listener);
-  }, []);
-  const live = !!run && ['running', 'waiting', 'canceling'].includes(run.state);
-  const usage = useRunUsage(run?.run, !!run && !live);
-  if (!run) return null;
-  const elapsed = run.started_at && run.finished_at && !live ? run.finished_at - run.started_at : null;
-  return <span className="composer-line-run"><RunDetails id={run.run} state={run.state} calls={run.calls} started={run.started_at ?? null}
-    finished={run.finished_at ?? null} usage={usage} live={live} elapsed={elapsed}/></span>;
-}
 
 export function RunStrip() {
   const [run, setRun] = useState<RunStripDetail>(() => latestRun);

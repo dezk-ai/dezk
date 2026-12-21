@@ -23,9 +23,8 @@ import {saidHead, saidLabel, saidTime, YOU} from './speaker';
 import {ToolResultList, pairToolSteps, type PairedToolStep} from './tool-result';
 import {CheckIcon, SpinnerIcon} from './tool-result/icons';
 import {Answer} from './turn-answer';
-export {Answer, REVEAL_MS} from './turn-answer';
+export {Answer} from './turn-answer';
 import {actionName, livePhase, liveStep, notesSaves, notesStep, planProgress, platformLoaded, type PlanItem, type ReadService, type StepRecord} from './turn-steps';
-export {actionArgument, actionName, LIVE_NAMES, livePhase, liveStep, notesSaves, notesStep, planProgress, type PlanItem, type ReadService, type StepRecord} from './turn-steps';
 // docs/editions.md (amendment of 2026-11-26): an extension adds the cards of a turn (`turn.card`), the status of a turn paused at
 // its limit (`turn.notice`), and the names and the read notices of its connectors (`turn.source`, citation-evidence.tsx).
 import {extensionText, registeredEntries, useSlot} from './slots';

@@ -11,10 +11,7 @@ import {
 } from './vad-worker-client';
 import {setReadingDucked} from './voice-aec';
 
-export {
-  type WorkerHandle, type WorkerOut, attachAudioResume, bargeInSupported, ensureVadWorker,
-  ensureWakeModelLoaded, isWakeModelLoaded, nextVadSessionId, terminateVadWorker, vadDirUrl, vadFileHashes, vadWorkletUrl,
-} from './vad-worker-client';
+export {bargeInSupported, terminateVadWorker} from './vad-worker-client';
 
 const SAMPLE_RATE = 16000;
 const GRACE_MS = 350;

@@ -4,7 +4,7 @@ import '@extensions/security';
 import {CompanyControls} from './company-controls';
 import type {ControlsData, OverviewLink, ReadOnlyConnector, SecurityCards, SecurityOverview, SecurityPreview,
   SecurityProps, SecuritySection} from './security-types';
-export type {ControlsCard, ControlsPartProps, ControlsParts, OverviewLink, SecurityCards, SecurityOverview,
+export type {OverviewLink, SecurityCards, SecurityOverview,
   SecurityProps, SecuritySection} from './security-types';
 import {Card} from './security-card';
 import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
@@ -42,7 +42,7 @@ const LOGO_SIDE=1024, LOGO_BYTES=256*1024;
  * The server does not re-encode, so a photo-sized logo was simply refused
  * (2026-09-28). A file already within bounds, or one the browser cannot
  * decode, is sent unchanged for the server to judge. */
-export async function fittedLogo(file: File): Promise<File> {
+async function fittedLogo(file: File): Promise<File> {
   if (!['image/png','image/jpeg'].includes(file.type)) return file;
   let image: ImageBitmap;
   try {image=await createImageBitmap(file);} catch {return file;}

@@ -176,7 +176,6 @@ function BotCard({bot, name, data, run, sourceLabel, room, shared, onError}: {bo
             <span aria-hidden="true" className="chip-mark">{bot.profile.includes(source.value) ? '✓' : '+'}</span> {source.label}</button>)}
           <p className="muted small">{bot.profile.length ? 'Answers that use these wait for your review before the room sees them.' : 'Off: the agent answers only from the room, and its answers post at once.'}</p>
         </div>}
-        {!data.sources.length && <span className="muted small">Connect an account in Connections to give it sources here.</span>}
       </details>}
       {!bot.mine && context?.notes && <details className="room-context-view"><summary className="muted small">Notes from {bot.owner_name}</summary>
         <p className="small">{context.notes}</p></details>}

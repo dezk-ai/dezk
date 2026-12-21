@@ -88,13 +88,6 @@ function normalizeEndpointUrl(value: string): string {
     return '';
   }
 }
-export type ModelProviderSlotProps = {
-  provider: string;
-  managedAi?: ManagedAiSetup;
-  csrf: string;
-  refreshed: number;
-  openManage: () => void;
-};
 const providerNames:Record<Provider,string>={anthropic:'Anthropic API key',openai:'OpenAI-compatible bearer key','openai-api':'OpenAI API key','aws-bedrock':'AWS Bedrock key'};
 function formatUsdPerM(micro: number): string {
   const value = micro / 1e6;

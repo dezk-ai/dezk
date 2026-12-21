@@ -27,7 +27,6 @@ export type RoomComposerProps = {
   remembered: boolean;
   onSetQuote: (quote: Post | null) => void;
   onSetChecklist: (open: boolean) => void;
-  onChoose: (id: string) => void;
   onToggle: (id: string) => void;
   onSend: (text: string) => Promise<boolean>;
 };

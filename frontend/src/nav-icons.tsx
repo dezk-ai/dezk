@@ -3,7 +3,6 @@
 export const NAV_ICONS = {
   alerts: 'M5 13.5V9a5 5 0 0 1 10 0v4.5l1.5 2h-13z M8.5 17.5h3',
   files: 'M5 2.5h6.5l3.5 3.5v11.5h-10z M11.5 2.5V6H15',
-  computers: 'M2.5 3.5h15v10h-15z M10 13.5v3 M6.5 16.5h7',
   shared: 'M3 3h6v6H3z M11 3h6v6h-6z M3 11h6v6H3z M11 11h6v6h-6z',
   connections: 'M7 2.5v4 M13 2.5v4 M5 6.5h10v3a5 5 0 0 1-10 0z M10 14.5v3',
   routines: 'M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15z M10 6v4l2.5 2.5',
@@ -13,12 +12,6 @@ export const NAV_ICONS = {
   rooms: 'M7 3 5 17 M14 3l-2 14 M3.5 7.5h14 M2.5 12.5h14',
   more: 'M3.5 5.5h13 M3.5 10h13 M3.5 14.5h13',
   settings: 'M10 4.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z M10 8a2 2 0 1 0 0 4a2 2 0 1 0 0-4z M10 2v2.5 M10 15.5V18 M2 10h2.5 M15.5 10H18 M4.35 4.35l1.75 1.75 M13.9 13.9l1.75 1.75 M4.35 15.65l1.75-1.75 M13.9 6.1l1.75-1.75',
-  /* The rail menu fold: a frame with its lower section and a chevron, unlike the Admin sliders (owner, 2026-11-02). */
-  menuHide: 'M3 3.5h14v13H3z M3 10h14 M7.5 12l2.5 2.5 2.5-2.5',
-  menuShow: 'M3 3.5h14v13H3z M3 10h14 M7.5 14.5l2.5-2.5 2.5 2.5',
-  /* The list fold, a frame with its side column and a chevron. */
-  listHide: 'M3 3.5h14v13H3z M7.5 3.5v13 M13.5 7.5 11 10l2.5 2.5',
-  listShow: 'M3 3.5h14v13H3z M7.5 3.5v13 M11 7.5l2.5 2.5-2.5 2.5',
   /* The owner (2026-11-10): search and the assistants' gear were text glyphs, too small beside these. */
   search: 'M8.5 3a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z M12.5 12.5l4.5 4.5',
   admin: 'M3.5 5.5h7 M14.5 5.5h2 M12.5 3.5v4 M3.5 10h2 M9.5 10h7 M7.5 8v4 M3.5 14.5h9 M14.5 12.5v4',

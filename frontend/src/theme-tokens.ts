@@ -3,7 +3,7 @@
 // They are colours and a font name only, so the pane may post them to an opaque origin.
 export const TOKENS: Record<string, string> = {
   '--pk-bg': '--bg', '--pk-panel': '--panel', '--pk-line': '--line', '--pk-text': '--text', '--pk-muted': '--muted',
-  '--pk-accent': '--accent', '--pk-on-accent': '--on-accent', '--pk-good': '--success', '--pk-warning': '--stale',
+  '--pk-accent': '--accent', '--pk-good': '--success', '--pk-warning': '--stale',
   '--pk-bad': '--danger', '--pk-sans': '--sans', '--pk-s0': '--accent', '--pk-s1': '--stale', '--pk-s2': '--bot-violet-fg',
   '--pk-s3': '--bot-green-fg', '--pk-s4': '--bot-rose-fg', '--pk-s5': '--bot-olive-fg',
 };

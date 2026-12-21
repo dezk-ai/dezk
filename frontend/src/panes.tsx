@@ -25,14 +25,14 @@ import {PagePane, pageTitle, usePageTitles} from './page-preview';
 import {changedLines, comparisonLines, formatPane, MARK_SECONDS, paneRoom, parsePane, type PaneSpec} from './pane-spec';
 import {stepsAt, turnsAt, turnTimes, useMoment} from './moment';
 import {timeOfDay} from './time';
-export {formatPane, parsePane, type PaneSpec} from './pane-spec';
+export {type PaneSpec} from './pane-spec';
 import {useConversationId, useTurnsWhen} from './turns-store';
 import {RoomFilePane} from './room-file-pane';
 import {SkillPane, skillPaneTitle} from './skill-pane';
 import {pageReader} from './page-reader';
 import {filePaneNumbers, publishNumbers, type Numbered} from './pane-state';
-export {filePaneNumbers, openBeside, usePaneNumber, usePaneNumbers} from './pane-state';
-export {publishTurns, useTurns} from './turns-store';
+export {openBeside} from './pane-state';
+export {publishTurns} from './turns-store';
 
 type Version = ShownFile & {message: string};
 type StepsTurn = Turn & {text?: string; state?: string; outcome?: string; run?: string;

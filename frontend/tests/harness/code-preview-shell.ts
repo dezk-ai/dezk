@@ -7,8 +7,8 @@ import {resolve} from 'node:path';
 import {offerSlots} from './app-shell';
 export {test, expect, type Page} from '@playwright/test';
 
-export const root = resolve(import.meta.dirname, '../../..');
-export const assets = resolve(root, 'tenancy/static/tenancy/chat-assets');
+const root = resolve(import.meta.dirname, '../../..');
+const assets = resolve(root, 'tenancy/static/tenancy/chat-assets');
 export const bundle = readFileSync(resolve(root, 'tenancy/templates/tenancy/chat_assets.html'), 'utf8').match(/chat-assets\/([^']+)/)![1];
 export type File = {name: string; type?: string; text?: string; data?: Buffer; size?: number};
 export const turn = {message: '00000000-0000-4000-8000-000000000001', cursor: 1, run: '10000000-0000-4000-8000-000000000001',
@@ -108,7 +108,7 @@ export async function chatFiles(page: Page, files: File[], {width = 1280, theme 
 }
 
 /** ADR 0224: the page frame document from its Django templates, with the view's policy for this origin. */
-export function pageFrame() {
+function pageFrame() {
   const template = (name: string) => readFileSync(resolve(root, 'tenancy/templates/tenancy', name), 'utf8')
     .replace('{% load static %}', '').replace(/\{% static '([^']+)' %\}/g, 'https://chat.test/static/$1');
   const importmap = template('page_runtime.html').trim();
@@ -146,7 +146,7 @@ export const pagePackage = (module: string) => JSON.stringify({page: 1, title: '
   data: {rows: [{region: 'EU', revenue: 120}, {region: 'US', revenue: 340}, {region: 'EU', revenue: 75}]}});
 
 /** The frame document for a member-started HTML file, with the view's policy. */
-export function htmlFrame() {
+function htmlFrame() {
   const bootstrap = readFileSync(resolve(root, 'tenancy/static/tenancy/html-frame.js'), 'utf8');
   const body = readFileSync(resolve(root, 'tenancy/templates/tenancy/html_frame.html'), 'utf8')
     .replace('{% load static %}', '').replace(/<script src=.*?<\/script>/, () => `<script>${bootstrap}</script>`);

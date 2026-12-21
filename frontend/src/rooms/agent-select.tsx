@@ -8,16 +8,12 @@ import {rankAgentChoices, type OwnBot} from './types';
 export function AgentSelect({
   agents,
   value,
-  disabled = false,
   ariaLabel,
-  placeholder = 'Choose an agent',
   onChange,
 }: {
   agents: OwnBot[];
   value: string;
-  disabled?: boolean;
   ariaLabel: string;
-  placeholder?: string;
   onChange: (id: string) => void;
 }) {
   const accent = useAccents();
@@ -121,7 +117,7 @@ export function AgentSelect({
 
   return <div className="model-select agent-select">
     <button ref={triggerRef} type="button" className={'model-select-trigger agent-select-trigger' + (open ? ' is-open' : '')}
-      disabled={disabled} aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open}
+      aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open}
       onClick={() => setOpen(v => !v)}>
       {selected ? <>
         <span className="avatar small room-tile agent-select-avatar" aria-hidden="true" data-accent={accent(selected.id)}>
@@ -135,7 +131,7 @@ export function AgentSelect({
         <svg className="agent-select-placeholder-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9.5" cy="13" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1" fill="currentColor" stroke="none"/>
         </svg>
-        <span className="model-select-placeholder">{placeholder}</span>
+        <span className="model-select-placeholder">Choose an agent</span>
       </>}
       <svg className={'model-select-chev' + (open ? ' is-open' : '')} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="m6 9 6 6 6-6"/>

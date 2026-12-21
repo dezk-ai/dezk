@@ -56,7 +56,6 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   const limit = quote ? 1 : ASKED_PER_POST;
   const targets = useMemo(() => asks.filter(id => bots.some(bot => bot.id === id)).slice(0, limit), [asks, bots, limit]);
   const setChosen = useCallback((next: string[]) => { setAsks(next); setRemembered(false); rememberAsks(room.id, next); }, [room.id]);
-  const choose = useCallback((value: string) => setChosen(value ? [value] : []), [setChosen]);
   const toggle = useCallback((value: string) => setChosen(targets.includes(value) ? targets.filter(id => id !== value)
     : quote ? [value] : targets.length < ASKED_PER_POST ? [...targets, value] : targets), [setChosen, targets, quote]);
   // The thread names members by subject and the snapshot by handle; their shared name says which is the
@@ -139,7 +138,7 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
     {/* A press on a control keeps the text box's focus, so a phone keeps its keyboard and the bottom tabs stay hidden. */}
     <RoomComposer ref={composerRef} room={room} token={token} state={state} bots={bots} targets={targets} limit={limit}
       busy={busy} error={error} quote={quote} checklist={checklist} remembered={remembered}
-      onSetQuote={setQuote} onSetChecklist={setChecklist} onChoose={choose} onToggle={toggle}
+      onSetQuote={setQuote} onSetChecklist={setChecklist} onToggle={toggle}
       onSend={send}/>
   </>;
 }

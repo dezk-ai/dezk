@@ -4,7 +4,7 @@ import {createPortal} from 'react-dom';
 import type {Bootstrap} from '../app-types';
 import {SharedApps} from '../bots';
 import {NavGlyph, NavIcon, type NavIconDrawn, type NavIconName} from '../nav-icons';
-import {closeRailList, railToggleTip, setRailCollapsed, setRailFlyout, setRailView, useRailFlyout, useRailFolded, useRailSection, type RailView} from '../rail-sections';
+import {closeRailList, setRailCollapsed, setRailFlyout, setRailView, useRailFlyout, useRailFolded, type RailView} from '../rail-sections';
 import type {Drawer, Tab} from '../route';
 import {SetupBadge} from '../setup-todos';
 import {RailFiles} from '../workspace-files';
@@ -14,10 +14,10 @@ import {shownAdminTab, type ResolvedDrawer, type ResolvedRail, type ResolvedRail
 const StripIcon = ({name}: {name: RailView}) => <NavIcon name={name}/>;
 
 /* ADR 0178 (product owner design E, 2026-10-19): the strip at the far left of the rail switches
- * it between the bots, the rooms and the Files tree; its last button shows or hides the menu.
+ * it between the bots, the rooms and the Files tree.
  * A phone has no strip: More › Files opens the tree full screen. */
-function RailStrip({view, rooms, files, filesCurrent, mainActive, onOpenFiles, splitFold, folds, menuCollapsed}: {
-  view: RailView; rooms: boolean; files: boolean; filesCurrent: boolean; mainActive: 'bots' | 'rooms' | null; onOpenFiles: () => void; splitFold: boolean; folds: boolean; menuCollapsed: boolean;
+function RailStrip({view, rooms, files, filesCurrent, mainActive, onOpenFiles, splitFold, folds}: {
+  view: RailView; rooms: boolean; files: boolean; filesCurrent: boolean; mainActive: 'bots' | 'rooms' | null; onOpenFiles: () => void; splitFold: boolean; folds: boolean;
 }) {
   const listHidden = useRailFolded() && folds;
   const flyout = useRailFlyout();
@@ -39,10 +39,6 @@ function RailStrip({view, rooms, files, filesCurrent, mainActive, onOpenFiles, s
         if (open && view === 'files') { closeRailList(); return; }
         onOpenFiles();
       }}><StripIcon name="files"/></button>}
-    <span className="rail-strip-spacer"/>
-    {/* The icon menu needs hover for its names, so a touch screen keeps the named menu and has no fold control. */}
-    {folds && <button type="button" className="rail-strip-button" aria-controls="rail-menu" aria-expanded={!menuCollapsed}
-      aria-label="Rail menu" title={railToggleTip('menu', menuCollapsed)} onClick={() => setRailCollapsed('menu', !menuCollapsed)}><NavIcon name={menuCollapsed ? 'menuShow' : 'menuHide'}/></button>}
   </nav>;
 }
 
@@ -189,7 +185,6 @@ export function NavigationRail({
   roomOpen, assistantOpen, drawer, tab, companyTabs, companyTab, peopleTabs, peoplePage,
   railTabs, drawers, rails, alertUnread, onOpen, onToggleDrawer, onClose, onSetTab, onOpenFiles,
 }: NavigationRailProps) {
-  const menuCollapsed = useRailSection('menu');
   // The Company group shows only the entries this member's capabilities open (ADR 0178).
   const company = Boolean(member) || drawers.length > 0 || shell.settings || Boolean(shell.activity);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -238,7 +233,7 @@ export function NavigationRail({
   return <aside className="rail" id="navigation-rail" aria-label="Agents" data-view={railView}>
     <RailStrip view={railView} rooms={Boolean(shell.rooms)} files={filesAvailable} filesCurrent={filesRail}
       mainActive={drawer ? null : roomOpen ? 'rooms' : (shell.chat || assistantOpen) ? 'bots' : null}
-      onOpenFiles={onOpenFiles} splitFold={splitFold} folds={menuFolds} menuCollapsed={menuCollapsed}/>
+      onOpenFiles={onOpenFiles} splitFold={splitFold} folds={menuFolds}/>
     {/* Console v2: the bots come first under Bots; My Work and Company follow.
       * The My Work label moved to the menu heading, so the bots keep their own Bots heading. */}
     <div className="rail-top"><button id="close-navigation" className="icon mobile-navigation-control" type="button" aria-label="Close navigation">×</button></div>
@@ -257,14 +252,10 @@ export function NavigationRail({
     {shell.rooms && <div id="room-rail" className="room-rail"></div>}
     {member && <SharedApps/>}
     {filesRail && <RailFiles csrf={csrf}/>}
-    {/* Data-icon-menu is the folded menu, only where a pointer can hover for the names; data-phone keeps
-      * the strip's icon column, which the stylesheet places, to the wide rail. */}
-    <div id="rail-menu" className="rail-bottom" data-phone={phone ? '' : undefined} data-icon-menu={menuFolds && menuCollapsed ? '' : undefined}>
-      {/* My Work names the first group; the toggle beside it folds the whole menu, so it keeps the name Menu. */}
-      <div className="rail-menu-head"><span className="eyebrow rail-group-name" id="rail-work-name">My Work</span>
-        {menuFolds && <button className="rail-section-toggle rail-menu-toggle" type="button" data-rail-toggle="menu" aria-controls="rail-menu"
-          aria-expanded={!menuCollapsed} aria-label="Menu" data-rail-tooltip={railToggleTip('menu', menuCollapsed)}>
-          <span className="rail-section-chevron" aria-hidden="true">▾</span></button>}</div>
+    {/* data-phone keeps the strip's icon column, which the stylesheet places, to the wide rail. */}
+    <div id="rail-menu" className="rail-bottom" data-phone={phone ? '' : undefined}>
+      {/* My Work names the first group; screen readers keep its heading while the strip hides it. */}
+      <div className="rail-menu-head"><span className="eyebrow rail-group-name" id="rail-work-name">My Work</span></div>
       <div className="rail-group" data-rail-group="work" role="group" aria-labelledby="rail-work-name">
       {shell.alerts && member && <button id="alerts-button" className="rail-link" type="button"
         aria-current={drawer === 'alerts' ? 'page' : undefined}

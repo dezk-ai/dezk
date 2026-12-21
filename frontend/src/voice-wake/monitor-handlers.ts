@@ -346,8 +346,6 @@ export function handleWakeWorkerMessage(ctx: WakeMonitorContext, msg: WorkerOut)
   if (msg.type !== 'prob') return;
   if (msg.sessionId !== undefined && msg.sessionId !== state.sessionId) return;
 
-  state.diagNeural = msg.neural;
-  if (msg.rms > state.diagMaxRms) state.diagMaxRms = msg.rms;
   if (msg.p > state.diagMaxProb) state.diagMaxProb = msg.p;
   const t = wakeVadTuning();
   const speechProbThreshold = state.capturing ? t.captureSpeechProb : t.speechProb;

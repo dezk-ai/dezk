@@ -153,19 +153,19 @@ export async function appAction(id: string, action: 'stop' | 'pause' | 'resume')
 
 /** Pause app for the owner: it stops serving and keeps its link and setup. An app that other people
  * can open asks first, because their open visits end; Resume brings it back at the same link. */
-export function PauseAppButton({app, className = 'pane-icon-button'}: {app: {id: string; name: string; visibility?: string}; className?: string}) {
+export function PauseAppButton({app}: {app: {id: string; name: string; visibility?: string}}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const run = async () => { setBusy(true); setError(''); try { setError((await appAction(app.id, 'pause')).error); } finally { setBusy(false); } };
   const failed = error && <span className="small error" role="alert">{error}</span>;
   if (app.visibility === 'private') return <>
-    <button type="button" className={className} disabled={busy} onClick={() => void run()} aria-label="Pause" title="Pause"><ControlIcon name="pause"/></button>{failed}</>;
-  return <><ConfirmButton label={<ControlIcon name="pause"/>} ariaLabel="Pause" title="Pause" className={className} question={`Pause ${app.name}? People who have it open lose it until you resume it.`}
+    <button type="button" className="pane-icon-button" disabled={busy} onClick={() => void run()} aria-label="Pause" title="Pause"><ControlIcon name="pause"/></button>{failed}</>;
+  return <><ConfirmButton label={<ControlIcon name="pause"/>} ariaLabel="Pause" title="Pause" className="pane-icon-button" question={`Pause ${app.name}? People who have it open lose it until you resume it.`}
     confirm="Pause" cancel="Keep running" groupLabel={`Pause ${app.name}`} wait disabled={busy} onConfirm={run}/>{failed}</>;
 }
 
 /** Resume a paused app at the same link; its program starts at the next request. */
-export function ResumeAppButton({app, className = 'pane-icon-button', onDone}: {app: {id: string}; className?: string;
+export function ResumeAppButton({app, onDone}: {app: {id: string};
   onDone?: (result: Awaited<ReturnType<typeof appAction>>) => void}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -173,14 +173,14 @@ export function ResumeAppButton({app, className = 'pane-icon-button', onDone}: {
     setBusy(true); setError('');
     try { const result = await appAction(app.id, 'resume'); setError(result.error); onDone?.(result); } finally { setBusy(false); }
   };
-  return <><button type="button" className={className} disabled={busy} onClick={() => void run()} aria-label="Resume" title="Resume"><ControlIcon name="play"/></button>
+  return <><button type="button" className="pane-icon-button" disabled={busy} onClick={() => void run()} aria-label="Resume" title="Resume"><ControlIcon name="play"/></button>
     {error && <span className="small error" role="alert">{error}</span>}</>;
 }
 
 /** Stop app for the owner. An app that other people can open asks first, because their open
  * visits end; a private app stops at once. */
-export function StopAppButton({app, className = 'pane-icon-button', onDone}: {app: {id: string; name: string; visibility?: string};
-  className?: string; onDone?: (result: Awaited<ReturnType<typeof stopApp>>) => void}) {
+export function StopAppButton({app, onDone}: {app: {id: string; name: string; visibility?: string};
+  onDone?: (result: Awaited<ReturnType<typeof stopApp>>) => void}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const run = async () => {
@@ -193,8 +193,8 @@ export function StopAppButton({app, className = 'pane-icon-button', onDone}: {ap
   };
   const failed = error && <span className="small error" role="alert">{error}</span>;
   if (app.visibility === 'private') return <>
-    <button type="button" className={className} disabled={busy} onClick={() => void run()} aria-label="Stop app" title="Stop app"><ControlIcon name="stop"/></button>{failed}</>;
-  return <><ConfirmButton label={<ControlIcon name="stop"/>} ariaLabel="Stop app" title="Stop app" className={className} question={`Stop ${app.name}? People who have it open lose it.`}
+    <button type="button" className="pane-icon-button" disabled={busy} onClick={() => void run()} aria-label="Stop app" title="Stop app"><ControlIcon name="stop"/></button>{failed}</>;
+  return <><ConfirmButton label={<ControlIcon name="stop"/>} ariaLabel="Stop app" title="Stop app" className="pane-icon-button" question={`Stop ${app.name}? People who have it open lose it.`}
     confirm="Stop app" cancel="Keep running" groupLabel={`Stop ${app.name}`} danger wait disabled={busy} onConfirm={run}/>{failed}</>;
 }
 

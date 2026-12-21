@@ -1,6 +1,5 @@
 import {createRoot} from 'react-dom/client';
 import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
-import {ConfirmButton} from './confirm';
 import {openBeside} from './panes';
 import {skillBeside, type SkillScope} from './skill-pane';
 import {knownPersonalSkills, PersonalSkills, subscribePersonalSkills, type PersonalActions, type PersonalSelection} from './personal-skills';
@@ -31,7 +30,7 @@ export type PublicSkill = {name: string; description: string; identifier: string
 export type PublicSearch = {skills: PublicSkill[]; error: string | null};
 export type CatalogRow = {name: string; description: string; scope?: string; hub?: boolean; id?: string};
 type State = {conversation: string; bot: string; botOwned: boolean; attached: Skill[] | null;
-  selected: Skill[] | null; company: Skill[] | null; personalBot: string; personal: PersonalSelection[] | null;
+  selected: Skill[] | null; personalBot: string; personal: PersonalSelection[] | null;
   personalFailed: boolean; error: string; updates: string[]; assistant: boolean};
 
 function useBusy() {
@@ -60,34 +59,28 @@ function useBusy() {
   return {busy, note, reset, run};
 }
 
-function Row({skill, attached, selected, company, conversation, bot, botOwned, actions, control}: {skill: Skill; attached: boolean; selected?: boolean; company?: boolean; conversation: string; bot?: string; botOwned?: boolean; actions: SkillActions;
+function Row({skill, attached, conversation, bot, botOwned, actions, control}: {skill: Skill; attached: boolean; conversation: string; bot?: string; botOwned?: boolean; actions: SkillActions;
     control: ReturnType<typeof useBusy>}) {
   const key = skill.identifier || skill.name;
   const working = control.busy === key;
   // One click pokes the bot about a skill it already has. New Hermes skills are
   // not attached from here (ADR 0132).
-  return <li className={'chat-skill' + (attached ? ' attached' : company ? ' company' : '')}>
+  return <li className={'chat-skill' + (attached ? ' attached' : '')}>
     <button type="button" className="skill-main" disabled={!conversation || !!control.busy} aria-busy={working} title={skill.identifier}
       onClick={() => void control.run(key, async () => {
         await actions.remind(conversation, skill.name); return `Reminded the agent about ${skill.name}.`;
       })}>
-      <span className="skill-name">{skill.name}<span className="skill-tag">{attached ? (skill.source === 'personal' ? 'your skill · attached · click to remind' : 'attached · click to remind') : selected ? 'selected for this agent' : company ? 'from your company · click to remind' : skill.trust_level}</span></span>
+      <span className="skill-name">{skill.name}<span className="skill-tag">{attached ? (skill.source === 'personal' ? 'your skill · attached · click to remind' : 'attached · click to remind') : skill.trust_level}</span></span>
       <span className="skill-description">{skill.description || 'No description.'}</span>
       <span className="skill-source muted">{skill.source}{skill.scan_verdict ? ' · scan ' + skill.scan_verdict : ''}</span>
     </button>
-    {(attached || selected) && <div className="skill-actions">{attached && <button type="button" className="secondary" disabled={!!control.busy}
-      onClick={() => void control.run(key + ':detach', async () => { await actions.detach(conversation, skill.name, skill.source); return `Detached ${skill.name}.`; })}>Detach</button>}
-    {attached && botOwned && bot && skill.source !== 'personal' && <button type="button" className="secondary" disabled={!!control.busy}
+    {attached && <div className="skill-actions"><button type="button" className="secondary" disabled={!!control.busy}
+      onClick={() => void control.run(key + ':detach', async () => { await actions.detach(conversation, skill.name, skill.source); return `Detached ${skill.name}.`; })}>Detach</button>
+    {botOwned && bot && skill.source !== 'personal' && <button type="button" className="secondary" disabled={!!control.busy}
       onClick={() => void control.run(key + ':select', async () => {
         const result = await actions.selectForBot(bot, conversation, skill.name);
         return result.refused || `Selected ${skill.name} for this agent.`;
-      })}>Use with this agent</button>}
-    {selected && botOwned && bot && <ConfirmButton label="Remove from agent" disabled={!!control.busy} danger
-      confirm="Remove from agent" cancel="Keep skill"
-      question={`Remove ${skill.name} from this agent? Its next turns no longer load it.`}
-      onConfirm={() => void control.run(key + ':remove', async () => {
-        await actions.removeFromBot(bot, skill.name, skill.source); return `Removed ${skill.name} from this agent.`;
-      })}/>}</div>}
+      })}>Use with this agent</button>}</div>}
   </li>;
 }
 
@@ -362,7 +355,7 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
 
 export function mountSkills(container: HTMLElement, actions: SkillActions) {
   const root = createRoot(container);
-  let state: State = {conversation: '', bot: '', botOwned: false, attached: null, selected: null, company: null, personalBot: '', personal: null, personalFailed: false, error: '', updates: [], assistant: false};
+  let state: State = {conversation: '', bot: '', botOwned: false, attached: null, selected: null, personalBot: '', personal: null, personalFailed: false, error: '', updates: [], assistant: false};
   const render = () => root.render(<Skills state={state} actions={actions}/>);
   render();
   return {
@@ -371,19 +364,8 @@ export function mountSkills(container: HTMLElement, actions: SkillActions) {
     personal(bot: string, personal: PersonalSelection[] | null, personalFailed = false) {
       state = {...state, personalBot: bot, personal, personalFailed}; render();
     },
-    company(skills: Skill[] | null) { state = {...state, company: skills}; render(); },
     changed() { render(); },
     assistant(assistant: boolean) { state = {...state, assistant}; render(); },
     updates(names: string[]) { state = {...state, updates: names}; render(); },
   };
-}
-
-/* Opens "Your skills" in the Skills tab: the section scrolls into view and takes focus once the tab shows it. */
-export function revealPersonalSkills(tries = 40) {
-  const section = document.querySelector<HTMLElement>('#chat-bot-skills:not([hidden]) .personal-skills');
-  if (!section || !section.offsetParent) {
-    if (tries > 0) requestAnimationFrame(() => revealPersonalSkills(tries - 1));
-    return;
-  }
-  requestAnimationFrame(() => { section.scrollIntoView({block: 'start'}); section.focus({preventScroll: true}); });
 }
