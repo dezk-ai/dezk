@@ -615,12 +615,18 @@ class ScheduleStore:
 
     @stored(readonly=True)
     def agent_jobs_ended(self, cutoff, *, limit=JOB_REMOVE_LIMIT):
-        """ADR 0316 retention: at most ``limit`` ended jobs, oldest end first, that ended before ``cutoff`` or with
-        ``agent-unavailable``; the caller removes the second kind only when the agent is deleted."""
+        """ADR 0316 retention: at most ``limit`` jobs that ended before ``cutoff``, oldest end first."""
         if type(cutoff) not in (int, float) or not 0 < cutoff < 2**40 or type(limit) is not int or not 1 <= limit <= 256:
             raise ProviderDenied('Invalid job retention.')
         return [dict(row) for row in self.records.execute(ScheduleOperation.AGENT_JOB_ENDED_SELECT,
                                                           (float(cutoff), limit)).fetchall()]
+
+    @stored(readonly=True)
+    def agent_jobs_ended_of(self, owner, agent):
+        """ADR 0316 retention: the owner's ended jobs of one agent, for the removal at the agent's deletion."""
+        owner = self._owner(owner)
+        return [dict(row) for row in self.records.execute(ScheduleOperation.AGENT_JOB_AGENT_ENDED_SELECT,
+                (owner['tenant'], owner['subject'], _uuid(agent, 'bot'))).fetchall()]
 
     @stored()
     def remove_agent_job(self, job):
