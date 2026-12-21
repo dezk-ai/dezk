@@ -85,6 +85,7 @@ class WebSearchHostTests(WebSearchCapFixture, TestCase):
 
         def serve_and_signal(*args):
             server = serve(*args)
+            self.server = server
             listening.set()
             return server
         patch = mock.patch.object(connector_host, 'serve', serve_and_signal)
@@ -112,7 +113,9 @@ class WebSearchHostTests(WebSearchCapFixture, TestCase):
             self.host = None
 
     def test_host_socket_refuses_an_unknown_operation(self):
+        from .service_rpc import PooledServer
         self.start()
+        self.assertIsInstance(self.server, PooledServer)
         # ADR 0259: the service takes the two web operations and nothing else.
         with self.assertRaises(ProviderDenied):
             rpc(self.config['socket'], {'action': 'call', 'owner': self.owner, 'dispatch': self.run,

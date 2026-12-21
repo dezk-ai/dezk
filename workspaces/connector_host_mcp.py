@@ -230,19 +230,32 @@ def _open(proxy, label):
     return session, revision
 
 
+def _usable_opened(opened):
+    return (isinstance(opened, (tuple, list)) and len(opened) == 2
+            and (opened[0] is None or isinstance(opened[0], str))
+            and isinstance(opened[1], str) and bool(opened[1]))
+
+
 def call_tool(proxy, label, tool, arguments, opened=None):
     """Call one tool and return its result text, whether a write still waits for the member,
     and the session, which a repeat of a waiting call reuses. A refusal raises; the server's own
     HTTP 429 or 5xx is a result."""
+    reused = _usable_opened(opened)
     try:
-        session, revision = opened or _open(proxy, label)
+        session, revision = (opened[0], opened[1]) if reused else _open(proxy, label)
         reply = _post(proxy, label, session, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                               "params": {"name": tool, "arguments": arguments}}, revision)
+        if (reused and session is not None and reply.status == 404
+                and not getattr(proxy, "refusal", None) and not getattr(proxy, "detail", None)):
+            _body(reply)
+            session, revision = _open(proxy, label)
+            reply = _post(proxy, label, session, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                                  "params": {"name": tool, "arguments": arguments}}, revision)
         if reply.status != 200:
             _body(reply)
             raise _failed(proxy, label, "call", reply.status)
     except ServerAnswered as answered:
-        return answered.result, False, opened or (None, None)
+        return answered.result, False, (opened[0], opened[1]) if reused else (None, None)
     message = _message(reply)
     if "result" not in message:
         from .connector_proxy_mcp import rpc_refusal
@@ -275,8 +288,11 @@ class HostCalls:
 
     WAIT_SECONDS = 110
 
-    def __init__(self):
+    def __init__(self, *, max_concurrent=None):
+        if max_concurrent is not None and (type(max_concurrent) is not int or max_concurrent < 1):
+            raise ProviderDenied("Invalid host MCP concurrency limit.")
         self.accepted = None
+        self._slots = threading.BoundedSemaphore(max_concurrent) if max_concurrent is not None else None
 
     def run(self, owner, dispatch, label, tool, arguments, opened=None):
         return self.submit(owner, dispatch, lambda proxy: call_tool(proxy, label, tool, arguments, opened))
@@ -285,24 +301,30 @@ class HostCalls:
         """Run ``work(proxy)`` on a route proxy worker, with this owner's and dispatch's proxy."""
         if self.accepted is None:
             raise _named(ProviderDenied("Host MCP calls are unavailable."), 'service-unavailable')
-        done, answer = threading.Event(), {}
-
-        def job(proxy_for):
-            try:
-                answer["result"] = work(proxy_for(owner, 0, dispatch=dispatch))
-            except Exception as exc:
-                answer["error"] = exc
-            finally:
-                done.set()
+        if self._slots is not None and not self._slots.acquire(timeout=5):
+            raise _named(ProviderDenied("Host MCP calls are busy."), 'service-unavailable')
         try:
-            self.accepted.put(job, timeout=5)
-        except queue.Full:
-            raise _named(ProviderDenied("Host MCP calls are busy."), 'service-unavailable') from None
-        if not done.wait(self.WAIT_SECONDS):
-            raise _named(ProviderDenied("Host MCP call timed out."), 'outcome-unconfirmed')
-        if "error" in answer:
-            raise _host_failure(answer["error"]) from answer["error"]
-        return answer["result"]
+            done, answer = threading.Event(), {}
+
+            def job(proxy_for):
+                try:
+                    answer["result"] = work(proxy_for(owner, 0, dispatch=dispatch))
+                except Exception as exc:
+                    answer["error"] = exc
+                finally:
+                    done.set()
+            try:
+                self.accepted.put(job, timeout=5)
+            except queue.Full:
+                raise _named(ProviderDenied("Host MCP calls are busy."), 'service-unavailable') from None
+            if not done.wait(self.WAIT_SECONDS):
+                raise _named(ProviderDenied("Host MCP call timed out."), 'outcome-unconfirmed')
+            if "error" in answer:
+                raise _host_failure(answer["error"]) from answer["error"]
+            return answer["result"]
+        finally:
+            if self._slots is not None:
+                self._slots.release()
 
 
 def _host_failure(error):

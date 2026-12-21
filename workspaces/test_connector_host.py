@@ -185,6 +185,156 @@ class ConnectorAuthorityTests(TestCase):
             with self.assertRaises(EditionRefused):
                 _wrap_web_search_transports(base_transports)
 
+        # Verify pooled RPC thread sizing, HostCalls concurrency bound, and HTTPSUpstream keep-alive pooling.
+        import queue
+        import socket
+        import ssl
+        import time
+        from .connector_host import MCP_UI_HEADROOM_THREADS, WEB_SEARCH_SERVER_THREADS, _server_threads
+        from .connector_host_mcp import HostCalls
+        from .connector_proxy_service import HTTPSUpstream
+        from .service_rpc import PooledServer
+        self.assertEqual(_server_threads({'provider': 'web-search'}, 0), WEB_SEARCH_SERVER_THREADS)
+        self.assertEqual(_server_threads({'provider': 'mcp'}, 0), 1 + MCP_UI_HEADROOM_THREADS)
+        self.assertEqual(_server_threads({'provider': 'mcp'}, 6), 6 + MCP_UI_HEADROOM_THREADS)
+        self.assertIsNone(_server_threads({'provider': 'other'}, 4))
+        self.assertTrue(issubclass(PooledServer, object))
+
+        with self.assertRaises(ProviderDenied):
+            HostCalls(max_concurrent=0)
+        with self.assertRaises(ProviderDenied):
+            HostCalls(max_concurrent=True)
+        limited = HostCalls(max_concurrent=1)
+        limited.accepted = queue.Queue()
+        entered, release = threading.Event(), threading.Event()
+        def run_limited_worker():
+            limited.accepted.get()(lambda *_a, **_kw: None)
+        t_worker = threading.Thread(target=run_limited_worker, daemon=True)
+        t_worker.start()
+        holder = []
+        def first_call():
+            def work(_proxy):
+                entered.set()
+                release.wait(2)
+                return 'ok'
+            holder.append(limited.submit(self.owner, self.dispatch, work))
+        t_first = threading.Thread(target=first_call, daemon=True)
+        t_first.start()
+        self.assertTrue(entered.wait(2))
+        with patch.object(limited._slots, 'acquire', return_value=False):
+            with self.assertRaises(ProviderDenied) as busy_err:
+                limited.submit(self.owner, self.dispatch, lambda _proxy: 'nope')
+            self.assertEqual(busy_err.exception.diagnostic['code'], 'service-unavailable')
+        release.set()
+        t_first.join(2)
+        t_worker.join(2)
+        self.assertEqual(holder, ['ok'])
+
+        parallel = HostCalls(max_concurrent=2)
+        parallel.accepted = queue.Queue()
+        barrier = threading.Barrier(2)
+        def run_parallel_worker():
+            parallel.accepted.get()(lambda *_a, **_kw: None)
+        w_threads = [threading.Thread(target=run_parallel_worker, daemon=True) for _ in range(2)]
+        for wt in w_threads:
+            wt.start()
+        p_out = []
+        def call_with_barrier():
+            p_out.append(parallel.submit(self.owner, self.dispatch, lambda _proxy: (barrier.wait(2), 'done')[1]))
+        c_threads = [threading.Thread(target=call_with_barrier, daemon=True) for _ in range(2)]
+        for ct in c_threads:
+            ct.start()
+        for ct in c_threads + w_threads:
+            ct.join(2)
+        self.assertEqual(p_out, ['done', 'done'])
+
+        now_box = [100.0]
+        created, peers, will_close_next = [], [], [False]
+
+        class KeepAliveConn:
+            def __init__(self, host, port, *, context, timeout):
+                client_sock, peer_sock = socket.socketpair()
+                self.sock, self.peer, self.closed = client_sock, peer_sock, False
+                peers.append(peer_sock)
+                created.append(self)
+
+            def request(self, method, target, body, headers):
+                self.last_target = target
+
+            def getresponse(self):
+                wc = will_close_next[0]
+                class Resp:
+                    status = 200
+                    will_close = wc
+                    def __init__(self):
+                        self.parts = [b'ok', b'']
+                        self._closed = False
+                    def getheaders(self):
+                        return [('Content-Type', 'text/plain')]
+                    def read1(self, _n):
+                        chunk = self.parts.pop(0)
+                        if not chunk:
+                            self._closed = True
+                        return chunk
+                    def isclosed(self):
+                        return self._closed
+                return Resp()
+
+            def close(self):
+                if not self.closed:
+                    self.closed = True
+                    try:
+                        self.sock.close()
+                    except OSError:
+                        pass
+
+        pool = HTTPSUpstream('mcp.example.test', context=ssl.create_default_context(), timeout=5,
+                             connection=KeepAliveConn, pool_size=2, idle_seconds=10.0, max_age_seconds=30.0,
+                             clock=lambda: now_box[0])
+        try:
+            # Two sequential keep-alive exchanges reuse one connection.
+            self.assertEqual(b''.join(pool.request('POST', '/1', (), b'{}', limit=64)[2]), b'ok')
+            self.assertEqual(b''.join(pool.request('POST', '/2', (), b'{}', limit=64)[2]), b'ok')
+            self.assertEqual((len(created), created[0].closed), (1, False))
+            # will_close=True closes the connection instead of pooling it.
+            will_close_next[0] = True
+            self.assertEqual(b''.join(pool.request('POST', '/3', (), b'{}', limit=64)[2]), b'ok')
+            self.assertTrue(created[0].closed)
+            will_close_next[0] = False
+            # Early chunks.close() before EOF closes the connection.
+            chunks = pool.request('POST', '/4', (), b'{}', limit=64)[2]
+            chunks.close()
+            self.assertEqual(len(created), 2)
+            self.assertTrue(created[1].closed)
+            # idle_seconds expiry replaces pooled connection.
+            self.assertEqual(b''.join(pool.request('POST', '/5', (), b'{}', limit=64)[2]), b'ok')
+            now_box[0] += 11.0
+            self.assertEqual(b''.join(pool.request('POST', '/6', (), b'{}', limit=64)[2]), b'ok')
+            self.assertTrue(created[2].closed)
+            self.assertEqual(len(created), 4)
+            # max_age_seconds expiry prevents returning old connection to pool.
+            conn_age_start = now_box[0]
+            chunks_age = pool.request('POST', '/7', (), b'{}', limit=64)[2]
+            now_box[0] = conn_age_start + 31.0
+            self.assertEqual(b''.join(chunks_age), b'ok')
+            self.assertTrue(created[3].closed)
+            # Peer-closed socket is detected by select() and replaced.
+            self.assertEqual(b''.join(pool.request('POST', '/8', (), b'{}', limit=64)[2]), b'ok')
+            created[4].peer.close()
+            self.assertEqual(b''.join(pool.request('POST', '/9', (), b'{}', limit=64)[2]), b'ok')
+            self.assertTrue(created[4].closed)
+            self.assertEqual(len(created), 6)
+            # close() closes idle pooled connections.
+            pool.close()
+            self.assertTrue(created[5].closed)
+        finally:
+            pool.close()
+            for p in peers:
+                try:
+                    p.close()
+                except OSError:
+                    pass
+
 
 @skipUnless(POSTGRESQL, 'Requires verified-TLS PostgreSQL.')
 class ConnectorHostCallLogTests(ConnectorRecordsFixture, _ConnectorHostFixture, TestCase):

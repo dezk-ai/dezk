@@ -35,9 +35,11 @@ from contextlib import ExitStack
 import http.client
 import os
 import queue
+import select
 import socket
 import ssl
 import threading
+import time
 
 from .connector_proxy import RouteProxy
 from .connector_proxy_stream import serve_bound_stream
@@ -50,25 +52,113 @@ MAX_WORKERS = 16
 CHUNK = 64 * 1024
 
 
-class HTTPSUpstream:
-    """One verified TLS request per call, with the response relayed in bounded chunks."""
+def _socket_idle_healthy(connection):
+    sock = getattr(connection, "sock", None)
+    if sock is None:
+        return False
+    fileno = getattr(sock, "fileno", None)
+    if callable(fileno):
+        try:
+            fd = fileno()
+            if type(fd) is int and fd >= 0:
+                readable, _, _ = select.select([fd], [], [], 0)
+                if readable:
+                    return False
+        except (OSError, ValueError):
+            return False
+    return True
 
-    def __init__(self, host, *, context, timeout, port=443, connection=http.client.HTTPSConnection, seconds=None):
+
+def _close_quietly(connection):
+    try:
+        connection.close()
+    except OSError:
+        pass
+
+
+class HTTPSUpstream:
+    """Verified TLS upstream with bounded keep-alive pooling and chunked response relay."""
+
+    def __init__(self, host, *, context, timeout, port=443, connection=http.client.HTTPSConnection, seconds=None,
+                 pool_size=4, idle_seconds=30.0, max_age_seconds=120.0, clock=time.monotonic):
         """`timeout` bounds each socket operation; `seconds`, when given, the whole exchange."""
         if not isinstance(host, str) or not host or not isinstance(context, ssl.SSLContext):
             raise ProviderDenied("Invalid route proxy upstream.")
+        if (type(pool_size) is not int or pool_size < 0
+                or type(idle_seconds) not in (int, float) or idle_seconds <= 0
+                or type(max_age_seconds) not in (int, float) or max_age_seconds <= 0):
+            raise ProviderDenied("Invalid route proxy upstream pool.")
         self.host, self.port, self.context, self.timeout, self.connection = host, port, context, timeout, connection
         self.seconds = seconds
+        self.pool_size = pool_size
+        self.idle_seconds = float(idle_seconds)
+        self.max_age_seconds = float(max_age_seconds)
+        self.clock = clock
+        self._pool = []
+        self._pool_lock = threading.Lock()
+
+    def _acquire(self):
+        stale = []
+        try:
+            if self.pool_size > 0:
+                now = self.clock()
+                with self._pool_lock:
+                    while self._pool:
+                        connection, created_at, idle_since = self._pool.pop()
+                        if (now - idle_since < self.idle_seconds
+                                and now - created_at < self.max_age_seconds
+                                and _socket_idle_healthy(connection)):
+                            return connection, created_at
+                        stale.append(connection)
+        finally:
+            for item in stale:
+                _close_quietly(item)
+        return self.connection(self.host, self.port, context=self.context, timeout=self.timeout), self.clock()
+
+    def _release(self, connection, created_at):
+        if self.pool_size <= 0:
+            return False
+        now = self.clock()
+        if now - created_at >= self.max_age_seconds or not _socket_idle_healthy(connection):
+            return False
+        expired = []
+        kept = False
+        try:
+            with self._pool_lock:
+                live = []
+                for entry in self._pool:
+                    entry_conn, entry_created, entry_idle = entry
+                    if (now - entry_idle < self.idle_seconds
+                            and now - entry_created < self.max_age_seconds):
+                        live.append(entry)
+                    else:
+                        expired.append(entry_conn)
+                self._pool = live
+                if len(self._pool) < self.pool_size:
+                    self._pool.append((connection, created_at, now))
+                    kept = True
+        finally:
+            for item in expired:
+                _close_quietly(item)
+        return kept
+
+    def close(self):
+        with self._pool_lock:
+            items, self._pool = self._pool, []
+        for connection, _created_at, _idle_since in items:
+            _close_quietly(connection)
 
     def request(self, method, target, headers, body, *, limit):
         # One more try for a GET only: a write may have reached the provider.
         for retry in (method == "GET", False):
-            connection = self.connection(self.host, self.port, context=self.context, timeout=self.timeout)
+            connection, created_at = self._acquire()
             deadline = _Deadline(connection, self.seconds)
             try:
                 connection.request(method, target, body or None, dict(headers, **{"host": self.host}))
                 response = connection.getresponse()
-                return response.status, tuple(response.getheaders()), _chunks(connection, response, deadline)
+                return (response.status, tuple(response.getheaders()),
+                        _chunks(connection, response, deadline,
+                                release=lambda _c=connection, _t=created_at: self._release(_c, _t)))
             except (OSError, http.client.HTTPException, ssl.SSLError) as exc:
                 deadline.cancel()
                 connection.close()
@@ -101,22 +191,57 @@ class _Deadline:
             self.timer.cancel()
 
 
-def _chunks(connection, response, deadline=None):
-    deadline = deadline or _Deadline(connection, None)
-    try:
-        while True:
-            try:
-                chunk = response.read1(CHUNK) if hasattr(response, "read1") else response.read(CHUNK)
-            except (OSError, http.client.HTTPException, ssl.SSLError):
-                raise TransportFailed("connection") from None
-            if deadline.passed.is_set():
-                raise TransportFailed("connection")
-            if not chunk:
-                return
-            yield chunk
-    finally:
-        deadline.cancel()
-        connection.close()
+class _ChunkStream:
+    """Chunk iterator whose close() cancels the deadline and releases or closes the connection."""
+
+    def __init__(self, connection, response, deadline, release=None):
+        self._connection = connection
+        self._response = response
+        self._deadline = deadline
+        self._release = release
+        self._eof = False
+        self._closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._closed:
+            raise StopIteration
+        try:
+            chunk = self._response.read1(CHUNK) if hasattr(self._response, "read1") else self._response.read(CHUNK)
+        except (OSError, http.client.HTTPException, ssl.SSLError):
+            self.close()
+            raise TransportFailed("connection") from None
+        if self._deadline.passed.is_set():
+            self.close()
+            raise TransportFailed("connection")
+        if not chunk:
+            self._eof = True
+            self.close()
+            raise StopIteration
+        return chunk
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        self._deadline.cancel()
+        reusable = (
+            self._eof
+            and self._release is not None
+            and not self._deadline.passed.is_set()
+            and getattr(self._response, "will_close", True) is False
+            and callable(getattr(self._response, "isclosed", None))
+            and self._response.isclosed() is True
+            and getattr(self._connection, "sock", None) is not None
+        )
+        if not (reusable and self._release()):
+            self._connection.close()
+
+
+def _chunks(connection, response, deadline=None, release=None):
+    return _ChunkStream(connection, response, deadline or _Deadline(connection, None), release=release)
 
 
 PROXY_FIELDS = frozenset({"socket", "gateway_uid", "workers"})
@@ -302,8 +427,10 @@ def serve_route_proxy(config, *, bookkeeping_factory=None, stop, transport=None,
     if bookkeeping_factory is None or mcp is not None and mcp_bookkeeping is None:
         # ADR 0198: each provider's records are on its PostgreSQL bookkeeping; no SQLite fallback.
         raise ProviderDenied(BOOKKEEPING_REFUSAL)
+    routes_owned = False
     if mcp is not None and routes is None:
         routes = mcp_routes(mcp)
+        routes_owned = True
     from .service_rpc import rpc
     if transport is None and not mcp_only:
         # docs/editions.md: a kind other than the core MCP kind gives the transport of its upstreams.
@@ -393,5 +520,7 @@ def serve_route_proxy(config, *, bookkeeping_factory=None, stop, transport=None,
             os.unlink(path)
         for worker in workers:
             worker.join(timeout=5)
+        if routes_owned and callable(getattr(routes, "close", None)):
+            routes.close()
     if failures:
         raise ProviderDenied("Connector route proxy worker failed.") from failures[0]

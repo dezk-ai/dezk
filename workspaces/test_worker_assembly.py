@@ -681,3 +681,49 @@ class SourceRangeTests(TestCase):
                          list(range(1, len(concurrent_session.numbers) + 1)))
         self.assertEqual(len(concurrent_session.numbers), min(40, WEB_SOURCE_CAP))
         self.assertEqual(len({r['citation'] for r in concurrent_session.records}), len(concurrent_session.numbers))
+        # Per-turn host MCP session reuse isolates by (tenant, subject, run, label) and evicts on denial.
+        from unittest import mock
+        from . import worker_assembly
+        turn_mcp = worker_assembly._turn_host_mcp_call()
+        rpc_calls = []
+        replies = [
+            {'result': 'r1', 'waiting': False, 'opened': ['s1', '2025-03-26']},
+            {'result': 'r2', 'waiting': False, 'opened': ['s1', '2025-03-26']},
+            {'result': 'r3', 'waiting': False, 'opened': ['s2', '2025-03-26']},
+            {'result': 'r4', 'waiting': False, 'opened': ['s3', '2025-03-26']},
+            {'result': 'r5', 'waiting': False, 'opened': [None, None]},
+            {'result': 'r6', 'waiting': False, 'opened': ['s4', '2025-03-26']},
+            ProviderDenied('boom'),
+            {'result': 'r7', 'waiting': False, 'opened': ['s5', '2025-03-26']},
+        ]
+        def fake_rpc(_sock, req, **_kw):
+            rpc_calls.append(dict(req))
+            out = replies.pop(0)
+            if isinstance(out, Exception):
+                raise out
+            return out
+        grant_a = {'owner': {'tenant': 't1', 'subject': 'u1', 'workspace': 'w1'}, 'run': 'run1'}
+        grant_b = {'owner': {'tenant': 't1', 'subject': 'u1', 'workspace': 'w1'}, 'run': 'run2'}
+        tool_x = {'socket': '/tmp/mcp.sock', 'label': 'jira', 'tool': 'search'}
+        tool_y = {'socket': '/tmp/mcp.sock', 'label': 'linear', 'tool': 'search'}
+        with mock.patch('workspaces.service_rpc.rpc', side_effect=fake_rpc):
+            self.assertEqual(turn_mcp(grant_a, tool_x, {}, check=lambda: None), 'r1')
+            self.assertNotIn('opened', rpc_calls[0])
+            self.assertEqual(turn_mcp(grant_a, tool_x, {}, check=lambda: None), 'r2')
+            self.assertEqual(rpc_calls[1]['opened'], ['s1', '2025-03-26'])
+            # Distinct run and label do not share cached sessions.
+            self.assertEqual(turn_mcp(grant_b, tool_x, {}, check=lambda: None), 'r3')
+            self.assertNotIn('opened', rpc_calls[2])
+            self.assertEqual(turn_mcp(grant_a, tool_y, {}, check=lambda: None), 'r4')
+            self.assertNotIn('opened', rpc_calls[3])
+            # [None, None] never overwrites or caches a usable session.
+            tool_z = {'socket': '/tmp/mcp.sock', 'label': 'empty', 'tool': 'search'}
+            self.assertEqual(turn_mcp(grant_a, tool_z, {}, check=lambda: None), 'r5')
+            self.assertEqual(turn_mcp(grant_a, tool_z, {}, check=lambda: None), 'r6')
+            self.assertNotIn('opened', rpc_calls[5])
+            # ProviderDenied evicts cached session so the next call re-opens fresh.
+            with self.assertRaises(ProviderDenied):
+                turn_mcp(grant_a, tool_x, {}, check=lambda: None)
+            self.assertEqual(rpc_calls[6]['opened'], ['s1', '2025-03-26'])
+            self.assertEqual(turn_mcp(grant_a, tool_x, {}, check=lambda: None), 'r7')
+            self.assertNotIn('opened', rpc_calls[7])
