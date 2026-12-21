@@ -88,7 +88,15 @@ class _RespondV2Round:
         self.round_started = broker.monotonic()
         self.round_number = self.request.get('round') if isinstance(self.request, dict) else None
         self.initial = broker._initial_context if self.round_number == 1 else None
-        self.grant = broker.check(self.channel, broker._initial_grant if self.initial is not None else None)
+        try:
+            self.grant = broker.check(self.channel, broker._initial_grant if self.initial is not None else None)
+        except mb.ProviderDenied:
+            if not broker.attempt_deadline_passed():
+                raise
+            # ADR 0316 amendment of 2026-12-20: a job attempt whose run deadline passed between rounds pauses.
+            from .denials import DiagnosticDenied, diagnostic
+            broker.last_diagnostic = diagnostic('run-deadline')
+            raise DiagnosticDenied('run-deadline') from None
         try:
             self.round_limit = broker.turn_round_limit(self.grant)
         except mb.ModelTurnAuthorityDenied:
@@ -233,6 +241,12 @@ class _RespondV2Round:
         broker = self.broker
         round_number, round_limit = self.round_number, self.round_limit
         self.wrapup_notice, self.time_final = broker._pace_turn(self.grant, round_number, round_limit)
+        if getattr(broker, '_attempt_pause', False):
+            # ADR 0316 amendment of 2026-12-20: the job attempt pauses before this round is reserved; the round's
+            # guest segment is recorded, and the next attempt sends it again.
+            from .denials import DiagnosticDenied, diagnostic
+            broker.last_diagnostic = diagnostic('run-deadline')
+            raise DiagnosticDenied('run-deadline')
         self.provider_records = self.prior + self.expected
         # Rounds that only repeat earlier work end the turn early. An application guard.
         self.repeat_rounds = (mb.repeated_work_rounds(mb.without_context_preload(self.provider_records))

@@ -237,7 +237,7 @@ class ModelSession:
             {'base_cursor', 'prefix'} if whole else set())
         optional = {'bot', 'plugins', 'preload_tools', 'preload_hint_issues', 'attachments', 'host_clock',
                     'sovereignty', 'guest_hub_skills', 'skill_index', 'host_notes', 'agent_roster',
-                    'agent_roster_more', 'scheduled_turn', 'job_turn', 'steering'} | (
+                    'agent_roster_more', 'scheduled_turn', 'job_turn', 'job_deadline', 'steering'} | (
                         {'earlier_tools', 'compaction', 'carried', 'plan'} if whole else set())
         added = set(value) - optional - fields if isinstance(value, dict) else set()
         answers = None
@@ -269,6 +269,10 @@ class ModelSession:
                 or 'host_notes' in value and value['host_notes'] is not True
                 or 'scheduled_turn' in value and value['scheduled_turn'] is not True
                 or 'job_turn' in value and value['job_turn'] is not True
+                # ADR 0316: the end of a job's run time, as a clock time; only on a job's turn.
+                or 'job_deadline' in value and (value.get('job_turn') is not True
+                                                or type(value['job_deadline']) not in (int, float)
+                                                or not 0 < value['job_deadline'] < 2**40)
                 or 'steering' in value and not _steering_checked(value['steering'])
                 or whole and (type(value['base_cursor']) is not int
                               or not 1 <= value['base_cursor'] < 2 ** 63)

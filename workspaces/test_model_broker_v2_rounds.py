@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 import aiohttp
 from .anthropic_model import AnthropicStreamSelectionDenied
+from .denials import DiagnosticDenied
 from .firecracker import ProviderDenied
 from .model_broker import ROUND_STAGE_KEYS, ROUND_TIMING_KEYS, ModelNotAttempted
 
@@ -303,6 +304,42 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         self.assertEqual([item['record'].get('content') for item in self.records
                           if item['record'].get('tool_call_id') == call_id and item['record']['type'] == 'tool_result'],
                          [RESUME_UNKNOWN_NOTE])
+        # ADR 0316 amendment of 2026-12-20: a job attempt that a later attempt continues pauses before a round of
+        # its own when its time runs short. The round's guest results stay recorded, and the next attempt sends them
+        # again: no model call repeats. The next attempt has no round timing of its own at its first round, so it
+        # does not pause there.
+        message, call_id = str(uuid4()), str(uuid4())
+        self.grant.update(message=message, run=message, generation=3, session_epoch=3, expires_at=1115)
+        self.records = []
+
+        def job_context(grant):
+            return {**self.agent_context(grant), 'job_turn': True, 'job_deadline': 4600}
+        transport = BatchTransport([completed(tool_event(call_id)), completed(text_event('done'))])
+        paused = self.broker(transport, agent_context=job_context)
+        paused.turn('trusted')
+        self.assertEqual((paused.attempt_continues(), paused.attempt_deadline_passed()), (True, False))
+        await paused.respond_v2('trusted', self.request(tools=[self.declaration()]), deliver=self.deliver)
+        result = {'role': 'tool', 'tool_call_id': call_id, 'name': 'terminal', 'content': '/workspace'}
+        # Past the attempt's run deadline (a slow tool), the next round pauses before it records anything.
+        recorded, paused.wall = len(self.records), lambda: 1120
+        with self.assertRaises(DiagnosticDenied):
+            await paused.respond_v2('trusted', self.request(2, tools=[self.declaration()], segment=[result]),
+                                    deliver=self.deliver)
+        self.assertEqual((paused.last_diagnostic['code'], len(self.records)), ('run-deadline', recorded))
+        paused.wall = lambda: 1110
+        with self.assertRaises(DiagnosticDenied):
+            await paused.respond_v2('trusted', self.request(2, tools=[self.declaration()], segment=[result]),
+                                    deliver=self.deliver)
+        self.assertEqual(paused.last_diagnostic['code'], 'run-deadline')
+        self.grant.update(run=attempt_run(message, 2), generation=4, session_epoch=4)
+        resumed = self.broker(transport, agent_context=job_context)
+        resumed.turn('trusted')
+        self.assertEqual(resumed.resume_plan['segment'], [result])
+        self.policy_expires_at, self.policy_reevaluate_at = 1116.0, 1112.0
+        resumed.wall = lambda: 1110
+        done = await resumed.respond_v2('trusted', self.request(2, tools=[self.declaration()], segment=[result]),
+                                        deliver=self.deliver)
+        self.assertEqual((done['outcome'], len(transport.calls)), ('completed', 2))
 
     async def test_later_round_reloads_context_after_tool_results(self):
         """A later round reads the stored records again. ADR 0024 amendment of 2026-11-13 (owner):

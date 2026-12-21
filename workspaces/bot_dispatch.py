@@ -486,8 +486,8 @@ class BotDispatcher:
         """Stop and retire the workspace's bot slot, or the bot slot ``slot`` (ADR 0300: a host reconciles
         only the slots whose turn it does not run).
 
-        ADR 0316: ``resume`` is the closed reason (``RESUME_REASONS``) when the host knows that a restart, not the
-        turn's end, stopped the run. A turn whose dispatch began then goes back to the queue for its next attempt,
+        ADR 0316: ``resume`` is the closed reason (``RESUME_REASONS``) when the host knows that a restart, or a job
+        attempt's run deadline, not the turn's end, stopped the run. A turn whose dispatch began then goes back to the queue for its next attempt,
         within the attempt and time limits; a turn beside a desktop retires as before. Returns True when the turn went back to the queue for its next attempt."""
         from .dispatch_queue import RESUME_REASONS
         if resume is not None and resume not in RESUME_REASONS:
@@ -533,7 +533,9 @@ class BotDispatcher:
             # Reconcile is also the ordinary cleanup after a finished turn; only
             # a dispatch left unfinished is an interruption (every completed
             # turn showed "send it again" for twenty minutes, 2026-09-21).
-            if interrupted and not resumed and claim.get('channel_class') != 'coexisting':
+            # A job attempt that paused and cannot go on has its end from the queue (``_end_bot_turn``).
+            if (interrupted and not resumed and claim.get('channel_class') != 'coexisting'
+                    and not (resumable and resume == 'run-deadline')):
                 from .denials import diagnostic
                 try:
                     queue.record_failure(owner, turn, diagnostic('turn-interrupted'))

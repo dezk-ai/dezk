@@ -179,8 +179,8 @@ class AdmissionOperation(Enum):
         'workspace=%(p0)s AND slot=%(p1)s')
     # ADR 0316: the resume record of a turn, and its return to the queue for its next attempt.
     TURN_RESUME_SELECT = (
-        'WITH turns AS (SELECT id,owner,state,resume,diagnostic FROM controller_execution.turns WHERE '
-        'store=%(store)s) SELECT state, resume, diagnostic FROM turns WHERE id=%(p0)s')
+        'WITH turns AS (SELECT id,owner,state,resume,diagnostic,job FROM controller_execution.turns WHERE '
+        'store=%(store)s) SELECT owner, state, resume, diagnostic, job FROM turns WHERE id=%(p0)s')
     RESUME_UPDATE = (
         "UPDATE controller_execution.turns SET state='queued', resume=%(p0)s WHERE id=%(p1)s AND "
         "state='admitted' AND store=%(store)s")

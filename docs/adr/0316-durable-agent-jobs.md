@@ -184,6 +184,7 @@ Otherwise the turn ends as an interrupted turn, for example after a long outage.
 The chat, Stop and Take control still name the turn.
 
 The queue row holds the closed record `resume: {attempt, reason, since}`.
+The record of a job's turn adds `crashes`, its count of crash resumes (section 3, choices of slice 2b).
 `since` is the time of the first interruption; the queue holds no start time of a turn, and a run is at most 15 minutes long.
 Phase 1 uses one reason: `host-restart`.
 The host gives it only for a held slot that an earlier process dispatched.
@@ -196,7 +197,7 @@ Phase 1 does not cover these cases; such a turn ends as an interrupted turn, as 
 - a turn on the guest loop (the host loop is now the only turn path);
 - a turn that ran beside a desktop;
 - a crash while a round sends its output, so that the round recorded output after its request;
-- a crash after the next round recorded its input and before it reserved the round.
+- a crash after the next round recorded input other than the results of all the calls of the round before (slice 2b covers those results, see section 3).
 
 A Stop from Activity that names the run of an attempt that already ended is not found, where a first attempt reports that the run finished.
 
@@ -306,8 +307,35 @@ These choices apply:
   The host then copies that end to the content service.
   A job that ended before the stop keeps its own end.
   A job whose agent is not available when the host wakes it fails with the code `agent-unavailable`.
-- Slice 2b measures the run time from the first start of a job, by the clock.
-  This includes the waits between attempts, so it is stricter than the sum of attempts in decision 1.
+- A job's run time counts from the time that the content service records the job, by the clock.
+  The host stores the same time on the controller job, so the content service, the queue and the model count to one end.
+  The run time thus includes the wait in the queue and the waits between attempts, so it is stricter than the sum of attempts in decision 1.
+  This replaces the earlier choice to count from the first start: the queue already expires a job that waits past its run time, and the worker can read only what the content service gives it.
+
+Choices of slice 2b, the chain of attempts:
+
+- An attempt of a job runs up to `MAX_RUN_SECONDS`, and not past the end of the job's run time.
+  An attempt of at least 60 seconds starts also near that end.
+- The content service gives the job's turn the end of the job's run time (`job_deadline`).
+  An attempt that ends more than 60 seconds before the job ends pauses, and a later attempt continues the turn.
+  The last attempt paces its rounds and gives a final answer, as a turn does.
+- A paused attempt binds no time pacing in the ledger.
+  It pauses before a round, where the turn would otherwise get its wrap-up notice.
+  Its round timings are those of its own grant, so an attempt never pauses before a round of its own.
+  The model sees the time that is left for the job, not for the attempt.
+- The attempt pauses after the guest results of the next round are recorded and before that round is reserved.
+  The next attempt sends those recorded results again, and no tool runs again.
+  An attempt whose run deadline passed before its next round, for example during a long tool, pauses with nothing recorded.
+  The calls of the last round then get the note of section 2.
+- The worker reports the closed code `run-deadline`.
+  The host stores no end for it and puts the turn back in the queue with the resume reason `run-deadline`.
+- The queue resumes a job's turn until 60 seconds before the job's run time ends, and for at most 32 attempts (`JOB_ATTEMPTS`).
+  The resume record of a job's turn counts its crash resumes, and at most 2 crash resumes stay allowed, so that the limit of 3 attempts holds for crashes.
+  The 1-hour window of section 2 does not apply to a job's turn; the job's run time bounds it.
+- When the queue cannot resume a paused attempt, the turn ends with `job-time-limit` at the end of the job's run time, and with `turn-interrupted` when no attempt is left.
+  The job then fails with that code.
+- A round that is still running at the run deadline fails as before, and the job fails with the turn's code.
+  These are application guards in the host, the queue and the worker, not a security boundary.
 
 Slice 2 does not include the report of a finished job (section 4, slice 3).
 It does not include `action` with `list`, `steer` or `stop`, or the agent panel (slice 4).

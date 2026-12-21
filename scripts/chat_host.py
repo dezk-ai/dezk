@@ -68,6 +68,8 @@ STARTUP_CAPACITY_WAIT_SECONDS = 60
 # longer family run (ADR 0024 amendment 2026-10-04) that joins is bounded by
 # the policy life left instead, never below the default run.
 POLICY_HOLD_MARGIN_SECONDS = 15
+# ADR 0316: the shortest run of a background job's attempt, also near the end of the job's run time.
+JOB_ATTEMPT_FLOOR_SECONDS = 60
 # ADR 0287 rules 2, 3 and 9: the rest bounds and the rest are density (docs/editions.md decision 2e). The
 # backend's ComputerDensity gives the bounds, and the density extension point rests
 # (``workspaces.extensions.provider``).
@@ -1261,7 +1263,15 @@ class ChatHost:
         """ADR 0024 amendment 2026-10-04: the run time of the model this turn
         resolves to, read once from the trusted model selection at admission.
         The default applies when the model or its answer is unavailable; the
-        worker then reports any selection failure itself."""
+        worker then reports any selection failure itself.
+
+        ADR 0316 amendment of 2026-12-20: an attempt of a background job runs up to the platform maximum, and not
+        past the job's run time; its worker pauses before that end when the job goes on."""
+        job = self.turn_job(claim)
+        if job is not None:
+            from workspaces.dispatch_queue import job_deadline
+            from workspaces.model_protocol import MAX_RUN_SECONDS
+            return int(min(MAX_RUN_SECONDS, max(JOB_ATTEMPT_FLOOR_SECONDS, job_deadline(job) - time.time())))
         reader = getattr(self.model, 'turn_run_seconds', None)
         if not callable(reader):
             return RUN_SECONDS
@@ -1271,6 +1281,17 @@ class ChatHost:
             logging.getLogger(__name__).warning(
                 'Bot run seconds default: generation=%s reason=%s', claim.get('generation'), type(exc).__name__)
             return RUN_SECONDS
+
+    def turn_job(self, claim):
+        """ADR 0316: the job record of the turn that ``claim`` serves, or None. The claim's message is its turn."""
+        turn = (claim.get('context') or {}).get('message') if isinstance(claim, dict) else None
+        if turn is None:
+            return None
+        try:
+            with closing(self.queue()) as queue:
+                return queue.turn_job(claim['owner'], turn)
+        except ProviderDenied:
+            return None
 
     def resumed_start(self, claim, state):
         """The journal ``state`` and whether a start that began elsewhere was resumed: never here."""
@@ -2071,7 +2092,7 @@ class ChatHost:
             if job:
                 queue.create_job(source['owner'], woken['job'], agent=woken['agent'],
                                  origin_conversation=woken['origin_conversation'], kind='background',
-                                 limits=woken['limits'])
+                                 limits=woken['limits'], created=woken['created'])
                 record = queue.job(source['owner'], woken['job'])
                 if record is None or record['state'] not in ('queued', 'running', 'resume_pending'):
                     raise ProviderDenied('Background job not queued.')
@@ -2318,7 +2339,7 @@ class ChatHost:
                 opened.append(self.dispatch_broker())
             return opened[0]
         try:
-            claim, kept = None, False
+            claim, kept, paused = None, False, False
             phases = PhaseTimeline()
             phases.mark('admission_started')
             try:
@@ -2424,8 +2445,13 @@ class ChatHost:
             except Exception as exc:
                 phases.mark('admission_failed')
                 kept = self.left_for_restart(claim)
-                if not kept:
-                    from workspaces.denials import from_exception
+                from workspaces.denials import from_exception
+                # ADR 0316 amendment of 2026-12-20: a job attempt that paused at its run deadline is no failure.
+                # Its turn goes back to the queue for the next attempt, or the queue records the job's end.
+                paused = not kept and claim is not None and from_exception(exc).get('code') == 'run-deadline'
+                if paused:
+                    self.release_wake(turn['id'], lease)
+                elif not kept:
                     detail = from_exception(exc)
                     # Release still requires every consumer retirement and model
                     # quiescence; otherwise stop() fences the generation.
@@ -2445,7 +2471,8 @@ class ChatHost:
                 if claim is not None:
                     try:
                         if not kept:
-                            broker().reconcile(self.owner.fields(), slot=claim['slot'])
+                            broker().reconcile(self.owner.fields(), slot=claim['slot'],
+                                               resume='run-deadline' if paused else None)
                     except ProviderDenied:
                         pass  # Keep the slot and retry cleanup on the next tick.
                     left = self.turn_of(claim)

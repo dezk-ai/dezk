@@ -650,7 +650,13 @@ class ModelBroker(
                 rounds = 2 if getattr(getattr(self.profile, 'presentation', None), 'final_tools', None) is False else 1
                 # A delegated child keeps one more round for its parent's answer.
                 rounds += getattr(self, 'pacing_reserve_rounds', 0)
-                if remaining < rounds * projected:
+                if self.attempt_continues():
+                    # ADR 0316 amendment of 2026-12-20: a job attempt that a later attempt continues binds no time
+                    # pacing. It pauses where the turn would get its wrap-up notice. The timings are those of this
+                    # attempt's grant, so an attempt never pauses before a round of its own.
+                    if remaining < (rounds + 1) * projected:
+                        self._attempt_pause = True
+                elif remaining < rounds * projected:
                     wrapup, final = self.ledger.bind_pacing(grant, round_number, final=True)
                 elif (wrapup is None and remaining < (rounds + 1) * projected
                       and round_number < round_trigger):
@@ -672,6 +678,9 @@ class ModelBroker(
         after reopening the ledger preserves payload_digest. Returns (line, sample, legacy_round)
         where legacy_round is True only when replaying a pre-migration row whose time_sample is NULL."""
         deadline = grant.get('run_deadline') if isinstance(grant, dict) else None
+        if self.attempt_continues():
+            # ADR 0316 amendment of 2026-12-20: a job's model sees the time left of the job, not of this attempt.
+            deadline = self._job_deadline
         if type(deadline) not in (int, float) or not math.isfinite(deadline) or type(round_number) is not int or round_number < 1:
             return '', _TIME_SAMPLE_UNSET, False
 

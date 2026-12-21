@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 from .cancellation_audit import CancellationQueue
 from testing.controller_admission_test_support import ControllerAdmissionPostgreSQLFixture
-from .dispatch_queue import RetirementPending, WorkspaceAdmission
+from .dispatch_queue import RetirementPending, WorkspaceAdmission, attempt_run
 from .firecracker import ProviderDenied
 
 
@@ -51,9 +51,9 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
     def turn_row(self, turn):
         """The stored turn as the operator reads it, outside the queue under test."""
         row = self.controller_execute(
-            'SELECT state, context FROM controller_execution.turns WHERE store=%s AND id=%s',
+            'SELECT state, context, resume, diagnostic FROM controller_execution.turns WHERE store=%s AND id=%s',
             (self.controller_store, turn)).fetchone()
-        return {'state': row[0], 'context': row[1]}
+        return {'state': row[0], 'context': row[1], 'resume': row[2], 'diagnostic': row[3]}
 
     def fenced(self, proof):
         if proof['kind'] == 'generation':
@@ -613,7 +613,7 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.queue.cancel(self.owner, turn)
         # A stop of a suspended or deleted agent cancels the job's turn, queued or admitted, and ends the job at once.
         for job, end in ((str(uuid4()), 'finished'), (str(uuid4()), 'turn-failed'), (str(uuid4()), 'expired'),
-                         (str(uuid4()), 'expired-queued'),
+                         (str(uuid4()), 'expired-queued'), (str(uuid4()), 'chain'), (str(uuid4()), 'chain-time'),
                          (str(uuid4()), 'stopped-queued'), (str(uuid4()), 'stopped')):
             create()
             message = str(uuid4())
@@ -642,6 +642,33 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             claim = self.queue.acquire(self.owner, 'bot')
             self.assertEqual((claim['slot'], self.queue.job(self.owner, job)['state'],
                               self.queue.job(self.owner, job)['attempts']), (message, 'running', 1))
+            if end == 'chain':
+                # ADR 0316 amendment of 2026-12-20: an attempt that paused at its run deadline goes back to the
+                # queue, past the three attempts of a crash; crash resumes in the chain stay within two. At the end
+                # of the job's run time the turn ends with the job's time limit, and the job fails with it.
+                for attempt, reason in ((2, 'run-deadline'), (3, 'host-restart'), (4, 'run-deadline'),
+                                        (5, 'host-restart')):
+                    self.retired.add(claim['slot'])
+                    self.assertTrue(self.queue.retire(self.owner, claim['slot'], resume=(reason, time.time())))
+                    claim = self.queue.acquire(self.owner, 'bot')
+                    self.assertEqual((claim['slot'], self.queue.job(self.owner, job)['attempts']),
+                                     (attempt_run(message, attempt), attempt))
+                self.assertEqual(json.loads(self.turn_row(message)['resume'])['crashes'], 2)
+                self.retired.add(claim['slot'])
+                self.assertFalse(self.queue.retire(self.owner, claim['slot'], resume=('host-restart', time.time())))
+                self.assertEqual((self.turn_row(message)['state'], self.turn_row(message)['diagnostic']),
+                                 ('retired', None))
+                self.queue.record_failure(self.owner, message, {'code': 'turn-interrupted', 'stage': 'admission'})
+                self.assertEqual(self.queue.settle_jobs(self.owner), [(job, 'failed', 'turn-interrupted')])
+                continue
+            if end == 'chain-time':
+                self.retired.add(claim['slot'])
+                self.assertFalse(self.queue.retire(self.owner, claim['slot'],
+                                                   resume=('run-deadline', time.time() + 1800 - 59)))
+                self.assertEqual((self.turn_row(message)['state'],
+                                  json.loads(self.turn_row(message)['diagnostic'])['code']), ('retired', 'job-time-limit'))
+                self.assertEqual(self.queue.settle_jobs(self.owner), [(job, 'failed', 'job-time-limit')])
+                continue
             if end == 'expired':
                 # A restart requeues the attempt. Past the job's run time, with no settlement since a host outage
                 # (the job is still running), admission never starts it; the settlement expires the job and
