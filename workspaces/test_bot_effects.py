@@ -1485,6 +1485,19 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertEqual(host('job.reports'), [{'id': jobs[1], 'owner': grant['owner']}])
             report = host('job.report', id=jobs[1])
             self.assertEqual(host('job.report', id=jobs[1]), report)
+            # A retry after a link was lost, of one job or of all, links each report that the written turn carries.
+            for lost in ((stopping,), (jobs[1], stopping, jobs[0])):
+                for job in lost:
+                    self.content_rows('UPDATE agent_jobs SET report_turn=NULL WHERE id=?', (job,))
+                self.assertEqual(host('job.report', id=jobs[1]), report)
+                self.assertEqual({row[0] for row in self.content_rows(
+                    'SELECT id FROM agent_jobs WHERE report_turn=?', (report['message'],))}, {jobs[1], stopping, jobs[0]})
+            # So does a retry whose waiting reports changed after the turn was written.
+            self.content_rows("UPDATE agent_jobs SET report_turn=NULL, report='delivered' WHERE id=?", (stopping,))
+            self.content_rows('UPDATE agent_jobs SET report_turn=NULL WHERE id IN (?, ?)', (jobs[1], jobs[0]))
+            self.assertEqual(host('job.report', id=jobs[1]), report)
+            self.content_rows("UPDATE agent_jobs SET report_turn=?, report='pending' WHERE id=?",
+                              (report['message'], stopping))
             self.assertEqual((report['conversation'], report['session_digest']), (conversation, authority))
             shown = lambda message: next(turn for turn in self.user('history', conversation=conversation)
                                          if turn['message'] == message)
