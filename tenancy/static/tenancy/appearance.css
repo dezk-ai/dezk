@@ -1345,7 +1345,8 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
      but out of the grid and unseen, so the panes keep their columns and the screen sits over its pane. */
   #app.split.desktop-in-pane:not(.panel-shown):not(.popout) > .panel { display: flex !important; position: fixed; top: 0; left: 0; width: 0; height: 0;
     padding: 0; border: 0; overflow: visible; visibility: hidden; }
-  #app.split.desktop-in-pane:not(.panel-shown):not(.popout) > .panel .screen.in-pane { visibility: visible; }
+  #app.split.desktop-in-pane:not(.panel-shown):not(.popout) > .panel .screen.in-pane,
+  #app.split.desktop-in-pane:not(.popout) > .panel .screen.in-pane.expanded + #desktop-clipboard { visibility: visible; }
   /* A narrow chat column puts the status and the Layout tabs on their own row, not over the bot's name. */
   #app.split:not(.popout) .chat-head { flex-wrap: wrap; row-gap: 4px; }
   #app.split:not(.popout) .chat-head .chat-meta { margin-left: auto; }
@@ -1971,6 +1972,27 @@ html[data-interface-mode="simple"] body:is(.assistant-open) #panel > #panel-view
 /* The owner (2026-11-02): the agent panel shows one tab at a time; the tabs name the view, so the
  * Computer caption and the settings gear go. */
 #panel[data-panel-view]:not([data-panel-view="computer"]) :is(#computer, #expand-screen) { display: none; }
+/* Keep the computer screen rendered over its split pane even while the side panel shows Routines, Skills, or Edit agent. */
+#app.split.desktop-in-pane:not(.popout) > #panel[data-panel-view]:not([data-panel-view="computer"]) > #computer {
+  display: flex;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  visibility: hidden;
+}
+#app.split.desktop-in-pane:not(.popout) > #panel[data-panel-view]:not([data-panel-view="computer"]) > #computer .screen.in-pane,
+#app.split.desktop-in-pane:not(.popout) > #panel[data-panel-view]:not([data-panel-view="computer"]) > #computer .screen.in-pane.expanded + #desktop-clipboard {
+  visibility: visible;
+}
+.pane-desktop-body { display: flex; flex-direction: column; padding: 0; gap: 0; overflow: hidden; }
+.pane-desktop-body > .pane-desktop-place { flex: 1 1 auto; min-height: 180px; padding: 0; }
+.pane-desktop-controls { flex: none; display: grid; gap: 8px; max-height: 45%; overflow-y: auto; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+.pane-desktop-clipboard { position: relative; }
 #panel[data-panel-view] :is(.panel-cap-computer, #open-settings) { display: none; }
 /* Tabs fill one row; at large text they wrap to a second row instead of cutting their names. */
 .app > .panel > .panel-view-switch:is(.agent-views, .assistant-views) { display: flex; flex-wrap: wrap; }
@@ -4015,7 +4037,65 @@ button:not(.rail-strip-button, .rail-link, .bot-item, .tab, .speed-slider-tick, 
   animation: t-badge-pop 320ms var(--t-ease-bounce) both;
 }
 
+/* 9. /computer screen glowing border + 1-lap perimeter pulse */
+.screen-pulse {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 88%, transparent),
+    inset 0 0 16px color-mix(in srgb, var(--accent) 32%, transparent);
+  transition: opacity 320ms ease-out;
+}
+.screen-pulse[data-pulse-active="true"] {
+  opacity: 1;
+  transition: opacity 150ms ease-out;
+}
+@starting-style {
+  .screen-pulse[data-pulse-active="true"] { opacity: 0; }
+}
+.screen-pulse-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: block;
+}
+.screen-pulse-glow,
+.screen-pulse-beam {
+  fill: none;
+  stroke-dasharray: 28 100;
+  stroke-dashoffset: 28;
+  stroke-linecap: square;
+  animation: screen-pulse-lap 960ms cubic-bezier(0.32, 0, 0.24, 1) 1 forwards;
+}
+.screen-pulse-glow {
+  stroke: var(--accent);
+  stroke-width: 10px;
+  opacity: 0.58;
+  filter: blur(3px);
+}
+.screen-pulse-beam {
+  stroke: color-mix(in srgb, #ffffff 55%, var(--accent));
+  stroke-width: 4px;
+}
+html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"]) .screen-pulse-beam {
+  stroke: var(--accent);
+}
+@keyframes screen-pulse-lap {
+  0% { stroke-dashoffset: 28; opacity: 0; }
+  10% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { stroke-dashoffset: -100; opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .screen-pulse-glow,
+  .screen-pulse-beam { animation: none !important; opacity: 0 !important; }
   button:active { transform: none !important; }
   .confirm-backdrop,
   .confirm-modal,

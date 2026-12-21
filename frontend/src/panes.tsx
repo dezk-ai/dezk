@@ -12,6 +12,7 @@ import type {Turn} from './history';
 import {DECKS, Preview, previewable, read, SharedFile, sizeLabel, TEXT_LIMIT, TEXTS, type Loaded, type ShownFile} from './file-preview';
 import {formatRoute, parseRoute} from './route';
 import {FilesPaneTitle, renderShownDeck, useShownDeckReady, WorkspaceFilesPane} from './workspace-files';
+import {DesktopPaneControls, setDesktopInPane} from './desktop';
 import {useComputer} from './computer-state';
 import {sha256Hex} from './file-bytes';
 import {NotesView} from './workspace-notes';
@@ -173,20 +174,40 @@ function DesktopPane() {
   useEffect(() => {
     const screen = document.getElementById('screen'), app = document.getElementById('app');
     if (!screen || !place.current) return;
+    let frame = 0;
     const follow = () => {
-      const box = place.current!.getBoundingClientRect();
+      frame = 0;
+      if (!place.current) return;
+      const box = place.current.getBoundingClientRect();
       screen.style.setProperty('--pane-left', box.left + 'px'); screen.style.setProperty('--pane-top', box.top + 'px');
       screen.style.setProperty('--pane-width', box.width + 'px'); screen.style.setProperty('--pane-height', box.height + 'px');
     };
-    screen.classList.add('in-pane'); app?.classList.add('desktop-in-pane');
-    const observer = new ResizeObserver(follow); observer.observe(place.current);
-    window.addEventListener('resize', follow); follow();
+    const scheduleFollow = () => { if (!frame) frame = requestAnimationFrame(follow); };
+    setDesktopInPane(true);
+    screen.classList.add('in-pane');
+    const observer = new ResizeObserver(scheduleFollow);
+    observer.observe(place.current);
+    const panesEl = document.getElementById('panes');
+    if (panesEl) observer.observe(panesEl);
+    if (app) observer.observe(app);
+    const attrs = new MutationObserver(scheduleFollow);
+    attrs.observe(document.documentElement, {attributes: true, attributeFilter: ['data-rail-list', 'data-rail-split', 'data-rail-flyout']});
+    app?.addEventListener('transitionend', scheduleFollow);
+    window.addEventListener('resize', scheduleFollow);
+    follow();
     return () => {
-      observer.disconnect(); window.removeEventListener('resize', follow);
-      screen.classList.remove('in-pane'); app?.classList.remove('desktop-in-pane');
+      if (frame) cancelAnimationFrame(frame);
+      observer.disconnect(); attrs.disconnect();
+      app?.removeEventListener('transitionend', scheduleFollow);
+      window.removeEventListener('resize', scheduleFollow);
+      setDesktopInPane(false);
+      screen.classList.remove('in-pane');
     };
   }, []);
-  return <div className="pane-body pane-desktop-place" ref={place} aria-label="Cloud computer"/>;
+  return <div className="pane-body pane-desktop-body">
+    <div className="pane-desktop-place" ref={place} aria-label="Cloud computer"/>
+    <DesktopPaneControls/>
+  </div>;
 }
 
 /* Console v2: a version's time of writing as a clock time in the member's zone, not a

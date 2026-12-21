@@ -450,7 +450,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     input.current?.focus();
   }
   // Attached files belong to the draft, so an emptied draft does not carry them to the next conversation.
-  useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) setFiles([]);}, show: (value, spoken = false) => { dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => setFiles([]), focus: () => input.current?.focus(), submit: value => {if (value !== undefined) change(value); return submit(value);},
+  useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) setFiles([]);}, show: (value, spoken = false) => { setNotice(null); dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => setFiles([]), focus: () => input.current?.focus(), submit: value => {if (value !== undefined) change(value); return submit(value);},
     start: setStartNote}));
   const canSend = !disabled && !busy && !offline && !!text.trim();
   const currentModelName = modelPicker?.current ? (modelPicker.current_label || modelLabel(modelPicker, modelPicker.current)) : '';

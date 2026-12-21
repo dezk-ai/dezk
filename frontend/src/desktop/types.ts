@@ -1,7 +1,23 @@
 /* Shared types, constants, and API helper for the desktop session controller. */
 import type {AgentOf} from '../agent-directory';
 import {post as clientPost, type ClientError} from '../client';
-import type {DesktopControlsState} from '../desktop';
+
+export type DesktopPhase = 'off' | 'starting' | 'connecting' | 'ready' | 'watching' | 'releasing' | 'ended' | 'busy' | 'failed' | 'unavailable';
+
+export type DesktopControlsState = {
+  caption: string;
+  status: string;
+  note: string;
+  error: string;
+  phase: DesktopPhase;
+  canOpen: boolean;
+  canWatch: boolean;
+  canHide: boolean;
+  botAvailable: boolean;
+  canTake: boolean;
+  canUse: boolean;
+  shortcuts: boolean;
+};
 
 export type Legacy = {
   connect?: HTMLButtonElement | null; status?: HTMLElement | null;
@@ -37,6 +53,7 @@ export type DesktopTicket = {expires_in: number};
 
 export type DesktopControlsActions = {
   open: () => Promise<void> | void;
+  cancel: () => Promise<void> | void;
   watch: () => void;
   hide: () => Promise<void> | void;
   take: () => Promise<void> | void;
@@ -75,6 +92,7 @@ export type DesktopSessionContext = {
   watchedMode: string | null;
   taking: boolean;
   desktopOpening: boolean;
+  ticketIssued: boolean;
   runAgent: AgentOf | null;
   runAgentFor: string | null;
   armedRun: string | null;

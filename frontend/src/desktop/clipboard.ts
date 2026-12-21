@@ -1,5 +1,37 @@
 /* Desktop guest clipboard bridge and toolbar controls. */
+import {useSyncExternalStore} from 'react';
 import type {DesktopClipboardHandle, DesktopPage} from './types';
+
+export type DesktopClipboardSnapshot = {
+  visible: boolean;
+  canCopy: boolean;
+  status: string;
+  copy: () => void;
+  paste: () => void;
+  terminal: () => void;
+};
+
+const noop = () => {};
+let clipboardSnapshot: DesktopClipboardSnapshot = {
+  visible: false,
+  canCopy: false,
+  status: '',
+  copy: noop,
+  paste: noop,
+  terminal: noop,
+};
+const clipboardListeners = new Set<() => void>();
+const subscribeClipboard = (listener: () => void) => {
+  clipboardListeners.add(listener);
+  return () => { clipboardListeners.delete(listener); };
+};
+function updateClipboardSnapshot(patch: Partial<DesktopClipboardSnapshot>) {
+  clipboardSnapshot = {...clipboardSnapshot, ...patch};
+  for (const listener of clipboardListeners) listener();
+}
+export function useDesktopClipboard() {
+  return useSyncExternalStore(subscribeClipboard, () => clipboardSnapshot, () => clipboardSnapshot);
+}
 
 export type ClipboardSessionAccess = {
   getChannel: () => MessagePort | null;
@@ -23,13 +55,18 @@ export function createDesktopClipboard(
 
   function notice(message: string) {
     access.note(message);
-    if (!clipboardStatus) return;
     clearTimeout(clipboardNoticeTimer);
-    clipboardStatus.textContent = message;
-    clipboardStatus.hidden = false;
+    if (clipboardStatus) {
+      clipboardStatus.textContent = message;
+      clipboardStatus.hidden = false;
+    }
+    updateClipboardSnapshot({status: message});
     clipboardNoticeTimer = setTimeout(() => {
-      clipboardStatus.hidden = true;
-      clipboardStatus.textContent = '';
+      if (clipboardStatus) {
+        clipboardStatus.hidden = true;
+        clipboardStatus.textContent = '';
+      }
+      updateClipboardSnapshot({status: ''});
     }, 7000);
   }
 
@@ -45,7 +82,7 @@ export function createDesktopClipboard(
     notice(mode === 'terminal' ? 'Pasted text into the terminal.' : 'Pasted text into the computer.');
   }
 
-  copyButton?.addEventListener('click', async () => {
+  async function copyClipboard() {
     if (!access.getChannel() || access.isWatching() || guestClipboard === null || !navigator.clipboard?.writeText) return;
     try {
       await navigator.clipboard.writeText(guestClipboard);
@@ -53,7 +90,9 @@ export function createDesktopClipboard(
     } catch (_) {
       notice('Browser clipboard access was denied. Allow clipboard access and try again.');
     }
-  });
+  }
+
+  copyButton?.addEventListener('click', () => void copyClipboard());
 
   async function pasteClipboard(mode: 'application' | 'terminal') {
     if (!access.getChannel() || access.isWatching()) return;
@@ -73,15 +112,25 @@ export function createDesktopClipboard(
 
   pasteButton?.addEventListener('click', () => void pasteClipboard('application'));
   terminalPasteButton?.addEventListener('click', () => void pasteClipboard('terminal'));
+  updateClipboardSnapshot({
+    visible: false,
+    canCopy: false,
+    status: '',
+    copy: () => void copyClipboard(),
+    paste: () => void pasteClipboard('application'),
+    terminal: () => void pasteClipboard('terminal'),
+  });
 
   return {
     notice,
     onGuestClipboard(text: string) {
       guestClipboard = text;
       if (copyButton) copyButton.disabled = false;
+      updateClipboardSnapshot({canCopy: true});
     },
     show() {
       if (clipboardControls) clipboardControls.hidden = false;
+      updateClipboardSnapshot({visible: true});
     },
     reset() {
       guestClipboard = null;
@@ -89,6 +138,7 @@ export function createDesktopClipboard(
       if (clipboardStatus) { clipboardStatus.hidden = true; clipboardStatus.textContent = ''; }
       if (copyButton) copyButton.disabled = true;
       if (clipboardControls) clipboardControls.hidden = true;
+      updateClipboardSnapshot({visible: false, canCopy: false, status: ''});
     },
   };
 }

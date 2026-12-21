@@ -8099,15 +8099,28 @@ test('a pane pops out to its own window and comes back when that window closes',
 
 test('the desktop pane places the one desktop view over the pane', async ({page}) => {
   await start(page, {hash: `#conversation=${conversation}&pane=desktop`});
+  const pane = page.getByRole('article', {name: 'Pane: Cloud computer'});
   const body = page.locator('.pane-desktop-place');
   await expect(body).toBeVisible();
   await expect(page.locator('#screen')).toHaveClass(/in-pane/);
+  await expect(pane.locator('.pane-desktop-controls').getByRole('button', {name: 'Open desktop', exact: true})).toBeVisible();
   const [screen, place] = await Promise.all([page.locator('#screen').boundingBox(), body.boundingBox()]);
   expect(Math.abs(screen!.x - place!.x)).toBeLessThan(2);
   expect(Math.abs(screen!.width - place!.width)).toBeLessThan(2);
-  await expect(page.getByRole('article', {name: 'Pane: Cloud computer'}).getByRole('button', {name: 'Pop out'})).toHaveCount(0);
+  // Switching the overlay panel tab away from Computer keeps the split-pane screen visible.
+  await page.locator('.agent-pill').click();
+  await page.locator('#panel-view-switch').getByRole('button', {name: 'Routines', exact: true}).click();
+  await page.locator('#collapse-panel').click();
+  await expect(page.locator('#panel')).toHaveAttribute('data-panel-view', 'routines');
+  await expect(page.locator('#screen')).toBeVisible();
+  await expect(pane.getByRole('button', {name: 'Pop out'})).toHaveCount(0);
   await page.getByRole('button', {name: 'Close the pane Cloud computer'}).click();
   await expect(page.locator('#screen')).not.toHaveClass(/in-pane/);
+  // Open beside from the Computer panel reopens the desktop split pane.
+  await page.locator('.agent-pill').click();
+  await page.locator('#panel-view-switch').getByRole('button', {name: 'Computer', exact: true}).click();
+  await page.locator('#open-computer-beside').click();
+  await expect(page.locator('#screen')).toHaveClass(/in-pane/);
 });
 
 test('a popped-out window shows only its pane, with a way back', async ({page}) => {
@@ -13755,6 +13768,7 @@ test('chat commands: /bot switches by name, and a missing or unknown name is a p
   await expect(page.locator('.chat-command-notice')).toHaveText('You have no agent called Nobody. Type /agent and the name of one of your agents.');
   await typeAndSend(page, '/bot writer');
   await expect(page.locator('#chat-bot-line')).toHaveText('Writer');
+  await expect(page.locator('.chat-command-notice')).toHaveCount(0);
   expect(sent).toEqual([]);
 });
 
@@ -13789,6 +13803,16 @@ test('chat commands open the same panels as their controls', async ({page}) => {
   await chooser;
   await typeAndSend(page, '/computer');
   await expect(page.locator('#app')).toHaveClass(/panel-shown/);
+  await expect(page.locator('#panel')).toHaveAttribute('data-panel-view', 'computer');
+  await expect(page.locator('#computer')).toBeVisible();
+  await expect(page.locator('.chat-command-notice')).toHaveCount(0);
+  const pulse = page.locator('#screen .screen-pulse');
+  await expect(pulse).toHaveAttribute('data-pulse-active', 'true');
+  await expect(pulse).toHaveAttribute('data-pulse-run', '1');
+  await typeAndSend(page, '/computer');
+  await expect(pulse).toHaveAttribute('data-pulse-run', '2');
+  await expect(pulse).toHaveAttribute('data-pulse-active', 'true');
+  await expect(pulse).toHaveAttribute('data-pulse-active', 'false', {timeout: 3000});
   await typeAndSend(page, '/help');
   await expect(page.locator('#chat-command-help')).toContainText('/new, /reset, /clear');
 });
@@ -13796,6 +13820,7 @@ test('chat commands open the same panels as their controls', async ({page}) => {
 test('chat commands in Simple mode say where bot settings and the model choice are', async ({page}) => {
   const data = bootstrap();
   Object.assign(data.member.appearance, {interface_mode: 'simple'});
+  data.shell.desktop.configured = false;
   await botModels(page);
   await start(page, {data, hash: '#conversation=' + conversation});
   await expect(page.locator('#chat-text')).toBeEnabled();
@@ -13803,6 +13828,9 @@ test('chat commands in Simple mode say where bot settings and the model choice a
   await expect(page.locator('.chat-command-notice')).toHaveText('Model choices are in the full layout. Choose Full in Account, Appearance.');
   await typeAndSend(page, '/settings');
   await expect(page.locator('.chat-command-notice')).toHaveText('Agent settings are in the full layout. Choose Full in Account, Appearance.');
+  await typeAndSend(page, '/computer');
+  await expect(page.locator('.chat-command-notice.refused')).toContainText("desktop isn't set up");
+  await expect(page.locator('#screen .screen-pulse')).toHaveAttribute('data-pulse-active', 'false');
   await typeAndSend(page, '/skills');
   await expect(page.locator('#chat-bot-skills')).toBeVisible();
 });

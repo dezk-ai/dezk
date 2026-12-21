@@ -35,6 +35,7 @@ function clearDesktopDisplay(ctx: DesktopSessionContext) {
   ctx.page.placeholder.hidden = false;
   ctx.updateControls({canHide: false, shortcuts: false});
   ctx.desktopOpening = false;
+  ctx.ticketIssued = false;
   ctx.pending = 0;
 }
 
@@ -63,7 +64,7 @@ async function stopDesktopSession(
       }
       await desktopPost('/desktop/api/release', token);
     }
-    if (ctx.epoch === attempt) ctx.announce(reason, ['Computer released', 'Watch ended'].includes(reason) ? 'off' : 'ended');
+    if (ctx.epoch === attempt) ctx.announce(reason, ['Computer released', 'Watch ended', 'Computer off'].includes(reason) ? 'off' : 'ended');
   } catch (_) {
     if (ctx.epoch === attempt) {
       ctx.announce('Release not confirmed');
@@ -79,6 +80,7 @@ async function openDesktopSession(ctx: DesktopSessionContext, afterBot = false) 
   if (ctx.watching) { ctx.autoWatch = false; await ctx.stop(false, 'Watch ended'); } // the desktop replaces the bot's screen
   const attempt = ++ctx.epoch;
   ctx.desktopOpening = true;
+  ctx.ticketIssued = false;
   ctx.updateControls({canOpen: false, botAvailable: false, canTake: false, canUse: false});
   ctx.clearFailure();
   const startedAt = performance.now();
@@ -104,7 +106,15 @@ async function openDesktopSession(ctx: DesktopSessionContext, afterBot = false) 
       delay: error => (authorization.eligibility_pending || afterBot) && [403, 503].includes(error.status!)
         && performance.now() < admissionDeadline ? Math.min(250, admissionDeadline - performance.now()) : null,
     });
-    if (ctx.epoch !== attempt) return;
+    if (ctx.epoch !== attempt) {
+      // Canceled while the ticket call was in flight: release any lease the server just issued,
+      // unless a newer session has taken over or pagehide already sent a release.
+      if (!ctx.pageHiding && !ctx.desktopOpening && !ctx.socket && !ctx.ticketIssued
+          && typeof authorization.csrf === 'string' && authorization.csrf.length <= 256)
+        desktopPost('/desktop/api/release', authorization.csrf, true).catch(() => {});
+      return;
+    }
+    ctx.ticketIssued = true;
     displayExpiry(ctx, attempt, ticket.expires_in);
     if (ctx.epoch !== attempt) return;
     ctx.page.frame.src = '/desktop/frame/';
@@ -159,6 +169,7 @@ export function startDesktop(page: DesktopPage) {
     watchedMode: null,
     taking: false,
     desktopOpening: false,
+    ticketIssued: false,
     runAgent: null,
     runAgentFor: null,
     armedRun: null,
@@ -190,8 +201,21 @@ export function startDesktop(page: DesktopPage) {
     },
   };
 
+  async function cancelOpening() {
+    if (ctx.closing || !(ctx.desktopOpening || ctx.desktopState.phase === 'starting' || ctx.desktopState.phase === 'connecting')) return;
+    const shouldRelease = ctx.ticketIssued;
+    await ctx.stop(shouldRelease, 'Computer off');
+    if (!ctx.closing && !ctx.desktopOpening && !ctx.socket) {
+      ctx.note('');
+      ctx.clearFailure();
+      if (ctx.watchTimer !== null) { clearTimeout(ctx.watchTimer); ctx.watchTimer = null; }
+      void watchController?.pollWatch();
+    }
+  }
+
   const actions: DesktopControlsActions = {
     open: () => ctx.openDesktop(),
+    cancel: () => cancelOpening(),
     watch: () => watchController?.startWatch(),
     hide: () => watchController?.hideWatch(),
     take: () => (ctx.sharedRun ? watchController?.takeShared() : watchController?.takeControl()),
