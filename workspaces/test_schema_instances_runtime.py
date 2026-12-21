@@ -176,7 +176,7 @@ class RuntimeInstanceBindingTests(TestCase):
                         self.assertEqual(result,{p:p+'-capability'for p in entries})
             self.assertEqual(calls,sorted(pair))
 
-        # Slice 5.3f (#1875): unified broker.connector_* SQL rewriting, catalog checks, probe, and hooks.
+        # Slice 5.3f: unified broker.connector_* SQL rewriting, catalog checks, probe, and hooks.
         from contextlib import nullcontext
         from .connector_call_database import ConnectorCallConnectionFactory, _connector_calls_is_unified
         from .connector_call_postgresql import (
@@ -248,14 +248,11 @@ class RuntimeInstanceBindingTests(TestCase):
             extra_policy=False,
             sibling_leak=False,
             extra_fn=False,
+            col_mismatch=False,
         ):
             tbls = sorted(_UNIFIED_CONNECTOR_COLUMNS)
             oid_map = {idx + 1: tbl for idx, tbl in enumerate(tbls)}
-            exp_cols = [(tbl, c, dt, nu) for tbl in tbls for c, dt, nu in _UNIFIED_CONNECTOR_COLUMNS[tbl]]
-
             def _exec(sql, params=()):
-                if 'information_schema.columns' in sql:
-                    return SimpleNamespace(fetchall=lambda: exp_cols)
                 if 'relforcerowsecurity' in sql:
                     return SimpleNamespace(fetchall=lambda: [(t, force_rls or t != tbls[-1]) for t in tbls])
                 if 'pg_catalog.pg_policies' in sql:
@@ -294,8 +291,10 @@ class RuntimeInstanceBindingTests(TestCase):
                         allowed = policy.table_privileges[orig]
                         upd = policy.updates[orig]
                         for pos, (col, dt, nu) in enumerate(_UNIFIED_CONNECTOR_COLUMNS[tbl], 1):
+                            if col_mismatch and tbl == 'connector_calls' and pos == 1:
+                                dt = 'integer'
                             actual = [r in allowed or (r == 'UPDATE' and col in upd) for r in COLUMN_RIGHTS]
-                            out.append((oid, pos, col, dt, nu == 'NO', actual, [False] * len(COLUMN_RIGHTS)))
+                            out.append((oid, pos, col, dt, nu, actual, [False] * len(COLUMN_RIGHTS)))
                     return SimpleNamespace(fetchall=lambda: out)
                 if 'regprocedure::oid' in sql:
                     return SimpleNamespace(fetchone=lambda: (1,))
@@ -316,6 +315,7 @@ class RuntimeInstanceBindingTests(TestCase):
             dict(extra_policy=True),
             dict(sibling_leak=True),
             dict(extra_fn=True),
+            dict(col_mismatch=True),
         ):
             with self.assertRaises(ProviderDenied):
                 _verify_unified_connector_schema(make_broker_conn('runtime_mcp', CONNECTOR, **kwargs), 'runtime_mcp', CONNECTOR)
