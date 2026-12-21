@@ -431,16 +431,17 @@ class ScheduleAndMessageMixin:
         due, now = [], self.wall()
         for row in self.schedules.agent_job_rows():
             run_seconds = cs.json.loads(row['limits'])['run_seconds']
+            owner = {'tenant': row['tenant'], 'subject': row['subject'], 'workspace': row['workspace']}
+            if row['outcome'] is not None:
+                # A stop request: the owner's host ends the job, also one that it has not taken. It goes first, and
+                # no time limit ends the row here, so a host that comes back late still cancels the job's turn.
+                due.append({'id': row['id'], 'state': row['state'], 'owner': owner, 'stop': row['outcome']})
+                continue
             if row['state'] == 'pending' and now >= row['created'] + run_seconds:
                 self.schedules.agent_job_state(row['id'], 'expired', outcome='job-time-limit', now=now)
                 continue
             if now >= row['created'] + run_seconds + self.schedules.JOB_STANDING_GRACE:
                 self.schedules.agent_job_state(row['id'], 'failed', outcome='job-time-limit', now=now)
-                continue
-            owner = {'tenant': row['tenant'], 'subject': row['subject'], 'workspace': row['workspace']}
-            if row['outcome'] is not None:
-                # A stop request: the owner's host ends the job, also one that it has not taken.
-                due.append({'id': row['id'], 'state': row['state'], 'owner': owner, 'stop': row['outcome']})
                 continue
             if row['state'] == 'pending':
                 found = self.access(row['authority_digest']) if row['authority_digest'] is not None else None

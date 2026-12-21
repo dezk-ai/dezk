@@ -206,7 +206,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
 
     def first_free_turn(self, owner):
         """ADR 0300 step 4: the turn admission would take next, by the same rule; an observation only."""
-        return self._execute(AdmissionOperation.ACQUIRE_FREE_SELECT, (owner_checked(owner),)).fetchone()
+        return self._free_turn(owner_checked(owner))
 
     def first_queued_turn(self, owner):
         return self._execute(AdmissionOperation.FIRST_QUEUED_TURN_SELECT,
@@ -677,9 +677,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 if self.coexisting(dict(existing_bot)) is not True:
                     raise ProviderDenied('Existing bot channel is not eligible to coexist.')
             if kind == 'bot':
-                turn = self._execute(
-                    AdmissionOperation.ACQUIRE_FREE_SELECT,
-                    (binding,)).fetchone()
+                turn = self._free_turn(binding)
                 if turn is None:
                     if row is not None and row['slot'] is not None:
                         raise ProviderDenied('Workspace busy; retirement required.')
@@ -814,7 +812,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         """ADR 0300 step 4: admit the oldest queued turn of a conversation with no admitted turn beside the
         bot slot of this workspace, at its generation, when the host says the turn may run beside it.
         The caller holds the workspace lock and the transaction."""
-        turn = self._execute(AdmissionOperation.ACQUIRE_FREE_SELECT, (binding,)).fetchone()
+        turn = self._free_turn(binding)
         if turn is None:
             raise ProviderDenied('Workspace bot channel is busy.')
         generation = self.current_generation(owner)
@@ -836,6 +834,11 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             raise ProviderDenied('Host generation changed during admission.')
         self.check(owner, 'acquire-bot')
         return candidate
+
+    def _free_turn(self, binding):
+        """The next queued turn to admit. ADR 0316 section 3: a job's turn is never admitted past the job's run
+        time, also after a host outage; it stays queued for the settlement, which expires the job and reports it."""
+        return self._execute(AdmissionOperation.ACQUIRE_FREE_SELECT, (binding, float(self.wall()))).fetchone()
 
     def _job_admitted(self, binding, turn):
         """ADR 0316 section 3: an admitted job turn moves its job to running and counts one attempt, in the
@@ -881,8 +884,9 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         changes as ``[(job, state, outcome)]`` for the content service's copy.
 
         A retired turn with no diagnostic finished its job; a member's or an administrator's stop stopped it; any
-        other diagnostic failed it with that code. A crashed attempt waits as resume_pending. A queued job past its
-        run time expires, and its queued turn is canceled. A job with no turn is left to its wake."""
+        other diagnostic failed it with that code. A crashed attempt waits as resume_pending. A job whose turn waits
+        in the queue past the job's run time expires, and that turn is canceled. A job with no turn is left to its
+        wake."""
         binding = owner_checked(owner)
         with self.workspace_lock(owner), self.transaction(owner):
             return self._settle_jobs(binding, float(self.wall()))
@@ -901,12 +905,12 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 state = ('finished' if code is None and row['turn_state'] == 'retired'
                          else 'stopped' if code in STOP_CODES or code is None else 'failed')
                 outcome = code if state == 'failed' else None
-            elif row['turn_state'] == 'queued' and row['state'] == 'running':
-                state = 'resume_pending'
-            elif (row['turn_state'] == 'queued' and row['state'] == 'queued'
-                    and now - row['created'] > json.loads(row['limits'])['run_seconds']):
+            elif row['turn_state'] == 'queued' and now >= row['created'] + json.loads(row['limits'])['run_seconds']:
+                # Past its run time, a job's queued turn never starts: a first or a later attempt.
                 self._execute(AdmissionOperation.REJECT_QUEUED_UPDATE, (row['turn'],))
                 state, outcome = 'expired', 'job-time-limit'
+            elif row['turn_state'] == 'queued' and row['state'] == 'running':
+                state = 'resume_pending'
             if state == row['state']:
                 continue
             if state not in JOB_TRANSITIONS[row['state']] or outcome is not None and outcome not in CATALOG:
