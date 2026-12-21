@@ -1,9 +1,9 @@
 name: Agent review
 
 # One coding agent reviews each pull request head (ADR 0311 section 6).
-# Gemini reviews from the maintainers' dispatcher host, unless the Gemini application pushed the head.
-# Then Claude reviews here. A pull request from a fork gets no secrets, so it skips this workflow and keeps a
-# maintainer review.
+# Claude reviews here for internal non-draft pull requests, except when the Claude application pushed
+# the head or opened the pull request. Then Gemini reviews from the maintainers' dispatcher host.
+# A pull request that both agents wrote, or one from a fork, skips this workflow and keeps a maintainer review.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -38,8 +38,8 @@ jobs:
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           # The first pull request run of the head names its pusher; a reopen or ready_for_review run names
-          # the person who clicked. Claude reviews when the Gemini application pushed the head or opened the
-          # pull request, because GitHub refuses a review from the pull request's author.
+          # the person who clicked. Claude reviews all internal pull requests except heads written by
+          # dezk-claude[bot], because GitHub refuses a review from the pull request's author.
           pusher=$(gh api "repos/$REPO/actions/runs?head_sha=$PR_HEAD&event=pull_request&per_page=100" \
             --jq '[.workflow_runs[]] | sort_by(.created_at, .id) | .[0].actor.login // ""')
           echo "The head was pushed by ${pusher:-an unknown account}."
@@ -47,9 +47,9 @@ jobs:
             if [ "$pusher" = 'dezk-gemini[bot]' ] || [ "$PR_AUTHOR" = 'dezk-gemini[bot]' ]; then
               echo 'Both agents wrote this pull request; a maintainer reviews it.'
             else echo 'Gemini reviews this head from the dispatcher host.'; fi
-          elif [ "$pusher" = 'dezk-gemini[bot]' ] || [ "$PR_AUTHOR" = 'dezk-gemini[bot]' ]; then
+          else
             echo 'run=1' >> "$GITHUB_OUTPUT"
-          else echo 'Gemini reviews this head from the dispatcher host.'; fi
+          fi
       - name: Install the reviewer
         if: steps.pusher.outputs.run
         # Outside the checkout, so a project .npmrc of the pull request cannot change the install.
@@ -261,6 +261,7 @@ jobs:
         with:
           app-id: ${{ secrets.CLAUDE_APP_ID }}
           private-key: ${{ secrets.CLAUDE_APP_KEY }}
+          permission-contents: write
           permission-pull-requests: write
       - name: Post the review
         env:

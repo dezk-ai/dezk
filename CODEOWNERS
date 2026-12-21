@@ -25,10 +25,10 @@
 /scripts/seed_scan.py @dezk-ai/maintainers
 /scripts/upgrade_steps.py @dezk-ai/maintainers
 /scripts/release_bundle.py @dezk-ai/maintainers
-/guest/ @dezk-ai/maintainers
-# ADR 0311 section 4 (narrowed 2026-12-10, aligned with .gitlab/CODEOWNERS):
-# decision records, the tenancy authorization core and migrations keep a maintainer review.
-/docs/adr/ @dezk-ai/maintainers
+# ADR 0311 section 4 (narrowed 2026-12-21, aligned with .gitlab/CODEOWNERS):
+# tenancy authorization core and migrations keep a maintainer review.
+# Decision records are not listed: Decision record gate (scripts/check_adr_gate.py)
+# requires a maintainer approval for a new, removed, renamed, or Status-changed record.
 /tenancy/roles.py @dezk-ai/maintainers
 /tenancy/role_authoring.py @dezk-ai/maintainers
 /tenancy/models/ @dezk-ai/maintainers
