@@ -115,14 +115,15 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
                 deliver=fixture.deliver)
             captured.append(transport.calls[0][0])
         self.assertEqual(captured[0]['context']['instructions'], captured[1]['context']['instructions'])
-        self.assertEqual(captured[0]['tools'], captured[1]['tools'])
+        self.assertEqual(captured[0]['context']['tools'], captured[1]['context']['tools'])
         self.assertIn('interactive-charts [catalog r1]: Build interactive 3D charts',
                       captured[0]['context']['messages'][-1]['content'])
         self.assertIn('project-plan [catalog r1]: Track tasks, milestones',
                       captured[1]['context']['messages'][-1]['content'])
         self.assertIn('skip tool_describe when tool_search already returned parameters',
                       captured[0]['context']['instructions'])
-        tool_descs = {item['function']['name']: item['function']['description'] for item in captured[0]['tools']}
+        tool_descs = {item['function']['name']: item['function']['description']
+                      for item in captured[0]['context']['tools']}
         self.assertIn('call them directly with tool_call', tool_descs['tool_search'])
         self.assertIn('when tool_search omitted parameters', tool_descs['tool_describe'])
         self.assertIn('call tool_call directly without tool_describe', tool_descs['tool_call'])
@@ -332,11 +333,12 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         await self.test_a_truncated_host_read_is_staged_with_its_whole_result_through_the_real_broker()
 
     def assert_bridge_names_preserved(self, actual, supplied):
+        from .model_ledger import _host_described
         self.assertEqual([x['function']['name'] for x in actual],
                          [x['function']['name'] for x in supplied])
         for rendered, original in zip(actual, supplied, strict=True):
             if original['function']['name'] != 'tool_call':
-                self.assertEqual(rendered, original)
+                self.assertEqual(rendered, _host_described(original))
             else:
                 self.assertIn('exactly one', rendered['function']['description'])
 

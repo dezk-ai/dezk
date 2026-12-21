@@ -952,9 +952,9 @@ class BrowserToolServiceTests(SelectedHostnameStores, TestCase):
             return deepcopy(self.replies[request["action"]])
         self.console.relay = relay
         result = self.tool("browser.reload")
+        from .browser_console import NAVIGATION_FAILURES
         self.assertEqual((result["outcome"], result["code"]), ("reloaded", "policy"))
-        self.assertEqual(result["error"], "That address is blocked by this workspace's network "
-                                          "policy. Nothing ran.")
+        self.assertEqual(result["error"], NAVIGATION_FAILURES["policy"])
 
     def test_shared_error_page_tabs_are_failed_loads_not_policy_blocks(self):
         self.allow_all(shared=True)
