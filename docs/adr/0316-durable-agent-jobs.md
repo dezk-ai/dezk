@@ -467,12 +467,14 @@ Phase 2 decides the first three items as follows (2026-12-20):
 Implementation choices of the retention (slice 2b, 2026-12-21):
 
 - The content service removes jobs when a host asks for its due jobs (`job.due`).
-  It removes each job that ended 7 days ago, and at once each ended job of a deleted agent.
+  It removes each job that ended 7 days ago.
   It erases the job's hidden turn first and deletes the job row, with its encrypted task, second.
   So a pass that stops leaves only a row that the next pass removes.
-  One pass removes at most 32 jobs.
+  One pass removes at most 32 jobs, oldest end first.
+- An agent's deletion removes each ended job of the agent at once, also a job that finished or failed before.
+  A job of the agent that ends after the deletion goes when it ends: at the host's copy of its stop, or at a wake that finds no agent.
+  These removals read the state `deleted` of the agent.
 - A stop of a suspended agent ends its jobs with `agent-unavailable`; these jobs stay for their 7 days.
-  The removal at once reads the state `deleted` of the agent.
 - A member's erase already deletes the member's job rows and turns (`erase_member` and the member's turns).
 - The host deletes the controller jobs that ended 7 days ago, at most once an hour, from its job tick.
   A controller job holds no task or transcript: only identifiers, limits, the state and the end.
