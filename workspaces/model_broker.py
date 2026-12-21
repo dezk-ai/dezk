@@ -26,6 +26,7 @@ import json
 import logging
 import re as re
 import math
+import random
 import threading
 import time
 import traceback as traceback
@@ -243,6 +244,10 @@ from .model_ledger import (
     room_profile_tools as room_profile_tools,
     read_only_tools as read_only_tools,
     PROVIDER_RETRY_DELAYS,
+    MAX_RETRY_AFTER_SECONDS as MAX_RETRY_AFTER_SECONDS,
+    provider_retry_delay as provider_retry_delay,
+    rate_limit_refusal as rate_limit_refusal,
+    retryable_provider_refusal as retryable_provider_refusal,
     server_refusal as server_refusal,
     ModelNotAttempted as ModelNotAttempted,
     AssistantStopped as AssistantStopped,
@@ -470,6 +475,7 @@ class ModelBroker(
         self.provider_retries = []
         self.answer_restart = None
         self.provider_retry_delays = PROVIDER_RETRY_DELAYS
+        self.retry_random = random.random
         self._init_review_and_policy(
             agent_review, action_reviewer, review_modes, advisory_reviewer,
             policy_store, policy_adapter, record_alignment, observations)

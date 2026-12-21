@@ -218,6 +218,41 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         self.assertEqual((broker.last_failure['type'], broker.last_failure['stream_break']),
                          ('ClientPayloadError', {'error': 'ClientPayloadError<TransferEncodingError',
                                                  'reused': True, 'round': 1}))
+        # A pre-output TimeoutError on a remote transport retries once and recovers; a second timeout or
+        # a transport without pre-send retry support keeps outcome unknown.
+        class PreOutputTimeoutTransport:
+            def __init__(self, steps, *, remote=True):
+                self.steps = list(steps)
+                self.calls = 0
+                if remote:
+                    self.retry_pre_send_connect_timeout = True
+
+            async def events(self, payload, credential):
+                self.calls += 1
+                step = self.steps[self.calls - 1]
+                if isinstance(step, Exception):
+                    raise step
+                for event in step:
+                    yield event
+
+        fixture = self.subject_fixture()
+        recovered = PreOutputTimeoutTransport([aiohttp.SocketTimeoutError(), completed(text_event('answer'))])
+        broker = fixture.broker(recovered)
+        self.assertEqual((await broker.respond_v2('trusted', fixture.request()))['outcome'], 'completed')
+        self.assertEqual(recovered.calls, 2)
+        self.assertEqual(broker.provider_retries, [{'round': 1, 'provider_timeout': 'pre-output'}])
+        fixture = self.subject_fixture()
+        repeated = PreOutputTimeoutTransport([aiohttp.SocketTimeoutError(), aiohttp.SocketTimeoutError()])
+        broker = fixture.broker(repeated)
+        self.assertEqual((await broker.respond_v2('trusted', fixture.request()))['outcome'], 'unknown')
+        self.assertEqual(broker.last_diagnostic['code'], 'provider-unreachable')
+        self.assertEqual(repeated.calls, 2)
+        fixture = self.subject_fixture()
+        local_only = PreOutputTimeoutTransport([aiohttp.SocketTimeoutError(), completed(text_event('answer'))],
+                                               remote=False)
+        broker = fixture.broker(local_only)
+        self.assertEqual((await broker.respond_v2('trusted', fixture.request()))['outcome'], 'unknown')
+        self.assertEqual(local_only.calls, 1)
 
     async def test_provider_preflight_timeout_is_denied_without_a_post(self):
         class PreflightTimeout:

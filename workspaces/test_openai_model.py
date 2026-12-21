@@ -1076,6 +1076,18 @@ class OpenAIAPIServerSettingTests(TestCase):
                                  b'{"message":"bad"}')
         with self.assertRaises(ProviderDenied):
             BedrockStreamDecoder('s3', {}, model=profile.model).feed(exc_frame)
+        # Pre-start throttlingException frame becomes a retryable rate-limit denial; post-start stays non-retryable.
+        throttle_frame = encode_frame([(':message-type', 'exception'), (':exception-type', 'throttlingException')],
+                                      b'{"message":"slow down"}')
+        with self.assertRaises(NoEffectDiagnosticDenied) as stream_throttle:
+            BedrockStreamDecoder('s4', {}, model=profile.model).feed(throttle_frame)
+        self.assertEqual(stream_throttle.exception.diagnostic['code'], 'provider-rate-limit')
+        self.assertTrue(getattr(stream_throttle.exception, 'retryable_provider_refusal', False))
+        started_dec = BedrockStreamDecoder('s5', {}, model=profile.model)
+        started_dec.feed(ev('messageStart', {'role': 'assistant'}))
+        with self.assertRaises(ProviderDenied) as late_throttle:
+            started_dec.feed(throttle_frame)
+        self.assertFalse(getattr(late_throttle.exception, 'retryable_provider_refusal', False))
 
         # BedrockTransport HTTP 200, 403/429 (NoEffectDiagnosticDenied), 503 (ModelStreamSelectionDenied), settle().
         transport = BedrockTransport(bedrock_ep, profile, sock_read_timeout=5)
@@ -1154,8 +1166,16 @@ class OpenAIAPIServerSettingTests(TestCase):
         self.assertEqual(auth_err.exception.diagnostic['code'], 'provider-authentication')
         with self.assertRaises(NoEffectDiagnosticDenied) as rate_err:
             asyncio.run(run_transport_case(429, 'application/json', [b'{"message":"slow down"}'],
-                                           {'x-amzn-errortype': 'ThrottlingException'}))
+                                           {'x-amzn-errortype': 'ThrottlingException', 'Retry-After': '4'}))
         self.assertEqual(rate_err.exception.diagnostic['code'], 'provider-rate-limit')
+        self.assertTrue(getattr(rate_err.exception, 'retryable_provider_refusal', False))
+        self.assertEqual(getattr(rate_err.exception, 'retry_after', None), 4.0)
+        with self.assertRaises(NoEffectDiagnosticDenied) as quota_err:
+            asyncio.run(run_transport_case(429, 'application/json', [b'{"message":"quota exceeded"}'],
+                                           {'x-amzn-errortype': 'ServiceQuotaExceededException'}))
+        self.assertEqual(quota_err.exception.diagnostic['code'], 'provider-rate-limit')
+        self.assertFalse(getattr(quota_err.exception, 'retryable_provider_refusal', False))
         with self.assertRaises(ModelStreamSelectionDenied) as srv_err:
-            asyncio.run(run_transport_case(503, 'application/json', [b'{"message":"unavailable"}']))
-        self.assertEqual(srv_err.exception.status, 503)
+            asyncio.run(run_transport_case(503, 'application/json', [b'{"message":"unavailable"}'],
+                                           {'Retry-After': '3'}))
+        self.assertEqual((srv_err.exception.status, srv_err.exception.retry_after), (503, 3.0))

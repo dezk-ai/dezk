@@ -199,7 +199,7 @@ class SSEDecoderTests(TestCase):
 
 
 class RemoteTransportTests(IsolatedAsyncioTestCase):
-    def session_for(self, body, *, props=None, models=None, status=200):
+    def session_for(self, body, *, props=None, models=None, status=200, headers=None):
         config = CONFIG
         props = props if props is not None else {'build_info': config['build'], 'model_path': config['model_path'],
                                                  'default_generation_settings': {'n_ctx': 262144}}
@@ -207,8 +207,8 @@ class RemoteTransportTests(IsolatedAsyncioTestCase):
         seen = []
 
         class Response:
-            def __init__(self, payload, content_type='application/json', code=200):
-                self.payload, self.content_type, self.status = payload, content_type, code
+            def __init__(self, payload, content_type='application/json', code=200, hdrs=None):
+                self.payload, self.content_type, self.status, self.headers = payload, content_type, code, hdrs or {}
             async def __aenter__(self):
                 return self
             async def __aexit__(self, *args):
@@ -233,7 +233,7 @@ class RemoteTransportTests(IsolatedAsyncioTestCase):
                 return Response(json.dumps(props if url.endswith('/props') else models).encode())
             def post(self, url, **kwargs):
                 seen.append(('POST', url, kwargs['json']['model'], kwargs.get('headers', {}).get('Authorization', '')[:9]))
-                return Response(body, 'text/event-stream', status)
+                return Response(body, 'text/event-stream', status, headers)
         return Session(), seen
 
     async def test_events_pin_the_server_send_the_key_only_in_headers_and_decode(self):
@@ -259,6 +259,19 @@ class RemoteTransportTests(IsolatedAsyncioTestCase):
         with patch('workspaces.remote_llama.aiohttp.ClientSession', return_value=session):
             with self.assertRaises(ProviderDenied):
                 await anext(RemoteLlamaTransport(CONFIG).events(payload, None))
+        # HTTP 429 preserves closed category and bounded Retry-After without header text.
+        from .remote_llama import ModelStreamSelectionDenied
+        session, _ = self.session_for(
+            b'{"error":{"code":"rate_limit_exceeded","message":"PRIVATE"}}',
+            status=429, headers={'Retry-After': '6'},
+        )
+        refused_transport = RemoteLlamaTransport(CONFIG)
+        with patch('workspaces.remote_llama.aiohttp.ClientSession', return_value=session):
+            with self.assertRaises(ModelStreamSelectionDenied) as caught:
+                await anext(refused_transport.events(payload, None))
+            self.assertTrue(await refused_transport.settle(timeout=5))
+        self.assertEqual((caught.exception.status, caught.exception.category, caught.exception.retry_after),
+                         (429, 'rate-limit', 6.0))
 
 
 class ErrorDiagnosticTests(TestCase):

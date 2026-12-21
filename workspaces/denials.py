@@ -1,5 +1,10 @@
 """Closed diagnostic metadata, never authority or permission to repeat an effect."""
 from collections.abc import Mapping
+from datetime import timezone
+from email.utils import parsedate_to_datetime
+import math
+import re
+import time
 from types import MappingProxyType
 
 from .errors import FreshnessUnavailable, ProviderDenied
@@ -358,3 +363,50 @@ def model_preflight_denied(exc):
     error = ModelNotAttempted('Model preflight did not complete.')
     error.diagnostic = diagnostic(code)
     return error
+
+
+# Retry-After header parsing: bounded finite seconds only, never retain raw provider header text.
+MAX_RETRY_AFTER_SECONDS = 30.0
+_RETRY_AFTER_HEADER_LIMIT = 64
+_RETRY_AFTER_MAX_PARSED = 86400.0
+_RETRY_AFTER_NUMBER = re.compile(r'^\d+(?:\.\d+)?$')
+
+
+def retry_after_seconds(value, *, now=None):
+    """Parse an untrusted Retry-After value (seconds or HTTP-date) into bounded finite seconds, or None."""
+    if value is None or type(value) is bool:
+        return None
+    if isinstance(value, (int, float)):
+        seconds = float(value)
+        if not math.isfinite(seconds) or seconds < 0:
+            return None
+        return min(seconds, _RETRY_AFTER_MAX_PARSED)
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw or len(raw) > _RETRY_AFTER_HEADER_LIMIT:
+        return None
+    if _RETRY_AFTER_NUMBER.fullmatch(raw):
+        seconds = float(raw)
+        return min(seconds, _RETRY_AFTER_MAX_PARSED) if math.isfinite(seconds) else None
+    try:
+        parsed = parsedate_to_datetime(raw)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        delta = parsed.timestamp() - (time.time() if now is None else now)
+    except (TypeError, ValueError, IndexError, OverflowError, OSError):
+        return None
+    if not math.isfinite(delta):
+        return None
+    return min(max(0.0, delta), _RETRY_AFTER_MAX_PARSED)
+
+
+def response_retry_after(response, *, now=None):
+    """Read and parse Retry-After from an HTTP response without retaining header text."""
+    headers = getattr(response, 'headers', None)
+    if headers is None:
+        return None
+    raw = headers.get('Retry-After') if hasattr(headers, 'get') else None
+    if raw is None and hasattr(headers, 'items'):
+        raw = next((v for k, v in headers.items() if isinstance(k, str) and k.lower() == 'retry-after'), None)
+    return retry_after_seconds(raw, now=now)

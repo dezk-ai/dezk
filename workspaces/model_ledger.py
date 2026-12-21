@@ -8,6 +8,7 @@ from copy import deepcopy
 import hashlib
 import json
 import math
+import random
 import re
 from uuid import UUID, uuid5
 
@@ -16,6 +17,7 @@ from guest.hermes.protocol import LOCAL_TOOL_DECLARATIONS, MCP_TOOL_DECLARATIONS
 from .admission_owner import owner_checked
 from .alignment import verify_result
 from .conversations import ConversationStore, identifier
+from .denials import MAX_RETRY_AFTER_SECONDS, retry_after_seconds
 from .desktop_authority import canonical_bytes
 from .errors import ProviderDenied
 from .hermes_guidance import untrusted_wrapped
@@ -1245,8 +1247,9 @@ def read_only_tools(host_tools, mcp_tools, tools):
 
 
 # The waits before the retries of a round that a provider refused
-# with HTTP 5xx before any output; 30 s in all, inside the run deadline.
+# with HTTP 5xx or transient rate-limit before any output; 30 s in all, inside the run deadline.
 PROVIDER_RETRY_DELAYS = (2.0, 8.0, 20.0)
+_TRANSIENT_RATE_LIMIT_CATEGORIES = frozenset({'rate-limit', 'unclassified', 'provider-error-other'})
 
 
 def server_refusal(exc):
@@ -1259,6 +1262,50 @@ def server_refusal(exc):
         return False
     return (isinstance(exc, (AnthropicStreamSelectionDenied, ModelStreamSelectionDenied))
             and type(exc.status) is int and 500 <= exc.status <= 599)
+
+
+def rate_limit_refusal(exc):
+    """Whether ``exc`` is a transient pre-stream rate-limit or throttling refusal.
+
+    Permanent quota/billing 429s (such as OpenAI ``insufficient_quota`` -> ``billing``
+    or Bedrock ``ServiceQuotaExceededException``) return False so they fail immediately.
+    """
+    from .anthropic_model import AnthropicStreamSelectionDenied
+    from .remote_llama import ModelStreamSelectionDenied
+    if isinstance(exc, AnthropicStreamSelectionDenied):
+        return (exc.reason == 'http-status' and exc.status == 429
+                and exc.category in _TRANSIENT_RATE_LIMIT_CATEGORIES)
+    if isinstance(exc, ModelStreamSelectionDenied):
+        return exc.status == 429 and exc.category in _TRANSIENT_RATE_LIMIT_CATEGORIES
+    return getattr(exc, 'retryable_provider_refusal', False) is True
+
+
+def retryable_provider_refusal(exc):
+    """Whether ``exc`` is a transient pre-stream provider refusal safe to retry."""
+    return server_refusal(exc) or rate_limit_refusal(exc)
+
+
+def provider_retry_delay(base, retry_after=None, *, rand=random.random):
+    """Compute a jittered backoff delay honoring a bounded Retry-After hint.
+
+    Uses equal jitter ``[0.5 * base, base]`` so retries spread out without exceeding
+    the base schedule budget. When a provider supplies ``Retry-After`` within
+    ``MAX_RETRY_AFTER_SECONDS``, waits at least that long (with small positive jitter
+    when ``base > 0``); when ``Retry-After`` exceeds ``MAX_RETRY_AFTER_SECONDS``,
+    returns ``None`` so the round fails fast instead of stalling or ignoring the header.
+    """
+    parsed_hint = retry_after_seconds(retry_after)
+    if parsed_hint is not None and parsed_hint > MAX_RETRY_AFTER_SECONDS:
+        return None
+    sample = rand()
+    if type(sample) not in (int, float) or not math.isfinite(sample):
+        sample = 0.5
+    sample = min(max(float(sample), 0.0), 1.0)
+    jittered = base * (0.5 + 0.5 * sample) if base > 0 else 0.0
+    if parsed_hint is not None and parsed_hint > 0:
+        extra = min(1.0, parsed_hint * 0.1) * sample if base > 0 else 0.0
+        return min(MAX_RETRY_AFTER_SECONDS, max(jittered, parsed_hint + extra))
+    return jittered
 
 
 class ModelNotAttempted(ProviderDenied):
