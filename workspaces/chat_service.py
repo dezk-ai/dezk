@@ -14,7 +14,7 @@ import re
 import secrets
 import sqlite3
 import threading
-from contextlib import asynccontextmanager, closing, contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager, suppress
 
 from aiohttp import web
 
@@ -30,6 +30,15 @@ from .errors import FreshnessUnavailable, ProviderDenied
 from .http_request_head import read_body
 from .stream_wake import WakeHub, WakeListener, account_keys, owner_key, room_key
 from .upload_types import REFUSAL as UPLOAD_TYPE_REFUSAL
+
+
+_REAL_SLEEP = asyncio.sleep
+_STREAM_DISCONNECT_POLL_SECONDS = 0.05
+
+
+def _client_disconnected(request):
+    transport = request.transport
+    return transport is None or transport.is_closing() or request.content.exception() is not None
 
 
 ADMISSION_CAPABILITIES = {
@@ -288,6 +297,7 @@ class ChatCoordinator:
         if not callable(statement_version):
             raise ProviderDenied('Trusted company statement resolver required.')
         self.controller = controller
+        self._history_scope = threading.local()
         self.path, self.source, self.content = path, source, content
         self.bot_version, self.statement_version = bot_version, statement_version
         self.generation, self.fenced = generation, fenced
@@ -501,8 +511,33 @@ class ChatCoordinator:
                 'slot': desktop['slot'],
             })
 
+    @contextmanager
+    def history_resume_scope(self, source):
+        """Pass already-authenticated request identity and collect an optional change
+        signature for ``X-Chat-Resume`` during one paged history read."""
+        scope = self._history_scope
+        box = {'source': source, 'signature': None}
+        prev = getattr(scope, 'current', None)
+        scope.current = box
+        try:
+            yield box
+        finally:
+            scope.current = prev
+
     def history(self, request):
-        source = self.identity(request['cookie'])
+        scope = getattr(self._history_scope, 'current', None)
+        source = scope['source'] if scope is not None else self.identity(request['cookie'])
+        version = None
+        want_resume = (scope is not None and request['action'] == 'history_page'
+                       and request.get('before') is None)
+        if want_resume:
+            # Capture the content change counter before reading history so the returned
+            # resume signature is never newer than the page served to the client.
+            try:
+                version = self.content({'action': 'changes', 'cookie': request['cookie'],
+                                        'conversation': request['conversation']})['version']
+            except (ProviderDenied, OSError, ValueError, sqlite3.Error, TimeoutError, KeyError, TypeError):
+                version = None
         history = self.content(request)
         held = self.queued_wait()
         turns = history['turns'] if request['action'] == 'history_page' else history
@@ -510,9 +545,15 @@ class ChatCoordinator:
         # The page's workspace, states and failures in one read-only transaction.
         with self.read_queue() as queue, queue.read_snapshot():
             workspace = queue.workspace(source['owner'])
+            if version is not None:
+                conv_rows = queue.conversation_turns(source['owner'], request['conversation'])
+                all_ids = list(dict.fromkeys([*messages, *(row['id'] for row in conv_rows)]))
+                failures = queue.failures(source['owner'], all_ids)
+            else:
+                conv_rows = None
+                failures = queue.failures(source['owner'], messages)
             resumed = set()
             states = queue.states(source['owner'], messages, resumed=resumed)
-            failures = queue.failures(source['owner'], messages)
         stopped = []
         # ADR 0300: a conversation runs one turn at a time, and turns of other conversations run beside it.
         busy = any(state in ('admitted', 'canceling') for state in states.values())
@@ -552,6 +593,15 @@ class ChatCoordinator:
                 continue  # A later read closes it.
             turn['outcome'] = 'canceled'
         self.identity(request['cookie'])
+        if version is not None and conv_rows is not None and not stopped:
+            sig_failures = tuple((row['id'], failures.get(row['id'])) for row in conv_rows)
+            scope['signature'] = (
+                version,
+                tuple((row['id'], row['state']) for row in conv_rows),
+                sig_failures,
+                (workspace['kind'], workspace['slot']) if workspace else None,
+                None if held is None else tuple(sorted(held.items())),
+            )
         return history
 
     def room_changes(self, cookie, room):
@@ -1546,22 +1596,54 @@ class _ChatStreamHandler:
                 poller.resume = None
         return ticked
 
-    async def _wait_next_tick(self, pollers, due, ticked, elapsed, follow):
+    async def _wait_next_tick(self, request, pollers, due, ticked, elapsed, follow):
         # A poller that just ticked waits its own interval exactly.
         interval = min(pollers[key].interval if key in ticked else due[key] - elapsed for key in pollers)
-        if follow is None:
-            await asyncio.sleep(interval)
-            return interval
-        started = asyncio.get_running_loop().time()
+        if asyncio.sleep is not _REAL_SLEEP:
+            if follow is None:
+                await asyncio.sleep(interval)
+                return interval
+            started = asyncio.get_running_loop().time()
+            try:
+                await asyncio.wait_for(follow.event.wait(), interval)
+            except TimeoutError:
+                return interval
+            waited = asyncio.get_running_loop().time() - started
+            if waited < WAKE_SPACING:
+                await asyncio.sleep(WAKE_SPACING - waited)
+                waited = WAKE_SPACING
+            return waited
+        # Real clock: notice an aborted browser stream within ~50ms instead of
+        # holding a member stream slot for the full idle poll interval (3s).
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        deadline = started + interval
+        waiter = asyncio.create_task(follow.event.wait()) if follow is not None else None
         try:
-            await asyncio.wait_for(follow.event.wait(), interval)
-        except TimeoutError:
-            return interval
-        waited = asyncio.get_running_loop().time() - started
-        if waited < WAKE_SPACING:
-            await asyncio.sleep(WAKE_SPACING - waited)
-            waited = WAKE_SPACING
-        return waited
+            while True:
+                if _client_disconnected(request):
+                    raise _StreamEnded()
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    return interval
+                slice_wait = min(remaining, _STREAM_DISCONNECT_POLL_SECONDS)
+                if waiter is None:
+                    await asyncio.sleep(slice_wait)
+                    continue
+                done, _ = await asyncio.wait({waiter}, timeout=slice_wait)
+                if not done:
+                    continue
+                waiter.result()
+                waited = loop.time() - started
+                if waited < WAKE_SPACING:
+                    await asyncio.sleep(WAKE_SPACING - waited)
+                    waited = WAKE_SPACING
+                return waited
+        finally:
+            if waiter is not None and not waiter.done():
+                waiter.cancel()
+                with suppress(asyncio.CancelledError):
+                    await waiter
 
     async def run_stream(self, request, pollers, response, keyed, reads, lifetime):
         """Tick each due poller after one login check, write what changed, and
@@ -1603,7 +1685,10 @@ class _ChatStreamHandler:
             await asyncio.wait_for(response.write(b''.join(frames) or b': current\n\n'), 2)
             if not pollers:
                 return response
-            elapsed += await self._wait_next_tick(pollers, due, ticked, elapsed, follow)
+            try:
+                elapsed += await self._wait_next_tick(request, pollers, due, ticked, elapsed, follow)
+            except _StreamEnded:
+                return response
         return response
 
     async def handle_stream_action(self, request, action, cookie, source, values, headers):
@@ -1739,8 +1824,39 @@ class _ChatApiHandler:
         headers = dict(_NO_STORE_HEADERS)
         admitted = False
         try:
-            await database_task(self._edge.coordinator.admit, source,
-                                extension['capability'] if extension is not None else ADMISSION_CAPABILITIES[action])
+            capability = extension['capability'] if extension is not None else ADMISSION_CAPABILITIES[action]
+            if extension is None and action not in STREAM_ACTIONS and action not in ('warmup', 'steer', 'submit', 'bots'):
+                # Run admission and the gateway action in one worker-thread hop so
+                # read endpoints avoid an extra thread dispatch and Django connection cycle.
+                admitted_box = [False]
+                if action == 'history_page' and values.get('before') is None:
+                    def _admit_and_page():
+                        self._edge.coordinator.admit(source, capability)
+                        admitted_box[0] = True
+                        with self._edge.coordinator.history_resume_scope(source) as resume_box:
+                            res = audited_call(self._edge.coordinator.audit_sink, source, action, values,
+                                               lambda: self._edge.coordinator.gateway.history_page(cookie, **values))
+                        return res, resume_box['signature']
+                    try:
+                        result, signature = await database_task(_admit_and_page)
+                    finally:
+                        admitted = admitted_box[0]
+                    if signature is not None:
+                        token = self._edge.resume_codec.encode(source['owner'], values, signature)
+                        if token is not None:
+                            headers['X-Chat-Resume'] = token
+                    return web.json_response(result, headers=headers)
+                def _admit_and_call():
+                    self._edge.coordinator.admit(source, capability)
+                    admitted_box[0] = True
+                    return audited_call(self._edge.coordinator.audit_sink, source, action, values,
+                                        lambda: getattr(self._edge.coordinator.gateway, action)(cookie, **values))
+                try:
+                    result = await database_task(_admit_and_call)
+                finally:
+                    admitted = admitted_box[0]
+                return web.json_response(result, headers=headers)
+            await database_task(self._edge.coordinator.admit, source, capability)
             admitted = True
             if extension is not None:
                 result = await database_task(extension['handler'], self._edge.coordinator, source, cookie, values)

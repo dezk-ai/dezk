@@ -337,6 +337,20 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             self.assertTrue(all(b == bodies[0] for b in bodies))
             self.assertEqual((await self.post(action, data, Origin='https://foreign.test')).status, 403)
             self.assertEqual((await self.post(action, data, **{'X-CSRFToken': 'wrong'})).status, 403)
+        # A latest history_page emits X-Chat-Resume so stream_page can attach in 0 bytes;
+        # older pages (before != None) never emit a resume token.
+        page_resp = await self.post('history_page', {'conversation': self.conversation, 'before': None, 'limit': 2})
+        self.assertEqual(page_resp.status, 200)
+        page_resume = page_resp.headers.get('X-Chat-Resume', '')
+        self.assertTrue(page_resume)
+        older_resp = await self.post('history_page', {'conversation': self.conversation, 'before': 2, 'limit': 2})
+        self.assertEqual(older_resp.status, 200)
+        self.assertNotIn('X-Chat-Resume', older_resp.headers)
+        reads = len(self.page_limits)
+        response = await self.post('stream_page', {'conversation': self.conversation, 'limit': 2, 'since': page_resume})
+        self.assertEqual(await response.content.readline(), b': current\n')
+        self.assertEqual(len(self.page_limits), reads)
+        response.close()
         # A reconnect that proves the last full read skips the next one.
         data = {'conversation': self.conversation, 'limit': 2}
         response = await self.post('stream_page', data)

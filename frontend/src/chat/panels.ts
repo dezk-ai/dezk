@@ -182,7 +182,28 @@ export function mountChatPanels(ctx: ChatContext) {
     const attempt = state.epoch;
     const prefetched = owner ? ctx.cache.getPrefetch(owner) : undefined;
     if (prefetched && owner) ctx.cache.deletePrefetch(owner);
-    const data = await (prefetched ?? ctx.transport.request<Page>('history_page', {conversation: owner, before: null, limit: 50}));
+    let capturedResume = '';
+    let data: Page;
+    try {
+      data = await (prefetched ?? ctx.transport.request<Page>(
+        'history_page',
+        {conversation: owner, before: null, limit: 50},
+        true,
+        undefined,
+        response => {
+          const header = response.headers.get('X-Chat-Resume')?.trim();
+          if (header) capturedResume = header;
+        },
+      ));
+    } finally {
+      if (owner && prefetched) {
+        capturedResume = ctx.cache.getResumePrefetch(owner);
+        ctx.cache.deleteResumePrefetch(owner);
+      }
+    }
+    if (capturedResume && attempt === state.epoch && owner === state.conversation && !state.stopped) {
+      state.resumeToken = capturedResume;
+    }
     return acceptPage(data, active, attempt);
   }
 

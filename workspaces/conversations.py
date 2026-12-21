@@ -10,9 +10,10 @@ Domain method groups live under ``workspaces.conversation_store`` and compose
 ``ConversationStore`` here.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
+import re
 import time
 from uuid import uuid4 as uuid4
 
@@ -22,7 +23,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from .errors import ProviderDenied
 from .metric_hooks import turn_events_staged
 from .tool_provenance import provider_read_tools as provider_read_tools
-from .conversation_records import ConversationOperation as Op
+from .conversation_records import ConversationOperation as Op, KEPT_KIND_SET
 
 from .conversation_validators import (
     MESSAGE_LIMIT as MESSAGE_LIMIT,
@@ -300,8 +301,19 @@ class ConversationStore(
         if check is not None and not check[1]:
             self.key_checks.passed_check(self.tenant, subject, conversation, check[0])
 
+    _AAD_PLAIN = re.compile(r'[A-Za-z0-9_.:-]+')
+
     def aad(self, subject, conversation, message, kind, sequence):
-        return json.dumps([1, self.tenant, subject, conversation, message, kind, sequence],
+        plain = self._AAD_PLAIN
+        tenant = self.tenant
+        if (type(sequence) is int
+                and type(tenant) is str and plain.fullmatch(tenant)
+                and type(subject) is str and plain.fullmatch(subject)
+                and type(conversation) is str and plain.fullmatch(conversation)
+                and type(message) is str and plain.fullmatch(message)
+                and type(kind) is str and plain.fullmatch(kind)):
+            return f'[1,"{tenant}","{subject}","{conversation}","{message}","{kind}",{sequence}]'.encode('ascii')
+        return json.dumps([1, tenant, subject, conversation, message, kind, sequence],
                           separators=(',', ':')).encode()
 
     def write(self, cipher, subject, conversation, message, kind, sequence, value):
@@ -340,8 +352,8 @@ class ConversationStore(
             return
 
     def read(self, cipher, subject, conversation, message, kind, sequence):
-        row = self.records.execute(Op.READ_SELECT,
-            (conversation, subject, message, kind, sequence)).fetchone()
+        op = Op.READ_KEPT_SELECT if kind in KEPT_KIND_SET else Op.READ_SELECT
+        row = self.records.execute(op, (conversation, subject, message, kind, sequence)).fetchone()
         if row is None:
             raise ProviderDenied('Content not found.')
         return self._decrypted(cipher, subject, conversation, message, kind, sequence, row[0], row[1])
@@ -360,18 +372,18 @@ class ConversationStore(
     TURN_OPERATIONS = ('turn.submitted', 'turn.started', 'turn.finished', 'turn.clarification', 'turn.paused',
                        'bot.alert', 'routine.problem', 'routine.quiet')
 
-    @contextmanager
-    def _prefetched(self, subject, conversation, messages, kinds=None, start=0):
+    def _prefetched(self, subject, conversation, messages, kinds=None, start=0, include_feedback=False):
         """The turns' content rows in one read, where the records support it; a history page
         made about 18 queries for each turn. Use it inside the read snapshot of those reads. With
         ``kinds``, only those rows of one message are read, and other reads go to the store."""
+        if not messages or getattr(self.records, '_prefetch', None) is not None:
+            return nullcontext()
         scope = getattr(self.records, 'prefetched', None)
-        if scope is None or not messages:
-            yield
-            return
-        with scope(subject, conversation, messages, **({} if kinds is None else {'kinds': kinds}),
-                   **({'start': start} if start else {})):
-            yield
+        if scope is None:
+            return nullcontext()
+        return scope(subject, conversation, messages, **({} if kinds is None else {'kinds': kinds}),
+                     **({'start': start} if start else {}),
+                     **({'include_feedback': True} if include_feedback else {}))
 
 
 del (_EvidenceFinishMixin, _HistoryAndSearchMixin, _NotesAndFilesMixin,

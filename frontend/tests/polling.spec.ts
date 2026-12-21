@@ -376,3 +376,18 @@ test('a show does not cut a retry back-off short to the interval', async ({page}
   await page.clock.runFor(1);
   expect(await times(page)).toEqual([0, 1000, 11000]);
 });
+
+test('pollVisible honors firstMs before running its initial read', async ({page}) => {
+  await instrument(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.stop = w.pollVisible(async () => { ++w.reads; }, {selector: '.panel', intervalMs: 15000, firstMs: 5000});
+  });
+  await page.clock.runFor(4999);
+  expect(await page.evaluate(() => (window as any).reads)).toBe(0);
+  await page.clock.runFor(1);
+  expect(await page.evaluate(() => (window as any).reads)).toBe(1);
+  await page.clock.runFor(15000);
+  expect(await page.evaluate(() => (window as any).reads)).toBe(2);
+  await page.evaluate(() => (window as any).stop());
+});

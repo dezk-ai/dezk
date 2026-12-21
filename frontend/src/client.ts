@@ -48,7 +48,7 @@ export const pageCsrf = () => (document.querySelector('meta[name="platform-activ
   || (document.querySelector('input[name="csrfmiddlewaretoken"]') as HTMLInputElement | null)?.value || '';
 
 export async function post<T = unknown>(url: string, token: string,
-    {body = {}, keepalive = false, authorization = false, signal}: {body?: unknown; keepalive?: boolean; authorization?: boolean; signal?: AbortSignal} = {}): Promise<T> {
+    {body = {}, keepalive = false, authorization = false, signal, onResponse}: {body?: unknown; keepalive?: boolean; authorization?: boolean; signal?: AbortSignal; onResponse?: (response: Response) => void} = {}): Promise<T> {
   let response: Response;
   try {
     response = await fetch(url, {method: 'POST', credentials: 'same-origin',
@@ -66,6 +66,7 @@ export async function post<T = unknown>(url: string, token: string,
     throw Object.assign(new Error(signedOut ? 'Your sign-in has ended. Reload this page and sign in again.' : 'Request failed.'),
       {status: signedOut ? 401 : response.status, signedOut}) as ClientError;
   }
+  onResponse?.(response);
   return response.json();
 }
 

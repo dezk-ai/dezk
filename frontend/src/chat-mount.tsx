@@ -1,6 +1,7 @@
 import {createRoot} from 'react-dom/client';
+import {flushSync} from 'react-dom';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {useVirtualizer, observeElementRect} from '@tanstack/react-virtual';
+import {useVirtualizer, observeElementRect, type Virtualizer} from '@tanstack/react-virtual';
 import type {Turn} from './history';
 import {TurnView, running, type ChatTurn, type TurnActions} from './turn';
 import {useApprovals} from './approvals';
@@ -14,10 +15,36 @@ import {messageText} from './text';
 import {clearLocalNotices, useLocalNotices, type LocalNotice} from './command-notices';
 
 type Options = {actions: TurnActions; loadOlder: () => Promise<void>};
-type State = {conversation: string; turns: Turn[]; hasOlder: boolean; botNames: Record<string, string>; botName?: string | null};
+type State = {conversation: string; turns: Turn[]; hasOlder: boolean; botNames: Record<string, string>; botName?: string | null; loading?: boolean};
+
+// Bounded per-turn measured height cache (in-memory only, cleared on sign-out and unload)
+// so revisiting an agent estimates exact row heights and starts at the bottom on frame 1.
+const MAX_MEASURED_HEIGHTS = 512;
+const DEFAULT_ROW_HEIGHT = 260;
+const DEFAULT_NOTICE_HEIGHT = 64;
+const measuredHeights = new Map<string, number>();
+let lastScrollRect = {width: 0, height: 0};
+
+function rememberHeight(key: string, height: number) {
+  if (height <= 0) return;
+  if (measuredHeights.has(key)) measuredHeights.delete(key);
+  measuredHeights.set(key, height);
+  while (measuredHeights.size > MAX_MEASURED_HEIGHTS) {
+    const oldest = measuredHeights.keys().next().value;
+    if (oldest === undefined) break;
+    measuredHeights.delete(oldest);
+  }
+}
+
+if (typeof window !== 'undefined') {
+  const clearMeasured = () => { measuredHeights.clear(); };
+  window.addEventListener('platform-signed-out', clearMeasured);
+  window.addEventListener('pagehide', clearMeasured);
+}
 
 const observeChatRect: typeof observeElementRect = (instance, callback) =>
   observeElementRect(instance, rect => {
+    if (rect.height > 0 && rect.width > 0) lastScrollRect = {width: rect.width, height: rect.height};
     const previous = instance.scrollRect;
     const element = instance.scrollElement;
     // Preserve following across a keyboard/window height change. Checking the
@@ -115,8 +142,42 @@ function Conversation({state: live, options, approvals, offline, onCommitted}: {
   // The owner (2026-10-19, phone): the start marker scrolls with the messages, so it takes no row once
   // the reader has scrolled away from the start.
   const START = state.hasOlder ? 0 : 44;
+  const estimateSize = useCallback((index: number) => {
+    const row = rows[index];
+    if (!row) return DEFAULT_ROW_HEIGHT;
+    return row.kind === 'turn' ? (measuredHeights.get(row.turn.message) ?? DEFAULT_ROW_HEIGHT) : DEFAULT_NOTICE_HEIGHT;
+  }, [rows]);
+  const initialRect = useMemo(() => (lastScrollRect.height > 0 ? lastScrollRect : {width: 800, height: 700}), []);
+  const initialOffset = useMemo(() => {
+    if (!rows.length) return 0;
+    let total = START;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      total += row.kind === 'turn' ? (measuredHeights.get(row.turn.message) ?? DEFAULT_ROW_HEIGHT) : DEFAULT_NOTICE_HEIGHT;
+    }
+    return Math.max(0, total - initialRect.height);
+  }, []);
+  const measureElement = useCallback((element: Element, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>) => {
+    const index = instance.indexFromElement(element);
+    const itemKey = String(instance.options.getItemKey(index));
+    if (entry?.borderBoxSize?.[0]) {
+      const size = Math.round(entry.borderBoxSize[0].blockSize);
+      if (size > 0) { rememberHeight(itemKey, size); return size; }
+    }
+    if (entry?.contentRect?.height) {
+      const size = Math.round(entry.contentRect.height);
+      if (size > 0) { rememberHeight(itemKey, size); return size; }
+    }
+    // During React's synchronous ref attach (`entry` is undefined), avoid calling
+    // offsetHeight (which forces N synchronous layout reflows interleaved with DOM mutations).
+    // ResizeObserver delivers exact borderBoxSize for all mounted items in one pass before paint.
+    const cached = instance.itemSizeCache.get(itemKey) ?? measuredHeights.get(itemKey);
+    if (cached !== undefined) return cached;
+    return instance.options.estimateSize(index);
+  }, []);
   const virtual = useVirtualizer({count: rows.length, getScrollElement: () => scroll.current,
-    estimateSize: () => 260, getItemKey: key, overscan: 4, paddingStart: START,
+    estimateSize, getItemKey: key, overscan: 4, paddingStart: START,
+    initialRect, initialOffset, measureElement,
     anchorTo: 'end', followOnAppend: true, scrollEndThreshold: 64,
     observeElementRect: observeChatRect,
     onChange: instance => { setFollowing(instance.isAtEnd()); setAtStart((instance.scrollOffset ?? 0) <= 8); },
@@ -174,6 +235,7 @@ function Conversation({state: live, options, approvals, offline, onCommitted}: {
 function ChatShell({state, options, onCommitted}: {state: State; options: Options; onCommitted?: () => void}) {
   const offline = useServiceUnavailable();
   const approvals = useApprovals(state.conversation, state.botNames, offline);
+  if (state.loading) return null;
   return <Conversation key={state.conversation} state={state} options={options} approvals={approvals} offline={offline} onCommitted={onCommitted}/>;
 }
 
@@ -192,20 +254,35 @@ export function mount(container: HTMLElement, options: Options) {
   };
   viewport?.addEventListener('resize', resize); resize();
   const clearLoading = () => { delete container.dataset.loading; };
+  let lastBotNames: Record<string, string> = {};
+  let lastConversation = '';
+  let isLoading = false;
   return {
     update(conversation: string, turns: Turn[], hasOlder: boolean, botNames: Record<string, string> = {}, botName: string | null = null, fromCache = false) {
-      root.render(<ChatShell state={{conversation, turns, hasOlder, botNames, botName}} options={options} onCommitted={clearLoading}/>);
+      lastBotNames = botNames;
+      const switching = !fromCache && (isLoading || lastConversation !== conversation);
+      isLoading = false;
+      lastConversation = conversation;
+      const commit = () => root.render(<ChatShell state={{conversation, turns, hasOlder, botNames, botName}} options={options} onCommitted={clearLoading}/>);
+      if (switching) flushSync(commit); else commit();
       // ADR 0178: the panes beside the chat follow the same turns.
       publishTurns(conversation, turns);
       // ADR 0305: Auto-read follows every admitted turn of the open conversation, skipping stale SWR snapshots and client-only optimistic placeholders.
       if (!fromCache) followTurns(conversation, (turns as ChatTurn[]).filter(turn => !turn.optimistic));
     },
+    confirmTurns(conversation: string, turns: Turn[]) {
+      followTurns(conversation, (turns as ChatTurn[]).filter(turn => !turn.optimistic));
+    },
     loading() {
+      isLoading = true;
+      lastConversation = '';
       container.dataset.loading = 'true';
       clearLocalNotices();
-      root.render(null);
+      // Keep ChatShell mounted across cold agent switches so useApprovals stays alive
+      // without restarting /approvals polling on every switch.
+      root.render(<ChatShell state={{conversation: '', turns: [], hasOlder: false, botNames: lastBotNames, botName: null, loading: true}} options={options}/>);
       publishTurns('', []);
     },
-    clear() { delete container.dataset.loading; clearLocalNotices(); root.render(null); publishTurns('', []); },
+    clear() { isLoading = false; lastConversation = ''; lastBotNames = {}; delete container.dataset.loading; clearLocalNotices(); root.render(null); publishTurns('', []); },
   };
 }

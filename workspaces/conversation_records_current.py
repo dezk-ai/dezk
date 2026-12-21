@@ -5,6 +5,7 @@ mapping names them, as the namespace check does.
 """
 from contextlib import contextmanager
 from enum import Enum, unique
+import json
 import threading
 
 from .content_operation_records import admitted
@@ -101,17 +102,23 @@ class CurrentConversationRecords(BoundNamespaceRecords):
     _prefetch = None
 
     @contextmanager
-    def prefetched(self, subject, conversation, messages, kinds=None, start=0):
+    def prefetched(self, subject, conversation, messages, kinds=None, start=0, include_feedback=False):
         """Read every content row of ``messages`` in one statement and answer their per-turn
         reads from it while the scope lasts. Call it inside the read snapshot that the reads use.
         With ``kinds`` only those rows of one message are read, and other reads are not answered.
-        With ``start`` the records before it come without their ciphertext, and a read of one goes to the store."""
+        With ``start`` the records before it come without their ciphertext, and a read of one goes to the store.
+        With ``include_feedback`` (and ``kinds`` None), also read ``answer_feedback`` ratings for the page in one statement."""
         if self._prefetch is not None:
             yield
             return
+        feedback_rows = None
         if kinds is None:
+            message_list = list(messages)
             rows = self.execute(ConversationOperation.HISTORY_CONTENT_SELECT,
-                                (subject, conversation, list(messages))).fetchall()
+                                (subject, conversation, message_list)).fetchall()
+            if include_feedback:
+                feedback_rows = self.execute(ConversationOperation.FEEDBACK_PAGE_SELECT,
+                                             (conversation, subject, message_list)).fetchall()
         elif start:
             (message,) = messages
             rows = self.execute(ConversationOperation.MESSAGE_CONTENT_FROM_SELECT,
@@ -120,7 +127,7 @@ class CurrentConversationRecords(BoundNamespaceRecords):
             (message,) = messages
             rows = self.execute(ConversationOperation.MESSAGE_CONTENT_SELECT,
                                 (subject, conversation, message, list(kinds))).fetchall()
-        self._prefetch = ContentPrefetch(subject, conversation, messages, rows, kinds)
+        self._prefetch = ContentPrefetch(subject, conversation, messages, rows, kinds, feedback=feedback_rows)
         try:
             yield
         finally:
@@ -133,14 +140,19 @@ class CurrentConversationRecords(BoundNamespaceRecords):
     def execute(self, operation, parameters=()):
         if not admitted(self, operation):
             raise ProviderDenied('A conversation query requires its closed operation.')
+        prefetch = self._prefetch
+        if prefetch is not None and type(parameters) is tuple:
+            answered = prefetch.answer(operation, parameters)
+            if answered is not None:
+                return answered
         if isinstance(operation, NamespaceOperation):
             if parameters == ():
                 parameters = None
         elif isinstance(operation, ConversationOperation) or not isinstance(parameters, dict):
             if not isinstance(parameters, (tuple, list)):
                 raise ProviderDenied('Conversation operation values denied.')
-            if self._prefetch is not None:
-                answered = self._prefetch.answer(operation, tuple(parameters))
+            if prefetch is not None and type(parameters) is not tuple:
+                answered = prefetch.answer(operation, tuple(parameters))
                 if answered is not None:
                     return answered
             parameters = {'p' + str(index): value for index, value in enumerate(parameters)}
@@ -165,6 +177,8 @@ _ROW_EXISTS = {
     ConversationOperation.AGENT_TURN_EXISTS_SELECT: ('agent-turn', 0),
     ConversationOperation.CITATIONS_SELECT: ('citations', 0),
     ConversationOperation.PLUGINS_SELECT: ('plugins', 0),
+    ConversationOperation.PLUGIN_LOADS_SELECT: ('plugin-loads', 0),
+    ConversationOperation.HISTORY_TURN_READ_SELECT_2: ('verification', 0),
 }
 _ROW_SEQUENCES = {
     ConversationOperation.CHUNK_COUNT_SELECT: 'answer',
@@ -179,7 +193,8 @@ _TURN_MARKS = ('stopped', 'set_aside', 'working', 'failure', 'citation_details',
 
 def _kind_of(operation, values):
     """The one content kind an answered operation reads, or None for several kinds."""
-    if operation in (ConversationOperation.READ_SELECT, ConversationOperation.OBSERVE_DELIVERY_SELECT):
+    if operation in (ConversationOperation.READ_SELECT, ConversationOperation.READ_KEPT_SELECT,
+                     ConversationOperation.OBSERVE_DELIVERY_SELECT):
         return values[3]
     if operation in _ROW_EXISTS:
         return _ROW_EXISTS[operation][0]
@@ -201,20 +216,54 @@ class PrefetchedRows(list):
 
 class ContentPrefetch:
     """The content rows of some messages of one subject's conversation, read in one statement."""
-    def __init__(self, subject, conversation, messages, rows, kinds=None):
+    def __init__(self, subject, conversation, messages, rows, kinds=None, feedback=None):
         self.subject, self.conversation, self.messages = subject, conversation, frozenset(messages)
         self.kinds = None if kinds is None else frozenset(kinds)
         self.rows = {}
         for message, kind, sequence, nonce, ciphertext in rows:
-            if message not in self.messages or (self.kinds is not None and kind not in self.kinds):
+            if message not in self.messages:
+                raise ProviderDenied('Prefetched content names another message.')
+            if kind is None:
+                frame = memoryview(ciphertext)
+                for _, p_kind, p_seq, nonce_hex, offset, length in json.loads(bytes(nonce)):
+                    if self.kinds is not None and p_kind not in self.kinds:
+                        continue
+                    self.rows.setdefault((message, p_kind), {})[p_seq] = (
+                        bytes.fromhex(nonce_hex), bytes(frame[offset:offset + length]))
+                continue
+            if self.kinds is not None and kind not in self.kinds:
                 raise ProviderDenied('Prefetched content names another message.')
             self.rows.setdefault((message, kind), {})[sequence] = (nonce, ciphertext)
+        if feedback is None:
+            self.feedback = None
+        else:
+            self.feedback = {}
+            for message, rating in feedback:
+                if message not in self.messages:
+                    raise ProviderDenied('Prefetched content names another message.')
+                self.feedback[message] = rating
 
     def answer(self, operation, values):
         """The rows that ``operation`` gives for ``values``, or None when this read does not cover it."""
-        if operation is ConversationOperation.READ_SELECT:
+        if operation is ConversationOperation.READ_SELECT or operation is ConversationOperation.READ_KEPT_SELECT:
             conversation, subject, message, kind, sequence = values
-        elif operation is ConversationOperation.OBSERVE_DELIVERY_SELECT:
+            if subject != self.subject or conversation != self.conversation or message not in self.messages:
+                return None
+            if self.kinds is not None and kind not in self.kinds:
+                return None
+            row = self.rows.get((message, kind), {}).get(sequence)
+            if row is not None and row[1] is None:
+                return None  # Read without its ciphertext (a start): the store answers.
+            return PrefetchedRows([] if row is None else [row])
+        if operation is ConversationOperation.FEEDBACK_SELECT:
+            if self.feedback is None:
+                return None
+            conversation, subject, message = values
+            if (subject, conversation) != (self.subject, self.conversation) or message not in self.messages:
+                return None
+            rating = self.feedback.get(message)
+            return PrefetchedRows([] if rating is None else [(rating,)])
+        if operation is ConversationOperation.OBSERVE_DELIVERY_SELECT:
             subject, conversation, message, kind, sequence = values
         elif operation in _ROW_EXISTS or operation in _ROW_SEQUENCES or operation in (
                 ConversationOperation.ALIGNMENT_SELECT, ConversationOperation.HISTORY_TURN_READ_SELECT):
@@ -225,11 +274,6 @@ class ContentPrefetch:
             return None
         if self.kinds is not None and _kind_of(operation, values) not in self.kinds:
             return None  # A kind this read did not fetch: the store answers.
-        if operation is ConversationOperation.READ_SELECT:
-            row = self.rows.get((message, kind), {}).get(sequence)
-            if row is not None and row[1] is None:
-                return None  # Read without its ciphertext (a start): the store answers.
-            return PrefetchedRows([] if row is None else [row])
         if operation is ConversationOperation.OBSERVE_DELIVERY_SELECT:
             return PrefetchedRows([(1,)] if sequence in self.rows.get((message, kind), {}) else [])
         if operation in _ROW_EXISTS:

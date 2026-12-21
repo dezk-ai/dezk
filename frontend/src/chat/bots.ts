@@ -31,7 +31,7 @@ type BotsLocal = {
   botListFreshAt: Map<string, number>;
 };
 
-const BOT_LIST_FRESH_MS = 5_000;
+const BOT_LIST_FRESH_MS = 15_000;
 
 // ADR 0202 amendment of 2026-10-21: the open conversation's title, from the server's list.
 function showTitle(ctx: ChatContext): void {
@@ -89,10 +89,21 @@ async function refreshConversations(ctx: ChatContext, local: BotsLocal): Promise
   let items: unknown;
   try { items = await ctx.transport.request('conversations', {}); } catch { return; }
   if (state.stopped || serial !== local.listRead || !Array.isArray(items)) return;
+  const now = Date.now();
   state.recent = (items as Recent[]).filter(item => uuid(item?.conversation));
+  const seenBots = new Set<string>();
   for (const item of state.recent) {
-    if (uuid(item.bot) && !ctx.cache.getBotConversation(item.bot)) {
-      ctx.cache.seedBotConversation(item.bot, item.conversation);
+    if (uuid(item.bot) && !seenBots.has(item.bot)) {
+      seenBots.add(item.bot);
+      const cachedConv = ctx.cache.getBotConversation(item.bot);
+      if (!cachedConv) {
+        ctx.cache.seedBotConversation(item.bot, item.conversation);
+        local.botListFreshAt.set(item.bot, now);
+      } else if (cachedConv === item.conversation) {
+        local.botListFreshAt.set(item.bot, now);
+      } else {
+        local.botListFreshAt.delete(item.bot);
+      }
     }
   }
   showTitle(ctx);
@@ -270,13 +281,17 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
   // confirming the server's latest conversation for this agent in the background.
   const known = ctx.cache.getBotConversation(id) || newestWith(ctx, id);
   if (uuid(known)) {
-    const bgRefresh = retry(() => refreshBotConversations(ctx, local, id), {delay: busy, active: going}).catch(() => null);
+    const freshAt = local.botListFreshAt.get(id) ?? 0;
+    const listFresh = Date.now() - freshAt < BOT_LIST_FRESH_MS;
+    const bgRefresh = listFresh
+      ? null
+      : retry(() => refreshBotConversations(ctx, local, id), {delay: busy, active: going}).catch(() => null);
     const result = await openWithRetry(ctx, known, () => attempt === state.choice);
     if (state.stopped || attempt !== state.choice) return;
     if (result === 'missing') {
       storage.forget('missing.' + known);
       ctx.cache.deleteConversation(known);
-      const latest = await bgRefresh;
+      const latest = await (bgRefresh ?? retry(() => refreshBotConversations(ctx, local, id), {delay: busy, active: going}).catch(() => null));
       if (state.stopped || attempt !== state.choice) return;
       if (uuid(latest) && latest !== known) {
         const retryResult = await openWithRetry(ctx, latest, () => attempt === state.choice);
@@ -302,7 +317,7 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
       return;
     }
     if (typeof result === 'object') { failure(result.message); return; }
-    void bgRefresh.then(async latest => {
+    if (bgRefresh) void bgRefresh.then(async latest => {
       if (!uuid(latest) || latest === known || !going()
           || state.selectedBot !== id || state.conversation !== known
           || state.pending || composer.hasDraft()) return;
@@ -368,7 +383,20 @@ function prefetchBot(ctx: ChatContext, id: string): void {
   const existing = ctx.cache.getConversation(conv);
   if (existing && Date.now() - existing.updatedAt < PREFETCH_FRESH_MS) return;
   if (ctx.cache.getPrefetch(conv)) return;
-  const pagePromise = ctx.transport.request<Page>('history_page', {conversation: conv, before: null, limit: 50});
+  let prefetchedResume = '';
+  const pagePromise = ctx.transport.request<Page>(
+    'history_page',
+    {conversation: conv, before: null, limit: 50},
+    true,
+    undefined,
+    response => {
+      const header = response.headers.get('X-Chat-Resume')?.trim();
+      if (header) {
+        prefetchedResume = header;
+        ctx.cache.setResumePrefetch(conv, header);
+      }
+    },
+  );
   ctx.cache.setPrefetch(conv, pagePromise);
   let botPromise = ctx.cache.getBotMetaPrefetch(conv);
   if (!botPromise) {
@@ -406,14 +434,18 @@ function prefetchBot(ctx: ChatContext, id: string): void {
     ctx.cache.setConversation(conv, {
       pages,
       turns: pages.turns,
-      resumeToken: current?.resumeToken ?? '',
+      resumeToken: prefetchedResume || current?.resumeToken || '',
       botMeta,
       schedules: current?.schedules ?? null,
       attachedSkills: current?.attachedSkills ?? null,
       updatedAt: Date.now(),
     });
+    ctx.cache.deleteResumePrefetch(conv);
   }).catch(() => {}).finally(() => {
-    if (ctx.cache.getPrefetch(conv) === pagePromise) ctx.cache.deletePrefetch(conv);
+    if (ctx.cache.getPrefetch(conv) === pagePromise) {
+      ctx.cache.deletePrefetch(conv);
+      ctx.cache.deleteResumePrefetch(conv);
+    }
     if (ctx.cache.getBotMetaPrefetch(conv) === activeBotPromise) ctx.cache.deleteBotMetaPrefetch(conv);
   });
 }
