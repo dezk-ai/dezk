@@ -95,12 +95,13 @@ class AdmissionOperation(Enum):
     # ADR 0316 section 3: a job's turn waits while 3 jobs of its agent run, as in Hermes.
     ACQUIRE_FREE_SELECT = (
         'WITH turns AS (SELECT id,owner,context,state,conversation,job,position AS rowid FROM '
-        'controller_execution.turns WHERE store=%(store)s), jobs AS (SELECT id,agent,state FROM '
+        'controller_execution.turns WHERE store=%(store)s), jobs AS (SELECT id,agent,state,created,limits FROM '
         'controller_execution.jobs WHERE store=%(store)s AND owner=%(p0)s) SELECT id,owner,context,state,job FROM '
         "turns WHERE owner=%(p0)s AND state='queued' AND conversation NOT IN (SELECT conversation FROM turns WHERE "
         "owner=%(p0)s AND state IN ('admitted','canceling') AND conversation IS NOT NULL) AND (job IS NULL OR "
-        "(SELECT count(*) FROM jobs running WHERE running.state='running' AND running.agent=(SELECT agent FROM jobs "
-        'own WHERE own.id=turns.job)) < 3) ORDER BY '
+        "((SELECT count(*) FROM jobs running WHERE running.state='running' AND running.agent=(SELECT agent FROM jobs "
+        "own WHERE own.id=turns.job)) < 3 AND (SELECT own.created + (own.limits::jsonb->>'run_seconds')::float8 "
+        'FROM jobs own WHERE own.id=turns.job) > %(p1)s)) ORDER BY '
         "(context::jsonb ? 'background'), rowid LIMIT 1")
     CHANNEL_SELECT = (
         'WITH coexisting_bots AS (SELECT workspace,owner,generation,slot,context,turn FROM '

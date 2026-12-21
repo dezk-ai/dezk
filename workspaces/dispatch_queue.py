@@ -837,21 +837,8 @@ class WorkspaceAdmission(FleetAdmissionMixin):
 
     def _free_turn(self, binding):
         """The next queued turn to admit. ADR 0316 section 3: a job's turn is never admitted past the job's run
-        time, also after a host outage. Such a turn is canceled with the diagnostic ``job-time-limit``, and the next
-        turn is read again. The job keeps its state here: ``settle_jobs`` expires it and reports the change to the
-        content service. The caller holds the transaction."""
-        from .denials import diagnostic
-        now = float(self.wall())
-        while True:
-            turn = self._execute(AdmissionOperation.ACQUIRE_FREE_SELECT, (binding,)).fetchone()
-            if turn is None or turn['job'] is None:
-                return turn
-            job = self._execute(AdmissionOperation.JOB_SELECT, (turn['job'],)).fetchone()
-            if job is None or now - job['created'] <= json.loads(job['limits'])['run_seconds']:
-                return turn
-            self._execute(AdmissionOperation.REJECT_QUEUED_UPDATE, (turn['id'],))
-            self._execute(AdmissionOperation.DIAGNOSTIC_REPLACE_INSERT,
-                          (turn['id'], binding, json.dumps(diagnostic('job-time-limit'))))
+        time, also after a host outage; it stays queued for the settlement, which expires the job and reports it."""
+        return self._execute(AdmissionOperation.ACQUIRE_FREE_SELECT, (binding, float(self.wall()))).fetchone()
 
     def _job_admitted(self, binding, turn):
         """ADR 0316 section 3: an admitted job turn moves its job to running and counts one attempt, in the
@@ -914,10 +901,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             seen.add(row['id'])
             state, outcome = row['state'], None
             code = json.loads(row['diagnostic']).get('code') if row['diagnostic'] else None
-            if row['turn_state'] == 'canceled' and code == 'job-time-limit':
-                # Admission canceled the job's queued turn past the job's run time.
-                state, outcome = 'expired', 'job-time-limit'
-            elif row['turn_state'] in ('retired', 'canceled'):
+            if row['turn_state'] in ('retired', 'canceled'):
                 state = ('finished' if code is None and row['turn_state'] == 'retired'
                          else 'stopped' if code in STOP_CODES or code is None else 'failed')
                 outcome = code if state == 'failed' else None
