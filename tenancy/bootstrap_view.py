@@ -115,13 +115,11 @@ COPYRIGHT = '\u00a9 2026 Equ Digital Inc.'
 
 def _about(request, context):
     """The About box. The build facts come from the deploy step's file;
-    the person, company, and roles come from this session's own selected membership only.
-    docs/editions.md: an extension can give the build facts with its own further facts (the part 'about' of
-    :func:`extended`)."""
+    the person, company, and roles come from this session's own selected membership only."""
     member = context['selected']
     labels = dict(Membership.Role.choices)
     build = build_info.shown(build_info.read())
-    return extended('about', {
+    return {
         'product': settings.PRODUCT_NAME,
         'description': 'AI assistants that work with your company\u2019s tools under your company\u2019s own controls.',
         'copyright': COPYRIGHT,
@@ -130,7 +128,7 @@ def _about(request, context):
         'person': {'name': context['display_name'], 'email': request.user.email or request.user.get_username()},
         'company': member.organization.name if member is not None else None,
         'roles': [labels[role] for role in member.assigned_roles] if member is not None else [],
-    }, context, request)
+    }
 
 
 def _model_selection_detail(context):
@@ -280,7 +278,7 @@ def bootstrap(request):
         'shell': _shell(context),
         'start_computer': _start_computer(request, context),
         'notices': extended('notices', {'connector': context['connector_notice'], 'settings': context['settings_notice'],
-                                        'rooms': context['room_notice'], 'network': context['network_notice'],
+                                        'network': context['network_notice'],
                                         'connector_result': context['connector_result']}, context),
         'snapshots': {name: context[key] for name, key in SNAPSHOTS if context.get(key) is not None},
     })

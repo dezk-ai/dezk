@@ -26,19 +26,12 @@ def _switches():
     return provided('added_grants')
 
 
-def known_operations():
-    """The operations that this edition knows: :data:`OPEN_OPERATIONS` and the switched operations of an extension
-    (the named part ``added_grants``)."""
-    added = _switches()
-    return OPEN_OPERATIONS if added is None else OPEN_OPERATIONS | added.SWITCHED_OPERATIONS
-
-
 def refused(operation, *, row_only=False):
     """ADR 0109 amendment 2026-10-08, ADR 0157 item 7: whether a profile, a company default or a generic rule loses
     ``operation``. With ``row_only``, the operations that only a group setting row grants; otherwise also the
     operations that an administrator switches on from Security. An extension names them
     (``added_grants.ROW_OPERATIONS`` and ``SWITCHED_OPERATIONS``). Without one, the apps operation and every
-    operation that the open edition does not know (:func:`known_operations`) are refused, so an operation that an
+    operation that the open edition does not know are refused, so an operation that an
     earlier release stored is refused too. These are application guards."""
     added = _switches()
     if added is not None:

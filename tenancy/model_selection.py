@@ -15,9 +15,6 @@ from django.db import transaction
 
 from .models import Membership, ModelEndpoint, ModelSelection, Organization
 
-SELECTION_ROLES = (Membership.Role.SECURITY_ADMIN,)
-
-
 
 def no_model_text():
     """The plain notice for a company without a model (ADR 0200)."""

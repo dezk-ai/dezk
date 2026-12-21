@@ -67,7 +67,7 @@ def _network_preview(member, post):
     """The ADR 0120 delta for a posted company or group network form.
 
     A post carrying `hostnames` is the group editor's form; any other post is
-    the company editor's. Returns `(delta, membership)`.
+    the company editor's. Returns the delta.
     """
     from .group_views import network_candidate
     from .network_delta import candidate_document, policy_delta
@@ -75,10 +75,10 @@ def _network_preview(member, post):
         candidate, membership = network_candidate(member, post)
         if candidate is None:
             from workspaces.hostname_policy import delta as compiled_delta
-            return compiled_delta({}, {}, at=0), None
-        return policy_delta(member.organization, candidate, membership=membership), membership
+            return compiled_delta({}, {}, at=0)
+        return policy_delta(member.organization, candidate, membership=membership)
     candidate = candidate_document(member.organization, **_parse_network_post(member, post))
-    return policy_delta(member.organization, candidate), None
+    return policy_delta(member.organization, candidate)
 
 
 @never_cache
@@ -95,7 +95,7 @@ def network_policy_delta(request):
         raise Http404
     from .network_delta import confirm_token
     try:
-        result, _ = _network_preview(member, request.POST)
+        result = _network_preview(member, request.POST)
     except ValidationError as exc:
         return JsonResponse({'error': '; '.join(exc.messages)}, status=400)
     return JsonResponse({'delta': result, 'confirm': confirm_token(result)})
@@ -199,7 +199,7 @@ def network_observation_report(request):
         return JsonResponse({'error': 'No candidate is being observed.'}, status=404)
     report = fetch_report(row)
     return JsonResponse({'candidate_digest': row.candidate_digest, 'observed_revision': row.base_revision + 1,
-                         'since': timezone.localtime(row.started_at).isoformat(), **report})
+                         **report})
 
 
 def network_panel_snapshot(member):

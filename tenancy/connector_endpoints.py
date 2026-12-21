@@ -30,12 +30,10 @@ from workspaces.mcp_names import rules_checked, rules_published
 from workspaces.mcp_tools import (EFFECT_CLASSES, MCP_CATALOG_BYTES, MCP_CATALOG_TOOLS, READ_NAME_PREFIXES, TOOL_NAME,
                                   declaration, default_effect, tool_checked, tool_name, tool_records)
 from workspaces.mcp_transport import PROTOCOL_REVISIONS, discover, normalized_path
-from .model_selection import SELECTION_ROLES
 from .models import Connector, Membership, Organization, Team
 from .teams import active_team_ids, team_names
 from .edition_text import text as _text
 
-ENDPOINT_ROLES = SELECTION_ROLES
 EVERYONE = Connector.EVERYONE
 MCP = Connector.Kind.MCP
 # Labels no MCP connector may take: the built-in grant providers, including

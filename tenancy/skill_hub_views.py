@@ -156,7 +156,7 @@ def hub(request):
         'selected': member, 'scope': scope, 'query': query, 'rows': rows, 'page': page,
         'detail': detail, 'detail_files': sorted(files.items()), 'file_rows': range(3),
         'detail_curated': bool(scope == 'company' and detail is not None),
-        'detail_id': detail_id, 'error': error, 'notice': notice,
+        'error': error, 'notice': notice,
         'manage': manage, 'show_all': show_all,
         'teams': Team.objects.filter(organization_id=member.organization_id, active=True).order_by('name'),
         'platform_count': platform_count, 'company_count': company_count, 'read_only_states': read_only,

@@ -812,7 +812,7 @@ def public_page(request, page_id):
         return response
     else:
         response = render(request, 'tenancy/published_page.html', {
-            'title': row.title, 'updated': row.updated_at or row.created_at, 'page': {'module': row.module, 'data': row.data, 'runtime': row.runtime,
+            'title': row.title, 'updated': row.updated_at or row.created_at, 'page': {'module': row.module, 'data': row.data,
                                          **_live(row, f'/p/{row.page_id}/version')}})
     # ADR 0280, an exception to ADR 0224: a document whose page follows its file may ask this
     # site for the version. The page runs in its own sandboxed frame, whose policy keeps connect-src 'none'.

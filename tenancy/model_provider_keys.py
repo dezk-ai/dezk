@@ -34,7 +34,6 @@ from .models import Membership, ModelKey, ModelProviderKey, Organization, WorldA
 
 ROTATION_READY_SECONDS = 5
 
-KEY_ROLES = (Membership.Role.SECURITY_ADMIN,)
 KEY_PREFIX = "sk-ant-"
 MIN_KEY_BYTES, MAX_KEY_BYTES = 20, 4096
 
@@ -336,10 +335,7 @@ def disable_key(member, provider=ModelProviderKey.Provider.ANTHROPIC, named_key=
 
 def _retire(record):
     ModelProviderKey.objects.filter(pk=record.pk).update(state=ModelProviderKey.State.RETIRING)
-    try:
-        custody({"action": "retire", "handle": str(record.handle), "binding": key_binding(record)})
-    except (ProviderDenied, OSError):
-        raise
+    custody({"action": "retire", "handle": str(record.handle), "binding": key_binding(record)})
     ModelProviderKey.objects.filter(pk=record.pk).update(
         state=ModelProviderKey.State.RETIRED, retired_at=timezone.now())
 

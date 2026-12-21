@@ -30,7 +30,6 @@ from .model_provider_keys import current_key, current_version, named_key_checked
 from .model_access import UNRESOLVED
 from .models import Membership, ModelEndpoint, ModelEndpointTest, ModelProviderKey, Organization
 
-ENDPOINT_ROLES = (Membership.Role.SECURITY_ADMIN,)
 TEST_WAIT = 15  # The registry's probe is bounded at 10 s; the socket wait covers it.
 
 KIND_DESCRIPTIONS = {

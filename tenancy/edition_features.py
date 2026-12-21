@@ -1,6 +1,6 @@
 """docs/editions.md: the web side of the ``FeatureSet`` extension point, and the ``edition`` registry.
 
-A feature group is a named set of routes, page actions, cards, roles, capabilities and settings that one extension
+A feature group is a named set of routes, page actions, cards, roles and capabilities that one extension
 adds (``workspaces.extensions.FeatureGroup``, amendment of 2026-11-26).
 The core shows or serves a member of a group only when the edition offers the group: ``settings.FEATURES`` holds
 the groups that the edition's ``FeatureSet`` offers.
@@ -37,7 +37,7 @@ def registry(kind):
 # offered feature group lists it.
 OPEN_ROLES = frozenset({'member', 'security_admin', 'company_admin', 'network_admin', 'company_owner',
                         'activity_viewer'})
-FIELDS = ('routes', 'page_actions', 'cards', 'roles', 'capabilities', 'settings')
+FIELDS = ('routes', 'page_actions', 'cards', 'roles', 'capabilities')
 
 
 def groups():

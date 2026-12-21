@@ -126,7 +126,6 @@ If the answer suggests a change, say so in words. The administrator can then ask
 Skills are not available in a routine.
 Start with a short summary. Then give the details."""
 
-_KIND = {'type': 'string', 'enum': [kind.value for kind in ReadKind]}
 _REVISION = {'type': 'integer', 'description': 'From read; 0 if none.'}
 _NOTICE = {'type': 'string', 'description': 'ID from list_records.'}
 _ANNOUNCEMENT = {

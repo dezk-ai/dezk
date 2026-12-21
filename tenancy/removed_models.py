@@ -11,7 +11,6 @@ choice label of each (the ``model.removed`` hook, a mapping); the open edition h
 key there.
 """
 REMOVED_KEYS = frozenset({'runtime-default', 'anthropic-direct'})
-REMOVED_TRANSPORTS = frozenset({'default', 'local', 'anthropic-direct'})
 
 
 def removed_label(value):

@@ -198,8 +198,8 @@ def _endpoint_new_key(member, request):
     hint = bedrock_key_hint(secret) if provider == ModelProviderKey.Provider.AWS_BEDROCK else None
     try:
         record = register_key(member, secret, provider=provider, name=name,
-                              provider_workspace=request.POST.get('new_key_workspace', '') or name,
-                              key_id=request.POST.get('new_key_id', '') or hint or name)
+                              provider_workspace=name,
+                              key_id=hint or name)
     except (ProviderDenied, OSError):
         raise ValidationError("We couldn't save the new key. Nothing was stored. Try again in a minute.") from None
     finally:

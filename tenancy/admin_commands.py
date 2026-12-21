@@ -11,7 +11,6 @@ import json
 import re
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
 
 from .capability_contract import Capability as C
 
@@ -1142,28 +1141,9 @@ def required_clauses(call):
     return clauses
 
 
-def required_capabilities(call):
-    """The capabilities of which the principal must currently hold at least one,
-    for the first capability set of the call."""
-    clauses = required_clauses(call)
-    return clauses[0] if clauses else frozenset()
-
-
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
                                      ensure_ascii=True, allow_nan=False).encode()).hexdigest()
-
-
-class AdminPrincipal(Protocol):
-    """The trusted administrative actor. Only a trusted adapter constructs it,
-    from the signed-in session; the model and the client never supply any of
-    these fields."""
-    membership_id: str
-    organization_id: str
-    role_revision: int
-    adapter: Adapter
-
-    def current_capabilities(self) -> frozenset: ...
 
 
 def authorize(principal, call):
@@ -1203,11 +1183,3 @@ class AdminRoundGrant:
     # company has no price for it. An extension price part may supply default rates; otherwise the round is
     # unpriced. A grant without a price leaves it off the wire.
     rates: dict | None = None
-
-
-class AdminModelRound(Protocol):
-    """One administrative model round. It raises AdminCommandError with
-    BUDGET, UNAVAILABLE, or NOT_PERMITTED and never returns partial output.
-    `context` is the closed `{instructions, messages, tools}` model context."""
-
-    def round(self, grant: AdminRoundGrant, context: dict) -> dict: ...

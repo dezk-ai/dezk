@@ -33,7 +33,6 @@ from .edition_features import offered_roles
 from .computer_credential_preflight import credential_route
 from .models import SIGN_IN_PASSWORD_TOTP, Connector, ConnectorGrant, Membership, ModelEndpoint, Organization, SignInFactor
 from .connector_endpoints import (
-    ENDPOINT_ROLES as ENDPOINT_ROLES,
     member_mcp_budget,
     member_mcp_connectors,
     verify_mcp_token,
@@ -41,7 +40,7 @@ from .connector_endpoints import (
 from workspaces.mcp_transport import PROTOCOL_REVISIONS
 from workspaces.model_endpoint import CONTEXT_TOKENS, KNOWN_OUTPUT_LIMITS, OUTPUT_TOKENS
 from .model_endpoints import KIND_DESCRIPTIONS
-from .model_provider_keys import KEY_ROLES as KEY_ROLES, current_key
+from .model_provider_keys import current_key
 from .model_selection import (
     current_model_selection,
     selection_available,
@@ -73,11 +72,8 @@ from .view_session import (
     _policy_team_rows,
 )
 from .views_network import (
-    _parse_network_post as _parse_network_post,
-    _network_preview as _network_preview,
     network_policy_delta as network_policy_delta,
     hostname_policy_update as hostname_policy_update,
-    _network_observation_action as _network_observation_action,
     network_observation_start as network_observation_start,
     network_observation_enforce as network_observation_enforce,
     network_observation_withdraw as network_observation_withdraw,
@@ -91,17 +87,12 @@ from .views_models import (
     model_key_rename as model_key_rename,
     model_key_delete as model_key_delete,
     model_key_default as model_key_default,
-    _named_key_action as _named_key_action,
-    _endpoint_new_key as _endpoint_new_key,
     model_key_rebind as model_key_rebind,
-    _sampling as _sampling,
-    _turn_limit as _turn_limit,
     model_endpoint_update as model_endpoint_update,
     model_endpoint_enable as model_endpoint_enable,
     model_endpoint_remove as model_endpoint_remove,
     model_endpoint_test as model_endpoint_test,
     model_endpoint_tune as model_endpoint_tune,
-    _parse_tuned_changes as _parse_tuned_changes,
     model_endpoint_tune_apply as model_endpoint_tune_apply,
     model_endpoint_discover as model_endpoint_discover,
     _model_endpoint_rows,
@@ -115,19 +106,12 @@ from .views_connectors import (
     connector_discover as connector_discover,
     connector_remove as connector_remove,
     connector_operations as connector_operations,
-    _posted_name_rules as _posted_name_rules,
-    _write_tools_text as _write_tools_text,
-    _audience_text as _audience_text,
     connector_enable as connector_enable,
     connector_endpoint_test as connector_endpoint_test,
-    _connector_rows as _connector_rows,
-    _plugin_declaration as _plugin_declaration,
-    _plugin_answer as _plugin_answer,
     company_plugin_add as company_plugin_add,
     company_plugin_update as company_plugin_update,
     company_plugin_enable as company_plugin_enable,
     _skill_description as _skill_description,
-    _plugin_audience_text as _plugin_audience_text,
 )
 from .views_frames import (
     desktop_frame as desktop_frame,

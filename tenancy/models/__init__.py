@@ -1,7 +1,5 @@
 """Tenancy domain models, re-exported from domain submodules for backwards compatibility."""
 from ._helpers import (
-    _canonical_uuid_list as _canonical_uuid_list,
-    _is_uuid as _is_uuid,
     _retention_changed as _retention_changed,
     connection_label,
     default_model_key,
