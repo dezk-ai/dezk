@@ -3,23 +3,22 @@ name: Decision record gate
 # Require maintainer approval when a pull request adds, removes, renames, or
 # changes the Status line of a decision record (ADR 0311 section 4).
 # Routine edits to decision-record prose/details pass with agent review alone.
+# Maintainer review reruns live in adr-gate-rerun.yml so review events never emit a
+# skipped "Decision record gate" check run on the pull request head.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  pull_request_review:
-    types: [submitted, dismissed]
 
 permissions:
   contents: read
 
 concurrency:
-  group: adr-gate-${{ github.event.pull_request.number }}-${{ github.event_name == 'pull_request_review' && 'review' || 'pr' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: adr-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   gate:
     name: Decision record gate
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -42,6 +41,10 @@ jobs:
           python-version: '3.14'
       - name: Check decision records
         run: |
+          if [ ! -f scripts/check_adr_gate.py ]; then
+            echo "Decision record gate: scripts/check_adr_gate.py is not yet on the base branch; skipping bootstrap check."
+            exit 0
+          fi
           git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
           fetched=$(git rev-parse FETCH_HEAD)
           if [ "$fetched" != "$PR_HEAD" ]; then
@@ -49,40 +52,3 @@ jobs:
             exit 1
           fi
           python3 scripts/check_adr_gate.py
-
-  rerun-on-review:
-    name: Re-check decision record gate
-    if: >-
-      github.event_name == 'pull_request_review' &&
-      github.event.review.commit_id == github.event.pull_request.head.sha &&
-      github.event.review.user.type == 'User' &&
-      contains(fromJSON('["OWNER","MEMBER"]'), github.event.review.author_association)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      REPO: ${{ github.repository }}
-      PR_HEAD: ${{ github.event.pull_request.head.sha }}
-      REVIEW_ACTION: ${{ github.event.action }}
-      REVIEW_STATE: ${{ github.event.review.state }}
-    steps:
-      - name: Rerun gate workflow if verdict changed
-        run: |
-          run_info=$(gh api "repos/$REPO/actions/workflows/adr-gate.yml/runs?head_sha=$PR_HEAD&event=pull_request&per_page=100" \
-            --jq '[.workflow_runs[]] | sort_by(.created_at, .id) | last | if . then "\(.id) \(.status) \(.conclusion // "")" else "" end')
-          if [ -z "$run_info" ]; then
-            echo "No Decision record gate run found for $PR_HEAD."
-            exit 0
-          fi
-          read -r run_id run_status run_conclusion <<< "$run_info"
-          echo "Latest Decision record gate run $run_id: status=$run_status conclusion=$run_conclusion (review $REVIEW_ACTION/$REVIEW_STATE)."
-          if [ "$run_status" != "completed" ]; then
-            exit 0
-          fi
-          if { [ "$REVIEW_ACTION" = "submitted" ] && [ "$REVIEW_STATE" = "approved" ] && [ "$run_conclusion" = "failure" ]; } || \
-             { { [ "$REVIEW_ACTION" = "dismissed" ] || { [ "$REVIEW_ACTION" = "submitted" ] && [ "$REVIEW_STATE" = "changes_requested" ]; }; } && [ "$run_conclusion" = "success" ]; }; then
-            gh api -X POST "repos/$REPO/actions/runs/$run_id/rerun"
-            echo "Triggered rerun for Decision record gate run $run_id."
-          fi

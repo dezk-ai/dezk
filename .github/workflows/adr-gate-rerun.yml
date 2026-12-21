@@ -1,0 +1,58 @@
+name: Re-check decision record gate
+
+# Re-run adr-gate.yml when a human maintainer submits or dismisses a review on the current head.
+# Kept separate from adr-gate.yml so review events cannot emit a skipped "Decision record gate" check.
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  actions: read
+
+concurrency:
+  group: adr-gate-rerun-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  rerun-on-review:
+    name: Re-check decision record gate
+    if: >-
+      github.event.review.commit_id == github.event.pull_request.head.sha &&
+      github.event.review.user.type == 'User' &&
+      contains(fromJSON('["OWNER","MEMBER"]'), github.event.review.author_association)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      REVIEW_ACTION: ${{ github.event.action }}
+      REVIEW_STATE: ${{ github.event.review.state }}
+    steps:
+      - name: Rerun gate workflow if verdict changed
+        run: |
+          for attempt in $(seq 1 12); do
+            run_info=$(gh api "repos/$REPO/actions/workflows/adr-gate.yml/runs?head_sha=$PR_HEAD&event=pull_request&per_page=100" \
+              --jq '[.workflow_runs[]] | sort_by(.created_at, .id) | last | if . then "\(.id) \(.status) \(.conclusion // "")" else "" end')
+            if [ -z "$run_info" ]; then
+              echo "No Decision record gate run found for $PR_HEAD."
+              exit 0
+            fi
+            read -r run_id run_status run_conclusion <<< "$run_info"
+            echo "Latest Decision record gate run $run_id (attempt $attempt): status=$run_status conclusion=$run_conclusion (review $REVIEW_ACTION/$REVIEW_STATE)."
+            if [ "$run_status" = "completed" ]; then
+              break
+            fi
+            sleep 5
+          done
+          if [ "$run_status" != "completed" ]; then
+            echo "Decision record gate run $run_id did not finish within 60s (status=$run_status)."
+            exit 0
+          fi
+          if { [ "$REVIEW_ACTION" = "submitted" ] && [ "$REVIEW_STATE" = "approved" ] && [ "$run_conclusion" = "failure" ]; } || \
+             { { [ "$REVIEW_ACTION" = "dismissed" ] || { [ "$REVIEW_ACTION" = "submitted" ] && [ "$REVIEW_STATE" = "changes_requested" ]; }; } && [ "$run_conclusion" = "success" ]; }; then
+            gh api -X POST "repos/$REPO/actions/runs/$run_id/rerun"
+            echo "Triggered rerun for Decision record gate run $run_id."
+          fi

@@ -78,7 +78,11 @@ def body(reviewer, head, verdict, summary, rows):
 
 
 def should_enable_auto_merge(pull, repo):
-    """Return True if an approving agent review should arm squash auto-merge for ``pull``."""
+    """Return True if an approving agent review should arm squash auto-merge for ``pull``.
+
+    ``agent::hold`` must be added before approval; once auto-merge is enabled, adding the label later does not
+    disable it automatically unless another review run occurs.
+    """
     if pull.get('draft') or pull.get('auto_merge'):
         return False
     if ((pull.get('head') or {}).get('repo') or {}).get('full_name') != repo:
