@@ -29,8 +29,8 @@ class PostgreSQLWorkerRecords(PostgreSQLModelLedgerRecords):
         # ledger's counter lock while a policy or observation operation runs.
         super()._verify(db,True)
         rows=db.execute('SELECT tenant,subject,workspace,run,policy_capacity,next_gap_id, '
-            '(SELECT COALESCE(max(id),0) FROM observation_gaps WHERE store=%s) '
-            'FROM worker_configuration WHERE store=%s'+('' if readonly else ' FOR UPDATE'),(self.store,self.store)).fetchall()
+            f'(SELECT COALESCE(max(id),0) FROM {self._table("observation_gaps")} WHERE store=%s) '
+            f'FROM {self._table("worker_configuration")} WHERE store=%s'+('' if readonly else ' FOR UPDATE'),(self.store,self.store)).fetchall()
         expected=(self.owner['tenant'],self.owner['subject'],self.owner['workspace'],self.run,self.capacity)
         if (len(rows)!=1 or rows[0][:5]!=expected or type(rows[0][5]) is not int
                 or not 0<=rows[0][6]<=rows[0][5]<2**63):raise ProviderDenied(REFUSAL)
@@ -54,7 +54,7 @@ class PostgreSQLPolicyRecords(PostgreSQLWorkerRecords):
                     or self._borrowed_ledger is not None):
                 raise ProviderDenied(REFUSAL)
             ledger_records._check_thread()
-            fields = ('identity', 'store', 'admission_store', 'epoch', 'role', 'schema_version', '_thread')
+            fields = ('identity', 'store', 'admission_store', 'epoch', 'role', 'schema_version', '_schema', '_thread')
             if any(getattr(self, name) != getattr(ledger_records, name) for name in fields):
                 raise ProviderDenied(REFUSAL)
             profile = self.connect.profile

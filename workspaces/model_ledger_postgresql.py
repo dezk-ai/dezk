@@ -36,10 +36,46 @@ def record_row(cursor):
     return lambda values: Record(columns, values)
 
 
+class _RewritingCursor:
+    _SAFE_ATTRS = frozenset({'fetchone', 'fetchall', 'fetchmany', 'rowcount', 'description', 'close'})
+
+    def __init__(self, cursor, prepare):
+        self._cursor = cursor
+        self._prepare = prepare
+
+    def execute(self, statement, parameters=None, **kwargs):
+        rewritten = self._prepare(statement)
+        if parameters is None:
+            return self._cursor.execute(rewritten, **kwargs)
+        return self._cursor.execute(rewritten, parameters, **kwargs)
+
+    def executemany(self, statement, params_seq, **kwargs):
+        return self._cursor.executemany(self._prepare(statement), params_seq, **kwargs)
+
+    def __iter__(self):
+        return iter(self._cursor)
+
+    def __getattr__(self, name):
+        if name in self._SAFE_ATTRS:
+            return getattr(self._cursor, name)
+        raise AttributeError(name)
+
+
 class PostgreSQLModelLedgerRecords:
     # Shared operations only; current adapters supply the generated schema policy.
     schema_version = 2
     schema_policy = None
+    _schema = 'model_ledger'
+    _table_prefix = ''
+
+    def _table(self, name):
+        return f'{self._table_prefix}{name}'
+
+    def _verify_schema(self, db):
+        verify_service_schema_once(db, self.role, self.schema_policy, (self.identity, self.epoch))
+
+    def _prepare_query(self, statement):
+        return statement
     def __init__(self, connect, *, database_identity, store, runtime_role, epoch=1, admission_store=None):
         if self.schema_policy is None:
             raise ProviderDenied(REFUSAL)
@@ -84,7 +120,7 @@ class PostgreSQLModelLedgerRecords:
             db.isolation_level = IsolationLevel.READ_COMMITTED
             db.read_only = True if readonly else None
             with db.transaction():
-                db.execute(transaction_settings('model_ledger'))
+                db.execute(transaction_settings(self._schema))
                 self._verify(db,readonly)
                 yield db
             reusable = True
@@ -107,9 +143,11 @@ class PostgreSQLModelLedgerRecords:
         self._check_thread()
         if self.closed or write and self._db is None: raise ProviderDenied(REFUSAL)
         if self._db is not None:
-            with self._db.cursor(row_factory=record_row) as cursor: yield cursor
+            with self._db.cursor(row_factory=record_row) as cursor:
+                yield _RewritingCursor(cursor, self._prepare_query) if self._table_prefix else cursor
         else:
-            with self._session(readonly=True) as db,db.cursor(row_factory=record_row) as cursor: yield cursor
+            with self._session(readonly=True) as db,db.cursor(row_factory=record_row) as cursor:
+                yield _RewritingCursor(cursor, self._prepare_query) if self._table_prefix else cursor
 
     def check_profile(self, tenant, units, attempt_limit):
         with self._operation(write=False) as db:
@@ -320,19 +358,20 @@ class PostgreSQLModelLedgerRecords:
     def _verify_admission(self, db):
         if self.admission_store is None:
             return  # Isolated pre-provisioned backend; live factories always bind the anchor.
+        cfg = self._table('configuration')
         row = db.execute('SELECT database_identity,schema_version,epoch,runtime_role,'
             'next_review_position,next_outbox_position,next_round_position '
-            'FROM configuration WHERE store=%s',(self.admission_store,)).fetchall()
+            f'FROM {cfg} WHERE store=%s',(self.admission_store,)).fetchall()
         if row != [(self.identity,self.schema_version,self.epoch,self.role,0,0,0)]: raise ProviderDenied(REFUSAL)
-        occupied = db.execute('SELECT EXISTS(SELECT 1 FROM budget WHERE store=%s) '
-            'OR EXISTS(SELECT 1 FROM calls WHERE store=%s) '
-            'OR EXISTS(SELECT 1 FROM round_turns WHERE store=%s) '
-            'OR EXISTS(SELECT 1 FROM rounds WHERE store=%s) '
-            'OR EXISTS(SELECT 1 FROM performance_outbox WHERE store=%s) '
-            'OR EXISTS(SELECT 1 FROM round_tool_reviews WHERE store=%s) '
-            'OR EXISTS(SELECT 1 FROM browser_call_attempts WHERE store=%s)',(self.admission_store,)*7).fetchone()[0]
+        occupied = db.execute(f'SELECT EXISTS(SELECT 1 FROM {self._table("budget")} WHERE store=%s) '
+            f'OR EXISTS(SELECT 1 FROM {self._table("calls")} WHERE store=%s) '
+            f'OR EXISTS(SELECT 1 FROM {self._table("round_turns")} WHERE store=%s) '
+            f'OR EXISTS(SELECT 1 FROM {self._table("rounds")} WHERE store=%s) '
+            f'OR EXISTS(SELECT 1 FROM {self._table("performance_outbox")} WHERE store=%s) '
+            f'OR EXISTS(SELECT 1 FROM {self._table("round_tool_reviews")} WHERE store=%s) '
+            f'OR EXISTS(SELECT 1 FROM {self._table("browser_call_attempts")} WHERE store=%s)',(self.admission_store,)*7).fetchone()[0]
         for table in ('worker_configuration','policy_decisions','observation_generations','observation_batches','observation_gaps'):
-            if db.execute(f'SELECT 1 FROM {table} WHERE store=%s LIMIT 1',(self.admission_store,)).fetchone():occupied=True
+            if db.execute(f'SELECT 1 FROM {self._table(table)} WHERE store=%s LIMIT 1',(self.admission_store,)).fetchone():occupied=True
         if occupied: raise ProviderDenied(REFUSAL)
 
     def _verify(self, db, readonly):
@@ -340,16 +379,17 @@ class PostgreSQLModelLedgerRecords:
         # which the constructor opens; supported schema and grant changes stop
         # the services. The configuration row, its epoch and counters and the
         # anchor binding stay checked in each transaction, in one statement.
-        verify_service_schema_once(db, self.role, self.schema_policy, (self.identity, self.epoch))
+        self._verify_schema(db)
+        cfg = self._table('configuration')
         anchor = ('' if self.admission_store is None else
-            ', (SELECT (database_identity,schema_version,epoch,runtime_role)=(%s,%s,%s,%s) FROM configuration WHERE store=%s)')
+            f', (SELECT (database_identity,schema_version,epoch,runtime_role)=(%s,%s,%s,%s) FROM {cfg} WHERE store=%s)')
         values = (() if self.admission_store is None else
             (self.identity,self.schema_version,self.epoch,self.role,self.admission_store))
         rows = db.execute('SELECT database_identity,schema_version,epoch,runtime_role,next_review_position,next_outbox_position,next_round_position, '
-            '(SELECT COALESCE(max(position),0) FROM round_tool_reviews WHERE store=%s), '
-            '(SELECT COALESCE(max(position),0) FROM performance_outbox WHERE store=%s), '
-            '(SELECT COALESCE(max(position),0) FROM rounds WHERE store=%s)'+anchor+' '
-            'FROM configuration WHERE store=%s'+('' if readonly else ' FOR UPDATE'),(self.store,self.store,self.store,*values,self.store)).fetchall()
+            f'(SELECT COALESCE(max(position),0) FROM {self._table("round_tool_reviews")} WHERE store=%s), '
+            f'(SELECT COALESCE(max(position),0) FROM {self._table("performance_outbox")} WHERE store=%s), '
+            f'(SELECT COALESCE(max(position),0) FROM {self._table("rounds")} WHERE store=%s)'+anchor+' '
+            f'FROM {cfg} WHERE store=%s'+('' if readonly else ' FOR UPDATE'),(self.store,self.store,self.store,*values,self.store)).fetchall()
         if (len(rows)!=1 or rows[0][:4]!=(self.identity,self.schema_version,self.epoch,self.role)
                 or any(type(n) is not int or not 0<=n<2**63 for n in rows[0][4:10])
                 or rows[0][7]>rows[0][4] or rows[0][8]>rows[0][5] or rows[0][9]>rows[0][6]

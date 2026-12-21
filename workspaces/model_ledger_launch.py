@@ -97,11 +97,20 @@ class SelectedModelLedger:
     def __init__(self,ledger,factory,guard):self.ledger,self.factory,self.guard=ledger,factory,guard
     def __getattr__(self,name):return getattr(self.ledger,name)
     def open_worker_state(self,*,owner,run,capacity):
-        from .service_schema_current import CurrentPolicyRecords, CurrentWorkerObservationRecords
+        from .service_schema_current import (
+            CurrentPolicyRecords,
+            CurrentWorkerObservationRecords,
+            UnifiedModelLedgerRecords,
+            UnifiedPolicyRecords,
+            UnifiedWorkerObservationRecords,
+        )
         from .policy_decision import PolicyDecisionStore
         from .observations import ObservationLedger
         profile=self.factory.profile
-        policy_type, observation_type = CurrentPolicyRecords, CurrentWorkerObservationRecords
+        if isinstance(self.ledger.records, UnifiedModelLedgerRecords):
+            policy_type, observation_type = UnifiedPolicyRecords, UnifiedWorkerObservationRecords
+        else:
+            policy_type, observation_type = CurrentPolicyRecords, CurrentWorkerObservationRecords
         args=dict(owner=owner,run=run,capacity=capacity,database_identity=profile.database_identity,
             store=str(self.ledger.records.store),admission_store=profile.store,runtime_role=profile.user,epoch=profile.epoch)
         policy=observation=None
@@ -225,7 +234,7 @@ def allocate_namespace(operator,factory,allocation_root,*,owner,run,source_relea
             try:
                 backend.check_profile(owner['tenant'],'tokens',MODEL_ATTEMPT_LIMIT)
                 with backend._session(readonly=True) as db:
-                    configured=db.execute('SELECT tenant,subject,workspace,run,policy_capacity FROM worker_configuration WHERE store=%s',(namespace,)).fetchall()
+                    configured=db.execute(f"SELECT tenant,subject,workspace,run,policy_capacity FROM {backend._table('worker_configuration')} WHERE store=%s",(namespace,)).fetchall()
                     if configured!=[(owner['tenant'],owner['subject'],owner['workspace'],run,8*MODEL_ATTEMPT_LIMIT)]:raise ValueError
             finally:backend.close()
             _same_or_publish(directory/'reserved-outcome.json',unknown)

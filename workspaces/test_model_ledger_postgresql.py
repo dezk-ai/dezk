@@ -397,3 +397,327 @@ class ModelLedgerPostgreSQLTests(ModelBrokerV2Fixture):
                 raise RuntimeError('rollback')
         self.assertEqual(tuple(self.ledger.records.budget()),(100000,10))
         with self.assertRaises(ProviderDenied):self.ledger.records.debit_budget((1,))
+
+        import hashlib
+        import json
+        import os
+        from pathlib import Path
+        import tempfile
+        from testing.postgresql_test_support import create_database
+        from testing.unified_node_schema_test_support import model_ledger_ddl
+        from .model_ledger_database import ModelLedgerConnectionFactory
+        from .model_ledger_launch import (
+            MODEL_ATTEMPT_LIMIT,
+            _attach_namespace,
+            allocate_namespace,
+            failure,
+            open_model_ledger,
+        )
+        from .model_ledger_namespace import _detect_operator_unified
+        from .model_ledger_source import ModelLedgerSourceGuard
+        from .namespace_retirement import NamespaceLifecycle, acknowledge_model
+        from .runtime_postgresql_schema import detect_unified_service_schema, forget_verified_schemas
+        from .service_schema_current import (
+            CurrentModelLedgerRecords,
+            UnifiedModelLedgerRecords,
+            UnifiedPolicyRecords,
+            UnifiedWorkerObservationRecords,
+            _MODEL_LEDGER_TABLES,
+        )
+        from .test_namespace_retirement import Authority
+
+        def _connect(role, dbname):
+            params = self.params | dict(user=role, password=self.password, dbname=dbname, autocommit=True, connect_timeout=5)
+            if ca := dezk_env.get('DEZK_TEST_POSTGRESQL_CA'):
+                params |= dict(sslmode='verify-full', sslrootcert=ca, require_auth='scram-sha-256')
+            return psycopg.connect(**params)
+
+        self.assertFalse(detect_unified_service_schema(
+            lambda: _connect(self.role, self.database),
+            target_schema='broker',
+            target_table='model_ledger_configuration',
+            legacy_schema='model_ledger',
+            legacy_table='configuration',
+            refusal=CurrentModelLedgerRecords.schema_policy.refusal,
+        ))
+
+        u_db = 'u_ml_' + uuid4().hex
+        u_rt_1 = 'u_ml_r1_' + uuid4().hex[:12]
+        u_rt_2 = 'u_ml_r2_' + uuid4().hex[:12]
+        u_op_1 = 'u_ml_o1_' + uuid4().hex[:12]
+        u_op_2 = 'u_ml_o2_' + uuid4().hex[:12]
+        u_none = 'u_ml_no_' + uuid4().hex[:12]
+        u_anchor_1 = str(uuid4())
+        u_anchor_2 = str(uuid4())
+        self.admin.execute(create_database(u_db))
+        for role in (u_rt_1, u_rt_2, u_op_1, u_op_2, u_none):
+            self.admin.execute(
+                sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION').format(
+                    sql.Identifier(role), sql.Literal(self.password),
+                )
+            )
+
+        def _cleanup_unified_ml():
+            self.admin.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(u_db)))
+            for role in (u_rt_1, u_rt_2, u_op_1, u_op_2, u_none):
+                self.admin.execute(sql.SQL('DROP ROLE IF EXISTS {}').format(sql.Identifier(role)))
+
+        self.addCleanup(_cleanup_unified_ml)
+
+        with psycopg.connect(**(self.params | dict(dbname=u_db, autocommit=True))) as setup_db:
+            setup_db.execute(sql.SQL('REVOKE ALL ON DATABASE {} FROM PUBLIC').format(sql.Identifier(u_db)))
+            setup_db.execute('REVOKE ALL ON SCHEMA public FROM PUBLIC')
+            setup_db.execute('CREATE SCHEMA broker')
+            setup_db.execute('REVOKE ALL ON SCHEMA broker FROM PUBLIC')
+            for stmt in model_ledger_ddl():
+                setup_db.execute(stmt)
+            for table in sorted(_MODEL_LEDGER_TABLES):
+                setup_db.execute(f'ALTER TABLE broker.model_ledger_{table} ENABLE ROW LEVEL SECURITY')
+                setup_db.execute(f'ALTER TABLE broker.model_ledger_{table} FORCE ROW LEVEL SECURITY')
+            setup_db.execute(
+                'CREATE POLICY model_ledger_configuration_role_isolation ON broker.model_ledger_configuration '
+                'AS PERMISSIVE FOR ALL USING (runtime_role = current_user OR operator_role = current_user) '
+                'WITH CHECK (runtime_role = current_user OR operator_role = current_user)'
+            )
+            for table in sorted(_MODEL_LEDGER_TABLES):
+                if table == 'configuration':
+                    continue
+                setup_db.execute(
+                    f'CREATE POLICY model_ledger_{table}_role_isolation ON broker.model_ledger_{table} '
+                    f'AS PERMISSIVE FOR ALL '
+                    f'USING (EXISTS (SELECT 1 FROM broker.model_ledger_configuration cfg '
+                    f'WHERE (current_user = cfg.runtime_role OR current_user = cfg.operator_role) '
+                    f'AND cfg.store = broker.model_ledger_{table}.store)) '
+                    f'WITH CHECK (EXISTS (SELECT 1 FROM broker.model_ledger_configuration cfg '
+                    f'WHERE (current_user = cfg.runtime_role OR current_user = cfg.operator_role) '
+                    f'AND cfg.store = broker.model_ledger_{table}.store))'
+                )
+            setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(u_none)))
+            for role in (u_rt_1, u_rt_2):
+                setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(role)))
+                setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA broker TO {}').format(sql.Identifier(role)))
+                for table in _MODEL_LEDGER_TABLES:
+                    rights = sorted(CurrentModelLedgerRecords.schema_policy.table_privileges[table])
+                    if rights:
+                        setup_db.execute(
+                            sql.SQL(f'GRANT {", ".join(rights)} ON broker.model_ledger_{table} TO {{}}').format(sql.Identifier(role))
+                        )
+                    updates = sorted(CurrentModelLedgerRecords.schema_policy.updates[table])
+                    if updates:
+                        setup_db.execute(
+                            sql.SQL(f'GRANT UPDATE ({", ".join(updates)}) ON broker.model_ledger_{table} TO {{}}').format(sql.Identifier(role))
+                        )
+            for op_role in (u_op_1, u_op_2):
+                setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(op_role)))
+                setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA broker TO {}').format(sql.Identifier(op_role)))
+                for table in _MODEL_LEDGER_TABLES:
+                    setup_db.execute(
+                        sql.SQL(f'GRANT SELECT ON broker.model_ledger_{table} TO {{}}').format(sql.Identifier(op_role))
+                    )
+                for table in ('configuration', 'budget', 'worker_configuration'):
+                    setup_db.execute(
+                        sql.SQL(f'GRANT INSERT ON broker.model_ledger_{table} TO {{}}').format(sql.Identifier(op_role))
+                    )
+                setup_db.execute(
+                    sql.SQL('GRANT UPDATE ON broker.model_ledger_configuration TO {}').format(sql.Identifier(op_role))
+                )
+            for anchor, role, op_role in ((u_anchor_1, u_rt_1, u_op_1), (u_anchor_2, u_rt_2, u_op_2)):
+                setup_db.execute(
+                    'INSERT INTO broker.model_ledger_configuration(store,database_identity,schema_version,epoch,runtime_role,operator_role) '
+                    'VALUES(%s,%s,2,1,%s,%s)',
+                    (anchor, self.identity, role, op_role),
+                )
+
+            # Fail closed on neither and on mixed legacy+unified grants.
+            with self.assertRaises(ProviderDenied):
+                detect_unified_service_schema(
+                    lambda: _connect(u_none, u_db),
+                    target_schema='broker', target_table='model_ledger_configuration',
+                    legacy_schema='model_ledger', legacy_table='configuration',
+                    refusal=CurrentModelLedgerRecords.schema_policy.refusal,
+                )
+            with _connect(u_none, u_db) as none_db:
+                with self.assertRaises(ValueError):
+                    _detect_operator_unified(none_db)
+            setup_db.execute('CREATE SCHEMA model_ledger')
+            setup_db.execute('CREATE TABLE model_ledger.configuration (store UUID NOT NULL PRIMARY KEY)')
+            setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA model_ledger TO {}, {}').format(sql.Identifier(u_rt_1), sql.Identifier(u_op_1)))
+            setup_db.execute(sql.SQL('GRANT SELECT ON model_ledger.configuration TO {}, {}').format(sql.Identifier(u_rt_1), sql.Identifier(u_op_1)))
+            try:
+                with self.assertRaises(ProviderDenied):
+                    detect_unified_service_schema(
+                        lambda: _connect(u_rt_1, u_db),
+                        target_schema='broker', target_table='model_ledger_configuration',
+                        legacy_schema='model_ledger', legacy_table='configuration',
+                        refusal=CurrentModelLedgerRecords.schema_policy.refusal,
+                    )
+                with _connect(u_op_1, u_db) as mix_op_db:
+                    with self.assertRaises(ValueError):
+                        _detect_operator_unified(mix_op_db)
+            finally:
+                setup_db.execute('DROP SCHEMA model_ledger CASCADE')
+
+        self.assertTrue(detect_unified_service_schema(
+            lambda: _connect(u_rt_1, u_db),
+            target_schema='broker', target_table='model_ledger_configuration',
+            legacy_schema='model_ledger', legacy_table='configuration',
+            refusal=CurrentModelLedgerRecords.schema_policy.refusal,
+        ))
+        self.assertTrue(detect_unified_service_schema(
+            lambda: _connect(u_rt_2, u_db),
+            target_schema='broker', target_table='model_ledger_configuration',
+            legacy_schema='model_ledger', legacy_table='configuration',
+            refusal=CurrentModelLedgerRecords.schema_policy.refusal,
+        ))
+
+        with tempfile.TemporaryDirectory() as td:
+            from .test_network_observation_database import synthetic_root_metadata
+            root = Path(td)
+            private_dir = root / 'operator'
+            private_dir.mkdir(mode=0o700)
+            ca_file = private_dir / 'ca.crt'
+            ca_env = dezk_env.get('DEZK_TEST_POSTGRESQL_CA')
+            ca_file.write_bytes(Path(ca_env).read_bytes() if ca_env else b'unused')
+            ca_file.chmod(0o644)
+            budget_dir = root / f'{self.identity}-{u_anchor_1}-1'
+            budget_dir.mkdir(mode=0o700)
+            for slot_idx in range(2):
+                (budget_dir / str(slot_idx)).touch(mode=0o600)
+            prof_path = private_dir / 'model-ledger.json'
+            prof_doc = {
+                'schema': 1, 'schema_version': 2, 'service': 'model-ledger',
+                'database': u_db, 'user': u_rt_1, 'password': self.password,
+                'host': '127.0.0.1', 'port': int(self.params['port']),
+                'sslrootcert': str(ca_file), 'database_identity': self.identity,
+                'store': u_anchor_1, 'epoch': 1, 'budget_directory': str(budget_dir),
+            }
+            prof_path.write_text(json.dumps(prof_doc, sort_keys=True))
+            prof_path.chmod(0o600)
+            self.enterContext(synthetic_root_metadata(private_dir))
+            if not ca_env or self.params.get('host', '127.0.0.1') != '127.0.0.1':
+                from .runtime_postgresql_primitives import _BudgetedConnection
+                original_budgeted_connect = _BudgetedConnection.connect
+
+                def _ci_connect(**kwargs):
+                    extra = (
+                        {}
+                        if not ca_env
+                        else {
+                            'sslmode': 'verify-full',
+                            'sslrootcert': kwargs['sslrootcert'],
+                            'require_auth': 'scram-sha-256',
+                        }
+                    )
+                    return original_budgeted_connect(
+                        **(
+                            self.params
+                            | dict(
+                                user=kwargs['user'],
+                                password=kwargs['password'],
+                                dbname=kwargs['dbname'],
+                                autocommit=kwargs.get('autocommit', True),
+                                connect_timeout=kwargs.get('connect_timeout', 2),
+                                application_name=kwargs.get('application_name', ''),
+                            )
+                            | extra
+                        )
+                    )
+
+                self.enterContext(
+                    patch(
+                        'workspaces.runtime_postgresql_primitives._BudgetedConnection.connect',
+                        side_effect=_ci_connect,
+                    )
+                )
+            prof_fd = os.open(prof_path, os.O_RDONLY | os.O_CLOEXEC)
+            self.addCleanup(os.close, prof_fd)
+            forget_verified_schemas()
+            factory = ModelLedgerConnectionFactory(prof_fd, expected_uid=os.getuid())
+            self.addCleanup(factory.close)
+            self.assertTrue(factory.is_unified())
+
+            alloc_root = private_dir / 'allocations'
+            alloc_root.mkdir(mode=0o700)
+            worker_root = root / 'worker'
+            worker_root.mkdir(mode=0o700)
+            u_owner = {k: str(uuid4()) for k in ('tenant', 'subject', 'workspace')}
+            u_run = str(uuid4())
+            (worker_root / 'runs').mkdir(mode=0o700)
+            (worker_root / 'runs' / u_run).mkdir(mode=0o700)
+            u_source = worker_root / 'runs' / u_run / 'model.db'
+            with _connect(u_op_1, u_db) as op_conn_1, patch('os.geteuid', return_value=0):
+                allocation = allocate_namespace(
+                    op_conn_1, factory, alloc_root,
+                    owner=u_owner, run=u_run, source_release='a' * 40, operator_identity='operator:fixture',
+                )
+                with failure(), ModelLedgerSourceGuard(
+                    u_source, service_uid=factory.expected_uid, exclusive=True, allow_selected=True,
+                ):
+                    selected_sha = _attach_namespace(u_source, factory, allocation, owner=u_owner, run=u_run)
+
+            def _open_desc():
+                return os.open(prof_path, os.O_RDONLY)
+
+            d1 = _open_desc()
+            selected = open_model_ledger(worker_root, dict(owner=u_owner, run=u_run), dict(profile_fd=d1, selection_sha256=selected_sha))
+            self.addCleanup(selected.close)
+            try:
+                os.close(d1)
+            except OSError:
+                pass
+            self.assertIsInstance(selected.ledger.records, UnifiedModelLedgerRecords)
+            pol_store, obs_ledger = selected.open_worker_state(owner=u_owner, run=u_run, capacity=8 * MODEL_ATTEMPT_LIMIT)
+            self.addCleanup(pol_store.close)
+            self.addCleanup(obs_ledger.close)
+            self.assertIsInstance(pol_store.records, UnifiedPolicyRecords)
+            self.assertIsInstance(obs_ledger.records, UnifiedWorkerObservationRecords)
+
+            u_msg = str(uuid4())
+            u_req = str(uuid4())
+            u_evt = 'evt-' + uuid4().hex
+            u_digest = hashlib.sha256(b'u-ml').hexdigest()
+            u_binding = json.dumps({'owner': u_owner, 'run': u_run, 'message': u_msg}, sort_keys=True, separators=(',', ':'))
+            round_req = {'schema': 2, 'operation': 'model.respond', 'round': 1, 'request': u_req}
+            round_req_digest = ModelLedger.round_request(round_req)[2]
+            with selected.transaction():
+                with pol_store.records.read_with_ledger(selected.ledger.records):
+                    self.assertIsNone(pol_store.records.policy_row('pol-1'))
+                selected.records.insert_call((u_owner['subject'], u_msg, u_binding, 'req1', 'prof', u_digest, 50, u_evt))
+                selected.records.finish_call(('completed', json.dumps({'input_tokens': 5, 'output_tokens': 2}), 7, u_owner['subject'], u_msg))
+                selected.records.insert_turn((u_owner['subject'], u_msg, u_binding, 'prof', None, 8, 1))
+                selected.records.insert_round((u_owner['subject'], u_msg, 1, u_binding, u_req, round_req_digest, 'prof', u_digest, 50, u_evt, 0, None, None, '[]', '[]', None, None, None))
+                selected.records.finish_round(('completed', json.dumps({'input_tokens': 5, 'output_tokens': 2}), 7, '[]', 0, None, None, None, None, None, u_owner['subject'], u_msg, 1))
+                selected.records.advance_turn((2, 'completed', u_owner['subject'], u_msg))
+                selected.records.insert_tool_review((u_owner['subject'], u_msg, 1, 'c1', u_digest, u_digest, u_digest, 1, 1, 'allow', 'host', u_digest, 1))
+
+            with pol_store.records.transaction():
+                pol_store.records.policy_insert(('pol-1', json.dumps({'owner': u_owner, 'run': u_run}), u_digest, 100.0))
+                pol_store.records.policy_finish((json.dumps({'state': 'completed'}), 'pol-1'))
+            with obs_ledger.records.transaction():
+                obs_ledger.records.insert_generation((1, u_run, 10.0, 5.0, 0))
+                obs_ledger.records.fence_generation(1)
+                obs_ledger.records.insert_batch((1, 1, 1, 10.0, '[]', 11.0, 0))
+
+            finish_frame = {'action': 'finish', 'event': u_evt, 'outcome': 'completed', 'usage': {'input_tokens': 5, 'output_tokens': 2}}
+            acknowledge_model(selected.ledger.records, subject=u_owner['subject'], message=u_msg, binding=u_binding, request=round_req, frame=finish_frame)
+            acknowledge_model(selected.ledger.records, subject=u_owner['subject'], message=u_msg, binding=u_binding, request={'schema': 1, 'operation': 'model.respond', 'request': 'req1'}, frame=finish_frame)
+
+            # Cross-role RLS isolation: store-2 runtime and operator roles see 0 rows of store-1.
+            for other_role in (u_rt_2, u_op_2):
+                with _connect(other_role, u_db) as other_conn:
+                    self.assertEqual(other_conn.execute('SELECT count(*) FROM broker.model_ledger_configuration').fetchone()[0], 1)
+                    self.assertEqual(other_conn.execute('SELECT count(*) FROM broker.model_ledger_rounds').fetchone()[0], 0)
+                    self.assertEqual(other_conn.execute('SELECT count(*) FROM broker.model_ledger_worker_configuration').fetchone()[0], 0)
+
+            # NamespaceLifecycle close + bounded cleanup retire unified tables cleanly.
+            lifecycle = NamespaceLifecycle(selected.ledger.records, owner=u_owner, run=u_run)
+            with patch('workspaces.namespace_retirement.timestamp', return_value=1000.0):
+                self.assertEqual(lifecycle.close_namespace().state.value, 'closed')
+            with patch('workspaces.namespace_retirement.timestamp', return_value=87401.0):
+                res = lifecycle.cleanup(Authority(), page=1, limit=128)
+            self.assertTrue(res.retired)
+            with _connect(u_rt_1, u_db) as rt1_conn:
+                self.assertEqual(
+                    rt1_conn.execute('SELECT count(*) FROM broker.model_ledger_rounds WHERE store = %s', (allocation['namespace'],)).fetchone()[0],
+                    0,
+                )

@@ -7,7 +7,7 @@ from functools import cache
 import logging
 import re
 
-from . import reviewer_execution_schema_generated
+from . import model_ledger_schema_generated, reviewer_execution_schema_generated
 
 from .errors import ProviderDenied
 from .model_worker_store_postgresql import PostgreSQLPolicyRecords, PostgreSQLObservationRecords
@@ -109,6 +109,123 @@ class CurrentModelLedgerRecords(PostgreSQLModelLedgerRecords):
 
     schema_version = 2
     schema_policy = policy('model_ledger')
+
+
+_MODEL_LEDGER_TABLES = tuple(sorted(model_ledger_schema_generated.COLUMNS))
+_MODEL_LEDGER_CHILD_TABLES = tuple(t for t in _MODEL_LEDGER_TABLES if t != 'configuration')
+_MODEL_LEDGER_TABLE_PATTERN = re.compile(
+    r"('(?:''|[^'])*')|(\b(?:FROM|JOIN|UPDATE|INTO)\s+)(?:model_ledger\.)?("
+    + '|'.join(_MODEL_LEDGER_TABLES)
+    + r')\b',
+    re.IGNORECASE,
+)
+
+
+@cache
+def _rewrite_model_ledger_sql(statement):
+    """Rewrite legacy model_ledger SQL table names to store-scoped ``broker.model_ledger_*``."""
+    return _MODEL_LEDGER_TABLE_PATTERN.sub(
+        lambda match: (
+            match.group(1)
+            if match.group(1) is not None
+            else match.group(2) + 'broker.model_ledger_' + match.group(3).lower()
+        ),
+        statement,
+    )
+
+
+def _model_ledger_child_policy(table):
+    expr = (
+        f'(EXISTS ( SELECT 1 FROM model_ledger_configuration cfg '
+        f'WHERE (((CURRENT_USER = cfg.runtime_role) OR (CURRENT_USER = cfg.operator_role)) '
+        f'AND (cfg.store = model_ledger_{table}.store))))'
+    )
+    return (
+        f'model_ledger_{table}',
+        f'model_ledger_{table}_role_isolation',
+        'PERMISSIVE',
+        '{public}',
+        'ALL',
+        expr,
+        expr,
+    )
+
+
+_UNIFIED_MODEL_LEDGER_SPEC = UnifiedServiceSchemaSpec(
+    target_schema='broker',
+    legacy_schema='model_ledger',
+    columns={
+        f'model_ledger_{table}': (
+            model_ledger_schema_generated.COLUMNS[table] + (('operator_role', 'text', True),)
+            if table == 'configuration'
+            else model_ledger_schema_generated.COLUMNS[table]
+        )
+        for table in _MODEL_LEDGER_TABLES
+    },
+    table_privileges={
+        f'model_ledger_{table}': CurrentModelLedgerRecords.schema_policy.table_privileges[table]
+        for table in _MODEL_LEDGER_TABLES
+    },
+    updates={
+        f'model_ledger_{table}': CurrentModelLedgerRecords.schema_policy.updates[table]
+        for table in _MODEL_LEDGER_TABLES
+    },
+    policies=(
+        *((
+            _model_ledger_child_policy(table)
+            for table in sorted(_MODEL_LEDGER_CHILD_TABLES)
+            if table < 'configuration'
+        )),
+        (
+            'model_ledger_configuration',
+            'model_ledger_configuration_role_isolation',
+            'PERMISSIVE',
+            '{public}',
+            'ALL',
+            '((runtime_role = CURRENT_USER) OR (operator_role = CURRENT_USER))',
+            '((runtime_role = CURRENT_USER) OR (operator_role = CURRENT_USER))',
+        ),
+        *((
+            _model_ledger_child_policy(table)
+            for table in sorted(_MODEL_LEDGER_CHILD_TABLES)
+            if table > 'configuration'
+        )),
+    ),
+    checked_functions=(
+        'model_ledger_preserve_binding',
+        'model_ledger_preserve_worker_binding',
+        'model_ledger_preserve_namespace_lifecycle',
+        'model_ledger_preserve_audit_acknowledgement',
+        'model_ledger_require_delete_phase',
+    ),
+    executable_functions=(),
+    triggers=tuple(
+        sorted(
+            (f'model_ledger_{table}', enabled, f'model_ledger_{proc}', secdef)
+            for table, enabled, proc, secdef in model_ledger_schema_generated.TRIGGERS
+        )
+    ),
+    catalog_fingerprint='21cbcc9747724fad04ea46af7e7cf0755dbea5c25171d9d34a17963f019435c2',
+    refusal=MODEL_LEDGER_REFUSAL,
+)
+
+
+class _UnifiedModelLedgerMixin:
+    _schema = 'broker'
+    _table_prefix = 'broker.model_ledger_'
+    unified_schema_policy = _UNIFIED_MODEL_LEDGER_SPEC
+
+    def _verify_schema(self, db):
+        verify_unified_service_schema_once(
+            db, self.role, _UNIFIED_MODEL_LEDGER_SPEC, (self.identity, self.epoch),
+        )
+
+    def _prepare_query(self, statement):
+        return _rewrite_model_ledger_sql(statement)
+
+
+class UnifiedModelLedgerRecords(_UnifiedModelLedgerMixin, CurrentModelLedgerRecords):
+    """Unified ``broker.model_ledger_*`` adapter scoped by store RLS."""
 
 
 _REVIEWER_TABLE_PATTERN = re.compile(
@@ -350,3 +467,11 @@ class CurrentWorkerObservationRecords(PostgreSQLObservationRecords):
 
     schema_version = 2
     schema_policy = CurrentModelLedgerRecords.schema_policy
+
+
+class UnifiedPolicyRecords(_UnifiedModelLedgerMixin, CurrentPolicyRecords):
+    """Unified ``broker.model_ledger_*`` worker policy adapter scoped by store RLS."""
+
+
+class UnifiedWorkerObservationRecords(_UnifiedModelLedgerMixin, CurrentWorkerObservationRecords):
+    """Unified ``broker.model_ledger_*`` worker observation adapter scoped by store RLS."""

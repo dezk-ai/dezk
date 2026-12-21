@@ -567,3 +567,335 @@ def reviewer_execution_ddl():
         'node.reviewer_execution_preserve_namespace_lifecycle(), node.reviewer_execution_preserve_audit_acknowledgement(), '
         'node.reviewer_execution_require_delete_phase() FROM PUBLIC',
     )
+
+
+def model_ledger_ddl():
+    """Return DDL statements for unified ``broker.model_ledger_*`` tables, indexes, functions, and triggers."""
+    cfg_fk = (
+        'FOREIGN KEY (store) REFERENCES broker.model_ledger_configuration (store) '
+        'DEFERRABLE INITIALLY DEFERRED'
+    )
+    wrk_fk = (
+        'FOREIGN KEY (store) REFERENCES broker.model_ledger_worker_configuration (store) '
+        'DEFERRABLE INITIALLY DEFERRED'
+    )
+    statements = [
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_configuration ('
+        'store UUID NOT NULL PRIMARY KEY, '
+        'database_identity UUID NOT NULL, '
+        'schema_version SMALLINT NOT NULL, '
+        'epoch BIGINT NOT NULL, '
+        'runtime_role TEXT NOT NULL, '
+        'next_review_position BIGINT NOT NULL DEFAULT 0, '
+        'next_outbox_position BIGINT NOT NULL DEFAULT 0, '
+        'next_round_position BIGINT NOT NULL DEFAULT 0, '
+        'cleanup_acknowledged BOOLEAN NOT NULL DEFAULT TRUE, '
+        'cleanup_page BIGINT NOT NULL DEFAULT 0, '
+        'cleanup_result TEXT NULL, '
+        'closed_at DOUBLE PRECISION NULL, '
+        'retired_at DOUBLE PRECISION NULL, '
+        'operator_role TEXT NOT NULL DEFAULT current_user, '
+        'CONSTRAINT broker_ml_cfg_version CHECK (schema_version = 2), '
+        'CONSTRAINT broker_ml_cfg_epoch CHECK (epoch > 0), '
+        'CONSTRAINT broker_ml_cfg_rev CHECK (next_review_position >= 0), '
+        'CONSTRAINT broker_ml_cfg_outbox CHECK (next_outbox_position >= 0), '
+        'CONSTRAINT broker_ml_cfg_round CHECK (next_round_position >= 0), '
+        'CONSTRAINT broker_ml_cfg_page CHECK (cleanup_page >= 0), '
+        'CONSTRAINT broker_ml_cfg_lifecycle CHECK ((closed_at IS NULL AND retired_at IS NULL) '
+        'OR (closed_at >= 0.0 AND retired_at IS NULL) OR (closed_at >= 0.0 AND retired_at >= closed_at))'
+        ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_budget ('
+        'store UUID NOT NULL, '
+        'tenant TEXT NOT NULL, '
+        'available BIGINT NOT NULL, '
+        'units TEXT NOT NULL, '
+        'remaining BIGINT NULL, '
+        'limit_value BIGINT NULL, '
+        'CONSTRAINT broker_ml_budget_u0 UNIQUE (store), '
+        'CONSTRAINT broker_ml_budget_c0 CHECK (available >= 0), '
+        'CONSTRAINT broker_ml_budget_c1 CHECK (remaining >= 0 AND remaining <= limit_value), '
+        "CONSTRAINT broker_ml_budget_c2 CHECK (units = 'tokens'), "
+        'PRIMARY KEY (store, tenant), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_calls ('
+        'store UUID NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'message TEXT NOT NULL, '
+        'binding TEXT NOT NULL, '
+        'request TEXT NOT NULL, '
+        'profile TEXT NOT NULL, '
+        'context_digest TEXT NOT NULL, '
+        'reserved BIGINT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'audit_event TEXT NOT NULL, '
+        'usage TEXT NULL, '
+        'charged BIGINT NULL, '
+        'audit_acknowledgement TEXT NULL, '
+        'PRIMARY KEY (store, subject, message), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_round_turns ('
+        'store UUID NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'message TEXT NOT NULL, '
+        'binding TEXT NOT NULL, '
+        'profile TEXT NOT NULL, '
+        'expected_round BIGINT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'base_cursor BIGINT NULL, '
+        'round_limit BIGINT NOT NULL DEFAULT 8, '
+        'wrapup_round BIGINT NULL, '
+        'final_round BIGINT NULL, '
+        'correction_limit BIGINT NOT NULL DEFAULT 1, '
+        "previous_bindings TEXT NOT NULL DEFAULT '[]', "
+        'PRIMARY KEY (store, subject, message), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_rounds ('
+        'store UUID NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'message TEXT NOT NULL, '
+        'round_number BIGINT NOT NULL, '
+        'binding TEXT NOT NULL, '
+        'request TEXT NOT NULL, '
+        'request_digest TEXT NOT NULL, '
+        'profile TEXT NOT NULL, '
+        'payload_digest TEXT NOT NULL, '
+        'reserved BIGINT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'audit_event TEXT NOT NULL, '
+        'usage TEXT NULL, '
+        'charged BIGINT NULL, '
+        'base_cursor BIGINT NULL, '
+        'transcript_start BIGINT NULL, '
+        'transcript_end BIGINT NULL, '
+        'declarations TEXT NULL, '
+        'declarations_digest TEXT NULL, '
+        'observed_calls TEXT NULL, '
+        'observed_call_count BIGINT NULL, '
+        'input_receipts TEXT NULL, '
+        'observation_start BIGINT NULL, '
+        'observation_end BIGINT NULL, '
+        'observation_receipts TEXT NULL, '
+        'receipt_digests TEXT NULL, '
+        'performance_schema BIGINT NOT NULL DEFAULT 1, '
+        'performance_deployment TEXT NULL, '
+        'terminal_diagnostic TEXT NULL, '
+        'timings TEXT NULL, '
+        'kind TEXT NULL, '
+        'position BIGINT NOT NULL, '
+        'audit_acknowledgement TEXT NULL, '
+        'time_sample TEXT NULL, '
+        'CONSTRAINT broker_ml_rounds_u0 UNIQUE (store, audit_event), '
+        'CONSTRAINT broker_ml_rounds_u1 UNIQUE (store, position), '
+        'CONSTRAINT broker_ml_rounds_u2 UNIQUE (store, subject, message, request), '
+        'CONSTRAINT broker_ml_rounds_c0 CHECK (position > 0), '
+        'PRIMARY KEY (store, subject, message, round_number), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_performance_outbox ('
+        'store UUID NOT NULL, '
+        'call TEXT NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'message TEXT NOT NULL, '
+        'event TEXT NOT NULL, '
+        'observation TEXT NOT NULL, '
+        'started_at DOUBLE PRECISION NOT NULL, '
+        'position BIGINT NOT NULL, '
+        'CONSTRAINT broker_ml_outbox_u0 UNIQUE (store, position), '
+        'CONSTRAINT broker_ml_outbox_c0 CHECK (position > 0), '
+        'PRIMARY KEY (store, call), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS broker_ml_outbox_owner '
+        'ON broker.model_ledger_performance_outbox (store, subject, position)',
+        'CREATE INDEX IF NOT EXISTS broker_ml_outbox_expiry '
+        'ON broker.model_ledger_performance_outbox (store, started_at)',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_round_tool_reviews ('
+        'store UUID NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'message TEXT NOT NULL, '
+        'round_number BIGINT NOT NULL, '
+        'call_id TEXT NOT NULL, '
+        'call_record_digest TEXT NOT NULL, '
+        'proposal_digest TEXT NOT NULL, '
+        'review_request_digest TEXT NOT NULL, '
+        'checker_version BIGINT NOT NULL, '
+        'statement_version BIGINT NOT NULL, '
+        'decision TEXT NOT NULL, '
+        'mode TEXT NOT NULL, '
+        'result_digest TEXT NOT NULL, '
+        'audit_projected BIGINT NOT NULL DEFAULT 0, '
+        'position BIGINT NOT NULL, '
+        'CONSTRAINT broker_ml_reviews_u0 UNIQUE (store, position), '
+        'CONSTRAINT broker_ml_reviews_c0 CHECK (position > 0), '
+        'PRIMARY KEY (store, subject, message, round_number, call_id), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_browser_call_attempts ('
+        'store UUID NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'message TEXT NOT NULL, '
+        'call_id TEXT NOT NULL, '
+        'binding TEXT NOT NULL, '
+        'round_number BIGINT NOT NULL, '
+        'request TEXT NOT NULL, '
+        'call_digest TEXT NOT NULL, '
+        'outcome TEXT NOT NULL, '
+        'reason TEXT NOT NULL, '
+        'PRIMARY KEY (store, subject, message, call_id), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_worker_configuration ('
+        'store UUID NOT NULL PRIMARY KEY, '
+        'tenant TEXT NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'workspace TEXT NOT NULL, '
+        'run TEXT NOT NULL, '
+        'policy_capacity BIGINT NOT NULL, '
+        'next_gap_id BIGINT NOT NULL DEFAULT 0, '
+        'CONSTRAINT broker_ml_worker_c0 CHECK (policy_capacity > 0), '
+        'CONSTRAINT broker_ml_worker_c1 CHECK (next_gap_id >= 0), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_policy_decisions ('
+        'store UUID NOT NULL, '
+        'request TEXT NOT NULL, '
+        'policy_input TEXT NOT NULL, '
+        'policy_input_digest TEXT NOT NULL, '
+        'decision TEXT NULL, '
+        'result_digest TEXT NULL, '
+        'state TEXT NOT NULL, '
+        'outcome TEXT NULL, '
+        'recorded_at DOUBLE PRECISION NULL, '
+        'PRIMARY KEY (store, request), '
+        f'{wrk_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_observation_generations ('
+        'store UUID NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'run TEXT NOT NULL, '
+        'booted_at DOUBLE PRECISION NOT NULL, '
+        'readiness_budget DOUBLE PRECISION NOT NULL, '
+        'fenced BIGINT NOT NULL DEFAULT 0, '
+        'sensor_expected BIGINT NOT NULL DEFAULT 1, '
+        'PRIMARY KEY (store, generation), '
+        f'{wrk_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_observation_batches ('
+        'store UUID NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'sequence BIGINT NOT NULL, '
+        'round_number BIGINT NOT NULL, '
+        'sensor_started_at DOUBLE PRECISION NOT NULL, '
+        'observations TEXT NOT NULL, '
+        'received_at DOUBLE PRECISION NOT NULL, '
+        'late BIGINT NOT NULL DEFAULT 0, '
+        'PRIMARY KEY (store, generation, sequence), '
+        f'{wrk_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_observation_gaps ('
+        'store UUID NOT NULL, '
+        'id BIGINT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'kind TEXT NOT NULL, '
+        'detail TEXT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'recorded_at DOUBLE PRECISION NOT NULL, '
+        'reviewer TEXT NULL, '
+        'resolved_at DOUBLE PRECISION NULL, '
+        'CONSTRAINT broker_ml_gaps_c0 CHECK (id > 0), '
+        'PRIMARY KEY (store, id), '
+        f'{wrk_fk}'
+        ')',
+        'CREATE OR REPLACE FUNCTION broker.model_ledger_preserve_binding() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (NEW.store, NEW.database_identity, NEW.schema_version, NEW.epoch, NEW.runtime_role, NEW.operator_role) '
+        'IS DISTINCT FROM (OLD.store, OLD.database_identity, OLD.schema_version, OLD.epoch, OLD.runtime_role, OLD.operator_role) '
+        'OR NEW.next_review_position < OLD.next_review_position '
+        'OR NEW.next_outbox_position < OLD.next_outbox_position '
+        'OR NEW.next_round_position < OLD.next_round_position THEN '
+        "RAISE EXCEPTION 'Model ledger binding or history floor changed' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION broker.model_ledger_preserve_worker_binding() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF ROW(NEW.store, NEW.tenant, NEW.subject, NEW.workspace, NEW.run, NEW.policy_capacity) '
+        'IS DISTINCT FROM ROW(OLD.store, OLD.tenant, OLD.subject, OLD.workspace, OLD.run, OLD.policy_capacity) '
+        'OR NEW.next_gap_id < OLD.next_gap_id THEN '
+        "RAISE EXCEPTION 'Model worker binding or gap floor changed' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION broker.model_ledger_preserve_namespace_lifecycle() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF (OLD.closed_at IS NOT NULL AND NEW.closed_at IS DISTINCT FROM OLD.closed_at) '
+        'OR (OLD.retired_at IS NOT NULL AND NEW.retired_at IS DISTINCT FROM OLD.retired_at) '
+        'OR NEW.cleanup_page < OLD.cleanup_page THEN '
+        "RAISE EXCEPTION 'Namespace lifecycle is monotonic' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION broker.model_ledger_preserve_audit_acknowledgement() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF OLD.audit_acknowledgement IS NOT NULL AND NEW.audit_acknowledgement IS DISTINCT FROM OLD.audit_acknowledgement THEN '
+        "RAISE EXCEPTION 'Audit acknowledgement is immutable' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN NEW; '
+        'END; $$',
+        'CREATE OR REPLACE FUNCTION broker.model_ledger_require_delete_phase() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF NOT EXISTS (SELECT 1 FROM broker.model_ledger_configuration AS parent '
+        'WHERE parent.store = OLD.store AND parent.closed_at IS NOT NULL '
+        'AND parent.cleanup_page > 0 AND NOT parent.cleanup_acknowledged '
+        "AND parent.cleanup_result::jsonb->>'state' = 'prepared') THEN "
+        "RAISE EXCEPTION 'Namespace evidence delete phase refused' USING ERRCODE = '23514'; "
+        'END IF; '
+        'RETURN OLD; '
+        'END; $$',
+        'DROP TRIGGER IF EXISTS broker_ml_preserve_binding ON broker.model_ledger_configuration',
+        'CREATE TRIGGER broker_ml_preserve_binding BEFORE UPDATE ON broker.model_ledger_configuration '
+        'FOR EACH ROW EXECUTE FUNCTION broker.model_ledger_preserve_binding()',
+        'DROP TRIGGER IF EXISTS broker_ml_preserve_namespace_lifecycle ON broker.model_ledger_configuration',
+        'CREATE TRIGGER broker_ml_preserve_namespace_lifecycle BEFORE UPDATE ON broker.model_ledger_configuration '
+        'FOR EACH ROW EXECUTE FUNCTION broker.model_ledger_preserve_namespace_lifecycle()',
+        'DROP TRIGGER IF EXISTS broker_ml_preserve_worker_binding ON broker.model_ledger_worker_configuration',
+        'CREATE TRIGGER broker_ml_preserve_worker_binding BEFORE UPDATE ON broker.model_ledger_worker_configuration '
+        'FOR EACH ROW EXECUTE FUNCTION broker.model_ledger_preserve_worker_binding()',
+        'DROP TRIGGER IF EXISTS broker_ml_preserve_audit_acknowledgement ON broker.model_ledger_calls',
+        'CREATE TRIGGER broker_ml_preserve_audit_acknowledgement BEFORE UPDATE ON broker.model_ledger_calls '
+        'FOR EACH ROW EXECUTE FUNCTION broker.model_ledger_preserve_audit_acknowledgement()',
+        'DROP TRIGGER IF EXISTS broker_ml_preserve_audit_acknowledgement ON broker.model_ledger_rounds',
+        'CREATE TRIGGER broker_ml_preserve_audit_acknowledgement BEFORE UPDATE ON broker.model_ledger_rounds '
+        'FOR EACH ROW EXECUTE FUNCTION broker.model_ledger_preserve_audit_acknowledgement()',
+    ]
+    for tbl in (
+        'browser_call_attempts',
+        'calls',
+        'observation_batches',
+        'observation_gaps',
+        'observation_generations',
+        'round_tool_reviews',
+        'round_turns',
+        'rounds',
+    ):
+        statements.extend((
+            f'DROP TRIGGER IF EXISTS broker_ml_require_delete_phase ON broker.model_ledger_{tbl}',
+            f'CREATE TRIGGER broker_ml_require_delete_phase BEFORE DELETE ON broker.model_ledger_{tbl} '
+            'FOR EACH ROW EXECUTE FUNCTION broker.model_ledger_require_delete_phase()',
+        ))
+    statements.append(
+        'REVOKE ALL ON FUNCTION broker.model_ledger_preserve_binding(), '
+        'broker.model_ledger_preserve_worker_binding(), '
+        'broker.model_ledger_preserve_namespace_lifecycle(), '
+        'broker.model_ledger_preserve_audit_acknowledgement(), '
+        'broker.model_ledger_require_delete_phase() FROM PUBLIC'
+    )
+    return tuple(statements)

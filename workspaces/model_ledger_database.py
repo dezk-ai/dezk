@@ -9,6 +9,7 @@ from uuid import UUID
 
 from .runtime_postgresql_version import current_profile_policy
 from .runtime_postgresql_profile import BoundedServiceConnectionFactory, ServiceProfilePolicy, read_service_profile
+from .runtime_postgresql_schema import detect_unified_service_schema
 from .errors import ProviderDenied
 from .profile_fork import protect_profile_descriptor
 from .runtime_postgresql_primitives import _absolute, _ca
@@ -111,6 +112,19 @@ class ModelLedgerConnectionFactory(BoundedServiceConnectionFactory):
         except ProviderDenied:
             raise ProviderDenied(REFUSAL) from None
         super().__init__(profile, expected_uid=expected_uid, application_name='agent-platform-model-ledger', refusal=REFUSAL)
+        self._unified = None
+
+    def is_unified(self):
+        if self._unified is None:
+            self._unified = detect_unified_service_schema(
+                self,
+                target_schema='broker',
+                target_table='model_ledger_configuration',
+                legacy_schema='model_ledger',
+                legacy_table='configuration',
+                refusal=REFUSAL,
+            )
+        return self._unified
 
     def probe(self):
         """Check the immutable service anchor without selecting a user namespace."""
@@ -130,5 +144,5 @@ class ModelLedgerConnectionFactory(BoundedServiceConnectionFactory):
             store=namespace, admission_store=profile.store, runtime_role=profile.user, epoch=profile.epoch)
 
     def _backend_type(self):
-        from .service_schema_current import CurrentModelLedgerRecords
-        return CurrentModelLedgerRecords
+        from .service_schema_current import CurrentModelLedgerRecords, UnifiedModelLedgerRecords
+        return UnifiedModelLedgerRecords if self.is_unified() else CurrentModelLedgerRecords
