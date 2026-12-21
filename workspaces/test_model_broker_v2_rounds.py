@@ -588,9 +588,10 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         r1 = await limit_broker.respond_v2('trusted', limit_fx.request(tools=[limit_fx.declaration()]),
                                            deliver=limit_fx.deliver)
         self.assertEqual(r1['outcome'], 'tool_results_required')
-        r2 = await limit_broker.respond_v2('trusted', limit_fx.request(2, tools=[limit_fx.declaration()], segment=[{
+        r2_req = limit_fx.request(2, tools=[limit_fx.declaration()], segment=[{
             'role': 'tool', 'tool_call_id': c1, 'name': 'terminal', 'content': '{"error": "boom"}',
-        }]), deliver=limit_fx.deliver)
+        }])
+        r2 = await limit_broker.respond_v2('trusted', r2_req, deliver=limit_fx.deliver)
         self.assertEqual(r2['outcome'], 'round_limit')
         self.assertEqual(limit_broker.trajectory_facts, {
             'tool_calls': 2, 'tool_errors': 1, 'tool_errors_unrecovered': 1, 'repeated_tool_calls': 1})
@@ -667,9 +668,16 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
             'respond': del_fx.request(4, tools=[del_fx.declaration()]),
         })
         self.assertEqual(refused['outcome'], 'denied')
+        # A later refusal on an already-started child preserves its broker and collected diagnostics.
+        later_refused = await del_broker.respond_delegated('trusted', {
+            'operation': 'model.delegate', 'schema': 1, 'call_id': d_call, 'task': 0,
+            'respond': del_fx.request(5, tools=[del_fx.declaration(), DELEGATE_TASK_HOST_TOOLS_DECLARATION]),
+        })
+        self.assertEqual(later_refused['outcome'], 'denied')
         child_state = del_broker._delegations[(d_call, 0)]
         child_broker = child_state['broker']
-        self.assertFalse(child_state['refused'])
+        self.assertTrue(child_state['refused'])
+        self.assertEqual(child_state['refusal_reason'], 'blocked-tool')
         self.assertEqual(child_broker.trajectory_facts, {
             'tool_calls': 1, 'tool_errors': 1, 'tool_errors_unrecovered': 1, 'repeated_tool_calls': 0})
         self.assertEqual([item['round'] for item in child_broker.round_timings], [2, 3])
@@ -679,6 +687,22 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         self.assertEqual([item['round'] for item in del_broker.round_timings], [1])
         self.assertEqual(del_broker._delegations[(d_call, 1)],
                          {'refused': True, 'refusal_reason': 'task-out-of-range'})
+        # Replaying the round_limit round produces the exact same trajectory_facts as the live round.
+        replayed_limit = limit_fx.broker(BatchTransport([]), ledger=limit_ledger)
+        replayed_limit.round_limit = 2
+        replayed_limit.turn('trusted')
+        replayed_r2 = await replayed_limit.respond_v2('trusted', r2_req, deliver=limit_fx.deliver)
+        self.assertEqual(replayed_r2['outcome'], 'round_limit')
+        self.assertEqual(replayed_limit.trajectory_facts, limit_broker.trajectory_facts)
+        # Non-executing routing corrections never clear an earlier unrecovered tool error.
+        from .model_broker import _turn_trajectory_facts
+        self.assertEqual(_turn_trajectory_facts([
+            {'record': {'type': 'tool_call', 'id': 'r1', 'name': 'terminal', 'arguments': {'command': 'pwd'}}},
+            {'record': {'type': 'tool_result', 'tool_call_id': 'r1', 'name': 'terminal', 'content': '{"error": "boom"}'}},
+            {'record': {'type': 'tool_call', 'id': 'r2', 'name': 'terminal', 'arguments': {'command': 'pwd'}}},
+            {'record': {'type': 'tool_result', 'tool_call_id': 'r2', 'name': 'terminal',
+                        'content': 'Tool routing error: terminal is already available directly. Nothing ran.'}},
+        ]), {'tool_calls': 2, 'tool_errors': 1, 'tool_errors_unrecovered': 1, 'repeated_tool_calls': 1})
 
 
     async def test_reordered_context_conflicts_before_second_attempt(self):

@@ -341,7 +341,7 @@ async def respond_delegated(broker, channel, frame, *, deliver=None):
               else 'round-limit' if round_number >= broker.round_limit or broker.round_limit - 1 < MIN_ROUND_LIMIT
               else 'blocked-tool' if names & CHILD_REFUSED_TOOLS else None)
     if reason is not None:
-        broker._delegations[key] = {'refused': True, 'refusal_reason': reason}
+        broker._delegations[key] = {**(state or {}), 'refused': True, 'refusal_reason': reason}
         _refused(round_number, reason)
         return denied
     if state is None:

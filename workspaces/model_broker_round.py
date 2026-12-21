@@ -1283,7 +1283,7 @@ class _RespondV2Round:
                 }
             return canonical(correction).decode()
 
-    async def _emit_host_tool_result(self, call, observed_call, result_name, content, *, record_result=True):
+    async def _emit_host_tool_result(self, call, observed_call, result_name, content):
         mb = _mb()
         broker = self.broker
         result = {'type': 'tool_result', 'tool_call_id': call['id'],
@@ -1298,8 +1298,7 @@ class _RespondV2Round:
             resolved_call_ids=self.host_results)
         sequence = self.observation_start + len(self.observation_receipts)
         receipt = broker.agent_append(self.grant, self.round_number, sequence, 'host-observed', result)
-        if record_result:
-            self.round_records.append({'round': self.round_number, 'origin': 'host-observed', 'record': result})
+        self.round_records.append({'round': self.round_number, 'origin': 'host-observed', 'record': result})
         self.observation_receipts.append(receipt)
         self.host_results.append(call['id'])
         broker.check(self.channel, self.grant)
@@ -1394,8 +1393,7 @@ class _RespondV2Round:
             # the event is checked against the wire (bridge) names.
             # A review block on a call made through tool_call once
             # failed here, ending the turn (iteration 506).
-            await self._emit_host_tool_result(
-                call, observed_call, observed_call['name'], routing_correction, record_result=discovery)
+            await self._emit_host_tool_result(call, observed_call, observed_call['name'], routing_correction)
             return
         if (broker.assistant is not None and broker.host_tools is not None
                 and reviewed_call['name'] in broker.host_tools
