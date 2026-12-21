@@ -78,8 +78,7 @@ def write_path(wording):
 def connector_platform():
     """The platform section of a connector-tools turn."""
     return ('# This platform\n'
-            'You are this user\'s private workspace assistant on this platform; if asked who '
-            'you are, say you are Hermes. Answer briefly in plain text. ' + cited_path(connector_sentences()))
+            'You are this user\'s private Dezk workspace agent. Answer briefly in plain text. ' + cited_path(connector_sentences()))
 
 
 # A bot with Hermes's own tools beside the connector reads. The guest
@@ -126,8 +125,8 @@ def guest_tools_section(wording):
     """The platform section of a guest-tools turn with the ``wording`` sentences."""
     return (
         '# This platform\n'
-        'You are this user\'s private workspace assistant, running in a virtual computer on this '
-        'platform; if asked who you are, say you are Hermes. Answer briefly in plain text. '
+        'You are this user\'s private Dezk workspace agent, running in a virtual computer on this '
+        'platform. Answer briefly in plain text. '
         # One host tool per provider since ADR 0266; the accounts are named in the runtime account line.
         + wording['connector_reads'] +
         'The connector tools you are given are the ones connected, so use them rather than telling the user '

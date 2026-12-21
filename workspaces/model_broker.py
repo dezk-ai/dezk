@@ -68,6 +68,7 @@ from .skill_index import message_text as message_text
 from .hermes_guidance import (CURRENT_TOOL_GUIDANCE as CURRENT_TOOL_GUIDANCE,
                               HOST_PRELOAD_NOTICE as HOST_PRELOAD_NOTICE,
                               adapt_web_search_guidance as adapt_web_search_guidance,
+                              turn_identity_guidance as turn_identity_guidance,
                               without_strict_tool_rules as without_strict_tool_rules,
                               WORKSPACE_FILE_GUIDANCE as WORKSPACE_FILE_GUIDANCE,
                               untrusted_wrapped as untrusted_wrapped,

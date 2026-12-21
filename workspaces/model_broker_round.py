@@ -345,6 +345,7 @@ class _RespondV2Round:
                 self.prefix['instructions'],
                 has_web_search=any(tool['function']['name'] == 'web_search' for tool in declared))
              + broker._assistant_instructions())
+            + mb.turn_identity_guidance(self.bot, getattr(broker.profile, 'endpoint', None))
             + mb.CURRENT_TOOL_GUIDANCE
             + mb.workspace_notes_guidance(mb.workspace_notes_generation(self.request.get('tools', [])))
             + mb.runtime_guidance(legacy=self.legacy_time_round)
