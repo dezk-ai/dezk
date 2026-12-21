@@ -175,3 +175,182 @@ class RuntimeInstanceBindingTests(TestCase):
                     with delivery.turn(configs,service_uid=12345)as result:
                         self.assertEqual(result,{p:p+'-capability'for p in entries})
             self.assertEqual(calls,sorted(pair))
+
+        # Slice 5.3f (#1875): unified broker.connector_* SQL rewriting, catalog checks, probe, and hooks.
+        from contextlib import nullcontext
+        from .connector_call_database import ConnectorCallConnectionFactory, _connector_calls_is_unified
+        from .connector_call_postgresql import (
+            PostgreSQLCallRecords,
+            UnifiedPostgreSQLCallRecords,
+            _CALLS_SELECT_COLS,
+            _PROVIDER_OPS_SELECT_COLS,
+            _UNIFIED_CONNECTOR_COLUMNS,
+            _UNIFIED_CONNECTOR_POLICIES,
+            _UNIFIED_CONNECTOR_TRIGGERS,
+            _rewrite_connector_sql,
+            _verify_unified_connector_schema,
+        )
+        from .runtime_postgresql_privileges import COLUMN_RIGHTS, TABLE_RIGHTS
+
+        for schema_src in ('connector_calls', 'connector_calls_web_search'):
+            for stmt in (
+                f'SELECT * FROM {schema_src}.calls WHERE tenant=%s AND id>%s ORDER BY id LIMIT %s',
+                f'SELECT * FROM {schema_src}.provider_operations WHERE owner=%s ORDER BY id DESC LIMIT %s',
+                f'SELECT id AS cursor,* FROM {schema_src}.provider_operations WHERE id<%s ORDER BY id DESC LIMIT %s',
+                f'INSERT INTO {schema_src}.usage(day,tenant,provider,subject,units) VALUES (%s,%s,%s,%s,%s) '
+                f'ON CONFLICT(day,tenant,provider,subject) DO UPDATE SET units={schema_src}.usage.units+excluded.units',
+                f'INSERT INTO {schema_src}.web_search_usage(day,tenant,units) VALUES (%s,%s,1) '
+                f'ON CONFLICT(day,tenant) DO UPDATE SET units={schema_src}.web_search_usage.units+1',
+                f'INSERT INTO {schema_src}.provider_operations(id,request) VALUES (%s,%s) ON CONFLICT(request) DO NOTHING',
+                f"SELECT '{schema_src}.calls' AS literal_kept, id FROM {schema_src}.calls",
+            ):
+                rewritten = _rewrite_connector_sql(schema_src, stmt)
+                self.assertEqual(_rewrite_connector_sql(schema_src, rewritten), rewritten)
+                self.assertNotIn('ON CONFLICT(store,store,', rewritten)
+            self.assertIn(
+                f'SELECT {_CALLS_SELECT_COLS} FROM broker.connector_calls WHERE',
+                _rewrite_connector_sql(schema_src, f'SELECT * FROM {schema_src}.calls WHERE tenant=%s'),
+            )
+            self.assertIn(
+                f'SELECT id AS cursor,{_PROVIDER_OPS_SELECT_COLS} FROM broker.connector_provider_operations WHERE',
+                _rewrite_connector_sql(schema_src, f'SELECT id AS cursor,* FROM {schema_src}.provider_operations WHERE id<%s'),
+            )
+            self.assertIn(
+                f"'{schema_src}.calls' AS literal_kept",
+                _rewrite_connector_sql(schema_src, f"SELECT '{schema_src}.calls' AS literal_kept, id FROM {schema_src}.calls"),
+            )
+
+        def make_probe_connect(flags):
+            def _conn():
+                return SimpleNamespace(
+                    isolation_level=None,
+                    read_only=None,
+                    transaction=lambda: nullcontext(),
+                    execute=lambda sql, params=(): SimpleNamespace(fetchone=lambda: flags),
+                    close=lambda: None,
+                )
+            return _conn
+
+        self.assertFalse(_connector_calls_is_unified(make_probe_connect((True, False)), 'connector_calls'))
+        self.assertTrue(_connector_calls_is_unified(make_probe_connect((False, True)), 'connector_calls'))
+        with self.assertRaises(ProviderDenied):
+            _connector_calls_is_unified(make_probe_connect((True, True)), 'connector_calls')
+        with self.assertRaises(ProviderDenied):
+            _connector_calls_is_unified(make_probe_connect((False, False)), 'connector_calls')
+
+        def make_broker_conn(
+            role_name,
+            policy,
+            *,
+            force_rls=True,
+            trigger=True,
+            legacy_leak=False,
+            extra_policy=False,
+            sibling_leak=False,
+            extra_fn=False,
+        ):
+            tbls = sorted(_UNIFIED_CONNECTOR_COLUMNS)
+            oid_map = {idx + 1: tbl for idx, tbl in enumerate(tbls)}
+            exp_cols = [(tbl, c, dt, nu) for tbl in tbls for c, dt, nu in _UNIFIED_CONNECTOR_COLUMNS[tbl]]
+
+            def _exec(sql, params=()):
+                if 'information_schema.columns' in sql:
+                    return SimpleNamespace(fetchall=lambda: exp_cols)
+                if 'relforcerowsecurity' in sql:
+                    return SimpleNamespace(fetchall=lambda: [(t, force_rls or t != tbls[-1]) for t in tbls])
+                if 'pg_catalog.pg_policies' in sql:
+                    pols = list(_UNIFIED_CONNECTOR_POLICIES)
+                    if extra_policy:
+                        pols.append(('connector_calls', 'evil_allow', 'PERMISSIVE', '{public}', 'SELECT', 'true', None))
+                    return SimpleNamespace(fetchall=lambda: pols)
+                if 'pg_database' in sql:
+                    return SimpleNamespace(fetchone=lambda: (legacy_leak,))
+                if 'rolsuper' in sql:
+                    return SimpleNamespace(fetchone=lambda: (role_name, role_name, False, False, False, False, False))
+                if 'FROM pg_namespace' in sql and 'has_schema_privilege' in sql:
+                    return SimpleNamespace(fetchall=lambda: [('broker', False, True, False)])
+                if 'c.relowner=' in sql and 'FROM pg_class c JOIN pg_namespace n' in sql:
+                    rows = [(oid, 'broker', tbl, 'r', False) for oid, tbl in oid_map.items()]
+                    rows.append((99, 'broker', 'effect_configuration', 'r', False))
+                    return SimpleNamespace(fetchall=lambda: rows)
+                if 'has_table_privilege' in sql and 'FROM pg_catalog.pg_class' in sql:
+                    out = []
+                    for oid in params[2]:
+                        if oid == 99:
+                            actual = [r == 'SELECT' and sibling_leak for r in TABLE_RIGHTS]
+                        else:
+                            orig = oid_map[oid][len('connector_'):]
+                            allowed = policy.table_privileges[orig]
+                            actual = [r in allowed for r in TABLE_RIGHTS]
+                        out.append((oid, actual, [False] * len(TABLE_RIGHTS)))
+                    return SimpleNamespace(fetchall=lambda: out)
+                if 'WITH access AS MATERIALIZED' in sql:
+                    out = []
+                    for oid in params[2]:
+                        if oid == 99:
+                            continue
+                        tbl = oid_map[oid]
+                        orig = tbl[len('connector_'):]
+                        allowed = policy.table_privileges[orig]
+                        upd = policy.updates[orig]
+                        for pos, (col, dt, nu) in enumerate(_UNIFIED_CONNECTOR_COLUMNS[tbl], 1):
+                            actual = [r in allowed or (r == 'UPDATE' and col in upd) for r in COLUMN_RIGHTS]
+                            out.append((oid, pos, col, dt, nu == 'NO', actual, [False] * len(COLUMN_RIGHTS)))
+                    return SimpleNamespace(fetchall=lambda: out)
+                if 'regprocedure::oid' in sql:
+                    return SimpleNamespace(fetchone=lambda: (1,))
+                if 'has_function_privilege' in sql and 'pg_proc' not in sql:
+                    return SimpleNamespace(fetchone=lambda: (True, False))
+                if 'FROM pg_proc p JOIN pg_namespace n' in sql:
+                    return SimpleNamespace(fetchall=lambda: [(1,), *([(99,)] if extra_fn else [])])
+                if 'pg_trigger' in sql:
+                    return SimpleNamespace(fetchall=lambda: list(_UNIFIED_CONNECTOR_TRIGGERS) if trigger else [])
+                return SimpleNamespace(fetchone=lambda: (False,))
+
+            return SimpleNamespace(execute=_exec)
+
+        for kwargs in (
+            dict(force_rls=False),
+            dict(trigger=False),
+            dict(legacy_leak=True),
+            dict(extra_policy=True),
+            dict(sibling_leak=True),
+            dict(extra_fn=True),
+        ):
+            with self.assertRaises(ProviderDenied):
+                _verify_unified_connector_schema(make_broker_conn('runtime_mcp', CONNECTOR, **kwargs), 'runtime_mcp', CONNECTOR)
+        _verify_unified_connector_schema(make_broker_conn('runtime_mcp', CONNECTOR), 'runtime_mcp', CONNECTOR)
+        with aliases():
+            ws_policy = connector_schema_policy('connector-web-search')
+            _verify_unified_connector_schema(make_broker_conn('runtime_ws', ws_policy), 'runtime_ws', ws_policy)
+
+        u_db_id, u_store = str(uuid4()), str(uuid4())
+        with patch.object(PostgreSQLCallRecords, 'transaction', lambda self, **_k: nullcontext()):
+            u_rec = UnifiedPostgreSQLCallRecords(
+                lambda: None, database_identity=u_db_id, store=u_store, runtime_role='runtime_mcp',
+            )
+            self.assertEqual(u_rec._connection_schema(), 'broker')
+            from uuid import UUID
+            bad_conn = SimpleNamespace(execute=lambda sql, params=(): SimpleNamespace(fetchall=lambda: [
+                (UUID(u_db_id), UUID(u_store), 1, 2, 'runtime_mcp', 'connector-other'),
+            ]))
+            with self.assertRaises(ProviderDenied):
+                u_rec._check_binding(bad_conn)
+            good_conn = SimpleNamespace(execute=lambda sql, params=(): SimpleNamespace(fetchall=lambda: [
+                (UUID(u_db_id), UUID(u_store), 1, 2, 'runtime_mcp', 'connector-mcp'),
+            ]))
+            u_rec._check_binding(good_conn)
+
+            factory = object.__new__(ConnectorCallConnectionFactory)
+            factory.member = 'connector-mcp'
+            factory.schema_policy = CONNECTOR
+            factory._unified = None
+            factory.profile = SimpleNamespace(
+                database_identity=u_db_id, store=u_store, user='runtime_mcp', epoch=1,
+            )
+            with patch('workspaces.connector_call_database._connector_calls_is_unified', return_value=True) as probe:
+                first_backend = factory.open_backend()
+                second_backend = factory.open_backend()
+            self.assertIsInstance(first_backend, UnifiedPostgreSQLCallRecords)
+            self.assertIsInstance(second_backend, UnifiedPostgreSQLCallRecords)
+            probe.assert_called_once()
