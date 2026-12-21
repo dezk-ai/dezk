@@ -1,0 +1,54 @@
+name: Decision record gate
+
+# Require maintainer approval when a pull request adds, removes, renames, or
+# changes the Status line of a decision record (ADR 0311 section 4).
+# Routine edits to decision-record prose/details pass with agent review alone.
+# Maintainer review reruns live in adr-gate-rerun.yml so review events never emit a
+# skipped "Decision record gate" check run on the pull request head.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adr-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Decision record gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # Run the gate script from the base commit, never untrusted pull request code.
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Check decision records
+        run: |
+          if [ ! -f scripts/check_adr_gate.py ]; then
+            echo "Decision record gate: scripts/check_adr_gate.py is not yet on the base branch; skipping bootstrap check."
+            exit 0
+          fi
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          fetched=$(git rev-parse FETCH_HEAD)
+          if [ "$fetched" != "$PR_HEAD" ]; then
+            echo "Pull request head moved to ${fetched}; awaiting newer run for current head."
+            exit 1
+          fi
+          python3 scripts/check_adr_gate.py

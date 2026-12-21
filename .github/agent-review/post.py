@@ -14,6 +14,8 @@ API = 'https://api.github.com'
 SEVERITIES = ('blocker', 'suggestion', 'nit')
 MARKER = '<!-- dezk-agent-review-v1 -->'
 APPS = ('dezk-claude[bot]', 'dezk-gemini[bot]')
+AGENT_AUTHORS = ('dezk-claude[bot]', 'dezk-gemini[bot]', 'dezk-codex[bot]', 'dezk-ai-agent[bot]')
+HOLD_LABEL = 'agent::hold'
 
 
 def call(method, path, token, payload=None):
@@ -75,6 +77,34 @@ def body(reviewer, head, verdict, summary, rows):
     return text if len(text) <= 60000 else text[:60000] + '\n\n(The review is cut at 60,000 characters.)'
 
 
+def should_enable_auto_merge(pull, repo):
+    """Return True if an approving agent review should arm squash auto-merge for ``pull``.
+
+    ``agent::hold`` must be added before approval; once auto-merge is enabled, adding the label later does not
+    disable it automatically unless another review run occurs.
+    """
+    if pull.get('draft') or pull.get('auto_merge'):
+        return False
+    if ((pull.get('head') or {}).get('repo') or {}).get('full_name') != repo:
+        return False
+    if (pull.get('user') or {}).get('login') not in AGENT_AUTHORS:
+        return False
+    labels = {(lbl.get('name') or '') for lbl in (pull.get('labels') or [])}
+    return HOLD_LABEL not in labels
+
+
+def enable_auto_merge(node_id, token, caller=call):
+    """Enable squash auto-merge for ``node_id`` via GitHub GraphQL."""
+    response = caller('POST', '/graphql', token, {
+        'query': 'mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, '
+                 'mergeMethod: SQUASH}) { pullRequest { number } } }',
+        'variables': {'id': node_id},
+    })
+    if isinstance(response, dict) and response.get('errors'):
+        raise ValueError(response['errors'])
+    return response
+
+
 def main():
     token, repo = os.environ['GH_TOKEN'], os.environ['GITHUB_REPOSITORY']
     number, head, reviewer = int(os.environ['PR_NUMBER']), os.environ['PR_HEAD'], os.environ['REVIEWER']
@@ -99,6 +129,12 @@ def main():
                     and review['commit_id'] != head):
                 call('PUT', f'/repos/{repo}/pulls/{number}/reviews/{review["id"]}/dismissals', token,
                      {'message': f'Superseded by the agent review of {head[:12]}.', 'event': 'DISMISS'})
+        if should_enable_auto_merge(pull, repo) and pull.get('node_id'):
+            try:
+                enable_auto_merge(pull['node_id'], token)
+                print('Enabled auto-merge (squash).')
+            except Exception as exc:
+                print(f'Could not enable auto-merge automatically: {exc}')
     print(f'Posted {event} for {head[:12]}.')
     return 0
 

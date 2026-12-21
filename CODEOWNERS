@@ -25,9 +25,9 @@
 /scripts/seed_scan.py @dezk-ai/maintainers
 /scripts/upgrade_steps.py @dezk-ai/maintainers
 /scripts/release_bundle.py @dezk-ai/maintainers
-/guest/ @dezk-ai/maintainers
-# ADR 0311 section 4 (narrowed 2026-12-10, aligned with .gitlab/CODEOWNERS):
-# decision records, the tenancy authorization core and migrations keep a maintainer review.
+# ADR 0311 section 4: tenancy authorization core and migrations keep a maintainer review.
+# /docs/adr/ stays here until Decision record gate is enabled as a required check on main,
+# after which a follow-up PR removes it so routine ADR edits pass via agent review alone.
 /docs/adr/ @dezk-ai/maintainers
 /tenancy/roles.py @dezk-ai/maintainers
 /tenancy/role_authoring.py @dezk-ai/maintainers

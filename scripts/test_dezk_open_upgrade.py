@@ -1431,3 +1431,80 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
                 if code:
                     self.assertIn('no earlier run of this script began it', result.stderr)
         self.assertEqual(written, set(upgrade_steps.STEPS + upgrade_steps.PHASES))
+
+        # Decision record gate (scripts/check_adr_gate.py) and agent review post (post.py) contracts.
+        import importlib.util
+        import sys as _sys
+        if str(SCRIPTS) not in _sys.path:
+            _sys.path.insert(0, str(SCRIPTS))
+        import check_adr_gate
+        post_spec = importlib.util.spec_from_file_location(
+            'agent_review_post', SCRIPTS.parent / '.github/agent-review/post.py',
+        )
+        agent_review_post = importlib.util.module_from_spec(post_spec)
+        post_spec.loader.exec_module(agent_review_post)
+
+        self.assertEqual(
+            check_adr_gate.adr_reasons([
+                ('docs/adr/0311-agent.md', 'docs/adr/0311-agent.md', '- Status: Accepted\nold\n', '- Status: Accepted\nnew\n'),
+                ('scripts/other.py', 'scripts/other.py', None, 'x'),
+            ]),
+            [],
+        )
+        self.assertEqual(
+            check_adr_gate.adr_reasons([
+                ('docs/adr/0999-new.md', 'docs/adr/0999-new.md', None, '- Status: Proposed\n'),
+                ('docs/adr/0100-old.md', 'docs/adr/0100-old.md', '- Status: Accepted\n', None),
+                ('docs/adr/0101-a.md', 'docs/adr/0101-b.md', '', ''),
+                ('docs/adr/0200-stat.md', 'docs/adr/0200-stat.md', '- Status: Proposed\n', '- Status: Accepted\n'),
+            ]),
+            [
+                'docs/adr/0999-new.md is a new decision record.',
+                'docs/adr/0100-old.md is removed.',
+                'docs/adr/0101-a.md is renamed to docs/adr/0101-b.md.',
+                'docs/adr/0200-stat.md changes its Status line.',
+            ],
+        )
+        head_sha = 'a' * 40
+        stale_sha = 'b' * 40
+        bot_ok = {'commit_id': head_sha, 'state': 'APPROVED', 'author_association': 'CONTRIBUTOR',
+                  'user': {'login': 'dezk-claude[bot]', 'type': 'Bot'}, 'submitted_at': '2026-12-21T01:00:00Z', 'id': 1}
+        ext_ok = {'commit_id': head_sha, 'state': 'APPROVED', 'author_association': 'COLLABORATOR',
+                  'user': {'login': 'outside', 'type': 'User'}, 'submitted_at': '2026-12-21T02:00:00Z', 'id': 2}
+        human_stale = {'commit_id': stale_sha, 'state': 'APPROVED', 'author_association': 'MEMBER',
+                       'user': {'login': 'dangerg', 'type': 'User'}, 'submitted_at': '2026-12-21T03:00:00Z', 'id': 3}
+        human_ok = {'commit_id': head_sha, 'state': 'APPROVED', 'author_association': 'MEMBER',
+                    'user': {'login': 'dangerg', 'type': 'User'}, 'submitted_at': '2026-12-21T04:00:00Z', 'id': 4}
+        human_dismissed = {'commit_id': head_sha, 'state': 'DISMISSED', 'author_association': 'MEMBER',
+                           'user': {'login': 'dangerg', 'type': 'User'}, 'submitted_at': '2026-12-21T05:00:00Z', 'id': 5}
+        human_same_req = {'commit_id': head_sha, 'state': 'CHANGES_REQUESTED', 'author_association': 'MEMBER',
+                          'user': {'login': 'dangerg', 'type': 'User'}, 'submitted_at': '2026-12-21T05:30:00Z', 'id': 6}
+        human_req = {'commit_id': head_sha, 'state': 'CHANGES_REQUESTED', 'author_association': 'OWNER',
+                     'user': {'login': 'owner', 'type': 'User'}, 'submitted_at': '2026-12-21T06:00:00Z', 'id': 7}
+        self.assertFalse(check_adr_gate.maintainer_approved([bot_ok, ext_ok, human_stale], head_sha))
+        self.assertTrue(check_adr_gate.maintainer_approved([bot_ok, human_ok], head_sha))
+        self.assertFalse(check_adr_gate.maintainer_approved([human_ok, human_dismissed], head_sha))
+        self.assertFalse(check_adr_gate.maintainer_approved([human_ok, human_same_req], head_sha))
+        self.assertFalse(check_adr_gate.maintainer_approved([human_ok, human_req], head_sha))
+
+        repo = 'dezk-ai/dezk'
+        base_pull = {
+            'draft': False, 'auto_merge': None, 'user': {'login': 'dezk-gemini[bot]'},
+            'head': {'repo': {'full_name': repo}}, 'labels': [],
+        }
+        self.assertTrue(agent_review_post.should_enable_auto_merge(base_pull, repo))
+        self.assertFalse(agent_review_post.should_enable_auto_merge(dict(base_pull, draft=True), repo))
+        self.assertFalse(agent_review_post.should_enable_auto_merge(dict(base_pull, auto_merge={'enabled_by': {}}), repo))
+        self.assertFalse(agent_review_post.should_enable_auto_merge(dict(base_pull, head={'repo': {'full_name': 'fork/dezk'}}), repo))
+        self.assertFalse(agent_review_post.should_enable_auto_merge(dict(base_pull, user={'login': 'KrzysztofStaron'}), repo))
+        self.assertFalse(agent_review_post.should_enable_auto_merge(dict(base_pull, labels=[{'name': 'agent::hold'}]), repo))
+
+        gql_calls = []
+        agent_review_post.enable_auto_merge(
+            'PR_node_1', 'tok',
+            caller=lambda m, p, t, payload: gql_calls.append((m, p, t, payload)) or {'data': {'enablePullRequestAutoMerge': {}}},
+        )
+        self.assertEqual(gql_calls[0][:3], ('POST', '/graphql', 'tok'))
+        self.assertEqual(gql_calls[0][3]['variables'], {'id': 'PR_node_1'})
+        with self.assertRaises(ValueError):
+            agent_review_post.enable_auto_merge('PR_node_1', 'tok', caller=lambda *a: {'errors': [{'message': 'blocked'}]})
