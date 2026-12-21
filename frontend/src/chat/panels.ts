@@ -187,7 +187,8 @@ export function mountChatPanels(ctx: ChatContext) {
     };
     jobTimer = window.setTimeout(again, wait);
   }
-  if (jobsRoot) new IntersectionObserver(entries => {
+  if (jobsRoot) new IntersectionObserver((entries, observer) => {
+    if (state.stopped) return observer.disconnect();
     const shown = entries[entries.length - 1].isIntersecting;
     if (shown && !jobsVisible) void refreshJobs(state.epoch);
     jobsVisible = shown;

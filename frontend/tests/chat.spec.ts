@@ -5057,12 +5057,15 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   // Another conversation of the agent starts a job: the open panel finds it, also after a read that failed, and a
   // panel that was closed finds it when it opens. A closed panel reads nothing.
   jobs = [job]; refuseJobs = true;
-  let reads = jobReads;
+  const before = jobReads;
   await page.clock.fastForward(15000);
-  await expect.poll(() => jobReads).toBe(reads + 1);
+  await expect.poll(() => jobReads).toBe(before + 1);
   refuseJobs = false;
-  await page.clock.fastForward(15000);
-  await expect(list.locator('summary')).toHaveText('Sort the archive <img src=x>');
+  // The page sets its next read after it handles the refusal, so the clock moves until that read.
+  await expect(async () => {
+    await page.clock.fastForward(15000);
+    await expect(list.locator('summary')).toHaveText('Sort the archive <img src=x>', {timeout: 250});
+  }).toPass({timeout: 5000});
   const show = (shown: boolean) => page.evaluate(value => {
     document.getElementById('chat-job-root')!.style.display = value ? '' : 'none';
     // The observer reports after the next frame.
@@ -5070,7 +5073,7 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   }, shown);
   await show(false);
   await expect(list).toBeHidden();
-  reads = jobReads;
+  const reads = jobReads;
   jobs = [{...job, id: 'job-d', task: 'New job'}];
   await page.clock.fastForward(30000);
   expect(jobReads).toBe(reads);
