@@ -105,7 +105,7 @@ class GenerationDestinationTests(SelectedHostnameStores, TestCase):
         self.stores.bindings.close_window(owner=self.owner, generation=3, window=self.stores.window)
         with self.assertRaisesRegex(ProviderDenied, "not admitted"):
             self.resolve()
-        # docs/editions.md (owner decision Q7): the destinations of a computer on another host are the extension's.
+        # docs/editions.md: the destinations of a computer on another host are the extension's.
         support = commercial_support()
         if support is not None:
             support.host_link_checks.published_destinations(self)

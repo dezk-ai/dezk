@@ -62,7 +62,7 @@ def persist_report(root, run_root, report):
 
 
 def broker_diagnostics(broker):
-    """Extract closed diagnostic fields from a parent or delegated child broker."""
+    """Extract the closed diagnostics of a parent or delegated child broker."""
     if broker is None:
         return {}
     data = {
