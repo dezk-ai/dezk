@@ -327,7 +327,6 @@ class ChatAction(TypedDict):
     capability: str
     read: bool
     handler: Callable
-    stream_handler: NotRequired[Callable]
     audited: str | None
     target: NotRequired[Callable]
     file_schema: NotRequired[tuple[AbstractSet[str], ...]]
@@ -453,7 +452,6 @@ class Hook(TypedDict):
     event: str
     kind: Literal['notify', 'veto', 'around', 'contribute']
     handler: Callable
-    stream_handler: NotRequired[Callable]
     order: NotRequired[int]
 
 
