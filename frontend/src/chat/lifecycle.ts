@@ -130,13 +130,14 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     // The cached turns are painted, but the server still decides whether the conversation exists. A conversation
     // deleted elsewhere opens as an uncached one: its read refuses, so that the caller can recover (open the
     // agent's latest conversation or start a new one) as on a first visit.
-    const gone = await botFetch.then(() => false, exc => (exc as ClientError).status === 404);
+    const lookup = await botFetch.then(() => 'found', exc => (exc as ClientError)?.status === 404 ? 'gone' : 'unknown');
     if (attempt !== state.epoch || state.stopped) return;
-    if (gone) {
+    if (lookup === 'gone') {
       ctx.cache.deleteConversation(id);
       return openConversation(ctx, id);
     }
-    storage.forget('missing.' + id);
+    // Only a found conversation ends its grace period; a refused lookup keeps it.
+    if (lookup === 'found') storage.forget('missing.' + id);
     page.clearFailure();
     void ctx.ops.showBot(0, botFetch).then(() => {
       if (attempt !== state.epoch || state.stopped) return;

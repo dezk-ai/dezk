@@ -1340,6 +1340,7 @@ test('phone bot switching reopens both saved conversations without creating repl
       return route.fulfill({json: {turns: [turn(number)], next_before: null}, headers: {'X-Chat-Resume': 'resume-token-0000000000002'}});
     }
     if (action === 'stream_page') return route.fulfill({status: 503});
+    if (action === 'create' || action === 'ensure') creates++;
     return route.fulfill({json: []});
   });
   for (const [bot, text] of [[botA, 'Question 1'], [botB, 'Question 2'], [botA, 'Question 1']]) {
