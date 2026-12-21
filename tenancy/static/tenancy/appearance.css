@@ -343,7 +343,7 @@ html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [dat
 }
 /* Filled buttons take the theme's button text. The rule weighs no more than a bare element, so a
    component that sets its own color (a transparent tab, pill or link-style button) keeps it. */
-:where(html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .recent-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"])) {
+:where(html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"])) {
   color: var(--appearance-button-text);
 }
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:not(.danger),
@@ -361,7 +361,6 @@ html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [dat
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chip:hover,
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .rail-link:hover,
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item:hover,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .recent-item:hover,
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .group-item:hover,
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .tab:hover {
   background: var(--appearance-hover);
@@ -370,7 +369,6 @@ html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [dat
   background: color-mix(in srgb, var(--danger) 12%, var(--appearance-surface));
 }
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item.active,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .recent-item.active,
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .group-item.active {
   background: var(--appearance-selected);
 }
@@ -524,7 +522,7 @@ pre, kbd, samp { font-family: var(--mono); }
   .app > .rail .bot-item.active { background: var(--surface); border-left-color: var(--run); font-weight: 600; }
   .app > .rail .bot-item .bot-name { font-size: 0.8125rem; }
   .app > .rail .bot-item .bot-tag { padding: 0; border: 0; background: none; color: var(--muted); font-size: 0.6875rem; font-weight: 400; }
-  .app > .rail .bot-preview, .app > .rail .bot-when { display: none; }
+  .app > .rail .bot-preview { display: none; }
   .app > .rail .bot-avatar-shell { display: none; }
   .app > .rail .bot-state-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--text); }
   .app > .rail .bot-state-dot.running { background: var(--run); border-color: var(--run); }
@@ -756,16 +754,10 @@ details.chat-activity[open] ~ :is(.run-status-text, .run-trail) { display: none;
 .workspace-notes-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 720px) { .workspace-notes button { min-height: 44px; } }
 .chat-notes-saved { margin: 4px 0 0; font-size: 0.8125rem; }
-.step-table tr.notes-save .step-arguments { color: var(--text); font-weight: 600; }
 /* ADR 0202 amendment of 2026-10-21: the conversation title in the chat header and its Rename control. */
 .chat-conversation-title { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; font-size: 0.875rem; }
 .chat-conversation-title .crumb-sep { color: var(--muted); }
 .chat-conversation-name { min-width: 3rem; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.chat-rename { flex: none; min-width: 28px; min-height: 28px; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
-.chat-rename:hover, .chat-rename:focus-visible { color: var(--text); }
-.chat-rename-form { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; margin: 0; }
-.chat-rename-form input { width: min(320px, 40vw); min-width: 0; min-height: 28px; padding: 2px 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; }
-.chat-rename-form button { min-height: 28px; padding: 2px 8px; }
 .chat-rename-problem { flex-basis: 100%; color: var(--fail); font-size: 0.75rem; }
 body:is(.room-open, .assistant-open) .chat-conversation-title { display: none; }
 /* ADR 0204: the results of a search of the member's own conversations, under the rail's search box. */
@@ -800,14 +792,10 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   .chat-command-name { min-width: 5.5rem; }
   .chat-command-help dl > div { flex-direction: column; gap: 0; }
 }
-.composer-attach-word { display: none; }
 @media (min-width: 701px) {
   .app .composer:not(.promptbar) { align-items: flex-end; margin: 0; padding: 10px 14px; border: 0; border-top: 1px solid var(--line); background: transparent; }
   .app .composer:not(.promptbar) textarea { min-height: 44px; padding: 8px; border: 1px solid var(--line); background: var(--bg); resize: none; }
   .app .composer:not(.promptbar) .icon { width: 44px; height: 44px; border: 1px solid var(--line); background: var(--surface); }
-  .app .composer .composer-attach { width: auto; padding: 0 14px; font-size: 0.8125rem; }
-  .app .composer .composer-attach > [aria-hidden] { display: none; }
-  .app .composer .composer-attach-word { display: inline; }
   .app .composer:not(.promptbar) #send-chat, .app .composer:not(.promptbar) #stop-chat:not(.secondary) { height: 44px; padding: 0 18px; background: var(--run); color: var(--bg); font-size: 0.8125rem; }
   .app .composer:not(.promptbar) #send-chat { width: 44px; min-width: 44px; padding: 0; }
   .app .composer #stop-chat:not(.secondary) { background: var(--fail); }
@@ -1268,8 +1256,6 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
 .room-card-more > button { margin-top: 6px; padding: 3px 0; border: 0; background: transparent; color: var(--muted); font-size: 0.75rem; font-weight: 400; }
 .room-card-more > button:hover, .room-card-more > button:focus-visible { color: var(--text); text-decoration: underline; }
 .room-tile.avatar.small { flex: none; width: 24px; height: 24px; font-size: 0.75rem; }
-.room-chip .room-tile.avatar.small { display: inline-grid; width: 18px; height: 18px; margin-right: 6px; font-size: 0.6875rem; vertical-align: -4px; }
-.room-chip .room-tile svg { width: 12px; height: 12px; }
 .room-state { display: flex; align-items: center; gap: 8px; }
 .room-card-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .room-card.running .room-card-dot { background: var(--run); animation: v2-ring 1.6s ease-out infinite; }
@@ -1283,12 +1269,10 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
 .room-handoff-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--line-soft); background: transparent; color: var(--text); font-weight: 400; text-align: left; }
 .room-handoff-option:hover, .room-handoff-option:focus-visible { background: var(--surface-hover); }
 .room-handoff-menu > p { margin: 0; padding: 8px 10px; }
-.room-ask-cap { margin-right: 2px; }
 @media (max-width: 700px) {
   .room-answer-row .room-answers > * { flex-basis: 100%; }
   .room-handoff-option, .room-card-more > button { min-height: 44px; }
   .room-card .room-card-tools button { width: 34px; height: 34px; }
-  .room-ask-cap { display: none; }
 }
 
 /* Room-Console: the room panel is a stack of titled panes: your reviews here, instructions, bots,
@@ -1381,13 +1365,12 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
 .live-detail { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); }
 .live-indicator.stale, .live-detail.stale { color: var(--stale); }
 .live-indicator.stale .live-mark { border-radius: 0; background: transparent; border: 1.5px solid currentColor; }
-.account-caret { color: var(--muted); font-size: 0.625rem; }
 @media (min-width: 701px) {
   .app > .rail :is(.bot-list, .assistant-rail) .bot-item { padding-left: 24px; }
   .app:not(.popout) > .rail { margin: -8px 0 -8px -8px; border: 0; border-right: 1px solid var(--line); }
 }
 @media (max-width: 700px) {
-  .live-detail, .account-caret { display: none; }
+  .live-detail { display: none; }
 }
 
 /* Owner request 2026-10-23: the top bar computer status beside the live indicator, as its sibling:
@@ -1644,12 +1627,6 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
 
 /* The owner (2026-10-19): the line above the composer is smaller, and its sources are pills. */
 .composer-line { font-size: 0.6875rem; align-items: center; gap: 2px 6px; }
-.composer-line-sources { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.source-pill { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; line-height: 1.5; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; }
-.source-pill.ok { color: var(--text); }
-.source-pill.ok > [aria-hidden] { color: var(--run); }
-.source-pill.off { color: var(--muted); border-style: dashed; }
-@media (max-width: 700px) { .composer-line-sources { flex-wrap: nowrap; } }
 
 /* Console v2: the phone chat header. "‹ Bots" opens the rail, the bot's name is in the
    middle with its run and model under it, and "•••" opens the bot panel. */
@@ -1674,9 +1651,6 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
   .app > .chat .chat-head:has(.chat-conversation-title) :is(#open-navigation, #show-panel) { grid-row: 1 / span 4; }
   .chat-conversation-title .crumb-sep { display: none; }
   .chat-conversation-name { max-width: 100%; }
-  .chat-rename, .chat-rename-form button { min-width: 44px; min-height: 44px; }
-  .chat-rename-form { justify-content: center; }
-  .chat-rename-form input { flex: 1 1 100%; min-height: 44px; font-size: 1rem; }
 }
 
 /* Console v2: the phone Activity page shows the live hour as cards, as in the design. */
@@ -1772,18 +1746,6 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
 
 /* Console v2: a turn's steps are a short monospaced table of number, tool and arguments,
    and the steps pane uses the same table. The thumbs take the palette's colours. */
-.step-table { width: 100%; margin-top: 4px; border-collapse: collapse; table-layout: fixed; font-size: 0.75rem; color: var(--text); }
-.step-table th { padding: 4px 8px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 0.6875rem; font-weight: 400; letter-spacing: .04em; text-transform: uppercase; text-align: left; }
-.step-table th:first-child { width: 2.25rem; }
-.step-table th:nth-child(2) { width: 38%; }
-.step-table tr.result td.step-tool { padding-left: 20px; }
-.step-table th:last-child { width: 6.5rem; }
-.step-table td { padding: 3px 8px; border-bottom: 1px solid var(--line-soft); vertical-align: top; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.step-table td.step-number, .step-table tr.result td.step-tool { color: var(--muted); }
-.step-table tr.now td:not(.step-number) { color: var(--run); }
-.step-table td.step-raw { text-align: right; }
-.step-table tr.step-detail td { white-space: normal; }
-.step-table tfoot td { padding: 6px 8px 2px; border-bottom: 0; text-align: right; }
 .chat-turn-read a { color: var(--text); }
 .chat-turn-read a:hover { color: var(--run); }
 
@@ -1795,8 +1757,7 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
 .pane-splitter::after { content: ''; position: absolute; top: 50%; left: 3px; width: 2px; height: 24px; margin-top: -12px; background: var(--line); }
 .pane-splitter:hover::after, .pane-splitter:focus-visible::after { background: var(--run); }
 .pane-splitter:focus-visible { outline: 1px solid var(--run); outline-offset: -1px; }
-.pane-number, .pane-link-badge { display: inline-grid; place-items: center; flex: none; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid var(--text); color: var(--text); font-size: 0.6875rem; line-height: 1; }
-.pane-link-badge { border-color: transparent; background: color-mix(in srgb, var(--run) 35%, transparent); }
+.pane-number { display: inline-grid; place-items: center; flex: none; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid var(--text); color: var(--text); font-size: 0.6875rem; line-height: 1; }
 .file-card .pane-number { min-width: 24px; height: 24px; }
 .pane-tools .pane-state { margin-right: 0; font-size: 0.6875rem; letter-spacing: .06em; color: var(--muted); }
 .pane-tools .pane-state.paused { color: var(--stale); }
@@ -1963,7 +1924,7 @@ html[data-interface-mode="simple"] .simple-only { display: inline-flex !importan
 /* Owner, 2026-11-11: the Admin assistant stays in the agent list in Simple mode. */
 html[data-interface-mode="simple"] :is(.full-only, #go-to,
   .bot-preview, #open-settings,
-  .composer-line-sources, .composer-line-change, .chat-live-action, .chat-live-read, .run-box-step,
+  .chat-live-action, .chat-live-read, .run-box-step,
   .chat-turn-status[data-state="done"],
   .live-state:has(.live-indicator.live)) { display: none !important; }
 html[data-interface-mode="simple"] .run-strip.running .run-strip-state { display: none; }
@@ -2383,9 +2344,6 @@ body:is(.room-open) .chat-notices { display: none; }
 .chat-notice[data-tone="error"] { color: var(--fail); }
 .chat-notice::before { content: "● "; font-size: 0.625rem; vertical-align: 1px; }
 .chat-notices .pill-details, .composer-line .pill-details { top: auto; bottom: calc(100% + 6px); }
-/* On the composer line the model pill reads as the model's name; its picker opens upward. */
-.composer-line .composer-line-picker .status-pill.model { padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; min-height: 0; height: auto; }
-.composer-line .composer-line-picker .status-pill.model:hover { color: var(--text); text-decoration: underline; }
 /* Owner, 2026-11-03: rating and sharing show when the pointer is over the answer or the keyboard is
  * in it; a touch screen always shows them. Opacity keeps the row still. */
 @media (hover: hover) and (pointer: fine) {
@@ -2673,7 +2631,6 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 /* The context pill turns amber near the point where the conversation is summarized. */
 .status-pill.context { cursor: pointer; }
 .status-pill.context.near { color: var(--alert-warning); }
-.status-pill.context.near .pill-bar span { background: var(--alert-warning); }
 
 /* Owner, 2026-11-16: a Markdown document reads as a page. Body text has a reading measure of
  * about 75 characters, centred in a wide pane; headings have more space above than below; list markers
@@ -2887,23 +2844,13 @@ button.context-meter-compact-icon.full { color: var(--fail) !important; }
   background: var(--text); transition: transform 500ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .context-meter-seg.seg-0 { opacity: 1; }
-.context-meter-seg.seg-1 { opacity: 0.65; }
-.context-meter-seg.seg-2 { opacity: 0.4; }
-.context-meter-seg.seg-3 { opacity: 0.25; }
 .context-meter-seg.near { background: var(--stale); }
 .context-meter-seg.full { background: var(--fail); }
-.context-meter-gap {
-  position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px;
-  background: var(--surface); pointer-events: none;
-}
 .context-meter-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; font-size: 0.78rem; }
 .context-meter-item { display: flex; align-items: center; gap: 8px; color: var(--text); }
 .context-meter-item.is-free { color: var(--muted); }
 .context-meter-dot { width: 8px; height: 8px; border-radius: 999px; flex: none; background: var(--text); }
 .context-meter-dot.seg-0 { opacity: 1; }
-.context-meter-dot.seg-1 { opacity: 0.65; }
-.context-meter-dot.seg-2 { opacity: 0.4; }
-.context-meter-dot.seg-3 { opacity: 0.25; }
 .context-meter-dot.near { background: var(--stale); }
 .context-meter-dot.full { background: var(--fail); }
 .context-meter-dot.is-free { background: transparent; border: 1px solid var(--line); }
@@ -3919,7 +3866,6 @@ textarea.cb-input::selection {
 :root {
   --t-dur-quick: 150ms;
   --t-dur-fast: 250ms;
-  --t-dur-medium: 350ms;
   --t-ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
   --t-ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1);
 }

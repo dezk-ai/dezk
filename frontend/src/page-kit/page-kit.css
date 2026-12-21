@@ -1,5 +1,5 @@
 /* ADR 0224: page-kit styles. The chat page sends the --pk-* colours of the member's colour scheme. */
-:root{--pk-bg:#0e1013;--pk-panel:#15181d;--pk-line:#262b33;--pk-text:#d3d8df;--pk-muted:#8a93a0;--pk-accent:#5cc8e8;--pk-on-accent:#0e1013;--pk-good:#5fbf7f;--pk-warning:#f2a33a;--pk-bad:#ff6b5e;--pk-s0:#5cc8e8;--pk-s1:#f2a33a;--pk-s2:#a78bfa;--pk-s3:#5fbf7f;--pk-s4:#f472b6;--pk-s5:#c3c96b;--pk-sans:ui-sans-serif,system-ui,sans-serif;color-scheme:dark}
+:root{--pk-bg:#0e1013;--pk-panel:#15181d;--pk-line:#262b33;--pk-text:#d3d8df;--pk-muted:#8a93a0;--pk-accent:#5cc8e8;--pk-good:#5fbf7f;--pk-warning:#f2a33a;--pk-bad:#ff6b5e;--pk-s0:#5cc8e8;--pk-s1:#f2a33a;--pk-s2:#a78bfa;--pk-s3:#5fbf7f;--pk-s4:#f472b6;--pk-s5:#c3c96b;--pk-sans:ui-sans-serif,system-ui,sans-serif;color-scheme:dark}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--pk-bg);color:var(--pk-text);font:14px/1.5 var(--pk-sans)}
 #page{padding:16px}

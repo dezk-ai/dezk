@@ -13,8 +13,8 @@
   document.getElementById('published-print').addEventListener('click', function () { window.print(); });
   var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   var tokens = dark
-    ? {'--pk-bg': '#15181d', '--pk-panel': '#1b1f25', '--pk-line': '#2c313a', '--pk-text': '#eef1f4', '--pk-muted': '#a2a9b4', '--pk-accent': '#5cc8e8', '--pk-on-accent': '#0b1014'}
-    : {'--pk-bg': '#f7f7f5', '--pk-panel': '#ffffff', '--pk-line': '#d8dbe0', '--pk-text': '#1d2128', '--pk-muted': '#5d6470', '--pk-accent': '#0a6f8c', '--pk-on-accent': '#ffffff'};
+    ? {'--pk-bg': '#15181d', '--pk-panel': '#1b1f25', '--pk-line': '#2c313a', '--pk-text': '#eef1f4', '--pk-muted': '#a2a9b4', '--pk-accent': '#5cc8e8'}
+    : {'--pk-bg': '#f7f7f5', '--pk-panel': '#ffffff', '--pk-line': '#d8dbe0', '--pk-text': '#1d2128', '--pk-muted': '#5d6470', '--pk-accent': '#0a6f8c'};
   var frame = document.createElement('iframe');
   frame.src = '/pages/frame/';
   frame.title = document.title;
