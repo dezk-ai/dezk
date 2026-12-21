@@ -1440,6 +1440,17 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 with patch.object(service.content, 'wall', lambda late=late: time.time() + late):
                     self.assertEqual([item['id'] for item in host('job.due')], listed)
             self.assertEqual((job_rows()[taken][0], job_rows()[taken][3]), ('failed', 'job-time-limit'))
+            # A suspended or deleted agent: each unended job gets a stop request that job.due names, also a pending
+            # one with no bound authority. The wake refuses it, and the host's copy of the stop ends it.
+            stopping = start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job']
+            service.content.schedules.expire_bot(grant['owner'], bot, 'bot-suspended')
+            self.assertEqual([(item['id'], item.get('stop')) for item in host('job.due')],
+                             [(stopping, 'agent-unavailable')])
+            with self.assertRaisesRegex(ProviderDenied, 'not due'):
+                host('job.wake', id=stopping)
+            host('job.state', id=stopping, state='stopped', outcome='agent-unavailable')
+            self.assertEqual((job_rows()[stopping][0], job_rows()[stopping][3], host('job.due')),
+                             ('stopped', 'agent-unavailable', []))
             # Stop on the starting turn cancels a message that has not started.
             stopped = send(web)['delivery']
             self.user('cancel', conversation=conversation, message=self.context['message'])

@@ -852,6 +852,28 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         if self._execute(AdmissionOperation.JOB_ATTEMPT_UPDATE, (turn['job'], binding)).fetchone() is None:
             raise ProviderDenied('Job not found.')
 
+    def stop_job(self, owner, job, outcome):
+        """ADR 0316 section 3: cancel each queued or admitted turn of this owner's job and end the job as stopped
+        with the closed ``outcome``, in one transaction. Trusted host recovery, as ``reject_queued`` is; the host
+        stops an admitted turn's run, as for a cancel.
+        Return the job's state; a job that ended before keeps its end, and an unknown job gives None."""
+        from .denials import CATALOG
+        binding = owner_checked(owner)
+        identifier(job)
+        if outcome not in CATALOG:
+            raise ProviderDenied('Invalid job stop.')
+        with self.workspace_lock(owner), self.transaction(owner):
+            row = self._execute(AdmissionOperation.JOB_SELECT, (job,)).fetchone()
+            if row is None or row['owner'] != binding:
+                return None
+            if row['state'] in JOB_ENDED:
+                return row['state']
+            for turn in self._execute(AdmissionOperation.JOB_LIVE_TURNS_SELECT, (job, binding)).fetchall():
+                self._cancel_in_transaction(owner, turn['id'], False, False)
+            self._execute(AdmissionOperation.JOB_STATE_UPDATE, (
+                'stopped', None, float(self.wall()), outcome, job, binding, row['state']))
+        return 'stopped'
+
     def settle_jobs(self, owner):
         """ADR 0316 section 3: move each unended job of this owner to what its latest turn shows, and return the
         changes as ``[(job, state, outcome)]`` for the content service's copy.

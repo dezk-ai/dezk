@@ -853,13 +853,14 @@ class ScheduleStore:
 
     @stored()
     def expire_bot(self, owner, bot, reason='bot-suspended'):
-        """ADR 0052: suspending or deleting a bot ends its pending schedules. ADR 0316: its unended background jobs
-        stop too; the host stops a running one when it next copies the job's state."""
+        """ADR 0052: suspending or deleting a bot ends its pending schedules. ADR 0316: each unended background
+        job of the bot gets a stop request. ``job.due`` names it, and the owner's host cancels the job's turn, ends
+        the controller job and copies the end here; the host's record is the source of the state."""
         owner = self._owner(owner)
         now = time.time()
         with self.records.transaction():
             self.records.execute(ScheduleOperation.AGENT_JOB_BOT_UPDATE,
-                                 (now, reason, owner['tenant'], owner['subject'], _uuid(bot, 'bot')))
+                                 (owner['tenant'], owner['subject'], _uuid(bot, 'bot')))
             return self.records.execute(ScheduleOperation.EXPIRE_BOT_UPDATE, (reason, now, owner['tenant'], owner['subject'],
                                                     _uuid(bot, 'bot'))).rowcount
 
