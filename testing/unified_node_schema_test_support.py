@@ -1,20 +1,8 @@
 """Canonical unified ``node.*`` DDL builders for isolated PostgreSQL tests."""
-import re
-
-_IDENT_RE = re.compile(r'^[a-z][a-z0-9_]{0,62}\Z')
-
-
-def _validate_schema(schema):
-    if type(schema) is not str or not _IDENT_RE.fullmatch(schema):
-        raise ValueError(f'Invalid target schema name: {schema!r}')
-    return schema
-
-
-def host_model_gate_ddl(target_schema='node'):
-    """Return DDL statements for unified ``host_model_gate`` table, function, and trigger."""
-    s = _validate_schema(target_schema)
+def host_model_gate_ddl():
+    """Return DDL statements for unified ``node.host_model_gate`` table, function, and trigger."""
     return (
-        f'CREATE TABLE IF NOT EXISTS {s}.host_model_gate ('
+        'CREATE TABLE IF NOT EXISTS node.host_model_gate ('
         'singleton BOOLEAN NOT NULL DEFAULT TRUE, '
         'database_identity UUID NOT NULL, '
         'store UUID NOT NULL PRIMARY KEY, '
@@ -33,7 +21,7 @@ def host_model_gate_ddl(target_schema='node'):
         'CONSTRAINT node_host_model_gate_c5 CHECK (lock_inode > 0), '
         'CONSTRAINT node_host_model_gate_c6 CHECK (busy IN (0, 1, 2))'
         ')',
-        f'CREATE OR REPLACE FUNCTION {s}.preserve_host_model_gate_binding() RETURNS trigger '
+        'CREATE OR REPLACE FUNCTION node.preserve_host_model_gate_binding() RETURNS trigger '
         'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
         'BEGIN '
         'IF (NEW.singleton, NEW.database_identity, NEW.store, NEW.epoch, NEW.schema_version, '
@@ -44,18 +32,17 @@ def host_model_gate_ddl(target_schema='node'):
         'END IF; '
         'RETURN NEW; '
         'END; $$',
-        f'DROP TRIGGER IF EXISTS preserve_host_model_gate_binding ON {s}.host_model_gate',
-        f'CREATE TRIGGER preserve_host_model_gate_binding BEFORE UPDATE ON {s}.host_model_gate '
-        f'FOR EACH ROW EXECUTE FUNCTION {s}.preserve_host_model_gate_binding()',
-        f'REVOKE ALL ON FUNCTION {s}.preserve_host_model_gate_binding() FROM PUBLIC',
+        'DROP TRIGGER IF EXISTS preserve_host_model_gate_binding ON node.host_model_gate',
+        'CREATE TRIGGER preserve_host_model_gate_binding BEFORE UPDATE ON node.host_model_gate '
+        'FOR EACH ROW EXECUTE FUNCTION node.preserve_host_model_gate_binding()',
+        'REVOKE ALL ON FUNCTION node.preserve_host_model_gate_binding() FROM PUBLIC',
     )
 
 
-def network_observation_ddl(target_schema='node'):
-    """Return DDL statements for unified ``network_observation_*`` tables and indexes."""
-    s = _validate_schema(target_schema)
+def network_observation_ddl():
+    """Return DDL statements for unified ``node.network_observation_*`` tables and indexes."""
     return (
-        f'CREATE TABLE IF NOT EXISTS {s}.network_observation_configuration ('
+        'CREATE TABLE IF NOT EXISTS node.network_observation_configuration ('
         'store UUID NOT NULL PRIMARY KEY, '
         'database_identity UUID NOT NULL, '
         'schema_version INTEGER NOT NULL, '
@@ -64,15 +51,15 @@ def network_observation_ddl(target_schema='node'):
         'CONSTRAINT node_netobs_cfg_c0 CHECK (schema_version = 2), '
         'CONSTRAINT node_netobs_cfg_c1 CHECK (capacity > 0)'
         ')',
-        f'CREATE TABLE IF NOT EXISTS {s}.network_observation_tenant_locks ('
+        'CREATE TABLE IF NOT EXISTS node.network_observation_tenant_locks ('
         'store UUID NOT NULL, '
         'tenant TEXT NOT NULL, '
         "CONSTRAINT node_netobs_locks_c0 CHECK (tenant ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'), "
         'PRIMARY KEY (store, tenant), '
-        f'FOREIGN KEY (store) REFERENCES {s}.network_observation_configuration (store) '
+        'FOREIGN KEY (store) REFERENCES node.network_observation_configuration (store) '
         'DEFERRABLE INITIALLY DEFERRED'
         ')',
-        f'CREATE TABLE IF NOT EXISTS {s}.network_observation_observations ('
+        'CREATE TABLE IF NOT EXISTS node.network_observation_observations ('
         'store UUID NOT NULL, '
         'tenant TEXT NOT NULL, '
         'subject TEXT NOT NULL, '
@@ -96,26 +83,25 @@ def network_observation_ddl(target_schema='node'):
         "AND reason ~ '^[a-z][a-z-]{0,31}$' "
         "AND subject ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')), "
         'PRIMARY KEY (store, tenant, subject, policy_revision, policy_digest, kind, destination, reason), '
-        f'FOREIGN KEY (store) REFERENCES {s}.network_observation_configuration (store) '
+        'FOREIGN KEY (store) REFERENCES node.network_observation_configuration (store) '
         'DEFERRABLE INITIALLY DEFERRED'
         ')',
-        f'CREATE INDEX IF NOT EXISTS node_netobs_report_idx '
-        f'ON {s}.network_observation_observations (store, tenant, policy_revision, last_seen)',
-        f'CREATE INDEX IF NOT EXISTS node_netobs_expiry_idx '
-        f'ON {s}.network_observation_observations (store, last_seen)',
+        'CREATE INDEX IF NOT EXISTS node_netobs_report_idx '
+        'ON node.network_observation_observations (store, tenant, policy_revision, last_seen)',
+        'CREATE INDEX IF NOT EXISTS node_netobs_expiry_idx '
+        'ON node.network_observation_observations (store, last_seen)',
     )
 
 
-def node_process_ddl(target_schema='node'):
-    """Return DDL statements for unified ``node_process_*`` tables, functions, and triggers."""
-    s = _validate_schema(target_schema)
-    cfg_fk = f'FOREIGN KEY (store) REFERENCES {s}.node_process_configuration (store) DEFERRABLE INITIALLY DEFERRED'
+def node_process_ddl():
+    """Return DDL statements for unified ``node.node_process_*`` tables, functions, and triggers."""
+    cfg_fk = 'FOREIGN KEY (store) REFERENCES node.node_process_configuration (store) DEFERRABLE INITIALLY DEFERRED'
     group_fk = (
-        f'FOREIGN KEY (store, group_role) REFERENCES {s}.node_process_service_groups (store, role) '
+        'FOREIGN KEY (store, group_role) REFERENCES node.node_process_service_groups (store, role) '
         'DEFERRABLE INITIALLY DEFERRED'
     )
     statements = [
-        f'CREATE TABLE IF NOT EXISTS {s}.node_process_configuration ('
+        'CREATE TABLE IF NOT EXISTS node.node_process_configuration ('
         'store UUID NOT NULL PRIMARY KEY, '
         'database_identity UUID NOT NULL, '
         'schema_version INTEGER NOT NULL, '
@@ -126,41 +112,41 @@ def node_process_ddl(target_schema='node'):
         'CONSTRAINT node_np_version CHECK (schema_version = 2), '
         'CONSTRAINT node_np_epoch CHECK (epoch > 0)'
         ')',
-        f'CREATE OR REPLACE FUNCTION {s}.node_process_store() RETURNS UUID '
+        'CREATE OR REPLACE FUNCTION node.node_process_store() RETURNS UUID '
         'LANGUAGE sql STABLE SET search_path = pg_catalog AS $$ '
-        f'SELECT store FROM {s}.node_process_configuration WHERE runtime_role = current_user '
+        'SELECT store FROM node.node_process_configuration WHERE runtime_role = current_user '
         '$$',
-        f'CREATE TABLE IF NOT EXISTS {s}.node_process_authorities ('
+        'CREATE TABLE IF NOT EXISTS node.node_process_authorities ('
         'tenant UUID NOT NULL, '
         'binding TEXT NOT NULL, '
         'required_revision BIGINT NOT NULL, '
         'candidate BYTEA NULL, '
-        f'store UUID NOT NULL DEFAULT {s}.node_process_store(), '
+        'store UUID NOT NULL DEFAULT node.node_process_store(), '
         'CONSTRAINT node_np_authority_revision CHECK (required_revision >= 0), '
         f'PRIMARY KEY (store, tenant), {cfg_fk}'
         ')',
-        f'CREATE TABLE IF NOT EXISTS {s}.node_process_service_groups ('
+        'CREATE TABLE IF NOT EXISTS node.node_process_service_groups ('
         'role TEXT NOT NULL, '
         'identity UUID NOT NULL, '
         'service TEXT NOT NULL, '
         'incarnation UUID NULL, '
         'drain UUID NULL, '
-        f'store UUID NOT NULL DEFAULT {s}.node_process_store(), '
+        'store UUID NOT NULL DEFAULT node.node_process_store(), '
         "CONSTRAINT node_np_group_role CHECK (role IN ('dispatch', 'model', 'dispatcher')), "
         'CONSTRAINT node_np_group_drain CHECK (drain IS NULL OR incarnation IS NOT NULL), '
         f'PRIMARY KEY (store, role), UNIQUE (store, identity), {cfg_fk}'
         ')',
-        f'CREATE TABLE IF NOT EXISTS {s}.node_process_generation_seals ('
+        'CREATE TABLE IF NOT EXISTS node.node_process_generation_seals ('
         'owner TEXT NOT NULL, '
         'generation BIGINT NOT NULL, '
         'command UUID NOT NULL, '
         'incarnation UUID NOT NULL, '
         'group_role TEXT NOT NULL, '
-        f'store UUID NOT NULL DEFAULT {s}.node_process_store(), '
+        'store UUID NOT NULL DEFAULT node.node_process_store(), '
         'CONSTRAINT node_np_seal_generation CHECK (generation >= 1), '
         f'PRIMARY KEY (store, group_role, owner, generation), {cfg_fk}, {group_fk}'
         ')',
-        f'CREATE TABLE IF NOT EXISTS {s}.node_process_activities ('
+        'CREATE TABLE IF NOT EXISTS node.node_process_activities ('
         'activity UUID NOT NULL, '
         'owner TEXT NOT NULL, '
         'generation BIGINT NOT NULL, '
@@ -171,14 +157,14 @@ def node_process_ddl(target_schema='node'):
         'repair TEXT NULL, '
         'repair_state TEXT NULL, '
         'group_role TEXT NOT NULL, '
-        f'store UUID NOT NULL DEFAULT {s}.node_process_store(), '
+        'store UUID NOT NULL DEFAULT node.node_process_store(), '
         'CONSTRAINT node_np_activity_generation CHECK (generation >= 1), '
         "CONSTRAINT node_np_activity_state CHECK (state IN ('active', 'unknown', 'finished')), "
         "CONSTRAINT node_np_activity_receipt CHECK (receipt IS NULL OR state = 'unknown'), "
         "CONSTRAINT node_np_activity_repair CHECK ((repair IS NULL AND repair_state IS NULL) OR (receipt IS NOT NULL AND repair IS NOT NULL AND repair_state IN ('prepared', 'confirmed'))), "
         f'PRIMARY KEY (store, group_role, activity), {cfg_fk}, {group_fk}'
         ')',
-        f'CREATE TABLE IF NOT EXISTS {s}.node_process_runs ('
+        'CREATE TABLE IF NOT EXISTS node.node_process_runs ('
         'run UUID NOT NULL, '
         'owner TEXT NULL, '
         'generation BIGINT NULL, '
@@ -186,14 +172,14 @@ def node_process_ddl(target_schema='node'):
         '"grant" TEXT NOT NULL, '
         'retired BOOLEAN NOT NULL, '
         'retired_at DOUBLE PRECISION NULL, '
-        f'store UUID NOT NULL DEFAULT {s}.node_process_store(), '
+        'store UUID NOT NULL DEFAULT node.node_process_store(), '
         "CONSTRAINT node_np_run_scope CHECK ((generation >= 1 AND generation IS NOT NULL AND owner IS NOT NULL) OR (claim = '{}' AND generation IS NULL AND \"grant\" = '{}' AND owner IS NULL AND retired)), "
         f'PRIMARY KEY (store, run), {cfg_fk}'
         ')',
-        f'CREATE INDEX IF NOT EXISTS node_np_activity_pending_idx ON {s}.node_process_activities (store, group_role, state, activity)',
-        f'CREATE INDEX IF NOT EXISTS node_np_run_owner_generation_idx ON {s}.node_process_runs (store, owner, generation, run)',
-        f'CREATE INDEX IF NOT EXISTS node_np_run_retired_at_idx ON {s}.node_process_runs (store, retired_at) WHERE retired',
-        f'CREATE OR REPLACE FUNCTION {s}.node_process_preserve_node() RETURNS trigger '
+        'CREATE INDEX IF NOT EXISTS node_np_activity_pending_idx ON node.node_process_activities (store, group_role, state, activity)',
+        'CREATE INDEX IF NOT EXISTS node_np_run_owner_generation_idx ON node.node_process_runs (store, owner, generation, run)',
+        'CREATE INDEX IF NOT EXISTS node_np_run_retired_at_idx ON node.node_process_runs (store, retired_at) WHERE retired',
+        'CREATE OR REPLACE FUNCTION node.node_process_preserve_node() RETURNS trigger '
         'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
         'BEGIN '
         "IF TG_TABLE_NAME = 'node_process_configuration' THEN "
@@ -243,7 +229,7 @@ def node_process_ddl(target_schema='node'):
         'END IF; '
         'RETURN NEW; '
         'END; $$',
-        f'CREATE OR REPLACE FUNCTION {s}.node_process_preserve_run_tombstone() RETURNS trigger '
+        'CREATE OR REPLACE FUNCTION node.node_process_preserve_run_tombstone() RETURNS trigger '
         'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
         'BEGIN '
         'IF (NOT OLD.retired OR OLD.retired_at IS NULL '
@@ -262,15 +248,15 @@ def node_process_ddl(target_schema='node'):
         ('runs', 'node_guard_runs'),
     ):
         statements.extend((
-            f'DROP TRIGGER IF EXISTS {tname} ON {s}.node_process_{tbl}',
-            f'CREATE TRIGGER {tname} BEFORE UPDATE ON {s}.node_process_{tbl} '
-            f'FOR EACH ROW EXECUTE FUNCTION {s}.node_process_preserve_node()',
+            f'DROP TRIGGER IF EXISTS {tname} ON node.node_process_{tbl}',
+            f'CREATE TRIGGER {tname} BEFORE UPDATE ON node.node_process_{tbl} '
+            'FOR EACH ROW EXECUTE FUNCTION node.node_process_preserve_node()',
         ))
     statements.extend((
-        f'DROP TRIGGER IF EXISTS node_guard_runs_delete ON {s}.node_process_runs',
-        f'CREATE TRIGGER node_guard_runs_delete BEFORE DELETE ON {s}.node_process_runs '
-        f'FOR EACH ROW EXECUTE FUNCTION {s}.node_process_preserve_run_tombstone()',
-        f'REVOKE ALL ON FUNCTION {s}.node_process_store(), {s}.node_process_preserve_node(), '
-        f'{s}.node_process_preserve_run_tombstone() FROM PUBLIC',
+        'DROP TRIGGER IF EXISTS node_guard_runs_delete ON node.node_process_runs',
+        'CREATE TRIGGER node_guard_runs_delete BEFORE DELETE ON node.node_process_runs '
+        'FOR EACH ROW EXECUTE FUNCTION node.node_process_preserve_run_tombstone()',
+        'REVOKE ALL ON FUNCTION node.node_process_store(), node.node_process_preserve_node(), '
+        'node.node_process_preserve_run_tombstone() FROM PUBLIC',
     ))
     return tuple(statements)

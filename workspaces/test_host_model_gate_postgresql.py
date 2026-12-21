@@ -364,9 +364,6 @@ print('Root profile, verified TLS, service UID, process loss and retained inode:
                     u_connect, database_identity=self.identity, store=u_store,
                     runtime_role=u_role, service_uid=os.geteuid(), lock_device=self.device, lock_inode=self.inode,
                 )
-            for stmt in host_model_gate_ddl():
-                if 'node_host_model_gate_c6' in stmt:
-                    break
             setup_db.execute(
                 'ALTER TABLE node.host_model_gate ADD CONSTRAINT node_host_model_gate_c6 CHECK (busy IN (0, 1, 2))'
             )
