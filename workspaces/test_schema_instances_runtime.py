@@ -248,6 +248,7 @@ class RuntimeInstanceBindingTests(TestCase):
             extra_policy=False,
             sibling_leak=False,
             extra_fn=False,
+            col_mismatch=False,
         ):
             tbls = sorted(_UNIFIED_CONNECTOR_COLUMNS)
             oid_map = {idx + 1: tbl for idx, tbl in enumerate(tbls)}
@@ -290,6 +291,8 @@ class RuntimeInstanceBindingTests(TestCase):
                         allowed = policy.table_privileges[orig]
                         upd = policy.updates[orig]
                         for pos, (col, dt, nu) in enumerate(_UNIFIED_CONNECTOR_COLUMNS[tbl], 1):
+                            if col_mismatch and tbl == 'connector_calls' and pos == 1:
+                                dt = 'integer'
                             actual = [r in allowed or (r == 'UPDATE' and col in upd) for r in COLUMN_RIGHTS]
                             out.append((oid, pos, col, dt, nu, actual, [False] * len(COLUMN_RIGHTS)))
                     return SimpleNamespace(fetchall=lambda: out)
@@ -312,6 +315,7 @@ class RuntimeInstanceBindingTests(TestCase):
             dict(extra_policy=True),
             dict(sibling_leak=True),
             dict(extra_fn=True),
+            dict(col_mismatch=True),
         ):
             with self.assertRaises(ProviderDenied):
                 _verify_unified_connector_schema(make_broker_conn('runtime_mcp', CONNECTOR, **kwargs), 'runtime_mcp', CONNECTOR)
