@@ -5,9 +5,15 @@ from uuid import UUID
 from .service_rpc import canonical
 from .errors import ProviderDenied
 from .node_authority import NodeAuthorityBinding
-from .node_process_postgresql import ConcurrentNodeProcessRecords, PostgreSQLNodeProcessRecords
+from .node_process_postgresql import (
+    ConcurrentNodeProcessRecords,
+    ConcurrentUnifiedNodeProcessRecords,
+    PostgreSQLNodeProcessRecords,
+    UnifiedNodeProcessRecords,
+)
 from .runtime_postgresql_profile import (ServiceDatabaseProfile, ServiceProfilePolicy,
     read_service_profile, BoundedServiceConnectionFactory)
+from .runtime_postgresql_schema import detect_unified_service_schema
 
 REFUSAL = 'Node process credentials or connection unavailable.'
 FIELDS = frozenset({'schema','service','database','user','password','host','port','sslrootcert',
@@ -89,8 +95,20 @@ def read_node_profile(descriptor, *, expected_uid):
     return read_service_profile(descriptor,POLICY,expected_uid=expected_uid)
 
 
+def _node_process_is_unified(connect):
+    return detect_unified_service_schema(
+        connect,
+        target_schema='node',
+        target_table='node_process_configuration',
+        legacy_schema='node_process',
+        legacy_table='configuration',
+        refusal=REFUSAL,
+    )
+
+
 class NodeConnectionFactory(BoundedServiceConnectionFactory):
     def __init__(self, descriptor, *, expected_uid):
+        self._unified = None
         super().__init__(read_node_profile(descriptor,expected_uid=expected_uid),expected_uid=expected_uid,
                          application_name='agent-platform-node-process',refusal=REFUSAL)
 
@@ -109,7 +127,12 @@ class NodeConnectionFactory(BoundedServiceConnectionFactory):
 
     def open_backend(self, *, concurrent=False):
         profile=self.profile
-        kind=ConcurrentNodeProcessRecords if concurrent else PostgreSQLNodeProcessRecords
+        if getattr(self, '_unified', None) is None:
+            self._unified = _node_process_is_unified(self)
+        if self._unified:
+            kind = ConcurrentUnifiedNodeProcessRecords if concurrent else UnifiedNodeProcessRecords
+        else:
+            kind = ConcurrentNodeProcessRecords if concurrent else PostgreSQLNodeProcessRecords
         return kind(self,database_identity=profile.database_identity,store=profile.store,
             epoch=profile.epoch,runtime_role=profile.user,binding=self.binding())
 

@@ -18,10 +18,16 @@ from .runtime_postgresql_primitives import (
     _BudgetedConnection as _BudgetedConnection,
 )
 from .runtime_postgresql_profile import BoundedServiceConnectionFactory
+from .runtime_postgresql_schema import detect_unified_service_schema
 from .errors import ProviderDenied
 # Note: the store classes and the earlier profiles, imported with this module so that a domain that
 # preloads it needs no late import when a store opens.
-from .service_schema_current import CurrentNetworkObservationStore, former_backend, former_profile_policies
+from .service_schema_current import (
+    CurrentNetworkObservationStore,
+    UnifiedNetworkObservationStore,
+    former_backend,
+    former_profile_policies,
+)
 
 REFUSAL = 'Observation database credentials or connection unavailable.'
 FIELDS = frozenset({'schema', 'service', 'database', 'user', 'password', 'host', 'port',
@@ -120,6 +126,17 @@ def observation_descriptor_for_service(path):
         raise ProviderDenied(REFUSAL) from None
 
 
+def _network_observation_is_unified(connect):
+    return detect_unified_service_schema(
+        connect,
+        target_schema='node',
+        target_table='network_observation_configuration',
+        legacy_schema='network_observation',
+        legacy_table='configuration',
+        refusal=REFUSAL,
+    )
+
+
 class ObservationConnectionFactory(BoundedServiceConnectionFactory):
     """Use only a checked service descriptor; no ORM or environment selection."""
 
@@ -128,13 +145,18 @@ class ObservationConnectionFactory(BoundedServiceConnectionFactory):
             profile = read_observation_profile(descriptor)
         except ProviderDenied:
             raise ProviderDenied(REFUSAL) from None
+        self._unified = None
         super().__init__(profile, expected_uid=0, application_name='agent-platform-network-observation', refusal=REFUSAL)
 
     def open_store(self):
         """Explicit isolated PostgreSQL construction; never choose a file backend."""
         profile = self.profile
         # Note: an earlier schema version is an extension's store.
-        backend = (CurrentNetworkObservationStore if profile.schema_version == 2
-                   else former_backend('network-observation', profile.schema_version, REFUSAL))
+        if profile.schema_version == 2:
+            if getattr(self, '_unified', None) is None:
+                self._unified = _network_observation_is_unified(self)
+            backend = UnifiedNetworkObservationStore if self._unified else CurrentNetworkObservationStore
+        else:
+            backend = former_backend('network-observation', profile.schema_version, REFUSAL)
         return backend(self, database_identity=profile.database_identity,
             store=profile.store, runtime_role=profile.user, capacity=profile.capacity)

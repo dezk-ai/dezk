@@ -1,10 +1,17 @@
 """Checked current node-process records; no lazy DDL or control-plane access."""
-from .runtime_postgresql_schema import generated_service_policy
+from .runtime_postgresql_schema import (
+    UnifiedServiceSchemaSpec,
+    generated_service_policy,
+    unified_rls_policies,
+    verify_unified_service_schema_once,
+)
 from . import node_process_schema_generated as _schema_manifest
 from collections import OrderedDict
 from contextlib import contextmanager
 from copy import deepcopy
+from functools import cache
 import hashlib
+import re
 import threading
 import time
 from uuid import UUID
@@ -12,6 +19,43 @@ from uuid import UUID
 from .errors import ProviderDenied
 from .node_process_store import NodeProcessQueries
 from .runtime_postgresql_records import CheckedServiceRecords, ThreadTransactions
+
+_NODE_PROCESS_TABLES = (
+    'configuration',
+    'authorities',
+    'service_groups',
+    'generation_seals',
+    'activities',
+    'runs',
+)
+_NODE_PROCESS_TABLE_PATTERN = re.compile(
+    r"('(?:''|[^'])*')|(?<![a-zA-Z0-9_.])node_process\.("
+    + '|'.join(sorted(_NODE_PROCESS_TABLES, key=len, reverse=True))
+    + r')\b'
+)
+_NODE_PROCESS_ACTIVITIES_COLUMNS = (
+    ('activity', 'uuid', True),
+    ('owner', 'text', True),
+    ('generation', 'bigint', True),
+    ('run', 'uuid', True),
+    ('action', 'text', True),
+    ('state', 'text', True),
+    ('receipt', 'text', False),
+    ('repair', 'text', False),
+    ('repair_state', 'text', False),
+    ('group_role', 'text', True),
+    ('store', 'uuid', True),
+)
+
+
+@cache
+def _rewrite_node_process_sql(statement):
+    """Rewrite legacy ``node_process.<table>`` SQL to store-scoped ``node.node_process_*``."""
+    rewritten = _NODE_PROCESS_TABLE_PATTERN.sub(
+        lambda match: match.group(1) if match.group(1) is not None else 'node.node_process_' + match.group(2),
+        statement,
+    )
+    return re.sub(r'\bON\s+CONFLICT\s*\((?!\s*store\b)', 'ON CONFLICT(store,', rewritten)
 
 REFUSAL = 'Node process storage unavailable or conflicting.'
 # Replace only after a private PostgreSQL migration catalog receipt.
@@ -238,3 +282,77 @@ class PostgreSQLNodeProcessRecords(NodeProcessQueries, CheckedServiceRecords):
 
 class ConcurrentNodeProcessRecords(ThreadTransactions, PostgreSQLNodeProcessRecords):
     """ADR 0281: node dispatch records that several threads use at the same time, each in its own transaction."""
+
+
+_UNIFIED_NODE_PROCESS_SPEC = UnifiedServiceSchemaSpec(
+    target_schema='node',
+    legacy_schema='node_process',
+    columns={
+        'node_process_configuration': _schema_manifest.COLUMNS['configuration'],
+        'node_process_authorities': _schema_manifest.COLUMNS['authorities'],
+        'node_process_service_groups': _schema_manifest.COLUMNS['service_groups'],
+        'node_process_generation_seals': _schema_manifest.COLUMNS['generation_seals'] + (('store', 'uuid', True),),
+        'node_process_activities': _NODE_PROCESS_ACTIVITIES_COLUMNS,
+        'node_process_runs': _schema_manifest.COLUMNS['runs'] + (('store', 'uuid', True),),
+    },
+    table_privileges={
+        f'node_process_{table}': rights for table, rights in _schema_manifest.TABLE_PRIVILEGES.items()
+    } | {'node_process_activities': frozenset()},
+    updates={
+        f'node_process_{table}': cols for table, cols in _schema_manifest.UPDATES.items()
+    } | {'node_process_activities': frozenset()},
+    policies=unified_rls_policies(
+        'node_process_configuration',
+        (
+            'node_process_activities',
+            'node_process_authorities',
+            'node_process_generation_seals',
+            'node_process_runs',
+            'node_process_service_groups',
+        ),
+    ),
+    checked_functions=(
+        'node_process_store',
+        'node_process_preserve_node',
+        'node_process_preserve_run_tombstone',
+    ),
+    executable_functions=('node.node_process_store()',),
+    triggers=tuple(
+        sorted(
+            (f'node_process_{table}', enabled, f'node_process_{func}', secdef)
+            for table, enabled, func, secdef in _schema_manifest.TRIGGERS
+        )
+    ),
+    refusal=REFUSAL,
+)
+
+
+class UnifiedNodeProcessRecords(PostgreSQLNodeProcessRecords):
+    """Unified ``node.node_process_*`` adapter scoped by store RLS."""
+
+    def _connection_schema(self):
+        return 'node'
+
+    def _verify_schema(self, connection):
+        verify_unified_service_schema_once(
+            connection,
+            self.role,
+            _UNIFIED_NODE_PROCESS_SPEC,
+            (self.identity, self.store, self.epoch),
+        )
+
+    def _check_binding(self, connection):
+        rows = connection.execute(
+            'SELECT store,database_identity,schema_version,epoch,runtime_role '
+            'FROM node.node_process_configuration WHERE store=%s',
+            (self.store,),
+        ).fetchall()
+        if rows != [(self.store, self.identity, self.schema_version, self.epoch, self.role)]:
+            raise ProviderDenied(self.refusal)
+
+    def _prepare_query(self, query):
+        return _rewrite_node_process_sql(query)
+
+
+class ConcurrentUnifiedNodeProcessRecords(ThreadTransactions, UnifiedNodeProcessRecords):
+    """Thread-safe concurrent transactions over unified ``node.node_process_*``."""

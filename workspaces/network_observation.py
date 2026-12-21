@@ -42,10 +42,11 @@ import time
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
+from . import network_observation_schema_generated as _obs_manifest
 from .errors import ProviderDenied
 from .identifiers import canonical_uuid
 from .runtime_postgresql_profile import end_service_connection
-from .runtime_postgresql_schema import transaction_settings
+from .runtime_postgresql_schema import UnifiedServiceSchemaSpec, transaction_settings, unified_rls_policies
 
 
 STORE_FILE = 'network-observations.sqlite3'
@@ -115,6 +116,24 @@ class ObservationStore(Protocol):
 REFUSAL = 'PostgreSQL observation store unavailable or invalid.'
 SCHEMA = 'network_observation'
 
+_UNIFIED_NETWORK_OBSERVATION_SPEC = UnifiedServiceSchemaSpec(
+    target_schema='node',
+    legacy_schema='network_observation',
+    columns={f'network_observation_{t}': cols for t, cols in _obs_manifest.COLUMNS.items()},
+    table_privileges={
+        f'network_observation_{t}': rights for t, rights in _obs_manifest.TABLE_PRIVILEGES.items()
+    },
+    updates={f'network_observation_{t}': cols for t, cols in _obs_manifest.UPDATES.items()},
+    policies=unified_rls_policies(
+        'network_observation_configuration',
+        ('network_observation_observations', 'network_observation_tenant_locks'),
+    ),
+    checked_functions=(),
+    executable_functions=(),
+    triggers=(),
+    refusal=REFUSAL,
+)
+
 
 
 def _uuid(value):
@@ -126,6 +145,9 @@ class PostgreSQLNetworkObservationStore:
     # ``service_schema_current.CurrentNetworkObservationStore``. This base keeps no store of its own (owner decision
     # Note: the open edition reads only version 2).
     schema_version = None
+    _schema = SCHEMA
+    _observations_table = 'network_observation.observations'
+    _tenant_locks_table = 'network_observation.tenant_locks'
 
     def __init__(self, connect, *, database_identity, store, runtime_role, capacity=DEFAULT_CAPACITY):
         if (self.schema_version is None or not callable(connect) or type(runtime_role) is not str
@@ -160,7 +182,7 @@ class PostgreSQLNetworkObservationStore:
             db.isolation_level = IsolationLevel.REPEATABLE_READ if readonly else IsolationLevel.READ_COMMITTED
             db.read_only = True if readonly else None
             with db.transaction():
-                db.execute(transaction_settings(SCHEMA))
+                db.execute(transaction_settings(self._schema))
                 self._verify(db)
                 yield db
             reusable = True
@@ -171,10 +193,14 @@ class PostgreSQLNetworkObservationStore:
                 end_service_connection(self.connect, connection, reusable)
 
     def _lock(self, db, tenant):
-        db.execute('''INSERT INTO network_observation.tenant_locks(store,tenant) VALUES (%s,%s)
-            ON CONFLICT DO NOTHING''', (self.store,tenant))
-        db.execute('SELECT tenant FROM network_observation.tenant_locks WHERE store=%s AND tenant=%s FOR UPDATE',
-                   (self.store,tenant)).fetchone()
+        db.execute(
+            f'INSERT INTO {self._tenant_locks_table}(store,tenant) VALUES (%s,%s) ON CONFLICT DO NOTHING',
+            (self.store, tenant),
+        )
+        db.execute(
+            f'SELECT tenant FROM {self._tenant_locks_table} WHERE store=%s AND tenant=%s FOR UPDATE',
+            (self.store, tenant),
+        ).fetchone()
 
     def record(self, *, tenant, subject, policy_revision, policy_digest, kind, destination, reason, now):
         key = observation_key(tenant=tenant, subject=subject, policy_revision=policy_revision,
@@ -206,24 +232,25 @@ class PostgreSQLNetworkObservationStore:
 
     def _add(self, db, key, count, first, last):
         tenant = key[0]
-        updated = db.execute('''UPDATE network_observation.observations SET count=count+%s,last_seen=greatest(last_seen,%s)
+        obs_table = self._observations_table
+        updated = db.execute(f'''UPDATE {obs_table} SET count=count+%s,last_seen=greatest(last_seen,%s)
             WHERE store=%s AND tenant=%s AND subject=%s AND policy_revision=%s AND policy_digest=%s
             AND kind=%s AND destination=%s AND reason=%s''', (count,last,self.store,*key)).rowcount
         if updated:
             return 'recorded'
-        held = db.execute("SELECT count(*) FROM network_observation.observations WHERE store=%s AND tenant=%s AND kind<>%s",
+        held = db.execute(f"SELECT count(*) FROM {obs_table} WHERE store=%s AND tenant=%s AND kind<>%s",
                           (self.store,tenant,OVERFLOW)).fetchone()[0]
         if held >= self.capacity:
             values = (tenant,'',key[2],key[3],OVERFLOW,'','')
             outcome = 'overflow'
         else:
             values, outcome = key, 'recorded'
-        db.execute('''INSERT INTO network_observation.observations
+        db.execute(f'''INSERT INTO {obs_table}
             (store,tenant,subject,policy_revision,policy_digest,kind,destination,reason,count,first_seen,last_seen)
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT (store,tenant,subject,policy_revision,policy_digest,kind,destination,reason)
-            DO UPDATE SET count=network_observation.observations.count+excluded.count,
-                last_seen=greatest(network_observation.observations.last_seen,excluded.last_seen)''',
+            DO UPDATE SET count={obs_table}.count+excluded.count,
+                last_seen=greatest({obs_table}.last_seen,excluded.last_seen)''',
                    (self.store,*values,count,first,last))
         return outcome
 
@@ -232,29 +259,31 @@ class PostgreSQLNetworkObservationStore:
         since = _seconds(since,'since')
         if type(policy_revision) is not int or policy_revision < 1 or type(limit) is not int or not 1 <= limit <= MAX_REPORT_ROWS:
             raise ProviderDenied('Invalid observation report limit or revision.')
+        obs_table = self._observations_table
         with self._transaction(readonly=True) as db:
             parameters = (self.store,tenant,policy_revision,since)
-            rows = db.execute('''SELECT subject,kind,destination,reason,count,first_seen,last_seen
-                FROM network_observation.observations WHERE store=%s AND tenant=%s AND policy_revision=%s
+            rows = db.execute(f'''SELECT subject,kind,destination,reason,count,first_seen,last_seen
+                FROM {obs_table} WHERE store=%s AND tenant=%s AND policy_revision=%s
                 AND last_seen>=%s AND kind<>'overflow'
                 ORDER BY count DESC,destination COLLATE "C",subject COLLATE "C",kind COLLATE "C",reason COLLATE "C" LIMIT %s''',
                               (*parameters,limit)).fetchall()
-            total, overflow = db.execute('''SELECT count(*) FILTER (WHERE kind<>'overflow'),
+            total, overflow = db.execute(f'''SELECT count(*) FILTER (WHERE kind<>'overflow'),
                 coalesce(sum(count) FILTER (WHERE kind='overflow'),0)
-                FROM network_observation.observations WHERE store=%s AND tenant=%s AND policy_revision=%s AND last_seen>=%s''',parameters).fetchone()
+                FROM {obs_table} WHERE store=%s AND tenant=%s AND policy_revision=%s AND last_seen>=%s''',parameters).fetchone()
         return {'rows':[dict(zip(('subject','kind','destination','reason','count','first_seen','last_seen'),
                                  row, strict=True)) for row in rows],
                 'overflow':int(overflow),'rows_total':total}
 
     def expire(self, before):
         before = _seconds(before,'expiry')
+        obs_table = self._observations_table
         with self._transaction() as db:
-            tenants = db.execute('SELECT DISTINCT tenant FROM network_observation.observations WHERE store=%s AND last_seen<%s ORDER BY tenant',
+            tenants = db.execute(f'SELECT DISTINCT tenant FROM {obs_table} WHERE store=%s AND last_seen<%s ORDER BY tenant',
                                  (self.store,before)).fetchall()
             total = 0
             for (tenant,) in tenants:
                 self._lock(db,tenant)
-                total += db.execute('DELETE FROM network_observation.observations WHERE store=%s AND tenant=%s AND last_seen<%s',
+                total += db.execute(f'DELETE FROM {obs_table} WHERE store=%s AND tenant=%s AND last_seen<%s',
                                     (self.store,tenant,before)).rowcount
             return total
 

@@ -254,6 +254,194 @@ class NodeProcessCases:
                         with records.transaction(readonly=readonly):pass
             finally:records.close()
 
+        # Unified node.node_process_* SQL rewriter, detection, zero-privilege table checks, and runtime path.
+        from .node_process_database import _node_process_is_unified
+        from .node_process_postgresql import (
+            ConcurrentUnifiedNodeProcessRecords,
+            DISPATCH_VIEW,
+            UnifiedNodeProcessRecords,
+            _rewrite_node_process_sql,
+        )
+        from .runtime_postgresql_schema import forget_verified_schemas
+        from psycopg import sql
+        from testing.postgresql_test_support import create_database
+
+        self.assertEqual(
+            _rewrite_node_process_sql(_rewrite_node_process_sql(DISPATCH_VIEW)),
+            _rewrite_node_process_sql(DISPATCH_VIEW),
+        )
+        self.assertIn('ON CONFLICT(store,tenant) DO NOTHING', _rewrite_node_process_sql(
+            'INSERT INTO node_process.authorities(tenant) VALUES (%s) ON CONFLICT(tenant) DO NOTHING'
+        ))
+        self.assertIn('COALESCE(node.node_process_runs.retired_at,%s)', _rewrite_node_process_sql(
+            "INSERT INTO node_process.runs(run,retired_at) VALUES (%s,%s) "
+            "ON CONFLICT(run) DO UPDATE SET retired_at=COALESCE(node_process.runs.retired_at,%s)"
+        ))
+        self.assertIn("'node_process.runs'", _rewrite_node_process_sql(
+            "SELECT 'node_process.runs', run FROM node_process.runs"
+        ))
+        self.assertFalse(_node_process_is_unified(self.connect))
+
+        u_db = 'u_np_' + uuid4().hex
+        u_role = 'u_np_' + uuid4().hex[:16]
+        u_binding = deepcopy(self.binding)
+        u_binding['store'] = str(uuid4())
+        u_binding['runtime_role'] = u_role
+        u_pw = self.params['password']
+        self.admin.execute(create_database(u_db))
+        self.admin.execute(
+            sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION').format(
+                sql.Identifier(u_role), sql.Literal(u_pw),
+            )
+        )
+        def _cleanup_u_np():
+            self.admin.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(u_db)))
+            self.admin.execute(sql.SQL('DROP ROLE IF EXISTS {}').format(sql.Identifier(u_role)))
+        self.addCleanup(_cleanup_u_np)
+
+        def u_np_connect():
+            return psycopg.connect(
+                **(self.params | {'user': u_role, 'password': u_pw, 'sslmode': 'verify-full',
+                                  'sslrootcert': dezk_env.require('DEZK_TEST_POSTGRESQL_CA'),
+                                  'require_auth': 'scram-sha-256'}),
+                dbname=u_db, autocommit=True,
+            )
+
+        with psycopg.connect(**self.params, dbname=u_db, autocommit=True) as setup_db:
+            setup_db.execute(sql.SQL('REVOKE ALL ON DATABASE {} FROM PUBLIC').format(sql.Identifier(u_db)))
+            setup_db.execute('REVOKE ALL ON SCHEMA public FROM PUBLIC')
+            setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(u_role)))
+            setup_db.execute('CREATE SCHEMA node')
+            setup_db.execute('REVOKE ALL ON SCHEMA node FROM PUBLIC')
+            setup_db.execute(
+                'CREATE TABLE node.node_process_configuration ('
+                'store uuid NOT NULL PRIMARY KEY, database_identity uuid NOT NULL, '
+                'schema_version integer NOT NULL, epoch bigint NOT NULL, runtime_role text NOT NULL, '
+                'node uuid NOT NULL, launch_binding text NOT NULL)'
+            )
+            setup_db.execute(
+                'CREATE FUNCTION node.node_process_store() RETURNS uuid LANGUAGE sql STABLE SET search_path = pg_catalog '
+                'AS $$ SELECT store FROM node.node_process_configuration WHERE runtime_role = current_user $$'
+            )
+            setup_db.execute(
+                'CREATE TABLE node.node_process_authorities ('
+                'tenant uuid NOT NULL, binding text NOT NULL, required_revision bigint NOT NULL, '
+                'candidate bytea NULL, store uuid NOT NULL DEFAULT node.node_process_store(), '
+                'PRIMARY KEY (store, tenant))'
+            )
+            setup_db.execute(
+                'CREATE TABLE node.node_process_service_groups ('
+                'role text NOT NULL, identity uuid NOT NULL UNIQUE, service text NOT NULL, '
+                'incarnation uuid NULL, drain uuid NULL, store uuid NOT NULL DEFAULT node.node_process_store(), '
+                'PRIMARY KEY (store, role))'
+            )
+            setup_db.execute(
+                'CREATE TABLE node.node_process_generation_seals ('
+                'owner text NOT NULL, generation bigint NOT NULL, command uuid NOT NULL, '
+                'incarnation uuid NOT NULL, group_role text NOT NULL, '
+                'store uuid NOT NULL DEFAULT node.node_process_store(), '
+                'PRIMARY KEY (store, group_role, owner, generation))'
+            )
+            setup_db.execute(
+                'CREATE TABLE node.node_process_activities ('
+                'activity uuid NOT NULL, owner text NOT NULL, generation bigint NOT NULL, '
+                'run uuid NOT NULL, action text NOT NULL, state text NOT NULL, receipt text NULL, '
+                'repair text NULL, repair_state text NULL, group_role text NOT NULL, '
+                'store uuid NOT NULL DEFAULT node.node_process_store(), PRIMARY KEY (store, group_role, activity))'
+            )
+            setup_db.execute(
+                'CREATE TABLE node.node_process_runs ('
+                'run uuid NOT NULL, owner text NULL, generation bigint NULL, claim text NOT NULL, '
+                '"grant" text NOT NULL, retired boolean NOT NULL, retired_at double precision NULL, '
+                'store uuid NOT NULL DEFAULT node.node_process_store(), PRIMARY KEY (store, run))'
+            )
+            setup_db.execute(
+                'CREATE FUNCTION node.node_process_preserve_node() RETURNS trigger '
+                'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ BEGIN RETURN NEW; END; $$'
+            )
+            setup_db.execute(
+                'CREATE FUNCTION node.node_process_preserve_run_tombstone() RETURNS trigger '
+                'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ BEGIN RETURN OLD; END; $$'
+            )
+            for tbl, tname in (
+                ('configuration', 'node_guard_configuration'),
+                ('authorities', 'node_guard_authorities'),
+                ('service_groups', 'node_guard_service_groups'),
+                ('generation_seals', 'node_guard_generation_seals'),
+                ('activities', 'node_guard_activities'),
+                ('runs', 'node_guard_runs'),
+            ):
+                setup_db.execute(
+                    f'CREATE TRIGGER {tname} BEFORE UPDATE ON node.node_process_{tbl} '
+                    'FOR EACH ROW EXECUTE FUNCTION node.node_process_preserve_node()'
+                )
+            setup_db.execute(
+                'CREATE TRIGGER node_guard_runs_delete BEFORE DELETE ON node.node_process_runs '
+                'FOR EACH ROW EXECUTE FUNCTION node.node_process_preserve_run_tombstone()'
+            )
+            setup_db.execute(
+                'REVOKE ALL ON FUNCTION node.node_process_store(), node.node_process_preserve_node(), '
+                'node.node_process_preserve_run_tombstone() FROM PUBLIC'
+            )
+            for tbl in ('configuration', 'authorities', 'service_groups', 'generation_seals', 'activities', 'runs'):
+                fq = f'node.node_process_{tbl}'
+                setup_db.execute(f'ALTER TABLE {fq} ENABLE ROW LEVEL SECURITY')
+                setup_db.execute(f'ALTER TABLE {fq} FORCE ROW LEVEL SECURITY')
+                if tbl == 'configuration':
+                    setup_db.execute(
+                        f'CREATE POLICY node_process_{tbl}_role_isolation ON {fq} AS PERMISSIVE FOR ALL '
+                        'USING (runtime_role = current_user) WITH CHECK (runtime_role = current_user)'
+                    )
+                else:
+                    setup_db.execute(
+                        f'CREATE POLICY node_process_{tbl}_role_isolation ON {fq} AS PERMISSIVE FOR ALL '
+                        f'USING (EXISTS (SELECT 1 FROM node.node_process_configuration cfg WHERE cfg.runtime_role = current_user AND cfg.store = {fq}.store)) '
+                        f'WITH CHECK (EXISTS (SELECT 1 FROM node.node_process_configuration cfg WHERE cfg.runtime_role = current_user AND cfg.store = {fq}.store))'
+                    )
+            setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA node TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(sql.SQL('GRANT EXECUTE ON FUNCTION node.node_process_store() TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(sql.SQL('GRANT SELECT, UPDATE(launch_binding) ON node.node_process_configuration TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(sql.SQL('GRANT SELECT, INSERT, UPDATE(candidate, required_revision) ON node.node_process_authorities TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(sql.SQL('GRANT SELECT ON node.node_process_service_groups TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(sql.SQL('GRANT SELECT ON node.node_process_generation_seals TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(sql.SQL('GRANT SELECT, INSERT, DELETE, UPDATE(claim, generation, "grant", owner, retired, retired_at) ON node.node_process_runs TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(
+                'INSERT INTO node.node_process_configuration VALUES (%s,%s,2,1,%s,%s,%s)',
+                (u_binding['store'], u_binding['database_identity'], u_role, self.node, u_binding['launch_binding']),
+            )
+            setup_db.execute(
+                'INSERT INTO node.node_process_service_groups VALUES (%s,%s,%s,NULL,NULL,%s)',
+                ('dispatch', u_binding['groups'][0]['identity'], 'node-dispatch', u_binding['store']),
+            )
+            self.assertTrue(_node_process_is_unified(u_np_connect))
+            forget_verified_schemas()
+            u_np = ConcurrentUnifiedNodeProcessRecords(
+                u_np_connect, binding=u_binding, database_identity=u_binding['database_identity'],
+                store=u_binding['store'], runtime_role=u_role, epoch=1,
+            )
+            try:
+                self.assertIsInstance(u_np, UnifiedNodeProcessRecords)
+                run_id = str(uuid4())
+                with u_np.transaction():
+                    u_np.enroll_authority(self.company)
+                    u_np.insert_run({
+                        'run': run_id, 'owner': json.dumps(self.company, sort_keys=True),
+                        'generation': 1, 'claim': '{"slot":1}', 'grant': '{}', 'retired': False,
+                    })
+                    u_np.retire_run(run_id, now=100.0)
+                    self.assertEqual(u_np.purge_runs(200.0, 200.0), 1)
+                self.assertIsNone(u_np.dispatch_view(run_id)['run'])
+            finally:
+                u_np.close()
+
+            setup_db.execute('CREATE POLICY evil_np_allow ON node.node_process_runs FOR SELECT USING (true)')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedNodeProcessRecords(
+                    u_np_connect, binding=u_binding, database_identity=u_binding['database_identity'],
+                    store=u_binding['store'], runtime_role=u_role, epoch=1,
+                )
+
     def test_current_authority_reopen_never_infers_applied_enforcement(self):
         from unittest.mock import patch
         from .node_authority import NodeAuthorityBinding
