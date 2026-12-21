@@ -560,6 +560,13 @@ class ModelEndpointTests(TestCase):
                                           use_key=False)
         self.assertEqual([endpoint_checked(endpoint_answer(grok_kept))['x_search'],
                           'x_search' in endpoint_answer(kept)], [True, False])
+        from .model_endpoints import needs_test
+        self.assertTrue(needs_test(grok_kept, kind='openai', base_url=grok_kept.base_url, model='grok-4.7',
+                                   context_tokens=256000, max_output_tokens=16384, use_key=False, enabled=True,
+                                   model_key=None, effort=None, x_search=False))
+        self.assertFalse(needs_test(grok_kept, kind='openai', base_url=grok_kept.base_url, model='grok-4.7',
+                                    context_tokens=256000, max_output_tokens=16384, use_key=False, enabled=True,
+                                    model_key=None, effort=None, x_search=True))
         # Maximum corrections is absent for no limit; a limit reaches the answer and a later save keeps it.
         limited = revise_model_endpoint(self.admin, kept, kind='llama-server', base_url=own.base_url,
                                         model=own.model, context_tokens=131072, max_output_tokens=4096, correction_limit=3)

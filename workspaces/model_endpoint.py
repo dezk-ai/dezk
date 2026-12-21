@@ -432,8 +432,9 @@ def endpoint_checked(value):
 
 
 def x_search_capable(kind, base_url, model=''):
-    """Whether an endpoint may opt in to Grok's native server-side x_search tool."""
-    return kind == 'openai' and 'grok' in (model or '').lower()
+    """Whether an endpoint may opt in to Grok's native server-side x_search tool:
+    an OpenAI-compatible server (never the OpenAI API itself) serving a Grok model."""
+    return kind == 'openai' and base_url != OPENAI_API_BASE and 'grok' in (model or '').lower()
 
 
 def sampling_kind(kind, base_url):

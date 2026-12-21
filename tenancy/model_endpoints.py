@@ -661,7 +661,8 @@ def needs_test(previous, *, kind, base_url, model, context_tokens, max_output_to
                          # ADR 0289: caching, Behaves like, image input and turn limits change no connection.
                          prompt_cache=None, family=None, reads_images=None, round_limit=None, run_seconds=None,
                          sampling=None, strict_tool_rules=None, skill_list=None, compact_at=None, cache_warmup=None,
-                         check_ending=None, correction_limit=None, x_search=None)
+                         check_ending=None, correction_limit=None,
+                         x_search=previous.x_search if x_search is None else x_search)
 
 
 @transaction.atomic

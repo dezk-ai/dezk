@@ -424,7 +424,7 @@ function XSearch({editing,drafted}:{editing?:Endpoint;drafted?:string}) {
     <select id="model-endpoint-x-search" name="x_search" defaultValue={saved} aria-describedby="model-x-search-help">
       <option value="off">Off</option><option value="on">On</option>
     </select>
-    <p id="model-x-search-help" className="muted small">Lets this Grok model search live posts, threads, and accounts on X through the provider’s server-side x_search tool over the Responses API. Available for direct xAI (api.x.ai) and Managed AI xAI endpoints; changing this needs no new test.</p></>;
+    <p id="model-x-search-help" className="muted small">Lets this Grok model search live posts, threads, and accounts on X through the server-side x_search tool over the Responses API. Use only with xAI (api.x.ai) or a compatible gateway serving Grok over /v1/responses. Changing this switches the wire format and requires a new test.</p></>;
 }
 
 // Owner, 2026-11-19: the most times Dezk asks this model to finish its work in one turn.

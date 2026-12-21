@@ -36,7 +36,7 @@ RESPONSES_FRAME_LIMIT = 1024 * 1024
 # not sent again, which the API accepts without item ids (owner decision).
 REASONING_REPLAY_LIMIT = 256 * 1024
 # Server-side tool items emitted by OpenAI / xAI Responses API when opt-in server tools (e.g. x_search) run.
-SERVER_TOOL_ITEM_TYPES = frozenset({'x_search_call', 'web_search_call', 'custom_tool_call', 'custom_tool_call_output'})
+SERVER_TOOL_ITEM_TYPES = frozenset({'x_search_call', 'web_search_call'})
 
 
 def openai_api(endpoint):
@@ -200,8 +200,7 @@ class ResponsesDecoder(SSEDecoder):
                 self.reasoning.append({'type': 'reasoning', 'encrypted_content': encrypted, 'summary': []})
             unobserved_output(self)
         elif self.allow_server_tools and kind in SERVER_TOOL_ITEM_TYPES:
-            if kind != 'custom_tool_call_output':
-                self.server_tool_calls += 1
+            self.server_tool_calls += 1
             unobserved_output(self)
         elif kind != 'message':  # A message's text arrived as output_text deltas.
             raise ProviderDenied('Unsupported model output.')
@@ -261,6 +260,7 @@ class OpenAITransport(RemoteLlamaTransport):
         return {'Accept': 'text/event-stream', **({'Authorization': 'Bearer ' + key} if key else {})}
 
     def _wire(self, payload):
+        allow_x_search = getattr(self.profile, 'x_search', False) and payload.get('tool_choice') != 'none'
         wire = super()._wire(payload)
         # vLLM refuses tools=[]; plain chat has neither tools nor tool_choice.
         if not wire['tools']:
@@ -276,14 +276,14 @@ class OpenAITransport(RemoteLlamaTransport):
                 # chat_template_kwargs; the same level goes in both places.
                 wire['reasoning_effort'] = wire['chat_template_kwargs']['reasoning_effort']
         if getattr(self.profile, 'responses', False):
-            wire = self._responses_wire(wire)
+            wire = self._responses_wire(wire, allow_x_search=allow_x_search)
         return wire
 
     def _path(self, payload):
         suffix = 'responses' if getattr(self.profile, 'responses', False) else 'chat/completions'
         return openai_relative_path(self.endpoint['base_url'], suffix)
 
-    def _responses_wire(self, wire):
+    def _responses_wire(self, wire, *, allow_x_search=False):
         """The Chat Completions wire as Responses API input items, as
         Hermes's _chat_messages_to_responses_input converts them: no item ids and
         store false, each kept reasoning group before the response it came from."""
@@ -321,7 +321,7 @@ class OpenAITransport(RemoteLlamaTransport):
                                 'parameters': tool['function']['parameters'], 'strict': False}
                                for tool in wire['tools']]
             result['tool_choice'] = wire['tool_choice']
-        if getattr(self.profile, 'x_search', False):
+        if allow_x_search:
             result.setdefault('tools', []).append({'type': 'x_search'})
             result.setdefault('tool_choice', 'auto')
         if 'reasoning_effort' in wire:
@@ -371,7 +371,8 @@ class OpenAITransport(RemoteLlamaTransport):
             request_scope, declared, text_batch_seconds=self.text_batch_seconds,
             aliases={aliases[name]: name for name in declared},
             **({'on_terminal': self.profile.remember_reasoning,
-                'allow_server_tools': getattr(self.profile, 'x_search', False)} if responses else {}))
+                'allow_server_tools': getattr(self.profile, 'x_search', False) and payload.get('tool_choice') != 'none'}
+               if responses else {}))
         self._last_decoder = decoder  # Its shape is read by last_stream.
         return decoder
 

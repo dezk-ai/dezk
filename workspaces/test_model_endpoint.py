@@ -174,6 +174,7 @@ class EndpointShapeTests(TestCase):
                     {**ANTHROPIC, 'strict_tools': True}, {**LLAMA, 'strict_tools': 'off'}, {**LLAMA, 'skill_list': 'described'}, {**LLAMA, 'compact_at': 0}, {**LLAMA, 'compact_at': '75'},
                     {**ANTHROPIC, 'cache_warmup': True}, {**LLAMA, 'cache_warmup': False}, {**LLAMA, 'check_ending': False},
                     {**LLAMA, 'x_search': True},
+                    {**endpoint(kind='openai', base_url='https://api.openai.com', model='grok-4.7', key=KEY, digest=None), 'x_search': True},
                     {**endpoint(kind='openai', base_url='https://api.x.ai', model='grok-4.7', key=KEY, digest=None), 'x_search': False},
                     {**endpoint(kind='openai', base_url='https://api.x.ai', model='gpt-5', key=KEY, digest=None), 'x_search': True},
                     {**LLAMA, 'correction_limit': 0}, {**LLAMA, 'correction_limit': 100}, {**LLAMA, 'correction_limit': '3'},
