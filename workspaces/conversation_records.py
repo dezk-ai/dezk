@@ -213,7 +213,8 @@ class ConversationOperation(Enum):
         "WHERE c0.tenant=%(tenant)s AND c0.subject=%(p0)s AND c0.kind='user' AND c0.sequence=0 "
         'AND NOT EXISTS (SELECT 1 FROM packed_turns p0 WHERE p0.tenant=c0.tenant '
         'AND p0.conversation=c0.conversation AND p0.subject=c0.subject AND p0.message=c0.message '
-        'AND p0.directory::jsonb @> jsonb_build_array(jsonb_build_array(c0.id)))')
+        'AND EXISTS (SELECT 1 FROM jsonb_array_elements(p0.directory::jsonb) AS e '
+        'WHERE (e.value->>0)::bigint = c0.id))')
     LAST_ACTIVITY_SELECT = (
         'SELECT max(recorded_at) FROM tenant_activity WHERE tenant_activity.tenant=%(tenant)s AND '
         'subject=%(p0)s AND conversation=%(p1)s')
@@ -621,7 +622,8 @@ class ConversationOperation(Enum):
         'AND (c0.kind IN ' + KEPT_KINDS + ' OR NOT EXISTS ('
         'SELECT 1 FROM packed_turns p0 WHERE p0.tenant=c0.tenant AND p0.conversation=c0.conversation '
         'AND p0.subject=c0.subject AND p0.message=c0.message '
-        'AND p0.directory::jsonb @> jsonb_build_array(jsonb_build_array(c0.id))))')
+        'AND EXISTS (SELECT 1 FROM jsonb_array_elements(p0.directory::jsonb) AS e '
+        'WHERE (e.value->>0)::bigint = c0.id)))')
     MESSAGE_CONTENT_SELECT = (
         'SELECT message, kind, sequence, nonce, ciphertext FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '

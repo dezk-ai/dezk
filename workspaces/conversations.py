@@ -301,14 +301,19 @@ class ConversationStore(
         if check is not None and not check[1]:
             self.key_checks.passed_check(self.tenant, subject, conversation, check[0])
 
-    _AAD_PLAIN = re.compile(r'^[A-Za-z0-9_.:-]+$')
+    _AAD_PLAIN = re.compile(r'[A-Za-z0-9_.:-]+')
 
     def aad(self, subject, conversation, message, kind, sequence):
         plain = self._AAD_PLAIN
-        if (type(sequence) is int and plain.match(self.tenant) and plain.match(subject)
-                and plain.match(conversation) and plain.match(message) and plain.match(kind)):
-            return f'[1,"{self.tenant}","{subject}","{conversation}","{message}","{kind}",{sequence}]'.encode('ascii')
-        return json.dumps([1, self.tenant, subject, conversation, message, kind, sequence],
+        tenant = self.tenant
+        if (type(sequence) is int
+                and type(tenant) is str and plain.fullmatch(tenant)
+                and type(subject) is str and plain.fullmatch(subject)
+                and type(conversation) is str and plain.fullmatch(conversation)
+                and type(message) is str and plain.fullmatch(message)
+                and type(kind) is str and plain.fullmatch(kind)):
+            return f'[1,"{tenant}","{subject}","{conversation}","{message}","{kind}",{sequence}]'.encode('ascii')
+        return json.dumps([1, tenant, subject, conversation, message, kind, sequence],
                           separators=(',', ':')).encode()
 
     def write(self, cipher, subject, conversation, message, kind, sequence, value):

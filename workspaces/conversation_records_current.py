@@ -138,13 +138,13 @@ class CurrentConversationRecords(BoundNamespaceRecords):
             raise ConversationNamespaceMissing('Conversation namespace unavailable.')
 
     def execute(self, operation, parameters=()):
+        if not admitted(self, operation):
+            raise ProviderDenied('A conversation query requires its closed operation.')
         prefetch = self._prefetch
         if prefetch is not None and type(parameters) is tuple:
             answered = prefetch.answer(operation, parameters)
             if answered is not None:
                 return answered
-        if not admitted(self, operation):
-            raise ProviderDenied('A conversation query requires its closed operation.')
         if isinstance(operation, NamespaceOperation):
             if parameters == ():
                 parameters = None

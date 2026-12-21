@@ -297,6 +297,7 @@ class ChatCoordinator:
         if not callable(statement_version):
             raise ProviderDenied('Trusted company statement resolver required.')
         self.controller = controller
+        self._history_scope = threading.local()
         self.path, self.source, self.content = path, source, content
         self.bot_version, self.statement_version = bot_version, statement_version
         self.generation, self.fenced = generation, fenced
@@ -514,9 +515,7 @@ class ChatCoordinator:
     def history_resume_scope(self, source):
         """Pass already-authenticated request identity and collect an optional change
         signature for ``X-Chat-Resume`` during one paged history read."""
-        scope = getattr(self, '_history_scope', None)
-        if scope is None:
-            scope = self._history_scope = threading.local()
+        scope = self._history_scope
         box = {'source': source, 'signature': None}
         prev = getattr(scope, 'current', None)
         scope.current = box
@@ -526,8 +525,7 @@ class ChatCoordinator:
             scope.current = prev
 
     def history(self, request):
-        scope_local = getattr(self, '_history_scope', None)
-        scope = None if scope_local is None else getattr(scope_local, 'current', None)
+        scope = getattr(self._history_scope, 'current', None)
         source = scope['source'] if scope is not None else self.identity(request['cookie'])
         version = None
         want_resume = (scope is not None and request['action'] == 'history_page'
@@ -1788,18 +1786,6 @@ class _ChatApiHandler:
             # ADR 0209 phase 2: the assistant kinds the control plane published for
             # this member; the content service creates each assistant bot once.
             values = {**values, 'assistants': await database_task(coordinator.assistant_kinds, source['owner'])}
-        if action == 'history_page' and values.get('before') is None:
-            def _run_paged():
-                with coordinator.history_resume_scope(source) as resume_box:
-                    res = audited_call(coordinator.audit_sink, source, action, values,
-                                       lambda: coordinator.gateway.history_page(cookie, **values))
-                return res, resume_box['signature']
-            result, signature = await database_task(_run_paged)
-            if signature is not None:
-                token = self._edge.resume_codec.encode(source['owner'], values, signature)
-                if token is not None:
-                    headers['X-Chat-Resume'] = token
-            return web.json_response(result, headers=headers)
         result = await database_task(
             audited_call, coordinator.audit_sink, source, action, values,
             lambda: getattr(coordinator.gateway, action)(cookie, **values))
