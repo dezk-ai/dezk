@@ -552,6 +552,60 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.queue.enqueue(self.owner, turns[0], {**self.context, 'message': str(uuid4())})
         self.queue.cancel(self.owner, turns[0])
         self.enqueue()
+        # ADR 0316 phase 2: a job record retries and conflicts the same way, and only its owner sees it.
+        job, agent, origin = (str(uuid4()) for _ in range(3))
+        limits = {'run_seconds': 1800, 'spend_micros': 1_000_000, 'rounds': 50}
+        create = lambda owner=self.owner, **changes: self.queue.create_job(owner, job, **{
+            'agent': agent, 'origin_conversation': origin, 'kind': 'background', 'limits': limits, **changes})
+        self.assertEqual((create(), create()), ('queued', 'queued'))
+        foreign = {name: str(uuid4()) for name in ('tenant', 'subject', 'workspace')}
+        for changes in ({'limits': {**limits, 'rounds': 49}}, {'kind': 'goal'}, {'owner': foreign},
+                        {'limits': {**limits, 'run_seconds': 7201}}, {'limits': {**limits, 'spend_micros': 0}},
+                        {'kind': 'chat'}, {'agent': '../agent'}):
+            with self.subTest(changes=changes), self.assertRaises(ProviderDenied):
+                create(**changes)
+        self.assertIsNone(self.queue.job(foreign, job))
+        self.assertEqual(self.queue.job(self.owner, job)['limits'], limits)
+        with self.assertRaises(ProviderDenied):
+            self.queue.move_job(self.owner, job, 'queued', 'finished')
+        self.assertEqual(self.queue.move_job(self.owner, job, 'queued', 'running'), 'running')
+        with self.assertRaises(ProviderDenied):
+            self.queue.move_job(self.owner, job, 'queued', 'running')
+        with self.assertRaises(ProviderDenied):
+            self.queue.move_job(foreign, job, 'running', 'queued')
+        self.assertEqual((self.queue.count_job_attempt(self.owner, job), self.queue.active_jobs(self.owner, agent),
+                          self.queue.active_jobs(foreign, agent)), (1, 1, 0))
+        conversation = str(uuid4())
+        self.queue.bind_job_conversation(self.owner, job, conversation)
+        self.queue.bind_job_conversation(self.owner, job, conversation)
+        with self.assertRaises(ProviderDenied):
+            self.queue.bind_job_conversation(self.owner, job, str(uuid4()))
+        # A job that runs keeps its hidden conversation and its first start, also outside the queue.
+        for change in ('conversation=NULL', 'started=NULL'):
+            with self.subTest(change=change), self.assertRaisesRegex(Exception, 'Controller job binding changed'):
+                self.controller_execute('UPDATE controller_execution.jobs SET ' + change + ' WHERE store=%s AND id=%s',
+                                        (self.controller_store, job))
+        self.assertEqual(create(), 'running')
+        first_start = self.queue.job(self.owner, job)['started']
+        self.queue.move_job(self.owner, job, 'running', 'queued')
+        self.queue.move_job(self.owner, job, 'queued', 'running')
+        self.assertEqual(self.queue.job(self.owner, job)['started'], first_start)
+        self.queue.move_job(self.owner, job, 'running', 'stopped', outcome='canceled-by-member')
+        ended = self.queue.job(self.owner, job)
+        self.assertEqual((ended['state'], ended['outcome'], ended['conversation'], ended['attempts']),
+                         ('stopped', 'canceled-by-member', conversation, 1))
+        self.assertTrue(ended['started'] <= ended['ended'])
+        self.assertEqual([row['id'] for row in self.queue.agent_jobs(self.owner, agent)], [job])
+        self.assertEqual(self.queue.agent_jobs(foreign, agent), [])
+        with self.assertRaises(ProviderDenied):
+            self.queue.count_job_attempt(self.owner, job)
+        # An ended job never changes, also outside the queue's closed transitions.
+        with self.assertRaisesRegex(Exception, 'Controller ended job changed'):
+            self.controller_execute("UPDATE controller_execution.jobs SET state='running',ended=NULL "
+                                    'WHERE store=%s AND id=%s', (self.controller_store, job))
+        self.assertEqual(self.queue.delete_ended_jobs(ended['ended'] - 1), 0)
+        self.assertEqual(self.queue.delete_ended_jobs(ended['ended'] + 1), 1)
+        self.assertIsNone(self.queue.job(self.owner, job))
 
     def test_two_connections_cannot_claim_same_workspace(self):
         self.enqueue()

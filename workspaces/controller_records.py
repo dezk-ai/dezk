@@ -178,6 +178,34 @@ class AdmissionOperation(Enum):
     RESUME_UPDATE = (
         "UPDATE controller_execution.turns SET state='queued', resume=%(p0)s WHERE id=%(p1)s AND "
         "state='admitted' AND store=%(store)s")
+    # ADR 0316 phase 2: the job record. A job holds no content; the owner binding scopes each read and write.
+    JOB_SELECT = (
+        'SELECT id,owner,agent,origin_conversation,conversation,kind,state,attempts,limits,trigger_key,created,'
+        'started,ended,outcome FROM controller_execution.jobs WHERE store=%(store)s AND id=%(p0)s')
+    JOB_INSERT = (
+        'INSERT INTO controller_execution.jobs (store,id,owner,agent,origin_conversation,kind,state,limits,'
+        "trigger_key,created) VALUES (%(store)s,%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,'queued',%(p5)s,%(p6)s,"
+        '%(p7)s) ON CONFLICT (store,id) DO NOTHING')
+    JOB_STATE_UPDATE = (
+        'UPDATE controller_execution.jobs SET state=%(p0)s,started=COALESCE(started,%(p1)s),ended=%(p2)s,'
+        'outcome=%(p3)s WHERE '
+        'store=%(store)s AND id=%(p4)s AND owner=%(p5)s AND state=%(p6)s')
+    JOB_ATTEMPT_UPDATE = (
+        'UPDATE controller_execution.jobs SET attempts=attempts+1 WHERE store=%(store)s AND id=%(p0)s AND '
+        "owner=%(p1)s AND state IN ('queued','running','resume_pending') RETURNING attempts")
+    JOB_CONVERSATION_UPDATE = (
+        'UPDATE controller_execution.jobs SET conversation=%(p0)s WHERE store=%(store)s AND id=%(p1)s AND '
+        "owner=%(p2)s AND conversation IS NULL AND state IN ('queued','running','resume_pending')")
+    AGENT_JOBS_SELECT = (
+        'SELECT id,owner,agent,origin_conversation,conversation,kind,state,attempts,limits,trigger_key,created,'
+        'started,ended,outcome FROM controller_execution.jobs WHERE store=%(store)s AND owner=%(p0)s AND '
+        'agent=%(p1)s ORDER BY created DESC,id LIMIT %(p2)s')
+    ACTIVE_JOBS_SELECT = (
+        'SELECT count(*) FROM controller_execution.jobs WHERE store=%(store)s AND owner=%(p0)s AND '
+        "agent=%(p1)s AND state IN ('running','resume_pending')")
+    ENDED_JOBS_DELETE = (
+        'DELETE FROM controller_execution.jobs WHERE store=%(store)s AND id IN (SELECT id FROM '
+        'controller_execution.jobs WHERE store=%(store)s AND ended<%(p0)s ORDER BY ended LIMIT %(p1)s)')
     # ADR 0316: the turn whose later attempt holds this run's slot, in any workspace of the store.
     SLOT_TURN_SELECT = (
         'SELECT turn FROM controller_execution.workspaces WHERE store=%(store)s AND slot=%(p0)s AND turn IS NOT '

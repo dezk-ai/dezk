@@ -70,6 +70,8 @@ class Turns(models.Model):
     administrator_cancellation_prior = models.BigIntegerField(null=True)
     # ADR 0316: the closed resume record {attempt, reason, since} of a turn that a restart interrupted.
     resume = models.TextField(null=True)
+    # ADR 0316 phase 2: the job of which this turn is one attempt; NULL for a turn without a job record.
+    job = models.TextField(null=True)
     runtime_privileges = frozenset(['INSERT', 'SELECT'])
     runtime_updates = frozenset(['state', 'diagnostic', 'member_cancellation_prior', 'administrator_cancellation_prior',
                                  'resume'])
@@ -148,6 +150,48 @@ class ParallelBots(models.Model):
         db_table = 'parallel_bots'
         indexes = [models.Index(fields=['store', 'workspace'], name='controller_parallel_bots_ws')]
         constraints = [models.CheckConstraint(condition=Q(generation__gte=1), name='controller_parallel_bots_c0')]
+
+
+JOB_KINDS = ['turn', 'background', 'event', 'goal']
+JOB_STATES = ['queued', 'running', 'resume_pending', 'finished', 'failed', 'stopped', 'expired']
+
+
+class Jobs(models.Model):
+    """ADR 0316 phase 2: one durable unit of agent work; each attempt is one turn.
+    The record holds no conversation text, tool result or model output: content stays in the content service,
+    and rounds stay in the model ledger. Its fixed columns never change, and an ended job never changes."""
+    pk = models.CompositePrimaryKey('store', 'id')
+    store = models.ForeignKey(Configuration, on_delete=models.DO_NOTHING, db_column='store', db_index=False)
+    id = models.TextField()
+    owner = models.TextField()
+    agent = models.TextField()
+    origin_conversation = models.TextField()
+    # The hidden conversation of the job's task and transcript in the content service.
+    conversation = models.TextField(null=True)
+    kind = models.TextField()
+    state = models.TextField()
+    attempts = models.BigIntegerField(db_default=0)
+    # The closed limits {run_seconds, spend_micros, rounds} that trusted host code writes.
+    limits = models.TextField()
+    trigger_key = models.TextField(null=True)
+    created = models.FloatField()
+    started = models.FloatField(null=True)
+    ended = models.FloatField(null=True)
+    # A closed diagnostics catalog code of an ended job.
+    outcome = models.TextField(null=True)
+    runtime_privileges = frozenset(['INSERT', 'SELECT', 'DELETE'])
+    runtime_updates = frozenset(['conversation', 'state', 'attempts', 'started', 'ended', 'outcome'])
+    class Meta:
+        db_table = 'jobs'
+        constraints = [models.CheckConstraint(condition=Q(kind__in=JOB_KINDS), name='controller_jobs_c0'),
+                       models.CheckConstraint(condition=Q(state__in=JOB_STATES), name='controller_jobs_c1'),
+                       models.CheckConstraint(condition=Q(attempts__gte=0, created__gt=0), name='controller_jobs_c2'),
+                       models.CheckConstraint(condition=(
+                           Q(state__in=['finished', 'failed', 'stopped', 'expired'], ended__isnull=False)
+                           | Q(state__in=['queued', 'running', 'resume_pending'], ended__isnull=True)),
+                           name='controller_jobs_c3')]
+        indexes = [models.Index(fields=['store', 'owner', 'agent', 'state'], name='controller_jobs_agent'),
+                   models.Index(fields=['store', 'ended'], name='controller_jobs_retention')]
 
 
 class PolicyDecisions(models.Model):

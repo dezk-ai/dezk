@@ -679,4 +679,45 @@ BEGIN
 END;
 $$;
 
+--
+-- Add field job to turns
+--
+ALTER TABLE "turns" ADD COLUMN "job" text NULL;
+--
+-- Create model Jobs
+--
+CREATE TABLE "jobs" ("id" text NOT NULL, "owner" text NOT NULL, "agent" text NOT NULL, "origin_conversation" text NOT NULL, "conversation" text NULL, "kind" text NOT NULL, "state" text NOT NULL, "attempts" bigint DEFAULT 0 NOT NULL, "limits" text NOT NULL, "trigger_key" text NULL, "created" double precision NOT NULL, "started" double precision NULL, "ended" double precision NULL, "outcome" text NULL, "store" uuid NOT NULL, PRIMARY KEY ("store", "id"));
+ALTER TABLE "jobs" ADD CONSTRAINT "jobs_store_24d5661b_fk_configuration_store" FOREIGN KEY ("store") REFERENCES "configuration" ("store") DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE "jobs" ADD CONSTRAINT "controller_jobs_c0" CHECK ("kind" IN ('turn', 'background', 'event', 'goal'));
+ALTER TABLE "jobs" ADD CONSTRAINT "controller_jobs_c1" CHECK ("state" IN ('queued', 'running', 'resume_pending', 'finished', 'failed', 'stopped', 'expired'));
+ALTER TABLE "jobs" ADD CONSTRAINT "controller_jobs_c2" CHECK (("attempts" >= 0 AND "created" > 0.0));
+ALTER TABLE "jobs" ADD CONSTRAINT "controller_jobs_c3" CHECK ((("ended" IS NOT NULL AND "state" IN ('finished', 'failed', 'stopped', 'expired')) OR ("ended" IS NULL AND "state" IN ('queued', 'running', 'resume_pending'))));
+CREATE INDEX "controller_jobs_agent" ON "jobs" ("store", "owner", "agent", "state");
+CREATE INDEX "controller_jobs_retention" ON "jobs" ("store", "ended");
+--
+-- Raw SQL operation
+--
+CREATE FUNCTION controller_execution.preserve_jobs() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+    IF (NEW.store IS DISTINCT FROM OLD.store) OR (NEW.id IS DISTINCT FROM OLD.id) OR (NEW.owner IS DISTINCT FROM OLD.owner) OR (NEW.agent IS DISTINCT FROM OLD.agent) OR (NEW.origin_conversation IS DISTINCT FROM OLD.origin_conversation) OR (NEW.kind IS DISTINCT FROM OLD.kind) OR (NEW.limits IS DISTINCT FROM OLD.limits) OR (NEW.trigger_key IS DISTINCT FROM OLD.trigger_key) OR (NEW.created IS DISTINCT FROM OLD.created) THEN
+        RAISE EXCEPTION 'Controller identity or retained fact changed' USING ERRCODE='23514';
+    END IF;
+    IF OLD.state IN ('finished','failed','stopped','expired') THEN
+        RAISE EXCEPTION 'Controller ended job changed' USING ERRCODE='23514';
+    END IF;
+    IF NEW.attempts<OLD.attempts THEN
+        RAISE EXCEPTION 'Controller job attempts decreased' USING ERRCODE='23514';
+    END IF;
+    IF (OLD.conversation IS NOT NULL AND NEW.conversation IS DISTINCT FROM OLD.conversation)
+            OR (OLD.started IS NOT NULL AND NEW.started IS DISTINCT FROM OLD.started) THEN
+        RAISE EXCEPTION 'Controller job binding changed' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER preserve_records BEFORE UPDATE ON controller_execution.jobs
+FOR EACH ROW EXECUTE FUNCTION controller_execution.preserve_jobs();
+REVOKE ALL ON FUNCTION controller_execution.preserve_jobs() FROM PUBLIC;
+
 COMMIT;
