@@ -1741,6 +1741,8 @@ test('typing warm-up sends no draft, is bounded, and a failed hint does not bloc
 });
 
 test('Hold to dictate puts the transcript in the message box and sends nothing by itself (ADR 0305)', async ({page}) => {
+  // One run steps through dictation, voice mode and wake standby; it takes about 26 s alone, near the 30 s default.
+  test.setTimeout(60_000);
   // A fake microphone and recorder: each recording is one WebM clip.
   await page.addInitScript(() => {
     const w = window as any;
