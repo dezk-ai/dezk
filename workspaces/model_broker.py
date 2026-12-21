@@ -307,6 +307,18 @@ def _compact_declaration(declaration, *, limit=160):
     return compact
 
 
+_NO_EFFECT_REFUSAL_PREFIXES = (
+    'The final model round is reserved for the answer.',
+    'This tool call was cut off at the model output limit of ',
+    'This tool call was over the ',
+    'This tool call ran nothing because ',
+    'This agent does not have that tool, so the call ran nothing.',
+    'Tool routing error: ',
+    'Public skill hub search and install are off for this company. Nothing ran.',
+    'This clarify call could not be shown.',
+)
+
+
 def _turn_trajectory_facts(records):
     """Closed numeric trajectory counts for one turn's tool calls and results (no model text or values)."""
     results = {
@@ -333,7 +345,11 @@ def _turn_trajectory_facts(records):
         if key in seen_calls:
             repeated_tool_calls += 1
         seen_calls.add(key)
-        outcome = _ending_check_outcome(results.get(record.get('id')))
+        result_content = results.get(record.get('id'))
+        if isinstance(result_content, str) and result_content.startswith(_NO_EFFECT_REFUSAL_PREFIXES):
+            outcome = 'no result'
+        else:
+            outcome = _ending_check_outcome(result_content)
         if outcome == 'failed':
             tool_errors += 1
             unrecovered.add(key)
