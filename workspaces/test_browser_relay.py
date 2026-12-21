@@ -295,6 +295,169 @@ class RejectionReasonTests(TestCase):
             self.assertEqual({path for _, path in sent[:-1]},
                              {relay.SESSION_SOCKET % key for key in router.processes})
 
+            # Starting or restarting one session does not block other sessions.
+            sess_a, sess_b, sess_c, sess_d = (str(uuid4()) for _ in range(4))
+            gated_spawns = {}
+            c_spawns = []
+            c_spawns_lock = threading.Lock()
+            refuse_next_a = []
+
+            def bind_session_socket(session_key):
+                sock_path = relay.SESSION_SOCKET % session_key
+                if os.path.lexists(sock_path):
+                    os.unlink(sock_path)
+                server = relay.socket.socket(relay.socket.AF_UNIX)
+                server.bind(sock_path)
+                server.listen(8)
+                stack.callback(server.close)
+
+            def concurrent_forward(request, path):
+                if path == relay.SESSION_SOCKET % sess_a and refuse_next_a:
+                    raise refuse_next_a.pop()
+                return {'path': path}
+
+            def concurrent_spawn(command, **options):
+                session_key = command[-1]
+                if session_key == sess_c:
+                    with c_spawns_lock:
+                        c_spawns.append(session_key)
+                if session_key not in gated_spawns:
+                    bind_session_socket(session_key)
+                return mock.Mock(poll=mock.Mock(return_value=None))
+
+            def concurrent_sleep(_seconds):
+                for session_key, (probing_ev, allow_ev) in list(gated_spawns.items()):
+                    if not probing_ev.is_set():
+                        probing_ev.set()
+                        allow_ev.wait(5)
+                        bind_session_socket(session_key)
+                        gated_spawns.pop(session_key, None)
+                        return
+
+            concurrent = relay.SessionRouter(
+                'controller', spawn=concurrent_spawn, forward=concurrent_forward,
+                available=lambda: relay.SESSION_LIMIT * relay.SESSION_MEMORY_KIB, sleep=concurrent_sleep)
+            # 1. Existing session b responds while session a is mid-readiness poll.
+            self.assertEqual(concurrent.command({'action': 'read', 'session': sess_b}),
+                             {'path': relay.SESSION_SOCKET % sess_b})
+            a_probing, a_allow = threading.Event(), threading.Event()
+            gated_spawns[sess_a] = (a_probing, a_allow)
+            a_result = []
+
+            def run_command(target, session_key):
+                try:
+                    target.append(('ok', concurrent.command({'action': 'read', 'session': session_key})))
+                except Exception as exc:
+                    target.append(('err', exc))
+
+            a_thread = threading.Thread(target=run_command, args=(a_result, sess_a), daemon=True)
+            try:
+                a_thread.start()
+                self.assertTrue(a_probing.wait(5))
+                self.assertEqual(concurrent.command({'action': 'read', 'session': sess_b}),
+                                 {'path': relay.SESSION_SOCKET % sess_b})
+            finally:
+                a_allow.set()
+                a_thread.join(5)
+            self.assertFalse(a_thread.is_alive())
+            self.assertEqual(a_result, [('ok', {'path': relay.SESSION_SOCKET % sess_a})])
+
+            # 2. Existing session b responds while session a is waiting on old.wait() during restart.
+            waiting_exit, allow_exit = threading.Event(), threading.Event()
+            old_a = concurrent.processes[sess_a]
+
+            def wait_old(timeout):
+                waiting_exit.set()
+                allow_exit.wait(5)
+                old_a.poll.configure_mock(return_value=0)
+
+            old_a.wait = wait_old
+            refuse_next_a.append(ConnectionRefusedError())
+            os.unlink(relay.SESSION_SOCKET % sess_a)
+            a_restart = []
+            a_thread = threading.Thread(target=run_command, args=(a_restart, sess_a), daemon=True)
+            try:
+                a_thread.start()
+                self.assertTrue(waiting_exit.wait(5))
+                self.assertEqual(concurrent.command({'action': 'read', 'session': sess_b}),
+                                 {'path': relay.SESSION_SOCKET % sess_b})
+            finally:
+                allow_exit.set()
+                a_thread.join(5)
+            self.assertFalse(a_thread.is_alive())
+            self.assertEqual(a_restart, [('ok', {'path': relay.SESSION_SOCKET % sess_a})])
+
+            # 3. Concurrent starts for c spawn once, and in-flight c counts toward SESSION_LIMIT.
+            c_probing, c_allow = threading.Event(), threading.Event()
+            gated_spawns[sess_c] = (c_probing, c_allow)
+            c_one, c_two = [], []
+            c_thread_one = threading.Thread(target=run_command, args=(c_one, sess_c), daemon=True)
+            c_thread_two = threading.Thread(target=run_command, args=(c_two, sess_c), daemon=True)
+            try:
+                c_thread_one.start()
+                self.assertTrue(c_probing.wait(5))
+                c_thread_two.start()
+                wait_deadline = time.monotonic() + 2
+                while concurrent._session_locks.get(sess_c, [None, 0])[1] < 2 and time.monotonic() < wait_deadline:
+                    time.sleep(0.005)
+                self.assertEqual(concurrent._session_locks.get(sess_c, [None, 0])[1], 2)
+                with self.assertRaises(relay.ControllerRejected) as denied:
+                    concurrent.command({'action': 'read', 'session': sess_d})
+                self.assertEqual(denied.exception.reason, 'unavailable')
+            finally:
+                c_allow.set()
+                c_thread_one.join(5)
+                c_thread_two.join(5)
+            self.assertFalse(c_thread_one.is_alive())
+            self.assertFalse(c_thread_two.is_alive())
+            self.assertEqual(c_spawns, [sess_c])
+            self.assertEqual(c_one, [('ok', {'path': relay.SESSION_SOCKET % sess_c})])
+            self.assertEqual(c_two, [('ok', {'path': relay.SESSION_SOCKET % sess_c})])
+            self.assertEqual(concurrent._starting, {})
+            self.assertEqual(concurrent._session_locks, {})
+
+            # 4. In-flight session reserves memory, and timed-out startup terminates and cleans up.
+            sess_e, sess_f, sess_timeout = str(uuid4()), str(uuid4()), str(uuid4())
+            e_probing, e_allow = threading.Event(), threading.Event()
+            gated_spawns[sess_e] = (e_probing, e_allow)
+            mem_router = relay.SessionRouter(
+                'controller', spawn=concurrent_spawn, forward=concurrent_forward,
+                available=lambda: relay.SESSION_MEMORY_KIB, sleep=concurrent_sleep)
+            e_result = []
+
+            def run_e():
+                try:
+                    e_result.append(('ok', mem_router.command({'action': 'read', 'session': sess_e})))
+                except Exception as exc:
+                    e_result.append(('err', exc))
+
+            e_thread = threading.Thread(target=run_e, daemon=True)
+            try:
+                e_thread.start()
+                self.assertTrue(e_probing.wait(5))
+                with self.assertRaises(relay.ControllerRejected) as denied:
+                    mem_router.command({'action': 'read', 'session': sess_f})
+                self.assertEqual(denied.exception.reason, 'unavailable')
+            finally:
+                e_allow.set()
+                e_thread.join(5)
+            self.assertFalse(e_thread.is_alive())
+            self.assertEqual(e_result, [('ok', {'path': relay.SESSION_SOCKET % sess_e})])
+
+            clock_ticks = iter([0.0, relay.SESSION_START_SECONDS + 1])
+            hung_proc = mock.Mock(poll=mock.Mock(return_value=None), terminate=mock.Mock())
+            fail_router = relay.SessionRouter(
+                'controller', spawn=lambda _cmd, **_opts: hung_proc, forward=concurrent_forward,
+                available=lambda: relay.SESSION_MEMORY_KIB, clock=lambda: next(clock_ticks),
+                sleep=lambda _s: None)
+            with self.assertRaises(relay.ControllerRejected) as denied:
+                fail_router.command({'action': 'read', 'session': sess_timeout})
+            self.assertEqual(denied.exception.reason, 'unavailable')
+            hung_proc.terminate.assert_called_once_with()
+            self.assertEqual(fail_router._starting, {})
+            self.assertNotIn(sess_timeout, fail_router.processes)
+            self.assertEqual(fail_router._session_locks, {})
+
             # The session process owns a profile of its own and takes the standalone commands.
             # It gives the address of its one page as Chrome's browser process reports it.
             # The plugin also checks the relay commands of its image here (docs/editions.md).

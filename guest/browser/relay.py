@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Untrusted guest relay: fixed browser operations, no host identity authority."""
 import calendar
+from contextlib import contextmanager
 import errno
 import fcntl
 import hashlib
@@ -2948,13 +2949,38 @@ class SessionRouter:
         self.path, self.spawn, self.forward = path, spawn, forward
         self.available, self.clock, self.sleep = available, clock, sleep
         self.processes = {}
+        self._starting = {}
+        self._session_locks = {}
         self.lock = threading.Lock()
+
+    @contextmanager
+    def _session_guard(self, key):
+        with self.lock:
+            entry = self._session_locks.get(key)
+            if entry is None:
+                entry = [threading.Lock(), 0]
+                self._session_locks[key] = entry
+            entry[1] += 1
+            session_lock = entry[0]
+        session_lock.acquire()
+        try:
+            yield
+        finally:
+            session_lock.release()
+            with self.lock:
+                entry[1] -= 1
+                if entry[1] == 0 and self._session_locks.get(key) is entry:
+                    del self._session_locks[key]
 
     def command(self, request):
         if request == FENCE_REQUEST:
             # Each hidden Chrome closes first, so its profile is flushed before the host stops the guest.
             with self.lock:
-                keys = [key for key, process in self.processes.items() if process.poll() is None]
+                live = dict(self.processes)
+                for key, process in self._starting.items():
+                    if process is not None:
+                        live.setdefault(key, process)
+                keys = [key for key, process in live.items() if process.poll() is None]
             for key in keys:
                 try:
                     self.forward(dict(FENCE_REQUEST), SESSION_SOCKET % key)
@@ -2965,41 +2991,75 @@ class SessionRouter:
             return self.forward(request, self.path)
         request = dict(request)
         key = session_checked(request.pop('session'))
+        path, process = self._ensure_started(key)
         try:
-            return self.forward(request, self.started(key))
+            return self.forward(request, path)
         except (ConnectionRefusedError, FileNotFoundError):
             # The session closed for idleness between the check and the connect: nothing was sent.
-            return self.forward(request, self.started(key, restart=True))
+            path, _ = self._ensure_started(key, restart=True, failed=process)
+            return self.forward(request, path)
 
     def started(self, key, *, restart=False):
         """The socket of a running session process, started here when there is none."""
+        return self._ensure_started(key, restart=restart)[0]
+
+    def _ensure_started(self, key, *, restart=False, failed=None):
         path = SESSION_SOCKET % key
-        with self.lock:
-            process = self.processes.get(key)
-            if process is not None and (restart or process.poll() is not None):
-                if process.poll() is None:
-                    process.wait(timeout=SESSION_START_SECONDS)
-                process = None
-            if process is not None:
-                return path
-            self.processes = {name: live for name, live in self.processes.items() if live.poll() is None}
-            if len(self.processes) >= SESSION_LIMIT or self.available() < SESSION_MEMORY_KIB:
-                raise ControllerRejected('unavailable')
-            with open(SESSION_LOG, 'ab') as log:
-                process = self.processes[key] = self.spawn(
-                    [sys.executable, os.path.abspath(__file__), '--session', key],
-                    stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-            deadline = self.clock() + SESSION_START_SECONDS
-            while True:
-                try:
-                    with socket.socket(socket.AF_UNIX) as probe:
-                        probe.settimeout(1)
-                        probe.connect(path)
-                    return path
-                except OSError:
-                    if process.poll() is not None or self.clock() >= deadline:
-                        raise ControllerRejected('unavailable') from None
-                    self.sleep(.1)
+        if not restart:
+            with self.lock:
+                process = self.processes.get(key)
+                if process is not None and key not in self._starting and process.poll() is None:
+                    return path, process
+        with self._session_guard(key):
+            with self.lock:
+                old = None
+                process = self.processes.get(key)
+                if process is not None:
+                    already_restarted = restart and failed is not None and process is not failed
+                    if (not restart or already_restarted) and process.poll() is None:
+                        return path, process
+                    old = process
+                    self._starting[key] = old
+            try:
+                if old is not None and old.poll() is None:
+                    old.wait(timeout=SESSION_START_SECONDS)
+                with self.lock:
+                    if old is not None and self.processes.get(key) is old:
+                        self.processes.pop(key, None)
+                    self.processes = {name: live for name, live in self.processes.items() if live.poll() is None}
+                    other_starting = sum(1 for name in self._starting if name != key and name not in self.processes)
+                    if (len(self.processes) + other_starting >= SESSION_LIMIT
+                            or self.available() < (other_starting + 1) * SESSION_MEMORY_KIB):
+                        raise ControllerRejected('unavailable')
+                    self._starting[key] = None
+                with open(SESSION_LOG, 'ab') as log:
+                    process = self.spawn(
+                        [sys.executable, os.path.abspath(__file__), '--session', key],
+                        stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+                with self.lock:
+                    self._starting[key] = process
+                deadline = self.clock() + SESSION_START_SECONDS
+                while True:
+                    try:
+                        with socket.socket(socket.AF_UNIX) as probe:
+                            probe.settimeout(1)
+                            probe.connect(path)
+                        with self.lock:
+                            self.processes[key] = process
+                            self._starting.pop(key, None)
+                        return path, process
+                    except OSError:
+                        if process.poll() is not None or self.clock() >= deadline:
+                            if process.poll() is None and hasattr(process, 'terminate'):
+                                try:
+                                    process.terminate()
+                                except OSError:
+                                    pass
+                            raise ControllerRejected('unavailable') from None
+                        self.sleep(.1)
+            finally:
+                with self.lock:
+                    self._starting.pop(key, None)
 
 
 def serve_session(key, *, browser=None, idle=SESSION_IDLE_SECONDS):
