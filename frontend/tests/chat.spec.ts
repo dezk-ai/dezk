@@ -4836,12 +4836,15 @@ test('a routine is called by its name everywhere it is identified, as text (issu
     (window as any).view.update('two', [
       {...delivered, message: '00000000-0000-4000-8000-000000000003', text: 'What is 7 times 6?', origin: 'agent-message', agent: '<b>Mail</b>'},
       {...delivered, message: '00000000-0000-4000-8000-000000000004', text: '42.', origin: 'agent-reply', agent: 'Web'},
-      {...delivered, message: '00000000-0000-4000-8000-000000000005', text: 'Thanks.'}], false);
+      {...delivered, message: '00000000-0000-4000-8000-000000000005', text: 'Thanks.'},
+      // ADR 0316 section 4: so does the report of a background job, which the host wrote.
+      {...delivered, message: '00000000-0000-4000-8000-000000000006', text: 'Background job 1 finished.', origin: 'job-report',
+        reports: [['00000000-0000-4000-8000-000000000007', 'finished']]}], false);
   });
-  await expect(page.locator('#chat-history .chat-origin')).toHaveText(['Message from <b>Mail</b> · ', 'Reply from Web · ']);
-  await expect(page.locator('#chat-history .log-row.you .log-who')).toHaveText(['<b>Mail</b>', 'Web', 'You']);
+  await expect(page.locator('#chat-history .chat-origin')).toHaveText(['Message from <b>Mail</b> · ', 'Reply from Web · ', 'Background job report · ']);
+  await expect(page.locator('#chat-history .log-row.you .log-who')).toHaveText(['<b>Mail</b>', 'Web', 'You', 'Background job']);
   await expect(page.locator('#chat-history .chat-origin b')).toHaveCount(0);
-  await expect(page.locator('#chat-history .from-agent')).toHaveCount(2);
+  await expect(page.locator('#chat-history .from-agent')).toHaveCount(3);
 });
 
 test('the owner names a routine in the edit form, sees a duplicate warning, and a refused name is marked (issue #235)', async ({page}) => {

@@ -41,12 +41,18 @@ class TurnsTranscriptsMixin:
         return None if row is None else (row[0], row[1])
 
     def submit(self, subject, conversation, request, text, origin=None, *, preload_tools=None, attachments=None,
-               routine=None, agent=None, hop=None, spoken=False):
+               routine=None, agent=None, hop=None, spoken=False, reports=None):
         identifier(request)
         bounded_text(text, MESSAGE_LIMIT)
-        if origin not in (None, 'schedule', 'room', 'job', *READ_ONLY_ORIGINS):
+        if origin not in (None, 'schedule', 'room', 'job', 'job-report', *READ_ONLY_ORIGINS):
             raise ProviderDenied('Invalid turn origin.')
         record = {'text': text, 'request': request}
+        if (reports is not None) != (origin == 'job-report'):
+            raise ProviderDenied('Invalid turn origin.')
+        if reports is not None:
+            # ADR 0316 section 4: the host's closed record of the jobs that this turn reports, and their end states.
+            from ..conversation_validators import job_reports_checked
+            record['reports'] = job_reports_checked(reports)
         if (agent is not None) != (origin in READ_ONLY_ORIGINS):
             raise ProviderDenied('Invalid turn origin.')
         if agent is not None:

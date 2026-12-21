@@ -1407,6 +1407,10 @@ class ScheduledWakeTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             return self.job_wake
         if request['action'] == 'job.state':
             return {}
+        if request['action'] == 'job.reports':
+            return list(getattr(self, 'report_due', []))
+        if request['action'] == 'job.report':
+            return self.job_report
         raise AssertionError(request)
 
     def test_a_room_turn_whose_dispatch_fails_is_closed_as_unanswered(self):
@@ -1508,6 +1512,27 @@ class ScheduledWakeTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertNotIn(self.job_wake['message'], [row['id'] for row in self.queued()])
         self.assertEqual([call for call in self.calls if call['action'] == 'job.state'][-1],
                          {'action': 'job.state', 'id': job, 'state': 'stopped', 'outcome': 'agent-unavailable'})
+        # ADR 0316 section 4: the waiting report of this owner's ended job is queued in its origin conversation as
+        # one background turn, and a lost reply queues nothing new; a foreign report is left to its own host, and an
+        # undeliverable report queues nothing.
+        self.job_due, report = [], str(uuid4())
+        self.job_report = {'message': report, 'conversation': self.job_wake['origin_conversation'],
+                           'owner': self.owner, 'session_digest': 'b' * 64, 'permission_revision': 2}
+        self.report_due = [{'id': str(uuid4()), 'owner': {**self.owner, 'workspace': str(uuid4())}},
+                           {'id': job, 'owner': self.owner}]
+        for _ in range(2):
+            self.host.wake_checked = 0.0
+            with patch('scripts.chat_host.rpc', side_effect=self.content):
+                self.host.wake_due()
+        self.assertEqual([call['id'] for call in self.calls if call['action'] == 'job.report'], [job, job])
+        self.assertEqual([(json.loads(row['context'])['conversation'], 'background' in json.loads(row['context']),
+                           json.loads(row['context']).get('job')) for row in self.queued() if row['id'] == report],
+                         [(self.job_wake['origin_conversation'], True, None)])
+        self.job_report, queued = {'undeliverable': 1}, len(self.queued())
+        self.host.wake_checked = 0.0
+        with patch('scripts.chat_host.rpc', side_effect=self.content):
+            self.host.wake_due()
+        self.assertEqual(len(self.queued()), queued)
         # ADR 0316 retention: at most once an hour, the host deletes the controller jobs that ended 7 days ago.
         with closing(self.host.queue()) as queue:
             ended = queue.job(self.owner, job)['ended']

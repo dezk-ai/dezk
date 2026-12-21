@@ -54,14 +54,24 @@ class ScheduleOperation(Enum):
     AGENT_JOB_ROW_SELECT = 'SELECT * FROM agent_jobs WHERE id=%s'
     AGENT_JOB_TURN_SELECT = 'SELECT * FROM agent_jobs WHERE job_turn=%s'
     AGENT_JOB_BIND_UPDATE = (
-        "UPDATE agent_jobs SET authority_digest=%s WHERE id=%s AND state IN ('pending','queued','running',"
-        "'resume_pending')")
+        "UPDATE agent_jobs SET authority_digest=%s WHERE id=%s AND (state IN ('pending','queued','running',"
+        "'resume_pending') OR report='pending')")
     # A copy of a state that does not end the job keeps a stop request in its outcome.
     AGENT_JOB_PROGRESS_UPDATE = (
         "UPDATE agent_jobs SET state=%s WHERE id=%s AND state IN ('pending','queued','running','resume_pending')")
+    # ADR 0316 section 4: the end of a job makes its report pending.
     AGENT_JOB_STATE_UPDATE = (
-        "UPDATE agent_jobs SET state=%s,ended=%s,outcome=%s WHERE id=%s AND state IN ('pending','queued',"
-        "'running','resume_pending')")
+        "UPDATE agent_jobs SET state=%s,ended=%s,outcome=%s,report='pending' WHERE id=%s AND state IN ('pending',"
+        "'queued','running','resume_pending')")
+    # The reports to send; a job keeps its authority until its report goes, within its standing time.
+    AGENT_JOB_REPORT_STANDING_SELECT = "SELECT * FROM agent_jobs WHERE report='pending' ORDER BY ended, id"
+    AGENT_JOB_REPORTS_SELECT = (
+        "SELECT * FROM agent_jobs WHERE tenant=%s AND subject=%s AND conversation=%s AND report='pending' "
+        'ORDER BY ended, id')
+    AGENT_JOB_REPORT_TURN_UPDATE = (
+        "UPDATE agent_jobs SET report_turn=%s WHERE id=%s AND report='pending' AND report_turn IS NULL")
+    AGENT_JOB_REPORT_END_UPDATE = "UPDATE agent_jobs SET report=%s WHERE id=%s AND report='pending'"
+    AGENT_JOB_REPORTED_UPDATE = "UPDATE agent_jobs SET report='delivered' WHERE report_turn=%s AND report='pending'"
     AGENT_JOB_WOKEN_UPDATE = (
         "UPDATE agent_jobs SET job_conversation=%s,job_turn=%s WHERE id=%s AND state='pending' AND job_turn IS NULL "
         'AND outcome IS NULL')

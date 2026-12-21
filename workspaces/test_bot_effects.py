@@ -1464,6 +1464,56 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 host('job.state', id=stopping, state='stopped', outcome='agent-unavailable')
             self.assertEqual((job_rows()[stopping][0], job_rows()[stopping][3], host('job.due')),
                              ('stopped', 'agent-unavailable', []))
+            # ADR 0316 section 4: each ended job's report waits, and the job keeps its authority for it. The waiting
+            # reports of one origin conversation go as one turn there, at most 3, oldest end first, with each job's
+            # state and code, its answer and the files that it wrote; a retry returns the same turn. The turn's end
+            # delivers its reports, and the next report goes in the next turn. A report with a job that did not
+            # finish stays shown, also as [SILENT].
+            subject = grant['owner']['subject']
+            store = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
+                                                      resolve_key=service.content.access(authority)[1].resolve_key)
+            try:
+                store.append(subject, woken['conversation'], woken['message'], 0, 'Counted 12 files.')
+                store.finish(subject, woken['conversation'], woken['message'], 'completed', work={
+                    'tools': [['write_file', 1]], 'more_tools': 0, 'files': ['/w/count.md'], 'more_files': 0})
+            finally:
+                store.close()
+            reports = lambda: {row[0]: row[1] for row in self.content_rows('SELECT id,report FROM agent_jobs')}
+            self.assertEqual(reports(), dict.fromkeys((*jobs, taken, stopping), 'pending'))
+            self.assertLessEqual({*jobs, taken, stopping},
+                                 {item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)})
+            self.assertEqual(host('job.reports'), [{'id': jobs[1], 'owner': grant['owner']}])
+            report = host('job.report', id=jobs[1])
+            self.assertEqual(host('job.report', id=jobs[1]), report)
+            self.assertEqual((report['conversation'], report['session_digest']), (conversation, authority))
+            shown = lambda message: next(turn for turn in self.user('history', conversation=conversation)
+                                         if turn['message'] == message)
+            self.assertEqual((shown(report['message'])['origin'], shown(report['message'])['reports']),
+                             ('job-report', [[jobs[1], 'finished'], [stopping, 'stopped'], [jobs[0], 'expired']]))
+            self.assertEqual(shown(report['message'])['text'], (
+                f'Background job {jobs[1]} finished.\nSummary:\nCounted 12 files.\nFiles written: /w/count.md.\n\n'
+                f'Background job {stopping} was stopped (agent-unavailable).\n\n'
+                f'Background job {jobs[0]} expired (job-time-limit).'))
+            from .job_reports import QUIET_NOTE, report_prompt
+            self.assertNotIn(QUIET_NOTE, report_prompt(shown(report['message'])))
+            self.assertIn(QUIET_NOTE, report_prompt({'origin': 'job-report', 'text': '', 'reports': [[taken, 'finished']]}))
+            finished(report, 'completed', '[SILENT]')
+            self.assertNotIn('silent', shown(report['message']))
+            self.assertEqual(reports(), {**dict.fromkeys((*jobs, stopping), 'delivered'), taken: 'pending'})
+            self.assertEqual(host('job.reports'), [])  # A report waits for a bound authority, as a job does.
+            bind(taken)
+            self.assertEqual(host('job.reports'), [{'id': taken, 'owner': grant['owner']}])
+            later = host('job.report', id=taken)
+            self.assertEqual(shown(later['message'])['text'], f'Background job {taken} failed (job-time-limit).')
+            # When the origin conversation is gone, the report goes to no other conversation.
+            with patch.object(ConversationStore, 'owned', lambda *args: False):
+                self.assertEqual(host('job.report', id=taken), {'undeliverable': 1})
+            self.assertEqual((reports()[taken], host('job.reports')), ('undeliverable', []))
+            # So does a report that cannot go within its job's standing time.
+            self.content_rows("UPDATE agent_jobs SET report='pending' WHERE id=?", (taken,))
+            with patch.object(service.content, 'wall', lambda: time.time() + 1800 + 3601):
+                self.assertEqual(host('job.reports'), [])
+            self.assertEqual(reports()[taken], 'undeliverable')
             # An ended job keeps its row and hidden turn for 7 days. After 7 days each ended job goes, its hidden
             # turn first.
             live = lambda message: self.content_rows(

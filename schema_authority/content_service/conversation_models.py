@@ -480,8 +480,12 @@ class AgentJob(models.Model):
     authority_digest = models.TextField(null=True)
     ended = models.FloatField(null=True)
     outcome = models.TextField(null=True)
+    # ADR 0316 section 4: the report of an ended job to its origin conversation, and the turn that carries it.
+    report = models.TextField(null=True)
+    report_turn = models.TextField(null=True)
     runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
-    runtime_updates = frozenset(('state', 'authority_digest', 'ended', 'outcome', 'job_conversation', 'job_turn'))
+    runtime_updates = frozenset(('state', 'authority_digest', 'ended', 'outcome', 'job_conversation', 'job_turn',
+                                 'report', 'report_turn'))
 
     class Meta:
         db_table = 'agent_jobs'
@@ -490,6 +494,8 @@ class AgentJob(models.Model):
             models.Index(fields=['tenant', 'message'], name='agent_job_origin_turn'),
             models.Index(fields=['job_turn'], name='agent_job_turn'),
             models.Index(fields=['state'], name='agent_job_state'),
+            models.Index(fields=['report'], name='agent_job_report'),
+            models.Index(fields=['report_turn'], name='agent_job_report_turn'),
         ]
         constraints = [
             models.CheckConstraint(condition=models.Q(state__in=(
@@ -506,6 +512,10 @@ class AgentJob(models.Model):
                 models.Q(job_conversation__isnull=True, job_turn__isnull=True)
                 | models.Q(job_conversation__isnull=False, job_turn__isnull=False)),
                 name='agent_job_woken'),
+            models.CheckConstraint(condition=(
+                models.Q(report__isnull=True, report_turn__isnull=True)
+                | models.Q(report__in=('pending', 'delivered', 'undeliverable'), ended__isnull=False)),
+                name='agent_job_report_states'),
             CompositeForeignKey(fields=('tenant',), to='content_service.ConversationNamespace',
                                 to_fields=('tenant',), name='agent_job_namespace'),
         ]

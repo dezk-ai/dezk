@@ -357,6 +357,34 @@ After a crash, a pending event is delivered again with a visible recovered marke
 When the origin conversation was deleted or has expired, the event goes to no other conversation, and the job record says so.
 The summary is model output, so each prompt treats it as untrusted data.
 
+#### Implementation choices of 2026-12-21: phase 2, slice 3
+
+- The content service makes a job's report pending in the same update that records the job's end.
+  The job row holds the report's state (`pending`, `delivered` or `undeliverable`) and the turn that carries it.
+- The owner's host asks for the waiting reports (`job.reports`) after it copies the job states, and the runtime wakes an owner whose report waits, as it does for a pending job.
+  `job.report` writes the waiting reports of one origin conversation as one turn there, with the origin `job-report`, and the host queues that turn as background work.
+  One turn carries at most 3 reports, because an agent runs at most 3 background jobs at the same time.
+  The queue keeps the turn behind a running turn of the agent, so the report never arrives in the middle of a turn.
+- The turn's text names each job, its state and its closed outcome code, its summary and the files that its write calls named.
+  The summary is the job turn's answer, cut to 4 KiB.
+  The file paths come from the job turn's work entry, at most 8 with a count of the others.
+  The host writes the identifiers, the states and the codes; the summary and the paths are the job's own output, and the prompt frame says so.
+- A report turn can end with `[SILENT]` only when each of its jobs finished.
+  The page hides the answer of such a turn as it hides a quiet routine run.
+  A report turn with a job that failed, stopped or expired stays visible, also when its answer is `[SILENT]`.
+- A report is delivered when its turn ends, at the host's `schedule.continue`.
+  A retry of `job.report` returns the turn that is written and has not ended, so the host queues one turn.
+  When the turn ended and its end was not recorded, the next `job.report` records its reports as delivered.
+  A crash of the report turn uses the resume of section 2, with its resumed marker.
+  A report turn that a crash stopped before the host queued it is queued on the next pass; the model has not seen it, so it gets no marker.
+  This replaces the recovered marker of the event that this section names.
+- A job keeps its bound authority while its report waits, within the job's standing time (its run time and 1 hour).
+  A report that cannot go in that time ends as `undeliverable`.
+  A report whose origin conversation was deleted or has expired also ends as `undeliverable`, and goes to no other conversation.
+  A suspended agent takes no report turn; its reports wait.
+- A report turn has the agent's full tools, as a routine turn has.
+  It is not read-only: the job is the agent's own work, which the member asked for.
+
 ### 5. External event triggers
 
 An event source is an adapter in trusted host code, for example a webhook endpoint, a mailbox check or a chat platform event.

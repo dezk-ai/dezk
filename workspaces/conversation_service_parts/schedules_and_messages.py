@@ -72,6 +72,7 @@ class ScheduleAndMessageMixin:
                 raise cs.ProviderDenied('Content operation denied.')
             cs.identifier(request['message'])
             self.agent_message_ended(request['message'])
+            self.schedules.agent_jobs_reported(request['message'])  # ADR 0316 section 4
             return self.continue_schedule(request['message'], request.get('failure'),
                                           **{name: request.get(name) for name in sorted(fields)})
         if action == 'schedule.due':
@@ -401,7 +402,9 @@ class ScheduleAndMessageMixin:
     def _handle_job(self, action, request):
         """ADR 0316 section 3: ``job.due`` names each pending job under an authority that still stands, and each
         unended job whose row the host should check; ``job.wake`` gives the host what it needs to queue one job's
-        turn and changes nothing; ``job.state`` copies the host's state of a job to its row."""
+        turn and changes nothing; ``job.state`` copies the host's state of a job to its row. Section 4:
+        ``job.reports`` names one waiting report of each origin conversation, and ``job.report`` writes the
+        conversation's waiting reports as one turn for the host to queue."""
         cs = _cs()
         if self.schedules is None:
             raise cs.ProviderDenied('Content operation denied.')
@@ -409,6 +412,15 @@ class ScheduleAndMessageMixin:
             if set(request) != {'action'}:
                 raise cs.ProviderDenied('Content operation denied.')
             return self.agent_jobs_due()
+        if action == 'job.reports':
+            if set(request) != {'action'}:
+                raise cs.ProviderDenied('Content operation denied.')
+            return self.agent_job_reports_due()
+        if action == 'job.report':
+            if set(request) != {'action', 'id'} or self.bots is None:
+                raise cs.ProviderDenied('Content operation denied.')
+            cs.identifier(request['id'])
+            return self.agent_job_report(request['id'])
         if action == 'job.wake':
             if set(request) != {'action', 'id'} or self.bots is None:
                 raise cs.ProviderDenied('Content operation denied.')
@@ -456,6 +468,94 @@ class ScheduleAndMessageMixin:
                     continue
             due.append({'id': row['id'], 'state': row['state'], 'owner': owner})
         return due
+
+    def agent_job_reports_due(self):
+        """ADR 0316 section 4: one waiting report of each origin conversation, with its owner, under a bound
+        authority that still stands. A report past its job's standing time goes to no conversation."""
+        due, seen, now = [], set(), self.wall()
+        for row in self.schedules.agent_job_report_rows():
+            ends = (row['created'] + _cs().json.loads(row['limits'])['run_seconds']
+                    + self.schedules.JOB_STANDING_GRACE)
+            if now >= ends:
+                self.schedules.agent_job_report_end(row['id'], 'undeliverable')
+                continue
+            key = (row['tenant'], row['subject'], row['conversation'])
+            if key in seen or row['authority_digest'] is None:
+                continue
+            found = self.access(row['authority_digest'])
+            if found is None:
+                continue
+            owner = found[0]['payload']['owner']
+            if owner['subject'] == row['subject'] and owner['tenant'] == row['tenant']:
+                seen.add(key)
+                due.append({'id': row['id'], 'owner': owner})
+        return due
+
+    def agent_job_report(self, job):
+        """Write the waiting reports of one job's origin conversation as one turn there, under the job's bound
+        authority, and return what the host needs to queue it. A report turn that is written and has not ended is
+        returned again, so a retry queues one turn. When the origin conversation was deleted or has expired, the
+        reports go to no other conversation and end as ``undeliverable``."""
+        cs = _cs()
+        from ..conversation_validators import JOB_REPORTS_PER_TURN
+        from ..job_reports import report_text
+        row = self.schedules.agent_job(job)
+        if row is None or row['report'] != 'pending' or row['authority_digest'] is None:
+            raise cs.ProviderDenied('Job report not due.')
+        found = self.access(row['authority_digest'])
+        if found is None:
+            raise cs.ProviderDenied('Job report authority unavailable.')
+        content, access = found
+        owner = content['payload']['owner']
+        if owner['subject'] != row['subject'] or owner['tenant'] != row['tenant']:
+            raise cs.ProviderDenied('Job report owner conflicts.')
+        conversation = row['conversation']
+        # The agent's current version; a suspended agent takes no turn, and its reports wait.
+        version = self.bots.current(owner, row['agent'])['bot_version']
+        store = self.open_conversation(owner['tenant'], authorize=access.authorize, resolve_key=access.resolve_key,
+                                       owner=owner)
+        try:
+            rows = self.schedules.agent_job_reports(owner, conversation)
+            if not store.owned(owner['subject'], conversation):
+                for item in rows:
+                    self.schedules.agent_job_report_end(item['id'], 'undeliverable')
+                return {'undeliverable': len(rows)}
+            written = next((item['report_turn'] for item in rows if item['report_turn'] is not None), None)
+            if written is not None and store.terminal_exists(owner['subject'], conversation, written):
+                # The turn ended and its end was not recorded: its reports are delivered.
+                self.schedules.agent_jobs_reported(written)
+                rows, written = self.schedules.agent_job_reports(owner, conversation), None
+            if written is None:
+                batch = [item for item in rows if item['report_turn'] is None][:JOB_REPORTS_PER_TURN]
+                if not batch:
+                    raise cs.ProviderDenied('Job report not due.')
+                items = [self._job_report_item(store, owner, item) for item in batch]
+                request = str(uuid.uuid5(uuid.UUID(batch[0]['id']), 'report'))
+                written = store.submit(owner['subject'], conversation, request,
+                                       cs.fitted(report_text(items), cs.MESSAGE_LIMIT), origin='job-report',
+                                       reports=[[item['id'], item['state']] for item in batch])
+                for item in batch:
+                    self.schedules.agent_job_report_turn(item['id'], written)
+        finally:
+            store.close()
+        self.changed(owner, conversation)
+        self.consumer.check(content)
+        return {'message': written, 'conversation': conversation, 'owner': owner,
+                'session_digest': row['authority_digest'], 'bot_version': version,
+                'permission_revision': content['payload']['permission_revision']}
+
+    @staticmethod
+    def _job_report_item(store, owner, row):
+        """One job's part of a report: the host's state and code, and the job turn's answer and written files."""
+        from ..conversation_validators import published_answer
+        turn = None
+        if row['job_turn'] is not None:
+            turn = store.history_turn(owner['subject'], row['job_conversation'], row['job_turn'], required=False,
+                                      include_details=False, include_requests=False, include_work=True)
+        answer = published_answer(turn) if turn is not None and turn['outcome'] != 'incomplete' else ''
+        work = (turn or {}).get('work') or {'files': [], 'more_files': 0}
+        return {'job': row['id'], 'state': row['state'], 'outcome': row['outcome'], 'summary': answer or None,
+                'files': work['files'], 'more_files': work['more_files']}
 
     def remove_ended_jobs(self, now):
         """ADR 0316 retention: remove the jobs that ended 7 days ago, each with its hidden turn and then its row, so

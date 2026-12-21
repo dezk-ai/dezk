@@ -32,7 +32,9 @@ COLUMNS = {'active_conversations': (('subject', 'text', True),
                 ('created', 'double precision', True),
                 ('authority_digest', 'text', False),
                 ('ended', 'double precision', False),
-                ('outcome', 'text', False)),
+                ('outcome', 'text', False),
+                ('report', 'text', False),
+                ('report_turn', 'text', False)),
  'agent_messages': (('tenant', 'text', True),
                     ('id', 'text', True),
                     ('subject', 'text', True),
@@ -499,6 +501,8 @@ UPDATES = {table: frozenset(rights) for table, rights in {'active_conversations'
                 'job_conversation',
                 'job_turn',
                 'outcome',
+                'report',
+                'report_turn',
                 'state'],
  'agent_messages': ['authority_digest',
                     'reply_ciphertext',
@@ -602,7 +606,7 @@ UPDATES = {table: frozenset(rights) for table, rights in {'active_conversations'
  'workspace_notes': ['ciphertext', 'nonce', 'updated']}.items()}
 SCHEMA_NAME = 'content_service'
 CATALOG_QUERIES = catalog_queries(SCHEMA_NAME)
-CATALOG_FINGERPRINT = '1a73ea5583131714b187f391f320046b4ccc5e1b29e11c87bd84759ba01a88dc'
+CATALOG_FINGERPRINT = 'e03022a2b987d3a8f49c0985c5d6346a25e78ffcf551d0d84602789fa8f2d716'
 TRIGGERS = (('configuration', 'O', 'preserve_binding', False),
  ('conversation_cursors', 'O', 'preserve_conversation_cursor', False),
  ('conversation_turns', 'O', 'preserve_conversation_turn', False),
