@@ -266,10 +266,10 @@ class ContextPreloadTests(ModelBrokerV2Fixture):
         from .model_broker_parts.tools_and_guidance import ToolsAndGuidanceMixin
 
         class _GuidanceProbe(ToolsAndGuidanceMixin):
-            def __init__(self, assistant):
+            def __init__(self, assistant, *, preserves_thinking=True, context_preload=True):
                 self.profile = ToolProfile()
-                self.profile.preserves_thinking = True
-                self.context_preload = True
+                self.profile.preserves_thinking = preserves_thinking
+                self.context_preload = context_preload
                 self.assistant = assistant
                 self._skill_index = filler + [overflow_hit]
                 self._skill_request = '/overflow-hit'
@@ -284,6 +284,11 @@ class ContextPreloadTests(ModelBrokerV2Fixture):
         turn2 = _GuidanceProbe(assistant='turn-1')
         self.assertEqual(turn1._skill_discovery_guidance(declared, (), None),
                          turn2._skill_discovery_guidance(declared, (), None))
+        no_preload = _GuidanceProbe(assistant=None, preserves_thinking=False, context_preload=False)
+        self.assertIn('read it first and follow that text.', no_preload._skill_discovery_guidance(declared, (), None))
+        self.assertNotIn('the host reads it for you', no_preload._skill_discovery_guidance(declared, (), None))
+        with_preload = _GuidanceProbe(assistant=None, preserves_thinking=False, context_preload=True)
+        self.assertIn('the host reads it for you', with_preload._skill_discovery_guidance(declared, (), None))
         turn2_suggestions = turn2._skill_suggestions()
         self.assertIn(unread_notice(['overflow-hit']), turn2_suggestions)
         self.assertIn('- overflow-hit [catalog r1]: Target overflow skill.', turn2_suggestions)

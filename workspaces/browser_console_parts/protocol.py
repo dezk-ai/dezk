@@ -75,11 +75,13 @@ REJECTION_NEXT = {
         "page before continuing, and check whether any action already took effect."
     ),
     "selected-changed": (
-        "The active browser tab changed before this step ran. Call browser.tabs or "
-        "browser.navigate to select an allowed page, then try again."
+        "The active browser tab changed before confirming this step. Check whether any action "
+        "already took effect before retrying; otherwise call browser.tabs or browser.navigate "
+        "to select an allowed page, then try again."
     ),
     "selected-unavailable": (
-        "The selected browser tab is no longer available. Call browser.tabs or "
+        "The selected browser tab is no longer available to confirm this step. Check whether "
+        "any action already took effect before retrying; otherwise call browser.tabs or "
         "browser.navigate to select an allowed page, then try again."
     ),
 }
