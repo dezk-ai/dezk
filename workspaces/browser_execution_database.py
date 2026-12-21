@@ -4,7 +4,12 @@ from .runtime_postgresql_profile import (
     ServiceDatabaseProfile, ServiceProfilePolicy, read_service_profile,
     BoundedServiceConnectionFactory, protect_service_profile,
 )
-from .browser_execution_records import PostgreSQLBrowserBackend, BrowserExecutionRecords
+from .browser_execution_records import (
+    BrowserExecutionRecords,
+    PostgreSQLBrowserBackend,
+    UnifiedBrowserBackend,
+    _browser_execution_is_unified,
+)
 from .browser_execution_schema import REFUSAL
 from .errors import ProviderDenied
 
@@ -34,12 +39,18 @@ class BrowserConnectionFactory(BoundedServiceConnectionFactory):
             raise ProviderDenied(REFUSAL) from None
         super().__init__(profile, expected_uid=expected_uid,
             application_name='agent-platform-browser-execution', refusal=REFUSAL)
+        self._unified = None
+
+    def open_backend(self):
+        p = self.profile
+        if self._unified is None:
+            self._unified = _browser_execution_is_unified(self)
+        backend = UnifiedBrowserBackend if self._unified else PostgreSQLBrowserBackend
+        return backend(self, database_identity=p.database_identity, store=p.store,
+            runtime_role=p.user, epoch=p.epoch)
 
     def open_namespace(self, binding, *, enroll=False):
-        p = self.profile
-        backend = PostgreSQLBrowserBackend(self, database_identity=p.database_identity, store=p.store,
-            runtime_role=p.user, epoch=p.epoch)
-        records = BrowserExecutionRecords(backend, binding)
+        records = BrowserExecutionRecords(self.open_backend(), binding)
         try:
             if enroll:
                 records.enroll()

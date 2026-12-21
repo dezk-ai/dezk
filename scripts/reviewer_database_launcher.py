@@ -13,7 +13,7 @@ from workspaces.network_observation_selection import absolute_syntax
 from workspaces.reviewer_database import ReviewerConnectionFactory
 from workspaces.model_launch_pair import read_model_launch_pair
 from workspaces.runtime_postgresql_profile import read_root_record,service_profile_binding,protect_service_profile
-from workspaces.runtime_postgresql_schema import verify_service_schema
+from workspaces.runtime_postgresql_schema import verify_service_schema, verify_unified_service_schema
 from workspaces.boot_identity import same_binding
 
 REFUSAL='Reviewer database launch unavailable or conflicting.'
@@ -22,15 +22,24 @@ REFUSAL='Reviewer database launch unavailable or conflicting.'
 def check_service(factory):
     profile=factory.profile
     # Note: the schema policy of the profile's records class; an earlier version is an extension's.
-    policy=factory.records_type().schema_policy
+    records_cls=factory.records_type()
+    unified_spec=getattr(records_cls,'unified_schema_policy',None)
+    from uuid import UUID
     with factory() as db,db.transaction():
         db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY')
-        db.execute('SET LOCAL search_path=pg_catalog,reviewer_execution')
+        db.execute(f"SET LOCAL search_path=pg_catalog,{'node' if unified_spec is not None else 'reviewer_execution'}")
         db.execute("SET LOCAL statement_timeout='5s'")
-        verify_service_schema(db,profile.user,policy)
-        from uuid import UUID
-        if db.execute('SELECT database_identity,service_store,epoch,schema_version,runtime_role FROM configuration').fetchall()!=[
-                (UUID(profile.database_identity),UUID(profile.store),profile.epoch,profile.schema_version,profile.user)]:raise ValueError
+        if unified_spec is not None:
+            verify_unified_service_schema(db,profile.user,unified_spec)
+            rows=db.execute(
+                'SELECT database_identity,service_store,epoch,schema_version,runtime_role '
+                'FROM node.reviewer_execution_configuration WHERE service_store=%s',
+                (UUID(profile.store),)).fetchall()
+        else:
+            verify_service_schema(db,profile.user,records_cls.schema_policy)
+            rows=db.execute('SELECT database_identity,service_store,epoch,schema_version,runtime_role FROM configuration').fetchall()
+        if rows!=[(UUID(profile.database_identity),UUID(profile.store),profile.epoch,profile.schema_version,profile.user)]:
+            raise ValueError
 
 
 class ReviewerDatabaseLauncher:

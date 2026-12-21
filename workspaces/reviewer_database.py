@@ -12,12 +12,18 @@ from .runtime_postgresql_version import current_profile_policy
 from .errors import ProviderDenied
 # Note: the store classes and the earlier profiles, imported with this module so that a domain that
 # preloads it needs no late import when a store opens.
-from .service_schema_current import CurrentReviewerRecords, former_backend, former_profile_policies
+from .service_schema_current import (
+    CurrentReviewerRecords,
+    UnifiedReviewerRecords,
+    former_backend,
+    former_profile_policies,
+)
 from .reviewer_execution import profile_checked
 from .reviewer_transport import _binding,_digest
 from .runtime_postgresql_profile import (
     ServiceDatabaseProfile,ServiceProfilePolicy,read_service_profile,BoundedServiceConnectionFactory,
 )
+from .runtime_postgresql_schema import detect_unified_service_schema
 
 REFUSAL='Reviewer credentials or connection unavailable.'
 FIELDS=frozenset({'schema','service','database','user','password','host','port','sslrootcert',
@@ -43,12 +49,27 @@ class ReviewerConnectionFactory(BoundedServiceConnectionFactory):
     def __init__(self,descriptor):
         super().__init__(read_reviewer_profile(descriptor),expected_uid=0,
             application_name='agent-platform-reviewer-execution',refusal=REFUSAL)
+        self._unified=None
+
+    def is_unified(self):
+        if self._unified is None:
+            self._unified=detect_unified_service_schema(
+                self,
+                target_schema='node',
+                target_table='reviewer_execution_configuration',
+                legacy_schema='reviewer_execution',
+                legacy_table='configuration',
+                refusal=REFUSAL,
+            )
+        return self._unified
 
     def records_type(self):
         """The records class of this profile's schema version. Note: an earlier schema version is an
         extension's store."""
         version=self.profile.schema_version
-        return CurrentReviewerRecords if version == 2 else former_backend('reviewer-execution', version, REFUSAL)
+        if version==2:
+            return UnifiedReviewerRecords if self.is_unified() else CurrentReviewerRecords
+        return former_backend('reviewer-execution', version, REFUSAL)
 
     def open_backend(self,*,binding,model_profile,budget,capacity,performance_enabled):
         profile=self.profile

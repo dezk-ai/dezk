@@ -18,7 +18,7 @@ from workspaces.reviewer_transport import _binding,_digest
 from workspaces.runtime_postgresql_profile import protect_service_profile
 from scripts.model_ledger_allocate import connect
 from scripts.reviewer_database_launcher import check_service
-from workspaces.service_schema_current import CurrentReviewerRecords
+from workspaces.service_schema_current import CurrentReviewerRecords, UnifiedReviewerRecords
 
 
 # allocation_values, account_target, insert_account and open_account are the steps that an allocation shares with
@@ -45,18 +45,24 @@ def account_target(factory,binding,profile,*,directory):
     return identity,namespace
 
 
-def insert_account(operator,runtime,statement,values):
+def insert_account(operator,runtime,statement,values,*,unified=False):
     """Insert one account with the operator role, in the store that the runtime profile names."""
     from uuid import UUID
     with operator.transaction():
-        operator.execute('SET LOCAL search_path=pg_catalog,reviewer_execution')
+        operator.execute(f"SET LOCAL search_path=pg_catalog,{'node' if unified else 'reviewer_execution'}")
         operator.execute("SET LOCAL lock_timeout='1s'")
         operator.execute("SET LOCAL statement_timeout='5s'")
         operator.execute("SET LOCAL synchronous_commit='on'")
         if operator.execute('SELECT current_database(),current_user').fetchone()[0]!=runtime.database:raise ValueError
         if operator.execute('SELECT current_user').fetchone()[0]==runtime.user:raise ValueError
-        if operator.execute('SELECT database_identity,service_store,epoch,schema_version,runtime_role FROM configuration').fetchall()!=[
-                (UUID(runtime.database_identity),UUID(runtime.store),runtime.epoch,runtime.schema_version,runtime.user)]:raise ValueError
+        if unified:
+            rows=operator.execute(
+                'SELECT database_identity,service_store,epoch,schema_version,runtime_role '
+                'FROM node.reviewer_execution_configuration WHERE service_store=%s',
+                (UUID(runtime.store),)).fetchall()
+        else:
+            rows=operator.execute('SELECT database_identity,service_store,epoch,schema_version,runtime_role FROM configuration').fetchall()
+        if rows!=[(UUID(runtime.database_identity),UUID(runtime.store),runtime.epoch,runtime.schema_version,runtime.user)]:raise ValueError
         operator.execute(statement,values)
 
 
@@ -68,10 +74,11 @@ def open_account(factory,binding,profile,budget,capacity,performance):
 def allocate_account(operator,factory,request,*,directory):
     if os.geteuid()!=0 or type(request) is not dict:raise ValueError
     records=factory.records_type()
-    if records is not CurrentReviewerRecords:
+    if records not in (CurrentReviewerRecords,UnifiedReviewerRecords):
         # Note: a store of an earlier schema version allocates through its own records class.
         records.allocate_account(operator,factory,request,directory=directory)
         return
+    unified=records is UnifiedReviewerRecords
     from workspaces.reviewer_store_contract import CURRENT_ALLOCATION_FIELDS
     if set(request)!=CURRENT_ALLOCATION_FIELDS or type(request['schema']) is not int or request['schema']!=2:raise ValueError
     binding,profile,budget,capacity,performance=allocation_values(request)
@@ -86,9 +93,16 @@ def allocate_account(operator,factory,request,*,directory):
     provenance=execution_provenance(config)
     identity,namespace=account_target(factory,binding,profile,directory=directory)
     from workspaces.namespace_retirement import encoded
-    insert_account(operator,factory.profile,
-        'INSERT INTO account(store,identity,initial_budget,available,capacity,performance_enabled,lifecycle_binding,execution_provenance) '
-        'VALUES(%s,%s,%s,%s,%s,%s,%s,%s)',(namespace,identity,budget,budget,capacity,performance,encoded(binding),encoded(provenance)))
+    if unified:
+        insert_account(operator,factory.profile,
+            'INSERT INTO node.reviewer_execution_account(service_store,store,identity,initial_budget,available,capacity,performance_enabled,lifecycle_binding,execution_provenance) '
+            'VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+            (factory.profile.store,namespace,identity,budget,budget,capacity,performance,encoded(binding),encoded(provenance)),
+            unified=True)
+    else:
+        insert_account(operator,factory.profile,
+            'INSERT INTO account(store,identity,initial_budget,available,capacity,performance_enabled,lifecycle_binding,execution_provenance) '
+            'VALUES(%s,%s,%s,%s,%s,%s,%s,%s)',(namespace,identity,budget,budget,capacity,performance,encoded(binding),encoded(provenance)))
     open_account(factory,binding,profile,budget,capacity,performance)
 
 
