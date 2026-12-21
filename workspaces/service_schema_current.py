@@ -9,10 +9,22 @@ from .errors import ProviderDenied
 from .model_worker_store_postgresql import PostgreSQLPolicyRecords, PostgreSQLObservationRecords
 from .model_ledger_postgresql import PostgreSQLModelLedgerRecords, REFUSAL as MODEL_LEDGER_REFUSAL
 from .reviewer_store_postgresql import PostgreSQLReviewerRecords, REFUSAL as REVIEWER_REFUSAL
-from .host_model_gate_postgresql import PostgreSQLHostGateRecords, REFUSAL as HOST_GATE_REFUSAL
+from .host_model_gate_postgresql import (
+    PostgreSQLHostGateRecords,
+    REFUSAL as HOST_GATE_REFUSAL,
+    _UNIFIED_HOST_GATE_SPEC,
+)
 from .alert_postgresql import PostgreSQLAlertStore, REFUSAL as ALERT_REFUSAL
-from .network_observation import PostgreSQLNetworkObservationStore, REFUSAL as OBSERVATION_REFUSAL
-from .runtime_postgresql_schema import generated_service_policy, verify_service_schema_once
+from .network_observation import (
+    PostgreSQLNetworkObservationStore,
+    REFUSAL as OBSERVATION_REFUSAL,
+    _UNIFIED_NETWORK_OBSERVATION_SPEC,
+)
+from .runtime_postgresql_schema import (
+    generated_service_policy,
+    verify_service_schema_once,
+    verify_unified_service_schema_once,
+)
 
 REFUSALS = {'model_ledger': MODEL_LEDGER_REFUSAL,
             'reviewer_execution': REVIEWER_REFUSAL,
@@ -135,6 +147,18 @@ class CurrentHostGateRecords(PostgreSQLHostGateRecords):
     schema_policy = policy('host_model_gate')
 
 
+class UnifiedHostGateRecords(CurrentHostGateRecords):
+    """Unified ``node.host_model_gate`` adapter scoped by store RLS."""
+
+    _schema = 'node'
+    _table = 'node.host_model_gate'
+
+    def _verify_schema(self, db):
+        verify_unified_service_schema_once(
+            db, self.role, _UNIFIED_HOST_GATE_SPEC, (self.identity, self.store, self.epoch),
+        )
+
+
 class CurrentAlertStore(PostgreSQLAlertStore):
     schema_version = 2
     schema_policy = policy('alert_notifier')
@@ -157,6 +181,26 @@ class CurrentNetworkObservationStore(PostgreSQLNetworkObservationStore):
         verify_service_schema_once(db, self.role, self.schema_policy, (self.identity, self.store))
         rows = db.execute('SELECT database_identity,schema_version,capacity,runtime_role '
                           'FROM network_observation.configuration WHERE store=%s', (self.store,)).fetchall()
+        if rows != [(self.identity, self.schema_version, self.capacity, self.role)]:
+            raise ProviderDenied(self.schema_policy.refusal)
+
+
+class UnifiedNetworkObservationStore(CurrentNetworkObservationStore):
+    """Unified ``node.network_observation_*`` adapter scoped by store RLS."""
+
+    _schema = 'node'
+    _observations_table = 'node.network_observation_observations'
+    _tenant_locks_table = 'node.network_observation_tenant_locks'
+
+    def _verify(self, db):
+        verify_unified_service_schema_once(
+            db, self.role, _UNIFIED_NETWORK_OBSERVATION_SPEC, (self.identity, self.store),
+        )
+        rows = db.execute(
+            'SELECT database_identity,schema_version,capacity,runtime_role '
+            'FROM node.network_observation_configuration WHERE store=%s',
+            (self.store,),
+        ).fetchall()
         if rows != [(self.identity, self.schema_version, self.capacity, self.role)]:
             raise ProviderDenied(self.schema_policy.refusal)
 

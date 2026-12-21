@@ -305,3 +305,251 @@ def verify_service_schema(db,expected_role,policy):
     require(not db.execute('''SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname=%s AND (c.relrowsecurity OR c.relforcerowsecurity
         OR EXISTS(SELECT 1 FROM pg_rewrite r WHERE r.ev_class=c.oid)))''',(schema,)).fetchone()[0])
+
+
+@dataclass(frozen=True)
+class UnifiedServiceSchemaSpec:
+    target_schema: str
+    legacy_schema: str
+    columns: dict
+    table_privileges: dict
+    updates: dict
+    policies: tuple
+    checked_functions: tuple
+    executable_functions: tuple
+    triggers: tuple
+    refusal: str
+
+
+def unified_rls_policies(config_table, child_tables):
+    """Return normalized per-store RLS policy tuples expected in pg_policies."""
+    policies = [
+        (
+            config_table,
+            f'{config_table}_role_isolation',
+            'PERMISSIVE',
+            '{public}',
+            'ALL',
+            '(runtime_role = CURRENT_USER)',
+            '(runtime_role = CURRENT_USER)',
+        ),
+    ]
+    for table in child_tables:
+        expr = (
+            f'(EXISTS ( SELECT 1 FROM {config_table} cfg '
+            f'WHERE ((cfg.runtime_role = CURRENT_USER) AND (cfg.store = {table}.store))))'
+        )
+        policies.append((
+            table,
+            f'{table}_role_isolation',
+            'PERMISSIVE',
+            '{public}',
+            'ALL',
+            expr,
+            expr,
+        ))
+    return tuple(sorted(policies))
+
+
+def _normalize_policy_row(row):
+    tablename, policyname, permissive, roles_text, cmd, qual, with_check = row
+    return (
+        tablename,
+        policyname,
+        permissive,
+        roles_text,
+        cmd,
+        ' '.join((qual or '').split()),
+        ' '.join((with_check or '').split()),
+    )
+
+
+def verify_unified_service_schema(connection, expected_role, spec):
+    """Verify unified target-schema tables, RLS policies, grants, functions, ACLs, and triggers."""
+    def require(value):
+        if not value:
+            raise ProviderDenied(spec.refusal)
+
+    table_names = sorted(spec.columns)
+    target = spec.target_schema
+    rls_rows = connection.execute(
+        'SELECT c.relname, (c.relrowsecurity AND c.relforcerowsecurity) '
+        'FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace '
+        'WHERE n.nspname = %s AND c.relname = ANY(%s::text[]) ORDER BY c.relname',
+        (target, table_names),
+    ).fetchall()
+    require(rls_rows == [(name, True) for name in table_names])
+
+    policy_rows = [
+        _normalize_policy_row(row)
+        for row in connection.execute(
+            'SELECT tablename, policyname, permissive, roles::text, cmd, qual, with_check '
+            'FROM pg_catalog.pg_policies '
+            'WHERE schemaname = %s AND tablename = ANY(%s::text[]) '
+            'ORDER BY tablename, policyname',
+            (target, table_names),
+        ).fetchall()
+    ]
+    require(policy_rows == list(spec.policies))
+
+    public_or_legacy = connection.execute(
+        "SELECT EXISTS(SELECT 1 FROM pg_database d, LATERAL aclexplode(NULLIF(COALESCE(d.datacl,acldefault('d',d.datdba)),'{}'::aclitem[])) a WHERE d.datname=current_database() AND a.grantee=0) "
+        "OR EXISTS(SELECT 1 FROM pg_namespace n, LATERAL aclexplode(NULLIF(n.nspacl,'{}'::aclitem[])) a WHERE n.nspname=%s AND a.grantee=0) "
+        "OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace, LATERAL aclexplode(NULLIF(c.relacl,'{}'::aclitem[])) a WHERE n.nspname=%s AND c.relname = ANY(%s::text[]) AND a.grantee=0) "
+        "OR EXISTS(SELECT 1 FROM pg_attribute col JOIN pg_class t ON t.oid=col.attrelid JOIN pg_namespace n ON n.oid=t.relnamespace, LATERAL aclexplode(NULLIF(col.attacl,'{}'::aclitem[])) a WHERE n.nspname=%s AND t.relname = ANY(%s::text[]) AND a.grantee=0) "
+        "OR EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace, LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a WHERE n.nspname=%s AND p.proname = ANY(%s::text[]) AND a.grantee=0) "
+        "OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname=%s AND pg_catalog.has_schema_privilege(current_user, n.oid, 'USAGE'))",
+        (target, target, table_names, target, table_names, target, list(spec.checked_functions), spec.legacy_schema),
+    ).fetchone()
+    require(not (public_or_legacy and public_or_legacy[0]))
+
+    role_row = connection.execute(
+        'SELECT current_user,session_user,rolsuper,rolcreatedb,rolcreaterole,'
+        'rolreplication,rolbypassrls FROM pg_roles WHERE rolname=current_user'
+    ).fetchone()
+    require(role_row == (expected_role, expected_role, False, False, False, False, False))
+    require(not connection.execute(
+        'SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname<>current_user '
+        "AND pg_has_role(current_user,oid,'MEMBER')) "
+        "OR has_database_privilege(current_database(),'CREATE,TEMP')"
+    ).fetchone()[0])
+
+    schemas = connection.execute(
+        'SELECT nspname, nspowner=(SELECT oid FROM pg_roles WHERE rolname=current_user), '
+        "has_schema_privilege(oid,'USAGE'), has_schema_privilege(oid,'CREATE') "
+        'FROM pg_namespace '
+        "WHERE nspname NOT IN ('pg_catalog','information_schema') "
+        "AND nspname NOT LIKE 'pg_toast%' AND nspname NOT LIKE 'pg_temp_%'"
+    ).fetchall()
+    require(
+        any(name == target and usage for name, _, usage, _ in schemas)
+        and not any(owner or create or (usage and name != target) for name, owner, usage, create in schemas)
+    )
+
+    relations = connection.execute(
+        'SELECT c.oid, n.nspname, c.relname, c.relkind, '
+        'c.relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user) '
+        'FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace '
+        "WHERE n.nspname NOT IN ('pg_catalog','information_schema') "
+        "AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp_%' "
+        "AND c.relkind IN ('r','p','v','m','f','S')"
+    ).fetchall()
+    access = read_relation_access(connection, relations, refusal=spec.refusal)
+    present = set()
+    for oid, namespace, name, kind, owned in relations:
+        known = namespace == target and name in spec.columns and kind == 'r'
+        require(not owned)
+        expected = spec.table_privileges[name] if known else set()
+        updates = spec.updates[name] if known else frozenset()
+        rights = SEQUENCE_RIGHTS if kind == 'S' else TABLE_RIGHTS
+        for right in rights:
+            actual_right, grantable = access[oid].privileges[right]
+            require(actual_right == (right in expected) and not grantable)
+        if kind == 'S':
+            continue
+        if known:
+            present.add(name)
+        columns = access[oid].columns
+        require(not known or tuple(columns) == spec.columns[name])
+        for column, _, _ in columns:
+            for right in COLUMN_RIGHTS:
+                wanted = known and (right in expected or (right == 'UPDATE' and column in updates))
+                actual_right, grantable = access[oid].column_privileges[column, right]
+                require(actual_right == wanted and not grantable)
+    require(present == set(spec.columns))
+
+    allowed_funcs = set()
+    for function in spec.executable_functions:
+        oid = connection.execute('SELECT %s::regprocedure::oid', (function,)).fetchone()[0]
+        require(connection.execute(
+            "SELECT has_function_privilege(%s,'EXECUTE'), has_function_privilege(%s,'EXECUTE WITH GRANT OPTION')",
+            (oid, oid),
+        ).fetchone() == (True, False))
+        allowed_funcs.add(oid)
+    executable = connection.execute(
+        'SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace '
+        "WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' "
+        "AND n.nspname NOT LIKE 'pg_temp_%' AND has_function_privilege(p.oid,'EXECUTE')"
+    ).fetchall()
+    require({row[0] for row in executable} == allowed_funcs)
+
+    triggers = connection.execute(
+        'SELECT c.relname, t.tgenabled, p.proname, p.prosecdef '
+        'FROM pg_trigger t '
+        'JOIN pg_class c ON c.oid = t.tgrelid '
+        'JOIN pg_namespace n ON n.oid = c.relnamespace '
+        'JOIN pg_proc p ON p.oid = t.tgfoid '
+        'WHERE n.nspname = %s AND c.relname = ANY(%s::text[]) '
+        'AND NOT t.tgisinternal ORDER BY c.relname, t.tgname',
+        (target, table_names),
+    ).fetchall()
+    require(triggers == list(spec.triggers))
+
+    require(not connection.execute(
+        'SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace '
+        'WHERE n.nspname = %s AND c.relname = ANY(%s::text[]) '
+        'AND EXISTS(SELECT 1 FROM pg_rewrite r WHERE r.ev_class = c.oid))',
+        (target, table_names),
+    ).fetchone()[0])
+
+
+def verify_unified_service_schema_once(connection, expected_role, spec, binding):
+    """Run unified schema catalog verification once per process and binding."""
+    verify_catalog_once(
+        connection,
+        expected_role,
+        spec,
+        binding,
+        spec.refusal,
+        lambda db: verify_unified_service_schema(db, expected_role, spec),
+    )
+
+
+def detect_unified_service_schema(connect, *, target_schema, target_table, legacy_schema, legacy_table, refusal):
+    """Return True when the role uses only unified tables, False for legacy only; fail closed otherwise."""
+    import psycopg
+    from psycopg import IsolationLevel
+    from psycopg.pq import TransactionStatus
+    from .runtime_postgresql_profile import end_service_connection
+
+    connection, reusable = None, False
+    try:
+        connection = connect()
+        if not isinstance(connection, psycopg.Connection):
+            raise ProviderDenied(refusal)
+        if not connection.autocommit or connection.info.transaction_status != TransactionStatus.IDLE:
+            raise ProviderDenied(refusal)
+        connection.isolation_level = IsolationLevel.REPEATABLE_READ
+        connection.read_only = True
+        with connection.transaction():
+            has_legacy, has_unified = connection.execute(
+                'SELECT '
+                'EXISTS ('
+                'SELECT 1 FROM pg_catalog.pg_class c '
+                'JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace '
+                "WHERE n.nspname = %s AND c.relname = %s AND c.relkind = 'r' "
+                "AND pg_catalog.has_schema_privilege(current_user, n.oid, 'USAGE') "
+                "AND pg_catalog.has_table_privilege(current_user, c.oid, 'SELECT')"
+                '), '
+                'EXISTS ('
+                'SELECT 1 FROM pg_catalog.pg_class c '
+                'JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace '
+                "WHERE n.nspname = %s AND c.relname = %s AND c.relkind = 'r' "
+                "AND pg_catalog.has_schema_privilege(current_user, n.oid, 'USAGE') "
+                "AND pg_catalog.has_table_privilege(current_user, c.oid, 'SELECT')"
+                ')',
+                (legacy_schema, legacy_table, target_schema, target_table),
+            ).fetchone()
+        reusable = True
+    except (psycopg.Error, OSError):
+        raise ProviderDenied(refusal) from None
+    finally:
+        if isinstance(connection, psycopg.Connection):
+            end_service_connection(connect, connection, reusable)
+    if has_legacy and has_unified:
+        raise ProviderDenied(refusal)
+    if has_unified:
+        return True
+    if has_legacy:
+        return False
+    raise ProviderDenied(refusal)

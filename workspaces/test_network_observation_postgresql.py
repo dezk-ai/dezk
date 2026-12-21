@@ -245,6 +245,97 @@ class PostgreSQLObservationTests(ObservationBehaviorTests, ObservationPostgreSQL
         self.assertEqual(len(connections), 2)
         self.assertTrue(all(db.closed for db in connections))
 
+        # Unified node.network_observation_* store detection, catalog check, operations, and fail-closed checks.
+        from .network_observation_database import _network_observation_is_unified
+        from .service_schema_current import UnifiedNetworkObservationStore
+        from testing.postgresql_test_support import create_database
+
+        self.assertFalse(_network_observation_is_unified(self.connect_runtime))
+        u_db = 'u_obs_' + uuid4().hex
+        u_role = 'u_obs_' + uuid4().hex[:16]
+        u_store_id = str(uuid4())
+        self.admin.execute(create_database(u_db))
+        self.admin.execute(
+            sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION').format(
+                sql.Identifier(u_role), sql.Literal(self.password),
+            )
+        )
+        def _cleanup_u_obs():
+            self.admin.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(u_db)))
+            self.admin.execute(sql.SQL('DROP ROLE IF EXISTS {}').format(sql.Identifier(u_role)))
+        self.addCleanup(_cleanup_u_obs)
+
+        def u_obs_connect():
+            return psycopg.connect(**(self.params | {'user': u_role, 'password': self.password}),
+                                   dbname=u_db, autocommit=True, connect_timeout=2)
+
+        with psycopg.connect(**self.params, dbname=u_db, autocommit=True) as setup_db:
+            setup_db.execute(sql.SQL('REVOKE ALL ON DATABASE {} FROM PUBLIC').format(sql.Identifier(u_db)))
+            setup_db.execute('REVOKE ALL ON SCHEMA public FROM PUBLIC')
+            setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(u_role)))
+            setup_db.execute('CREATE SCHEMA node')
+            setup_db.execute('REVOKE ALL ON SCHEMA node FROM PUBLIC')
+            setup_db.execute(
+                'CREATE TABLE node.network_observation_configuration ('
+                'store uuid NOT NULL PRIMARY KEY, database_identity uuid NOT NULL, '
+                'schema_version integer NOT NULL, capacity bigint NOT NULL, runtime_role text NOT NULL)'
+            )
+            setup_db.execute(
+                'CREATE TABLE node.network_observation_tenant_locks ('
+                'store uuid NOT NULL, tenant text NOT NULL, PRIMARY KEY (store, tenant))'
+            )
+            setup_db.execute(
+                'CREATE TABLE node.network_observation_observations ('
+                'store uuid NOT NULL, tenant text NOT NULL, subject text NOT NULL, '
+                'policy_revision bigint NOT NULL, policy_digest text NOT NULL, kind text NOT NULL, '
+                'destination text NOT NULL, reason text NOT NULL, count bigint NOT NULL, '
+                'first_seen bigint NOT NULL, last_seen bigint NOT NULL, '
+                'PRIMARY KEY (store, tenant, subject, policy_revision, policy_digest, kind, destination, reason))'
+            )
+            for tbl in ('network_observation_configuration', 'network_observation_tenant_locks', 'network_observation_observations'):
+                setup_db.execute(f'ALTER TABLE node.{tbl} ENABLE ROW LEVEL SECURITY')
+                setup_db.execute(f'ALTER TABLE node.{tbl} FORCE ROW LEVEL SECURITY')
+                if tbl == 'network_observation_configuration':
+                    setup_db.execute(
+                        f'CREATE POLICY {tbl}_role_isolation ON node.{tbl} AS PERMISSIVE FOR ALL '
+                        'USING (runtime_role = current_user) WITH CHECK (runtime_role = current_user)'
+                    )
+                else:
+                    setup_db.execute(
+                        f'CREATE POLICY {tbl}_role_isolation ON node.{tbl} AS PERMISSIVE FOR ALL '
+                        f'USING (EXISTS (SELECT 1 FROM node.network_observation_configuration cfg WHERE cfg.runtime_role = current_user AND cfg.store = node.{tbl}.store)) '
+                        f'WITH CHECK (EXISTS (SELECT 1 FROM node.network_observation_configuration cfg WHERE cfg.runtime_role = current_user AND cfg.store = node.{tbl}.store))'
+                    )
+            setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA node TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(sql.SQL('GRANT SELECT ON node.network_observation_configuration TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(sql.SQL('GRANT SELECT, INSERT, UPDATE ON node.network_observation_tenant_locks TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(sql.SQL('GRANT SELECT, INSERT, DELETE, UPDATE(count, last_seen) ON node.network_observation_observations TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(
+                'INSERT INTO node.network_observation_configuration VALUES(%s,%s,2,6,%s)',
+                (u_store_id, self.identity, u_role),
+            )
+            self.assertTrue(_network_observation_is_unified(u_obs_connect))
+            forget_verified_schemas()
+            u_obs = UnifiedNetworkObservationStore(
+                u_obs_connect, database_identity=self.identity, store=u_store_id, runtime_role=u_role, capacity=6,
+            )
+            try:
+                self.assertEqual(u_obs.record(
+                    tenant=self.tenant, subject=str(uuid4()), policy_revision=2, policy_digest='a' * 64,
+                    kind='hostname', destination='api.example.com', reason='denied', now=100,
+                ), 'recorded')
+                self.assertEqual(u_obs.report(self.tenant, policy_revision=2, since=0)['rows_total'], 1)
+                self.assertEqual(u_obs.expire(200), 1)
+            finally:
+                u_obs.close()
+
+            setup_db.execute('CREATE POLICY evil_obs_allow ON node.network_observation_observations FOR SELECT USING (true)')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedNetworkObservationStore(
+                    u_obs_connect, database_identity=self.identity, store=u_store_id, runtime_role=u_role, capacity=6,
+                )
+
     @skipUnless(dezk_env.get('DEZK_TEST_POSTGRESQL_CA'),
                 'Requires the private TLS PostgreSQL qualification server.')
     def test_tls_profile_factory_and_failed_commit_release_shared_slots(self):

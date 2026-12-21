@@ -267,3 +267,113 @@ print('Root profile, verified TLS, service UID, process loss and retained inode:
             with self.assertRaises(ProviderDenied):gate.idle()
         finally:self.operator.execute('ALTER TABLE host_model_gate.gate ENABLE TRIGGER preserve_gate_binding')
         self.assertFalse(gate.idle())
+
+        # Unified node.host_model_gate verification, detection, and runtime path on an isolated DB.
+        from .host_model_gate_database import _host_model_gate_is_unified
+        from .service_schema_current import UnifiedHostGateRecords
+        from testing.postgresql_test_support import create_database
+
+        self.assertFalse(_host_model_gate_is_unified(self.connect))
+        u_db = 'u_hmg_' + uuid4().hex
+        u_role = 'u_hmg_' + uuid4().hex[:16]
+        u_store = str(uuid4())
+        self.admin.execute(create_database(u_db))
+        self.admin.execute(
+            sql.SQL('CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION').format(
+                sql.Identifier(u_role), sql.Literal(self.password),
+            )
+        )
+        def _cleanup_u():
+            self.admin.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(u_db)))
+            self.admin.execute(sql.SQL('DROP ROLE IF EXISTS {}').format(sql.Identifier(u_role)))
+        self.addCleanup(_cleanup_u)
+
+        def u_connect():
+            params = self.params | dict(user=u_role, password=self.password)
+            if ca := dezk_env.get('DEZK_TEST_POSTGRESQL_CA'):
+                params |= dict(sslmode='verify-full', sslrootcert=ca, require_auth='scram-sha-256')
+            return psycopg.connect(**params, dbname=u_db, autocommit=True, connect_timeout=5)
+
+        with psycopg.connect(**self.params, dbname=u_db, autocommit=True) as setup_db:
+            setup_db.execute(sql.SQL('REVOKE ALL ON DATABASE {} FROM PUBLIC').format(sql.Identifier(u_db)))
+            setup_db.execute('REVOKE ALL ON SCHEMA public FROM PUBLIC')
+            setup_db.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(u_db), sql.Identifier(u_role)))
+            setup_db.execute('CREATE SCHEMA node')
+            setup_db.execute('REVOKE ALL ON SCHEMA node FROM PUBLIC')
+            setup_db.execute(
+                'CREATE TABLE node.host_model_gate ('
+                'singleton boolean DEFAULT true NOT NULL, database_identity uuid NOT NULL, '
+                'store uuid NOT NULL PRIMARY KEY, epoch bigint NOT NULL, schema_version smallint NOT NULL, '
+                'runtime_role text NOT NULL, service_uid bigint NOT NULL, lock_device bigint NOT NULL, '
+                'lock_inode bigint NOT NULL, busy bigint NOT NULL CHECK (busy IN (0, 1, 2)))'
+            )
+            setup_db.execute(
+                'CREATE FUNCTION node.preserve_host_model_gate_binding() RETURNS trigger '
+                'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ BEGIN RETURN NEW; END; $$'
+            )
+            setup_db.execute(
+                'CREATE TRIGGER preserve_host_model_gate_binding BEFORE UPDATE ON node.host_model_gate '
+                'FOR EACH ROW EXECUTE FUNCTION node.preserve_host_model_gate_binding()'
+            )
+            setup_db.execute('REVOKE ALL ON FUNCTION node.preserve_host_model_gate_binding() FROM PUBLIC')
+            setup_db.execute('ALTER TABLE node.host_model_gate ENABLE ROW LEVEL SECURITY')
+            setup_db.execute('ALTER TABLE node.host_model_gate FORCE ROW LEVEL SECURITY')
+            setup_db.execute(
+                'CREATE POLICY host_model_gate_role_isolation ON node.host_model_gate '
+                'AS PERMISSIVE FOR ALL USING (runtime_role = current_user) WITH CHECK (runtime_role = current_user)'
+            )
+            setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA node TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(sql.SQL('GRANT SELECT, UPDATE(busy) ON node.host_model_gate TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(
+                'INSERT INTO node.host_model_gate VALUES(true,%s,%s,1,2,%s,%s,%s,%s,0)',
+                (self.identity, u_store, u_role, os.geteuid(), self.device, self.inode),
+            )
+            with self.assertRaises(ProviderDenied):
+                _host_model_gate_is_unified(lambda: psycopg.connect(**(self.params | dict(user=u_role, password=self.password)), dbname=u_db, autocommit=False))
+
+            self.assertTrue(_host_model_gate_is_unified(u_connect))
+            forget_verified_schemas()
+            u_rec = UnifiedHostGateRecords(
+                u_connect, database_identity=self.identity, store=u_store,
+                runtime_role=u_role, service_uid=os.geteuid(), lock_device=self.device, lock_inode=self.inode,
+            )
+            u_gate = HostModelGate(self.path, records=u_rec)
+            try:
+                self.assertTrue(u_gate.idle())
+                u_gate.acquire()
+                u_gate.attempted()
+                u_gate.release()
+                self.assertFalse(u_gate.idle())
+            finally:
+                u_gate.close()
+
+            # Dual-schema exposure and column/policy tampering fail closed.
+            setup_db.execute('CREATE SCHEMA host_model_gate')
+            setup_db.execute('REVOKE ALL ON SCHEMA host_model_gate FROM PUBLIC')
+            setup_db.execute('CREATE TABLE host_model_gate.gate (singleton boolean)')
+            setup_db.execute(sql.SQL('GRANT USAGE ON SCHEMA host_model_gate TO {}').format(sql.Identifier(u_role)))
+            setup_db.execute(sql.SQL('GRANT SELECT ON host_model_gate.gate TO {}').format(sql.Identifier(u_role)))
+            with self.assertRaises(ProviderDenied):
+                _host_model_gate_is_unified(u_connect)
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedHostGateRecords(
+                    u_connect, database_identity=self.identity, store=u_store,
+                    runtime_role=u_role, service_uid=os.geteuid(), lock_device=self.device, lock_inode=self.inode,
+                )
+            setup_db.execute('DROP SCHEMA host_model_gate CASCADE')
+            setup_db.execute('CREATE POLICY evil_hmg_allow ON node.host_model_gate FOR SELECT USING (true)')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedHostGateRecords(
+                    u_connect, database_identity=self.identity, store=u_store,
+                    runtime_role=u_role, service_uid=os.geteuid(), lock_device=self.device, lock_inode=self.inode,
+                )
+            setup_db.execute('DROP POLICY evil_hmg_allow ON node.host_model_gate')
+            setup_db.execute('ALTER TABLE node.host_model_gate ADD COLUMN extra text')
+            forget_verified_schemas()
+            with self.assertRaises(ProviderDenied):
+                UnifiedHostGateRecords(
+                    u_connect, database_identity=self.identity, store=u_store,
+                    runtime_role=u_role, service_uid=os.geteuid(), lock_device=self.device, lock_inode=self.inode,
+                )
