@@ -625,11 +625,12 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 self.queue.enqueue(self.owner, message, context, background=True, job=str(uuid4()))
             if end == 'expired':
                 # Admission itself never starts a job's turn past the job's run time, also with no settlement
-                # since a host outage: it cancels the turn and expires the job.
+                # since a host outage: it cancels the turn, and the settlement expires the job and reports it.
                 with patch.object(self.queue, 'wall', lambda: time.time() + 1801):
                     self.assertIsNone(self.queue.acquire(self.owner, 'bot'))
                 self.assertEqual((self.turn_row(message)['state'], self.queue.job(self.owner, job)['state'],
-                                  self.queue.settle_jobs(self.owner)), ('canceled', 'expired', []))
+                                  self.queue.settle_jobs(self.owner), self.queue.job(self.owner, job)['state']),
+                                 ('canceled', 'queued', [(job, 'expired', 'job-time-limit')], 'expired'))
                 continue
             stop = lambda job=job: self.queue.stop_job(self.owner, job, 'agent-unavailable')
             if end == 'stopped-queued':
