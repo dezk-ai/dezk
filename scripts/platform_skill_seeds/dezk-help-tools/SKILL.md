@@ -3,7 +3,7 @@ name: dezk-help-tools
 description: "Agent tools in Dezk: what each tool does, which tools run and which ask for approval, Approve and Deny, saved approvals, connecting accounts and tool servers (MCP), and the Steps of a reply. Use for any question about what an agent can use or do."
 license: MIT
 metadata:
-  version: "1.30.0"
+  version: "1.31.0"
   author: Dezk
   dezk:
     edition: open
