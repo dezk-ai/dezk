@@ -17,6 +17,7 @@ import socket
 import socketserver
 import stat
 import sys
+import threading
 import time
 
 from .desktop_authority import decode_envelope
@@ -41,6 +42,38 @@ RPC_SPEECH_OUTPUT_RESPONSE_LIMIT = 3 * 1024 * 1024
 # The request line a host service reads, newline included. A caller whose
 # request can grow (the administrative round's context) budgets against it.
 REQUEST_LINE_LIMIT = 65536
+_MUX_OVERHEAD = 128
+_ROUTE_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
+
+
+def split_endpoint(target):
+    """Split ``"<socket_path>#<route>"`` into ``(socket_path, route)``, or ``(target, None)``."""
+    text = str(target)
+    if '#' not in text:
+        return text, None
+    path, route = text.split('#', 1)
+    if not path or '#' in route or _ROUTE_RE.fullmatch(route) is None:
+        raise ProviderDenied('Invalid host RPC endpoint.')
+    return path, route
+
+
+def socket_file(target):
+    """Return the filesystem socket path of a plain or multiplexed endpoint."""
+    return Path(split_endpoint(target)[0])
+
+
+def endpoint_ready(target, *, expected_uid=None, wait=2):
+    """Verify that a plain socket or multiplexed route is accepting requests."""
+    path, route = split_endpoint(target)
+    info = os.lstat(path)
+    if not stat.S_ISSOCK(info.st_mode):
+        raise ProviderDenied('Unexpected host socket path.')
+    if route is None:
+        return True
+    reply = rpc(path, {'$route': route, '$ready': True}, expected_uid=expected_uid, wait=wait)
+    if type(reply) is not dict or reply.get('ready') is not True:
+        raise ProviderDenied('Service route not ready.')
+    return True
 
 
 class RequestTooLarge(ValueError):
@@ -75,6 +108,7 @@ def rpc(path, request, *, expected_uid=None, deadline=None,
         response_limit=RPC_RESPONSE_LIMIT, wait=8, response_profile="default"):
     """``wait`` bounds each socket operation (a host service answers within
     seconds); a caller whose reply is a provider round trip names a longer one."""
+    socket_path, route = split_endpoint(path)
     maximum = response_maximum(response_profile)
     if (type(response_limit) is not int or not 1 <= response_limit <= maximum):
         raise ProviderDenied('Invalid host RPC response limit.')
@@ -90,10 +124,12 @@ def rpc(path, request, *, expected_uid=None, deadline=None,
             raise TimeoutError("Host RPC deadline expired.")
         return min(wait, remaining)
     phase = 'connect'
+    service_label = (f'{Path(socket_path).name}#{route}' if route is not None else Path(socket_path).name)[:64]
+    payload = {'$route': route, 'request': request} if route is not None else request
     try:
         with socket.socket(socket.AF_UNIX) as connection:
             connection.settimeout(timeout())
-            connection.connect(str(path))
+            connection.connect(socket_path)
             phase = 'peer'
             if expected_uid is not None:
                 peer = peer_uid(connection)
@@ -101,7 +137,7 @@ def rpc(path, request, *, expected_uid=None, deadline=None,
                     raise ProviderDenied('Unexpected host service identity.')
             phase = 'send'
             connection.settimeout(timeout())
-            connection.sendall(canonical(request).encode() + b"\n")
+            connection.sendall(canonical(payload).encode() + b"\n")
             phase = 'receive'
             if deadline is None:
                 with connection.makefile("rb") as source:
@@ -141,14 +177,14 @@ def rpc(path, request, *, expected_uid=None, deadline=None,
                 # Which service and action refused, for a private run report;
                 # the reply's own reason is not exposed (2026-10-05: three
                 # turns failed on this sentence with nothing naming its source).
-                denied.rpc_service = Path(str(path)).name[:64]
+                denied.rpc_service = service_label
                 action = request.get('action') if isinstance(request, dict) else None
                 denied.rpc_action = action[:64] if isinstance(action, str) else None
                 raise denied
             return reply["result"]
     except (ProviderDenied, OSError, ValueError, KeyError, TypeError) as exc:
         denied = exc if isinstance(exc, ProviderDenied) else ProviderDenied("Host service unavailable.")
-        denied.rpc_service = Path(str(path)).name[:64]
+        denied.rpc_service = service_label
         action = request.get('action') if isinstance(request, dict) else None
         denied.rpc_action = action[:64] if isinstance(action, str) else None
         denied.rpc_phase = phase
@@ -270,21 +306,123 @@ class RefusalLog:
             self._file.close()
 
 
+def _core_request_limit(core, uid):
+    """Return the byte limit for a request line handled by ``core`` for caller ``uid``."""
+    cls_limit = getattr(type(core), 'request_limit', None)
+    own = getattr(core, 'request_limit', None)
+    limit = (cls_limit if type(cls_limit) is int and cls_limit > 0
+             else own if type(own) is int and own > 0 else REQUEST_LINE_LIMIT)
+    peer = getattr(type(core), 'peer_request_limit', None)
+    longer = peer(core, uid) if peer is not None else None
+    if type(longer) is int:
+        limit = max(limit, longer)
+    return limit
+
+
+class _RouteEntry:
+    def __init__(self, core, *, serial):
+        self.core = core
+        self.serial_lock = threading.Lock() if serial else None
+        self.refusal_log = None
+
+    def call(self, request, uid):
+        if self.serial_lock is None:
+            return self.core.handle(request, uid)
+        with self.serial_lock:
+            return self.core.handle(request, uid)
+
+
+class MuxCore:
+    """Multiplex same-UID/GID service cores on one shared Unix socket by ``$route``."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._routes = {}
+
+    def register(self, route, core, *, serial=True):
+        with self._lock:
+            if route in self._routes:
+                raise ProviderDenied('Duplicate host RPC route.')
+            self._routes[route] = _RouteEntry(core, serial=serial)
+
+    def unregister(self, route):
+        with self._lock:
+            self._routes.pop(route, None)
+            return not self._routes
+
+    def set_refusal_log(self, route, log):
+        with self._lock:
+            entry = self._routes.get(route)
+            if entry is not None:
+                entry.refusal_log = log
+
+    def route_entry(self, route):
+        with self._lock:
+            entry = self._routes.get(route)
+        if entry is None:
+            raise ProviderDenied('Unknown service route.')
+        return entry
+
+    def probe_ready(self, envelope, uid):
+        if uid not in (0, os.geteuid()):
+            raise ProviderDenied('Unexpected readiness caller.')
+        if (type(envelope) is not dict or set(envelope) != {'$route', '$ready'}
+                or type(envelope.get('$route')) is not str
+                or _ROUTE_RE.fullmatch(envelope['$route']) is None
+                or envelope.get('$ready') is not True):
+            raise ProviderDenied('Invalid host RPC readiness probe.')
+        with self._lock:
+            ready = envelope['$route'] in self._routes
+        if not ready:
+            raise ProviderDenied('Service route not ready.')
+        return {'ready': True}
+
+    def resolve(self, envelope):
+        if (type(envelope) is not dict or set(envelope) != {'$route', 'request'}
+                or type(envelope.get('$route')) is not str
+                or _ROUTE_RE.fullmatch(envelope['$route']) is None
+                or type(envelope.get('request')) is not dict):
+            raise ProviderDenied('Invalid host RPC route envelope.')
+        return self.route_entry(envelope['$route']), envelope['request']
+
+    @property
+    def request_limit(self):
+        with self._lock:
+            cores = [entry.core for entry in self._routes.values()]
+        maximum = REQUEST_LINE_LIMIT
+        for core in cores:
+            cls_limit = getattr(type(core), 'request_limit', None)
+            own = getattr(core, 'request_limit', None)
+            limit = (cls_limit if type(cls_limit) is int and cls_limit > 0
+                     else own if type(own) is int and own > 0 else REQUEST_LINE_LIMIT)
+            maximum = max(maximum, limit)
+        return maximum + _MUX_OVERHEAD
+
+    def peer_request_limit(self, uid):
+        with self._lock:
+            cores = [entry.core for entry in self._routes.values()]
+        maximum = REQUEST_LINE_LIMIT
+        for core in cores:
+            maximum = max(maximum, _core_request_limit(core, uid))
+        return maximum + _MUX_OVERHEAD
+
+    def maintain(self):
+        with self._lock:
+            cores = [entry.core for entry in self._routes.values()]
+        maintain_all(cores, 'MuxCore')
+
+
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(3)
         uid = peer_uid(self.connection)
         request = None
+        target_core = self.server.core
+        refusals = getattr(self.server, 'refusal_log', None)
+        limit = REQUEST_LINE_LIMIT
         try:
             # A service class can give its own limit, and so can one service (a key service, for its key class).
-            own = getattr(self.server.core, 'request_limit', None)
-            limit = getattr(type(self.server.core), 'request_limit', None) or (
-                own if type(own) is int and own > 0 else REQUEST_LINE_LIMIT)
-            # A service may admit a longer line from one trusted peer, named by its uid.
-            peer = getattr(type(self.server.core), 'peer_request_limit', None)
-            longer = peer(self.server.core, uid) if peer is not None else None
-            if type(longer) is int:
-                limit = max(limit, longer)
+            limit = _core_request_limit(target_core, uid)
             line = self.rfile.readline(limit + 1)
             if len(line) > limit:
                 raise RequestTooLarge
@@ -294,15 +432,30 @@ class Handler(socketserver.StreamRequestHandler):
             else:
                 request = decode_envelope(line)
             started = time.monotonic()
-            _label_queries(self.server.core, request)
-            result = self.server.core.handle(request, uid)
+            if isinstance(target_core, MuxCore):
+                if type(request) is dict and '$ready' in request:
+                    result = target_core.probe_ready(request, uid)
+                else:
+                    entry, inner = target_core.resolve(request)
+                    target_core = entry.core
+                    refusals = entry.refusal_log
+                    request = inner
+                    route_limit = _core_request_limit(target_core, uid)
+                    if len(line) > route_limit + _MUX_OVERHEAD or len(canonical(request).encode()) + 1 > route_limit:
+                        limit = route_limit
+                        raise RequestTooLarge
+                    _label_queries(target_core, request)
+                    result = entry.call(request, uid)
+            else:
+                _label_queries(target_core, request)
+                result = target_core.handle(request, uid)
             elapsed = time.monotonic() - started
             if elapsed >= 1:
                 # A serial server answers one caller at a time, so a slow operation
                 # is the wait every other caller sees; a pooled one holds a worker.
                 # Action name only, never bodies.
                 action = request.get("action") if isinstance(request, dict) else None
-                print(f"{time.strftime('%H:%M:%S')} {type(self.server.core).__name__} slow uid={uid} action={str(action)[:32]}: {elapsed:.1f}s",
+                print(f"{time.strftime('%H:%M:%S')} {type(target_core).__name__} slow uid={uid} action={str(action)[:32]}: {elapsed:.1f}s",
                       file=sys.stderr, flush=True)
             reply = {"ok": True, "result": result}
         except ProviderDenied as exc:
@@ -314,12 +467,11 @@ class Handler(socketserver.StreamRequestHandler):
             # The closed code for the caller, and the fixed rule text for the
             # operator: a final denial after a freshness lapse could not be
             # named from the code alone (2026-09-18).
-            line = _denial_line(type(self.server.core).__name__, uid,
+            line = _denial_line(type(target_core).__name__, uid,
                                 request.get("action") if isinstance(request, dict) else None,
                                 detail, str(exc)[:120])
             if line is not None:
                 print(line, file=sys.stderr, flush=True)
-            refusals = getattr(self.server, 'refusal_log', None)
             if refusals is not None:
                 refusals.refused(uid, request, exc, detail)
             # A freshness lapse raised here, or relayed from a service this one
@@ -344,9 +496,8 @@ class Handler(socketserver.StreamRequestHandler):
             import traceback
             frames = ' '.join(f'{frame.name}:{frame.lineno}' for frame in traceback.extract_tb(exc.__traceback__)[-6:])
             action = request.get("action") if isinstance(request, dict) else None
-            print(f"{time.strftime('%H:%M:%S')} {type(self.server.core).__name__} failed uid={uid} action={str(action)[:32]}: "
+            print(f"{time.strftime('%H:%M:%S')} {type(target_core).__name__} failed uid={uid} action={str(action)[:32]}: "
                   f"{type(exc).__name__}{detail} frames={frames}", file=sys.stderr, flush=True)
-            refusals = getattr(self.server, 'refusal_log', None)
             if refusals is not None:
                 refusals.refused(uid, request, exc)
             reply = {"ok": False}
@@ -416,12 +567,12 @@ def maintain_core(server):
         maintain_all((core,), type(core).__name__)
 
 
-def serve(path, core, group=None, threads=None):
-    """``threads`` None: one caller at a time (dispatch, authority: ordered
-    operations). A count: a pooled server for a core whose stores are locked
-    (the content service, ADR 0056; the conversation key service, ADR 0057; a
-    service whose appends serialize on one writer, ADR 0103)."""
-    path = Path(path)
+_MUX_LOCK = threading.Lock()
+_MUX_REGISTRY = {}
+
+
+def _bind_server(socket_path, core, *, group=None, threads=None):
+    path = Path(socket_path)
     if os.path.lexists(path):
         info = path.lstat()
         if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid():
@@ -454,6 +605,114 @@ def serve(path, core, group=None, threads=None):
     server.server_address = str(path)
     server.core = core
     return server
+
+
+class _SharedMuxServer:
+    """Process-local multiplexed Unix socket server keyed by normalized path."""
+
+    def __init__(self, socket_path, *, group, threads):
+        self.socket_path = str(socket_path)
+        self.group = group
+        self.mux = MuxCore()
+        self.server = _bind_server(self.socket_path, self.mux, group=group, threads=max(threads or 1, 16))
+        try:
+            self.bound = os.stat(self.socket_path)
+        except OSError:
+            self.bound = None
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, kwargs={'poll_interval': 0.1},
+            daemon=True, name=f'mux:{Path(self.socket_path).name}')
+        self.thread.start()
+
+    def close(self):
+        try:
+            self.server.shutdown()
+            self.thread.join(timeout=5)
+        finally:
+            try:
+                self.server.server_close()
+            finally:
+                ServiceStop._unlink(self.socket_path, self.bound)
+
+
+class MuxRouteServer:
+    """Server handle returned by ``serve()`` for one multiplexed ``path#route``."""
+
+    _shared_mux = True
+
+    def __init__(self, shared, route, core):
+        self._shared = shared
+        self._route = route
+        self.core = core
+        self.server_address = shared.socket_path
+        self.timeout = 0.1
+        self._stop_event = threading.Event()
+        self._closed = False
+
+    @property
+    def refusal_log(self):
+        return self._shared.mux.route_entry(self._route).refusal_log
+
+    @refusal_log.setter
+    def refusal_log(self, log):
+        self._shared.mux.set_refusal_log(self._route, log)
+
+    def serve_forever(self, poll_interval=0.1):
+        while not self._stop_event.wait(poll_interval):
+            pass
+
+    def handle_request(self):
+        self._stop_event.wait(self.timeout if self.timeout is not None else 0.1)
+
+    def shutdown(self):
+        self._stop_event.set()
+
+    def server_close(self):
+        self._stop_event.set()
+        shared_to_close = None
+        with _MUX_LOCK:
+            if self._closed:
+                return
+            self._closed = True
+            empty = self._shared.mux.unregister(self._route)
+            if empty and _MUX_REGISTRY.get(self._shared.socket_path) is self._shared:
+                _MUX_REGISTRY.pop(self._shared.socket_path, None)
+                shared_to_close = self._shared
+        if shared_to_close is not None:
+            shared_to_close.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.server_close()
+        return False
+
+
+def serve(path, core, group=None, threads=None):
+    """``threads`` None: one caller at a time (dispatch, authority: ordered
+    operations). A count: a pooled server for a core whose stores are locked
+    (the content service, ADR 0056; the conversation key service, ADR 0057; a
+    service whose appends serialize on one writer, ADR 0103)."""
+    socket_path, route = split_endpoint(path)
+    if route is None:
+        return _bind_server(socket_path, core, group=group, threads=threads)
+    resolved = os.path.abspath(socket_path)
+    with _MUX_LOCK:
+        shared = _MUX_REGISTRY.get(resolved)
+        if shared is None:
+            shared = _SharedMuxServer(resolved, group=group, threads=threads)
+            try:
+                shared.mux.register(route, core, serial=(threads is None))
+            except BaseException:
+                shared.close()
+                raise
+            _MUX_REGISTRY[resolved] = shared
+        else:
+            if shared.group != group:
+                raise ProviderDenied('Conflicting mux socket group.')
+            shared.mux.register(route, core, serial=(threads is None))
+    return MuxRouteServer(shared, route, core)
 
 
 class ServiceStop:
@@ -580,7 +839,8 @@ class ServiceStop:
                     if before_close is not None:
                         before_close()
                 finally:
-                    self._unlink(path, bound)
+                    if getattr(server, '_shared_mux', False) is not True:
+                        self._unlink(path, bound)
 
     @staticmethod
     def _unlink(path, bound):

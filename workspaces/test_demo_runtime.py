@@ -541,6 +541,12 @@ class ConsumerConfigTests(TestCase):
         self.assertEqual(config['effects']['catalog_authoring'], {
             'registry': '/run-root/run/connector/endpoint-registry/registry.sock',
             'registry_uid': 7})
+        mux_launch = replace(launch, connector_chain=True, registry_socket='/run-root/run/registry/domain.sock#endpoint-registry')
+        mux_config = demo_runtime.consumer_config(
+            mux_launch, 'content', 'consumer', 'incarnation', {}, root / 'bot-content', 'socket', Path('/state/content'))
+        self.assertEqual(mux_config['effects']['catalog_authoring']['registry'], '/run-root/run/registry/domain.sock#endpoint-registry')
+        self.assertEqual(mux_config['effects']['company_skills']['registry'], '/run-root/run/registry/domain.sock#endpoint-registry')
+        self.assertEqual(mux_config['effects']['egress_requests']['registry'], '/run-root/run/registry/domain.sock#endpoint-registry')
 
 
 class AlertNotifierStartTests(TestCase):

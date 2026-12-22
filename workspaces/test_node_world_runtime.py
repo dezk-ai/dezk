@@ -76,6 +76,18 @@ class NodeWorldRuntimeTests(TestCase):
         with self.assertRaises(ProviderDenied):
             self.open(activity_profile={'incarnation': str(uuid4())})
 
+        self.runtime.close()
+        mux_runtime = self.open(mux_socket=self.root / 'launcher' / 'domain.sock')
+        try:
+            self.assertEqual(mux_runtime.login_config['socket'], str(self.root / 'launcher' / 'domain.sock#node'))
+            self.assertEqual([p.name for p in (self.root / 'launcher').iterdir()], ['domain.sock'])
+            self.assertIs(rpc(mux_runtime.wake_config['socket'], {'action': 'node.wake'},
+                              expected_uid=mux_runtime.wake_config['server_uid']), True)
+            self.assertTrue(mux_runtime.wake.wait(0))
+        finally:
+            mux_runtime.close()
+        self.assertFalse((self.root / 'launcher' / 'domain.sock').exists())
+
     def test_one_source_admits_renews_and_retires_without_consumer_publications(self):
         import socket
         import threading

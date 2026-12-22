@@ -33,7 +33,7 @@ from runtime_storage import (check_launch_classes, check_storage, fixture_class,
                              requested_storage, storage_fields,
                              storage_modes)
 from desktop_runtime import prepare_runtime, GatewayBackend, launch_record, launch_records
-from workspaces.service_rpc import rpc
+from workspaces.service_rpc import rpc, socket_file
 from workspaces.local_keys import LocalKeys
 from workspaces.desktop_provider import RESOURCE_PROFILES, DesktopBackend
 from workspaces.firecracker import Owner, ProviderDenied, durable_json
@@ -1338,6 +1338,7 @@ def run(args):
         with node_launcher.turn() if node_launcher is not None else nullcontext(None) as node_capability:
             node_runtime = NodeWorldRuntime(experiment.state / 'network-node', experiment.root / 'run/node',
                 node_binding, group=experiment.custody_uid,
+                mux_socket=experiment.root / 'run/launcher/domain.sock',
                 node_database=(None if node_capability is None else
                     dict(profile_fd=node_capability.fd, profile_sha256=node_capability.hash)),
                 publisher_uid=publisher_uid,
@@ -1371,7 +1372,8 @@ def run(args):
                                 alerts_uid=alerts_uid,
                                 content_database=content_database,
                                 registry_uid=service_identities.registry,
-                                skill_runtime_profile=getattr(args, 'skill_runtime_profile', None))
+                                skill_runtime_profile=getattr(args, 'skill_runtime_profile', None),
+                                registry_socket=str(experiment.root / 'run/registry/domain.sock#endpoint-registry'))
 
         def durable_content_root(name):
             # What a content consumer keeps for its tenant lives in the state
@@ -1416,7 +1418,9 @@ def run(args):
                    'start': functools.partial(start_alerts, experiment, alerts_uid, runtime=runtime, python=python,
                                               **alert_options),
                    # ADR 0068 amendment 2026-11-02: the registry domain serves the notifier.
-                   'prepare': functools.partial(prepare_alerts, experiment, alerts_uid, **alert_options)}
+                   'prepare': functools.partial(prepare_alerts, experiment, alerts_uid,
+                                                socket=str(experiment.root / 'run/registry/domain.sock#alerts'),
+                                                **alert_options)}
                   if alerts_uid is not None else None)
         if model is not None:
             model.connect(targets)
@@ -1765,6 +1769,7 @@ class ConsumerLaunch:
     skill_runtime_profile: str | None = None
     registry_uid: int | None = None
     content_database: object | None = None
+    registry_socket: str | None = None
 
 
 def consumer_config(launch, role, identifier, incarnation, identities, directory, socket, content_root, node=None,
@@ -1788,15 +1793,17 @@ def consumer_config(launch, role, identifier, incarnation, identities, directory
             if relay is not None:
                 config['effects'].update(relay.content_effects(launch.experiment.root))
         if role == 'content' and launch.skill_runtime_profile and config['effects'] is not None:
+            registry_endpoint = launch.registry_socket or str(launch.experiment.root / 'run/connector/endpoint-registry/registry.sock')
             config['effects']['skill_runtime_profile'] = launch.skill_runtime_profile
             config['effects']['catalog_authoring'] = {
-                'registry': str(launch.experiment.root / 'run/connector/endpoint-registry/registry.sock'),
+                'registry': registry_endpoint,
                 'registry_uid': registry_uid}
         if role == 'content' and launch.connector_chain and config['effects'] is not None:
             # ADR 0092: the company's skill library reaches the run through
             # the connector chain's endpoint registry, at its fixed socket.
+            registry_endpoint = launch.registry_socket or str(launch.experiment.root / 'run/connector/endpoint-registry/registry.sock')
             config['effects']['company_skills'] = {
-                'registry': str(launch.experiment.root / 'run/connector/endpoint-registry/registry.sock'),
+                'registry': registry_endpoint,
                 'registry_uid': registry_uid}
             # ADR 0120: the same registry records a bot's egress access
             # request; without the connector chain the tools are not offered.
@@ -2021,7 +2028,7 @@ def start_alerts(experiment, alerts_uid, *, runtime, python, web_uid, content, t
 
 
 def prepare_alerts(experiment, alerts_uid, *, web_uid, content, tenants, origin='', connectors=(),
-                   database_profile=None, **_unused):
+                   database_profile=None, socket=None, **_unused):
     """The alert notifier's configuration, its database descriptor (or None), and Django's environment.
 
     ADR 0068 amendment 2026-11-02: with the domain table, the registry domain process
@@ -2040,10 +2047,17 @@ def prepare_alerts(experiment, alerts_uid, *, web_uid, content, tenants, origin=
     if selected_profile is not None:
         descriptor = alert_descriptor_for_service(selected_profile, expected_uid=alerts_uid)
         experiment.cleanup_callbacks.append(lambda fd=descriptor: os.close(fd))
-    run = experiment.root / 'run' / 'alerts'
-    run.mkdir(mode=0o750)
-    os.chown(run, alerts_uid, experiment.custody_uid)
-    config = {'root': str(root), 'socket': str(run / 'alerts.sock'),
+    if socket is None:
+        run = experiment.root / 'run' / 'alerts'
+        run.mkdir(mode=0o750)
+        os.chown(run, alerts_uid, experiment.custody_uid)
+        endpoint = str(run / 'alerts.sock')
+    else:
+        run = socket_file(socket).parent
+        run.mkdir(mode=0o750, parents=True, exist_ok=True)
+        os.chown(run, alerts_uid, experiment.custody_uid)
+        endpoint = str(socket)
+    config = {'root': str(root), 'socket': endpoint,
               # RFC 8292: push services may contact the sender here; an operator
               # address or the public origin, never a member's.
               'contact': os.environ.get('ALERT_CONTACT') or (origin if origin.startswith('https://')

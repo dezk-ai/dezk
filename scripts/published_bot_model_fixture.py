@@ -20,7 +20,7 @@ from fixture_helpers import HOST_MODEL_GATE, host_model_account, model_worker_re
 from workspaces.worker_assembly import native_mcp_image, workspace_images_image
 from workspaces.browser_tool_config import browser_tool_configuration
 from workspaces.bot_dispatch import MAX_RUN_SECONDS
-from workspaces.service_rpc import RPC_HISTORY_RESPONSE_LIMIT, RPC_MAX_RESPONSE_LIMIT, rpc
+from workspaces.service_rpc import RPC_HISTORY_RESPONSE_LIMIT, RPC_MAX_RESPONSE_LIMIT, endpoint_ready, rpc
 from workspaces.firecracker import ProviderDenied
 from workspaces.admission_owner import owner_checked
 from workspaces.desktop_authority import sign_envelope
@@ -757,15 +757,21 @@ class LiveModelFixture:
         # the connector account.
         uid = self.model_registry['uid'] if broker is None else roles.connector
         self.model_selection_registry_uid = uid
-        registry_root = self.experiment.root / 'run/model-selection-registry'
-        registry_root.mkdir(mode=0o750, parents=True)
-        os.chown(registry_root, uid, self.experiment.custody_uid)
-        registry_socket = registry_root / 'registry.sock'
+        if broker is not None:
+            broker_root = self.experiment.root / 'run/broker'
+            broker_root.mkdir(mode=0o750, parents=True, exist_ok=True)
+            os.chown(broker_root, uid, self.experiment.custody_uid)
+            registry_socket = str(broker_root / 'domain.sock#model-selection-registry')
+        else:
+            registry_root = self.experiment.root / 'run/model-selection-registry'
+            registry_root.mkdir(mode=0o750, parents=True)
+            os.chown(registry_root, uid, self.experiment.custody_uid)
+            registry_socket = str(registry_root / 'registry.sock')
         # The control plane's own uid is the tester of registered endpoints.
         from control_plane.database_profile import service_database_selection
         source, descriptors = service_database_selection()
         roles = getattr(self, 'service_identities', None)
-        config = {**source, 'socket': str(registry_socket),
+        config = {**source, 'socket': registry_socket,
                   'caller_uid': os.getuid(), 'group': self.experiment.custody_uid}
         if roles is not None:
             config['test_caller_uid'] = roles.web
@@ -792,13 +798,13 @@ class LiveModelFixture:
                      '--uid', str(self.model_registry['uid']), '--gid', str(self.experiment.custody_uid)],
                     cwd=self.runtime, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
                     pass_fds=descriptors)
-        wait_for(registry_socket.stat)
+        wait_for(lambda: endpoint_ready(registry_socket))
         if getattr(self, 'node_sessions', None) is not None:
             from workspaces.node_model_registry import NodeModelRegistry
             self.model_selection = NodeModelRegistry(self.node_sessions).selection
         else:
-            self.model_selection = registry_client(str(registry_socket), uid)
-        self.model_selection_registry_socket = str(registry_socket)
+            self.model_selection = registry_client(registry_socket, uid)
+        self.model_selection_registry_socket = registry_socket
 
     def turn_model(self, binding):
         """The transport and resident this turn runs with: the tenant's current
@@ -985,16 +991,22 @@ class LiveModelFixture:
         # ADR 0068 amendment 2026-11-02: the broker domain serves the authority under the
         # connector account; the model workers keep the model account.
         authority_uid = self.account.pw_uid if broker is None else roles.connector
-        authority_root = self.experiment.root / 'run/model-provider-authority'
-        authority_root.mkdir(mode=0o750, parents=True)
-        os.chown(authority_root, authority_uid, self.experiment.custody_uid)
+        if broker is not None:
+            broker_root = self.experiment.root / 'run/broker'
+            broker_root.mkdir(mode=0o750, parents=True, exist_ok=True)
+            os.chown(broker_root, authority_uid, self.experiment.custody_uid)
+            authority_socket = str(broker_root / 'domain.sock#model-provider-authority')
+        else:
+            authority_root = self.experiment.root / 'run/model-provider-authority'
+            authority_root.mkdir(mode=0o750, parents=True)
+            os.chown(authority_root, authority_uid, self.experiment.custody_uid)
+            authority_socket = str(authority_root / 'authority.sock')
         custody_root = self.experiment.root / 'run/model-provider-custody'
         custody_root.mkdir(mode=0o750, parents=True)
         os.chown(custody_root, self.experiment.custody_uid, self.experiment.custody_uid)
-        authority_socket = authority_root / 'authority.sock'
         custody_socket = custody_root / 'custody.sock'
         authority_config = {
-            'socket': str(authority_socket),
+            'socket': authority_socket,
             'dispatch': self.targets['broker'],
             # Registry-only mode: the authority admits the tenant's registered
             # binding and nothing until one exists.
@@ -1040,10 +1052,10 @@ class LiveModelFixture:
             )
             authority.start()
         self.experiment.processes['model-provider-authority'] = authority
-        wait_for(authority_socket.stat)
+        wait_for(lambda: endpoint_ready(authority_socket))
         config = {
             'socket': str(custody_socket),
-            'authority': str(authority_socket),
+            'authority': authority_socket,
             **keys.settings(self.experiment),
             'resolver_uid': self.account.pw_uid,
         }

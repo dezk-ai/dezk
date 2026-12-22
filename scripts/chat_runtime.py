@@ -31,7 +31,7 @@ from workspaces.bot_watch import mount_bot_watch
 from workspaces.chat_service import ChatCoordinator, mount_chat
 from workspaces.desktop_admission import DesktopAdmission
 from workspaces.desktop_gateway import app_expiry_server, create_app, publication_server
-from workspaces.service_rpc import rpc
+from workspaces.service_rpc import endpoint_ready, rpc
 from workspaces.dispatch_queue import WorkspaceAdmission
 from workspaces.admission_owner import owner_checked
 from workspaces.database_tasks import database_task
@@ -680,17 +680,23 @@ def start_admin_round_service(experiment, model, audit_socket, django_uid):
     model gate owner's primary group). Returns the web process's settings
     for it."""
     uid = model.admin_round_uid
-    sockets = experiment.root / 'run' / 'admin-round'
-    sockets.mkdir(mode=0o750)
-    os.chown(sockets, uid, experiment.custody_uid)
-    path = sockets / 'round.sock'
-    config = {'socket': str(path), 'group': experiment.custody_uid, 'caller_uid': django_uid,
+    from workspaces.service_domain import broker_domain
+    broker = broker_domain(experiment)
+    if broker is not None:
+        sockets = experiment.root / 'run/broker'
+        sockets.mkdir(mode=0o750, parents=True, exist_ok=True)
+        os.chown(sockets, uid, experiment.custody_uid)
+        path = str(sockets / 'domain.sock#admin-round')
+    else:
+        sockets = experiment.root / 'run' / 'admin-round'
+        sockets.mkdir(mode=0o750)
+        os.chown(sockets, uid, experiment.custody_uid)
+        path = str(sockets / 'round.sock')
+    config = {'socket': path, 'group': experiment.custody_uid, 'caller_uid': django_uid,
               'custody': {'socket': model.model_provider_custody, 'uid': experiment.custody_uid},
               'audit': {'socket': str(audit_socket), 'uid': 0}}
     config_path = experiment.root / 'admin-round.json'
     private_file(config_path, json.dumps(config).encode())
-    from workspaces.service_domain import broker_domain
-    broker = broker_domain(experiment)
     if broker is not None:
         # ADR 0068 amendment 2026-11-02: an instance of the broker domain under the
         # connector account, which ``admin_round_uid`` names there.
@@ -707,9 +713,9 @@ def start_admin_round_service(experiment, model, audit_socket, django_uid):
         process = experiment.processes['admin-round']
         if process_exited(process):
             raise RuntimeError('Administrative round service exited during startup.')
-        return path.stat()
+        return endpoint_ready(path)
     wait_for(ready, timeout=10)
-    return {'ADMIN_ROUND_SOCKET': str(path), 'ADMIN_ROUND_UID': str(uid)}
+    return {'ADMIN_ROUND_SOCKET': path, 'ADMIN_ROUND_UID': str(uid)}
 
 
 def start_model_rounds(experiment, model, audit_root, dispatch_socket, *, content_uid, web_uid):
