@@ -19,11 +19,12 @@ import {ShareToRoom, type RoomRequest} from './room-share';
 import {RoutineRoomCard} from './routines';
 import type {Turn} from './history';
 import {saidHead, saidLabel, saidTime, YOU} from './speaker';
-import {ToolResultList} from './tool-result';
+import {ToolResultList, pairToolSteps, type PairedToolStep} from './tool-result';
+import {CheckIcon, SpinnerIcon} from './tool-result/icons';
 import {Answer} from './turn-answer';
 export {Answer, REVEAL_MS} from './turn-answer';
-import {actionName, liveStep, notesSaves, notesStep, planProgress, type ReadService, type StepRecord} from './turn-steps';
-export {actionArgument, actionName, LIVE_NAMES, liveStep, notesSaves, notesStep, planProgress, type ReadService, type StepRecord} from './turn-steps';
+import {actionName, livePhase, liveStep, notesSaves, notesStep, planProgress, platformLoaded, type PlanItem, type ReadService, type StepRecord} from './turn-steps';
+export {actionArgument, actionName, LIVE_NAMES, livePhase, liveStep, notesSaves, notesStep, planProgress, type PlanItem, type ReadService, type StepRecord} from './turn-steps';
 // docs/editions.md (amendment of 2026-11-26): an extension adds the cards of a turn (`turn.card`), the status of a turn paused at
 // its limit (`turn.notice`), and the names and the read notices of its connectors (`turn.source`, citation-evidence.tsx).
 import {extensionText, registeredEntries, useSlot} from './slots';
@@ -365,13 +366,26 @@ function actionOrigin(action: TurnAction) {
   if (action.origin === 'host-observed' && action.type === 'tool_call' && action.preload === true) return ' (loaded automatically)';
   return action.origin === 'host-observed' ? '' : ' (the agent said it did this; not confirmed)';
 }
-// Context the platform loaded for the bot (and its results) is not the bot's own tool use.
-function platformLoaded(actions: TurnAction[]) {
-  const loaded = new Set(actions.filter(action => action.preload === true).map(action => action.name));
-  const loadedIds = new Set(actions.filter(action => action.preload === true && action.call_id).map(action => action.call_id!));
-  const chosen = new Set(actions.filter(action => action.type === 'tool_call' && action.preload !== true).map(action => action.name));
-  return (action: TurnAction) => action.preload === true
-    || (action.type !== 'tool_call' && (action.call_id ? loadedIds.has(action.call_id) : loaded.has(action.name) && !chosen.has(action.name)));
+function trailMark(status: PairedToolStep['status']) {
+  if (status === 'running') return <SpinnerIcon />;
+  if (status === 'success') return <CheckIcon />;
+  return <span aria-hidden="true">×</span>;
+}
+
+function visiblePlan(items: PlanItem[]): {shown: PlanItem[]; hiddenCompleted: number; hiddenPending: number} {
+  if (items.length <= 5) return {shown: items, hiddenCompleted: 0, hiddenPending: 0};
+  const completed: PlanItem[] = [], activeOrPending: PlanItem[] = [];
+  for (const item of items) {
+    if (item.status === 'completed') completed.push(item);
+    else activeOrPending.push(item);
+  }
+  const upcoming = activeOrPending.slice(0, 4);
+  const keepCompleted = completed.length > 0 && upcoming.length < 4 ? [completed[completed.length - 1]] : [];
+  return {
+    shown: [...keepCompleted, ...upcoming],
+    hiddenCompleted: completed.length - keepCompleted.length,
+    hiddenPending: activeOrPending.length - upcoming.length,
+  };
 }
 export function StepTable({steps, current = -1, foot}: {steps: StepRecord[]; current?: number; foot?: ReactNode}) {
   return <ToolResultList steps={steps} active={current >= 0} foot={foot}/>;
@@ -526,7 +540,20 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const proposalsList = useMemo(() => instructionProposals(turn.actions), [turn.actions]);
   const draftsList = useMemo(() => skillDrafts(turn.actions), [turn.actions]);
   const botActions = botSteps.length;
-  const plan = active && turn.actions ? planProgress(turn.actions) : null;
+  const activityRef = useRef<HTMLDetailsElement>(null);
+  const plan = useMemo(() => active && turn.actions ? planProgress(turn.actions) : null, [active, turn.actions]);
+  const phaseLabel = useMemo(() => active ? livePhase(turn.actions, turn.chunks, turn.state, plan) : '', [active, turn.actions, turn.chunks, turn.state, plan]);
+  const pairedBotSteps = useMemo(() => active && botSteps.length ? pairToolSteps(botSteps, active, turn.outcome) : [], [active, botSteps, turn.outcome]);
+  const {trailItems, earlierSteps} = useMemo(() => {
+    if (!active || !pairedBotSteps.length) return {trailItems: [] as PairedToolStep[], earlierSteps: 0};
+    const filtered = plan ? pairedBotSteps.filter(item => item.name !== 'todo_list') : pairedBotSteps;
+    const omittedFromMiddle = Math.ceil((turn.actions_omitted || (turn.actions || []).reduce((sum, item) => sum + (item.omitted_after || 0), 0)) / 2);
+    return {
+      trailItems: filtered.slice(-3),
+      earlierSteps: Math.max(0, filtered.length - 3) + omittedFromMiddle,
+    };
+  }, [active, pairedBotSteps, plan, turn.actions, turn.actions_omitted]);
+  const planDisplay = useMemo(() => plan ? visiblePlan(plan.items) : null, [plan]);
   const loadedOnly = !!turn.actions?.length && !botActions && !turn.actions_omitted;
   // Steps held back from the page are still steps, so the count includes them.
   const hidden = turn.actions_omitted || 0;
@@ -682,7 +709,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     {active && steeringNotes}
     {/* The owner (2026-11-17): less clutter, more movement. A running turn is one arrow and a moving bar; the
       * arrow opens the live steps. No box, no Working text, no clock; Stop is only in the composer. */}
-    {active ? <div className="run-box"><details className="chat-activity">
+    {active ? <div className="run-box"><details ref={activityRef} className="chat-activity">
       <summary title={simple ? 'Details' : 'Tool Calls'}><span className="visually-hidden">{simple ? 'Details' : 'Tool Calls'}</span>
         <span className="run-track"><span className="run-bar" role="progressbar" aria-label={turn.state === 'canceling' ? 'Stopping' : 'Working'}
           {...(plan ? {'aria-valuemin': 0, 'aria-valuemax': plan.total, 'aria-valuenow': plan.done} : {})}>
@@ -694,9 +721,28 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
         {written > 0 && <span className="num run-tokens" title="Tokens the agent has written in this turn">{tokenLabel(written)}</span>}</summary>
       <div className="chat-activity-body">
         {nowIndex >= 0 && <p className="run-box-step">{liveStep(turn.actions![nowIndex])}{botActions ? ` · ${plural(botActions, 'step')}` : ''}</p>}
-        {plan && <p className="run-box-plan num">Plan {plan.done} of {plan.total} done{plan.current ? ` · ${plan.current}` : ''}</p>}
         <div className="run-box-live">{live}</div>{approvals?.done}{diagnostics}</div>
-    </details></div> : <>{live}{!simple && diagnostics}</>}
+    </details>
+    <p key={phaseLabel} className="run-status-text"><span className="run-status-dot" aria-hidden="true"/><span>{phaseLabel}</span></p>
+    {trailItems.length > 0 && <div className="run-trail">
+      {earlierSteps > 0 && <button type="button" className="quiet small-button run-trail-more" onClick={() => { if (activityRef.current) activityRef.current.open = true; }}>{plural(earlierSteps, 'earlier step')}</button>}
+      <ul className="run-trail-list" aria-label="Recent steps">{trailItems.map(item => <li key={item.key} className={`run-trail-row is-${item.status}`}>
+        <span className="run-trail-icon" aria-hidden="true">{trailMark(item.status)}</span>
+        <span className="run-trail-label">{item.label}</span>
+        {item.chip && item.chip !== item.name && <span className="run-trail-chip">{item.chip}</span>}
+      </li>)}</ul>
+    </div>}
+    {plan && planDisplay && <div className="run-plan">
+      <p className="run-box-plan num">Plan {plan.done} of {plan.total} done{plan.current ? ` · ${plan.current}` : ''}</p>
+      <ul className="run-plan-list" aria-label="Plan steps">
+        {planDisplay.hiddenCompleted > 0 && <li className="run-plan-item is-summary"><span className="run-plan-mark" aria-hidden="true">✓</span><span>{plural(planDisplay.hiddenCompleted, 'completed step')}</span></li>}
+        {planDisplay.shown.map((item, idx) => <li key={`${idx}-${item.content}`} className={`run-plan-item is-${item.status}`}>
+          <span className="run-plan-mark" aria-hidden="true">{item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '●' : '○'}</span>
+          <span>{item.content}</span>
+        </li>)}
+        {planDisplay.hiddenPending > 0 && <li className="run-plan-item is-summary"><span className="run-plan-mark" aria-hidden="true">○</span><span>{plural(planDisplay.hiddenPending, 'more step')}</span></li>}
+      </ul>
+    </div>}</div> : <>{live}{!simple && diagnostics}</>}
     {turn.state === 'unsubmitted' && !turn.sending && uuid(turn.request || '') && <ActionButton offline={offline} action={() => actions.queue(conversation, turn)}>Send now</ActionButton>}
     {approvals?.waiting}
     </div></div>
