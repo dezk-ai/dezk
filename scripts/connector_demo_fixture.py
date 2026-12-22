@@ -28,7 +28,7 @@ from workspaces.connector_grant_authority import AdmissionDispatches, AdmissionQ
 from workspaces.connector_host import connector_services_process
 from workspaces.connector_proxy_stream import ROUTE_PROXY_SOCKET
 from workspaces.service_rpc import require_endpoint_ready, rpc, serve
-from workspaces.service_domain import broker_domain
+from workspaces.service_domain import broker_domain, selected_domains
 from workspaces.errors import ProviderDenied
 
 
@@ -102,8 +102,12 @@ class ConnectorChain:
         # subject at each turn's grant through the same registry.
         self.mcp_endpoints = None
         # Multiplex same-UID/GID RPC routes onto shared per-domain sockets when domain processes host them.
+        # ConnectorChain.start_registry_domain launches scripts/registry_domain.py as one process.
         use_broker_mux = broker_domain(experiment) is not None
-        use_registry_mux = use_broker_mux
+        use_registry_mux = (
+            selected_domains(experiment) is not None
+            and type(self).start_registry_domain is ConnectorChain.start_registry_domain
+        )
         self.sockets = {'admission': str(self.launcher_run / 'domain.sock#admission'),
                         'audit': str(self.run / 'audit/audit.sock'),
                         'custody': str(self.run / 'custody/custody.sock'),
@@ -233,7 +237,6 @@ class ConnectorChain:
         if self.database_delivery is None:
             # ADR 0198: the connector services keep their bookkeeping on PostgreSQL only.
             raise ProviderDenied('Connector bookkeeping databases are required.')
-        from workspaces.service_domain import broker_domain
         broker = broker_domain(experiment)
         if broker is not None:
             broker_run = getattr(self, 'broker_run', experiment.root / 'run/broker')

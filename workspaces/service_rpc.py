@@ -338,7 +338,8 @@ def _core_request_limit(core, uid):
 
 
 class _RouteEntry:
-    _SERIAL_QUEUE_LIMIT = 4
+    _SERIAL_QUEUE_LIMIT = 8
+    _SERIAL_QUEUE_TIMEOUT = 2.0
 
     def __init__(self, core, *, serial):
         self.core = core
@@ -349,7 +350,7 @@ class _RouteEntry:
     def call(self, request, uid):
         if self.serial_lock is None:
             return self.core.handle(request, uid)
-        if not self._serial_slots.acquire(blocking=False):
+        if not self._serial_slots.acquire(timeout=self._SERIAL_QUEUE_TIMEOUT):
             raise FreshnessUnavailable('Host service route busy.')
         try:
             with self.serial_lock:
@@ -723,7 +724,6 @@ class MuxRouteServer:
 
     def server_close(self):
         self._stop_event.set()
-        shared_to_close = None
         with _MUX_LOCK:
             if self._closed:
                 return
@@ -731,9 +731,7 @@ class MuxRouteServer:
             empty = self._shared.mux.unregister(self._route)
             if empty and _MUX_REGISTRY.get(self._shared.socket_path) is self._shared:
                 _MUX_REGISTRY.pop(self._shared.socket_path, None)
-                shared_to_close = self._shared
-        if shared_to_close is not None:
-            shared_to_close.close()
+                self._shared.close()
 
     def __enter__(self):
         return self
