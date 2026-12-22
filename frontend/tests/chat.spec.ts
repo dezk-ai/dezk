@@ -709,7 +709,17 @@ test('React desktop controls present recovery, active shortcuts and a phone pane
 
 for(const code of [403,503])test(`desktop controller explains failed startup HTTP ${code} and offers retry`, async ({page}) => {
   await shell(page);
-  await page.route('https://chat.test/desktop/authorize', route => route.fulfill({status: code, contentType: 'application/json', body: '{}'}));
+  let holdAuth = code === 503;
+  let releaseAuth: () => void = () => {};
+  let released = 0;
+  await page.route('https://chat.test/desktop/api/release', route => { released++; return route.fulfill({json: {released: true}}); });
+  await page.route('https://chat.test/desktop/authorize', async route => {
+    if (holdAuth) {
+      await new Promise<void>(resolve => { releaseAuth = resolve; });
+      holdAuth = false;
+    }
+    await route.fulfill({status: code, contentType: 'application/json', body: '{}'});
+  });
   await page.evaluate(() => {
     const panel = document.querySelector('.panel')!;
     panel.innerHTML = `<div id="screen" class="screen"><div id="desktop-placeholder"></div><iframe id="desktop-frame" hidden></iframe></div>
@@ -720,6 +730,14 @@ for(const code of [403,503])test(`desktop controller explains failed startup HTT
   await page.addScriptTag({content: harness('home.js')});
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform-desktop-caption', {detail: 'Research Analyst’s screen'})));
   await expect(page.locator('#screen-caption')).toHaveText('Research Analyst’s screen');
+  if (code === 503) {
+    await page.getByRole('button', {name: 'Open desktop'}).click();
+    await expect(page.locator('#cancel-desktop')).toBeVisible();
+    await page.locator('#cancel-desktop').click();
+    releaseAuth();
+    await expect(page.locator('#connect-desktop')).toBeEnabled();
+    expect(released).toBe(0);
+  }
   await page.getByRole('button', {name: 'Open desktop'}).click();
   await expect(page.getByRole('status')).toHaveText('Unavailable');
   await expect(page.getByRole('alert')).toContainText(code === 403 ? 'Computer access was refused.' : 'could not be started or reached.');
@@ -807,6 +825,14 @@ test('another login watches the interactive desktop and explicitly moves control
   await page.getByRole('button', {name: 'Use computer'}).click();
   await expect.poll(() => tickets.length).toBe(1);
   expect(tickets).toEqual([{takeover: true}]);
+  // Cancel aborts a connecting desktop and releases its ticket cleanly.
+  let released = 0;
+  await page.route('https://chat.test/desktop/api/release', route => { released++; return route.fulfill({json: {released: true}}); });
+  await expect(page.locator('#cancel-desktop')).toBeVisible();
+  await page.locator('#cancel-desktop').click();
+  await expect.poll(() => released).toBe(1);
+  await expect(page.locator('#desktop-frame')).toBeHidden();
+  await expect(page.locator('#cancel-desktop')).toHaveCount(0);
 });
 
 test('desktop card clears its watch note when the computer is idle', async ({page}) => {

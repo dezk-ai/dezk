@@ -109,17 +109,33 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const assistantsOn = Boolean(shell.admin_assistant || rails.length);
   const {assistantOpen, assistantView, setAssistantView} = useAssistantPanel(simple, phone, setSimplePanel, setPanel);
   const assistantBot = useIsAssistantBot(Boolean(shell.assistant_bots));
+  const [computerPulse, setComputerPulse] = useState(0);
+  const desktopInPane = Boolean(shell.chat && !panes.popout && panes.shown.some(pane => pane.kind === 'desktop'));
+  const wasDesktopInPane = useRef(desktopInPane);
+  useEffect(() => {
+    const entered = desktopInPane && !wasDesktopInPane.current;
+    wasDesktopInPane.current = desktopInPane;
+    if (entered) {
+      if (simple) setSimplePanel(null);
+      else setPanel(prev => (prev === 'panel-shown' ? '' : prev));
+    }
+  }, [desktopInPane, simple]);
   // Owner request 2026-10-23: the top bar computer chip opens the Computer panel, as /computer does.
-  const openComputer = () => {
-    if (simple) setSimplePanel('computer'); else setPanel('panel-shown');
-    requestAnimationFrame(() => document.getElementById('computer')?.scrollIntoView({block: 'nearest'}));
+  const openComputer = (pulse = false) => {
+    setDrawer(null);
+    if (!desktopInPane || !pulse) {
+      if (simple) setSimplePanel('computer');
+      else { setPanelView('computer'); setPanel('panel-shown'); }
+    }
+    if (pulse) setComputerPulse(count => count + 1);
+    requestAnimationFrame(() => document.getElementById(desktopInPane && pulse ? 'screen' : 'computer')?.scrollIntoView({block: 'nearest'}));
   };
   const skillUpdates = usePanelEvents({simple, setSimplePanel, setPanelView, setPanel, setDrawer, setManageOpen, showPanelView, openComputer});
-  useChatCommands({shell, member, simple, phone, menuFolds, filesAvailable, commandPages, opener, openFiles, crumbList, setSimplePanel, setPanel, setAccountPage, setDrawer});
+  useChatCommands({shell, member, simple, phone, menuFolds, filesAvailable, commandPages, opener, openFiles, openComputer, crumbList, setAccountPage, setDrawer});
 
   // The company pages have no bot in view, so the chip hides there; rooms and assistants hide it in the chip.
   const companyPage = drawer === 'settings' || extensionDrawer(drawer) || drawer === 'activity';
-  const computerChip = <ComputerChip csrf={csrf} hidden={companyPage} onOpen={openComputer}/>;
+  const computerChip = <ComputerChip csrf={csrf} hidden={companyPage} onOpen={() => openComputer(canOpenDesktop)}/>;
   // Owner, 2026-11-14: with a mouse the strip stays beside split panes, so split panes keep
   // the float and drop the top bar too; a touch screen, whose rail is a sheet, and a popped-out pane keep both.
   const roomOpen = useBodyClass('room-open');
@@ -151,7 +167,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
       account={<AccountMenu name={shownName} email={data.account.email} logoutUrl={data.account.logout_url} privacyUrl={data.account.privacy_url} csrf={csrf}
         pages={extensionPages().filter(page => page.menu).map(page => ({id: page.id, name: page.name}))}
         onOpen={page => { if (!page) { open('account'); return; } opener.current = document.getElementById('account-button'); setAccountPage(page); setDrawer('account'); }}/>}/>
-    <div className={'app' + (simple ? simplePanel ? ' panel-shown' : ' panel-hidden' : panel ? ' ' + panel : '') + (drawer ? ' drawer-open' : '') + (panes.shown.length && shell.chat ? ' split' : '') + (panes.shown.some(pane => pane.kind === 'skill') ? ' skill-beside' : '') + (splitTopBar ? ' split-top-bar' : '') + (panes.popout && shell.chat ? ' popout' : '') + (filesRail ? ' files-view' : '')} id="app"
+    <div className={'app' + (simple ? simplePanel ? ' panel-shown' : ' panel-hidden' : panel ? ' ' + panel : '') + (drawer ? ' drawer-open' : '') + (panes.shown.length && shell.chat ? ' split' : '') + (desktopInPane ? ' desktop-in-pane' : '') + (panes.shown.some(pane => pane.kind === 'skill') ? ' skill-beside' : '') + (splitTopBar ? ' split-top-bar' : '') + (panes.popout && shell.chat ? ' popout' : '') + (filesRail ? ' files-view' : '')} id="app"
       style={(panes.shown.length && shell.chat) || panelWidth ? {
         ...(panes.shown.length && shell.chat ? {['--pane-columns' as string]: panes.paneColumns} : {}),
         ...(panelWidth ? {['--panel-w' as string]: `${panelWidth}px`} : {}),
@@ -171,6 +187,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         rooms: ((snapshots.rooms as {rooms?: {id: string; name: string; joined?: boolean}[]} | undefined)?.rooms || []).filter(room => room.joined).map(room => ({id: room.id, name: room.name}))}}/>}
       <SidePanel data={data} csrf={csrf} simplePanel={simplePanel} shownPanelView={shownPanelView}
         panelWidth={panelWidth} onResizePanel={setPanelWidth} expanded={expanded} onSetExpanded={setExpanded}
+        computerPulse={computerPulse}
         manageOpen={manageOpen} onSetManageOpen={setManageOpen} assistantsOn={assistantsOn}
         assistantOpen={assistantOpen} assistantView={assistantView} onSetAssistantView={setAssistantView}
         assistantBot={assistantBot} roomOpen={roomOpen} skillUpdates={skillUpdates}

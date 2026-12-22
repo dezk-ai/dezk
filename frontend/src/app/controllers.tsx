@@ -6,12 +6,13 @@ import {mountAssistantShell} from '../admin-assistant';
 import type {AccountPage, Bootstrap, ModelSelectionDetail} from '../app-types';
 import {mountAssistantBots} from '../assistant-bots';
 import {mountSessionRecovery} from '../auth';
-import {CommandRefused, setCommandHandler} from '../chat-commands';
+import {CommandRefused, done, setCommandHandler} from '../chat-commands';
 import {startChat} from '../chat-controller';
 import {watchChatStatus} from '../chat-status';
 import {mountCompany} from '../company';
 import {mountCompanyPlugins} from '../company-plugins';
 import {startComputerAfterSignIn} from '../computer-state';
+import {LOCKED_DESKTOP} from '../computers';
 import {mountConnections} from '../connections';
 import {mountConnectorCatalog} from '../connector-catalog';
 import {checkQuery, searchConversations, SearchRefused} from '../conversation-search';
@@ -29,8 +30,9 @@ import {mountRoomShell} from '../rooms';
 import type {Drawer, Tab} from '../route';
 import {mountSecurity} from '../security';
 import {mountSessionWarning} from '../session-warning';
+import {slotText} from '../slots';
 import {mountVoiceSettings} from '../voice-settings';
-import {desktopNote, PEOPLE_TABS, type ExtensionPage, type Options, type PanelState, type PanelViewKey, type ResolvedDrawer, type ResolvedRail} from './shell';
+import {desktopNote, PEOPLE_TABS, type ExtensionPage, type Options, type ResolvedDrawer, type ResolvedRail} from './shell';
 
 function ModelSelectionDetails({detail}: {detail: ModelSelectionDetail}) {
   return <details><summary>Technical details</summary>{detail.default
@@ -260,9 +262,8 @@ export type ChatCommandsParams = {
   commandPages: ExtensionPage[];
   opener: MutableRefObject<Element | null>;
   openFiles: () => void;
+  openComputer: (pulse?: boolean) => void;
   crumbList: (view: RailView) => void;
-  setSimplePanel: (view: PanelViewKey | null) => void;
-  setPanel: (state: PanelState) => void;
   setAccountPage: (page: AccountPage | null) => void;
   setDrawer: (drawer: Drawer | null) => void;
 };
@@ -283,8 +284,14 @@ export function useChatCommands(params: ChatCommandsParams) {
       return 'Files are open.';
     });
     setCommandHandler('computer', () => {
-      if (paramsRef.current.simple) paramsRef.current.setSimplePanel('computer'); else paramsRef.current.setPanel('panel-shown');
-      return 'The computer is shown.';
+      if (inRoom()) throw new CommandRefused('Close the room to open the computer.');
+      if (document.body.classList.contains('assistant-open')) throw new CommandRefused('This assistant does not use a computer.');
+      const desktop = paramsRef.current.shell.desktop;
+      if (desktop.locked_down) throw new CommandRefused(slotText('desktop.locked-note', LOCKED_DESKTOP));
+      if (!desktop.configured) throw new CommandRefused("The desktop isn't set up for your company yet. Ask whoever runs Dezk for your company.");
+      if (!desktop.provisioned) throw new CommandRefused('Your computer is not set up yet.');
+      paramsRef.current.openComputer(true);
+      return done('');
     });
     setCommandHandler('settings', () => {
       if (paramsRef.current.simple) throw fullOnly('Agent settings');

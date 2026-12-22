@@ -1,10 +1,34 @@
 /* Right side panel: resizable splitter, tab indicator, cloud computer screen, room/assistant/agent panes. */
-import {useLayoutEffect, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {Bootstrap} from '../app-types';
 import type {PanelView} from '../assistant-about';
 import {CloudComputer, LOCKED_DESKTOP} from '../computers';
+import {useDesktopInPane} from '../desktop';
 import {slotText} from '../slots';
 import type {PanelViewKey} from './shell';
+
+const COMPUTER_PULSE_MS = 1050;
+
+function ScreenPulse({pulse, visible}: {pulse: number; visible: boolean}) {
+  const [active, setActive] = useState(false);
+  const [runId, setRunId] = useState(0);
+  useEffect(() => {
+    if (!pulse) return;
+    setRunId(pulse);
+    setActive(true);
+    const timer = window.setTimeout(() => setActive(false), COMPUTER_PULSE_MS);
+    return () => clearTimeout(timer);
+  }, [pulse]);
+  useEffect(() => {
+    if (!visible) setActive(false);
+  }, [visible]);
+  return <div className="screen-pulse" data-pulse-active={active ? 'true' : 'false'} data-pulse-run={runId} aria-hidden="true">
+    {active && runId > 0 && <svg key={runId} className="screen-pulse-svg" aria-hidden="true">
+      <rect className="screen-pulse-glow" x="0" y="0" width="100%" height="100%" pathLength={100}/>
+      <rect className="screen-pulse-beam" x="0" y="0" width="100%" height="100%" pathLength={100}/>
+    </svg>}
+  </div>;
+}
 
 function PanelTabIndicator({active}: {active: string}) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -120,6 +144,7 @@ export type SidePanelProps = {
   onResizePanel: (next: number | null) => void;
   expanded: boolean;
   onSetExpanded: (next: boolean) => void;
+  computerPulse: number;
   manageOpen: boolean;
   onSetManageOpen: (next: boolean) => void;
   assistantsOn: boolean;
@@ -134,12 +159,13 @@ export type SidePanelProps = {
 };
 
 export function SidePanel({
-  data, csrf, simplePanel, shownPanelView, panelWidth, onResizePanel, expanded, onSetExpanded,
+  data, csrf, simplePanel, shownPanelView, panelWidth, onResizePanel, expanded, onSetExpanded, computerPulse,
   manageOpen, onSetManageOpen, assistantsOn, assistantOpen, assistantView, onSetAssistantView,
   assistantBot, roomOpen, skillUpdates, onShowPanelView, onHidePanel,
 }: SidePanelProps) {
   const {shell, member} = data;
   const desktop = shell.desktop;
+  const desktopInPane = useDesktopInPane();
   const hidePanel = <button id="collapse-panel" className="panel-hide" type="button" title="Hide panel" aria-label="Hide panel" onClick={onHidePanel}>Hide <span aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg></span></button>;
 
   return <aside className="panel" id="panel" data-simple-panel={simplePanel} data-panel-view={assistantOpen ? undefined : shownPanelView} aria-label="Cloud computer, routines, skills, and settings">
@@ -199,7 +225,8 @@ export function SidePanel({
           onClick={() => (document.getElementById('take-control') as HTMLButtonElement | null)?.click()}>The agent is using the browser · Take control</button>
         <div className="desktop-placeholder" id="desktop-placeholder"><span className="monitor" aria-hidden="true">▤</span>
           <p>{desktop.locked_down ? slotText('desktop.locked-placeholder', LOCKED_DESKTOP) : !desktop.configured ? 'The desktop isn\'t set up for your company yet. Ask whoever runs Dezk for your company.' : 'No desktop is connected in this browser.'}</p></div>
-        <iframe id="desktop-frame" title="Your virtual computer desktop" sandbox="allow-scripts" hidden></iframe></div>
+        <iframe id="desktop-frame" title="Your virtual computer desktop" sandbox="allow-scripts" hidden></iframe>
+        <ScreenPulse pulse={computerPulse} visible={(!assistantOpen && shownPanelView === 'computer') || desktopInPane}/></div>
       <div id="desktop-clipboard" className="desktop-actions" role="group" aria-label="Computer clipboard" hidden>
         <button id="copy-from-desktop" className="secondary" type="button" disabled>Copy from computer</button>
         <button id="paste-to-desktop" className="secondary" type="button">Paste to computer</button>
