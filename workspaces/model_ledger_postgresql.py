@@ -163,6 +163,10 @@ class PostgreSQLModelLedgerRecords:
         with self._operation(write=False) as db:
             return db.execute('SELECT round_number,timings FROM rounds WHERE store=%s AND subject=%s AND message=%s AND binding=%s ORDER BY round_number', (self.store, *values)).fetchall()
 
+    def round_costs(self, values):
+        with self._operation(write=False) as db:
+            return db.execute('SELECT round_number,binding,state,usage,reserved,timings FROM rounds WHERE store=%s AND subject=%s AND message=%s ORDER BY round_number', (self.store, *values)).fetchall()
+
     def turn_time_budget(self, values):
         with self._operation(write=False) as db:
             return db.execute("SELECT time_sample FROM rounds WHERE store=%s AND subject=%s AND message=%s AND time_sample IS NOT NULL AND time_sample != 'none' ORDER BY round_number LIMIT 1", (self.store, *values)).fetchone()
@@ -264,6 +268,10 @@ class PostgreSQLModelLedgerRecords:
     def record_timing_once(self, values):
         with self._operation(write=True) as db:
             return db.execute('UPDATE rounds SET timings=%s WHERE store=%s AND subject=%s AND message=%s AND round_number=%s AND binding=%s AND request=%s AND timings IS NULL', (*values[:1], self.store, *values[1:])).rowcount
+
+    def add_round_cost(self, values):
+        with self._operation(write=True) as db:
+            db.execute('UPDATE rounds SET timings=%s WHERE store=%s AND subject=%s AND message=%s AND round_number=%s', (*values[:1], self.store, *values[1:]))
 
     def last_correction(self, values):
         with self._operation(write=False) as db:

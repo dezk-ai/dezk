@@ -158,6 +158,7 @@ from .model_ledger import (
     SINGLE_READS_NOTICE as SINGLE_READS_NOTICE,
     SINGLE_READ_ROUNDS as SINGLE_READ_ROUNDS,
     ROUND_FINAL_NOTICE as ROUND_FINAL_NOTICE,
+    JOB_FINAL_NOTICE as JOB_FINAL_NOTICE,
     TIME_FINAL_NOTICE as TIME_FINAL_NOTICE,
     MALFORMED_CALL_REFUSAL as MALFORMED_CALL_REFUSAL,
     UNAVAILABLE_REFUSAL as UNAVAILABLE_REFUSAL,
@@ -432,6 +433,17 @@ class ModelBroker(
     # does not set them (``workspaces.worker_assembly.set_turn_usage``).
     turn_usage = None
     turn_rates = None
+    # ADR 0316: the spend limit of a background job's turn (``workspaces.job_spend.JobSpend``), or None. A child or a
+    # host-only call of the job has the same object as ``side_spend`` and adds its model calls to it.
+    job_spend = None
+    side_spend = None
+
+    def model_rates(self):
+        """The rates that this turn's model runs at now, as its reservation and its usage record read them, or None."""
+        from .model_prices import default_rates
+        model = self.profile.model
+        rates = ((self.turn_rates or {}).get(model) if self.round_limits is None else self.round_limits.rates(model))
+        return rates or default_rates(model, self.wall())
 
     def _store_answer(self, grant, round_number, sequence, answer_sequence, text):
         """One visible text piece: its transcript record and answer chunk.
@@ -661,17 +673,20 @@ class ModelBroker(
         wrapup, final = pacing(grant)
         round_trigger = math.ceil(.75 * round_limit)
         deadline = grant.get('run_deadline') if isinstance(grant, dict) else None
+        # A family whose final round declares no tools can write a tool call as text there; its final
+        # round starts with room for the one retry of that round (Qwen 3.8, dev run 4d4f8ea4).
+        rounds = 2 if getattr(getattr(self.profile, 'presentation', None), 'final_tools', None) is False else 1
+        # A delegated child keeps one more round for its parent's answer.
+        rounds += getattr(self, 'pacing_reserve_rounds', 0)
+        spend = getattr(self, 'job_spend', None)
+        if round_number >= 2 and final is None and spend is not None and spend.near(rounds):
+            wrapup, final = self.ledger.bind_pacing(grant, round_number, final=True)
         if round_number >= 2 and final is None and type(deadline) in (int, float):
             longest = max((sum(timing[key] for key in ROUND_TIMING_KEYS)
                            for timing in self.pacing_timings(grant).values()), default=None)
             if longest is not None:
                 projected = 1.5 * longest + 10
                 remaining = deadline - self.wall()
-                # A family whose final round declares no tools can write a tool call as text there; its final
-                # round starts with room for the one retry of that round (Qwen 3.8, dev run 4d4f8ea4).
-                rounds = 2 if getattr(getattr(self.profile, 'presentation', None), 'final_tools', None) is False else 1
-                # A delegated child keeps one more round for its parent's answer.
-                rounds += getattr(self, 'pacing_reserve_rounds', 0)
                 if self.attempt_continues():
                     # ADR 0316 amendment of 2026-12-20: a job attempt that a later attempt continues binds no time
                     # pacing. It pauses where the turn would get its wrap-up notice. The timings are those of this
@@ -684,7 +699,7 @@ class ModelBroker(
                       and round_number < round_trigger):
                     wrapup, final = self.ledger.bind_pacing(grant, round_number, wrapup=True)
         if final is not None and final <= round_number:
-            # Time only runs down: every round from the chosen one is final.
+            # Time and a job's spend only run down: every round from the chosen one is final.
             return '', True
         if wrapup == round_number:
             return WRAPUP_NOTICE.format(limit='time limit'), False
@@ -757,11 +772,12 @@ class ModelBroker(
             logging.getLogger(__name__).warning(
                 'Reply observation not recorded: %s', type(exc).__name__)
 
-    def _record_round_timing(self, grant, request, started, spent):
+    def _record_round_timing(self, grant, request, started, spent, usage=None, cache=None):
         """Record one accepted round's wall-time split; diagnostics only.
 
         Provider, review and alignment are the measured spans; host is the
         rest of the round. A failure to record it never fails the round.
+        A job's round also records its cost (ADR 0316).
         """
         try:
             ended = self.monotonic()
@@ -783,7 +799,14 @@ class ModelBroker(
             del self.round_timings[:-MAX_ROUNDS]
             record = getattr(self.ledger, 'record_round_timing', None)
             if record is not None:
-                record(grant, request, values)
+                spend = getattr(self, 'job_spend', None) if getattr(self, 'side_spend', None) is None else None
+                costs = {}
+                if spend is not None:
+                    cost = None if usage is None else spend.cost(usage, cache)
+                    costs = {**({} if cost is None else {'cost_micros': cost}),
+                             **({'side_cost_micros': spend.pending} if spend.pending else {})}
+                if record(grant, request, {**values, **costs}) and costs:
+                    spend.pending = 0
         except Exception as exc:
             logging.getLogger(__name__).warning(
                 'Model round timing not recorded: %s', type(exc).__name__)

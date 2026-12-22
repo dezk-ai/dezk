@@ -13,6 +13,7 @@ from .bot_dispatch import ROLES, grant_checked, grant_binding_fields
 from .bot_effects import bounded_agent_context
 from .conversations import AGENT_RECORD_LIMIT, ConversationStore, identifier
 from .citation_evidence import cited_sources
+from .dispatch_queue import JOB_SPEND_MICROS
 from .errors import ProviderDenied
 
 
@@ -237,7 +238,7 @@ class ModelSession:
             {'base_cursor', 'prefix'} if whole else set())
         optional = {'bot', 'plugins', 'preload_tools', 'preload_hint_issues', 'attachments', 'host_clock',
                     'sovereignty', 'guest_hub_skills', 'skill_index', 'host_notes', 'agent_roster',
-                    'agent_roster_more', 'scheduled_turn', 'job_turn', 'job_deadline', 'steering'} | (
+                    'agent_roster_more', 'scheduled_turn', 'job_turn', 'job_deadline', 'job_spend', 'steering'} | (
                         {'earlier_tools', 'compaction', 'carried', 'plan'} if whole else set())
         added = set(value) - optional - fields if isinstance(value, dict) else set()
         answers = None
@@ -273,6 +274,10 @@ class ModelSession:
                 or 'job_deadline' in value and (value.get('job_turn') is not True
                                                 or type(value['job_deadline']) not in (int, float)
                                                 or not 0 < value['job_deadline'] < 2**40)
+                # ADR 0316: the job's spend limit, in millionths of a US dollar; only on a job's turn.
+                or 'job_spend' in value and (value.get('job_turn') is not True
+                                             or type(value['job_spend']) is not int
+                                             or not 0 < value['job_spend'] <= JOB_SPEND_MICROS)
                 or 'steering' in value and not _steering_checked(value['steering'])
                 or whole and (type(value['base_cursor']) is not int
                               or not 1 <= value['base_cursor'] < 2 ** 63)

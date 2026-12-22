@@ -91,6 +91,8 @@ class ToolExecutionMixin:
         own rate of the model when it set one. The record is an estimate for the line under the answer, not an
         audit, so a failed write is logged and the turn goes on. Nothing happens without the record."""
         mb = _mb()
+        if getattr(self, 'side_spend', None) is not None and usage is not None:
+            self.side_spend.side(usage, cache)
         if self.turn_usage is None or usage is None:
             return
         record = {'event': event, 'model': self.profile.model, 'usage': dict(usage)}

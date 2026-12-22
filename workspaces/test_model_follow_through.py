@@ -6,6 +6,8 @@ from uuid import uuid4
 
 from testing.model_broker_v2_fixture import (
     ModelBrokerV2Fixture, BatchTransport, completed, text_event, tool_event)
+from .job_spend import JobSpend
+from .model_prices import MICRO, RATE_FIELDS
 from .completion_policy import (
     CONTINUE_SAME_REQUEST, CORRECTION, ENDING_CHECK_OPEN, SILENT_FAILURE_CORRECTION, SILENT_RETRY_CORRECTION)
 
@@ -120,6 +122,7 @@ class FollowThroughTests(ModelBrokerV2Fixture):
                 raise ProviderDenied('Model node admission changed.')
             return self.policy_context(grant, metadata)
         broker = self.broker(transport, profile=profile, policy_adapter=node_policy)
+        broker.job_spend = JobSpend(20_000_000, self.ledger, self.grant, lambda: dict.fromkeys(RATE_FIELDS, MICRO))
         tools = [self.declaration()]
         first = await broker.respond_v2('trusted', self.request(tools=tools))
         self.assertEqual(first['outcome'], 'continuation_required')
@@ -167,6 +170,8 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         sixth = await broker.respond_v2('trusted', self.request(6, tools=tools))
         self.assertEqual(sixth['outcome'], 'continuation_required')
         self.assertIn(ENDING_CHECK_OPEN.format(step='show the output'), json.dumps(transport.calls[7][0]))
+        # ADR 0316: a job's spend counts its three ending checks.
+        self.assertEqual(sum(side for _, side in self.ledger.turn_costs(self.grant, None)), 33)
         seventh = await broker.respond_v2('trusted', self.request(7, tools=tools))
         self.assertEqual(seventh['outcome'], 'completed')
         self.assertFalse(transport.calls[9][0].get('tools'))

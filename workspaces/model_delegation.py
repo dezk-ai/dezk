@@ -274,6 +274,7 @@ def _child_broker(parent, channel, grant, key, task, base):
     # parent's would be, so the parent keeps a round to answer.
     child.pacing_timings = lambda _grant: parent.ledger.round_timings(parent.check(channel))
     child.pacing_reserve_rounds = 1
+    child.side_spend = parent.job_spend
     child.delegated_child = {'lane': key, 'transcript': transcript, 'parent_message': grant['message']}
     # Slice 9b: the host tools of the turn without the blocked ones, on an image that has them,
     # through the child's own catalog; a delegation turn always has the host catalog.

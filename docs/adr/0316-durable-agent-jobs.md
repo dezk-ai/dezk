@@ -401,9 +401,28 @@ These choices apply to slice 4b:
   Background jobs are now on by default for a workspace image that runs parallel turns.
   The host reads the running image at each turn, because on another image the member's turns would wait for the job.
   The launcher setting `DEZK_BACKGROUND_JOBS=0` turns them off for a deployment.
-- The spend limit of a job is recorded, but it is not enforced until slice 5.
-  Until then the rounds, the run time and the count of jobs bound a job, with the member's and the company's own spend limits where a deployment has them.
 - The report names the usual ends of a job in words, and another end by its closed code.
+
+#### Implementation choices of 2026-12-21: phase 2, slice 5
+
+Slice 5 has two parts: the spend limit, and the model for background work.
+This part adds the spend limit, and every job has the default limit of 1 US dollar.
+It does not include a way to set another limit, or the model for background work.
+
+- Each round of a job records its estimated cost with its timing on its ledger row, at the rates that the model has at that time and with the cache reads that the provider counted.
+  A company's own rates apply where it set them.
+- The rounds of a delegated child, a summary and an ending check are model calls of the job too.
+  Their cost goes on the newest recorded round of the job, so a later attempt counts it.
+- Before each round after the first, the host adds the cost of all attempts.
+  When the limit has no room for one more usual round and then the answer, that round is the final round, as at the time limit.
+  A usual round costs at most 1.5 times the most expensive of the last three rounds.
+  The model answers with what it did and what remains, and the report carries that answer.
+- A round with no recorded cost counts at its token count with no cache read, and a round with no token count counts its reservation.
+  Costs that cannot be read count as a reached limit.
+- The limit is an estimate and not an exact cap.
+  A job can pass it by the cost of one long round, of the calls that run at the same time in delegated children, or of a call that failed with no token count.
+- The checks of a tool call by another model are not part of the job's spend.
+- These are application guards in the worker, not a security boundary.
 
 ### 4. A finished job reports to the conversation that started it
 
