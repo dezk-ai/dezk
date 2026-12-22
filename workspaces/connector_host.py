@@ -33,7 +33,7 @@ from uuid import UUID
 from .connector_call_log import ConnectorCallLog
 from .connector_manifest import MCP_PROVIDER, kind_call, kind_of, manifests, service_parts
 from .connector_service import QuotaLedger
-from .service_rpc import RefusalLog, rpc, serve
+from .service_rpc import RefusalLog, rpc, serve, split_endpoint
 from .retention import maintain_all
 from .errors import ProviderDenied
 
@@ -100,6 +100,8 @@ WEB_SEARCH_FIELDS = {'provider', 'socket', 'audit', 'custody', 'authority', 'quo
 def checked_socket(value, what):
     if not isinstance(value, str) or not value:
         raise ProviderDenied(f'Invalid connector {what} socket.')
+    if '#' in value:
+        split_endpoint(value)
     return value
 
 
@@ -759,8 +761,9 @@ def refusal_log(config, core):
     """The provider's private refusal log beside its socket (``mcp.sock``: ``mcp-refusals.log``),
     with one start line that names the service uid and the caller uids that it expects. A log that
     cannot be opened (a file of another owner, a link) is named in the journal; the service still starts."""
-    socket_path = Path(config['socket'])
-    path = socket_path.with_name(socket_path.stem + '-refusals.log')
+    socket_path, route = split_endpoint(config['socket'])
+    socket_file = Path(socket_path)
+    path = socket_file.with_name((route or socket_file.stem) + '-refusals.log')
     try:
         log = RefusalLog(path)
     except (OSError, ProviderDenied) as error:

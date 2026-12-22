@@ -296,3 +296,270 @@ class HostRpcResponseLimitTests(TestCase):
                 self.assertNotEqual(stale.lstat().st_ino, old_ino)
             finally:
                 replaced.server_close()
+
+        from .service_rpc import REQUEST_LINE_LIMIT, RefusalLog, _SharedMuxServer, endpoint_ready, socket_file, split_endpoint
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(split_endpoint(str(root / 'plain.sock')), (str(root / 'plain.sock'), None))
+            self.assertEqual(split_endpoint(f'{root / "mux.sock"}#alpha'), (str(root / 'mux.sock'), 'alpha'))
+            self.assertEqual(socket_file(f'{root / "mux.sock"}#alpha'), root / 'mux.sock')
+            for bad in ('#route', f'{root / "mux.sock"}#', f'{root / "mux.sock"}#BAD!', f'{root / "mux.sock"}#a#b'):
+                with self.assertRaises(ProviderDenied):
+                    split_endpoint(bad)
+
+            class AlphaCore:
+                def handle(self, request, uid):
+                    if request.get('action') == 'deny':
+                        raise ProviderDenied('Denied on alpha.')
+                    return {'route': 'alpha', 'uid': uid, 'echo': request}
+
+            class BetaCore:
+                def peer_request_limit(self, uid):
+                    return REQUEST_LINE_LIMIT + 4096 if uid == os.geteuid() else None
+
+                def handle(self, request, uid):
+                    if request.get('action') == 'deny':
+                        raise ProviderDenied('Denied on beta.')
+                    return {'route': 'beta', 'uid': uid, 'size': len(request.get('pad', ''))}
+
+            mux_path = root / 'domain.sock'
+            alpha_ep, beta_ep = f'{mux_path}#alpha', f'{mux_path}#beta'
+            self.assertFalse(endpoint_ready(alpha_ep))
+            srv_alpha = serve(alpha_ep, AlphaCore(), group=os.getegid())
+            srv_beta = serve(beta_ep, BetaCore(), group=os.getegid(), threads=4)
+            try:
+                self.assertEqual([p.name for p in root.iterdir()], ['domain.sock'])
+                self.assertTrue(endpoint_ready(alpha_ep))
+                self.assertTrue(endpoint_ready(beta_ep))
+                self.assertFalse(endpoint_ready(f'{mux_path}#gamma'))
+                with self.assertRaises(ProviderDenied):
+                    serve(f'{mux_path}#alpha', AlphaCore(), group=os.getegid())
+                with self.assertRaises(ProviderDenied):
+                    serve(f'{mux_path}#gamma', AlphaCore(), group=None)
+                with self.assertRaises(ProviderDenied):
+                    _SharedMuxServer(str(mux_path), group=os.getegid(), threads=None)
+                with self.assertRaises(ProviderDenied):
+                    rpc(f'{mux_path}#gamma', {'action': 'ping'})
+                self.assertEqual(rpc(alpha_ep, {'action': 'ping'}),
+                                 {'route': 'alpha', 'uid': os.geteuid(), 'echo': {'action': 'ping'}})
+                large = 'x' * (REQUEST_LINE_LIMIT + 1024)
+                self.assertEqual(rpc(beta_ep, {'action': 'ping', 'pad': large})['size'], len(large))
+                with self.assertRaises(ProviderDenied):
+                    rpc(alpha_ep, {'action': 'ping', 'pad': large})
+
+                log_a, log_b = RefusalLog(root / 'a-refusals.log'), RefusalLog(root / 'b-refusals.log')
+                srv_alpha.refusal_log, srv_beta.refusal_log = log_a, log_b
+                try:
+                    for ep in (alpha_ep, beta_ep):
+                        with self.assertRaises(ProviderDenied):
+                            rpc(ep, {'action': 'deny'})
+                finally:
+                    log_a.close()
+                    log_b.close()
+                self.assertIn('Denied on alpha.', (root / 'a-refusals.log').read_text())
+                self.assertIn('Denied on beta.', (root / 'b-refusals.log').read_text())
+
+                with self.subTest('refused_readiness_caller'):
+                    with patch('workspaces.service_rpc.rpc',
+                               side_effect=ProviderDenied('Host service denied the operation.')):
+                        with self.assertRaises(ProviderDenied):
+                            endpoint_ready(beta_ep)
+                    with self.assertRaises(ProviderDenied):
+                        srv_beta._shared.mux.probe_ready({'$route': 'beta', '$ready': True}, os.geteuid() + 1)
+
+                with self.subTest('serial_route_and_maintain'):
+                    from concurrent.futures import ThreadPoolExecutor
+                    import threading as _threading
+
+                    class SlowSerialCore:
+                        def __init__(self):
+                            self.threads = set()
+                            self.active = 0
+                            self.max_active = 0
+                            self.maintains = 0
+                            self.entered = _threading.Event()
+                            self.release = _threading.Event()
+
+                        def handle(self, request, uid):
+                            self.threads.add(_threading.get_ident())
+                            if request.get('action') == 'hold':
+                                self.entered.set()
+                                self.release.wait(2)
+                                return {'held': True}
+                            self.active += 1
+                            self.max_active = max(self.max_active, self.active)
+                            time.sleep(0.02)
+                            self.active -= 1
+                            return {'seq': request['seq']}
+
+                        def maintain(self):
+                            self.threads.add(_threading.get_ident())
+                            self.maintains += 1
+                            self.active += 1
+                            self.max_active = max(self.max_active, self.active)
+                            time.sleep(0.01)
+                            self.active -= 1
+
+                    serial_core = SlowSerialCore()
+                    srv_serial = serve(f'{mux_path}#serial', serial_core, group=os.getegid(), threads=None)
+                    try:
+                        with ThreadPoolExecutor(max_workers=12) as pool:
+                            hold_fut = pool.submit(rpc, f'{mux_path}#serial', {'action': 'hold'})
+                            self.assertTrue(serial_core.entered.wait(1))
+                            # While serial route is blocked, sibling route answers immediately.
+                            self.assertEqual(rpc(beta_ep, {'action': 'ping'})['route'], 'beta')
+                            serial_core.release.set()
+                            self.assertEqual(hold_fut.result(), {'held': True})
+                            futs = [pool.submit(rpc, f'{mux_path}#serial', {'seq': idx}) for idx in range(10)]
+                            srv_serial._shared.mux.maintain()
+                            results = [fut.result() for fut in futs]
+                        self.assertEqual([r['seq'] for r in results], list(range(10)))
+                        for _ in range(10):
+                            if serial_core.maintains:
+                                break
+                            time.sleep(0.02)
+                        self.assertEqual(serial_core.max_active, 1)
+                        self.assertEqual(len(serial_core.threads), 1)
+                        self.assertGreaterEqual(serial_core.maintains, 1)
+                    finally:
+                        serial_core.release.set()
+                        srv_serial.server_close()
+
+                with self.subTest('pooled_route_thread_cap'):
+                    from concurrent.futures import ThreadPoolExecutor
+                    import threading as _threading
+
+                    class CapPooledCore:
+                        def __init__(self):
+                            self.lock = _threading.Lock()
+                            self.active = 0
+                            self.max_active = 0
+
+                        def handle(self, request, uid):
+                            with self.lock:
+                                self.active += 1
+                                self.max_active = max(self.max_active, self.active)
+                            try:
+                                time.sleep(0.03)
+                                return {'ok': request['idx']}
+                            finally:
+                                with self.lock:
+                                    self.active -= 1
+
+                    cap_core = CapPooledCore()
+                    srv_cap = serve(f'{mux_path}#capped', cap_core, group=os.getegid(), threads=2)
+                    try:
+                        with ThreadPoolExecutor(max_workers=6) as pool:
+                            res = list(pool.map(lambda i: rpc(f'{mux_path}#capped', {'idx': i}), range(6)))
+                        self.assertEqual([r['ok'] for r in res], list(range(6)))
+                        self.assertLessEqual(cap_core.max_active, 2)
+                    finally:
+                        srv_cap.server_close()
+
+                with self.subTest('pooled_route_stop_refuses_queued_and_nonblocking_sibling'):
+                    import threading as _threading
+
+                    class DrainCore:
+                        def __init__(self):
+                            self.started = _threading.Event()
+                            self.release = _threading.Event()
+
+                        def handle(self, request, uid):
+                            if request.get('idx') == 1:
+                                self.started.set()
+                                self.release.wait(timeout=5)
+                            return {'ok': request.get('idx')}
+
+                    drain_core = DrainCore()
+                    srv_drain = serve(f'{mux_path}#drain', drain_core, group=os.getegid(), threads=1)
+                    other_mux = Path(directory) / 'other-mux.sock'
+                    srv_other = None
+                    try:
+                        outcomes = {}
+
+                        def call_idx(idx):
+                            try:
+                                outcomes[idx] = ('ok', rpc(f'{mux_path}#drain', {'idx': idx}, wait=3))
+                            except Exception as exc:
+                                outcomes[idx] = ('err', type(exc))
+
+                        t1 = _threading.Thread(target=call_idx, args=(1,))
+                        t1.start()
+                        self.assertTrue(drain_core.started.wait(timeout=2))
+                        t2 = _threading.Thread(target=call_idx, args=(2,))
+                        t2.start()
+                        time.sleep(0.05)
+
+                        closer = _threading.Thread(target=srv_drain.server_close)
+                        closer.start()
+                        # Stopping #drain does not hold the global mux lock against unrelated serve().
+                        srv_other = serve(f'{other_mux}#ping', DrainCore(), group=os.getegid())
+                        self.assertEqual(rpc(f'{other_mux}#ping', {'idx': 9})['ok'], 9)
+                        drain_core.release.set()
+                        closer.join(timeout=5)
+                        t1.join(timeout=2)
+                        t2.join(timeout=2)
+                        self.assertEqual(outcomes[1][0], 'ok')
+                        self.assertEqual(outcomes[2], ('err', ProviderDenied))
+                    finally:
+                        drain_core.release.set()
+                        srv_drain.server_close()
+                        if srv_other is not None:
+                            srv_other.server_close()
+
+                with self.subTest('serial_route_queue_cap_and_decode_envelope'):
+                    import socket as _socket
+                    import threading as _threading
+
+                    class QueueCapCore:
+                        def __init__(self):
+                            self.started = _threading.Event()
+                            self.release = _threading.Event()
+
+                        def handle(self, request, uid):
+                            self.started.set()
+                            self.release.wait(timeout=5)
+                            return {'ok': True}
+
+                    q_core = QueueCapCore()
+                    with patch('workspaces.service_rpc.MAX_SERIAL_QUEUE', 1):
+                        def safe_call(payload):
+                            try:
+                                return rpc(f'{mux_path}#qcap', payload, wait=3)
+                            except ProviderDenied:
+                                return None
+
+                        srv_q = serve(f'{mux_path}#qcap', q_core, group=os.getegid())
+                        try:
+                            t_hold = _threading.Thread(target=safe_call, args=({'a': 1},))
+                            t_hold.start()
+                            self.assertTrue(q_core.started.wait(timeout=2))
+                            t_wait = _threading.Thread(target=safe_call, args=({'a': 2},))
+                            t_wait.start()
+                            time.sleep(0.05)
+                            with self.assertRaises(ProviderDenied):
+                                rpc(f'{mux_path}#qcap', {'a': 3}, wait=2)
+                            with _socket.socket(_socket.AF_UNIX) as bad_conn:
+                                bad_conn.connect(str(mux_path))
+                                bad_conn.sendall(b'{"a":1,"a":2}\n')
+                                raw = bad_conn.makefile('rb').readline()
+                            self.assertIn(b'"ok":false', raw)
+                            q_core.release.set()
+                            t_hold.join(timeout=2)
+                            t_wait.join(timeout=2)
+                        finally:
+                            q_core.release.set()
+                            srv_q.server_close()
+
+                # Closing one route keeps remaining routes live and keeps the shared socket bound.
+                srv_alpha.server_close()
+                self.assertIsNone(srv_alpha.refusal_log)
+                self.assertTrue(mux_path.exists())
+                with self.assertRaises(ProviderDenied):
+                    rpc(alpha_ep, {'action': 'ping'})
+                self.assertTrue(endpoint_ready(beta_ep))
+                self.assertEqual(rpc(beta_ep, {'action': 'ping'})['route'], 'beta')
+            finally:
+                srv_alpha.server_close()
+                srv_beta.server_close()
+            self.assertFalse(mux_path.exists())

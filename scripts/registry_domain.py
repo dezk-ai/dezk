@@ -59,19 +59,21 @@ def run(config, uid, gid):
     connector_authority.select_environment(authority)
     import django
     django.setup()
-    from workspaces.service_rpc import serve
+    from workspaces.service_rpc import serve, split_endpoint
     servers, threads, stop_cleanup = connector_authority.start(authority)
     try:
         server = serve(registry['socket'], connector_endpoint_registry.core(registry), registry['group'])
         servers.append(server)
-        threads.append(threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .1}, daemon=True,
-                                        name='connector-endpoint-registry:' + Path(registry['socket']).name))
+        threads.append(threading.Thread(
+            target=server.serve_forever, kwargs={'poll_interval': .1}, daemon=True,
+            name='connector-endpoint-registry:' + (split_endpoint(registry['socket'])[1] or Path(registry['socket']).name)))
         threads[-1].start()
         alert = config.get('alert-notifier')
         if alert is not None:
             from workspaces.alert_notifier import service_process as alert_notifier
-            threads.append(threading.Thread(target=alert_notifier, args=(alert,), daemon=True,
-                                            name='alert-notifier:' + Path(alert['socket']).name))
+            threads.append(threading.Thread(
+                target=alert_notifier, args=(alert,), daemon=True,
+                name='alert-notifier:' + (split_endpoint(alert['socket'])[1] or Path(alert['socket']).name)))
             threads[-1].start()
         while all(thread.is_alive() for thread in threads):
             time.sleep(.1)

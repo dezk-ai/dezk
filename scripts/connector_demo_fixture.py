@@ -17,7 +17,6 @@ Django receives only the credential store sockets.
 import json
 import multiprocessing
 import os
-from pathlib import Path
 import subprocess
 import sys
 import threading
@@ -28,7 +27,8 @@ from workspaces.connector_endpoint_registry import MCPEndpoints, endpoint_option
 from workspaces.connector_grant_authority import AdmissionDispatches, AdmissionQuery
 from workspaces.connector_host import connector_services_process
 from workspaces.connector_proxy_stream import ROUTE_PROXY_SOCKET
-from workspaces.service_rpc import rpc, serve
+from workspaces.service_rpc import require_endpoint_ready, rpc, serve
+from workspaces.service_domain import broker_domain, selected_domains
 from workspaces.errors import ProviderDenied
 
 
@@ -52,6 +52,18 @@ def chain_class():
     from workspaces.extensions import required_launch_part
     part = required_launch_part('connector_chain')
     return ConnectorChain if part is None else part(ConnectorChain)
+
+
+def uses_registry_mux(experiment, chain_cls=None):
+    """Return whether connector authority, endpoint registry, and alerts share one process.
+
+    ServiceDomains hosts node, broker, custody, and audit (never registry); ConnectorChain.start_registry_domain
+    runs the registry services together in one scripts/registry_domain.py process when domains are enabled."""
+    target_cls = ConnectorChain if chain_cls is None else chain_cls
+    return (
+        selected_domains(experiment) is not None
+        and getattr(target_cls, 'start_registry_domain', None) is ConnectorChain.start_registry_domain
+    )
 
 
 class ConnectorChain:
@@ -91,6 +103,9 @@ class ConnectorChain:
         # The further launch options of a subclass, before the sockets; the open chain reads none.
         self.read_options()
         self.run = experiment.root / 'run/connector'
+        self.registry_run = experiment.root / 'run/registry'
+        self.broker_run = experiment.root / 'run/broker'
+        self.launcher_run = experiment.root / 'run/launcher'
         # ADR 0075: the trust store and private-origin choices this launcher
         # offers the tenant's MCP registrations.
         self.endpoint_options = endpoint_options(os.environ)
@@ -98,20 +113,24 @@ class ConnectorChain:
         # ADR 0077 step two: the tenant's remote MCP connectors, offered per
         # subject at each turn's grant through the same registry.
         self.mcp_endpoints = None
-        # One directory per serving identity, each traversable by the custody group.
-        self.sockets = {'admission': str(self.run / 'launcher/admission.sock'),
+        # Multiplex same-UID/GID RPC routes onto shared per-domain sockets when domain processes host them.
+        # ConnectorChain.start_registry_domain launches scripts/registry_domain.py as one process.
+        use_broker_mux = broker_domain(experiment) is not None
+        use_registry_mux = uses_registry_mux(experiment, type(self))
+        use_launcher_mux = selected_domains(experiment) is not None
+        self.sockets = {'admission': str(self.launcher_run / 'domain.sock#admission') if use_launcher_mux else str(self.run / 'launcher/admission.sock'),
                         'audit': str(self.run / 'audit/audit.sock'),
                         'custody': str(self.run / 'custody/custody.sock'),
-                        'service-mcp': str(self.run / 'service/mcp.sock'),
-                        'custody-authority': str(self.run / 'authority/custody.sock'),
-                        'connector-authority': str(self.run / 'authority/connector.sock'),
-                        'lookup': str(self.run / 'authority/lookup.sock'),
-                        'endpoint-registry': str(self.run / 'endpoint-registry/registry.sock'),
+                        'service-mcp': str(self.broker_run / 'domain.sock#mcp') if use_broker_mux else str(self.run / 'service/mcp.sock'),
+                        'custody-authority': str(self.registry_run / 'domain.sock#custody-authority') if use_registry_mux else str(self.run / 'authority/custody.sock'),
+                        'connector-authority': str(self.registry_run / 'domain.sock#connector-authority') if use_registry_mux else str(self.run / 'authority/connector.sock'),
+                        'lookup': str(self.registry_run / 'internal.sock#lookup') if use_registry_mux else str(self.run / 'authority/lookup.sock'),
+                        'endpoint-registry': str(self.registry_run / 'domain.sock#endpoint-registry') if use_registry_mux else str(self.run / 'endpoint-registry/registry.sock'),
                         'search-custody': str(self.run / 'custody/search-custody.sock'),
-                        'search-custody-authority': str(self.run / 'authority/search-custody.sock'),
-                        'service-web-search': str(self.run / 'service/web-search.sock'),
+                        'search-custody-authority': str(self.registry_run / 'domain.sock#search-custody-authority') if use_registry_mux else str(self.run / 'authority/search-custody.sock'),
+                        'service-web-search': str(self.broker_run / 'domain.sock#web-search') if use_broker_mux else str(self.run / 'service/web-search.sock'),
                         'site-login-custody': str(self.run / 'custody/site-login-custody.sock'),
-                        'site-login-custody-authority': str(self.run / 'authority/site-login-custody.sock'),
+                        'site-login-custody-authority': str(self.registry_run / 'domain.sock#site-login-custody-authority') if use_registry_mux else str(self.run / 'authority/site-login-custody.sock'),
                         **self.further_sockets(),
                         # ADR 0230: the route proxy, beside the MCP provider in the open chain.
                         'proxy': str(experiment.root / ROUTE_PROXY_SOCKET)}
@@ -184,6 +203,11 @@ class ConnectorChain:
                           ('endpoint-registry', self.registry_uid)):
             (self.run / name).mkdir(mode=0o750)
             os.chown(self.run / name, uid, experiment.custody_uid)
+        registry_run = getattr(self, 'registry_run', experiment.root / 'run/registry')
+        launcher_run = getattr(self, 'launcher_run', experiment.root / 'run/launcher')
+        for directory, uid in ((registry_run, self.registry_uid), (launcher_run, 0)):
+            directory.mkdir(mode=0o750, parents=True, exist_ok=True)
+            os.chown(directory, uid, experiment.custody_uid)
         state = experiment.state / 'connector'
         state.mkdir(mode=0o700, exist_ok=True)
         from scripts.connector_database_launcher import own_connector_state
@@ -223,8 +247,11 @@ class ConnectorChain:
         if self.database_delivery is None:
             # ADR 0198: the connector services keep their bookkeeping on PostgreSQL only.
             raise ProviderDenied('Connector bookkeeping databases are required.')
-        from workspaces.service_domain import broker_domain
         broker = broker_domain(experiment)
+        if broker is not None:
+            broker_run = getattr(self, 'broker_run', experiment.root / 'run/broker')
+            broker_run.mkdir(mode=0o750, parents=True, exist_ok=True)
+            os.chown(broker_run, self.connector_uid, experiment.custody_uid)
         with self.database_delivery.turn(providers, service_uid=self.connector_uid) as provider_databases, \
              (launcher.turn() if launcher is not None else nullcontext(None)) as records_database:
             records = {} if records_database is None else {'records_database': records_database}
@@ -248,7 +275,7 @@ class ConnectorChain:
                 child.start()
         experiment.processes['connector-service'] = child
         for config in providers.values():
-            wait_for(Path(config['socket']).stat)
+            wait_for(lambda target=config['socket']: require_endpoint_ready(target))
         self.ready(providers, review)
         return self
 
@@ -283,7 +310,7 @@ class ConnectorChain:
                                          self.connector_uid if resolver_uid is None else resolver_uid) else None)
         child, _ = start_secret_store(config, experiment.custody_uid, experiment.custody_uid)
         experiment.processes[key_class + '-secret-store'] = child
-        wait_for(Path(socket).stat)
+        wait_for(lambda target=socket: require_endpoint_ready(target))
 
     def service_configurations(self, state, provider_state):
         """The closed provider service configuration for this host chain; ``provider_state`` is the value of
@@ -359,9 +386,9 @@ class ConnectorChain:
         Provider and web callers keep their separate trusted identities.
         """
         experiment = self.experiment
-        registry_socket = Path(self.sockets['endpoint-registry'])
+        registry_socket = str(self.sockets['endpoint-registry'])
         config = {**{key: authority[key] for key in ('database_profile_fd',) if key in authority},
-                  'socket': str(registry_socket),
+                  'socket': registry_socket,
                   # ADR 0092: the content service asks which company skills a subject receives.
                   'caller_uids': sorted({self.connector_uid, self.web_uid, os.getuid(),
                                          *[t['uid'] for r, t in getattr(self.model, 'targets', {}).items() if r == 'content']}),
@@ -408,10 +435,10 @@ class ConnectorChain:
         if 'alert-notifier' in instances:
             experiment.processes['alert-notifier'] = process
         wait_for(lambda: rpc(self.sockets['lookup'], {'action': 'ping'}))
-        wait_for(registry_socket.stat)
+        wait_for(lambda: require_endpoint_ready(registry_socket))
         if 'alert-notifier' in instances:
-            wait_for(Path(instances['alert-notifier']['socket']).stat)
-        self.registry = registry_client(str(registry_socket), self.registry_uid)
+            wait_for(lambda: require_endpoint_ready(instances['alert-notifier']['socket']))
+        self.registry = registry_client(registry_socket, self.registry_uid)
         self.mcp_endpoints = MCPEndpoints(self.registry, memberships=self.registry.memberships,
                                           catalog=self.registry.catalog, **self.endpoint_options)
 

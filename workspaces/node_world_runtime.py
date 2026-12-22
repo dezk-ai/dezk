@@ -81,7 +81,7 @@ class NodeWorldSource:
 class NodeWorldRuntime:
     def __init__(self, root, sockets, binding, *, group, readers, placements, operations=BOT_OPERATIONS,
                  publisher_uid=None, activity_profile=None, node_database=None,
-                 node_factory=None, dispatch_copies=False):
+                 node_factory=None, dispatch_copies=False, mux_socket=None):
         self.servers, self.dispatch, self.node, self.registry = [], None, None, None
         self.feed, self.changes_config = None, None
         self.node_factory = None
@@ -98,12 +98,27 @@ class NodeWorldRuntime:
         if os.path.lexists(root/RESTORE_INTENT):
             raise ProviderDenied('Original node restore outcome requires exact inspection.')
         root.mkdir(mode=0o700, exist_ok=True)
-        sockets.mkdir(mode=0o750)
-        os.chown(sockets, -1, group)
+        sockets.mkdir(mode=0o750, exist_ok=mux_socket is not None)
+        os.chown(sockets, os.geteuid() if mux_socket is not None else -1, group)
         sockets.chmod(0o750)
-        self.login_config = {'socket': str(sockets / 'node.sock'),
+        if mux_socket is not None:
+            mux_path = Path(mux_socket)
+            mux_path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+            os.chown(mux_path.parent, -1, group)
+            mux_path.parent.chmod(0o750)
+            node_socket = f'{mux_path}#node'
+            dispatch_socket = f'{mux_path}#dispatch'
+            wake_socket = f'{mux_path}#wake'
+            # The feed has its own socket so a poll never waits behind checks.
+            changes_socket = str(sockets / 'changes.sock')
+        else:
+            node_socket = str(sockets / 'node.sock')
+            dispatch_socket = str(sockets / 'dispatch.sock')
+            wake_socket = str(sockets / 'wake.sock')
+            changes_socket = str(sockets / 'changes.sock')
+        self.login_config = {'socket': node_socket,
             'binding': asdict(binding), 'server_uid': os.geteuid()}
-        self.dispatch_config = {**self.login_config, 'socket': str(sockets / 'dispatch.sock')}
+        self.dispatch_config = {**self.login_config, 'socket': dispatch_socket}
         self.wake, self.wake_config = None, None
         try:
             from .node_process_database import configured_node_factory
@@ -135,7 +150,7 @@ class NodeWorldRuntime:
             if publisher_uid is not None:
                 from .node_wake import NodeWakeEvent, NodeWakeService
                 self.wake = NodeWakeEvent()
-                self.wake_config = {'socket': str(sockets / 'wake.sock'), 'server_uid': os.geteuid()}
+                self.wake_config = {'socket': wake_socket, 'server_uid': os.geteuid()}
                 self._serve(self.wake_config['socket'], NodeWakeService(self.wake, publisher_uid=publisher_uid), group)
             # Every history page reads a login here twice (the edge, then the content service), so the
             # reads overlap on a pool. The stores and the registry lock each read; the metric counters are lossy.
@@ -158,7 +173,7 @@ class NodeWorldRuntime:
             threads = min(DISPATCH_THREADS, DISPATCH_THREADS if budget is None else budget.slots)
             self._serve(self.dispatch_config['socket'], self.dispatch, group, threads=threads if threads > 1 else None)
             # The feed has its own socket and thread, so that a poll never waits behind checks.
-            self.changes_config = {**self.login_config, 'socket': str(sockets / 'changes.sock')}
+            self.changes_config = {**self.login_config, 'socket': changes_socket}
             self._serve(self.changes_config['socket'], DispatchChangesService(
                 self.feed, reader_uids=frozenset({os.geteuid(), *readers})), group)
             # ADR 0282 decision 4: callers keep check results only when the node switch is on.

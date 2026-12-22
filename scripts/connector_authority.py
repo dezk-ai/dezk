@@ -49,7 +49,7 @@ def start(config, name='connector-authority'):
     from workspaces.connector_grant_authority import (GrantCustodyAuthority, GrantLookup, RemoteDispatches,
                                                       authority_additions, dispatch_callbacks, proxy_callback)
     from workspaces.connector_host import ConnectorAuthority
-    from workspaces.service_rpc import serve
+    from workspaces.service_rpc import serve, split_endpoint
 
     dispatches = RemoteDispatches(config['admission'])
     # The secret store and the connector service both carry the custody group; the launcher
@@ -95,7 +95,7 @@ def start(config, name='connector-authority'):
         raise NotOffered()
     servers = [serve(path, core, group) for path, core, group in cores]
     threads = [threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .1}, daemon=True,
-                                name=f'{name}:{Path(path).name}')
+                                name=f'{name}:{split_endpoint(path)[1] or Path(path).name}')
                for server, (path, _, _) in zip(servers, cores, strict=True)]
     for thread in threads:
         thread.start()

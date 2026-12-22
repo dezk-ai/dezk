@@ -29,7 +29,7 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from .service_rpc import ServiceStop
+from .service_rpc import ServiceStop, split_endpoint
 from .errors import ProviderDenied
 
 REFUSAL = 'Service domain request refused.'
@@ -716,7 +716,9 @@ class DomainServer:
                 import traceback
                 traceback.print_exc(file=sys.stderr)
                 sys.stderr.flush()
-        instance.thread = threading.Thread(target=serve, name=f'{entry}:{Path(name).parent.name}', daemon=True)
+        sock_path, route = split_endpoint(name)
+        label = route or Path(sock_path).parent.name
+        instance.thread = threading.Thread(target=serve, name=f'{entry}:{label}', daemon=True)
         instance.thread.start()
         self.instances[name] = instance
         return name

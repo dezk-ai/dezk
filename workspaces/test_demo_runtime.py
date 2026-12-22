@@ -541,6 +541,25 @@ class ConsumerConfigTests(TestCase):
         self.assertEqual(config['effects']['catalog_authoring'], {
             'registry': '/run-root/run/connector/endpoint-registry/registry.sock',
             'registry_uid': 7})
+        mux_launch = replace(launch, connector_chain=True, registry_socket='/run-root/run/registry/domain.sock#endpoint-registry')
+        mux_config = demo_runtime.consumer_config(
+            mux_launch, 'content', 'consumer', 'incarnation', {}, root / 'bot-content', 'socket', Path('/state/content'))
+        self.assertEqual(mux_config['effects']['catalog_authoring']['registry'], '/run-root/run/registry/domain.sock#endpoint-registry')
+        self.assertEqual(mux_config['effects']['company_skills']['registry'], '/run-root/run/registry/domain.sock#endpoint-registry')
+        self.assertEqual(mux_config['effects']['egress_requests']['registry'], '/run-root/run/registry/domain.sock#endpoint-registry')
+        with patch('workspaces.service_domain.selected_domains', return_value=SimpleNamespace(has=lambda d: d == 'custody')), \
+                patch('scripts.connector_demo_fixture.selected_domains', return_value=SimpleNamespace(has=lambda d: d == 'custody')):
+            custody_exp = SimpleNamespace(root=root)
+            self.assertEqual(demo_runtime._bot_custody_mux_socket(custody_exp, '', ('custody', 'bot-custody')),
+                             '/run-root/run/custody/domain.sock#bot-custody')
+            self.assertEqual(demo_runtime._bot_custody_mux_socket(custody_exp, 'foreign-', ('custody', 'bot-custody')),
+                             '/run-root/run/custody/domain.sock#foreign-bot-custody')
+            from scripts.connector_demo_fixture import ConnectorChain, uses_registry_mux
+            self.assertTrue(uses_registry_mux(custody_exp, ConnectorChain))
+            class CustomChain(ConnectorChain):
+                def start_registry_domain(self, authority, database_descriptors):
+                    pass
+            self.assertFalse(uses_registry_mux(custody_exp, CustomChain))
 
 
 class AlertNotifierStartTests(TestCase):

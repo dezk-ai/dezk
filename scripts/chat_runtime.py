@@ -31,7 +31,7 @@ from workspaces.bot_watch import mount_bot_watch
 from workspaces.chat_service import ChatCoordinator, mount_chat
 from workspaces.desktop_admission import DesktopAdmission
 from workspaces.desktop_gateway import app_expiry_server, create_app, publication_server
-from workspaces.service_rpc import rpc
+from workspaces.service_rpc import require_endpoint_ready, rpc
 from workspaces.dispatch_queue import WorkspaceAdmission
 from workspaces.admission_owner import owner_checked
 from workspaces.database_tasks import database_task
@@ -645,31 +645,35 @@ def start_network_observation(experiment, python, runtime, world_root, reader_ui
         raise ProviderDenied('The observation report service needs its PostgreSQL profile.')
     extra = [] if profile_fd is None else ['--observation-profile-fd', str(profile_fd)]
     inherited = {} if profile_fd is None else {'pass_fds': (profile_fd,)}
-    sockets = experiment.root / 'run' / 'network-observation'
-    sockets.mkdir(mode=0o750, exist_ok=True)
-    os.chown(sockets, os.geteuid(), experiment.custody_uid)
-    path = sockets / 'observation.sock'
     from workspaces.service_domain import Descriptor, selected_domains
     domains = selected_domains(experiment)
     if domains is not None and domains.has('node'):
         # An instance of the launcher's node domain process, with the same socket,
         # reader and group; the domain receives a copy of the profile descriptor.
+        sockets = experiment.root / 'run' / 'node'
+        sockets.mkdir(mode=0o750, parents=True, exist_ok=True)
+        os.chown(sockets, os.geteuid(), experiment.custody_uid)
+        path = str(sockets / 'domain.sock#network-observation')
         experiment.processes['network-observation'] = domains.start('node', 'network-observation',
             (store, path, [reader_uid], experiment.custody_uid, Descriptor(profile_fd)))
     else:
+        sockets = experiment.root / 'run' / 'network-observation'
+        sockets.mkdir(mode=0o750, exist_ok=True)
+        os.chown(sockets, os.geteuid(), experiment.custody_uid)
+        path = str(sockets / 'observation.sock')
         with service_log(experiment.root / 'network-observation.log') as log:
             experiment.processes['network-observation'] = subprocess.Popen(
                 [python, 'scripts/network_observation_service.py', 'serve', '--store', str(store),
-                 '--socket', str(path), '--reader-uid', str(reader_uid), '--group', str(experiment.custody_uid), *extra],
+                 '--socket', path, '--reader-uid', str(reader_uid), '--group', str(experiment.custody_uid), *extra],
                 cwd=runtime, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True, **inherited)
 
     def ready():
         process = experiment.processes['network-observation']
         if process_exited(process):
-            raise ProviderDenied('Network observation service exited during startup.')
-        return path.exists()
+            raise ReadinessFailed('Network observation service exited during startup.')
+        return require_endpoint_ready(path)
     wait_for(ready, timeout=10)
-    return {'NETWORK_OBSERVATION_SOCKET': str(path), 'NETWORK_OBSERVATION_UID': str(os.geteuid())}
+    return {'NETWORK_OBSERVATION_SOCKET': path, 'NETWORK_OBSERVATION_UID': str(os.geteuid())}
 
 
 def start_admin_round_service(experiment, model, audit_socket, django_uid):
@@ -680,17 +684,23 @@ def start_admin_round_service(experiment, model, audit_socket, django_uid):
     model gate owner's primary group). Returns the web process's settings
     for it."""
     uid = model.admin_round_uid
-    sockets = experiment.root / 'run' / 'admin-round'
-    sockets.mkdir(mode=0o750)
-    os.chown(sockets, uid, experiment.custody_uid)
-    path = sockets / 'round.sock'
-    config = {'socket': str(path), 'group': experiment.custody_uid, 'caller_uid': django_uid,
+    from workspaces.service_domain import broker_domain
+    broker = broker_domain(experiment)
+    if broker is not None:
+        sockets = experiment.root / 'run/broker'
+        sockets.mkdir(mode=0o750, parents=True, exist_ok=True)
+        os.chown(sockets, uid, experiment.custody_uid)
+        path = str(sockets / 'domain.sock#admin-round')
+    else:
+        sockets = experiment.root / 'run' / 'admin-round'
+        sockets.mkdir(mode=0o750)
+        os.chown(sockets, uid, experiment.custody_uid)
+        path = str(sockets / 'round.sock')
+    config = {'socket': path, 'group': experiment.custody_uid, 'caller_uid': django_uid,
               'custody': {'socket': model.model_provider_custody, 'uid': experiment.custody_uid},
               'audit': {'socket': str(audit_socket), 'uid': 0}}
     config_path = experiment.root / 'admin-round.json'
     private_file(config_path, json.dumps(config).encode())
-    from workspaces.service_domain import broker_domain
-    broker = broker_domain(experiment)
     if broker is not None:
         # ADR 0068 amendment 2026-11-02: an instance of the broker domain under the
         # connector account, which ``admin_round_uid`` names there.
@@ -706,10 +716,10 @@ def start_admin_round_service(experiment, model, audit_socket, django_uid):
     def ready():
         process = experiment.processes['admin-round']
         if process_exited(process):
-            raise RuntimeError('Administrative round service exited during startup.')
-        return path.stat()
+            raise ReadinessFailed('Administrative round service exited during startup.')
+        return require_endpoint_ready(path)
     wait_for(ready, timeout=10)
-    return {'ADMIN_ROUND_SOCKET': str(path), 'ADMIN_ROUND_UID': str(uid)}
+    return {'ADMIN_ROUND_SOCKET': path, 'ADMIN_ROUND_UID': str(uid)}
 
 
 def start_model_rounds(experiment, model, audit_root, dispatch_socket, *, content_uid, web_uid):
