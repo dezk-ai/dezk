@@ -243,7 +243,7 @@ class BrowserHomeUpgradeTests(TestCase):
                                     'with open(os.environ["TRACE"], "a") as stream: '
                                     'stream.write(os.path.basename(sys.argv[0])+"\\n")\n')
                     stub.chmod(0o755)
-                    for name in ('mkdir', 'mount', 'chown', 'chmod', 'ip', 'setpriv', 'install', 'mknod'):
+                    for name in ('mkdir', 'mount', 'chown', 'chmod', 'ip', 'setpriv', 'install', 'mknod', 'systemd-run'):
                         (root / name).symlink_to(stub)
                     wrapper = root / 'prepare.py'
                     wrapper.write_text('import runpy\n'
@@ -257,6 +257,8 @@ class BrowserHomeUpgradeTests(TestCase):
                     script = script.replace('/usr/bin/mountpoint -q /run/workspace', 'true')
                     script = script.replace('test -d /run/workspace/home -a -d /run/workspace/profile', 'true')
                     script = script.replace('/usr/bin/python3 /opt/desktop/boot_mode.py', 'printf desktop')
+                    # The absolute path passes the stubs: a run as root would make the timer on the test machine.
+                    script = script.replace('/usr/bin/systemd-run', 'systemd-run')
                     result = subprocess.run(['/bin/sh', '-c', script], capture_output=True, text=True,
                                             env={**os.environ, 'PATH': str(root), 'TRACE': str(trace)}, timeout=30)
                     events = trace.read_text().splitlines() if trace.exists() else []
@@ -268,6 +270,7 @@ class BrowserHomeUpgradeTests(TestCase):
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(events.count('setpriv'), 1)
+                        self.assertEqual(events.count('systemd-run'), int(desktop))
                         self.assertEqual((layout.home / '.pki/nssdb/cert9.db').read_bytes(), b'old identity')
 
     def test_target_created_after_preflight_is_never_overwritten(self):
