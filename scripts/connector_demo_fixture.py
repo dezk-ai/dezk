@@ -55,7 +55,10 @@ def chain_class():
 
 
 def uses_registry_mux(experiment, chain_cls=None):
-    """Return whether connector authority, endpoint registry, and alerts share one process."""
+    """Return whether connector authority, endpoint registry, and alerts share one process.
+
+    ServiceDomains hosts node, broker, custody, and audit (never registry); ConnectorChain.start_registry_domain
+    runs the registry services together in one scripts/registry_domain.py process when domains are enabled."""
     target_cls = ConnectorChain if chain_cls is None else chain_cls
     return (
         selected_domains(experiment) is not None

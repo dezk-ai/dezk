@@ -507,6 +507,50 @@ class HostRpcResponseLimitTests(TestCase):
                         if srv_other is not None:
                             srv_other.server_close()
 
+                with self.subTest('serial_route_queue_cap_and_decode_envelope'):
+                    import socket as _socket
+                    import threading as _threading
+
+                    class QueueCapCore:
+                        def __init__(self):
+                            self.started = _threading.Event()
+                            self.release = _threading.Event()
+
+                        def handle(self, request, uid):
+                            self.started.set()
+                            self.release.wait(timeout=5)
+                            return {'ok': True}
+
+                    q_core = QueueCapCore()
+                    with patch('workspaces.service_rpc.MAX_SERIAL_QUEUE', 1):
+                        def safe_call(payload):
+                            try:
+                                return rpc(f'{mux_path}#qcap', payload, wait=3)
+                            except ProviderDenied:
+                                return None
+
+                        srv_q = serve(f'{mux_path}#qcap', q_core, group=os.getegid())
+                        try:
+                            t_hold = _threading.Thread(target=safe_call, args=({'a': 1},))
+                            t_hold.start()
+                            self.assertTrue(q_core.started.wait(timeout=2))
+                            t_wait = _threading.Thread(target=safe_call, args=({'a': 2},))
+                            t_wait.start()
+                            time.sleep(0.05)
+                            with self.assertRaises(ProviderDenied):
+                                rpc(f'{mux_path}#qcap', {'a': 3}, wait=2)
+                            with _socket.socket(_socket.AF_UNIX) as bad_conn:
+                                bad_conn.connect(str(mux_path))
+                                bad_conn.sendall(b'{"a":1,"a":2}\n')
+                                raw = bad_conn.makefile('rb').readline()
+                            self.assertIn(b'"ok":false', raw)
+                            q_core.release.set()
+                            t_hold.join(timeout=2)
+                            t_wait.join(timeout=2)
+                        finally:
+                            q_core.release.set()
+                            srv_q.server_close()
+
                 # Closing one route keeps remaining routes live and keeps the shared socket bound.
                 srv_alpha.server_close()
                 self.assertIsNone(srv_alpha.refusal_log)

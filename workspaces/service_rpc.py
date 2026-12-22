@@ -6,12 +6,12 @@ service to talk to its own services.
 The peer uid check is an application guard on a socket whose mode and owner the
 operating system enforces.
 """
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import errno
 import json
 import os
 from pathlib import Path
-import queue
 import re
 import secrets
 import signal
@@ -45,6 +45,7 @@ RPC_SPEECH_OUTPUT_RESPONSE_LIMIT = 3 * 1024 * 1024
 # request can grow (the administrative round's context) budgets against it.
 REQUEST_LINE_LIMIT = 65536
 _MUX_OVERHEAD = 128
+MAX_SERIAL_QUEUE = 128
 _ROUTE_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
 
 
@@ -403,8 +404,6 @@ def _run_core_call(target_core, request, uid, limit, refusals):
 
 
 class _RouteEntry:
-    _STOP = object()
-
     def __init__(self, core, *, threads=None):
         if threads is not None and (type(threads) is not int or threads < 1):
             raise ProviderDenied('A positive thread count is required.')
@@ -412,13 +411,15 @@ class _RouteEntry:
         self.serial = threads is None
         self.refusal_log = None
         self._state_lock = threading.Lock()
+        self._cond = threading.Condition(self._state_lock)
         self._stopped = False
         self._maintaining = False
+        self._maintain_pending = False
         self._queue = None
         self._worker = None
         self._pool = None
         if self.serial:
-            self._queue = queue.Queue()
+            self._queue = deque()
             self._worker = threading.Thread(target=self._run_serial, daemon=True, name='rpc-serial')
             self._worker.start()
         else:
@@ -426,28 +427,42 @@ class _RouteEntry:
 
     def _run_serial(self):
         while True:
-            item = self._queue.get()
-            if item is self._STOP:
-                return
-            fn, on_finish, on_cancel = item
-            with self._state_lock:
-                stopped = self._stopped
-            try:
+            fn = on_cancel = None
+            do_maintain = False
+            with self._cond:
+                while not self._stopped and not self._queue and not self._maintain_pending:
+                    self._cond.wait()
+                if self._stopped and not self._queue:
+                    return
+                if self._queue:
+                    fn, on_cancel = self._queue.popleft()
+                    stopped = self._stopped
+                else:
+                    self._maintain_pending = False
+                    do_maintain = True
+                    stopped = self._stopped
+            if do_maintain:
+                try:
+                    maintain_all((self.core,), type(self.core).__name__)
+                finally:
+                    with self._state_lock:
+                        self._maintaining = False
+            elif fn is not None:
                 if stopped:
                     if on_cancel is not None:
                         on_cancel()
                 else:
                     fn()
-            finally:
-                if on_finish is not None:
-                    on_finish()
 
     def submit(self, fn, on_cancel=None):
         with self._state_lock:
             if self._stopped:
                 raise ProviderDenied('Unknown service route.')
             if self.serial:
-                self._queue.put((fn, None, on_cancel))
+                if len(self._queue) >= MAX_SERIAL_QUEUE:
+                    raise ProviderDenied('Host service busy.')
+                self._queue.append((fn, on_cancel))
+                self._cond.notify()
             else:
                 def run_pooled():
                     with self._state_lock:
@@ -483,22 +498,19 @@ class _RouteEntry:
             if self._stopped or self._maintaining:
                 return
             self._maintaining = True
-
-            def finish():
-                with self._state_lock:
-                    self._maintaining = False
+            if self.serial:
+                self._maintain_pending = True
+                self._cond.notify()
+                return
 
             def run():
                 try:
                     maintain_all((self.core,), type(self.core).__name__)
                 finally:
-                    if not self.serial:
-                        finish()
+                    with self._state_lock:
+                        self._maintaining = False
 
-            if self.serial:
-                self._queue.put((run, finish, None))
-            else:
-                self._pool.submit(run)
+            self._pool.submit(run)
 
     def stop(self):
         with self._state_lock:
@@ -506,7 +518,7 @@ class _RouteEntry:
                 return
             self._stopped = True
             if self.serial:
-                self._queue.put(self._STOP)
+                self._cond.notify_all()
         if self.serial:
             if self._worker is not None and threading.current_thread() is not self._worker:
                 self._worker.join(timeout=5)
@@ -785,23 +797,27 @@ def _write_reply(connection, reply):
 
 
 def _serve_mux_connection(server, connection):
-    connection.settimeout(3)
-    uid = peer_uid(connection)
+    uid = None
     request = None
     target_core = server.core
     refusals = None
     limit = REQUEST_LINE_LIMIT
+    reply = {"ok": False}
     handed_off = False
     try:
+        connection.settimeout(3)
+        uid = peer_uid(connection)
         limit = _core_request_limit(target_core, uid)
         line = _read_request_line(connection, limit)
         if len(line) > limit:
             raise RequestTooLarge
-        if limit > REQUEST_LINE_LIMIT:
-            from .desktop_authority import strict_loads
+        from .desktop_authority import strict_loads
+        try:
             request = strict_loads(line)
-        else:
-            request = decode_envelope(line)
+        except (ValueError, TypeError, RecursionError, UnicodeError) as exc:
+            if limit <= REQUEST_LINE_LIMIT + _MUX_OVERHEAD:
+                raise ProviderDenied('Invalid authority envelope.') from exc
+            raise
         if type(request) is dict and '$ready' in request:
             reply = {"ok": True, "result": target_core.probe_ready(request, uid)}
         else:
@@ -810,9 +826,12 @@ def _serve_mux_connection(server, connection):
             refusals = entry.refusal_log
             request = inner
             route_limit = _core_request_limit(target_core, uid)
-            if len(line) > route_limit + _MUX_OVERHEAD or len(canonical(request).encode()) + 1 > route_limit:
+            inner_bytes = canonical(request).encode() + b"\n"
+            if len(line) > route_limit + _MUX_OVERHEAD or len(inner_bytes) > route_limit:
                 limit = route_limit
                 raise RequestTooLarge
+            if route_limit <= REQUEST_LINE_LIMIT:
+                request = decode_envelope(inner_bytes)
 
             def finish_route():
                 try:

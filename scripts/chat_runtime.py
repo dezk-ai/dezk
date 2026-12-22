@@ -670,7 +670,7 @@ def start_network_observation(experiment, python, runtime, world_root, reader_ui
     def ready():
         process = experiment.processes['network-observation']
         if process_exited(process):
-            raise ProviderDenied('Network observation service exited during startup.')
+            raise ReadinessFailed('Network observation service exited during startup.')
         return require_endpoint_ready(path)
     wait_for(ready, timeout=10)
     return {'NETWORK_OBSERVATION_SOCKET': path, 'NETWORK_OBSERVATION_UID': str(os.geteuid())}
@@ -716,7 +716,7 @@ def start_admin_round_service(experiment, model, audit_socket, django_uid):
     def ready():
         process = experiment.processes['admin-round']
         if process_exited(process):
-            raise RuntimeError('Administrative round service exited during startup.')
+            raise ReadinessFailed('Administrative round service exited during startup.')
         return require_endpoint_ready(path)
     wait_for(ready, timeout=10)
     return {'ADMIN_ROUND_SOCKET': path, 'ADMIN_ROUND_UID': str(uid)}

@@ -1909,6 +1909,7 @@ def plan_further_consumers(further, experiment, consumer_uids, consumer_ids):
             raise EditionRefused(refusal)
         socket = _bot_custody_mux_socket(experiment, '', instance)
         starts[role] = uid, {'effects': {'caller_uid': owner_uids[role]}, 'instance': instance}
+        # Only validates the launch contract; runtime callers use launch_consumer()'s returned targets.
         targets[role] = consumer_target(experiment.root, '', role, uid, consumer_ids[role], socket=socket)
         return targets[role].copy()
 
@@ -1959,9 +1960,12 @@ def launch_consumer(launch, prefix, role, uid, identifier, incarnation, identiti
             effects['content_database'] = content
             descriptors.append(content['profile_fd'])
         descriptors.extend(steps.consumer_descriptors(launch, config, role, uid, capability_scope))
+        use_mux = mux_socket is not None and not descriptors
         if descriptors and mux_socket is not None:
-            raise ProviderDenied('A multiplexed domain consumer cannot receive inherited descriptors.')
-        use_mux = mux_socket is not None
+            # Inherited descriptors require a dedicated subprocess and standalone authority socket.
+            target = consumer_target(experiment.root, prefix, role, uid, identifier, socket=None)
+            config['socket'] = target['socket']
+            sockets = socket_file(target['socket']).parent
         # ADR 0279: the content service's own interpreter. Its environment holds the C build of
         # psycopg 3.3.8, which keeps the GIL off (amendment of 2026-11-11).
         content_python = Path(launch.runtime) / '.venv-content/bin/python'

@@ -98,8 +98,8 @@ class NodeWorldRuntime:
         if os.path.lexists(root/RESTORE_INTENT):
             raise ProviderDenied('Original node restore outcome requires exact inspection.')
         root.mkdir(mode=0o700, exist_ok=True)
-        sockets.mkdir(mode=0o750)
-        os.chown(sockets, -1, group)
+        sockets.mkdir(mode=0o750, exist_ok=mux_socket is not None)
+        os.chown(sockets, os.geteuid() if mux_socket is not None else -1, group)
         sockets.chmod(0o750)
         if mux_socket is not None:
             mux_path = Path(mux_socket)
