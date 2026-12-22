@@ -385,6 +385,86 @@ class CurrentControllerPostgreSQLTests(ServiceDatabaseFixture, TestCase):
                         u_rep1.insert({'event': ev_id, 'request': req_id, 'binding': '{}', 'binding_digest': 'c' * 64, 'status': 'reserved', 'reason': None})
                         u_rep1.outcome(ev_id, req_id, 'completed', 'completed')
                         self.assertEqual(u_rep1.count(), 1)
+                    from .controller_admission_postgresql import _rewrite_controller_execution_sql
+                    self.assertEqual(
+                        _rewrite_controller_execution_sql("SELECT 'link_hosts.install' FROM controller_execution.link_hosts"),
+                        "SELECT 'link_hosts.install' FROM node.controller_execution_link_hosts",
+                    )
+                    self.assertEqual(
+                        _rewrite_controller_execution_sql(
+                            'INSERT INTO controller_execution.link_hosts (store,host,install,budget_mib) '
+                            'VALUES (%s,%s,%s,%s) ON CONFLICT (store,host) DO UPDATE SET budget_mib=EXCLUDED.budget_mib '
+                            'WHERE link_hosts.install=EXCLUDED.install RETURNING host'
+                        ),
+                        'INSERT INTO node.controller_execution_link_hosts (store,host,install,budget_mib) '
+                        'VALUES (%s,%s,%s,%s) ON CONFLICT (store,host) DO UPDATE SET budget_mib=EXCLUDED.budget_mib '
+                        'WHERE controller_execution_link_hosts.install=EXCLUDED.install RETURNING host',
+                    )
+                    ws_id, sub_id = str(uuid4()), str(uuid4())
+                    with psycopg.connect(**(self.params | dict(dbname=u_db))) as pg_upsert_db:
+                        for budget_mib in (4096, 8192):
+                            self.assertEqual(
+                                pg_upsert_db.execute(
+                                    _rewrite_controller_execution_sql(
+                                        'INSERT INTO controller_execution.link_hosts '
+                                        '(store,host,install,join_digest,join_expires_at,join_used,incarnation,budget_mib) '
+                                        'VALUES (%s,%s,%s,NULL,NULL,false,NULL,%s) ON CONFLICT (store,host) DO UPDATE '
+                                        'SET budget_mib=EXCLUDED.budget_mib WHERE link_hosts.install=EXCLUDED.install '
+                                        'RETURNING budget_mib'
+                                    ),
+                                    (u_store_1, 'host-0', 'install-1', budget_mib),
+                                ).fetchone(),
+                                (budget_mib,),
+                            )
+                        for digest in ('a' * 64, 'b' * 64):
+                            self.assertEqual(
+                                pg_upsert_db.execute(
+                                    _rewrite_controller_execution_sql(
+                                        'INSERT INTO controller_execution.link_hosts '
+                                        '(store,host,install,join_digest,join_expires_at,join_used,incarnation) '
+                                        'VALUES (%s,%s,%s,%s,%s,false,NULL) ON CONFLICT (store,host) DO UPDATE '
+                                        'SET join_digest=EXCLUDED.join_digest,join_expires_at=EXCLUDED.join_expires_at,'
+                                        'join_used=false WHERE link_hosts.install=EXCLUDED.install AND '
+                                        '(link_hosts.join_digest IS DISTINCT FROM EXCLUDED.join_digest OR NOT link_hosts.join_used) '
+                                        'RETURNING host'
+                                    ),
+                                    (u_store_1, 'host-1', 'install-1', digest, 160),
+                                ).fetchone(),
+                                ('host-1',),
+                            )
+                        for generation in (1, 2):
+                            self.assertEqual(
+                                pg_upsert_db.execute(
+                                    _rewrite_controller_execution_sql(
+                                        'INSERT INTO controller_execution.link_placements '
+                                        '(store,workspace,host,tenant,subject,size,generation) '
+                                        'VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (store,workspace) DO UPDATE '
+                                        'SET host=EXCLUDED.host,size=EXCLUDED.size,generation=EXCLUDED.generation '
+                                        'WHERE link_placements.tenant=EXCLUDED.tenant '
+                                        'AND link_placements.subject=EXCLUDED.subject RETURNING generation'
+                                    ),
+                                    (u_store_1, ws_id, 'host-0', u_store_1, sub_id, 'small', generation),
+                                ).fetchone(),
+                                (generation,),
+                            )
+                        for dns_used, conn_used in ((2, 3), (5, 1)):
+                            self.assertEqual(
+                                pg_upsert_db.execute(
+                                    _rewrite_controller_execution_sql(
+                                        'INSERT INTO controller_execution.link_egress_records '
+                                        '(store,kind,host,workspace,item,generation,tenant,subject,body,batch,'
+                                        'received_at,dns_used,connection_used) VALUES '
+                                        '(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (store,kind,host,workspace,item) '
+                                        'DO UPDATE SET dns_used=GREATEST(link_egress_records.dns_used,EXCLUDED.dns_used),'
+                                        'connection_used=GREATEST(link_egress_records.connection_used,EXCLUDED.connection_used) '
+                                        'RETURNING dns_used,connection_used'
+                                    ),
+                                    (u_store_1, 'total', 'host-0', ws_id, 'w1', 2, u_store_1, sub_id, '{}', 'b1',
+                                     100, dns_used, conn_used),
+                                ).fetchone(),
+                                (5 if dns_used == 5 else 2, 3),
+                            )
+                        pg_upsert_db.rollback()
                     with _connect(u_rt_1) as r1_raw:
                         self.assertEqual(r1_raw.execute('SELECT count(*) FROM node.controller_execution_turns').fetchone()[0], 1)
                         with self.assertRaises(psycopg.errors.InsufficientPrivilege):

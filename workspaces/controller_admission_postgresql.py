@@ -22,6 +22,9 @@ _CONTROLLER_CHILD_TABLES = tuple(table for table in _CONTROLLER_TABLES if table 
 _CONTROLLER_TABLE_PATTERN = re.compile(
     r"('(?:''|[^'])*')|\bcontroller_execution\.(" + '|'.join(_CONTROLLER_TABLES) + r')\b'
 )
+_CONTROLLER_UPSERT_TARGET_PATTERN = re.compile(
+    r"('(?:''|[^'])*')|(?<![A-Za-z0-9_.])(link_hosts|link_placements|link_egress_records)\."
+)
 
 _UNIFIED_CONTROLLER_EXECUTION_SPEC = UnifiedServiceSchemaSpec(
     target_schema='node',
@@ -76,9 +79,13 @@ _UNIFIED_CONTROLLER_EXECUTION_SPEC = UnifiedServiceSchemaSpec(
 @cache
 def _rewrite_controller_execution_sql(statement):
     """Rewrite legacy ``controller_execution.<table>`` SQL to store-scoped ``node.controller_execution_*``."""
-    return _CONTROLLER_TABLE_PATTERN.sub(
+    rewritten = _CONTROLLER_TABLE_PATTERN.sub(
         lambda match: match.group(1) if match.group(1) is not None else 'node.controller_execution_' + match.group(2),
         statement,
+    )
+    return _CONTROLLER_UPSERT_TARGET_PATTERN.sub(
+        lambda match: match.group(1) if match.group(1) is not None else 'controller_execution_' + match.group(2) + '.',
+        rewritten,
     )
 
 
