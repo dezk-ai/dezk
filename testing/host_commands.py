@@ -35,19 +35,30 @@ def _root_fixture(words):
     return bool(words) and Path(words[0]).name.startswith('python')
 
 
-def host_command(args, executable=None, env=None):
-    """The words of a command that reaches a host tool, or None. A stub that a test puts first on the PATH, or names
-    by its own path, is not a host tool."""
+def _located(program, env, cwd):
+    """The path that subprocess would run, or None. The child looks up a relative path from its own directory."""
+    base = os.path.abspath(os.fsdecode(cwd) if cwd is not None else '.')
+    if '/' in program:
+        found = os.path.join(base, program)
+    else:
+        # The search path of subprocess itself: an environment with no PATH gets the default path of the system.
+        entries = (os.path.join(base, entry) for entry in os.get_exec_path(env))
+        found = shutil.which(program, path=os.pathsep.join(entries))
+    # Only the directory is resolved: a stub can be a link to a tool such as /usr/bin/true.
+    return found and os.path.join(os.path.realpath(os.path.dirname(found)), os.path.basename(found))
+
+
+def host_command(args, executable=None, env=None, cwd=None):
+    """The words of a command that names a host tool, or None. A stub that a test puts first on the PATH, or names by
+    its own path, is not a host tool. A tool that is not installed is one, so a missing patch also fails in CI."""
     if isinstance(args, (str, bytes, os.PathLike)):
         args = [args]
     words = [os.fsdecode(word) for word in args]
     program = os.fsdecode(executable) if executable is not None else words[0] if words else ''
     if Path(program).name not in HOST_COMMANDS:
         return None
-    if '/' not in program:
-        # The search path of subprocess itself: an environment with no PATH gets the default path of the system.
-        program = shutil.which(program, path=os.pathsep.join(os.get_exec_path(env))) or ''
-    if not program.startswith(HOST_DIRECTORIES):
+    located = _located(program, env, cwd)
+    if located is not None and not located.startswith(HOST_DIRECTORIES):
         return None
     if Path(program).name == 'sudo' and _root_fixture(words[1:]):
         return None
@@ -71,7 +82,8 @@ class HostCommandGuard:
                 args = list(args)
             given = signature.bind(process, args, *positional, **options).arguments
             # A shell gets its own program; the text that it runs is not read here.
-            words = None if given.get('shell') else host_command(args, given.get('executable'), given.get('env'))
+            words = None if given.get('shell') else host_command(
+                args, given.get('executable'), given.get('env'), given.get('cwd'))
             if words is not None:
                 message = 'A test ran a host command. Patch it in the test: ' + ' '.join(words)[:300]
                 self.refused.append(message)
@@ -97,6 +109,6 @@ class HostCommandGuard:
             if message not in told:
                 result.addFailure(test, (HostCommandRefused, HostCommandRefused(message), None))
 
-    def report_last(self, result):
-        """Name the refusals of a last class or module teardown, which no test follows."""
-        self.report(result, _ErrorHolder('host commands after the last test'))
+    def report_fixtures(self, result):
+        """Name the refusals of a class or module setup or teardown, before the next test or at the end of the run."""
+        self.report(result, _ErrorHolder('host commands of a class or module setup or teardown'))

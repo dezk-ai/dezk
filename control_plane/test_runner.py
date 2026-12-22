@@ -380,19 +380,20 @@ class ShardedRunner(DiscoverRunner):
         # This changes only how soon a server stops, not what it serves.
         self._serve_poll = socketserver.BaseServer.serve_forever.__defaults__
         socketserver.BaseServer.serve_forever.__defaults__ = (TEST_SERVE_POLL_SECONDS,)
-        # A test may leave state in the audit emitter of an extension that the next test would see. So each
-        # test starts without it, whatever ran before it in its shard.
-        self._start_test = unittest.TestResult.startTest
-
-        def start_test(result, test, start=self._start_test):
-            from tenancy.audit_sink import reset_test_state
-            reset_test_state()
-            return start(result, test)
-        unittest.TestResult.startTest = start_test
         # A test that forgets its patch never stops a service or changes a database of this computer.
         from testing.host_commands import HostCommandGuard
         self._host_commands = HostCommandGuard()
         self._host_commands.install()
+        # A test may leave state in the audit emitter of an extension that the next test would see. So each
+        # test starts without it, whatever ran before it in its shard.
+        self._start_test = unittest.TestResult.startTest
+
+        def start_test(result, test, start=self._start_test, guard=self._host_commands):
+            guard.report_fixtures(result)
+            from tenancy.audit_sink import reset_test_state
+            reset_test_state()
+            return start(result, test)
+        unittest.TestResult.startTest = start_test
         self._stop_test = unittest.TestResult.stopTest
 
         def stop_test(result, test, stop=self._stop_test, guard=self._host_commands):
@@ -402,7 +403,7 @@ class ShardedRunner(DiscoverRunner):
         self._stop_run = unittest.TestResult.stopTestRun
 
         def stop_run(result, stop=self._stop_run, guard=self._host_commands):
-            guard.report_last(result)
+            guard.report_fixtures(result)
             return stop(result)
         unittest.TestResult.stopTestRun = stop_run
 
