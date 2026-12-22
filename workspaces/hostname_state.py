@@ -12,12 +12,19 @@ The credential factory and the lifetime lease of each group come from the root l
 No guest or RPC can construct the tenant context for this port.
 Existing hostname policy and broker methods retain their authorization checks.
 """
-from .runtime_postgresql_schema import generated_service_policy
+from .runtime_postgresql_schema import (
+    UnifiedServiceSchemaSpec,
+    detect_unified_service_schema,
+    generated_service_policy,
+    unified_rls_policies,
+    verify_unified_service_schema_once,
+)
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum, unique
 import fcntl
+from functools import cache
 import hashlib
 from importlib import import_module
 import ipaddress
@@ -993,6 +1000,173 @@ class StateBackend(CheckedServiceRecords):
     refusal=REFUSAL
 
 
+_HOSTNAME_STATE_TABLES = tuple(sorted(_MANIFESTS['state'].COLUMNS, key=len, reverse=True))
+_HOSTNAME_STATE_STORE_TABLES = (
+    'binding_windows',
+    'binding_workspaces',
+    'generations',
+    'node_network_denials',
+    'pruned_generations',
+    'superseded_policies',
+    'superseded_windows',
+    'supervisor',
+)
+_HOSTNAME_STATE_CONFIG_TABLES = (
+    'address_attempts',
+    'allocations',
+    'connection_workspaces',
+    'connections',
+    'dial_attempts',
+    'gateway_attempts',
+    'gateway_events',
+    'mapping_workspaces',
+    'mappings',
+    'routes',
+)
+_HOSTNAME_STATE_TABLE_PATTERN = re.compile(
+    r"('(?:''|[^'])*')|\bhostname_state\.(" + '|'.join(_HOSTNAME_STATE_TABLES) + r')\b'
+)
+
+
+def _hostname_state_rls_policies():
+    policies = list(
+        unified_rls_policies(
+            'hostname_state_configuration',
+            tuple(f'hostname_state_{table}' for table in _HOSTNAME_STATE_STORE_TABLES),
+        )
+    )
+    store_cfg_expr = (
+        '(EXISTS ( SELECT 1 FROM (hostname_state_supervisor sup JOIN hostname_state_configuration cfg '
+        'ON ((cfg.store = sup.store))) WHERE ((cfg.runtime_role = CURRENT_USER) AND '
+        '(sup.namespace = hostname_state_store_configuration.namespace))))'
+    )
+    policies.append((
+        'hostname_state_store_configuration',
+        'hostname_state_store_configuration_role_isolation',
+        'PERMISSIVE',
+        '{public}',
+        'ALL',
+        store_cfg_expr,
+        store_cfg_expr,
+    ))
+    for table in _HOSTNAME_STATE_CONFIG_TABLES:
+        tname = f'hostname_state_{table}'
+        expr = (
+            f'(EXISTS ( SELECT 1 FROM ((hostname_state_store_configuration sc JOIN hostname_state_supervisor sup '
+            f'ON ((sup.namespace = sc.namespace))) JOIN hostname_state_configuration cfg ON ((cfg.store = sup.store))) '
+            f'WHERE ((cfg.runtime_role = CURRENT_USER) AND (sc.identity = {tname}.configuration))))'
+        )
+        policies.append((
+            tname,
+            f'{tname}_role_isolation',
+            'PERMISSIVE',
+            '{public}',
+            'ALL',
+            expr,
+            expr,
+        ))
+    return tuple(sorted(policies))
+
+
+_UNIFIED_HOSTNAME_STATE_SPEC = UnifiedServiceSchemaSpec(
+    target_schema='node',
+    legacy_schema='hostname_state',
+    columns={
+        f'hostname_state_{table}': _MANIFESTS['state'].COLUMNS[table]
+        for table in sorted(_MANIFESTS['state'].COLUMNS)
+    },
+    table_privileges={
+        f'hostname_state_{table}': StateBackend.schema_policy.table_privileges[table]
+        for table in sorted(_MANIFESTS['state'].COLUMNS)
+    },
+    updates={
+        f'hostname_state_{table}': StateBackend.schema_policy.updates[table]
+        for table in sorted(_MANIFESTS['state'].COLUMNS)
+    },
+    policies=_hostname_state_rls_policies(),
+    checked_functions=(
+        'hostname_state_preserve_binding_workspaces_floor',
+        'hostname_state_preserve_configuration',
+        'hostname_state_preserve_connection_workspaces_floor',
+        'hostname_state_preserve_enrollment',
+        'hostname_state_preserve_mapping_workspaces_floor',
+        'hostname_state_preserve_node_network_denials_floor',
+        'hostname_state_preserve_pruned_generations_floor',
+        'hostname_state_preserve_store_configuration',
+        'hostname_state_require_store_kind',
+    ),
+    executable_functions=(),
+    triggers=tuple(
+        sorted(
+            (f'hostname_state_{table}', enabled, f'hostname_state_{proc}', secdef)
+            for table, enabled, proc, secdef in _MANIFESTS['state'].TRIGGERS
+        )
+    ),
+    catalog_fingerprint='4fc1ec59091d64b91a025a3850b622eb76e05e2e22cd9bd75a16fa467fff06b4',
+    refusal=REFUSAL,
+)
+
+
+@cache
+def _rewrite_hostname_state_sql(statement):
+    """Rewrite legacy ``hostname_state.<table>`` SQL to store-scoped ``node.hostname_state_*``."""
+    rewritten = _HOSTNAME_STATE_TABLE_PATTERN.sub(
+        lambda match: match.group(1) if match.group(1) is not None else 'node.hostname_state_' + match.group(2),
+        statement,
+    )
+    return (
+        rewritten
+        .replace(
+            'greatest(node_network_denials.revision,excluded.revision)',
+            'greatest(hostname_state_node_network_denials.revision,excluded.revision)',
+        )
+        .replace(
+            'greatest(pruned_generations.generation,excluded.generation)',
+            'greatest(hostname_state_pruned_generations.generation,excluded.generation)',
+        )
+    )
+
+
+def _hostname_state_is_unified(connect):
+    return detect_unified_service_schema(
+        connect,
+        target_schema='node',
+        target_table='hostname_state_configuration',
+        legacy_schema='hostname_state',
+        legacy_table='configuration',
+        refusal=REFUSAL,
+    )
+
+
+class UnifiedHostnameStateBackend(StateBackend):
+    """Unified ``node.hostname_state_*`` adapter scoped by store RLS."""
+
+    schema_fingerprint = _UNIFIED_HOSTNAME_STATE_SPEC.catalog_fingerprint
+
+    def _connection_schema(self):
+        return 'node'
+
+    def _verify_schema(self, connection):
+        verify_unified_service_schema_once(
+            connection,
+            self.role,
+            _UNIFIED_HOSTNAME_STATE_SPEC,
+            (self.identity, self.store, self.epoch),
+        )
+
+    def _check_binding(self, connection):
+        actual = connection.execute(
+            'SELECT database_identity,store,epoch,schema_version,runtime_role '
+            'FROM node.hostname_state_configuration WHERE store=%s',
+            (self.store,),
+        ).fetchall()
+        if actual != [(self.identity, self.store, self.epoch, self.schema_version, self.role)]:
+            raise ProviderDenied(self.refusal)
+
+    def _prepare_query(self, query):
+        return _rewrite_hostname_state_sql(query)
+
+
 def _records_part(group):
     """The part of a group that an extension gives: its names, its record backend, its closed operation enum, its
     record options and its configuration checks. The state group has none (None); the open edition refuses each
@@ -1038,7 +1212,19 @@ class PostgreSQLHostnameRecords(ScopedQueries):
         self.service=self.schema.replace('_','-')
         if part is not None:
             self._part,self.operations=part,part.operations
-        self.backend=(StateBackend if part is None else part.backend)(connect,**binding)
+            backend_type=part.backend
+        else:
+            try:
+                db_id,st,role,ep=binding['database_identity'],binding['store'],binding['runtime_role'],binding.get('epoch',1)
+                if (str(UUID(db_id))!=db_id or str(UUID(st))!=st or not callable(connect)
+                        or type(ep) is not int or not 1<=ep<2**63
+                        or type(role) is not str or not re.fullmatch('[a-z][a-z0-9_]{0,62}',role)):
+                    raise ValueError
+            except (ValueError,TypeError,AttributeError,KeyError):
+                raise ProviderDenied(REFUSAL) from None
+            unified=connect.is_unified() if isinstance(connect,HostnameConnectionFactory) else _hostname_state_is_unified(connect)
+            backend_type=UnifiedHostnameStateBackend if unified else StateBackend
+        self.backend=backend_type(connect,**binding)
         self.identity,self.store,self.epoch,self.role=(self.backend.identity,self.backend.store,self.backend.epoch,self.backend.role)
         self.scope=scope or str(self.store)
         if type(self.scope) is not str or not self.scope:
@@ -1098,7 +1284,7 @@ class PostgreSQLHostnameRecords(ScopedQueries):
                 if self._execute('SELECT namespace FROM hostname_state.supervisor WHERE namespace=%s FOR UPDATE',(self.scope,)).fetchall()!=[(self.scope,)]:
                     raise ProviderDenied(REFUSAL)
             else:
-                self._execute('SELECT singleton FROM '+self.schema+'.configuration FOR UPDATE').fetchall()
+                self._execute('SELECT singleton FROM '+self.schema+'.configuration WHERE store=%s FOR UPDATE',(self.store,)).fetchall()
         self._active,self._readonly=True,readonly
         try:
             yield
@@ -1177,6 +1363,16 @@ class HostnameConnectionFactory(BoundedServiceConnectionFactory):
         profile=read_hostname_profile(descriptor,group=group,expected_uid=expected_uid)
         super().__init__(profile,expected_uid=expected_uid,application_name='agent-platform-'+_group(group,PROFILE_REFUSAL).service,refusal=PROFILE_REFUSAL)
         hostname_slot_budget(self.budget)
+        self._unified_lock=threading.Lock()
+        self._unified=None
+
+    def is_unified(self):
+        if self.group!='state':
+            return False
+        with self._unified_lock:
+            if self._unified is None:
+                self._unified=_hostname_state_is_unified(self)
+            return self._unified
 
     def open_records(self, kind, *, scope=None):
         p=self.profile

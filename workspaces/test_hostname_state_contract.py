@@ -136,3 +136,22 @@ class HostnameChildWireTests(TestCase):
         for group,options in (('state',dict(kind='supervisor',other_option=1)),('other',dict(kind='supervisor'))):
             with self.subTest(group=group),self.assertRaises(ProviderDenied):
                 PostgreSQLHostnameRecords(connect,group=group,**options,**binding)
+        from .hostname_state import (_HOSTNAME_STATE_CONFIG_TABLES, _HOSTNAME_STATE_STORE_TABLES, _HOLDS_DETAIL,
+                                     _UNIFIED_HOSTNAME_STATE_SPEC, _rewrite_hostname_state_sql)
+        self.assertEqual(len(_UNIFIED_HOSTNAME_STATE_SPEC.columns), 20)
+        self.assertEqual(len(_UNIFIED_HOSTNAME_STATE_SPEC.policies), 20)
+        self.assertEqual(set(_UNIFIED_HOSTNAME_STATE_SPEC.columns),
+                         {'hostname_state_configuration', 'hostname_state_store_configuration',
+                          *(f'hostname_state_{t}' for t in _HOSTNAME_STATE_STORE_TABLES),
+                          *(f'hostname_state_{t}' for t in _HOSTNAME_STATE_CONFIG_TABLES)})
+        self.assertIn("WHERE store=%s AND literal='hostname_state.connections' AND ref=node.hostname_state_connections",
+                      "WHERE store=%s AND literal='hostname_state.connections' AND ref="
+                      + _rewrite_hostname_state_sql('hostname_state.connections'))
+        self.assertEqual(_rewrite_hostname_state_sql(
+            "SELECT * FROM hostname_state.connections JOIN hostname_state.connection_workspaces "
+            "ON greatest(node_network_denials.revision,excluded.revision) > 0 "
+            "AND greatest(pruned_generations.generation,excluded.generation) > 0"),
+            "SELECT * FROM node.hostname_state_connections JOIN node.hostname_state_connection_workspaces "
+            "ON greatest(hostname_state_node_network_denials.revision,excluded.revision) > 0 "
+            "AND greatest(hostname_state_pruned_generations.generation,excluded.generation) > 0")
+        self.assertIn('node.hostname_state_supervisor.namespace', _rewrite_hostname_state_sql(_HOLDS_DETAIL))
