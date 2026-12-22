@@ -3394,7 +3394,7 @@ test('each bot has its own model, picked from the model pill and back to the def
   const picker = page.getByRole('listbox', {name: 'Choose a model'});
   await expect(picker.getByRole('option')).toHaveCount(3);
   await expect(picker).toContainText('Sonnet (default)');
-  await expect(picker).toContainText('$2 in · $10 out per M tokens');
+  await expect(picker).not.toContainText('per M tokens');
   await expect(picker).toContainText('Qwen');
   await expect(picker).not.toContainText('not metered');
   await picker.getByRole('option', {name: /Haiku/}).click();
@@ -3428,6 +3428,9 @@ test('the model picker, Edit bot and the composer line name each model', async (
   await expect(picker.locator('.promptbar-model-row-name')).toHaveText([
     'Custom', 'Haiku', 'Qwen', 'Sonnet (default)',
   ]);
+  await expect(picker.getByRole('option', {name: /Custom/}).locator('.cost-slots.cost-tier-1')).toHaveAttribute('title', /\$0\.50 in · \$1\.50 out per M tokens/);
+  await expect(picker).not.toContainText('per M tokens');
+  await expect(picker.getByRole('option', {name: 'Qwen', exact: true}).locator('.promptbar-model-row-meta')).toBeHidden();
   const promptBodies = picker.locator('.promptbar-model-row-body');
   const promptCount = await promptBodies.count();
   expect(promptCount).toBe(4);
@@ -3442,6 +3445,9 @@ test('the model picker, Edit bot and the composer line name each model', async (
   const listbox = page.getByRole('listbox', {name: 'Model for this agent'});
   await expect(listbox.getByRole('option', {name: /Haiku/})).toContainText('Haiku');
   await expect(listbox.locator('.model-select-option-name')).toHaveText(['Custom', 'Haiku', 'Qwen', 'Sonnet']);
+  await expect(listbox.getByRole('option', {name: /Custom/}).locator('.cost-slots.cost-tier-1')).toHaveAttribute('title', /\$0\.50 in · \$1\.50 out per M tokens/);
+  await expect(listbox).not.toContainText('per M tokens');
+  await expect(listbox.getByRole('option', {name: 'Qwen', exact: true}).locator('.model-select-option-meta')).toBeHidden();
   const menuBox = await listbox.boundingBox();
   expect(menuBox!.width).toBeGreaterThanOrEqual(340);
   const options = listbox.getByRole('option');
@@ -3451,8 +3457,9 @@ test('the model picker, Edit bot and the composer line name each model', async (
   for (let i = 1; i < optBoxes.length; i++) {
     expect(optBoxes[i]!.y).toBeGreaterThanOrEqual(optBoxes[i - 1]!.y + optBoxes[i - 1]!.height - 0.5);
   }
-  const metas = listbox.locator('.model-select-option-meta');
+  const metas = listbox.locator('.model-select-option-meta:visible');
   const metaCount = await metas.count();
+  expect(metaCount).toBe(1);
   for (let i = 0; i < metaCount; i++) {
     const metaBox = await metas.nth(i).boundingBox();
     expect(metaBox!.height).toBeLessThanOrEqual(24);

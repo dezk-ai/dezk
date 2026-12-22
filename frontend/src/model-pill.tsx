@@ -263,10 +263,11 @@ export function useBotPicker(bot: string): ModelPicker | undefined {
  * each takes the model as the server sent it (a model of a list, a model of a page, or the picker of an agent for its
  * current model) and the place of the page. The open pages read no entry of the model, and the open edition has no
  * badge entry, so each place shows nothing.
- * Places with an element: `compact` and `icon` beside a model name, `pill` in the model pill, `detail` before the rates of
- * the chosen model, `line` under a model of Admin, and `note` at the end of the composer line.
+ * Places with an element: `compact` and `icon` beside a model name, `pill` in the model pill, `meta` in the secondary
+ * metadata line of an option row, `detail` before the rates of the chosen model, `line` under a model of Admin, and
+ * `note` at the end of the composer line.
  * Places with text: `option` in a native list, `word` in a title or an accessible name, and `label` in an Admin line. */
-export type BadgePlace = 'compact' | 'icon' | 'pill' | 'detail' | 'line' | 'note' | 'option' | 'word' | 'label';
+export type BadgePlace = 'compact' | 'icon' | 'pill' | 'detail' | 'meta' | 'line' | 'note' | 'option' | 'word' | 'label';
 export type ModelBadge = {render?: (model: unknown, place: BadgePlace) => ReactNode;
   text?: (model: unknown, place: BadgePlace) => string | undefined};
 const badges = () => useSlot('model.badge').map(entry => (entry.data ?? {}) as ModelBadge);
@@ -279,12 +280,13 @@ export function Badge({model, place}: {model: unknown; place: BadgePlace}) {
 }
 /** Fixed 4-slot cost indicator ("$" to "$$$$"): active slots colored by tier, remaining slots dimmed via CSS ::after
  * so DOM text stays "$".."$$$$" while visual width stays aligned across every row and pill. */
-export function CostTier({tier, className = ''}: {tier?: string; className?: string}) {
+export function CostTier({tier, rates, className = ''}: {tier?: string; rates?: ModelChoice['rates']; className?: string}) {
   if (!tier || !/^\${1,4}$/.test(tier)) return tier ? <span className={className || undefined}>{tier}</span> : null;
   const level = tier.length;
   const dim = '$'.repeat(4 - level);
+  const title = `Cost among your company's models: ${level} of 4` + (rates && hasRates(rates) ? ` · ${rateText(rates)}` : '');
   return <span className={`cost-slots cost-tier-${level}${className ? ' ' + className : ''}`}
-    title={`Cost among your company's models: ${level} of 4`}
+    title={title}
     aria-label={`Cost ${level} of 4`}
     data-dim={dim || undefined}>{tier}</span>;
 }
@@ -354,7 +356,7 @@ export function ModelPill() {
             aria-label={labelWithDefault + (badgeText(choice, 'word') ? ', ' + badgeText(choice, 'word') : '')}
             onChange={() => void pick(choice.key)}/>
           {' '}<ModelLogo model={choice.model}/>{labelWithDefault} <Badge model={choice} place="compact"/>
-          {hasRates(choice.rates) && <span className="muted"> · <RateLine rates={choice.rates} tier={choice.tier}/></span>}
+          {choice.tier && <span className="muted"> · <CostTier tier={choice.tier} rates={choice.rates}/></span>}
         </label>;
       })}</div>
       {pending && <p role="status">Saving model choice…</p>}
@@ -546,7 +548,7 @@ export function ModelSelect({
           {selected.key === picker.default && <span className="model-select-default">default</span>}
           <Badge model={selected} place="compact"/>
         </span>
-        {selected.tier && <CostTier tier={selected.tier} className="model-select-tier num"/>}
+        {selected.tier && <CostTier tier={selected.tier} rates={selected.rates} className="model-select-tier num"/>}
       </> : <span className="model-select-placeholder">{placeholder}</span>}
       <svg className={'model-select-chev' + (open ? ' is-open' : '')} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="m6 9 6 6 6-6"/>
@@ -575,9 +577,8 @@ export function ModelSelect({
                 <span className="model-select-option-top">
                   <span className="model-select-option-name" title={item.name || item.label}>{item.name || item.label}</span>
                   {item.key === picker.default && <span className="model-select-default">default</span>}
-                  <Badge model={item} place="compact"/>
                 </span>
-                {hasRates(item.rates) && <span className="model-select-option-meta" title={rateText(item.rates, item.tier)}><RateLine rates={item.rates} tier={item.tier}/></span>}
+                <span className="model-select-option-meta">{item.tier && <CostTier tier={item.tier} rates={item.rates}/>}<Badge model={item} place="meta"/></span>
               </span>
               <span className={'model-select-check' + (isCurrent ? ' on' : '')} aria-hidden="true">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
