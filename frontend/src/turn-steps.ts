@@ -16,7 +16,7 @@ const ACTION_NAMES: Record<string, string> = {
   workspace_notes: 'Workspace notes', memory: 'Notes', project_context: 'Project context', terminal: 'Ran a command',
   'terminal.run': 'Ran a command', read_file: 'Read a file', write_file: 'Wrote a file', patch: 'Edited a file',
   search_files: 'Searched files', execute_code: 'Ran code', web_fetch: 'Read a web page',
-  google_workspace: 'Used Google Workspace', microsoft_365: 'Used Microsoft 365', delegate_task: 'Ran a delegated task',
+  delegate_task: 'Ran a delegated task',
   'browser.navigate': 'Opened a web page', 'browser.click': 'Clicked on the page', browser_click: 'Clicked on the page',
   'browser.type': 'Typed on the page', browser_type: 'Typed on the page', 'browser.snapshot': 'Inspected the page',
   browser_snapshot: 'Inspected the page', browser_vision: 'Analyzed an image', vision_analyze: 'Analyzed an image',
@@ -57,7 +57,6 @@ export const LIVE_NAMES: Record<string, string> = {
   'browser.snapshot': 'Inspecting the page', browser_snapshot: 'Inspecting the page',
   browser_vision: 'Analyzing an image', vision_analyze: 'Analyzing an image',
   web_search: 'Searching the web', web_fetch: 'Reading a web page',
-  google_workspace: 'Using Google Workspace', microsoft_365: 'Using Microsoft 365',
   delegate_task: 'Running a delegated task', tool_search: 'Finding a tool', tool_describe: 'Inspecting a tool',
   file_undo: 'Undoing a file edit',
   'file.show': 'Showing a file', 'page.publish': 'Asking you to share a page', 'app.run': 'Starting an app', todo_list: 'Updating the plan', skill_view: 'Reading a skill'};
