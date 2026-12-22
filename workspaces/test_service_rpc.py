@@ -551,6 +551,32 @@ class HostRpcResponseLimitTests(TestCase):
                             q_core.release.set()
                             srv_q.server_close()
 
+                with self.subTest('mux_reader_admission_cap'):
+                    import socket as _socket
+
+                    cap_mux = Path(directory) / 'cap-mux.sock'
+                    with patch('workspaces.service_rpc.MAX_MUX_READER_INFLIGHT', 2), \
+                            patch('workspaces.service_rpc.MUX_READ_TIMEOUT', 0.2):
+                        srv_cap_mux = serve(f'{cap_mux}#beta', BetaCore(), group=os.getegid())
+                        held = []
+                        try:
+                            for _ in range(2):
+                                conn = _socket.socket(_socket.AF_UNIX)
+                                conn.connect(str(cap_mux))
+                                held.append(conn)
+                            time.sleep(0.05)
+                            with self.assertRaises(ProviderDenied):
+                                rpc(f'{cap_mux}#beta', {'action': 'ping'}, wait=2)
+                            for conn in held:
+                                conn.close()
+                            held.clear()
+                            time.sleep(0.25)
+                            self.assertEqual(rpc(f'{cap_mux}#beta', {'action': 'ping'}, wait=2)['route'], 'beta')
+                        finally:
+                            for conn in held:
+                                conn.close()
+                            srv_cap_mux.server_close()
+
                 # Closing one route keeps remaining routes live and keeps the shared socket bound.
                 srv_alpha.server_close()
                 self.assertIsNone(srv_alpha.refusal_log)
