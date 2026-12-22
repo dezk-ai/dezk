@@ -5,7 +5,7 @@
  * page's elements are injected, so the template page and the standalone
  * application drive the same controller. It holds no desktop authority: the
  * gateway admits, renews and fences every session. */
-import {retry, singleFlight, type ClientError} from './client';
+import {pageCsrf, retry, singleFlight, type ClientError} from './client';
 import {mountDesktopControls, type DesktopControlsState} from './desktop';
 import {createDesktopClipboard} from './desktop/clipboard';
 import {attachDesktopTransport, displayExpiry, sendDesktopShortcut} from './desktop/transport';
@@ -181,7 +181,13 @@ export function startDesktop(page: DesktopPage) {
     watchParked: false,
     watchState: '',
     clipboard: null!,
-    authorize: singleFlight(() => desktopPost<DesktopAuthorization>('/desktop/authorize', page.csrf)),
+    authorize: singleFlight(() => retry(
+      () => desktopPost<DesktopAuthorization>('/desktop/authorize', pageCsrf() || page.csrf),
+      {
+        active: () => !ctx.pageHiding,
+        delay: (error, attempts) => error.status === 429 && attempts < 5 ? 1000 : null,
+      },
+    )),
     updateControls(changes) {
       ctx.desktopState = {...ctx.desktopState, ...changes};
       controls.update(changes);

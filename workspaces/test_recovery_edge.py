@@ -118,3 +118,8 @@ class RecoveryEdgeTests(IsolatedAsyncioTestCase):
         self.assertEqual(refused.headers.get('X-CSRF-Failure'), '1')
         other = await self.client.post('/csrf-other')
         self.assertNotIn('X-CSRF-Failure', other.headers)
+
+    async def test_document_navigation_header_is_forwarded(self):
+        response = await self.client.get('/', headers={'Sec-Fetch-Dest': 'document'})
+        observed = await response.json()
+        self.assertEqual(observed.get('Sec-Fetch-Dest'), 'document')

@@ -1,4 +1,5 @@
 import {test, expect} from '@playwright/test';
+import {clearSharedChatToken, getSharedChatToken, sharedChatAuthorize} from '../src/chat-token';
 import {post, retry, singleFlight} from '../src/client';
 
 // Shared connection helpers in Node, with a synthetic fetch. These check the
@@ -48,9 +49,45 @@ test('sign-in redirects end authorization; server error pages remain transient',
   const unavailable = await withFetch(async () => new Response('<html>unavailable</html>', {status: 503}),
     () => post('/chat/authorize', 'csrf', {authorization: true}).catch(error => error));
   expect(unavailable).toMatchObject({status: 503, signedOut: false});
+  const rateLimited = await withFetch(async () => new Response('Too many parallel requests.', {status: 429, headers: {'Content-Type': 'text/plain'}}),
+    () => post('/chat/authorize', 'csrf', {authorization: true}).catch(error => error));
+  expect(rateLimited).toMatchObject({status: 429, signedOut: false});
+  const csrfRefused = await withFetch(async () => new Response('This page is out of date.', {status: 403, headers: {'Content-Type': 'text/plain'}}),
+    () => post('/chat/authorize', 'csrf', {authorization: true}).catch(error => error));
+  expect(csrfRefused).toMatchObject({status: 403, signedOut: false});
+  const htmlLogin = await withFetch(async () => new Response('<html>login</html>', {status: 200, headers: {'Content-Type': 'text/html'}}),
+    () => post('/chat/authorize', 'csrf', {authorization: true}).catch(error => error));
+  expect(htmlLogin).toMatchObject({status: 401, signedOut: true});
   const redirected = await withFetch(async () => ({status: 200, redirected: true, headers: new Headers()}) as Response,
     () => post('/desktop/authorize', 'csrf', {authorization: true}).catch(error => error));
   expect(redirected).toMatchObject({status: 401, signedOut: true});
+});
+
+test('sharedChatAuthorize coalesces concurrent calls and resets on clearSharedChatToken', async () => {
+  clearSharedChatToken();
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const load = () => {
+    const n = ++calls;
+    return gate.then(() => ({csrf: `token-${n}`, scope: 'scope-a'}));
+  };
+  const first = sharedChatAuthorize(load);
+  const second = sharedChatAuthorize(load);
+  await Promise.resolve();
+  expect(calls).toBe(1);
+  release();
+  expect(await Promise.all([first, second])).toEqual([
+    {csrf: 'token-1', scope: 'scope-a'},
+    {csrf: 'token-1', scope: 'scope-a'},
+  ]);
+  expect(getSharedChatToken()).toBe('token-1');
+  clearSharedChatToken();
+  expect(getSharedChatToken()).toBe('');
+  const third = await sharedChatAuthorize(async () => ({csrf: `token-${++calls}`}));
+  expect(third).toEqual({csrf: 'token-2'});
+  expect(getSharedChatToken()).toBe('token-2');
+  clearSharedChatToken();
 });
 
 test('only caller-selected failures retry and the retry count is bounded', async () => {

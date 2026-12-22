@@ -112,10 +112,21 @@ class SessionLimitTests(SignInTestCase):
         stale, key = self.client.session[AUTH_AT], self.client.session.session_key
         self.client.post(reverse('login'), {'username': 'worker', 'password': 'wrong-password-1'})
         self.assertEqual((self.client.session[AUTH_AT], self.client.session.session_key), (stale, key))
-        # CASA 2.3.3: a sign-in again as the same user restarts the sign-in time under a new session key.
+        # CASA 2.3.3: a sign-in again as the same user restarts the sign-in time under a new session key
+        # and extends the session expiry to the new absolute limit.
+        from datetime import timedelta
+        from django.utils import timezone
+        aged = self.client.session
+        aged.set_expiry(timezone.now() + timedelta(hours=1))
+        aged.save()
         self.sign_in('worker')
         self.assertGreater(self.client.session[AUTH_AT], stale)
         self.assertNotEqual(self.client.session.session_key, key)
+        self.assertAlmostEqual(
+            self.client.session.get_expiry_date().timestamp(),
+            self.client.session[AUTH_AT] + 7 * 86400,
+            delta=2,
+        )
         key = self.client.session.session_key
         self.sign_in('other')
         self.assertNotEqual(self.client.session.session_key, key)

@@ -17,7 +17,7 @@ These are application guards over the Django session; none is a boundary.
 """
 import hashlib
 import hmac
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from functools import wraps
 from urllib.parse import urlencode
 
@@ -199,6 +199,9 @@ def sign_in_again(request, user, method):
     request.session.cycle_key()
     request.session[AUTH_AT] = now
     request.session[AUTH_SEEN] = now
+    from .session_limits import of_session
+    _, absolute = of_session(request.session)
+    request.session.set_expiry(datetime.fromtimestamp(now + absolute, tz=dt_timezone.utc))
     set_method(request, method)
     request.session[START_COMPUTER] = True
     _marked(request, again=True)

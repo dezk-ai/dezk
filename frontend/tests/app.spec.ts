@@ -2397,6 +2397,43 @@ test('startup authorization sign-out keeps the signed-out status and recovery me
   expect(calls).not.toContain('ensure');
 });
 
+test('transient 429 on startup authorize and session limits retries without showing sign-in ended', async ({page}) => {
+  await page.clock.install();
+  let authAttempts = 0;
+  let limitAttempts = 0;
+  let signedOutEvents = 0;
+  await page.addInitScript(() => {
+    window.addEventListener('platform-signed-out', () => { (window as any).__signedOutEvents = ((window as any).__signedOutEvents || 0) + 1; });
+  });
+  await page.route('https://app.test/api/session/limits', route => {
+    if (++limitAttempts === 1) {
+      return route.fulfill({status: 429, contentType: 'text/plain', body: 'Too many parallel requests.'});
+    }
+    return route.fulfill({json: {idle_limit: 28800, idle_remaining: 100, maximum_remaining: 500000}});
+  });
+  await start(page, {
+    chat: action => {
+      if (action === 'authorize' && ++authAttempts === 1) {
+        return {status: 429, text: 'Too many parallel requests.'};
+      }
+      return undefined;
+    },
+  });
+  await expect.poll(() => authAttempts).toBe(1);
+  await expect.poll(() => limitAttempts).toBe(1);
+  await page.clock.runFor(1000);
+  await expect.poll(() => authAttempts).toBe(2);
+  await expect(page.locator('#session-ended-title')).toHaveCount(0);
+  await expect(page.locator('#chat-error')).toBeHidden();
+  await expect(page.locator('#chat-text')).toBeEnabled();
+  await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
+  await page.clock.runFor(5000);
+  await expect.poll(() => limitAttempts).toBe(2);
+  await expect(page.getByRole('alertdialog', {name: 'Are you still there?'})).toBeVisible();
+  signedOutEvents = await page.evaluate(() => (window as any).__signedOutEvents || 0);
+  expect(signedOutEvents).toBe(0);
+});
+
 test('last bot list authentication loss still reports signed out', async ({page}) => {
   await page.addInitScript(([s, id]) => localStorage.setItem(`ap.${s}.bot`, id), [scopeA, rememberedBotId]);
   const fixture = lastBotFixture();

@@ -4,7 +4,7 @@
  * so a member working in chat or on the desktop keeps the session, and a page
  * left alone does not. Background polling never reports. The report grants
  * nothing; Django decides whether the session is still current. */
-import {post} from './client';
+import {pageCsrf, post, type ClientError} from './client';
 
 const INTERVAL_MS = 5 * 60 * 1000;
 // Report at least three times per idle limit, so a shortened limit in a live
@@ -16,10 +16,19 @@ const EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
 export function startActivity(csrf: string, target: Window = window, every = INTERVAL_MS) {
   let last = Date.now();
   let sending = false;
+  let stopped = false;
+  target.addEventListener('platform-signed-out', () => { stopped = true; });
   const report = () => {
-    if (sending || Date.now() - last < every) return;
-    sending = true; last = Date.now();
-    post('/api/session/activity', csrf).catch(() => { /* the next Django request settles it */ })
+    if (stopped || sending || Date.now() - last < every) return;
+    sending = true;
+    const token = (target.document.querySelector('meta[name="platform-activity"]') as HTMLMetaElement | null)?.content
+      || pageCsrf() || csrf;
+    post('/api/session/activity', token)
+      .then(() => { last = Date.now(); })
+      .catch((err: ClientError) => {
+        if (err?.signedOut) stopped = true;
+        else last = Date.now() - every + Math.min(every, 30_000);
+      })
       .finally(() => { sending = false; });
   };
   const watch = (view: Window) => {

@@ -17,13 +17,19 @@ export const clientVersion = (script?.src.match(/chat-[\w-]+\.js/) || ['developm
  * with X-CSRF-Failure gets the current token from /csrf-token and is sent once more. The
  * middleware rejected it before any view ran, so the first attempt changed nothing. */
 const UNSAFE = /^(POST|PUT|PATCH|DELETE)$/i;
-async function freshCsrf(send: typeof fetch): Promise<string> {
-  const response = await send('/csrf-token', {credentials: 'same-origin', cache: 'no-store'});
-  const token = response.ok ? (await response.json().catch(() => ({}))).token : '';
-  if (typeof token !== 'string' || !token) return '';
-  document.querySelector('meta[name="platform-activity"]')?.setAttribute('content', token);
-  document.querySelectorAll<HTMLInputElement>('input[name="csrfmiddlewaretoken"]').forEach(input => { input.value = token; });
-  return token;
+let csrfFlight: Promise<string> | null = null;
+function freshCsrf(send: typeof fetch): Promise<string> {
+  if (!csrfFlight) {
+    csrfFlight = (async () => {
+      const response = await send('/csrf-token', {credentials: 'same-origin', cache: 'no-store'});
+      const token = response.ok ? (await response.json().catch(() => ({}))).token : '';
+      if (typeof token !== 'string' || !token) return '';
+      document.querySelector('meta[name="platform-activity"]')?.setAttribute('content', token);
+      document.querySelectorAll<HTMLInputElement>('input[name="csrfmiddlewaretoken"]').forEach(input => { input.value = token; });
+      return token;
+    })().finally(() => { csrfFlight = null; });
+  }
+  return csrfFlight;
 }
 if (typeof window !== 'undefined' && typeof window.fetch === 'function' && !window.__platformCsrfRetry) {
   window.__platformCsrfRetry = true;
@@ -61,7 +67,8 @@ export async function post<T = unknown>(url: string, token: string,
   }
   if (response.status >= 500) requestServiceProbe();
   const json = (response.headers.get('Content-Type') || '').includes('application/json');
-  const signedOut = response.status === 401 || response.redirected || (authorization && response.status < 500 && !json);
+  const signedOut = response.status === 401 || response.redirected
+    || (authorization && response.status >= 200 && response.status < 300 && !json);
   if (signedOut || !response.ok) {
     throw Object.assign(new Error(signedOut ? 'Your sign-in has ended. Reload this page and sign in again.' : 'Request failed.'),
       {status: signedOut ? 401 : response.status, signedOut}) as ClientError;

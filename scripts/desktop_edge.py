@@ -124,7 +124,7 @@ STREAMING = 'desktop_edge.streaming'
 HANDLED = 'desktop_edge.handled'
 # Application guard, not a network rate limit or security boundary: bound concurrent
 # upstream requests per caller so one burst cannot saturate the WSGI worker pool.
-MAX_CONCURRENT_PER_CALLER = 8
+MAX_CONCURRENT_PER_CALLER = 16
 CALLER_LIMIT_RETRY_SECONDS = '1'
 CALLER_LIMIT_TEXT = 'Too many parallel requests. Wait a moment and try again.'
 STATIC_CONCURRENCY_EXEMPT = ('/static/', '/web-assets/', '/desktop/vendor/')
@@ -357,7 +357,7 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
         vad_match = _VAD_ASSET_PATH.match(request.path)
         is_vad_asset = bool(vad_match and vad_match.group(1) in VAD_ASSET_RESPONSE_LIMITS)
         hashed_vad_request = is_vad_asset and 'm' in request.query
-        allowed = ('Content-Type', 'Cookie', 'Origin', 'Referer', 'X-CSRFToken', 'Accept')
+        allowed = ('Content-Type', 'Cookie', 'Origin', 'Referer', 'X-CSRFToken', 'Accept', 'Sec-Fetch-Dest')
         if public_asset_path and not hashed_vad_request and request.method in ('GET', 'HEAD'):
             allowed += ('If-None-Match', 'If-Modified-Since')
         # A route of the part may read more request headers; no other path gets them.
