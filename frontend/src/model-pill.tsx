@@ -222,7 +222,7 @@ function JobModelField({value, draft, change, disabled}: {value: ModelPicker; dr
       title="The model that this agent's background jobs use. It applies from the next job; a long job that runs now can end early."
       onChange={event => change({...draft, job_model: event.target.value})}>
       <option value="">Same model as this agent</option>
-      {value.choices.map(choice => <option key={choice.key} value={choice.key}>{choice.name || choice.label}{choice.tier ? ` · ${choice.tier}` : ''}</option>)}
+      {value.choices.map(choice => <option key={choice.key} value={choice.key}>{optionText(choice, '')}</option>)}
     </select></label>
     {value.job_choice_dropped && <p className="muted small" role="status">The model you chose for background jobs is no longer allowed, so they use this agent's model.</p>}
   </>;

@@ -8716,6 +8716,8 @@ test('agent switching shows optimistic header on cold load and skips duplicate h
   await page.addScriptTag({content: harness('chat.js')});
   await expect(page.locator('#chat-bot-line')).toHaveText('Alpha Agent');
   await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
+  // A stream that answers only `: current` ends the connecting notice.
+  await expect(page.locator('#chat-status')).toHaveText('Up to date');
   expect(historyReads).toEqual([convA]);
   await expect.poll(() => streamBodies.length).toBeGreaterThanOrEqual(1);
   expect(streamBodies[0]).toMatchObject({conversation: convA, since: `resume-${convA}`});
