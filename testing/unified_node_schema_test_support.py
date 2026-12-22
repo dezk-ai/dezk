@@ -1394,3 +1394,395 @@ def controller_execution_ddl():
         'node.controller_execution_require_repair_capacity(), '
         'node.controller_execution_require_turn_position() FROM PUBLIC',
     )
+
+
+def hostname_state_ddl():
+    """Return DDL statements for unified ``node.hostname_state_*`` tables, functions, and triggers."""
+    cfg_fk = (
+        'FOREIGN KEY (store) REFERENCES node.hostname_state_configuration (store) '
+        'DEFERRABLE INITIALLY DEFERRED'
+    )
+    sup_fk = (
+        'FOREIGN KEY (namespace) REFERENCES node.hostname_state_supervisor (namespace) '
+        'DEFERRABLE INITIALLY DEFERRED'
+    )
+    sc_fk = (
+        'FOREIGN KEY (configuration) REFERENCES node.hostname_state_store_configuration (identity) '
+        'DEFERRABLE INITIALLY DEFERRED'
+    )
+    statements = [
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_configuration ('
+        'singleton BOOLEAN NOT NULL DEFAULT TRUE, '
+        'database_identity UUID NOT NULL, '
+        'store UUID NOT NULL PRIMARY KEY, '
+        'epoch BIGINT NOT NULL, '
+        'schema_version SMALLINT NOT NULL DEFAULT 2, '
+        'runtime_role TEXT NOT NULL, '
+        'CONSTRAINT hs_singleton CHECK (singleton), '
+        'CONSTRAINT hs_epoch CHECK (epoch >= 1), '
+        'CONSTRAINT hs_version CHECK (schema_version = 2)'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_binding_workspaces ('
+        'workspace TEXT NOT NULL, '
+        'tenant TEXT NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'generation_hwm BIGINT NOT NULL, '
+        'binding TEXT NULL, '
+        'state TEXT NOT NULL, '
+        'store UUID NOT NULL, '
+        'PRIMARY KEY (store, workspace), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS node_hs_binding_workspaces_store '
+        'ON node.hostname_state_binding_workspaces (store)',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_binding_windows ('
+        '"window" TEXT NOT NULL, '
+        'workspace TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'binding_digest TEXT NOT NULL, '
+        'store UUID NOT NULL, '
+        'PRIMARY KEY (store, "window"), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS node_hs_binding_windows_store '
+        'ON node.hostname_state_binding_windows (store)',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_generations ('
+        'workspace TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'context_digest TEXT NOT NULL, '
+        'context TEXT NOT NULL, '
+        'policy_digest TEXT NOT NULL, '
+        'policy TEXT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'store UUID NOT NULL, '
+        'PRIMARY KEY (store, workspace, generation), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS node_hs_generations_store '
+        'ON node.hostname_state_generations (store)',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_node_network_denials ('
+        'tenant TEXT NOT NULL, '
+        'revision BIGINT NOT NULL, '
+        'store UUID NOT NULL, '
+        'PRIMARY KEY (store, tenant), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS node_hs_node_network_denials_store '
+        'ON node.hostname_state_node_network_denials (store)',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_pruned_generations ('
+        'workspace TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'store UUID NOT NULL, '
+        'PRIMARY KEY (store, workspace), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS node_hs_pruned_generations_store '
+        'ON node.hostname_state_pruned_generations (store)',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_superseded_policies ('
+        'workspace TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'policy_digest TEXT NOT NULL, '
+        'policy TEXT NOT NULL, '
+        'store UUID NOT NULL, '
+        'PRIMARY KEY (store, workspace, generation, policy_digest), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS node_hs_superseded_policies_store '
+        'ON node.hostname_state_superseded_policies (store)',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_superseded_windows ('
+        '"window" TEXT NOT NULL, '
+        'workspace TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'binding TEXT NOT NULL, '
+        'store UUID NOT NULL, '
+        'PRIMARY KEY (store, "window"), '
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS node_hs_superseded_windows_store '
+        'ON node.hostname_state_superseded_windows (store)',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_supervisor ('
+        'namespace TEXT NOT NULL PRIMARY KEY, '
+        'workspace TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'context TEXT NOT NULL, '
+        'digest TEXT NOT NULL, '
+        'enrollment_digest TEXT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'store UUID NOT NULL, '
+        'enrollment_ack TEXT NULL, '
+        'CONSTRAINT hs_generation_namespace UNIQUE (store, workspace, generation), '
+        'CONSTRAINT hs_generation_positive CHECK (generation >= 1), '
+        "CONSTRAINT hs_supervisor_state CHECK (state IN ('new', 'absent', 'starting', 'ready', 'recovering')), "
+        f'{cfg_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS node_hs_supervisor_store '
+        'ON node.hostname_state_supervisor (store)',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_store_configuration ('
+        'identity TEXT NOT NULL PRIMARY KEY, '
+        'kind TEXT NOT NULL, '
+        'capacity BIGINT NOT NULL, '
+        'ipv4_network TEXT NULL, '
+        'ipv6_network TEXT NULL, '
+        'allocator_context_digest TEXT NULL, '
+        'next_position BIGINT NULL, '
+        'namespace TEXT NOT NULL, '
+        'CONSTRAINT hs_namespace_kind UNIQUE (namespace, kind), '
+        "CONSTRAINT hs_capacity CHECK ((capacity >= 1 AND (kind = 'mapping' OR (capacity <= 65536 AND kind IN "
+        "('allocator', 'address-audit')) OR (capacity <= 1000000 AND kind IN ('connections', 'gateway', "
+        "'gateway-audit', 'passthrough-dialer'))))), "
+        "CONSTRAINT hs_position_kind CHECK (((kind = 'address-audit' AND next_position >= 1 AND next_position "
+        "IS NOT NULL) OR (NOT (kind = 'address-audit') AND next_position IS NULL))), "
+        "CONSTRAINT hs_kind_fields CHECK (((allocator_context_digest IS NULL AND ipv4_network IS NOT NULL AND "
+        "ipv6_network IS NOT NULL AND kind = 'mapping') OR (allocator_context_digest IS NOT NULL AND "
+        "ipv4_network IS NOT NULL AND ipv6_network IS NOT NULL AND kind = 'allocator') OR "
+        "(allocator_context_digest IS NULL AND ipv4_network IS NULL AND ipv6_network IS NULL AND kind IN "
+        "('connections', 'gateway', 'gateway-audit', 'passthrough-dialer', 'address-audit')))), "
+        f'{sup_fk}'
+        ')',
+        'CREATE INDEX IF NOT EXISTS node_hs_store_configuration_ns '
+        'ON node.hostname_state_store_configuration (namespace)',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_mapping_workspaces ('
+        "kind TEXT NOT NULL DEFAULT 'mapping', "
+        'workspace TEXT NOT NULL, '
+        'tenant TEXT NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'generation_hwm BIGINT NOT NULL, '
+        'configuration TEXT NOT NULL, '
+        "CONSTRAINT hs_mapping_workspaces_kind CHECK (kind = 'mapping'), "
+        'PRIMARY KEY (configuration, workspace), '
+        f'{sc_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_routes ('
+        "kind TEXT NOT NULL DEFAULT 'mapping', "
+        'route TEXT NOT NULL, '
+        'mapping_digest TEXT NOT NULL, '
+        'configuration TEXT NOT NULL, '
+        "CONSTRAINT hs_routes_kind CHECK (kind = 'mapping'), "
+        'PRIMARY KEY (configuration, route), '
+        f'{sc_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_mappings ('
+        "kind TEXT NOT NULL DEFAULT 'mapping', "
+        'mapping_digest TEXT NOT NULL, '
+        'workspace TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'route TEXT NOT NULL, '
+        'synthetic_ipv4 TEXT NULL, '
+        'synthetic_ipv6 TEXT NULL, '
+        'body TEXT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'configuration TEXT NOT NULL, '
+        "CONSTRAINT hs_mappings_kind CHECK (kind = 'mapping'), "
+        'CONSTRAINT hs_mappings_synthetic_ipv4 UNIQUE (configuration, synthetic_ipv4), '
+        'CONSTRAINT hs_mappings_synthetic_ipv6 UNIQUE (configuration, synthetic_ipv6), '
+        'PRIMARY KEY (configuration, mapping_digest), '
+        f'{sc_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_gateway_events ('
+        "kind TEXT NOT NULL DEFAULT 'gateway-audit', "
+        'attempt_id TEXT NOT NULL, '
+        'connection_id TEXT NOT NULL, '
+        'workspace TEXT NOT NULL, '
+        'reservation TEXT NOT NULL, '
+        'reservation_digest TEXT NOT NULL, '
+        'binding TEXT NULL, '
+        'binding_digest TEXT NULL, '
+        'state TEXT NOT NULL, '
+        'terminal TEXT NULL, '
+        'terminal_digest TEXT NULL, '
+        'configuration TEXT NOT NULL, '
+        "CONSTRAINT hs_gateway_events_kind CHECK (kind = 'gateway-audit'), "
+        'CONSTRAINT hs_gateway_events_connection_id UNIQUE (configuration, connection_id), '
+        'PRIMARY KEY (configuration, attempt_id), '
+        f'{sc_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_gateway_attempts ('
+        "kind TEXT NOT NULL DEFAULT 'gateway', "
+        'attempt_id TEXT NOT NULL, '
+        'connection_id TEXT NOT NULL, '
+        'workspace TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'body TEXT NULL, '
+        'state TEXT NOT NULL, '
+        'configuration TEXT NOT NULL, '
+        "CONSTRAINT hs_gateway_attempts_kind CHECK (kind = 'gateway'), "
+        'CONSTRAINT hs_gateway_attempts_connection_id UNIQUE (configuration, connection_id), '
+        "CONSTRAINT hs_gateway_body CHECK (((body IS NULL AND state = 'reserved') "
+        "OR (body IS NOT NULL AND NOT (state = 'reserved')))), "
+        'PRIMARY KEY (configuration, attempt_id), '
+        f'{sc_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_dial_attempts ('
+        "kind TEXT NOT NULL DEFAULT 'passthrough-dialer', "
+        'idempotency_key TEXT NOT NULL, '
+        'request TEXT NOT NULL, '
+        'request_digest TEXT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'receipt TEXT NULL, '
+        'close_receipt TEXT NULL, '
+        'configuration TEXT NOT NULL, '
+        "CONSTRAINT hs_dial_attempts_kind CHECK (kind = 'passthrough-dialer'), "
+        'PRIMARY KEY (configuration, idempotency_key), '
+        f'{sc_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_connection_workspaces ('
+        "kind TEXT NOT NULL DEFAULT 'connections', "
+        'workspace TEXT NOT NULL, '
+        'tenant TEXT NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'generation_hwm BIGINT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'configuration TEXT NOT NULL, '
+        "CONSTRAINT hs_connection_workspaces_kind CHECK (kind = 'connections'), "
+        'PRIMARY KEY (configuration, workspace), '
+        f'{sc_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_connections ('
+        "kind TEXT NOT NULL DEFAULT 'connections', "
+        'connection_id TEXT NOT NULL, '
+        'workspace TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'body TEXT NOT NULL, '
+        'state TEXT NOT NULL, '
+        'configuration TEXT NOT NULL, '
+        "CONSTRAINT hs_connections_kind CHECK (kind = 'connections'), "
+        'PRIMARY KEY (configuration, connection_id), '
+        f'{sc_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_allocations ('
+        "kind TEXT NOT NULL DEFAULT 'allocator', "
+        'route TEXT NOT NULL, '
+        'ordinal BIGINT NOT NULL, '
+        'ipv4 TEXT NOT NULL, '
+        'ipv6 TEXT NOT NULL, '
+        'configuration TEXT NOT NULL, '
+        "CONSTRAINT hs_allocations_kind CHECK (kind = 'allocator'), "
+        'CONSTRAINT hs_allocations_ordinal UNIQUE (configuration, ordinal), '
+        'CONSTRAINT hs_allocations_ipv4 UNIQUE (configuration, ipv4), '
+        'CONSTRAINT hs_allocations_ipv6 UNIQUE (configuration, ipv6), '
+        'PRIMARY KEY (configuration, route), '
+        f'{sc_fk}'
+        ')',
+        'CREATE TABLE IF NOT EXISTS node.hostname_state_address_attempts ('
+        "kind TEXT NOT NULL DEFAULT 'address-audit', "
+        'attempt TEXT NOT NULL, '
+        'position BIGINT NOT NULL, '
+        'tenant TEXT NOT NULL, '
+        'subject TEXT NOT NULL, '
+        'workspace TEXT NOT NULL, '
+        'generation BIGINT NOT NULL, '
+        'policy_digest TEXT NOT NULL, '
+        'address TEXT NOT NULL, '
+        'address_class TEXT NOT NULL, '
+        'protocol TEXT NOT NULL, '
+        'port BIGINT NOT NULL, '
+        'rule TEXT NULL, '
+        'decision TEXT NOT NULL, '
+        'reason TEXT NOT NULL, '
+        'started_at BIGINT NOT NULL, '
+        'outcome TEXT NULL, '
+        'bytes BIGINT NULL, '
+        'configuration TEXT NOT NULL, '
+        'CONSTRAINT hs_address_position UNIQUE (configuration, position), '
+        'CONSTRAINT hs_address_positive CHECK (position >= 1), '
+        "CONSTRAINT hs_address_attempts_kind CHECK (kind = 'address-audit'), "
+        'PRIMARY KEY (configuration, attempt), '
+        f'{sc_fk}'
+        ')',
+        'CREATE OR REPLACE FUNCTION node.hostname_state_preserve_configuration() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF ROW(NEW.singleton, NEW.database_identity, NEW.store, NEW.epoch, NEW.schema_version, NEW.runtime_role) '
+        'IS DISTINCT FROM ROW(OLD.singleton, OLD.database_identity, OLD.store, OLD.epoch, OLD.schema_version, OLD.runtime_role) THEN '
+        "RAISE EXCEPTION 'Hostname configuration changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.hostname_state_preserve_store_configuration() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF ROW(NEW.identity, NEW.namespace, NEW.kind, NEW.capacity, NEW.ipv4_network, NEW.ipv6_network, NEW.allocator_context_digest) '
+        'IS DISTINCT FROM ROW(OLD.identity, OLD.namespace, OLD.kind, OLD.capacity, OLD.ipv4_network, OLD.ipv6_network, OLD.allocator_context_digest) '
+        'OR NEW.next_position < OLD.next_position THEN '
+        "RAISE EXCEPTION 'Hostname store binding or floor changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.hostname_state_require_store_kind() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF NOT EXISTS (SELECT 1 FROM node.hostname_state_store_configuration WHERE identity = NEW.configuration AND kind = NEW.kind) THEN '
+        "RAISE EXCEPTION 'Hostname store kind conflicts' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'CREATE OR REPLACE FUNCTION node.hostname_state_preserve_binding_workspaces_floor() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        "BEGIN IF NEW.generation_hwm < OLD.generation_hwm THEN RAISE EXCEPTION 'Hostname floor decreased' USING ERRCODE = '23514'; END IF; RETURN NEW; END; $$",
+        'CREATE OR REPLACE FUNCTION node.hostname_state_preserve_mapping_workspaces_floor() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        "BEGIN IF NEW.generation_hwm < OLD.generation_hwm THEN RAISE EXCEPTION 'Hostname floor decreased' USING ERRCODE = '23514'; END IF; RETURN NEW; END; $$",
+        'CREATE OR REPLACE FUNCTION node.hostname_state_preserve_connection_workspaces_floor() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        "BEGIN IF NEW.generation_hwm < OLD.generation_hwm THEN RAISE EXCEPTION 'Hostname floor decreased' USING ERRCODE = '23514'; END IF; RETURN NEW; END; $$",
+        'CREATE OR REPLACE FUNCTION node.hostname_state_preserve_pruned_generations_floor() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        "BEGIN IF NEW.generation < OLD.generation THEN RAISE EXCEPTION 'Hostname floor decreased' USING ERRCODE = '23514'; END IF; RETURN NEW; END; $$",
+        'CREATE OR REPLACE FUNCTION node.hostname_state_preserve_node_network_denials_floor() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        "BEGIN IF NEW.revision < OLD.revision THEN RAISE EXCEPTION 'Hostname floor decreased' USING ERRCODE = '23514'; END IF; RETURN NEW; END; $$",
+        'CREATE OR REPLACE FUNCTION node.hostname_state_preserve_enrollment() RETURNS trigger '
+        'LANGUAGE plpgsql SET search_path = pg_catalog AS $$ '
+        'BEGIN '
+        'IF OLD.enrollment_ack IS NOT NULL AND NEW.enrollment_ack IS DISTINCT FROM OLD.enrollment_ack THEN '
+        "RAISE EXCEPTION 'Hostname enrollment acknowledgement changed' USING ERRCODE = '23514'; "
+        'END IF; RETURN NEW; END; $$',
+        'DROP TRIGGER IF EXISTS node_hs_preserve_configuration ON node.hostname_state_configuration',
+        'CREATE TRIGGER node_hs_preserve_configuration BEFORE UPDATE ON node.hostname_state_configuration '
+        'FOR EACH ROW EXECUTE FUNCTION node.hostname_state_preserve_configuration()',
+        'DROP TRIGGER IF EXISTS node_hs_preserve_store_configuration ON node.hostname_state_store_configuration',
+        'CREATE TRIGGER node_hs_preserve_store_configuration BEFORE UPDATE ON node.hostname_state_store_configuration '
+        'FOR EACH ROW EXECUTE FUNCTION node.hostname_state_preserve_store_configuration()',
+        'DROP TRIGGER IF EXISTS node_hs_preserve_floor ON node.hostname_state_binding_workspaces',
+        'CREATE TRIGGER node_hs_preserve_floor BEFORE UPDATE ON node.hostname_state_binding_workspaces '
+        'FOR EACH ROW EXECUTE FUNCTION node.hostname_state_preserve_binding_workspaces_floor()',
+        'DROP TRIGGER IF EXISTS node_hs_preserve_floor ON node.hostname_state_mapping_workspaces',
+        'CREATE TRIGGER node_hs_preserve_floor BEFORE UPDATE ON node.hostname_state_mapping_workspaces '
+        'FOR EACH ROW EXECUTE FUNCTION node.hostname_state_preserve_mapping_workspaces_floor()',
+        'DROP TRIGGER IF EXISTS node_hs_preserve_floor ON node.hostname_state_connection_workspaces',
+        'CREATE TRIGGER node_hs_preserve_floor BEFORE UPDATE ON node.hostname_state_connection_workspaces '
+        'FOR EACH ROW EXECUTE FUNCTION node.hostname_state_preserve_connection_workspaces_floor()',
+        'DROP TRIGGER IF EXISTS node_hs_preserve_floor ON node.hostname_state_pruned_generations',
+        'CREATE TRIGGER node_hs_preserve_floor BEFORE UPDATE ON node.hostname_state_pruned_generations '
+        'FOR EACH ROW EXECUTE FUNCTION node.hostname_state_preserve_pruned_generations_floor()',
+        'DROP TRIGGER IF EXISTS node_hs_preserve_floor ON node.hostname_state_node_network_denials',
+        'CREATE TRIGGER node_hs_preserve_floor BEFORE UPDATE ON node.hostname_state_node_network_denials '
+        'FOR EACH ROW EXECUTE FUNCTION node.hostname_state_preserve_node_network_denials_floor()',
+        'DROP TRIGGER IF EXISTS node_hs_preserve_enrollment ON node.hostname_state_supervisor',
+        'CREATE TRIGGER node_hs_preserve_enrollment BEFORE UPDATE ON node.hostname_state_supervisor '
+        'FOR EACH ROW EXECUTE FUNCTION node.hostname_state_preserve_enrollment()',
+    ]
+    for tbl in (
+        'address_attempts',
+        'allocations',
+        'connection_workspaces',
+        'connections',
+        'dial_attempts',
+        'gateway_attempts',
+        'gateway_events',
+        'mapping_workspaces',
+        'mappings',
+        'routes',
+    ):
+        statements.extend((
+            f'DROP TRIGGER IF EXISTS node_hs_require_store_kind ON node.hostname_state_{tbl}',
+            f'CREATE TRIGGER node_hs_require_store_kind BEFORE INSERT OR UPDATE ON node.hostname_state_{tbl} '
+            'FOR EACH ROW EXECUTE FUNCTION node.hostname_state_require_store_kind()',
+        ))
+    statements.append(
+        'REVOKE ALL ON FUNCTION '
+        'node.hostname_state_preserve_binding_workspaces_floor(), '
+        'node.hostname_state_preserve_configuration(), '
+        'node.hostname_state_preserve_connection_workspaces_floor(), '
+        'node.hostname_state_preserve_enrollment(), '
+        'node.hostname_state_preserve_mapping_workspaces_floor(), '
+        'node.hostname_state_preserve_node_network_denials_floor(), '
+        'node.hostname_state_preserve_pruned_generations_floor(), '
+        'node.hostname_state_preserve_store_configuration(), '
+        'node.hostname_state_require_store_kind() FROM PUBLIC'
+    )
+    return tuple(statements)
