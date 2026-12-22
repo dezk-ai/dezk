@@ -184,6 +184,14 @@ class BotGateway:
             raise ProviderDenied('Invalid browser choice.')
         return self.content({'action': 'bot_own_browser', 'cookie': cookie, 'bot': bot, 'on': on})
 
+    def bot_job_spend(self, cookie, bot, micros):
+        """The spend limit of each later background job of the agent, or None for the default (ADR 0316)."""
+        _session(cookie)
+        identifier(bot)
+        if micros is not None and type(micros) is not int:
+            raise ProviderDenied('Invalid job spend limit.')
+        return self.content({'action': 'bot_job_spend', 'cookie': cookie, 'bot': bot, 'micros': micros})
+
     def bot_proposal(self, cookie, proposal):
         """ADR 0052 amendment 2026-10-08: the owner's view of a bot's proposed instructions."""
         _session(cookie)

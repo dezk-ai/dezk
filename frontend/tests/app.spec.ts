@@ -1427,11 +1427,13 @@ test('ADR 0202: Cancel removes a draft and Edit opens it beside the chat without
 
 test('bot settings opens the right edit pane and its confirmation fits a narrow webview', async ({page}) => {
   await page.setViewportSize({width: 390, height: 680});
-  const browserChoices: [string, boolean][] = [];
+  const browserChoices: [string, boolean][] = [], spendChoices: (number | null)[] = [];
   await start(page, {chat: (action: string, body: any) => {
     if (action === 'bot_own_browser') { browserChoices.push([body.bot, body.on]); return {json: {id: bot, own_browser: body.on}}; }
+    if (action === 'bot_job_spend') { spendChoices.push(body.micros); return {json: {id: bot, job_spend_micros: body.micros}}; }
     return action === 'bots' ? {json: [
-      {id: bot, name: 'Research', instructions: 'Cite sources.', own_browser: browserChoices.at(-1)?.[1] === true},
+      {id: bot, name: 'Research', instructions: 'Cite sources.', own_browser: browserChoices.at(-1)?.[1] === true,
+        job_spend_micros: spendChoices.at(-1) ?? null},
     ]} : undefined;
   }});
   await page.getByRole('button', {name: /^Agent menu/}).click();
@@ -1455,6 +1457,19 @@ test('bot settings opens the right edit pane and its confirmation fits a narrow 
   await pane.getByRole('button', {name: 'Save agent'}).click();
   await expect(pane.locator('.bot-save-bar').getByRole('status')).toHaveText('Saved');
   expect(browserChoices).toEqual([[bot, true]]);
+  // ADR 0316: the spend limit of each background job; the default is sent as null.
+  const spend = pane.getByRole('combobox', {name: 'Spend limit for each background job'});
+  await expect(spend.locator('option')).toHaveText(['$1 (default)', '$0.50', '$2', '$5', '$10', '$20']);
+  await expect(spend).toHaveValue('');
+  for (const [option, sent] of [['$5', 5_000_000], ['$1 (default)', null]] as const) {
+    await spend.selectOption({label: option});
+    await pane.getByRole('button', {name: 'Save agent'}).click();
+    await expect(pane.locator('.bot-save-bar').getByRole('status')).toHaveText('Saved');
+    expect(spendChoices.at(-1)).toBe(sent);
+    await expect(spend.locator('option:checked')).toHaveText(option);
+  }
+  expect(spendChoices).toHaveLength(2);
+  expect(browserChoices).toHaveLength(1);
   await pane.locator('.bot-danger-zone summary').click();
   await pane.locator('.bot-danger-zone button').click();
   const confirm = page.getByRole('dialog', {name: 'Delete Research?'});

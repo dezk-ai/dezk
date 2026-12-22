@@ -703,4 +703,8 @@ CREATE INDEX "agent_job_report_turn" ON "agent_jobs" ("report_turn");
 -- Create constraint agent_job_report_states on model agentjob
 --
 ALTER TABLE "agent_jobs" ADD CONSTRAINT "agent_job_report_states" CHECK ((("report" IS NULL AND "report_turn" IS NULL) OR ("ended" IS NOT NULL AND "report" IN ('pending', 'delivered', 'undeliverable'))));
+--
+-- Add field job_spend_micros to bot
+--
+ALTER TABLE "bots" ADD COLUMN "job_spend_micros" bigint NULL;
 COMMIT;

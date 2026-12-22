@@ -251,6 +251,9 @@ class BotAndSkillMixin:
         elif action == 'bot_own_browser':
             # ADR 0300 amendment, rule A4: the agent's later automated turns use its own session.
             result = self.bots.set_own_browser(owner, request['bot'], request['on'])
+        elif action == 'bot_job_spend':
+            # ADR 0316: the agent's later background jobs get this spend limit.
+            result = self.bots.set_job_spend(owner, request['bot'], request['micros'])
         elif action == 'bot_delete':
             result = self.bots.delete(owner, request['bot'])
             if self.schedules is not None:

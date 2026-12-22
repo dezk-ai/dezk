@@ -1389,8 +1389,12 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             job_call, tasks = str(uuid4()), [{'goal': 'Read the logs.'}, {'goal': 'Count the files.', 'context': 'In /w.'}]
             start = lambda call=job_call, tasks=tasks: self.model.content(
                 grant, 'agent.job', schema=1, round=1, call=call, tasks=tasks)
+            # The jobs keep the spend limit that the agent had at the call; a later change is for later jobs.
+            agent = service.content.bots.default(grant['owner'], platform_version=self.context['bot_version'])
+            service.content.bots.set_job_spend(grant['owner'], agent, 2_000_000)
             queued = start()
             self.assertEqual((queued['status'], [item['task_index'] for item in queued['jobs']]), ('queued', [0, 1]))
+            service.content.bots.set_job_spend(grant['owner'], agent, None)
             self.assertEqual(start(), queued)
             jobs = [item['job'] for item in queued['jobs']]
             job_rows = lambda: {row[0]: tuple(row[1:]) for row in self.content_rows(
@@ -1406,8 +1410,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             woken = host('job.wake', id=jobs[1])
             self.assertEqual(host('job.wake', id=jobs[1]), woken)
             self.assertEqual((woken['conversation'], woken['message']), job_rows()[jobs[1]][1:3])
-            self.assertEqual((woken['origin_conversation'], woken['session_digest'], woken['limits']['run_seconds']),
-                             (conversation, authority, 1800))
+            self.assertEqual((woken['origin_conversation'], woken['session_digest'], woken['limits']['run_seconds'],
+                              woken['limits']['spend_micros']), (conversation, authority, 1800, 2_000_000))
             self.assertNotEqual(woken['conversation'], conversation)
             # The host reads from the run's conversation that it is a job's, and selects the model of the agent's jobs.
             facts = lambda item: service.handle({'action': 'run.bot', 'owner': grant['owner'], 'conversation': item}, 300)
@@ -1415,7 +1419,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             # The job's turn context names its spend limit and the end of its run time, counted from the content
             # service's creation, which the wake gives the host; another member's turn has none.
             self.assertEqual(service._job_bounds(grant['owner'], woken['message']),
-                             {'job_deadline': woken['created'] + 1800, 'job_spend': 1_000_000})
+                             {'job_deadline': woken['created'] + 1800, 'job_spend': 2_000_000})
             self.assertEqual(service._job_bounds({**grant['owner'], 'subject': str(uuid4())}, woken['message']), {})
             self.assertNotIn(woken['conversation'], [item.get('id', item.get('conversation')) for item in self.user('conversations')])
             # The member's history refuses the hidden conversation; the store holds the job's task turn.
@@ -5024,6 +5028,10 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
         with self.assertRaises(ProviderDenied):
             self.user('bot_own_browser', bot=poet['id'], on='yes')
         self.user('bot_own_browser', bot=poet['id'], on=False)
+        self.assertEqual(self.user('bot_job_spend', bot=poet['id'], micros=5_000_000),
+                         {'id': poet['id'], 'job_spend_micros': 5_000_000})
+        with self.assertRaises(ProviderDenied):
+            self.user('bot_job_spend', bot=poet['id'], micros='5')
         self.assertEqual(run_bot(poem), named(poet['id'], 'Poet'))
         for denied in (lambda: run_bot(poem, owner={**a1['owner'], 'subject': str(uuid4())}),
                        lambda: run_bot(poem, uid=400), lambda: run_bot('not-a-conversation')):

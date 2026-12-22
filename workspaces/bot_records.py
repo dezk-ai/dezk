@@ -42,11 +42,11 @@ class BotOperation(Enum):
     LIST_SELECT = (
         'SELECT b.id, b.subject, b.is_default, b.suspended, b.current_version, v.name, v.instructions, '
         'v.tools, v.catalog_skills,\n                   0 AS shared, b.created AS created, b.icon AS icon, '
-        'b.kind AS kind, b.own_browser AS own_browser\n            FROM bots b JOIN bot_versions v ON v.id = b.current_version\n           '
+        'b.kind AS kind, b.own_browser AS own_browser, b.job_spend_micros AS job_spend_micros\n            FROM bots b JOIN bot_versions v ON v.id = b.current_version\n           '
         ' WHERE b.tenant=%s AND b.subject=%s AND b.deleted IS NULL\n            UNION ALL\n            '
         'SELECT b.id, b.subject, b.is_default, b.suspended, b.current_version, v.name, v.instructions, '
         'v.tools, v.catalog_skills, 1 AS shared, b.created AS created, b.icon AS icon, b.kind AS kind, '
-        'b.own_browser AS own_browser\n      '
+        'b.own_browser AS own_browser, b.job_spend_micros AS job_spend_micros\n      '
         '      FROM bot_shares s JOIN bots b ON b.id = s.bot JOIN bot_versions v ON v.id = '
         'b.current_version\n            WHERE s.subject=%s AND s.revoked IS NULL AND b.tenant=%s AND '
         'b.deleted IS NULL AND b.kind IS NULL\n            ORDER BY shared, is_default DESC, created')
@@ -68,6 +68,7 @@ class BotOperation(Enum):
     UPDATE_UPDATE = 'UPDATE bots SET icon=%s WHERE id=%s'
     UPDATE_UPDATE_2 = 'UPDATE bots SET current_version=%s WHERE id=%s'
     OWN_BROWSER_UPDATE = 'UPDATE bots SET own_browser=%s WHERE id=%s'
+    JOB_SPEND_UPDATE = 'UPDATE bots SET job_spend_micros=%s WHERE id=%s'
     PROPOSE_INSTRUCTIONS_UPDATE = (
         "UPDATE bot_instruction_proposals SET state='superseded', decided=%s\n                WHERE bot=%s "
         "AND state='pending' ")

@@ -75,6 +75,7 @@ class DispatchMixin:
         'bot_delete': (frozenset({'action', 'cookie', 'bot'}),),
         'bot_catalog_skills': (frozenset({'action', 'cookie', 'bot', 'on'}),),
         'bot_own_browser': (frozenset({'action', 'cookie', 'bot', 'on'}),),
+        'bot_job_spend': (frozenset({'action', 'cookie', 'bot', 'micros'}),),
         'bot_proposal': (frozenset({'action', 'cookie', 'proposal'}),),
         'bot_proposal_decide': (frozenset({'action', 'cookie', 'proposal', 'decision'}),),
         'bot_share': (frozenset({'action', 'cookie', 'bot', 'subject'}),),
@@ -161,7 +162,7 @@ class DispatchMixin:
         **{name: 'assistant_page_action' for name in (
             'assistant_calls', 'assistant_result', 'assistant_unavailable')},
         **{name: '_handle_bot_action' for name in (
-            'bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_delete',
+            'bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_job_spend', 'bot_delete',
             'bot_share', 'bot_unshare', 'turn_bot', 'bot_proposal', 'bot_proposal_decide')},
         **{name: '_handle_schedule_action' for name in (
             'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_room',
