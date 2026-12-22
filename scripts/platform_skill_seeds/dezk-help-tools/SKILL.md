@@ -3,7 +3,7 @@ name: dezk-help-tools
 description: "Agent tools in Dezk: what each tool does, which tools run and which ask for approval, Approve and Deny, saved approvals, connecting accounts and tool servers (MCP), and the Steps of a reply. Use for any question about what an agent can use or do."
 license: MIT
 metadata:
-  version: "1.29.0"
+  version: "1.29.1"
   author: Dezk
   dezk:
     edition: open
@@ -81,8 +81,8 @@ While an agent works, a bar under your message moves with each step and shows th
 Beside it you see what the agent does now, and under it the last three steps.
 Each tool adds a mark; the arrow shows every step.
 The red Stop beside the message box stops the agent.
-After the reply, its arrow shows the step count, such as 3 steps, each tool, and each approval card with its result.
+After the reply, its arrow shows the count, such as 3 tool calls, each tool, and each approval card with its result.
 The Simple layout calls Steps Details.
-No step count means no tool.
-A step marked "the agent said it did this; not confirmed" was not seen by Dezk.
+No count means no tool.
+A step marked (unconfirmed) is what the agent said it did; Dezk did not see it.
 Check the Steps or the result before you say a change was made.
