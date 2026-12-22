@@ -41,7 +41,7 @@ CONCURRENT_READ_ONLY_TOOLS = frozenset({
 })
 # ADR 0316 section 3: the result of a background call on a turn that starts no job.
 BACKGROUND_REFUSED = {'status': 'refused', 'reason': 'background-unavailable',
-                      'note': 'Background jobs are not available here. Run the task in this turn with background false.'}
+                      'note': 'Background jobs are not available here. Run the task in this turn without background.'}
 
 
 def background_call(call, default=False):
@@ -124,7 +124,8 @@ class TurnLoop:
         # ADR 0316 section 3: ``run_background(call, round)`` starts the jobs of a background delegate_task call
         # and returns the handle; None where this turn starts no job.
         self.run_background = run_background
-        self.background_default = background_default is True  # ADR 0316 amendment of 2026-12-22
+        # ADR 0316 amendment of 2026-12-22; a turn that starts no job has no such default.
+        self.background_default = run_background is not None and background_default is True
         self.host_called = host_called or (lambda _name: False)  # ADR 0263: the host runs this tool itself.
         # The broker's bound limit; the guest's turn event names at most two.
         self.correction_limit = turn.get('correction_limit', 1) if correction_limit is None else correction_limit
