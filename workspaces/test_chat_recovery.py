@@ -661,11 +661,11 @@ class DrainTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertEqual((self.host.turn_threads, self.host.admitting), ({turn: admitting}, turn))
         # ADR 0316: a persistent host that runs several turns offers background jobs on an image that serves several
         # turns, unless its operator turned them off; a host of one turn or another image offers none.
-        offered, able = [], {'image': 'able'}
+        offered, able, kind = [], {'image': 'able'}, type(self.host)  # An extension's host is a subclass.
         for setting, turns, state in ((None, None, able), ('1', None, able), ('0', None, able), (None, 1, able),
                                       (None, None, {'image': 'old'}), (None, None, {})):
-            with patch.object(ChatHost, 'persistent', True), patch.object(self.host, 'max_agent_turns', turns), \
-                    patch.object(ChatHost, 'computer', Mock(inspect=Mock(return_value=state))), \
+            with patch.object(kind, 'persistent', True), patch.object(self.host, 'max_agent_turns', turns), \
+                    patch.object(kind, 'computer', Mock(inspect=Mock(return_value=state))), \
                     patch('workspaces.worker_assembly.parallel_turns_image', lambda image: image == 'able'), \
                     patch('scripts.chat_host.dezk_env.get', return_value=setting):
                 offered.append(self.host.background_jobs_offered())
