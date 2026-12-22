@@ -547,7 +547,8 @@ class ConsumerConfigTests(TestCase):
         self.assertEqual(mux_config['effects']['catalog_authoring']['registry'], '/run-root/run/registry/domain.sock#endpoint-registry')
         self.assertEqual(mux_config['effects']['company_skills']['registry'], '/run-root/run/registry/domain.sock#endpoint-registry')
         self.assertEqual(mux_config['effects']['egress_requests']['registry'], '/run-root/run/registry/domain.sock#endpoint-registry')
-        with patch('workspaces.service_domain.selected_domains', return_value=SimpleNamespace(has=lambda d: d == 'custody')):
+        with patch('workspaces.service_domain.selected_domains', return_value=SimpleNamespace(has=lambda d: d == 'custody')), \
+                patch('scripts.connector_demo_fixture.selected_domains', return_value=SimpleNamespace(has=lambda d: d == 'custody')):
             custody_exp = SimpleNamespace(root=root)
             self.assertEqual(demo_runtime._bot_custody_mux_socket(custody_exp, '', ('custody', 'bot-custody')),
                              '/run-root/run/custody/domain.sock#bot-custody')

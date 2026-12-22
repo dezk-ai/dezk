@@ -1839,6 +1839,10 @@ def consumer_target(root, prefix, role, uid, identifier, *, socket=None):
 def _bot_custody_mux_socket(experiment, prefix, instance):
     if instance is None or instance[0] != 'custody':
         return None
+    steps = getattr(experiment, 'start_steps', None)
+    separate = getattr(steps, 'separate_custody_consumer', None)
+    if callable(separate) and separate():
+        return None
     from workspaces.service_domain import selected_domains
     domains = selected_domains(experiment)
     if domains is None or not domains.has('custody'):
@@ -1955,6 +1959,7 @@ def launch_consumer(launch, prefix, role, uid, identifier, incarnation, identiti
             effects['content_database'] = content
             descriptors.append(content['profile_fd'])
         descriptors.extend(steps.consumer_descriptors(launch, config, role, uid, capability_scope))
+        use_mux = mux_socket is not None and not descriptors
         if descriptors and mux_socket is not None:
             # A consumer that receives descriptors runs in its own subprocess and binds its standalone socket.
             target = consumer_target(experiment.root, prefix, role, uid, identifier, socket=None)
@@ -1973,7 +1978,7 @@ def launch_consumer(launch, prefix, role, uid, identifier, incarnation, identiti
             config['effects']['threads'] = int(threads)
         directory.mkdir(mode=0o700)
         os.chown(directory, uid, uid)
-        sockets.mkdir(mode=0o750, exist_ok=True)
+        sockets.mkdir(mode=0o750, exist_ok=use_mux)
         os.chown(sockets, uid, experiment.custody_uid)
         path = experiment.root / (prefix + role + '.json')
         private_file(path, json.dumps(config).encode())

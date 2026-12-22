@@ -359,57 +359,102 @@ class HostRpcResponseLimitTests(TestCase):
                 self.assertIn('Denied on alpha.', (root / 'a-refusals.log').read_text())
                 self.assertIn('Denied on beta.', (root / 'b-refusals.log').read_text())
 
-                with patch('workspaces.service_rpc.rpc',
-                           side_effect=lambda p, req, **kw: {'ready': False} if False else (_ for _ in ()).throw(
-                               ProviderDenied('Host service denied the operation.'))):
+                with self.subTest('refused_readiness_caller'):
+                    with patch('workspaces.service_rpc.rpc',
+                               side_effect=ProviderDenied('Host service denied the operation.')):
+                        with self.assertRaises(ProviderDenied):
+                            endpoint_ready(beta_ep)
                     with self.assertRaises(ProviderDenied):
-                        endpoint_ready(beta_ep)
-                with self.assertRaises(ProviderDenied):
-                    srv_beta._shared.mux.probe_ready({'$route': 'beta', '$ready': True}, os.geteuid() + 1)
+                        srv_beta._shared.mux.probe_ready({'$route': 'beta', '$ready': True}, os.geteuid() + 1)
 
-                from concurrent.futures import ThreadPoolExecutor
-                import threading as _threading
+                with self.subTest('serial_route_and_maintain'):
+                    from concurrent.futures import ThreadPoolExecutor
+                    import threading as _threading
 
-                class SlowSerialCore:
-                    def __init__(self):
-                        self.threads = set()
-                        self.active = 0
-                        self.max_active = 0
-                        self.maintains = 0
+                    class SlowSerialCore:
+                        def __init__(self):
+                            self.threads = set()
+                            self.active = 0
+                            self.max_active = 0
+                            self.maintains = 0
+                            self.entered = _threading.Event()
+                            self.release = _threading.Event()
 
-                    def handle(self, request, uid):
-                        self.threads.add(_threading.get_ident())
-                        self.active += 1
-                        self.max_active = max(self.max_active, self.active)
-                        time.sleep(0.02)
-                        self.active -= 1
-                        return {'seq': request['seq']}
+                        def handle(self, request, uid):
+                            self.threads.add(_threading.get_ident())
+                            if request.get('action') == 'hold':
+                                self.entered.set()
+                                self.release.wait(2)
+                                return {'held': True}
+                            self.active += 1
+                            self.max_active = max(self.max_active, self.active)
+                            time.sleep(0.02)
+                            self.active -= 1
+                            return {'seq': request['seq']}
 
-                    def maintain(self):
-                        self.threads.add(_threading.get_ident())
-                        self.maintains += 1
-                        self.active += 1
-                        self.max_active = max(self.max_active, self.active)
-                        time.sleep(0.01)
-                        self.active -= 1
+                        def maintain(self):
+                            self.threads.add(_threading.get_ident())
+                            self.maintains += 1
+                            self.active += 1
+                            self.max_active = max(self.max_active, self.active)
+                            time.sleep(0.01)
+                            self.active -= 1
 
-                serial_core = SlowSerialCore()
-                srv_serial = serve(f'{mux_path}#serial', serial_core, group=os.getegid(), threads=None)
-                try:
-                    with ThreadPoolExecutor(max_workers=10) as pool:
-                        futs = [pool.submit(rpc, f'{mux_path}#serial', {'seq': idx}) for idx in range(10)]
-                        srv_serial._shared.mux.maintain()
-                        results = [fut.result() for fut in futs]
-                    self.assertEqual([r['seq'] for r in results], list(range(10)))
-                    for _ in range(10):
-                        if serial_core.maintains:
-                            break
-                        time.sleep(0.02)
-                    self.assertEqual(serial_core.max_active, 1)
-                    self.assertEqual(len(serial_core.threads), 1)
-                    self.assertGreaterEqual(serial_core.maintains, 1)
-                finally:
-                    srv_serial.server_close()
+                    serial_core = SlowSerialCore()
+                    srv_serial = serve(f'{mux_path}#serial', serial_core, group=os.getegid(), threads=None)
+                    try:
+                        with ThreadPoolExecutor(max_workers=12) as pool:
+                            hold_fut = pool.submit(rpc, f'{mux_path}#serial', {'action': 'hold'})
+                            self.assertTrue(serial_core.entered.wait(1))
+                            # While serial route is blocked, sibling route answers immediately.
+                            self.assertEqual(rpc(beta_ep, {'action': 'ping'})['route'], 'beta')
+                            serial_core.release.set()
+                            self.assertEqual(hold_fut.result(), {'held': True})
+                            futs = [pool.submit(rpc, f'{mux_path}#serial', {'seq': idx}) for idx in range(10)]
+                            srv_serial._shared.mux.maintain()
+                            results = [fut.result() for fut in futs]
+                        self.assertEqual([r['seq'] for r in results], list(range(10)))
+                        for _ in range(10):
+                            if serial_core.maintains:
+                                break
+                            time.sleep(0.02)
+                        self.assertEqual(serial_core.max_active, 1)
+                        self.assertEqual(len(serial_core.threads), 1)
+                        self.assertGreaterEqual(serial_core.maintains, 1)
+                    finally:
+                        serial_core.release.set()
+                        srv_serial.server_close()
+
+                with self.subTest('pooled_route_thread_cap'):
+                    from concurrent.futures import ThreadPoolExecutor
+                    import threading as _threading
+
+                    class CapPooledCore:
+                        def __init__(self):
+                            self.lock = _threading.Lock()
+                            self.active = 0
+                            self.max_active = 0
+
+                        def handle(self, request, uid):
+                            with self.lock:
+                                self.active += 1
+                                self.max_active = max(self.max_active, self.active)
+                            try:
+                                time.sleep(0.03)
+                                return {'ok': request['idx']}
+                            finally:
+                                with self.lock:
+                                    self.active -= 1
+
+                    cap_core = CapPooledCore()
+                    srv_cap = serve(f'{mux_path}#capped', cap_core, group=os.getegid(), threads=2)
+                    try:
+                        with ThreadPoolExecutor(max_workers=6) as pool:
+                            res = list(pool.map(lambda i: rpc(f'{mux_path}#capped', {'idx': i}), range(6)))
+                        self.assertEqual([r['ok'] for r in res], list(range(6)))
+                        self.assertLessEqual(cap_core.max_active, 2)
+                    finally:
+                        srv_cap.server_close()
 
                 # Closing one route keeps remaining routes live and keeps the shared socket bound.
                 srv_alpha.server_close()

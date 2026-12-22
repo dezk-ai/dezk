@@ -109,7 +109,8 @@ class NodeWorldRuntime:
             node_socket = f'{mux_path}#node'
             dispatch_socket = f'{mux_path}#dispatch'
             wake_socket = f'{mux_path}#wake'
-            changes_socket = f'{mux_path}#changes'
+            # The feed has its own socket so a poll never waits behind checks.
+            changes_socket = str(sockets / 'changes.sock')
         else:
             node_socket = str(sockets / 'node.sock')
             dispatch_socket = str(sockets / 'dispatch.sock')

@@ -338,48 +338,126 @@ def _core_request_limit(core, uid):
     return limit
 
 
+def _format_exception_reply(target_core, uid, request, exc, limit, refusals):
+    if isinstance(exc, ProviderDenied):
+        # A denial's text is a fixed host string naming the rule; the caller
+        # only ever sees ok=false, so the service journal is where it lives.
+        # Never log request bodies, key bytes, or upstream exception payloads.
+        from .denials import from_exception
+        detail = from_exception(exc)
+        # The closed code for the caller, and the fixed rule text for the
+        # operator: a final denial after a freshness lapse could not be
+        # named from the code alone (2026-09-18).
+        line = _denial_line(type(target_core).__name__, uid,
+                            request.get("action") if isinstance(request, dict) else None,
+                            detail, str(exc)[:120])
+        if line is not None:
+            print(line, file=sys.stderr, flush=True)
+        if refusals is not None:
+            refusals.refused(uid, request, exc, detail)
+        # A freshness lapse raised here, or relayed from a service this one
+        # called, stays retryable across the hop.
+        transient = isinstance(exc, FreshnessUnavailable) or getattr(exc, 'retryable', False) is True
+        reply = {"ok": False, "retry": True} if transient else {"ok": False}
+        reply["diagnostic"] = detail
+        return reply
+    # A store's own error text ("database is locked", a schema
+    # mismatch) names the host's condition, never a payload; every
+    # other exception stays a class name (2026-09-14: a reopened
+    # world's concurrent content calls failed with nothing but
+    # "OperationalError" to go on).
+    detail = ''
+    if type(exc).__module__ == 'sqlite3':
+        detail = ': ' + str(exc)[:120]
+    elif isinstance(exc, RequestTooLarge):
+        detail = f': request-too-large limit={limit}'
+    # The raise site, function names and lines only (as the worker's
+    # own report keeps them): a bare "TypeError" on a content append
+    # could not be placed (seed 30 on iteration 48, 2026-09-19).
+    import traceback
+    frames = ' '.join(f'{frame.name}:{frame.lineno}' for frame in traceback.extract_tb(exc.__traceback__)[-6:])
+    action = request.get("action") if isinstance(request, dict) else None
+    print(f"{time.strftime('%H:%M:%S')} {type(target_core).__name__} failed uid={uid} action={str(action)[:32]}: "
+          f"{type(exc).__name__}{detail} frames={frames}", file=sys.stderr, flush=True)
+    if refusals is not None:
+        refusals.refused(uid, request, exc)
+    return {"ok": False}
+
+
+def _run_core_call(target_core, request, uid, limit, refusals):
+    try:
+        started = time.monotonic()
+        _label_queries(target_core, request)
+        result = target_core.handle(request, uid)
+        elapsed = time.monotonic() - started
+        if elapsed >= 1:
+            # A serial server answers one caller at a time, so a slow operation
+            # is the wait every other caller sees; a pooled one holds a worker.
+            # Action name only, never bodies.
+            action = request.get("action") if isinstance(request, dict) else None
+            print(f"{time.strftime('%H:%M:%S')} {type(target_core).__name__} slow uid={uid} action={str(action)[:32]}: {elapsed:.1f}s",
+                  file=sys.stderr, flush=True)
+        return {"ok": True, "result": result}
+    except Exception as exc:
+        return _format_exception_reply(target_core, uid, request, exc, limit, refusals)
+
+
 class _RouteEntry:
     _STOP = object()
 
-    def __init__(self, core, *, serial):
+    def __init__(self, core, *, threads=None):
+        if threads is not None and (type(threads) is not int or threads < 1):
+            raise ProviderDenied('A positive thread count is required.')
         self.core = core
-        self.serial = serial
+        self.serial = threads is None
         self.refusal_log = None
         self._state_lock = threading.Lock()
         self._stopped = False
         self._maintaining = False
         self._queue = None
         self._worker = None
-        if serial:
+        self._pool = None
+        if self.serial:
             self._queue = queue.Queue()
             self._worker = threading.Thread(target=self._run_serial, daemon=True, name='rpc-serial')
             self._worker.start()
+        else:
+            self._pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix='rpc-route')
 
     def _run_serial(self):
         while True:
             item = self._queue.get()
             if item is self._STOP:
                 return
-            fn, done, result_box, on_finish = item
+            fn, on_finish = item
             try:
-                result_box.append((True, fn()))
-            except BaseException as exc:
-                result_box.append((False, exc))
+                fn()
             finally:
                 if on_finish is not None:
                     on_finish()
-                if done is not None:
-                    done.set()
 
-    def call(self, request, uid):
-        if not self.serial:
-            return self.core.handle(request, uid)
-        done = threading.Event()
-        result_box = []
+    def submit(self, fn):
         with self._state_lock:
             if self._stopped:
                 raise ProviderDenied('Unknown service route.')
-            self._queue.put((lambda: self.core.handle(request, uid), done, result_box, None))
+            if self.serial:
+                self._queue.put((fn, None))
+            else:
+                self._pool.submit(fn)
+
+    def call(self, request, uid):
+        done = threading.Event()
+        result_box = []
+
+        def invoke():
+            try:
+                result_box.append((True, self.core.handle(request, uid)))
+            except BaseException as exc:
+                result_box.append((False, exc))
+            finally:
+                done.set()
+
+        self.submit(invoke)
         done.wait()
         ok, value = result_box[0]
         if ok:
@@ -387,30 +465,39 @@ class _RouteEntry:
         raise value
 
     def trigger_maintain(self):
-        if not self.serial:
-            return True
         with self._state_lock:
             if self._stopped or self._maintaining:
-                return False
+                return
             self._maintaining = True
 
             def finish():
                 with self._state_lock:
                     self._maintaining = False
 
-            self._queue.put((lambda: maintain_all((self.core,), type(self.core).__name__), None, [], finish))
-        return False
+            def run():
+                try:
+                    maintain_all((self.core,), type(self.core).__name__)
+                finally:
+                    if not self.serial:
+                        finish()
+
+            if self.serial:
+                self._queue.put((run, finish))
+            else:
+                self._pool.submit(run)
 
     def stop(self):
-        if not self.serial:
-            return
         with self._state_lock:
             if self._stopped:
                 return
             self._stopped = True
-            self._queue.put(self._STOP)
-        if self._worker is not None and threading.current_thread() is not self._worker:
-            self._worker.join(timeout=5)
+            if self.serial:
+                self._queue.put(self._STOP)
+        if self.serial:
+            if self._worker is not None and threading.current_thread() is not self._worker:
+                self._worker.join(timeout=5)
+        elif self._pool is not None:
+            self._pool.shutdown(wait=True, cancel_futures=True)
 
 
 class MuxCore:
@@ -420,11 +507,11 @@ class MuxCore:
         self._lock = threading.Lock()
         self._routes = {}
 
-    def register(self, route, core, *, serial=True):
+    def register(self, route, core, *, threads=None):
         with self._lock:
             if route in self._routes:
                 raise ProviderDenied('Duplicate host RPC route.')
-            self._routes[route] = _RouteEntry(core, serial=serial)
+            self._routes[route] = _RouteEntry(core, threads=threads)
 
     def unregister(self, route):
         with self._lock:
@@ -496,9 +583,8 @@ class MuxCore:
     def maintain(self):
         with self._lock:
             entries = list(self._routes.values())
-        concurrent = [entry.core for entry in entries if entry.trigger_maintain()]
-        if concurrent:
-            maintain_all(concurrent, 'MuxCore')
+        for entry in entries:
+            entry.trigger_maintain()
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -660,18 +746,98 @@ _MUX_LOCK = threading.Lock()
 _MUX_REGISTRY = {}
 
 
-def _bind_server(socket_path, core, *, group=None, threads=None):
+def _read_request_line(connection, limit):
+    data = bytearray()
+    while len(data) <= limit:
+        chunk = connection.recv(min(4096, limit + 1 - len(data)))
+        if not chunk:
+            break
+        nl = chunk.find(b"\n")
+        if nl >= 0:
+            data.extend(chunk[:nl + 1])
+            break
+        data.extend(chunk)
+    return bytes(data)
+
+
+def _write_reply(connection, reply):
+    try:
+        connection.sendall(canonical(reply).encode() + b"\n")
+    except OSError:
+        pass  # Unwrap outcome is not a claim of caller receipt.
+
+
+def _serve_mux_connection(server, connection):
+    connection.settimeout(3)
+    uid = peer_uid(connection)
+    request = None
+    target_core = server.core
+    refusals = None
+    limit = REQUEST_LINE_LIMIT
+    handed_off = False
+    try:
+        limit = _core_request_limit(target_core, uid)
+        line = _read_request_line(connection, limit)
+        if len(line) > limit:
+            raise RequestTooLarge
+        if limit > REQUEST_LINE_LIMIT:
+            from .desktop_authority import strict_loads
+            request = strict_loads(line)
+        else:
+            request = decode_envelope(line)
+        if type(request) is dict and '$ready' in request:
+            reply = {"ok": True, "result": target_core.probe_ready(request, uid)}
+        else:
+            entry, inner = target_core.resolve(request)
+            target_core = entry.core
+            refusals = entry.refusal_log
+            request = inner
+            route_limit = _core_request_limit(target_core, uid)
+            if len(line) > route_limit + _MUX_OVERHEAD or len(canonical(request).encode()) + 1 > route_limit:
+                limit = route_limit
+                raise RequestTooLarge
+
+            def finish_route():
+                try:
+                    _write_reply(connection, _run_core_call(target_core, request, uid, route_limit, refusals))
+                finally:
+                    server.shutdown_request(connection)
+
+            entry.submit(finish_route)
+            handed_off = True
+            return
+    except Exception as exc:
+        reply = _format_exception_reply(target_core, uid, request, exc, limit, refusals)
+    finally:
+        if not handed_off:
+            try:
+                _write_reply(connection, reply)
+            finally:
+                server.shutdown_request(connection)
+
+
+class _MuxPooledServer(PooledServer):
+    """Fast reader pool that hands off connections cleanly to each route's own executor."""
+
+    def process_request(self, request, client_address):
+        self.pool.submit(_serve_mux_connection, self, request)
+
+
+def _bind_server(socket_path, core, *, group=None, threads=None, server_cls=None):
     path = Path(socket_path)
     if os.path.lexists(path):
         info = path.lstat()
         if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid():
             raise ProviderDenied("Unexpected host socket path.")
     tmp = path.parent / f'.{secrets.token_hex(4)}'
-    server = (
-        Server(str(tmp), Handler, bind_and_activate=False)
-        if threads is None
-        else PooledServer(str(tmp), Handler, threads=threads, bind_and_activate=False)
-    )
+    if server_cls is not None:
+        server = server_cls(str(tmp), Handler, threads=threads, bind_and_activate=False)
+    else:
+        server = (
+            Server(str(tmp), Handler, bind_and_activate=False)
+            if threads is None
+            else PooledServer(str(tmp), Handler, threads=threads, bind_and_activate=False)
+        )
     bound = False
     try:
         # Check the caller's target path length before binding the temp name.
@@ -728,7 +894,8 @@ class _SharedMuxServer:
         _ensure_mux_socket_unused(self.socket_path)
         self.group = group
         self.mux = MuxCore()
-        self.server = _bind_server(self.socket_path, self.mux, group=group, threads=max(threads or 1, 24))
+        self.server = _bind_server(self.socket_path, self.mux, group=group, threads=max(threads or 1, 24),
+                                   server_cls=_MuxPooledServer)
         try:
             self.bound = os.stat(self.socket_path)
         except OSError:
@@ -814,7 +981,7 @@ def serve(path, core, group=None, threads=None):
         if shared is None:
             shared = _SharedMuxServer(resolved, group=group, threads=threads)
             try:
-                shared.mux.register(route, core, serial=(threads is None))
+                shared.mux.register(route, core, threads=threads)
             except BaseException:
                 shared.close()
                 raise
@@ -822,7 +989,7 @@ def serve(path, core, group=None, threads=None):
         else:
             if shared.group != group:
                 raise ProviderDenied('Conflicting mux socket group.')
-            shared.mux.register(route, core, serial=(threads is None))
+            shared.mux.register(route, core, threads=threads)
     return MuxRouteServer(shared, route, core)
 
 
