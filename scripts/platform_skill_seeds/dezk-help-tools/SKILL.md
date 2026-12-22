@@ -3,7 +3,7 @@ name: dezk-help-tools
 description: "Agent tools in Dezk: what each tool does, which tools run and which ask for approval, Approve and Deny, saved approvals, connecting accounts and tool servers (MCP), and the Steps of a reply. Use for any question about what an agent can use or do."
 license: MIT
 metadata:
-  version: "1.27.6"
+  version: "1.27.7"
   author: Dezk
   dezk:
     edition: open
@@ -23,7 +23,7 @@ Do not promise a tool that the agent does not have in this conversation.
 - Web search, when your company has it on.
 - Your connected accounts and tool servers (MCP).
 - Skills: instructions that the agent reads before a task.
-- A plan: its moving bar fills as the plan is done, and the arrow beside it shows Plan 2 of 5 done and the current step.
+- A plan: its moving bar fills as the plan is done, and under it you see Plan 2 of 5 done and the plan's steps.
 - Diagrams: a flowchart, timeline or other diagram in its reply, and diagram images and editable slides with the diagrams skill.
 - Work it shows you: a document, page or diagram opens beside the chat the first time; a change you ask for shows there as a new version, and the pane lets you step back to an earlier one. Share under it gives others a link that follows it; a link for anyone waits for you to publish each new version in Shared, and Manage pauses updates. Each agent keeps its own documents and apps beside the chat: they hide when you switch agents and show again when you switch back.
 - Routines, messages to your other agents, shared pages and apps; `dezk-help` says more.
@@ -77,7 +77,8 @@ Never put a password or a token in chat.
 ## See what an agent did
 
 While an agent works, a bar under your message moves with each step and shows the tokens of this turn.
-Each tool adds a mark; the arrow names each tool.
+Beside it you see what the agent does now, and under it the last three steps.
+Each tool adds a mark; the arrow shows every step.
 The red Stop beside the message box stops the agent.
 After the reply, its arrow shows the step count, such as 3 steps, each tool, and each approval card with its result.
 The Simple layout calls Steps Details.
