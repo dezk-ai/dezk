@@ -275,8 +275,8 @@ Slice 2a makes background `delegate_task` work from the call to the end of one a
 In slice 2a, a job has one attempt.
 An attempt that reaches its run deadline ends the job as `failed`, with the code of its turn.
 Slice 2b adds the chain of attempts of decision 1 and the retention of 7 days.
-Background jobs are off until the member can stop a job in the agent panel (slice 4).
-The launcher setting `DEZK_BACKGROUND_JOBS=1` turns them on for a workspace image that runs parallel turns.
+Background jobs were off until the member could stop a job in the agent panel (slice 4).
+They are now on by default, as the choices of slice 4b say.
 
 These choices apply:
 
@@ -346,7 +346,7 @@ It does not include the model for background work or the spend limit (slice 5).
 Slice 4 has two parts.
 Slice 4a gives the agent `action` with `list`, `steer` and `stop`.
 Slice 4b adds the jobs and their stop to the agent panel, and the help text for background work.
-Background jobs stay off until slice 4b is complete.
+Background jobs stayed off until slice 4b was complete.
 
 These choices apply to slice 4a:
 
@@ -395,8 +395,14 @@ These choices apply to slice 4b:
   The host ended a stopped job in its queue and not the job's running turn.
   Now the host also asks for due work while turns run, and a stop ends the running turn as a member's cancel does.
   Routines and agent messages of other conversations also do not wait for the end of a running turn (ADR 0300).
-- Slice 4b does not turn background jobs on.
-  The launcher setting `DEZK_BACKGROUND_JOBS` stays off by default until a live run shows a job, its panel entry and its stop on a real install.
+- Slice 4b did not turn background jobs on, because the defects above were open.
+- A second live run on 2026-12-21 showed a job, its panel entry, its stop and its report on a real install.
+  The stop ended the job after 4 seconds, and its shell loop wrote nothing more.
+  Background jobs are now on by default for a workspace image that runs parallel turns.
+  The launcher setting `DEZK_BACKGROUND_JOBS=0` turns them off for a deployment.
+- The spend limit of a job is recorded, but it is not enforced until slice 5.
+  Until then the rounds, the run time and the count of jobs bound a job, with the member's and the company's own spend limits where a deployment has them.
+- The report names the usual ends of a job in words, and another end by its closed code.
 
 ### 4. A finished job reports to the conversation that started it
 

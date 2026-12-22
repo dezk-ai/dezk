@@ -659,6 +659,14 @@ class DrainTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.host.clear_lost_session = lambda: True
         self.host.tick()
         self.assertEqual((self.host.turn_threads, self.host.admitting), ({turn: admitting}, turn))
+        # ADR 0316: a persistent host that runs several turns offers background jobs, unless its operator turned them
+        # off; a host of one turn offers none.
+        offered = []
+        for setting, turns in ((None, None), ('1', None), ('0', None), (None, 1)):
+            with patch.object(ChatHost, 'persistent', True), patch.object(self.host, 'max_agent_turns', turns), \
+                    patch('scripts.chat_host.dezk_env.get', return_value=setting):
+                offered.append(self.host.background_jobs_offered())
+        self.assertEqual(offered, [True, True, False, False])
         self.host.max_agent_turns, self.host.admitting, self.host.turn_threads = 1, None, {}
         self.assertFalse(self.host.draining())
         self.held.append(True)
