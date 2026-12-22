@@ -9,6 +9,7 @@ export type ChatAuthorization = {csrf: string; scope?: string};
 let sharedChatToken = '';
 let sharedFlight: Promise<ChatAuthorization> | null = null;
 let sharedGen = 0;
+let sharedWaiters = new Set<() => void>();
 
 export function getSharedChatToken(): string {
   return sharedChatToken;
@@ -22,6 +23,7 @@ export function clearSharedChatToken(): void {
   sharedGen++;
   sharedChatToken = '';
   sharedFlight = null;
+  sharedWaiters.clear();
 }
 
 export function sharedChatAuthorize(loader: () => Promise<ChatAuthorization>): Promise<ChatAuthorization> {
@@ -33,22 +35,36 @@ export function sharedChatAuthorize(loader: () => Promise<ChatAuthorization>): P
     }
     return result;
   }).finally(() => {
-    if (sharedFlight === flight) sharedFlight = null;
+    if (sharedFlight === flight) {
+      sharedFlight = null;
+      sharedWaiters.clear();
+    }
   });
   sharedFlight = flight;
   return flight;
 }
 
+function browserTimeZone(): string {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; }
+}
+
 export function authorizeChatToken(
   fallbackCsrf: string,
-  {body = {}, onWait, max5xx = 10}: {body?: unknown; onWait?: () => void; max5xx?: number} = {},
+  {onWait, max429 = 10, max5xx = 20}: {onWait?: () => void; max429?: number; max5xx?: number} = {},
 ): Promise<ChatAuthorization> {
+  if (onWait) sharedWaiters.add(onWait);
+  const gen = sharedGen;
+  const zone = browserTimeZone();
+  const body = zone ? {timezone: zone} : {};
+  const notify = () => { for (const waiter of sharedWaiters) waiter(); };
   return sharedChatAuthorize(() => retry(
     () => post<ChatAuthorization>('/chat/authorize', pageCsrf() || fallbackCsrf, {authorization: true, body}),
     {
+      // Stop retrying once clearSharedChatToken() runs (e.g. sign-out or teardown).
+      active: () => gen === sharedGen,
       delay: (error, attempts) => {
-        if (error.status === 429 && attempts < 10) { onWait?.(); return 1000; }
-        if ((error.status || 0) >= 500 && attempts < max5xx) { onWait?.(); return 3000; }
+        if (error.status === 429 && attempts < max429) { notify(); return 1000; }
+        if ((error.status || 0) >= 500 && attempts < max5xx) { notify(); return 3000; }
         return null;
       },
     },

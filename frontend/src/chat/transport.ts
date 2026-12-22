@@ -20,13 +20,9 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
   const authorize = singleFlight(async () => {
     try {
       // Publication can lag sign-in by a minute. The server still grants access.
-      // ADR 0071: the browser's zone anchors the bot's clock and the person's schedules.
-      let zone = '';
-      try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { zone = ''; }
+      // ADR 0071: authorizeChatToken sends the browser's zone with every shared call.
       const result = await authorizeChatToken(page.csrf, {
-        body: zone ? {timezone: zone} : {},
         onWait: () => status('Waiting for chat access…'),
-        max5xx: 20,
       });
       if (!state.stopped) {
         state.token = result.csrf;
