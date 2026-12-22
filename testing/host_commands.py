@@ -4,10 +4,13 @@ A test that forgets its patch must not stop a service or change a database of th
 application guard against an accident, not a boundary: a shell script or another program that a test starts can still
 run such a command.
 """
+import inspect
 import os
 import shutil
 import subprocess
 from pathlib import Path
+from unittest import TestCase
+from unittest.suite import _ErrorHolder
 
 HOST_COMMANDS = frozenset({'systemctl', 'sudo', 'su', 'runuser', 'psql', 'createdb', 'dropdb'})
 HOST_DIRECTORIES = ('/usr/', '/bin/', '/sbin/')
@@ -42,8 +45,8 @@ def host_command(args, executable=None, env=None):
     if Path(program).name not in HOST_COMMANDS:
         return None
     if '/' not in program:
-        path = (os.environ if env is None else env).get('PATH')
-        program = shutil.which(program, path=path) or ''
+        # The search path of subprocess itself: an environment with no PATH gets the default path of the system.
+        program = shutil.which(program, path=os.pathsep.join(os.get_exec_path(env))) or ''
     if not program.startswith(HOST_DIRECTORIES):
         return None
     if Path(program).name == 'sudo' and _root_fixture(words[1:]):
@@ -60,24 +63,36 @@ class HostCommandGuard:
 
     def install(self):
         self._start = start = subprocess.Popen.__init__
+        signature = inspect.signature(start)
 
         def checked(process, args, *positional, **options):
+            if not isinstance(args, (str, bytes, os.PathLike)):
+                args = list(args)
+            given = signature.bind(process, args, *positional, **options).arguments
             # A shell gets its own program; the text that it runs is not read here.
-            words = None if options.get('shell') else host_command(args, options.get('executable'), options.get('env'))
+            words = None if given.get('shell') else host_command(args, given.get('executable'), given.get('env'))
             if words is not None:
                 message = 'A test ran a host command. Patch it in the test: ' + ' '.join(words)[:300]
                 self.refused.append(message)
                 raise HostCommandRefused(message)
             return start(process, args, *positional, **options)
+        checked.__signature__ = signature
         subprocess.Popen.__init__ = checked
 
     def uninstall(self):
         subprocess.Popen.__init__ = self._start
 
     def report(self, result, test):
-        """Add the refusals to the test that ends, unless its own failure names them."""
+        """Add the refusals to ``test``, unless a failure of it, of its subtest or of its class setup names them."""
+        if not self.refused:
+            return
         refused, self.refused = self.refused, []
-        told = ''.join(text for case, text in result.failures + result.errors if case is test)
+        told = ''.join(text for case, text in result.failures + result.errors
+                       if case is test or getattr(case, 'test_case', None) is test or not isinstance(case, TestCase))
         for message in dict.fromkeys(refused):
             if message not in told:
                 result.addFailure(test, (HostCommandRefused, HostCommandRefused(message), None))
+
+    def report_last(self, result):
+        """Name the refusals of a last class or module teardown, which no test follows."""
+        self.report(result, _ErrorHolder('host commands after the last test'))

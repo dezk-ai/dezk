@@ -399,6 +399,12 @@ class ShardedRunner(DiscoverRunner):
             guard.report(result, test)
             return stop(result, test)
         unittest.TestResult.stopTest = stop_test
+        self._stop_run = unittest.TestResult.stopTestRun
+
+        def stop_run(result, stop=self._stop_run, guard=self._host_commands):
+            guard.report_last(result)
+            return stop(result)
+        unittest.TestResult.stopTestRun = stop_run
 
     def get_databases(self, suite):
         databases = super().get_databases(suite)
@@ -414,6 +420,7 @@ class ShardedRunner(DiscoverRunner):
         socketserver.BaseServer.serve_forever.__defaults__ = self._serve_poll
         unittest.TestResult.startTest = self._start_test
         unittest.TestResult.stopTest = self._stop_test
+        unittest.TestResult.stopTestRun = self._stop_run
         self._host_commands.uninstall()
         if self._fast_flush:
             from .test_database_flush import uninstall
