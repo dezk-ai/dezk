@@ -21,7 +21,9 @@ export type ModelChoice = {key: string; label: string; name?: string; model?: st
 export type ModelPicker = {bot: string; choices: ModelChoice[]; current: string; current_label?: string; current_model?: string; current_tier?: string;
   default: string; choice: string; choice_dropped: boolean; no_model?: string;
   // The bot's own effort, the levels its current model accepts, and the model's own setting.
-  effort?: string; efforts?: string[]; effort_default?: string; effort_dropped?: boolean};
+  effort?: string; efforts?: string[]; effort_default?: string; effort_dropped?: boolean;
+  // ADR 0316: the model of the agent's background jobs; '' is the agent's own model.
+  job_choice?: string; job_choice_dropped?: boolean};
 /** Effort level names, shared by Admin › Models and each agent's settings. */
 export {EFFORT_NAMES};
 
@@ -213,6 +215,19 @@ function EffortField({value, draft, change, disabled}: {value: ModelPicker; draf
   </>;
 }
 
+/** ADR 0316: the model of the agent's background jobs, as part of the Edit agent draft. */
+function JobModelField({value, draft, change, disabled}: {value: ModelPicker; draft: ModelDraft; change: (draft: ModelDraft) => void; disabled: boolean}) {
+  return <>
+    <label>Background jobs<select aria-label="Model for background jobs" value={draft.job_model ?? value.job_choice ?? ''} disabled={disabled}
+      title="The model that this agent's background jobs use. It applies from the next job; a long job that runs now can end early."
+      onChange={event => change({...draft, job_model: event.target.value})}>
+      <option value="">Same model as this agent</option>
+      {value.choices.map(choice => <option key={choice.key} value={choice.key}>{choice.name || choice.label}{choice.tier ? ` · ${choice.tier}` : ''}</option>)}
+    </select></label>
+    {value.job_choice_dropped && <p className="muted small" role="status">The model you chose for background jobs is no longer allowed, so they use this agent's model.</p>}
+  </>;
+}
+
 /** Clears a deleted bot's model pick and effort, so the pick holds no place (owner, 2026-11-10). */
 export async function forgetBotModel(bot: string) {
   await fetch(API, {method: 'POST', credentials: 'same-origin',
@@ -350,16 +365,17 @@ export function ModelPill() {
   </span>;
 }
 
-/** The model and effort a member chose in Edit agent and has not saved; undefined is unchanged. */
-export type ModelDraft = {model?: string; effort?: string};
-/** Whether a draft changes the agent's saved model or effort. */
+/** The model, the effort and the model of its jobs that a member chose in Edit agent and has not saved; undefined is unchanged. */
+export type ModelDraft = {model?: string; effort?: string; job_model?: string};
+/** Whether a draft changes the agent's saved model, its effort or the model of its jobs. */
 export function modelDraftChanged(bot: string, draft: ModelDraft) {
   const value = pickers.get()[bot];
   if (!value) return false;
-  return (draft.model !== undefined && draft.model !== value.current) || (draft.effort !== undefined && draft.effort !== (value.effort || ''));
+  return (draft.model !== undefined && draft.model !== value.current) || (draft.effort !== undefined && draft.effort !== (value.effort || ''))
+    || (draft.job_model !== undefined && draft.job_model !== (value.job_choice || ''));
 }
 async function postPicker(bot: string, body: Record<string, string>, refused: string) {
-  const unconfirmed = new Error(`The ${'model' in body ? 'model' : 'effort'} change could not be confirmed. Check your connection and try again.`);
+  const unconfirmed = new Error(`The ${'model' in body ? 'model' : 'effort' in body ? 'effort' : 'background job model'} change could not be confirmed. Check your connection and try again.`);
   const response = await fetch(API, {method: 'POST', credentials: 'same-origin',
     headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()}, body: JSON.stringify({bot, ...body})}).catch(() => { throw unconfirmed; });
   const answer = await response.json().catch(() => null);
@@ -367,7 +383,8 @@ async function postPicker(bot: string, body: Record<string, string>, refused: st
   if (answer?.bot !== bot || !Array.isArray(answer?.choices) || typeof answer.current !== 'string') throw unconfirmed;
   publish(answer);
 }
-/** Saves a draft's model, then its effort; the default model clears the agent's pick. Throws the refusal text. */
+/** Saves a draft's model, or its effort, and then the model of its jobs; the default model clears the agent's pick.
+ * Throws the refusal text. */
 export async function saveModelDraft(bot: string, draft: ModelDraft) {
   const value = pickers.get()[bot];
   if (!value) return;
@@ -375,6 +392,8 @@ export async function saveModelDraft(bot: string, draft: ModelDraft) {
     await postPicker(bot, {model: draft.model === value.default ? '' : draft.model}, 'The model was not changed.');
   else if (draft.effort !== undefined && draft.effort !== (value.effort || ''))
     await postPicker(bot, {effort: draft.effort}, 'The effort was not changed.');
+  if (draft.job_model !== undefined && draft.job_model !== (value.job_choice || ''))
+    await postPicker(bot, {job_model: draft.job_model}, 'The model for background jobs was not changed.');
 }
 
 /** What Edit agent and /model say when the agent's model does not resolve. */
@@ -598,10 +617,11 @@ export function BotModelField({bot, draft, change, disabled}: {bot: string; draf
       ariaLabel="Model for this agent"
       title="Among the models your groups allow. It applies from this agent's next turn, in chats, routines and rooms."
       placeholder="No working model: choose one"
-      onChange={key => change({model: key})}/>
+      onChange={key => change({model: key, ...(draft.job_model === undefined ? {} : {job_model: draft.job_model})})}/>
     {facts}
     {!value.current && !draft.model && <p className="muted small" role="status">This agent has no working model. Choose one here.</p>}
     {value.choice_dropped && <p className="muted small" role="status">{DROPPED}</p>}
     {value.current && <EffortField value={value} draft={draft} change={change} disabled={disabled}/>}
+    {value.current && <JobModelField value={value} draft={draft} change={change} disabled={disabled}/>}
   </div>;
 }

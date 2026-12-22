@@ -53,6 +53,7 @@ class ScheduleOperation(Enum):
         "SELECT * FROM agent_jobs WHERE state IN ('pending','queued','running','resume_pending') ORDER BY created")
     AGENT_JOB_ROW_SELECT = 'SELECT * FROM agent_jobs WHERE id=%s'
     AGENT_JOB_TURN_SELECT = 'SELECT * FROM agent_jobs WHERE job_turn=%s'
+    AGENT_JOB_CONVERSATION_SELECT = 'SELECT tenant,subject FROM agent_jobs WHERE job_conversation=%s'
     AGENT_JOB_BIND_UPDATE = (
         "UPDATE agent_jobs SET authority_digest=%s WHERE id=%s AND (state IN ('pending','queued','running',"
         "'resume_pending') OR report='pending')")

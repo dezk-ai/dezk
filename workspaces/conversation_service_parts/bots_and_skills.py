@@ -189,10 +189,13 @@ class BotAndSkillMixin:
         # edition adds none.
         from ..extensions import contribute
         added = contribute('run.bot', bot=bot, name=name)
-        if set(added) & {'bot', 'kind', 'deferred', 'own_browser'}:
+        if set(added) & {'bot', 'kind', 'deferred', 'own_browser', 'job'}:
             raise cs.ProviderDenied('Content operation denied.')
         return {'bot': bot, **({'kind': kind} if kind is not None else {}),
                 **({'deferred': True} if deferred else {}), **({'own_browser': True} if own_browser else {}),
+                # ADR 0316: a background job's own conversation, so its run uses the model of the agent's jobs.
+                **({'job': True} if self.schedules is not None and self.schedules.agent_job_conversation(
+                    request['owner'], request['conversation']) else {}),
                 **added}
 
     def _handle_skill_install_prepare(self, action, request, owner, content):

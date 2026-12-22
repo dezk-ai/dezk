@@ -3471,10 +3471,12 @@ test('a bot\'s Edit bot settings pick its model', async ({page}) => {
   let current = 'endpoint:sonnet', saving = false, release!: () => void;
   const gate = new Promise<void>(resolve => release = resolve);
   const posted: unknown[] = [];
-  let effort = '';
+  let effort = '', jobModel = '';
   await page.route('https://app.test/account/model/api/**', async route => {
     if (route.request().method() === 'POST' && 'effort' in route.request().postDataJSON()) {
       posted.push(route.request().postDataJSON()); effort = route.request().postDataJSON().effort;
+    } else if (route.request().method() === 'POST' && 'job_model' in route.request().postDataJSON()) {
+      posted.push(route.request().postDataJSON()); jobModel = route.request().postDataJSON().job_model;
     } else if (route.request().method() === 'POST') {
       posted.push(route.request().postDataJSON()); saving = true;
       await gate;
@@ -3484,7 +3486,7 @@ test('a bot\'s Edit bot settings pick its model', async ({page}) => {
     const picker = modelPicker(bot, current, current === 'endpoint:sonnet' ? '' : current);
     // The list marks Qwen as a model with an effort to choose; Sonnet runs without thinking.
     // The owner (2026-11-21): Sonnet has a cost tier, which the line below the message box shows after the class.
-    const answer = {...picker, choices: picker.choices.map(choice => choice.key === 'endpoint:qwen' ? {...choice, effort: true}
+    const answer = {...picker, job_choice: jobModel, choices: picker.choices.map(choice => choice.key === 'endpoint:qwen' ? {...choice, effort: true}
       : choice.key === 'endpoint:sonnet' ? {...choice, tier: '$$'} : choice),
       ...(current === 'endpoint:qwen' ? {effort, efforts: ['low', 'medium', 'high'], effort_default: 'low'} : {effort_default: 'none'})};
     if (route.request().method() === 'GET' && holdRead) {readsHeld++; await readGate;}
@@ -3543,6 +3545,17 @@ test('a bot\'s Edit bot settings pick its model', async ({page}) => {
   await page.locator('.bot-save-bar').getByRole('button', {name: 'Save agent'}).click();
   await expect(page.locator('.bot-save-bar').getByRole('status')).toHaveText('Saved');
   expect(posted.at(-1)).toEqual({bot, effort: ''});
+  // ADR 0316: the agent's background jobs can use another model; a change of the agent's model keeps that draft.
+  const jobField = page.getByRole('combobox', {name: 'Model for background jobs'});
+  await expect(jobField.locator('option').first()).toHaveText('Same model as this agent');
+  await expect(jobField).toHaveValue('');
+  await jobField.selectOption('endpoint:haiku');
+  await pickModelSelect(page, 'Model for this agent', /Sonnet/);
+  await pickModelSelect(page, 'Model for this agent', /Qwen/);
+  await page.locator('.bot-save-bar').getByRole('button', {name: 'Save agent'}).click();
+  await expect(page.locator('.bot-save-bar').getByRole('status')).toHaveText('Saved');
+  expect(posted.at(-1)).toEqual({bot, job_model: 'endpoint:haiku'});
+  await expect(jobField).toHaveValue('endpoint:haiku');
   await reloadShell(page);
   await expect(page.locator('.promptbar-model-btn')).toHaveText('Qwen');
 });

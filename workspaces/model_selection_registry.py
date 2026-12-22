@@ -195,12 +195,15 @@ class ModelSelectionRegistry:
         if uid != self.allowed_uid:
             raise ProviderDenied('Model-selection registry caller denied.')
         # ADR 0083 amendment 2026-10-11: a run names its bot for that bot's pick.
-        if action != 'current' or set(request) - {'bot'} != {'action', 'tenant', 'subject'}:
+        # ADR 0316: a job's run also asks for the model of that bot's background jobs.
+        if (action != 'current' or set(request) - {'bot', 'job'} != {'action', 'tenant', 'subject'}
+                or 'job' in request and (request['job'] is not True or 'bot' not in request)):
             raise ProviderDenied('Invalid model-selection registry request.')
         tenant = _tenant(request['tenant'])
         subject = _subject(request['subject'])
         if 'bot' in request:
-            return selection_checked(self.current(tenant, subject, _subject(request['bot'])), tenant)
+            job = {'job': True} if 'job' in request else {}
+            return selection_checked(self.current(tenant, subject, _subject(request['bot']), **job), tenant)
         return selection_checked(self.current(tenant, subject), tenant)
 
     def _with_speech_credential(self, tenant, endpoint, reason, call):
@@ -318,12 +321,14 @@ def registry_client(socket_path, expected_uid):
     if type(expected_uid) is not int or expected_uid < 0:
         raise ProviderDenied('Invalid model-selection registry identity.')
 
-    def current(tenant, subject, bot=None):
+    def current(tenant, subject, bot=None, *, job=False):
         tenant = _tenant(tenant)
         subject = _subject(subject)
         request = {'action': 'current', 'tenant': tenant, 'subject': subject}
         if bot is not None:
             request['bot'] = _subject(bot)
+            if job:
+                request['job'] = True
         return selection_checked(rpc(socket_path, request, expected_uid=expected_uid), tenant)
     return current
 

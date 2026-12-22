@@ -406,8 +406,9 @@ These choices apply to slice 4b:
 #### Implementation choices of 2026-12-21: phase 2, slice 5
 
 Slice 5 has two parts: the spend limit, and the model for background work.
-This part adds the spend limit, and every job has the default limit of 1 US dollar.
-It does not include a way to set another limit, or the model for background work.
+It does not include a way to set another limit than the default of 1 US dollar.
+
+The spend limit:
 
 - Each round of a job records its estimated cost with its timing on its ledger row, at the rates that the model has at that time and with the cache reads that the provider counted.
   A company's own rates apply where it set them.
@@ -422,7 +423,24 @@ It does not include a way to set another limit, or the model for background work
 - The limit is an estimate and not an exact cap.
   A job can pass it by the cost of one long round, of the calls that run at the same time in delegated children, or of a call that failed with no token count.
 - The checks of a tool call by another model are not part of the job's spend.
-- These are application guards in the worker, not a security boundary.
+
+The model for background work:
+
+- Edit agent has a second model list, for the agent's background jobs.
+  It offers the models that the member's groups allow, and its default is the agent's own model.
+- The pick is a preference and never a grant, as the agent's own pick is.
+  The control plane checks it when the member saves it and at each publication, and leaves out a model that is no longer allowed.
+  The jobs then use the agent's own model, and Edit agent says so.
+- The settings that the control plane publishes to the node have an optional entry `jobs` for each member, beside the entry `bots`.
+  A release from before this change refuses a document with that entry, so a rollback needs a new publication.
+- The host asks the content service whether the conversation of a run is a job's own, and then selects the model of the agent's jobs.
+  Each attempt of a job selects it again, with the provider key and the limits of that model.
+- The agent's own effort applies only to its own model.
+  A job on another model uses the effort that the company set for that model.
+- The ledger binds a turn to one model.
+  A change of the model while a job runs thus ends that job at its next attempt, about 15 minutes after the last one started.
+- The `delegate_task` call has no model argument, so the agent cannot select a model for a job.
+- These are application guards in the worker, the host and the control plane, not a security boundary.
 
 ### 4. A finished job reports to the conversation that started it
 

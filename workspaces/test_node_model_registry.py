@@ -124,8 +124,18 @@ class NodeModelRegistryTests(TestCase):
         self.assertEqual(self.reader.selection(self.binding.tenant, subject, other), default)
         self.assertEqual(self.reader.selection(self.binding.tenant, subject), default)
         self.assertEqual(self.reader.bot_selections(self.binding.tenant, subject), {bot: pick})
+        # ADR 0316: a bot's background jobs use their own pick, then the bot's own pick, then the default.
+        third, job_pick = str(uuid4()), self.selected('lab', 'job-model')
+        self.install_subject(subject, {'state': 'selected', 'selection': default, 'bots': {bot: pick, other: pick},
+                                       'jobs': {bot: job_pick}})
+        read = lambda *run, **options: self.reader.selection(self.binding.tenant, subject, *run, **options)
+        self.assertEqual([read(bot, job=True), read(other, job=True), read(third, job=True), read(bot)],
+                         [job_pick, pick, default, pick])
         # A malformed, empty, unselected or foreign-tenant bot map is refused when published.
-        for entry in ({'state': 'selected', 'selection': default, 'bots': {}},
+        for entry in ({'state': 'selected', 'selection': default, 'jobs': {}},
+                      {'state': 'selected', 'selection': default, 'jobs': {bot: {**pick, 'tenant': str(uuid4())}}},
+                      {'state': 'unavailable', 'selection': None, 'jobs': {bot: pick}},
+                      {'state': 'selected', 'selection': default, 'bots': {}},
                       {'state': 'selected', 'selection': default, 'bots': {'not-a-uuid': pick}},
                       {'state': 'selected', 'selection': default, 'bots': {bot: 'default'}},
                       {'state': 'selected', 'selection': default, 'bots': {bot: {**pick, 'tenant': str(uuid4())}}},

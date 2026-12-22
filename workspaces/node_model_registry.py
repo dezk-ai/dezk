@@ -12,7 +12,7 @@ MAX_BOT_PICKS = 64
 
 # The optional entries of the document, and of each subject entry, that the core reads itself.
 OPEN_ENTRIES = frozenset({'openai_key', 'openai_api_key', 'model_keys', 'subjects', 'assistant', 'prices'})
-OPEN_SUBJECT_ENTRIES = frozenset({'review', 'review_model', 'bots'})
+OPEN_SUBJECT_ENTRIES = frozenset({'review', 'review_model', 'bots', 'jobs'})
 # The prefix of a reader of a subject entry field (``policy.reading``).
 SUBJECT_READER = 'subjects.'
 CORE_FIELDS = OPEN_ENTRIES | {'selection', 'key'}
@@ -87,6 +87,23 @@ def _document_entry(field, read, check, value, document, checked):
     return {field: _checked_result(expected, answer[field])}
 
 
+def _bot_picks_checked(bots, state, tenant):
+    from uuid import UUID
+    from .errors import ProviderDenied
+    from .model_selection_registry import selection_checked
+    if state != 'selected' or type(bots) is not dict or not bots or len(bots) > MAX_BOT_PICKS:
+        raise ProviderDenied('Invalid node model subject settings.')
+    picks = {}
+    for bot, pick in bots.items():
+        try:
+            if str(UUID(bot)) != bot:
+                raise ValueError
+        except (ValueError, TypeError, AttributeError):
+            raise ProviderDenied('Invalid node model subject settings.') from None
+        picks[bot] = selection_checked(pick, tenant)
+    return picks
+
+
 def settings_checked(value, tenant):
     from .errors import ProviderDenied
     from .model_key_registry import current_checked
@@ -136,19 +153,10 @@ def settings_checked(value, tenant):
                 checked[subject]['review_model'] = published_review_model_checked(entry['review_model'])
             # ADR 0083 amendment 2026-10-11: bots whose pick differs from the
             # subject's selection; an absent entry means every bot uses it.
-            if 'bots' in entry:
-                bots = entry['bots']
-                if entry['state'] != 'selected' or type(bots) is not dict or not bots or len(bots) > MAX_BOT_PICKS:
-                    raise ProviderDenied('Invalid node model subject settings.')
-                picks = {}
-                for bot, pick in bots.items():
-                    try:
-                        if str(UUID(bot)) != bot:
-                            raise ValueError
-                    except (ValueError, TypeError, AttributeError):
-                        raise ProviderDenied('Invalid node model subject settings.') from None
-                    picks[bot] = selection_checked(pick, tenant)
-                checked[subject]['bots'] = picks
+            # ADR 0316: `jobs` names the bots whose background jobs have their own model.
+            for field in ('bots', 'jobs'):
+                if field in entry:
+                    checked[subject][field] = _bot_picks_checked(entry[field], entry['state'], tenant)
             for field in sorted(fields.intersection(entry)):
                 checked[subject][field] = readers[SUBJECT_READER + field](entry[field])
         result['subjects'] = checked
@@ -281,9 +289,10 @@ class NodeModelRegistry:
             return settings_checked(value['settings'], tenant)
         return held(read)
 
-    def selection(self, tenant, subject=None, bot=None):
+    def selection(self, tenant, subject=None, bot=None, *, job=False):
         """The subject's selection, or `bot`'s own pick where the document
-        names one (ADR 0083 amendment 2026-10-11)."""
+        names one (ADR 0083 amendment 2026-10-11). With ``job``, the model that
+        `bot` names for its background jobs comes first (ADR 0316)."""
         from .denials import DiagnosticDenied
         settings = self._settings(tenant)
         if subject is None:
@@ -296,6 +305,8 @@ class NodeModelRegistry:
         item = subjects[subject]
         if item['state'] != 'selected':
             raise DiagnosticDenied('model-unavailable')
+        if job and bot is not None and bot in item.get('jobs', {}):
+            return item['jobs'][bot]
         if bot is not None and bot in item.get('bots', {}):
             return item['bots'][bot]
         return item['selection']

@@ -10,6 +10,10 @@ class SubjectSettings(Protocol):
         """Return model and bot selections, or deny an unavailable subject."""
         ...
 
+    def jobs(self, subject: str) -> dict:
+        """Return each bot's selection for its background jobs (ADR 0316), after ``models`` answered."""
+        ...
+
     def review(self, subject: str) -> dict[str, str]:
         """Return current review modes; unresolved settings require review."""
         ...

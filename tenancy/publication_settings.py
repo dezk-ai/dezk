@@ -60,9 +60,9 @@ class PublicationSettings:
                 .annotate(position=Window(
                     expression=RowNumber(), partition_by=[F('membership_id')],
                     order_by=F('updated_at').desc())).filter(position__lte=MAX_BOT_PICKS)
-                .order_by('membership_id', '-updated_at').values_list('membership_id', 'bot', 'model_key', 'effort'))
-        for subject, bot, key, effort in rows:
-            self.picks[str(subject)].append((bot, key, effort))
+                .order_by('membership_id', '-updated_at').values_list('membership_id', 'bot', 'model_key', 'effort', 'job_model_key'))
+        for subject, *pick in rows:
+            self.picks[str(subject)].append(tuple(pick))
 
     @staticmethod
     def _latest(rows):
@@ -126,6 +126,15 @@ class PublicationSettings:
         except ProviderDenied:
             bots = {}
         return deepcopy(effective['selection']), bots
+
+    def jobs(self, subject):
+        if not any(job for *_, job in self.picks[subject]):
+            return {}
+        effective = self._effective[self._groups(self._member(subject))]
+        try:
+            return deepcopy(models.job_selections(effective, self.picks[subject], self))
+        except ProviderDenied:
+            return {}
 
     def review(self, subject):
         try:
