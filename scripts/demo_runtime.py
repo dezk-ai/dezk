@@ -1369,7 +1369,7 @@ def run(args):
         if not durable or model is None:
             raise ProviderDenied(REFUSAL)
         refuse_historical_content(experiment.state / 'content')
-        registry_mux = uses_registry_mux(experiment, chain_class(args))
+        registry_mux = uses_registry_mux(experiment, chain_class())
         launch = ConsumerLaunch(experiment=experiment, python=python, runtime=runtime,
                                 public_key=key.public_key().public_bytes_raw().hex(), publisher_uid=publisher_uid,
                                 model=model, durable=durable, connector_chain=bool(args.web),
@@ -1959,12 +1959,9 @@ def launch_consumer(launch, prefix, role, uid, identifier, incarnation, identiti
             effects['content_database'] = content
             descriptors.append(content['profile_fd'])
         descriptors.extend(steps.consumer_descriptors(launch, config, role, uid, capability_scope))
-        use_mux = mux_socket is not None and not descriptors
         if descriptors and mux_socket is not None:
-            # A consumer that receives descriptors runs in its own subprocess and binds its standalone socket.
-            target = consumer_target(experiment.root, prefix, role, uid, identifier, socket=None)
-            config['socket'] = target['socket']
-            sockets = socket_file(target['socket']).parent
+            raise ProviderDenied('A multiplexed domain consumer cannot receive inherited descriptors.')
+        use_mux = mux_socket is not None
         # ADR 0279: the content service's own interpreter. Its environment holds the C build of
         # psycopg 3.3.8, which keeps the GIL off (amendment of 2026-11-11).
         content_python = Path(launch.runtime) / '.venv-content/bin/python'

@@ -429,21 +429,35 @@ class _RouteEntry:
             item = self._queue.get()
             if item is self._STOP:
                 return
-            fn, on_finish = item
+            fn, on_finish, on_cancel = item
+            with self._state_lock:
+                stopped = self._stopped
             try:
-                fn()
+                if stopped:
+                    if on_cancel is not None:
+                        on_cancel()
+                else:
+                    fn()
             finally:
                 if on_finish is not None:
                     on_finish()
 
-    def submit(self, fn):
+    def submit(self, fn, on_cancel=None):
         with self._state_lock:
             if self._stopped:
                 raise ProviderDenied('Unknown service route.')
             if self.serial:
-                self._queue.put((fn, None))
+                self._queue.put((fn, None, on_cancel))
             else:
-                self._pool.submit(fn)
+                def run_pooled():
+                    with self._state_lock:
+                        stopped = self._stopped
+                    if stopped:
+                        if on_cancel is not None:
+                            on_cancel()
+                    else:
+                        fn()
+                self._pool.submit(run_pooled)
 
     def call(self, request, uid):
         done = threading.Event()
@@ -482,7 +496,7 @@ class _RouteEntry:
                         finish()
 
             if self.serial:
-                self._queue.put((run, finish))
+                self._queue.put((run, finish, None))
             else:
                 self._pool.submit(run)
 
@@ -497,7 +511,8 @@ class _RouteEntry:
             if self._worker is not None and threading.current_thread() is not self._worker:
                 self._worker.join(timeout=5)
         elif self._pool is not None:
-            self._pool.shutdown(wait=True, cancel_futures=True)
+            # Drain queued wrappers so cancelled tasks refuse and close client connections cleanly.
+            self._pool.shutdown(wait=True, cancel_futures=False)
 
 
 class MuxCore:
@@ -513,10 +528,12 @@ class MuxCore:
                 raise ProviderDenied('Duplicate host RPC route.')
             self._routes[route] = _RouteEntry(core, threads=threads)
 
-    def unregister(self, route):
+    def pop_route(self, route):
         with self._lock:
-            entry = self._routes.pop(route, None)
-            empty = not self._routes
+            return self._routes.pop(route, None), not self._routes
+
+    def unregister(self, route):
+        entry, empty = self.pop_route(route)
         if entry is not None:
             entry.stop()
         return empty
@@ -803,7 +820,13 @@ def _serve_mux_connection(server, connection):
                 finally:
                     server.shutdown_request(connection)
 
-            entry.submit(finish_route)
+            def cancel_route():
+                try:
+                    _write_reply(connection, {"ok": False, "error": "Host service denied the operation."})
+                finally:
+                    server.shutdown_request(connection)
+
+            entry.submit(finish_route, on_cancel=cancel_route)
             handed_off = True
             return
     except Exception as exc:
@@ -950,14 +973,19 @@ class MuxRouteServer:
 
     def server_close(self):
         self._stop_event.set()
+        shared_to_close = None
         with _MUX_LOCK:
             if self._closed:
                 return
             self._closed = True
-            empty = self._shared.mux.unregister(self._route)
+            entry, empty = self._shared.mux.pop_route(self._route)
             if empty and _MUX_REGISTRY.get(self._shared.socket_path) is self._shared:
                 _MUX_REGISTRY.pop(self._shared.socket_path, None)
-                self._shared.close()
+                shared_to_close = self._shared
+        if entry is not None:
+            entry.stop()
+        if shared_to_close is not None:
+            shared_to_close.close()
 
     def __enter__(self):
         return self

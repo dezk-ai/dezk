@@ -456,6 +456,57 @@ class HostRpcResponseLimitTests(TestCase):
                     finally:
                         srv_cap.server_close()
 
+                with self.subTest('pooled_route_stop_refuses_queued_and_nonblocking_sibling'):
+                    import threading as _threading
+
+                    class DrainCore:
+                        def __init__(self):
+                            self.started = _threading.Event()
+                            self.release = _threading.Event()
+
+                        def handle(self, request, uid):
+                            if request.get('idx') == 1:
+                                self.started.set()
+                                self.release.wait(timeout=5)
+                            return {'ok': request.get('idx')}
+
+                    drain_core = DrainCore()
+                    srv_drain = serve(f'{mux_path}#drain', drain_core, group=os.getegid(), threads=1)
+                    other_mux = Path(directory) / 'other-mux.sock'
+                    srv_other = None
+                    try:
+                        outcomes = {}
+
+                        def call_idx(idx):
+                            try:
+                                outcomes[idx] = ('ok', rpc(f'{mux_path}#drain', {'idx': idx}, wait=3))
+                            except Exception as exc:
+                                outcomes[idx] = ('err', type(exc))
+
+                        t1 = _threading.Thread(target=call_idx, args=(1,))
+                        t1.start()
+                        self.assertTrue(drain_core.started.wait(timeout=2))
+                        t2 = _threading.Thread(target=call_idx, args=(2,))
+                        t2.start()
+                        time.sleep(0.05)
+
+                        closer = _threading.Thread(target=srv_drain.server_close)
+                        closer.start()
+                        # Stopping #drain does not hold the global mux lock against unrelated serve().
+                        srv_other = serve(f'{other_mux}#ping', DrainCore(), group=os.getegid())
+                        self.assertEqual(rpc(f'{other_mux}#ping', {'idx': 9})['ok'], 9)
+                        drain_core.release.set()
+                        closer.join(timeout=5)
+                        t1.join(timeout=2)
+                        t2.join(timeout=2)
+                        self.assertEqual(outcomes[1][0], 'ok')
+                        self.assertEqual(outcomes[2], ('err', ProviderDenied))
+                    finally:
+                        drain_core.release.set()
+                        srv_drain.server_close()
+                        if srv_other is not None:
+                            srv_other.server_close()
+
                 # Closing one route keeps remaining routes live and keeps the shared socket bound.
                 srv_alpha.server_close()
                 self.assertIsNone(srv_alpha.refusal_log)
