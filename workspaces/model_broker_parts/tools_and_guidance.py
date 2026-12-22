@@ -424,8 +424,7 @@ class ToolsAndGuidanceMixin:
                 raise mb.ProviderDenied('A delegated task declared a blocked tool.')
             if name == mb.DELEGATE_TASK and self.delegation and self.delegated_child is None:
                 # ADR 0230: the closed declaration, never Hermes's text.
-                if declaration != (mb.DELEGATE_TASK_BACKGROUND_DECLARATION if self.background_jobs
-                                   else mb.DELEGATE_TASK_HOST_TOOLS_DECLARATION):
+                if declaration != mb.delegate_task_declaration(self.background_jobs, self.background_default):
                     raise mb.ProviderDenied('Guest tool declaration changed.')
                 continue
             pinned = mb.PINNED_GUEST_TOOLS.get(name)

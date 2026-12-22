@@ -423,6 +423,8 @@ class _RespondV2Round:
                 instructions += (
                     ' This is the final round. Answer now without requesting more tools. '
                     'Report what you completed, what you found, and what remains, so the user can continue.')
+        if broker.background_default and any(tool['function']['name'] == mb.DELEGATE_TASK for tool in declared):
+            instructions += mb.LONG_WORK_GUIDANCE
         # ADR 0111: host-authored guidance of the exact model's family, fixed
         # for the turn and placed before any correction.
         family_guidance = getattr(getattr(broker.profile, 'presentation', None), 'guidance', '')

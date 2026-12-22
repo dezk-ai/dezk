@@ -13,8 +13,7 @@ from types import MappingProxyType
 import asyncio as asyncio
 import aiohttp as aiohttp
 from guest.hermes.protocol import (DELEGATE_TASK as DELEGATE_TASK,
-                                   DELEGATE_TASK_HOST_TOOLS_DECLARATION as DELEGATE_TASK_HOST_TOOLS_DECLARATION,
-                                   DELEGATE_TASK_BACKGROUND_DECLARATION as DELEGATE_TASK_BACKGROUND_DECLARATION,
+                                   delegate_task_declaration as delegate_task_declaration,
                                    MCP_TOOL_DECLARATIONS as MCP_TOOL_DECLARATIONS,
                                    proxy_mcp_stub as proxy_mcp_stub,
                                    proxy_mcp_tool_name as proxy_mcp_tool_name,
@@ -36,7 +35,8 @@ from .agent_message_tools import (TOOL_NAME as AGENT_MESSAGE_TOOL, refused as re
                                   roster_note as roster_note)
 from .routine_problem_tools import TOOL_NAME as ROUTINE_PROBLEM_TOOL  # noqa: F401
 from .model_delegation import (BACKGROUND_TASK_GUIDANCE as BACKGROUND_TASK_GUIDANCE,
-                               CHILD_REFUSED_TOOLS as CHILD_REFUSED_TOOLS, PARENT as _PARENT_LANE,
+                               CHILD_REFUSED_TOOLS as CHILD_REFUSED_TOOLS,
+                               LONG_WORK_GUIDANCE as LONG_WORK_GUIDANCE, PARENT as _PARENT_LANE,
                                claim_round as claim_round,
                                delegated_tool_broker as delegated_tool_broker,
                                respond_delegated as respond_delegated,
@@ -398,6 +398,7 @@ class ModelBroker(
     # runs them; ``background_jobs`` is whether this turn may start one.
     job_content = None
     background_jobs = False
+    background_default = False  # whether a delegate_task call that does not say starts one
     _note_tool = None
     _room_notes = None
     _host_todo = None

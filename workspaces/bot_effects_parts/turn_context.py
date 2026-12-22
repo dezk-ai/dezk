@@ -291,6 +291,8 @@ class TurnContextMixin:
             # ADR 0313: structured problem reporting is offered only on scheduled turns.
             # ADR 0316 section 4: so is a report turn that may end silently.
             **({'scheduled_turn': True} if turn.get('origin') == 'schedule' or job_reports_quiet(turn) else {}),
+            # ADR 0316 amendment of 2026-12-22: a member's own message started this turn, so a member waits for it.
+            **({'member_turn': True} if turn.get('origin') is None else {}),
             # ADR 0316 section 3: a background job's own turn, the end of the job's run time, by which its
             # attempts pause and go on (amendment of 2026-12-20), and the job's spend limit.
             **({'job_turn': True, **self._job_bounds(owner, message)} if turn.get('origin') == 'job' else {}),

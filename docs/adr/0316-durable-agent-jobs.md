@@ -1,6 +1,6 @@
 # ADR 0316: Durable Agent Jobs for Crash Recovery, Background Work and Event Triggers
 
-- Status: Accepted on 2026-12-19 by the product owner; phase 1 amended on 2026-12-19 and phase 2 amended on 2026-12-20 by the product owner
+- Status: Accepted on 2026-12-19 by the product owner; phase 1 amended on 2026-12-19 and phase 2 amended on 2026-12-20 and 2026-12-22 by the product owner
 - Date: 2026-12-19
 - Decision owners: Product owner, model and agent lane, host and lifecycle lane, control plane lane
 - Issue: An internal issue
@@ -250,6 +250,7 @@ The resume limit of 3 attempts applies only to the crash reasons of section 2.
 
 Decision 2: the tool follows Hermes 0.21.6.
 `delegate_task` accepts `background: true`, and a call without it runs in the turn, as now.
+The amendment of 2026-12-22 below changes the call without it on a member's own turn.
 `delegate_task` also accepts `action` with the values `spawn` (the default), `list`, `steer` and `stop`.
 `list`, `steer` and `stop` act only on the jobs that this agent started for this owner.
 `steer` gives a running job a note for its next round, as a member's steering note does.
@@ -456,6 +457,28 @@ The model for background work:
   A change of the model while a job runs thus ends that job at its next attempt, about 15 minutes after the last one started.
 - The `delegate_task` call has no model argument, so the agent cannot select a model for a job.
 - These are application guards in the worker, the host and the control plane, not a security boundary.
+
+#### Amendment of 2026-12-22: background work is the default on a member's own turn
+
+A model seldom started a background job when nothing but the `background` argument named it.
+
+- On a turn that a member's own message started, a `delegate_task` call without `background` starts background jobs, as in Hermes 0.21.6.
+  `background: false` runs the tasks in the turn, and the text of the tool permits it only for short work that the reply needs.
+  Hermes ignores that argument; Dezk obeys it.
+- The instructions of such a turn have a section about long work.
+  It tells the model to decide first whether the request is long, and to give long work to `delegate_task` before any other tool call.
+- A routine, a report of finished jobs and each other turn that no member's message started keep the earlier rule: a call without `background` runs in the turn, and the instructions have no such section.
+  No member waits for these turns, and a report that started jobs by default could start the next one again and again.
+- A turn that can start no job keeps its declaration without `background`.
+- The content service names a member's turn in the turn context with `member_turn`, from the recorded origin of the turn.
+  The model and the guest cannot set it.
+- The measurement used 24 requests, simulated tool results and the first five rounds of each run.
+  On GPT-6 Luna the earlier text started a job in 2 of 20 runs that needed one.
+  The new text started one in 28 of 28 such runs, and in none of 20 runs that needed an answer in the turn.
+  On a small local model the new text started one in 9 of 14 such runs, and in none of 10 other runs.
+  The measurement does not show the quality of the finished work, or the choice of other models.
+- The choice stays the model's.
+  These texts are guidance and not a security boundary.
 
 ### 4. A finished job reports to the conversation that started it
 

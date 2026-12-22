@@ -1196,47 +1196,58 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
                          [(0, 'completed', 'child 0'), (1, 'completed', 'child 1')])
         # ADR 0316 section 3: a background call runs no child in the turn. The host queues its jobs and the parent
         # reads the handle; a turn that starts no job declares no background and refuses one.
-        from guest.hermes.protocol import DELEGATE_TASK_BACKGROUND_DECLARATION
+        from guest.hermes.protocol import delegate_task_declaration
         from .bot_turn_loop import BACKGROUND_REFUSED
         from .model_broker import ModelBroker
         from .model_delegation import background_delegation
         background = {'tasks': [{'goal': 'first'}, {'goal': 'second'}], 'background': True}
+        silent = {'tasks': background['tasks']}
 
         class BackgroundDelegating(Delegating):
             async def respond_v2(self, channel, request, *, deliver):
                 self.calls.append(request)
                 if request['round'] == 1:
                     self.call_id = str(uuid4())
-                    await deliver(build_tool_call_event(request['request'], 1, self.call_id, DELEGATE_TASK, background,
-                                                        declared_tools=[DELEGATE_TASK_BACKGROUND_DECLARATION]))
+                    await deliver(build_tool_call_event(request['request'], 1, self.call_id, DELEGATE_TASK, self.arguments,
+                                                        declared_tools=[delegate_task_declaration(True, True)]))
                     return build_terminal_event(request['request'], 1, 'tool_results_required')
                 await deliver(build_text_event(request['request'], request['round'], 'parent done'))
                 return build_terminal_event(request['request'], request['round'], 'completed')
 
             async def respond_delegated(self, channel, frame, *, deliver):
-                raise AssertionError('A background task runs no child in the turn.')
+                if self.arguments.get('background') or self.background_default and self.arguments == silent:
+                    raise AssertionError('A background task runs no child in the turn.')
+                return await super().respond_delegated(channel, frame, deliver=deliver)
 
         handle = json.dumps({'status': 'queued', 'jobs': []})
-        for offered in (True, False):
+        # Amendment of 2026-12-22: on a member's own turn (``default``) a call that does not say starts jobs, and
+        # ``background: false`` waits. On another turn such a call runs in the turn.
+        for offered, default, arguments, jobbed in (
+                (True, False, background, True), (False, False, background, False), (True, True, silent, True),
+                (True, False, silent, False), (True, True, {**background, 'background': False}, False)):
             reader, writer = asyncio.StreamReader(), Writer()
             reader.feed_data(encoded(acknowledgement(descriptor))
                              + encoded(build_tool_catalog([*LOCAL_TOOL_DECLARATIONS, *BRIDGE_DECLARATIONS])))
             broker = BackgroundDelegating(reader)
-            broker.background_jobs = offered
-            with self.subTest(offered=offered), patch('workspaces.model_delegation.background_delegation',
+            broker.background_jobs, broker.background_default, broker.arguments = offered, default, arguments
+            with self.subTest(offered=offered, default=default, arguments=arguments), patch('workspaces.model_delegation.background_delegation',
                                                       return_value=handle) as started:
                 self.assertEqual(await serve_turn_v2(reader, writer, broker, 'host-bound', turn_seconds=2), 'completed')
                 declared = next(item for item in broker.calls[0]['tools'] if item['function']['name'] == DELEGATE_TASK)
+                self.assertEqual(declared, delegate_task_declaration(offered, default))
                 self.assertEqual('background' in declared['function']['parameters']['properties'], offered)
-                self.assertEqual(json.loads(broker.calls[1]['segment'][0]['content']),
-                                 json.loads(handle) if offered else BACKGROUND_REFUSED)
+                answer = json.loads(broker.calls[1]['segment'][0]['content'])
+                if jobbed or arguments is background:
+                    self.assertEqual(answer, json.loads(handle) if jobbed else BACKGROUND_REFUSED)
+                else:
+                    self.assertEqual([item['status'] for item in answer['results']], ['completed', 'completed'])
                 self.assertEqual([call.args[2:] for call in started.call_args_list],
-                                 [({'id': broker.call_id, 'name': DELEGATE_TASK, 'arguments': background}, 1)][:offered])
+                                 [({'id': broker.call_id, 'name': DELEGATE_TASK, 'arguments': arguments}, 1)][:jobbed])
         # The broker starts jobs only for the outstanding call of the current round, and checks the closed result.
         grant, round_call = {'run': str(uuid4())}, {'id': 'call-1', 'name': DELEGATE_TASK, 'arguments': background}
         records = [{'round': 1, 'record': {'type': 'tool_call', **round_call}}]
         jobs = [{'task_index': index, 'job': str(uuid4()), 'state': 'queued'} for index in range(2)]
-        stub = SimpleNamespace(background_jobs=True, check=lambda channel, original=None: grant,
+        stub = SimpleNamespace(background_jobs=True, background_default=False, check=lambda channel, original=None: grant,
                                _turn_context=lambda grant: {'records': records}, _outstanding=ModelBroker._outstanding,
                                _effect_grant=ModelBroker._effect_grant, job_content=Mock(
                                    return_value={'status': 'queued', 'jobs': jobs}))
@@ -1250,6 +1261,14 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
                              ({**round_call, 'arguments': {**background, 'background': False}}, 1)):
             with self.subTest(call=call, number=number), self.assertRaises(ProviderDenied):
                 background_delegation(stub, None, call, number)
+        # A call that does not say starts jobs only on a member's own turn.
+        unsaid = {**round_call, 'arguments': silent}
+        records[0]['record']['arguments'] = silent
+        with self.assertRaises(ProviderDenied):
+            background_delegation(stub, None, unsaid, 1)
+        stub.background_default = True
+        self.assertEqual(json.loads(background_delegation(stub, None, unsaid, 1))['jobs'], jobs)
+        records[0]['record']['arguments'] = background
         for answer in ({'status': 'refused', 'reason': 'busy'}, {'status': 'queued', 'jobs': jobs[:1]},
                        {'status': 'refused', 'reason': 'other'}):
             stub.job_content.return_value = answer

@@ -45,6 +45,14 @@ BACKGROUND_TASK_GUIDANCE = (
     'conversation history, and you cannot ask the user a question. Work only on this task, with the tools you have. '
     'When you finish, answer with a short summary of what you did and found, with the exact paths, identifiers and '
     'results that the main agent needs. Your answer goes to the main agent later, not to the user.')
+# ADR 0316 amendment of 2026-12-22: a member's own turn that can start a background job decides this first. The
+# text of the tool alone did not move a model that had already begun the work.
+LONG_WORK_GUIDANCE = (
+    '\n\n# Long work\nDecide this first, before any other tool call. This turn has a time limit, and the user '
+    'cannot get an answer until it ends. When a request is long (many files or items, a long report, research on '
+    'many subjects, a whole program) or the user does not want to wait for it, your first call is delegate_task, '
+    'which runs it as a background job. Then say in one line what runs and end the turn. Using your tools in this '
+    'turn is for work that takes a few steps, or that the user needs in this reply.')
 # Per-broker lists of run-report details; a child starts its own.
 _REPORT_LISTS = ('tool_routing_reasons', 'argument_refusals', 'follow_through_corrections', 'ending_checks',
                  'provider_retries', 'round_timings', 'reply_observations')
@@ -391,8 +399,8 @@ JOB_QUEUED_NOTE = ('Each task now runs as its own background job. Its result doe
 
 
 def _job_refused(reason):
-    note = {'busy': 'This agent has too many background jobs. Run the task in this turn without background, '
-                    'or try again later.'}.get(reason, 'Run the task in this turn without background.')
+    note = {'busy': 'This agent has too many background jobs. Run the task in this turn with background '
+                    'false, or try again later.'}.get(reason, 'Run the task in this turn with background false.')
     return json.dumps({'status': 'refused', 'reason': reason, 'note': note}, sort_keys=True)
 
 
@@ -450,7 +458,8 @@ def background_delegation(broker, channel, call, round_number):
     control = None if outstanding is None else delegation_control(outstanding['arguments'])
     if (not rounds or rounds[-1] != round_number or outstanding is None or outstanding['name'] != DELEGATE_TASK
             or outstanding['arguments'] != call.get('arguments')
-            or control is None and (request is None or not request[1])):
+            or control is None and (request is None or not (
+                broker.background_default if request[1] is None else request[1]))):
         raise ProviderDenied('Background delegation has no outstanding call.')
     if control is not None:
         action, job, text = control
