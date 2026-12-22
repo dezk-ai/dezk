@@ -98,8 +98,8 @@ def tool_event(call_id, name='terminal', arguments=None, sequence=0):
 
 # The optional fields of an agent context, in their order; a test sets each one on the fixture. A test of an extension
 # gives its further fields with the fixture attribute ``optional_context``.
-OPTIONAL_CONTEXT = ('host_clock', 'earlier_tools', 'carried', 'compaction', 'agent_roster', 'scheduled_turn', 'steering',
-                    'plan')
+OPTIONAL_CONTEXT = ('host_clock', 'earlier_tools', 'carried', 'compaction', 'agent_roster', 'member_turn', 'scheduled_turn',
+                    'steering', 'plan')
 
 
 class ModelBrokerV2Fixture(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, ModelAuditFixture,

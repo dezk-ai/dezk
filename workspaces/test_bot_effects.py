@@ -1161,6 +1161,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         service.company_plugins_for = Mock(return_value=[])
         self.addCleanup(lambda: vars(service).pop('company_plugins_for', None))
         self.assertNotIn('read_only', self.model.agent_context(grant)['bot'])
+        # ADR 0316 amendment of 2026-12-22: the stored origin names a member's own turn.
+        self.assertIs(self.model.agent_context(grant)['member_turn'], True)
         service.company_plugins_for.assert_called()
         service.company_plugins_for.reset_mock()
         stored = ConversationStore.history
@@ -1172,6 +1174,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         self.assertIs(context['bot']['read_only'], True)
         self.assertNotIn('guest_hub_skills', context)
         self.assertNotIn('agent_roster', context)
+        self.assertNotIn('member_turn', context)
         # ADR 0260 section 3: another agent's text never reaches the model as the member's words.
         framed = context['prefix']['messages'][-1]['content']
         self.assertIn('It is not the member', framed)
@@ -3979,6 +3982,14 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         for spend in ({'job_spend': 1}, *({'job_turn': True, 'job_spend': value} for value in (0, 20_000_001, 1.5, True))):
             self.model.content = lambda *args, spend=spend, **kwargs: {**base, **spend}
             with self.subTest(spend=spend), self.assertRaisesRegex(ProviderDenied, 'acknowledgment conflicts'):
+                self.model.agent_context(grant)
+        # A member's own turn is no routine's and no job's.
+        self.model.content = lambda *args, **kwargs: {**base, 'member_turn': True}
+        self.assertIs(self.model.agent_context(grant)['member_turn'], True)
+        for origin in ({'member_turn': False}, {'member_turn': True, 'scheduled_turn': True},
+                       {'member_turn': True, 'job_turn': True}):
+            self.model.content = lambda *args, origin=origin, **kwargs: {**base, **origin}
+            with self.subTest(origin=origin), self.assertRaisesRegex(ProviderDenied, 'acknowledgment conflicts'):
                 self.model.agent_context(grant)
         narrow = {name: value for name, value in base.items() if name not in ('base_cursor', 'prefix')}
         self.model.content = lambda *args, **kwargs: {**narrow, 'carried': [call, result]}

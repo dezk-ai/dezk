@@ -607,6 +607,9 @@ class AssistantAndPreloadMixin:
         # A room turn and an assistant turn start no background job.
         self.background_jobs = (self.host_delegation and callable(self.job_content) and not self._room_turn
                                 and self.assistant is None)
+        # Amendment of 2026-12-22: only where a member waits. A routine, or a report of jobs, that started a job
+        # by default could start the next one again and again.
+        self.background_default = self.background_jobs and context.get('member_turn') is True
         # A room turn reaches the notes only where its owner shares them with the room.
         self._room_notes = (bot.get('room_notes') if self._room_turn and isinstance(bot, dict)
                             and isinstance(bot.get('room_notes'), str) else None)

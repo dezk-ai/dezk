@@ -41,15 +41,16 @@ CONCURRENT_READ_ONLY_TOOLS = frozenset({
 })
 # ADR 0316 section 3: the result of a background call on a turn that starts no job.
 BACKGROUND_REFUSED = {'status': 'refused', 'reason': 'background-unavailable',
-                      'note': 'Background jobs are not available here. Run the task in this turn without background.'}
+                      'note': 'Background jobs are not available here. Run the task in this turn with background false.'}
 
 
-def background_call(call):
-    """Whether a delegate_task call starts or controls background jobs; a malformed call does neither."""
+def background_call(call, default=False):
+    """Whether a delegate_task call starts or controls background jobs; a malformed call does neither. A call that
+    does not say follows the turn's ``default``: background jobs on a member's own turn, else in the turn."""
     if delegation_control(call.get('arguments')) is not None:
         return True
     request = delegation_request(call.get('arguments'))
-    return request is not None and request[1]
+    return request is not None and (default if request[1] is None else request[1])
 
 
 # Bound concurrent read-only calls per round to match MAX_TOOL_CALLS (8).
@@ -109,7 +110,7 @@ class TurnLoop:
                  run_context_tool=None, correction_limit=None, final_continuation=None,
                  steering_continuation=None,
                  run_host_tool_batch=None, run_child_host_tool_batch=None, host_read_batchable=None, resume=None,
-                 run_background=None):
+                 run_background=None, background_default=False):
         self.turn, self.tools = turn, tools
         self.round_limit = round_limit  # The broker's bound limit; the turn event names none.
         self.respond, self.run_guest_tool, self.run_host_tool = respond, run_guest_tool, run_host_tool
@@ -123,6 +124,7 @@ class TurnLoop:
         # ADR 0316 section 3: ``run_background(call, round)`` starts the jobs of a background delegate_task call
         # and returns the handle; None where this turn starts no job.
         self.run_background = run_background
+        self.background_default = background_default is True  # ADR 0316 amendment of 2026-12-22
         self.host_called = host_called or (lambda _name: False)  # ADR 0263: the host runs this tool itself.
         # The broker's bound limit; the guest's turn event names at most two.
         self.correction_limit = turn.get('correction_limit', 1) if correction_limit is None else correction_limit
@@ -308,7 +310,7 @@ class TurnLoop:
                 await flush_concurrent_reads()
                 await host_tool(item)
                 continue
-            if allow_delegate and item['name'] == DELEGATE_TASK and background_call(item):
+            if allow_delegate and item['name'] == DELEGATE_TASK and background_call(item, self.background_default):
                 await flush_concurrent_reads()
                 # No child runs in this turn: the host queues each task as a job, or lists, steers or stops the
                 # agent's jobs, and the parent continues.

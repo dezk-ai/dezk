@@ -261,13 +261,13 @@ DELEGATE_TASK_HOST_TOOLS_DECLARATION = json.loads(json.dumps(DELEGATE_TASK_DECLA
 
 # ADR 0316 section 3: the declaration of a turn whose host runs background jobs. A call with
 # ``background: true`` returns a job handle at once, and each task runs later as its own job.
+_CONTROL_TEXT = ("The other actions control the background jobs that you started: list shows them, steer gives one "
+                 "job a note that it reads at its next step, and stop ends one job early.")
 DELEGATE_TASK_BACKGROUND_DECLARATION = json.loads(json.dumps(DELEGATE_TASK_HOST_TOOLS_DECLARATION))
 DELEGATE_TASK_BACKGROUND_DECLARATION["function"]["description"] += (
     " Set background to true for long work that need not finish in this turn: the call returns a job "
     "id for each task at once, each task runs later as its own background job, and you can answer "
-    "the user now. A background job's result does not come back in this turn. "
-    "The other actions control the background jobs that you started: list shows them, steer gives one "
-    "job a note that it reads at its next step, and stop ends one job early.")
+    "the user now. A background job's result does not come back in this turn. " + _CONTROL_TEXT)
 DELEGATE_TASK_BACKGROUND_DECLARATION["function"]["parameters"]["properties"].update({
     "background": {
         "type": "boolean", "description": "True to run each task as a background job and return at once."},
@@ -281,6 +281,36 @@ DELEGATE_TASK_BACKGROUND_DECLARATION["function"]["parameters"]["properties"].upd
     "message": {"type": "string", "description": "The note for steer: what the job must do differently."},
 })
 DELEGATE_TASK_BACKGROUND_DECLARATION["function"]["parameters"]["required"] = []
+# ADR 0316 amendment of 2026-12-22: the declaration of a turn that a member's own message started. There a call
+# that does not say runs as background jobs, as in Hermes; ``background: false`` waits for the results.
+DELEGATE_TASK_MEMBER_DECLARATION = json.loads(json.dumps(DELEGATE_TASK_BACKGROUND_DECLARATION))
+DELEGATE_TASK_MEMBER_DECLARATION["function"]["description"] = (
+    DELEGATE_TASK_HOST_TOOLS_DECLARATION["function"]["description"]
+    .replace("Their summaries return as the result of this call, in this turn. ", "")
+    .replace("Their rounds count toward this turn's round limit. ", "")
+    + " Each task runs as a background job, unless you set background to false. This turn has a time limit, "
+    "and the user waits until it ends. Before you start the work yourself, decide whether it fits. Hand it "
+    "over as a background job when the user does not want to wait, or when it is long: many files or items, "
+    "a long report, research on many subjects, or a whole program. Keep in the turn what you can finish in a "
+    "few steps, and what the user needs in this reply. The call returns a job id for each task at once, and "
+    "the result comes later as a new message in this conversation. After you start a job, tell the user in "
+    "one line what runs, and end your turn; do not do the same work yourself, wait or poll. Set background to "
+    "false only for short work whose summaries you need to answer in this reply: the call then waits, and the "
+    "user waits too. Never set it to false for long work, because this turn would end at its time limit first. "
+    + _CONTROL_TEXT)
+DELEGATE_TASK_MEMBER_DECLARATION["function"]["parameters"]["properties"]["background"]["description"] = (
+    "Leave this out to run each task as a background job. False waits for the results in this turn: only "
+    "for short work that the user needs in this reply.")
+
+
+def delegate_task_declaration(background, default):
+    """The one declaration of a parent turn: ``background`` is whether it may start background jobs, and
+    ``default`` whether a call that does not say starts them."""
+    if not background:
+        return DELEGATE_TASK_HOST_TOOLS_DECLARATION
+    return DELEGATE_TASK_MEMBER_DECLARATION if default else DELEGATE_TASK_BACKGROUND_DECLARATION
+
+
 MAX_STEER_MESSAGE_BYTES = 4096
 
 
@@ -312,12 +342,12 @@ def build_delegate_tool_frame(call_id, task, call):
 
 def delegation_request(arguments):
     """ADR 0316 section 3: ``(tasks, background)`` of one delegate_task call, or None when the
-    arguments are not the closed declaration's shape. ``background`` is a boolean when given."""
+    arguments are not the closed declaration's shape. ``background`` is None when the call does not give it."""
     arguments = _spawned(arguments)
     if not isinstance(arguments, dict) or set(arguments) not in ({"tasks"}, {"tasks", "background"}):
         return None
-    background = arguments.get("background", False)
-    if type(background) is not bool:
+    background = arguments.get("background")
+    if "background" in arguments and type(background) is not bool:
         return None
     tasks = delegated_tasks({"tasks": arguments["tasks"]})
     return None if tasks is None else (tasks, background)

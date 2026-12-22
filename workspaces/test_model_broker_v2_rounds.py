@@ -738,6 +738,28 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         self.assertEqual([item['round'] for item in child_broker.reply_observations], [2, 3])
         self.assertEqual(del_broker.trajectory_facts, {
             'tool_calls': 1, 'tool_errors': 0, 'tool_errors_unrecovered': 0, 'repeated_tool_calls': 0})
+
+        # ADR 0316 amendment of 2026-12-22: only a turn that a member's own message started, and that may start
+        # background jobs, starts them by default and reads the rule for long work.
+        from guest.hermes.protocol import delegate_task_declaration
+        for context, jobs, default in (({'member_turn': True}, True, True), ({}, True, False),
+                                       ({'scheduled_turn': True}, True, False), ({'member_turn': True}, False, False)):
+            with self.subTest(context=context, jobs=jobs):
+                own = self.subject_fixture(tenant=self.owner['tenant'])
+                transport = BatchTransport([completed(text_event('done'))])
+                ledger = own.model_ledger()
+                self.addCleanup(ledger.close)
+                broker = own.broker(transport, ledger=ledger,
+                                    agent_context=lambda grant, own=own, context=context: {
+                                        **own.agent_context(grant), **context})
+                broker.delegation = True
+                broker.job_content = (lambda *args, **kwargs: None) if jobs else None
+                broker.turn('trusted')
+                self.assertEqual((broker.background_jobs, broker.background_default), (jobs, default))
+                done = await broker.respond_v2('trusted', own.request(
+                    tools=[own.declaration(), delegate_task_declaration(jobs, default)]), deliver=own.deliver)
+                self.assertEqual(done['outcome'], 'completed')
+                self.assertEqual('# Long work' in transport.calls[0][0]['context']['instructions'], default)
         self.assertEqual([item['round'] for item in del_broker.round_timings], [1])
         self.assertEqual(del_broker._delegations[(d_call, 1)],
                          {'refused': True, 'refusal_reason': 'task-out-of-range'})
