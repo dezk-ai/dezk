@@ -5172,7 +5172,23 @@ test('a turn the member canceled says so, without an internal code', async ({pag
   await expect(page.locator('.chat-failure-code code')).toHaveText('outcome-unconfirmed');
   await expect(page.locator('.chat-turn-status')).toHaveText('Not answered · send it again to retry.');
   // Non-canceled failures keep their compact sources disclosure so members can inspect what was read before retrying.
-  await expect(page.locator('.chat-turn-footer details.chat-sources > summary')).toHaveText('1 source');
+  const sourcesSummary = page.locator('.chat-turn-footer details.chat-sources > summary');
+  await expect(sourcesSummary).toHaveText('1 source');
+  // Background information loaded starts on its own full-width line so expanding it does not shift it.
+  const loadedDetails = page.locator('.chat-turn-footer details.chat-loaded-only');
+  const loadedSummary = loadedDetails.locator('summary');
+  await expect(loadedSummary).toHaveText('Background information loaded');
+  const sourcesBox = await sourcesSummary.boundingBox();
+  const before = await loadedSummary.boundingBox();
+  expect(sourcesBox).not.toBeNull();
+  expect(before).not.toBeNull();
+  expect(before!.y).toBeGreaterThanOrEqual(sourcesBox!.y + sourcesBox!.height);
+  await loadedSummary.click();
+  await expect(loadedDetails).toHaveAttribute('open', '');
+  const after = await loadedSummary.boundingBox();
+  expect(after).not.toBeNull();
+  expect(after!.x).toBe(before!.x);
+  expect(after!.y).toBe(before!.y);
 });
 
 test('the routine + says a routine is made by asking the bot', async ({page}) => {
