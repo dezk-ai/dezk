@@ -10,7 +10,7 @@ import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
 import {MicButton, clearDictationNotice, playVoiceSendCue, useVoiceListening, voiceMode} from './dictation';
 import {hasModelLogo} from './model-logo';
-import {Badge, badgeText, hasRates, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, RateLine, rateText, useCurrentModelPicker} from './model-pill';
+import {Badge, badgeText, CostTier, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, useCurrentModelPicker} from './model-pill';
 import {extensionText} from './slots';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
@@ -513,9 +513,8 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
             <span className="promptbar-model-row-body">
               <span className="promptbar-model-row-top">
                 <span className="promptbar-model-row-name" title={labelWithDefault}>{labelWithDefault}</span>
-                <Badge model={choice} place="compact"/>
               </span>
-              {hasRates(choice.rates) && <span className="promptbar-model-row-meta" title={rateText(choice.rates, choice.tier)}><RateLine rates={choice.rates} tier={choice.tier}/></span>}
+              <span className="promptbar-model-row-meta">{choice.tier && <CostTier tier={choice.tier} rates={choice.rates}/>}<Badge model={choice} place="meta"/></span>
             </span>
             <span className={'promptbar-model-row-check' + ((modelPending ?? modelPicker.current) === choice.key ? ' on' : '')} aria-hidden="true">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
