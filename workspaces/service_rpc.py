@@ -46,6 +46,8 @@ RPC_SPEECH_OUTPUT_RESPONSE_LIMIT = 3 * 1024 * 1024
 REQUEST_LINE_LIMIT = 65536
 _MUX_OVERHEAD = 128
 MAX_SERIAL_QUEUE = 128
+MAX_MUX_READER_INFLIGHT = 64
+MUX_READ_TIMEOUT = 1.0
 _ROUTE_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
 
 
@@ -773,6 +775,7 @@ def maintain_core(server):
 
 _MUX_LOCK = threading.Lock()
 _MUX_REGISTRY = {}
+_MUX_CLOSING = {}
 
 
 def _read_request_line(connection, limit):
@@ -805,7 +808,7 @@ def _serve_mux_connection(server, connection):
     reply = {"ok": False}
     handed_off = False
     try:
-        connection.settimeout(3)
+        connection.settimeout(MUX_READ_TIMEOUT)
         uid = peer_uid(connection)
         limit = _core_request_limit(target_core, uid)
         line = _read_request_line(connection, limit)
@@ -859,10 +862,43 @@ def _serve_mux_connection(server, connection):
 
 
 class _MuxPooledServer(PooledServer):
-    """Fast reader pool that hands off connections cleanly to each route's own executor."""
+    """Fast reader pool that bounds accepted connections and hands routes off cleanly."""
+
+    def __init__(self, path, handler, *, threads, bind_and_activate=True):
+        self._closing = False
+        self._reader_slots = threading.BoundedSemaphore(MAX_MUX_READER_INFLIGHT)
+        super().__init__(path, handler, threads=threads, bind_and_activate=bind_and_activate)
 
     def process_request(self, request, client_address):
-        self.pool.submit(_serve_mux_connection, self, request)
+        if self._closing or not self._reader_slots.acquire(blocking=False):
+            try:
+                _write_reply(request, {"ok": False})
+            finally:
+                self.shutdown_request(request)
+            return
+
+        def serve_and_release():
+            try:
+                if self._closing:
+                    try:
+                        _write_reply(request, {"ok": False})
+                    finally:
+                        self.shutdown_request(request)
+                else:
+                    _serve_mux_connection(self, request)
+            finally:
+                self._reader_slots.release()
+
+        try:
+            self.pool.submit(serve_and_release)
+        except RuntimeError:
+            self._reader_slots.release()
+            self.shutdown_request(request)
+
+    def server_close(self):
+        self._closing = True
+        socketserver.UnixStreamServer.server_close(self)
+        self.pool.shutdown(wait=True, cancel_futures=False)
 
 
 def _bind_server(socket_path, core, *, group=None, threads=None, server_cls=None):
@@ -993,6 +1029,7 @@ class MuxRouteServer:
     def server_close(self):
         self._stop_event.set()
         shared_to_close = None
+        closing_event = None
         with _MUX_LOCK:
             if self._closed:
                 return
@@ -1001,10 +1038,19 @@ class MuxRouteServer:
             if empty and _MUX_REGISTRY.get(self._shared.socket_path) is self._shared:
                 _MUX_REGISTRY.pop(self._shared.socket_path, None)
                 shared_to_close = self._shared
-        if entry is not None:
-            entry.stop()
-        if shared_to_close is not None:
-            shared_to_close.close()
+                closing_event = threading.Event()
+                _MUX_CLOSING[self._shared.socket_path] = closing_event
+        try:
+            if entry is not None:
+                entry.stop()
+            if shared_to_close is not None:
+                shared_to_close.close()
+        finally:
+            if closing_event is not None:
+                with _MUX_LOCK:
+                    if _MUX_CLOSING.get(self._shared.socket_path) is closing_event:
+                        _MUX_CLOSING.pop(self._shared.socket_path, None)
+                closing_event.set()
 
     def __enter__(self):
         return self
@@ -1023,21 +1069,25 @@ def serve(path, core, group=None, threads=None):
     if route is None:
         return _bind_server(socket_path, core, group=group, threads=threads)
     resolved = os.path.abspath(socket_path)
-    with _MUX_LOCK:
-        shared = _MUX_REGISTRY.get(resolved)
-        if shared is None:
-            shared = _SharedMuxServer(resolved, group=group, threads=threads)
-            try:
-                shared.mux.register(route, core, threads=threads)
-            except BaseException:
-                shared.close()
-                raise
-            _MUX_REGISTRY[resolved] = shared
-        else:
-            if shared.group != group:
-                raise ProviderDenied('Conflicting mux socket group.')
-            shared.mux.register(route, core, threads=threads)
-    return MuxRouteServer(shared, route, core)
+    while True:
+        with _MUX_LOCK:
+            closing_event = _MUX_CLOSING.get(resolved)
+            if closing_event is None:
+                shared = _MUX_REGISTRY.get(resolved)
+                if shared is None:
+                    shared = _SharedMuxServer(resolved, group=group, threads=threads)
+                    try:
+                        shared.mux.register(route, core, threads=threads)
+                    except BaseException:
+                        shared.close()
+                        raise
+                    _MUX_REGISTRY[resolved] = shared
+                else:
+                    if shared.group != group:
+                        raise ProviderDenied('Conflicting mux socket group.')
+                    shared.mux.register(route, core, threads=threads)
+                return MuxRouteServer(shared, route, core)
+        closing_event.wait(timeout=5)
 
 
 class ServiceStop:
