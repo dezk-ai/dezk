@@ -216,6 +216,14 @@ export function createStreamController(ctx: ChatContext) {
       const subscribed = [...state.windowSubscriptions.entries()];
       const windowed = subscribed.length > 0;
       let delivered = false;
+      // An unchanged conversation gets no turns, so its first answer says that the page is up to date.
+      let current = false;
+      const onCurrent = () => {
+        confirmAutoRead();
+        if (current || state.stopped || attempt !== state.epoch) return;
+        current = true;
+        status('Up to date');
+      };
       try {
         const since = state.resumeToken ? {since: state.resumeToken} : {};
         const response = await fetch(windowed ? '/chat/api/window_stream' : '/chat/api/stream_page', {
@@ -259,7 +267,7 @@ export function createStreamController(ctx: ChatContext) {
           delivered = true;
           needsFallbackRead = false;
           failures = 0;
-        }, confirmAutoRead);
+        }, onCurrent);
         if (outcome === 'stop') return;
       } catch (exc) {
         if (state.resubscribing) { state.resubscribing = false; continue; }
