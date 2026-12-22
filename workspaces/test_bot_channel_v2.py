@@ -1242,8 +1242,10 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
                                    return_value={'status': 'queued', 'jobs': jobs}))
         self.assertEqual(json.loads(background_delegation(stub, None, round_call, 1))['jobs'], jobs)
         stub.job_content.assert_called_once_with(ModelBroker._effect_grant(grant), 'agent.job', schema=1, round=1,
-                                                 call='call-1', tasks=[{'goal': 'first', 'context': None},
-                                                                       {'goal': 'second', 'context': None}])
+                                                 call='call-1', tasks=[{'goal': 'first'}, {'goal': 'second'}])
+        # The content service reads the sent tasks as the closed shape again (``agent_job``).
+        from guest.hermes.protocol import delegated_tasks
+        self.assertEqual(len(delegated_tasks({'tasks': stub.job_content.call_args.kwargs['tasks']})), 2)
         for call, number in (({**round_call, 'id': 'other'}, 1), (round_call, 2),
                              ({**round_call, 'arguments': {**background, 'background': False}}, 1)):
             with self.subTest(call=call, number=number), self.assertRaises(ProviderDenied):

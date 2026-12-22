@@ -457,8 +457,10 @@ def background_delegation(broker, channel, call, round_number):
                                     call=outstanding['id'], operation=action, job=job, text=text)
         broker.check(channel, grant)
         return _job_control(result, action)
+    # The content service takes the closed shape of the call, where a task without a context has no such field.
+    tasks = [{name: value for name, value in task.items() if value is not None} for task in request[0]]
     result = broker.job_content(broker._effect_grant(grant), 'agent.job', schema=1, round=round_number,
-                                call=outstanding['id'], tasks=request[0])
+                                call=outstanding['id'], tasks=tasks)
     broker.check(channel, grant)
     if isinstance(result, dict) and result.get('status') == 'refused' and set(result) == {'status', 'reason'} \
             and result['reason'] in JOB_REFUSALS:
