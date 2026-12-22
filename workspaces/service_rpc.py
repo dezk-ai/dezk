@@ -356,6 +356,11 @@ class MuxCore:
             if entry is not None:
                 entry.refusal_log = log
 
+    def get_refusal_log(self, route):
+        with self._lock:
+            entry = self._routes.get(route)
+            return None if entry is None else entry.refusal_log
+
     def route_entry(self, route):
         with self._lock:
             entry = self._routes.get(route)
@@ -651,7 +656,7 @@ class MuxRouteServer:
 
     @property
     def refusal_log(self):
-        return self._shared.mux.route_entry(self._route).refusal_log
+        return self._shared.mux.get_refusal_log(self._route)
 
     @refusal_log.setter
     def refusal_log(self, log):

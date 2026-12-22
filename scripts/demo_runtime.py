@@ -33,7 +33,7 @@ from runtime_storage import (check_launch_classes, check_storage, fixture_class,
                              requested_storage, storage_fields,
                              storage_modes)
 from desktop_runtime import prepare_runtime, GatewayBackend, launch_record, launch_records
-from workspaces.service_rpc import rpc, socket_file
+from workspaces.service_rpc import endpoint_ready, rpc, socket_file
 from workspaces.local_keys import LocalKeys
 from workspaces.desktop_provider import RESOURCE_PROFILES, DesktopBackend
 from workspaces.firecracker import Owner, ProviderDenied, durable_json
@@ -1418,9 +1418,11 @@ def run(args):
                    'start': functools.partial(start_alerts, experiment, alerts_uid, runtime=runtime, python=python,
                                               **alert_options),
                    # ADR 0068 amendment 2026-11-02: the registry domain serves the notifier.
-                   'prepare': functools.partial(prepare_alerts, experiment, alerts_uid,
-                                                socket=str(experiment.root / 'run/registry/domain.sock#alerts'),
-                                                **alert_options)}
+                   'prepare': functools.partial(
+                       prepare_alerts, experiment, alerts_uid,
+                       socket=(str(experiment.root / 'run/registry/domain.sock#alerts')
+                               if alerts_uid == service_identities.registry else None),
+                       **alert_options)}
                   if alerts_uid is not None else None)
         if model is not None:
             model.connect(targets)
@@ -1436,13 +1438,21 @@ def run(args):
             protect_retired_sqlite(database)
         private_file(source_root / 'signing.key', key.private_bytes_raw(), publisher_uid)
         steps.publication_ready(experiment, python, runtime, publisher_database, database_descriptors)
-        audit_dir = experiment.root / 'run' / 'publication-audit'
-        audit_dir.mkdir(mode=0o750)
-        os.chown(audit_dir, experiment.audit_uid, experiment.custody_uid)
-        audit_socket = str(audit_dir / 'audit.sock')
+        from workspaces.service_domain import selected_domains
+        domains = selected_domains(experiment)
         # Resolved before the publication record service starts.
         added_settings = publisher_settings(experiment)
         publisher_records = required_launch_part('publisher_records')
+        if domains is not None and domains.has('audit') and publisher_records is not None:
+            audit_dir = experiment.root / 'run' / 'audit'
+            audit_dir.mkdir(mode=0o750, parents=True, exist_ok=True)
+            os.chown(audit_dir, experiment.audit_uid, experiment.custody_uid)
+            audit_socket = str(audit_dir / 'domain.sock#publication-audit')
+        else:
+            audit_dir = experiment.root / 'run' / 'publication-audit'
+            audit_dir.mkdir(mode=0o750)
+            os.chown(audit_dir, experiment.audit_uid, experiment.custody_uid)
+            audit_socket = str(audit_dir / 'audit.sock')
         if publisher_records is None:
             # docs/editions.md decision 5: no launch service gives a publication audit service; the publisher reaches
             # NullAudit at its socket.
@@ -1815,8 +1825,8 @@ def consumer_config(launch, role, identifier, incarnation, identities, directory
     return config
 
 
-def consumer_target(root, prefix, role, uid, identifier):
-    return {'id': identifier, 'socket': str(root / 'run' / (prefix + 'bot-' + role) / 'authority.sock'), 'uid': uid}
+def consumer_target(root, prefix, role, uid, identifier, *, socket=None):
+    return {'id': identifier, 'socket': socket or str(root / 'run' / (prefix + 'bot-' + role) / 'authority.sock'), 'uid': uid}
 
 
 def plan_further_consumers(further, experiment, consumer_uids, consumer_ids):
@@ -1873,8 +1883,10 @@ def plan_further_consumers(further, experiment, consumer_uids, consumer_ids):
                     or any(type(item) is not str or not item for item in instance)
                     or instance != (role, domain_entries.get(role)) or uid != domain_uids.get(role)))):
             raise EditionRefused(refusal)
+        socket = (str(experiment.root / 'run/custody/domain.sock#bot-custody')
+                  if instance is not None and instance[0] == 'custody' else None)
         starts[role] = uid, {'effects': {'caller_uid': owner_uids[role]}, 'instance': instance}
-        targets[role] = consumer_target(experiment.root, '', role, uid, consumer_ids[role])
+        targets[role] = consumer_target(experiment.root, '', role, uid, consumer_ids[role], socket=socket)
         return targets[role].copy()
 
     try:
@@ -1897,8 +1909,13 @@ def launch_consumer(launch, prefix, role, uid, identifier, incarnation, identiti
     descriptors."""
     experiment = launch.experiment
     directory = experiment.root / (prefix + 'bot-' + role)
-    target = consumer_target(experiment.root, prefix, role, uid, identifier)
-    sockets = Path(target['socket']).parent
+    from workspaces.service_domain import selected_domains
+    domains = selected_domains(experiment)
+    mux_socket = (str(experiment.root / 'run/custody/domain.sock#bot-custody')
+                  if instance is not None and domains is not None and domains.has(instance[0]) and instance[0] == 'custody'
+                  else None)
+    target = consumer_target(experiment.root, prefix, role, uid, identifier, socket=mux_socket)
+    sockets = socket_file(target['socket']).parent
     config = consumer_config(launch, role, identifier, incarnation, identities, directory, target['socket'],
                              content_root, node=node, effects=effects)
     steps = steps_of(experiment)
@@ -1934,13 +1951,11 @@ def launch_consumer(launch, prefix, role, uid, identifier, incarnation, identiti
             config['effects']['threads'] = int(threads)
         directory.mkdir(mode=0o700)
         os.chown(directory, uid, uid)
-        sockets.mkdir(mode=0o750)
+        sockets.mkdir(mode=0o750, exist_ok=True)
         os.chown(sockets, uid, experiment.custody_uid)
         path = experiment.root / (prefix + role + '.json')
         private_file(path, json.dumps(config).encode())
         process_name = prefix + 'bot-' + role
-        from workspaces.service_domain import selected_domains
-        domains = selected_domains(experiment)
         if instance is not None and domains is not None and not descriptors:
             # An instance of a domain process, with the same socket and checks.
             experiment.processes[process_name] = domains.start(*instance, (config, uid, experiment.custody_uid, True))
@@ -1955,7 +1970,7 @@ def launch_consumer(launch, prefix, role, uid, identifier, incarnation, identiti
                     **({'pass_fds':tuple(dict.fromkeys(descriptors))} if descriptors else {}),
                     **({'env': {**os.environ, **environment}} if environment else {}),
                     cwd=launch.runtime, stdout=log, stderr=log)
-    wait_for(Path(target['socket']).stat)
+    wait_for(lambda: endpoint_ready(target['socket']))
     return target
 
 
@@ -2054,8 +2069,9 @@ def prepare_alerts(experiment, alerts_uid, *, web_uid, content, tenants, origin=
         endpoint = str(run / 'alerts.sock')
     else:
         run = socket_file(socket).parent
-        run.mkdir(mode=0o750, parents=True, exist_ok=True)
-        os.chown(run, alerts_uid, experiment.custody_uid)
+        if not run.exists():
+            run.mkdir(mode=0o750, parents=True)
+            os.chown(run, alerts_uid, experiment.custody_uid)
         endpoint = str(socket)
     config = {'root': str(root), 'socket': endpoint,
               # RFC 8292: push services may contact the sender here; an operator

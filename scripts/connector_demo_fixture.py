@@ -17,7 +17,6 @@ Django receives only the credential store sockets.
 import json
 import multiprocessing
 import os
-from pathlib import Path
 import subprocess
 import sys
 import threading

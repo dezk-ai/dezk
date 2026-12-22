@@ -645,31 +645,35 @@ def start_network_observation(experiment, python, runtime, world_root, reader_ui
         raise ProviderDenied('The observation report service needs its PostgreSQL profile.')
     extra = [] if profile_fd is None else ['--observation-profile-fd', str(profile_fd)]
     inherited = {} if profile_fd is None else {'pass_fds': (profile_fd,)}
-    sockets = experiment.root / 'run' / 'network-observation'
-    sockets.mkdir(mode=0o750, exist_ok=True)
-    os.chown(sockets, os.geteuid(), experiment.custody_uid)
-    path = sockets / 'observation.sock'
     from workspaces.service_domain import Descriptor, selected_domains
     domains = selected_domains(experiment)
     if domains is not None and domains.has('node'):
         # An instance of the launcher's node domain process, with the same socket,
         # reader and group; the domain receives a copy of the profile descriptor.
+        sockets = experiment.root / 'run' / 'node'
+        sockets.mkdir(mode=0o750, parents=True, exist_ok=True)
+        os.chown(sockets, os.geteuid(), experiment.custody_uid)
+        path = str(sockets / 'domain.sock#network-observation')
         experiment.processes['network-observation'] = domains.start('node', 'network-observation',
             (store, path, [reader_uid], experiment.custody_uid, Descriptor(profile_fd)))
     else:
+        sockets = experiment.root / 'run' / 'network-observation'
+        sockets.mkdir(mode=0o750, exist_ok=True)
+        os.chown(sockets, os.geteuid(), experiment.custody_uid)
+        path = str(sockets / 'observation.sock')
         with service_log(experiment.root / 'network-observation.log') as log:
             experiment.processes['network-observation'] = subprocess.Popen(
                 [python, 'scripts/network_observation_service.py', 'serve', '--store', str(store),
-                 '--socket', str(path), '--reader-uid', str(reader_uid), '--group', str(experiment.custody_uid), *extra],
+                 '--socket', path, '--reader-uid', str(reader_uid), '--group', str(experiment.custody_uid), *extra],
                 cwd=runtime, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True, **inherited)
 
     def ready():
         process = experiment.processes['network-observation']
         if process_exited(process):
             raise ProviderDenied('Network observation service exited during startup.')
-        return path.exists()
+        return endpoint_ready(path)
     wait_for(ready, timeout=10)
-    return {'NETWORK_OBSERVATION_SOCKET': str(path), 'NETWORK_OBSERVATION_UID': str(os.geteuid())}
+    return {'NETWORK_OBSERVATION_SOCKET': path, 'NETWORK_OBSERVATION_UID': str(os.geteuid())}
 
 
 def start_admin_round_service(experiment, model, audit_socket, django_uid):

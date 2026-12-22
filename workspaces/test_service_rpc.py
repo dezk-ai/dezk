@@ -364,6 +364,7 @@ class HostRpcResponseLimitTests(TestCase):
 
                 # Closing one route keeps remaining routes live and keeps the shared socket bound.
                 srv_alpha.server_close()
+                self.assertIsNone(srv_alpha.refusal_log)
                 self.assertTrue(mux_path.exists())
                 with self.assertRaises(ProviderDenied):
                     rpc(alpha_ep, {'action': 'ping'})
