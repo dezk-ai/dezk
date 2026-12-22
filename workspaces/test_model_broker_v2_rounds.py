@@ -700,6 +700,14 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         self.assertEqual(child_r2['outcome'], 'completed')
         # ADR 0316: a job's spend counts the rounds of its children at the round that started them.
         self.assertEqual(del_ledger.turn_costs(del_fx.grant, None), [(11, 22)])
+        # The child has the job's own spend, so its rounds and its host-only calls stop at the job's limit too.
+        spend = del_broker.job_spend
+        self.assertIs(del_broker._delegations[(d_call, 0)]['broker'].job_spend, spend)
+        # A damaged record of the round does not end the turn; the next round's record takes the cost.
+        with patch.object(del_ledger.records, 'round_costs', return_value=[
+                {'round_number': 1, 'binding': del_ledger.binding(del_fx.grant), 'timings': '{'}]):
+            spend.side({'input_tokens': 4, 'output_tokens': 0})
+        self.assertEqual(spend.pending, 4)
         refused = await del_broker.respond_delegated('trusted', {
             'operation': 'model.delegate', 'schema': 1, 'call_id': d_call, 'task': 1,
             'respond': del_fx.request(4, tools=[del_fx.declaration()]),

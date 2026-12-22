@@ -652,6 +652,12 @@ class ScheduleStore:
         return None if row is None else dict(row)
 
     @stored()
+    def agent_job_conversation(self, owner, conversation):
+        """Whether ``conversation`` is the own conversation of a background job of this owner."""
+        row = self.records.execute(ScheduleOperation.AGENT_JOB_CONVERSATION_SELECT, (conversation,)).fetchone()
+        return row is not None and (row['tenant'], row['subject']) == (owner['tenant'], owner['subject'])
+
+    @stored()
     def agent_job_bind(self, job, digest):
         with self.records.transaction():
             self.records.execute(ScheduleOperation.AGENT_JOB_BIND_UPDATE, (digest, job))

@@ -213,7 +213,7 @@ def django_team_memberships():
 
 def django_current_model_selection():
     """The control plane's answer to the current model selection lookup."""
-    def current(tenant, subject=None, bot=None):
+    def current(tenant, subject=None, bot=None, *, job=False):
         from tenancy.model_selection import current_model_selection
         from tenancy.models import Membership, Organization
         from workspaces.model_selection_registry import DiagnosticDenied
@@ -231,6 +231,16 @@ def django_current_model_selection():
             if not effective['available']:
                 raise DiagnosticDenied('model-unavailable')
             if bot is not None:
+                if job:
+                    from django.utils import timezone
+                    from tenancy.group_model_policy import job_selections, picked_rows
+                    from tenancy.models import BotModelChoice
+                    from tenancy.policy_sources import MemberPolicySources
+                    rows = picked_rows(BotModelChoice.objects.filter(membership=member, bot=bot)).values_list(
+                        'bot', 'model_key', 'effort', 'job_model_key')
+                    picked = job_selections(effective, rows, MemberPolicySources(member, timezone.now())).get(bot)
+                    if picked is not None:
+                        return picked
                 return bot_selections(member, effective).get(bot, effective['selection'])
             return effective['selection']
         record = current_model_selection(organization)

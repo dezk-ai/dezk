@@ -1409,6 +1409,9 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertEqual((woken['origin_conversation'], woken['session_digest'], woken['limits']['run_seconds']),
                              (conversation, authority, 1800))
             self.assertNotEqual(woken['conversation'], conversation)
+            # The host reads from the run's conversation that it is a job's, and selects the model of the agent's jobs.
+            facts = lambda item: service.handle({'action': 'run.bot', 'owner': grant['owner'], 'conversation': item}, 300)
+            self.assertEqual((facts(woken['conversation']).get('job'), facts(conversation).get('job')), (True, None))
             # The job's turn context names its spend limit and the end of its run time, counted from the content
             # service's creation, which the wake gives the host; another member's turn has none.
             self.assertEqual(service._job_bounds(grant['owner'], woken['message']),

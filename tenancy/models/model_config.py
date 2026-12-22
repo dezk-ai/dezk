@@ -446,6 +446,8 @@ class BotModelChoice(models.Model):
     # The bot's own reasoning effort, one of the levels its model accepts;
     # empty means the model's registered setting. A level the model no longer accepts is ignored.
     effort = models.CharField(max_length=8, blank=True, default="", db_default="")
+    # ADR 0316: the model of the bot's background jobs; empty means the bot's own model.
+    job_model_key = models.CharField(max_length=256, blank=True, default="", db_default="")
     revision = models.PositiveIntegerField(default=1)
     updated_at = models.DateTimeField(auto_now=True)
 

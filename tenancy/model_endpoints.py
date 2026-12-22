@@ -15,6 +15,7 @@ from .capability_contract import Capability as C
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 
 from workspaces.service_rpc import RPC_HISTORY_RESPONSE_LIMIT, rpc
 from workspaces.errors import ProviderDenied
@@ -785,8 +786,12 @@ def carry_selections(member, previous, revised):
         moved.append('company')
     old, new = f'endpoint:{previous.pk}', f'endpoint:{revised.pk}'
     moved.extend(carry_group_policies(member, {old: new}))
-    for pick in BotModelChoice.objects.filter(organization_id=member.organization_id, model_key=old).order_by('pk'):
-        pick.model_key, pick.revision, pick._carried_by = new, pick.revision + 1, member.pk
+    for pick in BotModelChoice.objects.filter(Q(model_key=old) | Q(job_model_key=old),
+                                              organization_id=member.organization_id).order_by('pk'):
+        for field in ('model_key', 'job_model_key'):
+            if getattr(pick, field) == old:
+                setattr(pick, field, new)
+        pick.revision, pick._carried_by = pick.revision + 1, member.pk
         pick.save()
         moved.append('bot')
     return moved

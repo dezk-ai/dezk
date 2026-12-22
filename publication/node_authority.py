@@ -542,6 +542,10 @@ def _model_settings(tenant, subjects=()):
             # from the subject's default; a bot not named uses the default.
             if bots:
                 value['subjects'][subject]['bots'] = bots
+            # ADR 0316: each bot whose background jobs have their own model.
+            jobs = sources.jobs(subject)
+            if jobs:
+                value['subjects'][subject]['jobs'] = jobs
         value['subjects'][subject]['review'] = sources.review(subject)
         value['subjects'][subject]['review_model'] = review_model
     # docs/editions.md amendment of 2026-11-26: an extension adds its own entries to the document and to each

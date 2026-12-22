@@ -8,10 +8,12 @@ from unittest import skipUnless
 from testing.edition_test_support import open_edition
 
 from publication.models import TenantAuthority
+from publication.node_authority import _model_settings
 from workspaces.model_selection_registry import django_current_model_selection
 from workspaces.node_model_registry import MAX_BOT_PICKS
 from .bot_model import choose, choose_effort, snapshot
 from .groups import save_group
+from .model_endpoints import revise_model_endpoint
 from .group_model_policy import bot_model, bot_selections, effective_group_model, save_group_model_policy
 from .models import BotModelChoice, Membership, Organization, PolicyProfile, Room, RoomBot, User
 from .model_selection import select_model
@@ -80,6 +82,29 @@ class BotModelChoiceTests(TestCase):
         self.assertEqual(bot_model(self.person, self.bot)['source'], 'group-default')
         self.assertEqual(bot_selections(self.person), {})
         self.assertEqual(BotModelChoice.objects.get(membership=self.person, bot=self.bot).revision, 2)
+        # ADR 0316: the bot's background jobs may have their own model; without one they use the bot's own.
+        choose(self.person, self.bot, self.spark, field='job_model_key')
+        self.assertEqual((label(self.bot), label(self.other)), ('qwen', 'qwen'))
+        job_label = lambda bot: current(str(self.org.pk), str(self.person.pk), bot, job=True)['endpoint']['label']
+        self.assertEqual((job_label(self.bot), job_label(self.other)), ('spark', 'qwen'))
+        # The node reads the published pick. A model that the groups no longer allow is not published, and the page says so.
+        published = lambda: json.loads(_model_settings(str(self.org.pk), [str(self.person.pk)]))['subjects'][str(self.person.pk)]
+        self.assertEqual({bot: pick['endpoint']['label'] for bot, pick in published()['jobs'].items()}, {self.bot: 'spark'})
+        self.assertNotIn('bots', published())
+        shown = lambda: tuple(snapshot(self.person, self.bot)[key] for key in ('job_choice', 'job_choice_dropped'))
+        self.assertEqual(shown(), (self.spark, False))
+        self.allow([self.qwen], default=self.qwen)
+        self.assertEqual((published().get('jobs'), job_label(self.bot), shown()), (None, 'qwen', ('', True)))
+        self.allow([self.qwen, self.spark], default=self.qwen)
+        # A new revision of the model takes the pick with it.
+        self.spark_endpoint = revise_model_endpoint(self.admin, self.spark_endpoint, kind='openai',
+                                                    base_url='https://spark.example.test', model='spark-model',
+                                                    context_tokens=65536, max_output_tokens=4096)
+        self.spark = f'endpoint:{self.spark_endpoint.pk}'
+        self.assertEqual(shown(), (self.spark, False))
+        choose(self.person, self.bot, '', field='job_model_key')
+        self.assertEqual((job_label(self.bot), published().get('jobs')), ('qwen', None))
+        BotModelChoice.objects.filter(bot=self.bot).update(revision=2)
         # Each bot may run its model at its own effort, among the levels that model accepts.
         sol_endpoint = register(self.admin, 'sol', 'gpt-6.1-sol', 'https://api.openai.com')
         sol = f'endpoint:{sol_endpoint.pk}'
@@ -130,6 +155,10 @@ class BotModelChoiceTests(TestCase):
         choose_effort(self.person, self.bot, '')
         choose(self.person, self.bot, '')
         self.assertEqual(bot_selections(self.person), {})
+        # Jobs on the bot's own model keep the bot's effort.
+        choose_effort(self.person, self.bot, 'high')
+        choose(self.person, self.bot, sol, field='job_model_key')
+        self.assertEqual(current(str(self.org.pk), str(self.person.pk), self.bot, job=True)['endpoint']['effort'], 'high')
 
 
     def test_the_picker_says_plainly_when_the_company_has_no_model(self):
@@ -161,6 +190,7 @@ class BotModelChoiceTests(TestCase):
         bots = [str(uuid4()) for _ in range(MAX_BOT_PICKS)]
         for bot in bots:
             choose(self.person, bot, self.spark)
+        choose(self.person, bots[1], self.spark, field='job_model_key')
         # Picks of deleted agents once filled every place and refused each new choice.
         # A new pick returns the least recently changed one to the default instead.
         choose(self.person, self.bot, self.spark)
@@ -177,6 +207,7 @@ class BotModelChoiceTests(TestCase):
                                   content_type='application/json')
         self.assertEqual(forgot.status_code, 200)
         self.assertEqual(len(bot_selections(self.person)), MAX_BOT_PICKS - 1)
+        self.assertEqual(BotModelChoice.objects.get(bot=bots[1]).job_model_key, '')
         gone.refresh_from_db(); kept.refresh_from_db()
         self.assertEqual((gone.state, kept.state), (RoomBot.State.REMOVED, RoomBot.State.ACCEPTED))
         self.assertEqual(self.client.post('/account/model/api/', json.dumps({'bot': bots[1], 'forget': False}),
@@ -196,6 +227,8 @@ class BotModelChoiceTests(TestCase):
         self.assertEqual(post({'bot': self.bot, 'model': 'anthropic-direct'}).status_code, 409)
         self.assertEqual(post({'bot': self.bot, 'model': 'runtime-default'}).status_code, 409)
         self.assertEqual(post({'model': self.spark}).status_code, 400)
+        self.assertEqual(post({'bot': self.bot, 'job_model': 'anthropic-direct'}).status_code, 409)
+        self.assertEqual(post({'bot': self.bot, 'job_model': self.spark}).json()['job_choice'], self.spark)
         self.assertEqual(post({'bot': self.bot, 'model': self.spark, 'subject': str(self.admin.pk)}).status_code, 400)
         answer = post({'bot': self.bot, 'model': self.spark}).json()
         self.assertEqual((answer['current'], answer['choice']), (self.spark, self.spark))

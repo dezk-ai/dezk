@@ -78,7 +78,8 @@ def snapshot(member, bot):
     from .revisions import newest
     empty = {'bot': bot, 'choices': [], 'current': '', 'current_label': '', 'current_model': '',
              'default': '', 'choice': '', 'choice_dropped': False,
-             'effort': '', 'efforts': [], 'effort_default': '', 'effort_dropped': False}
+             'effort': '', 'efforts': [], 'effort_default': '', 'effort_dropped': False,
+             'job_choice': '', 'job_choice_dropped': False}
     try:
         effective = effective_group_model(member)
     except ProviderDenied:
@@ -90,10 +91,10 @@ def snapshot(member, bot):
     names = {choice['key']: choice.get('name', choice['label']) for choice in available}
     from .company_prices import prices
     own = prices(member.organization)
-    # Single read of (model_key, effort) and shared enabled ModelEndpoint rows across tiers, efforts, and models.
-    saved = BotModelChoice.objects.filter(membership=member, bot=bot).values_list('model_key', 'effort').first()
+    # Single read of (model_key, effort, job_model_key) and shared enabled ModelEndpoint rows across tiers, efforts, and models.
+    saved = BotModelChoice.objects.filter(membership=member, bot=bot).values_list('model_key', 'effort', 'job_model_key').first()
     picked = bot_model(member, bot, effective, stored=(saved[0] if saved else None))
-    current = picked['key'] or ''
+    current, job_choice = picked['key'] or '', saved[2] if saved else ''
     enabled_records = list(newest(member.organization.model_endpoints, 'label').filter(removed=False, enabled=True))
     by_key = {f'endpoint:{record.pk}': record for record in enabled_records}
     missing_ids = []
@@ -134,6 +135,9 @@ def snapshot(member, bot):
         'current_model': model_id(current), 'current_tier': tiers.get(models.get(current, ''), ''),
         'default': effective['key'] or '', 'no_model': '' if current else no_model_text(),
         'choice': picked['choice'], 'choice_dropped': picked['choice_dropped'],
+        # ADR 0316: the model of the agent's background jobs, or '' for the agent's own model.
+        'job_choice': job_choice if job_choice in effective['choosable'] else '',
+        'job_choice_dropped': bool(job_choice) and job_choice not in effective['choosable'],
         **_effort(member, bot, current, record=current_record, stored_effort=(saved[1] if saved else '') or '')}
     return extended('bot_model', payload, {'organization': member.organization, 'payload': payload,
                                            'records': by_key, 'own_prices': own})
@@ -180,9 +184,10 @@ def _effort(member, bot, key, *, record=_EFFORT_UNSET, stored_effort=_EFFORT_UNS
 
 
 @transaction.atomic
-def choose(member, bot, key):
+def choose(member, bot, key, *, field='model_key'):
     """Store the member's pick for `bot`, or '' for the default. A key outside
-    the member's current choices is refused; nothing is trusted from the client."""
+    the member's current choices is refused; nothing is trusted from the client.
+    With the field `job_model_key`, the pick is for the bot's background jobs, and '' is the bot's own model."""
     if not isinstance(member, Membership) or member.status != Membership.Status.ACTIVE:
         raise ValidationError('Choosing a model requires an active membership.')
     bot = _bot(bot)
@@ -202,10 +207,11 @@ def choose(member, bot, key):
     if row is None:
         if not key:
             return None
-        return BotModelChoice.objects.create(organization=member.organization, membership=member, bot=bot, model_key=key)
-    if row.model_key == key:
+        return BotModelChoice.objects.create(organization=member.organization, membership=member, bot=bot, **{field: key})
+    if getattr(row, field) == key:
         return row
-    row.model_key, row.revision = key, row.revision + 1
+    setattr(row, field, key)
+    row.revision += 1
     row.save()
     return row
 
@@ -215,12 +221,12 @@ def _make_room(member, row):
     The published settings carry only the newest picks, so an older one already had no effect
     there. A deleted agent leaves its pick behind when its deletion did not clear it; such
     picks once filled every place and refused every new choice."""
-    if row is not None and (row.model_key or row.effort):
+    if row is not None and (row.model_key or row.effort or row.job_model_key):
         return
     from workspaces.node_model_registry import MAX_BOT_PICKS
     picked = picked_rows(BotModelChoice.objects.filter(membership=member)).order_by('-updated_at', '-pk')
     for old in picked[MAX_BOT_PICKS - 1:]:
-        old.model_key, old.effort, old.revision = '', '', old.revision + 1
+        old.model_key, old.effort, old.job_model_key, old.revision = '', '', '', old.revision + 1
         old.save()
 
 
@@ -232,8 +238,8 @@ def forget(member, bot):
         raise ValidationError('Choosing a model requires an active membership.')
     bot = _bot(bot)
     row = BotModelChoice.objects.select_for_update().filter(membership=member, bot=bot).first()
-    if row is not None and (row.model_key or row.effort):
-        row.model_key, row.effort, row.revision = '', '', row.revision + 1
+    if row is not None and (row.model_key or row.effort or row.job_model_key):
+        row.model_key, row.effort, row.job_model_key, row.revision = '', '', '', row.revision + 1
         row.save()
     from .rooms import remove_deleted_bot
     remove_deleted_bot(member, bot)
@@ -275,8 +281,8 @@ def choose_effort(member, bot, effort):
 @never_cache
 @require_http_methods(['GET', 'POST'])
 def model_api(request):
-    """GET ?bot= the bot's picker; POST {"bot": id, "model": key or ""} or {"bot": id, "effort": level or ""}
-    to pick or reset, or {"bot": id, "forget": true} when the agent is deleted."""
+    """GET ?bot= the bot's picker; POST {"bot": id, "model": key or ""} {"bot": id, "effort": level or ""}
+    or {"bot": id, "job_model": key or ""} to pick or reset, or {"bot": id, "forget": true} when the agent is deleted."""
     from .views import selected
     member = selected(request) if request.user.is_authenticated else None
     if member is None or member.status != Membership.Status.ACTIVE:
@@ -286,7 +292,7 @@ def model_api(request):
             value = json.loads(request.body or b'{}')
         except ValueError:
             value = None
-        if type(value) is not dict or set(value) not in ({'bot', 'model'}, {'bot', 'effort'}, {'bot', 'forget'}) or (
+        if type(value) is not dict or set(value) not in ({'bot', 'model'}, {'bot', 'effort'}, {'bot', 'job_model'}, {'bot', 'forget'}) or (
                 'forget' in value and value['forget'] is not True):
             return JsonResponse({'error': 'Invalid model choice.'}, status=400)
         try:
@@ -294,6 +300,8 @@ def model_api(request):
                 forget(member, value['bot'])
             elif 'effort' in value:
                 choose_effort(member, value['bot'], value['effort'])
+            elif 'job_model' in value:
+                choose(member, value['bot'], value['job_model'], field='job_model_key')
             else:
                 choose(member, value['bot'], value['model'])
         except ValidationError as exc:

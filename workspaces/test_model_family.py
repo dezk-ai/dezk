@@ -323,8 +323,8 @@ class BotModelLauncherTests(TestCase):
 
         from .test_model_endpoint import ANTHROPIC, LLAMA
 
-        def selection(tenant, subject=None, bot=None):
-            asked.append(bot)
+        def selection(tenant, subject=None, bot=None, *, job=False):
+            asked.append((bot, job))
             return {'tenant': tenant, 'revision': 1, 'transport': 'endpoint',
                     'local_model': None, 'endpoint': ANTHROPIC if bot else LLAMA}
         launcher.model_selection = selection
@@ -334,10 +334,12 @@ class BotModelLauncherTests(TestCase):
             self.assertEqual(fixture.turn_model(launcher, binding)['endpoint'], ANTHROPIC)
         call.assert_called_once_with('/s', {'action': 'run.bot', 'owner': owner, 'conversation': conversation},
                                      expected_uid=7)
-        self.assertEqual(asked, [bot])
+        with patch('scripts.published_bot_model_fixture.rpc', return_value={'bot': bot, 'job': True}):
+            self.assertEqual(fixture.turn_model(launcher, binding)['endpoint'], ANTHROPIC)
+        self.assertEqual(asked, [(bot, False), (bot, True)])
         # The same answer carries the owner's choice of an own browser session for the bot.
         with patch('scripts.published_bot_model_fixture.rpc', return_value={'bot': bot, 'own_browser': True}):
-            self.assertEqual(fixture.run_bot(launcher, binding), (bot, None, False, True))
+            self.assertEqual(fixture.run_bot(launcher, binding), (bot, None, False, True, False))
         # Admission knows only the owner, so the subject default is read.
         self.assertEqual(fixture.turn_model(launcher, {'owner': owner})['endpoint'], LLAMA)
         for answer in ({'bot': 'not-a-bot'}, {'bot': bot, 'x': 1}, {'bot': bot, 'x': 'y'}, {'bot': bot, 'name': 3}, None):
@@ -354,7 +356,7 @@ class BotModelLauncherTests(TestCase):
         with patch('scripts.published_bot_model_fixture.rpc', return_value={'bot': bot, 'kind': sorted(KINDS)[0]}), \
                 patch('scripts.published_bot_model_fixture.UUID', side_effect=replaced):
             self.assertEqual(fixture.turn_model(launcher, binding)['endpoint'], LLAMA)
-        self.assertEqual(asked, [None])
+        self.assertEqual(asked, [(None, False)])
 
     def test_the_scripted_local_tools_fixture_needs_no_company_model(self):
         # ADR 0200 amendment 2026-10-21: the scripted fixture serves its own rounds.

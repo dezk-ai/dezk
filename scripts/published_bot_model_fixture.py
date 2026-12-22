@@ -816,12 +816,16 @@ class LiveModelFixture:
             # ADR 0083 amendment 2026-10-11: the run's bot, read from the
             # content service by the authorized conversation, selects that
             # bot's own pick; a bot without one uses the owner's default.
-            bot, kind = ((self.run_bot(binding) if 'conversation' in binding else None) or (None, None))[:2]
+            facts = (self.run_bot(binding) if 'conversation' in binding else None) or (None, None)
+            bot, kind, job = *facts[:2], len(facts) > 4 and facts[4]
             owner = binding['owner']
             if bot is not None and kind is not None:
                 # ADR 0209: an assistant bot uses the company's selected model and key;
                 # the member cannot pick another model for it.
                 selection = self.model_selection(owner['tenant'])
+            elif job:
+                # ADR 0316: a background job runs on the model that the agent's settings name for its jobs.
+                selection = self.model_selection(owner['tenant'], owner['subject'], bot, job=True)
             else:
                 selection = (self.model_selection(owner['tenant'], owner['subject'], bot) if bot is not None
                              else self.model_selection(owner['tenant'], owner['subject']))
@@ -860,8 +864,8 @@ class LiveModelFixture:
         return None if answer is None else answer[0]
 
     def run_bot(self, binding):
-        """``(bot, kind, deferred, own_browser)`` of an authorized run's conversation, or None without a
-        content service. Each caller uses the answer of its own read, because the turns
+        """``(bot, kind, deferred, own_browser, job)`` of an authorized run's conversation, or None without a
+        content service. ``job`` says that the conversation is a background job's own (ADR 0316). Each caller uses the answer of its own read, because the turns
         of every host share this fixture; only ``turn_assistant`` reads the kept kind."""
         target = (getattr(self, 'targets', None) or {}).get('content')
         if target is None:
@@ -871,7 +875,7 @@ class LiveModelFixture:
         # An extension's fields (``run.bot.fields``) are text that it reads from the kept answer; the open edition
         # adds none.
         from workspaces.extensions import contribute
-        added = set(answer) - {'bot', 'kind', 'deferred', 'own_browser'} if type(answer) is dict else set()
+        added = set(answer) - {'bot', 'kind', 'deferred', 'own_browser', 'job'} if type(answer) is dict else set()
         if (type(answer) is not dict or 'bot' not in answer
                 or not added <= set(contribute('run.bot.fields'))
                 or type(answer['bot']) is not str or any(type(answer[key]) is not str for key in added)):
@@ -890,7 +894,8 @@ class LiveModelFixture:
             if len(kept) > 256:
                 kept.clear()
             kept[binding['conversation']] = dict(answer)
-        return answer['bot'], answer.get('kind'), answer.get('deferred') is True, answer.get('own_browser') is True
+        return (answer['bot'], answer.get('kind'), answer.get('deferred') is True, answer.get('own_browser') is True,
+                answer.get('job') is True)
 
     def kept_run_bot(self, binding):
         """The kept answer of the latest ``run.bot`` read of the binding's conversation, or None. The turns of every

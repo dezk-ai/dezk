@@ -247,7 +247,7 @@ def bot_selections(member, effective=None, *, rows=None, sources=None):
     if rows is None:
         rows = (picked_rows(BotModelChoice.objects.filter(membership=member))
                 .order_by("-updated_at").values_list("bot", "model_key", "effort")[:MAX_BOT_PICKS])
-    for bot, key, effort in rows:
+    for bot, key, effort, *_ in rows:
         own = key in effective["choosable"] and key != effective["key"]
         chosen = key if own else effective["key"]
         level = _agent_effort(member.organization, chosen, effort, records) if effort else None
@@ -261,9 +261,21 @@ def bot_selections(member, effective=None, *, rows=None, sources=None):
     return picks
 
 
+def job_selections(effective, rows, sources):
+    """ADR 0316: the published selection of each bot whose background jobs have their own model: {bot: selection}.
+    A pick no longer allowed is left out, so those jobs use the bot's own model, and so is a pick of the bot's own
+    model, which keeps the bot's effort. ``rows`` are the member's picked rows as (bot, model key, effort, job model
+    key)."""
+    if not effective["available"]:
+        return {}
+    return {str(bot): (effective["selection"] if job == effective["key"] else sources.selection(job, effective["revision"]))
+            for bot, key, _, job in rows if job and job in effective["choosable"]
+            and job != (key if key in effective["choosable"] else effective["key"])}
+
+
 def picked_rows(queryset):
-    """The rows that change a bot's model or its effort; the others name only defaults."""
-    return queryset.exclude(model_key="", effort="")
+    """The rows that change a bot's model, its effort or the model of its jobs; the others name only defaults."""
+    return queryset.exclude(model_key="", effort="", job_model_key="")
 
 
 def _agent_effort(organization, key, effort, records):

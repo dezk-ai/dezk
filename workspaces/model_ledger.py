@@ -2328,7 +2328,10 @@ class ModelLedger:
                         if row['timings'] is not None and row['binding'] in bindings), None)
             if row is None:
                 return False
-            values = round_timing_checked(json.loads(row['timings']))
+            try:
+                values = round_timing_checked(json.loads(row['timings']))
+            except (TypeError, ValueError):
+                raise ProviderDenied('Invalid model round timing.') from None
             values = round_timing_checked({**values, COST_KEYS[1]: values.get(COST_KEYS[1], 0) + cost})
             self.records.add_round_cost((json.dumps(values, sort_keys=True, separators=(',', ':')),
                                          subject, message, row['round_number']))
