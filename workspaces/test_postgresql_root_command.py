@@ -46,6 +46,16 @@ class RootPythonCommandTests(TestCase):
                     self.assertEqual(host_command([tool], env={}), [tool])
                 which.assert_called_once_with(tool, path=os.defpath)
                 self.assertEqual(host_command(['/usr/bin/' + tool, '-u', 'x']), ['/usr/bin/' + tool, '-u', 'x'])
+                # The child looks up a relative path from its own directory.
+                for cwd, words in (('/usr/bin', ['./' + tool]), ('/usr', ['bin/' + tool])):
+                    self.assertEqual(host_command(words, cwd=cwd), words)
+                self.assertIsNone(host_command(['./' + tool], cwd=stubs))
+                self.assertIsNone(host_command([tool], env={'PATH': '.'}, cwd=stubs))
+                # A tool that is not installed is refused too, so a missing patch also fails in CI.
+                self.assertEqual(host_command([tool], env={'PATH': stubs + '/none'}), [tool])
+                with patch('testing.host_commands.shutil.which', return_value='/usr/bin/' + tool) as which:
+                    self.assertEqual(host_command([tool], env={'PATH': 'bin'}, cwd='/usr'), [tool])
+                which.assert_called_once_with(tool, path='/usr/bin')
         # The test runner holds the guard for each test.
         self.assertEqual(subprocess.Popen.__init__.__module__, 'testing.host_commands')
         guard, result = HostCommandGuard(), TestResult()
