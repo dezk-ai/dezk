@@ -25,7 +25,7 @@ export type {
   ToolResultStatus,
 };
 
-export {pairToolSteps};
+export {pairToolSteps, ToolChipRow};
 
 export const ToolResultList = memo(function ToolResultList({
   steps,
@@ -33,7 +33,6 @@ export const ToolResultList = memo(function ToolResultList({
   outcome,
   omitted = 0,
   openSignal = 0,
-  extra,
   foot,
 }: {
   steps: StepRecord[];
@@ -41,7 +40,6 @@ export const ToolResultList = memo(function ToolResultList({
   outcome?: string;
   omitted?: number;
   openSignal?: number;
-  extra?: ReactNode;
   foot?: ReactNode;
 }) {
   const paired = useMemo(() => pairToolSteps(steps, active, outcome), [steps, active, outcome]);
@@ -118,7 +116,6 @@ export const ToolResultList = memo(function ToolResultList({
               onClosePreview={closePreview}
             />
 
-            {extra ? <div className="toolchips-extra">{extra}</div> : null}
             {foot ? <div className="toolchips-foot">{foot}</div> : null}
           </div>
         )}

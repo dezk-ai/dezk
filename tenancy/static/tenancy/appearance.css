@@ -616,14 +616,16 @@ details.chat-activity[open] ~ :is(.run-status-text, .run-trail) { display: none;
 .run-plan-mark { flex: none; width: 12px; text-align: center; font-size: 0.6875rem; }
 .run-box .chat-activity-body { padding: 4px 0 0 16px; font-family: var(--mono); font-size: 0.75rem; }
 .chat-activity-body > .chat-loaded-only { margin: 6px 0; }
+.chat-loaded-only { max-width: 100%; min-width: 0; }
 .chat-loaded-only > summary { cursor: pointer; }
-.run-box-step, .run-box-plan { margin: 0 0 4px; color: var(--text); animation: run-box-step-in .35s ease-out; }
-.run-box-plan { color: var(--muted); font-family: var(--mono); }
+.chat-loaded-rows { margin-top: 4px; font-family: var(--sans); }
+.chat-loaded-only .chat-sources { max-width: 100%; margin: 6px 0 0; padding-left: 0; }
+.chat-loaded-only .chat-plugins { margin-top: 6px; }
+.run-box-plan { margin: 0 0 4px; color: var(--muted); font-family: var(--mono); animation: run-box-step-in .35s ease-out; }
 @keyframes run-box-step-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 .run-box-live { display: grid; gap: 3px; }
 .run-box-live:empty { display: none; }
 .run-box-live p { margin: 0; }
-.run-box-live .chat-live-action { color: var(--text); }
 @media (max-width: 700px) {
   .log-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
@@ -1179,7 +1181,6 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
 .app > .rail .bot-state-dot.running { animation: v2-ring 1.6s ease-out infinite; }
 .run-strip-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 0; }
 .run-strip.running .run-strip-dot, .run-strip.waiting .run-strip-dot { animation: v2-ring 1.6s ease-out infinite; }
-.chat-live-action { animation: v2-flash 1.8s ease-out 1; }
 .room-post.fresh { animation: v2-flash 1.8s ease-out 1; }
 .room-caret { display: inline-block; width: 7px; height: 13px; margin-left: 4px; background: var(--run); vertical-align: -2px; animation: v2-caret 1s steps(2, jump-none) infinite; }
 .activity-status .live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--run); animation: v2-ring 1.6s ease-out infinite; }
@@ -1963,7 +1964,7 @@ html[data-interface-mode="simple"] .simple-only { display: inline-flex !importan
 /* Owner, 2026-11-11: the Admin assistant stays in the agent list in Simple mode. */
 html[data-interface-mode="simple"] :is(.full-only, #go-to,
   .bot-preview, #open-settings,
-  .composer-line-sources, .composer-line-change, .chat-live-action, .chat-live-read, .run-box-step,
+  .composer-line-sources, .composer-line-change, .chat-live-read,
   .chat-turn-status[data-state="done"],
   .live-state:has(.live-indicator.live)) { display: none !important; }
 html[data-interface-mode="simple"] .run-strip.running .run-strip-state { display: none; }
@@ -3106,8 +3107,6 @@ html[data-theme="light"] .toolchips-diff-del { color: #e11d48; }
 .toolchips-diff-line.is-del { background: color-mix(in srgb, #fb7185 12%, transparent); color: #fb7185; }
 .toolchips-diff-sign { width: 12px; flex: none; user-select: none; }
 .toolchips-diff-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.toolchips-extra { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-soft); }
-.toolchips-extra .chat-loaded-only { font-size: 0.75rem; }
 .toolchips-foot { display: flex; justify-content: flex-end; padding-top: 6px; }
 @media (prefers-reduced-motion: reduce) {
   .toolchips-item, .toolchips-diff-popover, .toolchips-spin { animation: none; }

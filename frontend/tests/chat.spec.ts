@@ -1487,17 +1487,18 @@ test('the workspace context the platform loaded is not shown as the bot\'s choic
     await route.fulfill({json: result});
   });
   await page.addScriptTag({content: harness('chat.js')});
-  // While active, one ToolResultList counts only the bot's own calls; .chat-activity holds no duplicate list.
+  // While active, ToolResultList counts only the bot's own calls; Background information loaded lives separately.
   await expect(page.locator('.toolchips')).toHaveCount(1);
   await expect(page.locator('.chat-activity .toolchips')).toHaveCount(0);
-  await expect(page.locator('.chat-activity details.chat-loaded-only')).toHaveCount(0);
+  await expect(page.locator('.toolchips details.chat-loaded-only')).toHaveCount(0);
+  await expect(page.locator('.chat-activity details.chat-loaded-only')).toHaveCount(1);
   await expect(page.locator('.toolchips-header')).toHaveText('Working · 1 tool call');
-  // Once finished, the same single ToolResultList keeps preloaded context tucked inside its drawer.
+  // Once finished, ToolResultList keeps only bot calls and Background information loaded sits separately in the footer.
   turns[0] = {...turn(1), actions};
   // Platform-preloaded workspace_notes is not counted or listed as the bot's own tool call.
   const chips = page.locator('.toolchips').last();
   await expect(chips.locator('.toolchips-header')).toHaveText('1 tool call');
-  await expect(page.locator('.chat-turn-footer details.chat-loaded-only')).toHaveCount(0);
+  await expect(chips.locator('details.chat-loaded-only')).toHaveCount(0);
   await chips.locator('.toolchips-header').click();
   await expect(chips.locator('.toolchips-label')).toHaveText(['Ran a command']);
   await expect(chips.locator('.toolchips-chip')).toHaveText(['terminal']);
@@ -1506,10 +1507,11 @@ test('the workspace context the platform loaded is not shown as the bot\'s choic
   await expect(chips.locator('.toolchips-detail-wrap').first()).toHaveAttribute('aria-hidden', 'true');
   await chips.locator('.toolchips-row').first().click();
   await expect(chips.locator('.toolchips-detail-wrap').first()).toHaveAttribute('aria-hidden', 'false');
-  // Background context loaded by the platform stays inspectable in its own collapsed disclosure inside the drawer.
-  const loaded = chips.locator('details.chat-loaded-only');
+  // Background context loaded by the platform stays inspectable as styled tool cards in its own collapsed disclosure.
+  const loaded = page.locator('.chat-turn-footer details.chat-loaded-only');
   await loaded.locator('summary').click();
-  await expect(loaded.locator('.chat-action-code').first()).toHaveText('workspace_notes: {"action":"inspect"}');
+  await loaded.locator('.toolchips-row').first().click();
+  await expect(loaded.locator('.toolchips-detail-lines').first()).toContainText('"action": "inspect"');
 });
 
 test('a running turn offers one animated activity disclosure for its recorded details', async ({page}) => {
@@ -1535,11 +1537,10 @@ test('a running turn offers one animated activity disclosure for its recorded de
   await page.addScriptTag({content: harness('chat.js')});
   await page.addStyleTag({content: script('appearance.css')});
   const activity = page.locator('.chat-activity');
-  const live = page.locator('.chat-live-action');
   // The owner (2026-11-17): closed, a running turn is one arrow and a moving bar, with no Working text and no box.
-  await expect(activity.locator('summary')).toHaveAccessibleName('Tool Calls');
-  await expect(activity.locator('summary')).toHaveText('Tool Calls');
-  const marker = await activity.locator('summary').evaluate(node => {
+  await expect(activity.locator(':scope > summary')).toHaveAccessibleName('Tool Calls');
+  await expect(activity.locator(':scope > summary')).toHaveText('Tool Calls');
+  const marker = await activity.locator(':scope > summary').evaluate(node => {
     const shape = getComputedStyle(node, '::before');
     return {width: shape.borderLeftWidth, height: parseFloat(shape.borderTopWidth) + parseFloat(shape.borderBottomWidth),
       targetHeight: node.getBoundingClientRect().height};
@@ -1555,10 +1556,8 @@ test('a running turn offers one animated activity disclosure for its recorded de
   await expect(ticks.first()).toHaveCSS('animation-name', 'run-tick-drop');
   const sweep = await activity.locator('.run-bar-sweep').elementHandle();
   await expect(page.locator('.run-box')).toHaveCSS('border-top-width', '0px');
-  // Console v2: the step it is on. The owner (2026-10-21): collapsed by default; the steps open on request.
-  await expect(live).toHaveText('Now · Step 1 · Opened a web page');
-  await expect(live).toBeHidden();
-  // Live tool calls render once above the answer, never duplicated inside .chat-activity.
+  // Console v2: live tool calls render once above the answer, never duplicated inside .chat-activity.
+  await expect(page.locator('.chat-live-action')).toHaveCount(0);
   await expect(activity.locator('.toolchips')).toHaveCount(0);
   await expect(page.locator('.chat-turn .toolchips')).toHaveCount(1);
   await expect(page.locator('.chat-turn .toolchips-header')).toHaveText('Working · 1 tool call');
@@ -1583,13 +1582,14 @@ test('a running turn offers one animated activity disclosure for its recorded de
   await expect(stop).not.toHaveClass(/secondary/);
   await stop.click();
   await expect.poll(() => canceled).toEqual([turns[0].run]);
-  await activity.locator('summary').click();
-  await expect(live).toHaveText('Now · Step 1 · Opened a web page');
+  await activity.locator(':scope > summary').click();
   await expect(activity.locator('.toolchips')).toHaveCount(0);
   await expect(page.locator('.chat-turn .toolchips-row')).toHaveCount(1);
+  await activity.locator('details.chat-loaded-only > summary').click();
   await expect(activity.locator('.chat-source')).toContainText('mail/example');
   (turns[0] as any).actions.push({type: 'tool_result', round: 1, name: 'terminal.run', origin: 'guest-declared', text: 'ok'});
-  await expect(live).toHaveText('Now · Step 1 · Ran a command (the agent said it did this; not confirmed)');
+  await expect(page.locator('.chat-turn .toolchips-chip').nth(1)).toHaveText('terminal.run (unconfirmed)');
+  await expect(statusText).toHaveText('Opening a web page · https://portal.example.com/');
   await expect(activity).toHaveAttribute('open', '');
   await page.emulateMedia({reducedMotion: 'reduce'});
   // Reduced motion: the bar stands still and full instead of sliding.
@@ -1599,20 +1599,19 @@ test('a running turn offers one animated activity disclosure for its recorded de
   await expect(ticks).toHaveCount(1);
   expect(await activity.locator('.run-bar-sweep').evaluate(el => el.getBoundingClientRect().width === el.parentElement!.getBoundingClientRect().width)).toBe(true);
   // A new step started a new sweep: the bar's moving part is a new element.
-  expect(await sweep!.evaluate(el => el.isConnected)).toBe(false);
-  // The open arrow names the bot's latest call and what it works on; a guest report does not move it.
-  const step = activity.locator('.run-box-step');
-  await expect(step).toHaveText(/^Opening a web page · https:\/\/portal\.example\.com\/ · \d+ steps$/);
+  await expect.poll(() => sweep!.evaluate(el => el.isConnected)).toBe(false);
+  // The live status text shows the bot's latest call and what it works on; a guest report does not move it.
+  await expect(page.locator('.run-box-step')).toHaveCount(0);
   await expect(page.locator('.run-box-plan')).toHaveCount(0);
   const plan = [['Read the portal', 'completed'], ['Draft the summary', 'in_progress'], ['Old idea', 'cancelled'], ['Send it', 'pending']];
   (turns[0] as any).actions.push(
     {type: 'tool_call', round: 2, name: 'todo_list', origin: 'host-observed', call_id: 'plan',
       text: JSON.stringify({todos: plan.map(([content, status], index) => ({id: String(index), content, status}))})},
     {type: 'tool_call', round: 3, name: 'connector.mail.search', origin: 'host-observed', text: '{"query":"invoice from Northwind","limit":5}'});
-  await expect(step).toHaveText(/^Connector: mail search for “invoice from Northwind” · \d+ steps$/);
+  await expect(statusText).toHaveText(/Connector: mail search for “invoice from Northwind”/);
   // A proxy MCP tool (ADR 0230) reads as server · tool, not its raw name.
   (turns[0] as any).actions.push({type: 'tool_call', round: 4, name: 'mcp__gitlab-mcp__get_repository_tree', origin: 'host-observed', text: '{"path":"dev/broker_link","ref":"main"}'});
-  await expect(step).toHaveText(/^gitlab-mcp · get repository tree · dev\/broker_link · \d+ steps$/);
+  await expect(statusText).toHaveText(/gitlab-mcp · get repository tree · dev\/broker_link/);
   // Three more calls: four ticks, each further along the bar.
   await expect(ticks).toHaveCount(4);
   const lefts = await ticks.evaluateAll(items => items.map(item => item.getBoundingClientRect().left));
@@ -1628,7 +1627,7 @@ test('a running turn offers one animated activity disclosure for its recorded de
   await expect(bar).toHaveAttribute('aria-valuemax', '3');
   await expect(bar.locator('.run-bar-done')).toHaveAttribute('style', /width: 33\./);
   // Collapsing the details shows the status dot without animation under reduced motion, and surfaces Thinking once calls settle.
-  await activity.locator('summary').click();
+  await activity.locator(':scope > summary').click();
   await expect(statusText).toHaveText(/gitlab-mcp · get repository tree.*\(\+3 more\)/);
   await expect(page.locator('.run-status-dot')).toHaveCSS('animation-name', 'none');
   await expect(statusText).toHaveCSS('animation-name', 'none');
@@ -1645,7 +1644,6 @@ test('a running turn offers one animated activity disclosure for its recorded de
   turns[0] = {...turns[0], state: 'retired', outcome: 'completed', chunks: ['Done.']};
   await expect(page.getByText('Done.', {exact: true})).toBeVisible();
   await expect(activity).toHaveCount(0);
-  await expect(live).toHaveCount(0);
   await expect(stop).toHaveCount(0);
   await expect(send).toBeVisible();
   expect(await page.locator('#chat-history').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -1696,6 +1694,8 @@ test('a turn names the company plugin revisions the host offered it', async ({pa
     await route.fulfill({json: result});
   });
   await page.addScriptTag({content: harness('chat.js')});
+  // Company add-ons live inside the collapsed Background information loaded disclosure.
+  await page.locator('details.chat-loaded-only > summary').click();
   // Names in the summary; version and load state one click away, in plain words.
   await expect(page.locator('.chat-plugins summary')).toHaveText('Company add-ons available to this reply: word-count, lint-report, hooks');
   await expect(page.locator('.chat-plugins')).not.toContainText('host');

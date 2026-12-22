@@ -6585,7 +6585,9 @@ test('ADR 0178 turn states show a shape, a colour and words together', async ({p
   });
   expect(colors.text).toBe('rgb(255, 107, 94)');
   expect(colors.fail).toBe('#ff6b5e');
-  await expect(page.locator('.chat-live-action .state-mark.running')).toHaveCount(1);
+  const runningDot = page.locator('.chat-turn', {hasText: 'Working'}).locator('.run-status-dot');
+  await expect(runningDot).toHaveCount(1);
+  await expect(runningDot).toHaveCSS('animation-name', 'run-status-pulse');
   // Motion runs only where it means something: the live mark, the running step, the new failure.
   expect(await page.evaluate(() => document.getAnimations().length)).toBeGreaterThan(0);
 });
@@ -6594,7 +6596,7 @@ test('ADR 0178 test 26: every animation is absent under prefers-reduced-motion',
   await page.emulateMedia({reducedMotion: 'reduce'});
   await start(page, {hash: '#conversation=' + conversation,
     chat: action => action === 'history_page' ? {json: {turns: stateTurns(), next_before: null}} : undefined});
-  await expect(page.locator('.chat-live-action .state-mark.running')).toHaveCount(1);
+  await expect(page.locator('.run-status-dot')).toHaveCount(1);
   await expect(page.locator('#live-indicator')).toHaveText('Live');
   const moving = await page.evaluate(() => ({
     animations: document.getAnimations().length,
@@ -8217,8 +8219,9 @@ test('a running turn shows the step it is on, what it read and the tokens it wro
   await expect(turn.locator('.run-tokens')).toHaveText('15.6k tokens');
   // The bar sweeps once for each change and then stands still.
   await expect(turn.locator('.run-bar-sweep')).toHaveCSS('animation-iteration-count', '1');
+  await expect(turn.locator('.run-status-text')).toContainText('Connector: mail search');
   await turn.locator('.chat-activity > summary').click();
-  await expect(turn.locator('.chat-live-action')).toContainText('Now · Step 1');
+  await expect(turn.locator('.chat-live-action')).toHaveCount(0);
   // The owner (2026-11-17): no elapsed time while it runs.
   await page.clock.runFor(5020);
   await expect(turn).not.toContainText(/\d+ s\b/);
@@ -8607,7 +8610,7 @@ test('ADR 0178 test 26 on a phone: no animation runs under prefers-reduced-motio
   await page.emulateMedia({reducedMotion: 'reduce'});
   await start(page, {hash: '#conversation=' + conversation,
     chat: action => action === 'history_page' ? {json: {turns: stateTurns(), next_before: null}} : undefined});
-  await expect(page.locator('.chat-live-action .state-mark.running')).toHaveCount(1);
+  await expect(page.locator('.run-status-dot')).toHaveCount(1);
   await page.getByRole('navigation', {name: 'Sections'}).getByRole('button', {name: 'More'}).click();
   await expect(page.getByRole('dialog', {name: 'More'})).toBeVisible();
   const moving = await page.evaluate(() => ({
@@ -8683,14 +8686,11 @@ test('the chat shows run details and stops the turn from the composer or Escape'
   expect(geometry.bubble).not.toBe('rgba(0, 0, 0, 0)');
   const running = page.locator('.chat-turn', {hasText: 'Summarize my mail'});
   await expect(running.getByRole('progressbar', {name: 'Working'})).toBeVisible();
-  // The owner (2026-10-21): the live detail is collapsed by default inside Steps.
-  await expect(running.locator('.run-box-live .chat-live-action')).toBeHidden();
+  // The owner (2026-10-21): the live detail is collapsed by default inside Steps; redundant Now/step lines are removed.
+  await expect(running.locator('.run-box-live .chat-live-action')).toHaveCount(0);
+  await expect(running.locator('.run-box .run-box-step')).toHaveCount(0);
   await running.locator('.chat-activity > summary').click();
-  await expect(running.locator('.run-box-live .chat-live-action')).toBeVisible();
-  await expect(running.locator('.run-box-live .chat-live-action')).toHaveCSS('animation-name', 'v2-flash');
-  // The step the bot is on fades in; the owner (2026-11-17): it is inside the arrow, with the step count.
-  await expect(running.locator('.run-box .run-box-step')).toHaveText('Connector: mail read · 2 steps');
-  await expect(running.locator('.run-box .run-box-step')).toHaveCSS('animation-name', 'run-box-step-in');
+  await expect(running.locator('.chat-activity')).toHaveAttribute('open', '');
   const strip = page.getByLabel('Latest run');
   await expect(strip.locator('.run-strip-state')).toHaveText('RUNNING');
   await expect(strip.locator('.run-strip-dot')).toHaveCSS('animation-name', 'v2-ring');
@@ -14508,8 +14508,8 @@ test('a notes save still waiting for its result reads as saving, not saved', asy
   const turns = notesTurn([appendCall('a1', 1)], {chunks: [], state: 'admitted', outcome: 'incomplete'});
   await start(page, {hash: '#conversation=' + conversation, chat: action => action === 'history_page' ? {json: {turns, next_before: null}} : undefined});
   const turn = page.locator('.chat-turn', {hasText: 'Remember that my birthday'});
-  await turn.locator('.chat-activity > summary').click();
-  await expect(turn.locator('.chat-live-action')).toHaveText('Now · Step 1 · Saving to notes…');
+  await expect(turn.locator('.chat-live-action')).toHaveCount(0);
+  await turn.locator('.toolchips-header').click();
   await expect(turn.locator('.toolchips-label').first()).toHaveText('Saving to notes…');
   await expect(turn.locator('.chat-notes-saved')).toHaveCount(0);
 });
