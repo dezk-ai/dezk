@@ -58,6 +58,7 @@ class RootPythonCommandTests(TestCase):
             with self.assertRaises(HostCommandRefused):
                 subprocess.Popen(['fixture', '--version'], -1, '/usr/bin/systemctl')
             self.assertEqual(subprocess.run(iter([sys.executable, '-c', ''])).returncode, 0)
+            self.assertEqual(subprocess.run((sys.executable, '-c', '')).args, (sys.executable, '-c', ''))
         finally:
             guard.uninstall()
         # A failure of a subtest that names the command is the report of it.

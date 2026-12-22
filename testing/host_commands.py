@@ -60,13 +60,14 @@ class HostCommandGuard:
 
     def __init__(self):
         self.refused = []
+        self._setups = 0
 
     def install(self):
         self._start = start = subprocess.Popen.__init__
         signature = inspect.signature(start)
 
         def checked(process, args, *positional, **options):
-            if not isinstance(args, (str, bytes, os.PathLike)):
+            if not isinstance(args, (str, bytes, os.PathLike, list, tuple)):
                 args = list(args)
             given = signature.bind(process, args, *positional, **options).arguments
             # A shell gets its own program; the text that it runs is not read here.
@@ -87,8 +88,11 @@ class HostCommandGuard:
         if not self.refused:
             return
         refused, self.refused = self.refused, []
-        told = ''.join(text for case, text in result.failures + result.errors
-                       if case is test or getattr(case, 'test_case', None) is test or not isinstance(case, TestCase))
+        # A failed class or module setup names only its own refusals, not a later one of the same command.
+        setups = [text for case, text in result.errors if not isinstance(case, TestCase)]
+        told = ''.join([text for case, text in result.failures + result.errors
+                        if case is test or getattr(case, 'test_case', None) is test] + setups[self._setups:])
+        self._setups = len(setups)
         for message in dict.fromkeys(refused):
             if message not in told:
                 result.addFailure(test, (HostCommandRefused, HostCommandRefused(message), None))
