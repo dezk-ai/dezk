@@ -416,7 +416,9 @@ The spend limit:
   Their cost goes on the newest recorded round of the job, so a later attempt counts it.
 - Before each round after the first, the host adds the cost of all attempts.
   When the limit has no room for one more usual round and then the answer, that round is the final round, as at the time limit.
+  The ledger binds the limit that chose the final round, and the notice to the model names it, so the report says which limit the job reached.
   A usual round costs at most 1.5 times the most expensive of the last three rounds.
+  A large round makes the estimate larger, so a job can stop well before its limit.
   The model answers with what it did and what remains, and the report carries that answer.
 - A round with no recorded cost counts at its token count with no cache read, and a round with no token count counts its reservation.
   Costs that cannot be read count as a reached limit.

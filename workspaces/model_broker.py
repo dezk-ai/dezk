@@ -158,7 +158,7 @@ from .model_ledger import (
     SINGLE_READS_NOTICE as SINGLE_READS_NOTICE,
     SINGLE_READ_ROUNDS as SINGLE_READ_ROUNDS,
     ROUND_FINAL_NOTICE as ROUND_FINAL_NOTICE,
-    JOB_FINAL_NOTICE as JOB_FINAL_NOTICE,
+    job_final_notice as job_final_notice,
     TIME_FINAL_NOTICE as TIME_FINAL_NOTICE,
     MALFORMED_CALL_REFUSAL as MALFORMED_CALL_REFUSAL,
     UNAVAILABLE_REFUSAL as UNAVAILABLE_REFUSAL,
@@ -680,7 +680,7 @@ class ModelBroker(
         rounds += getattr(self, 'pacing_reserve_rounds', 0)
         spend = getattr(self, 'job_spend', None)
         if round_number >= 2 and final is None and spend is not None and spend.near(rounds):
-            wrapup, final = self.ledger.bind_pacing(grant, round_number, final=True)
+            wrapup, final = self.ledger.bind_pacing(grant, round_number, final=True, limit=2)
         if round_number >= 2 and final is None and type(deadline) in (int, float):
             longest = max((sum(timing[key] for key in ROUND_TIMING_KEYS)
                            for timing in self.pacing_timings(grant).values()), default=None)
@@ -694,7 +694,8 @@ class ModelBroker(
                     if remaining < (rounds + 1) * projected:
                         self._attempt_pause = True
                 elif remaining < rounds * projected:
-                    wrapup, final = self.ledger.bind_pacing(grant, round_number, final=True)
+                    wrapup, final = self.ledger.bind_pacing(
+                        grant, round_number, final=True, limit=1 if getattr(self, '_job_turn', False) else None)
                 elif (wrapup is None and remaining < (rounds + 1) * projected
                       and round_number < round_trigger):
                     wrapup, final = self.ledger.bind_pacing(grant, round_number, wrapup=True)

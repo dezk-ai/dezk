@@ -166,11 +166,19 @@ SINGLE_READ_ROUNDS = 3
 ROUND_FINAL_NOTICE = ('[Host notice: this turn has reached its round limit.] This is the final '
                       'round. Answer now in text without requesting more tools. Report what you completed, '
                       'what you found, and what remains, so the user can continue.')
-# ADR 0316: one notice for both limits of a job, because the ledger binds the final round and not its reason, and a
-# replayed round must send the same bytes.
-JOB_FINAL_NOTICE = ('[Host notice: this background job has nearly reached its time limit or its spend limit.] This is '
+# ADR 0316: the ledger binds the limit that made a job's round final, so that a replayed round sends the same bytes. A
+# turn with no bound limit, such as one that an earlier release bound, keeps the words for both.
+JOB_FINAL_NOTICE = ('[Host notice: this background job has nearly reached {limit}.] This is '
                     'the final round. Answer now without requesting more tools. Report what you completed, what you '
-                    'found, and what remains, and say that the job reached a limit.')
+                    'found, and what remains, and say that the job reached {reached}.')
+JOB_FINAL_LIMITS = {1: 'its time limit', 2: 'its spend limit'}
+
+
+def job_final_notice(limit):
+    return JOB_FINAL_NOTICE.format(limit=JOB_FINAL_LIMITS.get(limit, 'its time limit or its spend limit'),
+                                   reached=JOB_FINAL_LIMITS.get(limit, 'a limit'))
+
+
 TIME_FINAL_NOTICE = ('[Host notice: this turn has nearly reached its time limit.] This is the final '
                      'round. Answer now without requesting more tools. Report what you completed, what '
                      'you found, and what remains, so the user can continue.')
@@ -1348,6 +1356,8 @@ ROUND_TIMING_KEYS = ('alignment_seconds', 'host_seconds', 'provider_seconds', 'r
 # ADR 0316: a job's round may record its own estimated cost, and the cost of the job's other model calls, each a whole
 # number of millionths of a US dollar.
 COST_KEYS = ('cost_micros', 'side_cost_micros')
+# The newest recorded round before a job's final round names the limit of ``JOB_FINAL_LIMITS`` that chose it.
+FINAL_LIMIT_KEY = 'final_limit'
 # The round's wall time by broker stage, in seconds. Each stage ends at
 # its mark; an absent mark leaves its stage at 0 and its time in the next one.
 # The names do not end in ``_seconds``, so a sum of the split above stays whole.
@@ -1374,9 +1384,10 @@ def round_timing_checked(timings):
     """One round's closed wall-time split: finite, non-negative, bounded, in milliseconds.
 
     A row has the four split keys, and since an internal change also every stage key; since an internal change a row may also have
-    the warm-up stage and the wait before the round. A job's row may also have ``COST_KEYS``.
+    the warm-up stage and the wait before the round. A job's row may also have ``COST_KEYS`` and
+    ``FINAL_LIMIT_KEY``.
     """
-    costs = {key: timings[key] for key in COST_KEYS if key in timings} if isinstance(timings, dict) else {}
+    costs = {key: timings[key] for key in (*COST_KEYS, FINAL_LIMIT_KEY) if key in timings} if isinstance(timings, dict) else {}
     if costs:
         if any(type(cost) is not int or not 0 <= cost < 2**63 for cost in costs.values()):
             raise ProviderDenied('Invalid model round timing.')
@@ -2321,21 +2332,41 @@ class ModelLedger:
         False when no round has a record yet."""
         if type(cost) is not int or cost < 1:
             raise ProviderDenied('Invalid model round cost.')
-        subject, message = grant['owner']['subject'], grant['message']
         with self.transaction():
-            bindings = self.accepted_bindings(grant)
-            row = next((row for row in reversed(self.records.round_costs((subject, message)))
-                        if row['timings'] is not None and row['binding'] in bindings), None)
-            if row is None:
-                return False
-            try:
-                values = round_timing_checked(json.loads(row['timings']))
-            except (TypeError, ValueError):
-                raise ProviderDenied('Invalid model round timing.') from None
-            values = round_timing_checked({**values, COST_KEYS[1]: values.get(COST_KEYS[1], 0) + cost})
-            self.records.add_round_cost((json.dumps(values, sort_keys=True, separators=(',', ':')),
-                                         subject, message, row['round_number']))
+            return self._note_newest_round(
+                grant, lambda values: {COST_KEYS[1]: values.get(COST_KEYS[1], 0) + cost})
+
+    def _note_newest_round(self, grant, change):
+        """Update the job keys of the turn's newest recorded round, in the caller's transaction; False when no round
+        has a record yet."""
+        subject, message = grant['owner']['subject'], grant['message']
+        bindings = self.accepted_bindings(grant)
+        row = next((row for row in reversed(self.records.round_costs((subject, message)))
+                    if row['timings'] is not None and row['binding'] in bindings), None)
+        if row is None:
+            return False
+        try:
+            values = round_timing_checked(json.loads(row['timings']))
+        except (TypeError, ValueError):
+            raise ProviderDenied('Invalid model round timing.') from None
+        self.records.add_round_cost((
+            json.dumps(round_timing_checked({**values, **change(values)}), sort_keys=True, separators=(',', ':')),
+            subject, message, row['round_number']))
         return True
+
+    def final_limit(self, grant):
+        """ADR 0316: the key of ``JOB_FINAL_LIMITS`` that made a round of this job final, or None."""
+        bindings = self.accepted_bindings(grant)
+        for row in reversed(self.records.round_costs((grant['owner']['subject'], grant['message']))):
+            if row['timings'] is None or row['binding'] not in bindings:
+                continue
+            try:
+                limit = round_timing_checked(json.loads(row['timings'])).get(FINAL_LIMIT_KEY)
+            except (TypeError, ValueError, ProviderDenied):
+                continue
+            if limit is not None:
+                return limit
+        return None
 
     def turn_pacing(self, grant):
         """ADR 0131: this turn's bound (wrap-up round, time-chosen final round), each None until bound."""
@@ -2352,12 +2383,13 @@ class ModelLedger:
             raise ProviderDenied('Durable model turn pacing unavailable.')
         return values
 
-    def bind_pacing(self, grant, round_number, *, wrapup=False, final=False):
+    def bind_pacing(self, grant, round_number, *, wrapup=False, final=False, limit=None):
         """ADR 0131: bind a time trigger to the turn's next round before it is reserved.
 
         Only an unset value binds, and only while ``round_number`` is the
         expected, unreserved round, so a replayed round never sees a value its
-        first attempt did not. Returns the bound pair.
+        first attempt did not. ``limit`` names the limit of a job that makes the
+        round final, bound with it. Returns the bound pair.
         """
         binding = self.binding(grant)
         if type(round_number) is not int or round_number < 2 or not (wrapup or final):
@@ -2372,6 +2404,11 @@ class ModelLedger:
                 for name, wanted in (('wrapup_round', wrapup), ('final_round', final)):
                     if wanted:
                         (self.records.bind_wrapup_round((round_number, subject, message)) if name == 'wrapup_round' else self.records.bind_final_round((round_number, subject, message)))
+                if final and limit is not None and turn['final_round'] is None:
+                    try:
+                        self._note_newest_round(grant, lambda values: {FINAL_LIMIT_KEY: limit})
+                    except ProviderDenied:
+                        pass  # A damaged record names no limit; the notice then has the words for both.
         return self.turn_pacing(grant)
 
     def finish_round(self, grant, request, outcome, usage=None, charged=None, *,

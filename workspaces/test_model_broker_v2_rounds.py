@@ -8,7 +8,7 @@ import aiohttp
 from .anthropic_model import AnthropicStreamSelectionDenied
 from .denials import DiagnosticDenied
 from .firecracker import ProviderDenied
-from .model_broker import JOB_FINAL_NOTICE, ROUND_STAGE_KEYS, ROUND_TIMING_KEYS, ModelNotAttempted
+from .model_broker import job_final_notice, ROUND_STAGE_KEYS, ROUND_TIMING_KEYS, ModelNotAttempted
 from .model_prices import MICRO, RATE_FIELDS
 
 from testing.model_broker_v2_fixture import (ModelBrokerV2Fixture, BatchTransport, ToolProfile,
@@ -381,16 +381,18 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         # that round (33), so 49 lets round 2 use its tools and 48 makes it the final round. A model with no price has
         # no limit.
         rates = {**dict.fromkeys(RATE_FIELDS, MICRO), 'cache_read': MICRO // 2}
-        for number, (limit, priced, early) in enumerate(
-                ((49, True, False), (48, True, False), (48, True, True), (1, False, False))):
-            with self.subTest(limit=limit, priced=priced, early=early):
+        # The final round's notice names the limit that chose it, as the ledger bound it.
+        for number, (limit, priced, early, timed, reached) in enumerate(
+                ((49, True, False, False, None), (48, True, False, False, 2), (48, True, True, False, 2),
+                 (1, False, False, False, None), (49, True, False, True, 1))):
+            with self.subTest(limit=limit, priced=priced, early=early, timed=timed):
                 message, call_id, first_epoch = str(uuid4()), str(uuid4()), 5 + 2 * number
                 self.grant.update(message=message, run=message, generation=first_epoch, session_epoch=first_epoch)
                 self.records = []
                 cached = completed(tool_event(call_id), input_tokens=16)
                 cached[-1]['response']['cache'] = {'read': 16, 'write': 0}
                 transport = BatchTransport([cached, completed(text_event('done'))])
-                context = lambda grant, limit=limit: {**self.agent_context(grant), 'job_turn': True, 'job_spend': limit}
+                context = lambda grant, limit=limit: {**self.agent_context(grant), 'job_turn': True, 'job_spend': limit, 'job_deadline': 1120}
                 broker = self.broker(transport, agent_context=context)
                 broker.turn_rates = {broker.profile.model: rates} if priced else None
                 broker.turn('trusted')
@@ -400,14 +402,21 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
                 await broker.respond_v2('trusted', self.request(tools=[self.declaration()]), deliver=self.deliver)
                 if not early:
                     broker.job_spend.side(*other)
-                self.grant.update(run=attempt_run(message, 2), generation=first_epoch + 1, session_epoch=first_epoch + 1)
-                later = self.broker(transport, agent_context=context)
-                later.turn_rates = broker.turn_rates
-                later.turn('trusted')
+                later = broker
+                if timed:
+                    # Time paces only from the rounds of the same attempt.
+                    broker.wall = lambda: 1111
+                else:
+                    self.grant.update(run=attempt_run(message, 2), generation=first_epoch + 1, session_epoch=first_epoch + 1)
+                    later = self.broker(transport, agent_context=context)
+                    later.turn_rates = broker.turn_rates
+                    later.turn('trusted')
                 await later.respond_v2('trusted', self.request(2, tools=[self.declaration()], segment=[
                     {**result, 'tool_call_id': call_id}]), deliver=self.deliver)
-                self.assertEqual(JOB_FINAL_NOTICE in json.dumps(transport.calls[1][0], ensure_ascii=False),
-                                 limit == 48)
+                sent = json.dumps(transport.calls[1][0], ensure_ascii=False)
+                self.assertEqual([key for key in (None, 1, 2) if job_final_notice(key) in sent],
+                                 [reached] if reached else [])
+                self.assertEqual(later.ledger.final_limit(self.grant), reached)
 
     async def test_later_round_reloads_context_after_tool_results(self):
         """A later round reads the stored records again. ADR 0024 amendment of 2026-11-13 (owner):
