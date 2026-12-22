@@ -264,3 +264,19 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             escaped_page = self.client.get(reverse('second-factor'))
             self.assertNotContains(escaped_page, '<script>')
             self.assertContains(escaped_page, '&lt;script&gt;x@example.test')
+
+            # The nightly check of the open edition signs in through this page. Its password form follows the
+            # redirect, so the session has already seen its setup key when the check reads the page.
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from scripts.qualify_open_edition_turn import Client
+            check = object.__new__(Client)
+            check.call = lambda path, data=None, form=False: (
+                self.client.get(path) if data is None else self.client.post(path, data)).content
+            SignInFactor.objects.filter(user=self.user).delete()
+            self.client.post(reverse('logout'))
+            self.assertRedirects(self.login(self.user.username), reverse('second-factor'))
+            with TemporaryDirectory() as root:
+                check.second_factor(Path(root))
+                self.assertEqual(self.client.session[AUTH_METHOD], 'password_totp')
+                self.assertEqual((Path(root) / 'qualifier-authenticator-key').stat().st_mode & 0o777, 0o600)
