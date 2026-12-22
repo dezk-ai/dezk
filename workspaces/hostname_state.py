@@ -1514,11 +1514,13 @@ DETAIL_TABLES=('address_attempts','allocations','connections','dial_attempts',
                'gateway_attempts','gateway_events','mappings','routes')
 
 
-# A supervisor row whose generation still has a row in a detail table, by the indexed column.
-_HOLDS_DETAIL=' OR '.join(
-    'EXISTS (SELECT 1 FROM hostname_state.'+table+' detail WHERE detail.configuration IN ('
-    +','.join("hostname_state.supervisor.namespace||':"+kind+"'" for kind in sorted(KINDS))+'))'
-    for table in DETAIL_TABLES)
+# A supervisor row whose generation still has a row in a detail table, by the indexed column. The names are made
+# outside the detail reads: PostgreSQL gives a comparison that joins text to a table only after its row security, so
+# it would check each detail row again for each earlier generation.
+_HOLDS_DETAIL=('EXISTS (SELECT 1 FROM unnest(ARRAY['
+    +','.join("hostname_state.supervisor.namespace||':"+kind+"'" for kind in sorted(KINDS))+']) held(configuration) WHERE '
+    +' OR '.join('EXISTS (SELECT 1 FROM hostname_state.'+table+' detail WHERE detail.configuration=held.configuration)'
+                 for table in DETAIL_TABLES)+')')
 
 
 def completion_mark(request_sha256):
@@ -1816,6 +1818,8 @@ class HostnameParent:
         context=checked_context(context,PARENT_REFUSAL)
         owner=context['owner']
         with self._controller() as records,records.transaction(readonly=True):
+            # The row security makes a plan of more than a thousand functions; to compile it takes seconds.
+            self._sql(records,"SELECT set_config('jit','off',true)")
             rows=self._sql(records,"SELECT context,digest FROM hostname_state.supervisor WHERE store=? AND workspace=? AND generation<? AND state='absent' AND ("+_HOLDS_DETAIL+") ORDER BY generation",
                 (records._scope_value,owner['workspace'],context['generation'])).fetchall()
         retired=[]

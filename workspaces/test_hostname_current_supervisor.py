@@ -296,6 +296,13 @@ class CurrentHostnameSupervisorTests(HostnameParentFixture,TestCase):
                 (str(uuid4()), ws_u, ctx_u1['context_digest'] + ':connections'),
             )
         self.assertEqual(u_parent.retired_generations(ctx_u2), [ctx_u1])
+        # Under row security each detail table is read by its index, not once in full for each earlier generation.
+        from .hostname_state import DETAIL_TABLES, _HOLDS_DETAIL, _rewrite_hostname_state_sql
+        with connect_hs(hs_role)() as rt_hs_db, rt_hs_db.transaction():
+            rt_hs_db.execute('SET LOCAL enable_seqscan=off')
+            plan = '\n'.join(row[0] for row in rt_hs_db.execute('EXPLAIN SELECT 1 FROM ' + _rewrite_hostname_state_sql(
+                'hostname_state.supervisor WHERE ' + _HOLDS_DETAIL)))
+        self.assertEqual(plan.count(' Index Cond: (configuration = held.configuration)'), len(DETAIL_TABLES), plan)
         self.assertEqual(u_parent.purge_retired_generation(ctx_u1), 1)
         self.assertEqual(u_parent.retired_generations(ctx_u2), [])
 

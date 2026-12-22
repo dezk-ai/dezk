@@ -253,13 +253,14 @@ class HostnameEgressSupervisor:
 
         The purge is bookkeeping cleanup, not a lifecycle step: any failure
         leaves the rows for the next ready generation and never fails a start
-        whose services are already ready.
+        whose services are already ready. The log names the failure, because
+        a purge that fails at each start delays each start.
         """
         try:
             for retired in self._hostname_parent.retired_generations(context):
                 self._hostname_parent.purge_retired_generation(retired)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Retired egress detail not purged: reason=%s", type(exc).__name__)
 
     def _cleanup(self, context):
         errors = []
