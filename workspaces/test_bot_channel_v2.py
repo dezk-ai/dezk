@@ -1215,7 +1215,8 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
                 return build_terminal_event(request['request'], request['round'], 'completed')
 
             async def respond_delegated(self, channel, frame, *, deliver):
-                if self.arguments.get('background') or self.background_default and self.arguments == silent:
+                if self.arguments.get('background') or (
+                        self.background_jobs and self.background_default and self.arguments == silent):
                     raise AssertionError('A background task runs no child in the turn.')
                 return await super().respond_delegated(channel, frame, deliver=deliver)
 
@@ -1224,7 +1225,8 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         # ``background: false`` waits. On another turn such a call runs in the turn.
         for offered, default, arguments, jobbed in (
                 (True, False, background, True), (False, False, background, False), (True, True, silent, True),
-                (True, False, silent, False), (True, True, {**background, 'background': False}, False)):
+                (True, False, silent, False), (True, True, {**background, 'background': False}, False),
+                (False, True, silent, False)):
             reader, writer = asyncio.StreamReader(), Writer()
             reader.feed_data(encoded(acknowledgement(descriptor))
                              + encoded(build_tool_catalog([*LOCAL_TOOL_DECLARATIONS, *BRIDGE_DECLARATIONS])))
