@@ -615,7 +615,8 @@ details.chat-activity[open] ~ :is(.run-status-text, .run-trail) { display: none;
 .run-plan-item.is-summary { color: var(--faint); }
 .run-plan-mark { flex: none; width: 12px; text-align: center; font-size: 0.6875rem; }
 .run-box .chat-activity-body { padding: 4px 0 0 16px; font-family: var(--mono); font-size: 0.75rem; }
-.run-box .chat-action { padding: 3px 0; border-bottom: 1px solid var(--surface); font-family: var(--mono); font-size: 0.75rem; }
+.chat-activity-body > .chat-loaded-only { margin: 6px 0; }
+.chat-loaded-only > summary { cursor: pointer; }
 .run-box-step, .run-box-plan { margin: 0 0 4px; color: var(--text); animation: run-box-step-in .35s ease-out; }
 .run-box-plan { color: var(--muted); font-family: var(--mono); }
 @keyframes run-box-step-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
@@ -2389,12 +2390,13 @@ body:is(.room-open) .chat-notices { display: none; }
  * in it; a touch screen always shows them. Opacity keeps the row still. */
 @media (hover: hover) and (pointer: fine) {
   .chat-turn:not(:hover, :focus-within) .chat-turn-footer .room-share,
-  .chat-turn:not(:hover, :focus-within) .chat-turn-footer .chat-turn-meta { opacity: 0; }
+  .chat-turn:not(:hover, :focus-within) .chat-turn-footer .chat-turn-meta,
+  .chat-turn:not(:hover, :focus-within) .chat-turn-footer .chat-loaded-only:not([open]) { opacity: 0; }
   .chat-turn .chat-turn-footer .room-share,
-  .chat-turn .chat-turn-footer .chat-turn-meta { transition: opacity 120ms ease; }
+  .chat-turn .chat-turn-footer .chat-turn-meta,
+  .chat-turn .chat-turn-footer .chat-loaded-only { transition: opacity 120ms ease; }
 }
 .chat-turn-meta { font-size: 0.72rem; color: var(--faint); }
-.chat-actions-summary { margin: 4px 0 6px; }
 /* Simple mode names the model alone; what the pill adds after the name stays in the model's tooltip. */
 html[data-interface-mode="simple"] .composer-line-model .model-pill-class { display: none; }
 /* An agent's past conversations. */
@@ -2451,25 +2453,31 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
  * actions and warnings that a turn needs. */
 .chat-turn > .log-row.bot.said > .said-body > .chat-turn-footer { margin-top: 2px; gap: 2px 10px; font-size: 0.75rem; color: var(--faint); }
 .chat-turn > .log-row.bot.said > .said-body > .chat-turn-footer > :first-child { padding-left: 0; }
+.chat-turn-footer > button.small-button { padding: 3px 10px; font-size: 0.75rem; line-height: 1.3; }
+.chat-turn-footer > .chat-retry-icon { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 6px; color: var(--muted); }
+.chat-turn-footer > .chat-retry-icon:hover:not(:disabled),
+.chat-turn-footer > .chat-retry-icon:focus-visible { background: var(--surface-hover); color: var(--text); }
+.chat-turn-footer > .chat-retry-icon .control-icon { display: block; }
 .chat-turn-footer > .chat-turn-status:not(.plain) { order: -2; }
-.chat-turn-footer > .chat-actions { order: -1; }
 /* The owner (2026-11-17): the closed Details line is one arrow; its name is for screen readers and the tooltip. */
-.chat-turn-footer > :is(.chat-actions, .chat-sources) > summary { list-style: none; display: inline-flex; align-items: center; }
-.chat-turn-footer > :is(.chat-actions, .chat-sources) > summary::-webkit-details-marker { display: none; }
-:is(.chat-turn-footer > :is(.chat-actions, .chat-sources), .run-box > .chat-activity) > summary::before {
+.chat-turn-footer > .chat-sources > summary { list-style: none; display: inline-flex; align-items: center; }
+.chat-turn-footer > .chat-sources > summary::-webkit-details-marker { display: none; }
+:is(.chat-turn-footer > .chat-sources, .run-box > .chat-activity) > summary::before {
   content: "";
   flex: none;
   border-block: 0.25rem solid transparent;
   border-left: 0.5rem solid currentColor;
 }
-:is(.chat-turn-footer > :is(.chat-actions, .chat-sources), .run-box > .chat-activity)[open] > summary::before { transform: rotate(90deg); }
-.chat-turn-footer > .chat-actions > summary { color: var(--faint); justify-content: center; min-width: 24px; min-height: 24px; }
-.chat-turn-footer > .chat-sources > summary { gap: 0.4em; flex-wrap: nowrap; }
+:is(.chat-turn-footer > .chat-sources, .run-box > .chat-activity)[open] > summary::before { transform: rotate(90deg); }
+.chat-turn-footer > .chat-sources > summary { gap: 0.4em; flex-wrap: nowrap; color: var(--muted); }
+.chat-turn-footer > .chat-sources > summary:hover { color: var(--text); }
+.chat-sources-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; margin: 6px 0 4px 16px; }
+.chat-sources-head .chat-sources-detail { margin: 0; }
+.chat-sources-head .chat-sources-beside { margin: 0; }
 @media (max-width: 700px) {
-  .chat-turn-footer > .chat-actions > summary { min-width: 44px; min-height: 44px; }
-  .chat-turn-footer > .chat-sources-beside, .run-box > .chat-activity > summary { min-height: 44px; }
+  .chat-turn-footer > .chat-retry-icon { width: 44px; height: 44px; }
+  .chat-sources-beside, .run-box > .chat-activity > summary { min-height: 44px; }
 }
-.chat-turn-footer > .chat-actions > summary:hover { color: var(--text); }
 .chat-turn > .log-row.bot.said .chat-answer { margin: 0; }
 /* The room: the same rhythm. */
 .room-thread { gap: 6px; }
@@ -3098,6 +3106,8 @@ html[data-theme="light"] .toolchips-diff-del { color: #e11d48; }
 .toolchips-diff-line.is-del { background: color-mix(in srgb, #fb7185 12%, transparent); color: #fb7185; }
 .toolchips-diff-sign { width: 12px; flex: none; user-select: none; }
 .toolchips-diff-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.toolchips-extra { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-soft); }
+.toolchips-extra .chat-loaded-only { font-size: 0.75rem; }
 .toolchips-foot { display: flex; justify-content: flex-end; padding-top: 6px; }
 @media (prefers-reduced-motion: reduce) {
   .toolchips-item, .toolchips-diff-popover, .toolchips-spin { animation: none; }

@@ -1470,10 +1470,12 @@ test('a bot\'s proposed instructions are applied only from the card', async ({pa
 
 test('the workspace context the platform loaded is not shown as the bot\'s choice', async ({page}) => {
   await shell(page);
-  const turns = [{...turn(1), actions: [
+  const actions = [
     {type: 'tool_call', round: 1, name: 'workspace_notes', origin: 'host-observed', text: '{"action":"inspect"}', preload: true},
     {type: 'tool_result', round: 2, name: 'workspace_notes', origin: 'guest-declared', text: '{"success":true}'},
-    {type: 'tool_call', round: 2, name: 'terminal', origin: 'host-observed', text: '{}'}]}] as Turn[];
+    {type: 'tool_call', round: 2, name: 'terminal', origin: 'host-observed', text: '{}'},
+  ];
+  const turns = [{...turn(1), chunks: [], state: 'admitted', outcome: 'incomplete', actions}] as Turn[];
   await page.route('https://chat.test/chat/**', async route => {
     const action = route.request().url().split('/').at(-1);
     let result: unknown = [];
@@ -1485,19 +1487,27 @@ test('the workspace context the platform loaded is not shown as the bot\'s choic
     await route.fulfill({json: result});
   });
   await page.addScriptTag({content: harness('chat.js')});
+  // While active, one ToolResultList counts only the bot's own calls; .chat-activity holds no duplicate list.
+  await expect(page.locator('.toolchips')).toHaveCount(1);
+  await expect(page.locator('.chat-activity .toolchips')).toHaveCount(0);
+  await expect(page.locator('.chat-activity details.chat-loaded-only')).toHaveCount(0);
+  await expect(page.locator('.toolchips-header')).toHaveText('Working · 1 tool call');
+  // Once finished, the same single ToolResultList keeps preloaded context tucked inside its drawer.
+  turns[0] = {...turn(1), actions};
   // Platform-preloaded workspace_notes is not counted or listed as the bot's own tool call.
   const chips = page.locator('.toolchips').last();
   await expect(chips.locator('.toolchips-header')).toHaveText('1 tool call');
+  await expect(page.locator('.chat-turn-footer details.chat-loaded-only')).toHaveCount(0);
   await chips.locator('.toolchips-header').click();
   await expect(chips.locator('.toolchips-label')).toHaveText(['Ran a command']);
   await expect(chips.locator('.toolchips-chip')).toHaveText(['terminal']);
-  await expect(chips).not.toContainText('workspace_notes');
+  await expect(chips.locator('.toolchips-rows')).not.toContainText('workspace_notes');
   // The recorded payload stays one click away.
   await expect(chips.locator('.toolchips-detail-wrap').first()).toHaveAttribute('aria-hidden', 'true');
   await chips.locator('.toolchips-row').first().click();
   await expect(chips.locator('.toolchips-detail-wrap').first()).toHaveAttribute('aria-hidden', 'false');
-  // Background context loaded by the platform stays inspectable in its own collapsed disclosure.
-  const loaded = page.locator('details.chat-loaded-only');
+  // Background context loaded by the platform stays inspectable in its own collapsed disclosure inside the drawer.
+  const loaded = chips.locator('details.chat-loaded-only');
   await loaded.locator('summary').click();
   await expect(loaded.locator('.chat-action-code').first()).toHaveText('workspace_notes: {"action":"inspect"}');
 });
@@ -1548,7 +1558,10 @@ test('a running turn offers one animated activity disclosure for its recorded de
   // Console v2: the step it is on. The owner (2026-10-21): collapsed by default; the steps open on request.
   await expect(live).toHaveText('Now · Step 1 · Opened a web page');
   await expect(live).toBeHidden();
-  await expect(activity.locator('.toolchips-header')).not.toBeVisible();
+  // Live tool calls render once above the answer, never duplicated inside .chat-activity.
+  await expect(activity.locator('.toolchips')).toHaveCount(0);
+  await expect(page.locator('.chat-turn .toolchips')).toHaveCount(1);
+  await expect(page.locator('.chat-turn .toolchips-header')).toHaveText('Working · 1 tool call');
   // Collapsed, the running box surfaces the active phase and recent paired trail without needing to expand.
   const statusText = page.locator('.run-status-text');
   await expect(statusText).toHaveText('Opening a web page · https://portal.example.com/');
@@ -1572,7 +1585,8 @@ test('a running turn offers one animated activity disclosure for its recorded de
   await expect.poll(() => canceled).toEqual([turns[0].run]);
   await activity.locator('summary').click();
   await expect(live).toHaveText('Now · Step 1 · Opened a web page');
-  await expect(activity.locator('.toolchips-row')).toHaveCount(1);
+  await expect(activity.locator('.toolchips')).toHaveCount(0);
+  await expect(page.locator('.chat-turn .toolchips-row')).toHaveCount(1);
   await expect(activity.locator('.chat-source')).toContainText('mail/example');
   (turns[0] as any).actions.push({type: 'tool_result', round: 1, name: 'terminal.run', origin: 'guest-declared', text: 'ok'});
   await expect(live).toHaveText('Now · Step 1 · Ran a command (the agent said it did this; not confirmed)');
@@ -1619,6 +1633,9 @@ test('a running turn offers one animated activity disclosure for its recorded de
   await expect(page.locator('.run-status-dot')).toHaveCSS('animation-name', 'none');
   await expect(statusText).toHaveCSS('animation-name', 'none');
   await expect(page.locator('.run-trail-row')).toHaveCount(3);
+  // Clicking the overflow link expands the single live ToolResultList above the answer.
+  await page.locator('.run-trail-more').click();
+  await expect(page.locator('.chat-turn .toolchips-header')).toHaveAttribute('aria-expanded', 'true');
   (turns[0] as any).actions.push(
     {type: 'tool_result', round: 1, name: 'browser.navigate', origin: 'host-observed', text: 'ok'},
     {type: 'tool_result', round: 2, name: 'todo_list', origin: 'host-observed', call_id: 'plan', text: '{"ok":true}'},
@@ -5132,13 +5149,19 @@ test('a turn the member canceled says so, without an internal code', async ({pag
   await island(page, 1);
   await page.evaluate(() => {
     const w = window as any;
-    w.turns[0] = {...w.turns[0], outcome: 'incomplete', state: 'canceled', failure: {code: 'canceled-by-member',
-      message: 'You canceled this turn. Anything it had already started may have completed; check the recorded results before sending it again.'}};
+    w.turns[0] = {...w.turns[0], outcome: 'incomplete', state: 'canceled',
+      sources: ['mail:message/m1@history/1'],
+      actions: [{type: 'tool_call', round: 1, name: 'workspace_notes', origin: 'host-observed', preload: true, text: '{}'}],
+      failure: {code: 'canceled-by-member',
+        message: 'You canceled this turn. Anything it had already started may have completed; check the recorded results before sending it again.'}};
     w.view.update('one', [...w.turns], false);
   });
   await expect(page.locator('.chat-turn-status')).toHaveText('Canceled · send it again to run it.');
   await expect(page.locator('.chat-turn-failure')).toHaveText(/^You canceled this turn\..*sending it again\.$/);
   await expect(page.locator('.chat-failure-code')).toHaveCount(0);
+  // Canceled turns keep the footer clean: no sources list or background-loaded disclosure.
+  await expect(page.locator('.chat-turn-footer .chat-sources')).toHaveCount(0);
+  await expect(page.locator('details.chat-loaded-only')).toHaveCount(0);
   // Any other reason keeps its code for support, behind a disclosure.
   await page.evaluate(() => {
     const w = window as any;
@@ -5148,6 +5171,8 @@ test('a turn the member canceled says so, without an internal code', async ({pag
   await expect(page.locator('.chat-turn-failure')).toHaveText('The operation\u2019s outcome could not be confirmed.');
   await expect(page.locator('.chat-failure-code code')).toHaveText('outcome-unconfirmed');
   await expect(page.locator('.chat-turn-status')).toHaveText('Not answered · send it again to retry.');
+  // Non-canceled failures keep their compact sources disclosure so members can inspect what was read before retrying.
+  await expect(page.locator('.chat-turn-footer details.chat-sources > summary')).toHaveText('1 source');
 });
 
 test('the routine + says a routine is made by asking the bot', async ({page}) => {

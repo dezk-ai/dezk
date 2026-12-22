@@ -1,4 +1,4 @@
-import {memo, useMemo, useState, type ReactNode, type SyntheticEvent} from 'react';
+import {memo, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent} from 'react';
 import {type StepRecord} from './turn-steps';
 import {
   computeDiffPreview,
@@ -32,19 +32,32 @@ export const ToolResultList = memo(function ToolResultList({
   active = false,
   outcome,
   omitted = 0,
+  openSignal = 0,
+  extra,
   foot,
 }: {
   steps: StepRecord[];
   active?: boolean;
   outcome?: string;
   omitted?: number;
+  openSignal?: number;
+  extra?: ReactNode;
   foot?: ReactNode;
 }) {
   const paired = useMemo(() => pairToolSteps(steps, active, outcome), [steps, active, outcome]);
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(active);
   const bodyMounted = mounted || active;
+  const headerRef = useRef<HTMLButtonElement>(null);
+  const lastSignal = useRef(openSignal);
   const [preview, setPreview] = useState<DiffPreviewState | null>(null);
+  useEffect(() => {
+    if (!openSignal || openSignal === lastSignal.current) return;
+    lastSignal.current = openSignal;
+    setMounted(true);
+    setOpen(true);
+    headerRef.current?.scrollIntoView({block: 'nearest'});
+  }, [openSignal]);
   const diffs = useMemo(
     () => (bodyMounted
       ? paired
@@ -77,6 +90,7 @@ export const ToolResultList = memo(function ToolResultList({
   return (
     <div className="toolchips">
       <button
+        ref={headerRef}
         type="button"
         className="toolchips-header"
         aria-expanded={open}
@@ -104,6 +118,7 @@ export const ToolResultList = memo(function ToolResultList({
               onClosePreview={closePreview}
             />
 
+            {extra ? <div className="toolchips-extra">{extra}</div> : null}
             {foot ? <div className="toolchips-foot">{foot}</div> : null}
           </div>
         )}
