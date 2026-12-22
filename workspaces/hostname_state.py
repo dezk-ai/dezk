@@ -976,6 +976,7 @@ class ScopedQueries:
 
 
 # Checked current PostgreSQL groups; no ORM, serving DDL or fallback.
+_MANIFESTS = {'state': import_module('.hostname_state_schema_generated', __package__)}
 
 def schema_policy(schema):
     """The generated service policy of one hostname schema."""
