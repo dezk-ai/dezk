@@ -486,7 +486,8 @@ class _RespondV2Round:
         mb = _mb()
         broker = self.broker
         round_number, round_limit, last_round = self.round_number, self.round_limit, self.last_round
-        notice = ((mb.JOB_FINAL_NOTICE if getattr(broker, '_job_turn', False) else mb.TIME_FINAL_NOTICE)
+        notice = ((mb.job_final_notice(broker.ledger.final_limit(self.grant)) if getattr(broker, '_job_turn', False)
+                   else mb.TIME_FINAL_NOTICE)
                   if self.time_final
                   else mb.CONTENT_FINAL_NOTICE if self.content_final
                   else mb.SAME_TOOL_FINAL_NOTICE.format(count=self.streak, tool=self.streak_tool) if self.streak_final
