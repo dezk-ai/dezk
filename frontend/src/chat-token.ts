@@ -2,6 +2,8 @@
  * Keeps switching between agents and rooms from repeating POST /chat/authorize
  * when a live token already exists in this tab. Cleared on 403, sign-out, and unload. */
 
+import {pageCsrf, post, retry} from './client';
+
 export type ChatAuthorization = {csrf: string; scope?: string};
 
 let sharedChatToken = '';
@@ -35,4 +37,20 @@ export function sharedChatAuthorize(loader: () => Promise<ChatAuthorization>): P
   });
   sharedFlight = flight;
   return flight;
+}
+
+export function authorizeChatToken(
+  fallbackCsrf: string,
+  {body = {}, onWait, max5xx = 10}: {body?: unknown; onWait?: () => void; max5xx?: number} = {},
+): Promise<ChatAuthorization> {
+  return sharedChatAuthorize(() => retry(
+    () => post<ChatAuthorization>('/chat/authorize', pageCsrf() || fallbackCsrf, {authorization: true, body}),
+    {
+      delay: (error, attempts) => {
+        if (error.status === 429 && attempts < 10) { onWait?.(); return 1000; }
+        if ((error.status || 0) >= 500 && attempts < max5xx) { onWait?.(); return 3000; }
+        return null;
+      },
+    },
+  ));
 }

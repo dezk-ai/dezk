@@ -1,6 +1,6 @@
 /* Chat edge authorization, authenticated RPC requests, idempotent turn admission, and warmup hints. */
-import {clearSharedChatToken, setSharedChatToken, sharedChatAuthorize} from '../chat-token';
-import {pageCsrf, post, retry, singleFlight, type ClientError} from '../client';
+import {authorizeChatToken, clearSharedChatToken, setSharedChatToken} from '../chat-token';
+import {post, retry, singleFlight, type ClientError} from '../client';
 import {readWithTimeout} from '../read-timeout';
 import {requestServiceProbe} from '../service-health';
 import {
@@ -23,26 +23,11 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
       // ADR 0071: the browser's zone anchors the bot's clock and the person's schedules.
       let zone = '';
       try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { zone = ''; }
-      const result = await sharedChatAuthorize(() => retry(
-        () => post<{csrf: string; scope?: string}>('/chat/authorize', pageCsrf() || page.csrf, {
-          authorization: true,
-          body: zone ? {timezone: zone} : {},
-        }),
-        {
-          active: () => !state.stopped,
-          delay: (error, attempts) => {
-            if (error.status === 429 && attempts < 10) {
-              status('Waiting for chat access…');
-              return 1000;
-            }
-            if ((error.status || 0) >= 500 && attempts < 20) {
-              status('Waiting for chat access…');
-              return 3000;
-            }
-            return null;
-          },
-        },
-      ));
+      const result = await authorizeChatToken(page.csrf, {
+        body: zone ? {timezone: zone} : {},
+        onWait: () => status('Waiting for chat access…'),
+        max5xx: 20,
+      });
       if (!state.stopped) {
         state.token = result.csrf;
         setSharedChatToken(result.csrf);

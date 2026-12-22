@@ -104,6 +104,55 @@ class SessionLimitTests(SignInTestCase):
         self.assertEqual(parse_qs(urlsplit(ended['Location']).query)['reason'], ['maximum'])
         self.assertEqual((ended['Clear-Site-Data'], ended.cookies['sessionid']['max-age']), ('"cache", "storage"', 0))
         self.assertContains(self.client.get(ended['Location']), 'maximum length')
+        # Second-factor completion binds the company policy and absolute expiry immediately.
+        from types import SimpleNamespace
+        from django.http import HttpResponse
+        from .sign_in import SessionLimitMiddleware, is_sign_in_path
+        from .sign_in_step import _finish
+        self.sign_in('worker')
+        second_factor = RequestFactory().post('/accounts/second-factor/')
+        second_factor.user = worker.user
+        second_factor.session = self.client.session
+        second_factor.session['company_membership'] = str(worker.pk)
+        with patch('tenancy.activity.record_login'), patch('tenancy.security_setup.security_part', return_value=None):
+            _finish(second_factor)
+        self.assertEqual(second_factor.session[AUTH_LIMITS], [str(worker.pk), 1800, 43200])
+        self.assertAlmostEqual(
+            second_factor.session.get_expiry_date().timestamp(),
+            second_factor.session[AUTH_AT] + 43200,
+            delta=2,
+        )
+        # Invitation and extension sign-in paths are served when a session has expired, and callback flow keys survive.
+        self.assertTrue(is_sign_in_path('/accounts/invitation/password/'))
+        self.sign_in('worker')
+        self.age(seen=8 * 3600 + 1)
+        ended = self.client.get(reverse('password-invitation'), {'invitation': 'x' * 43})
+        self.assertEqual(ended.status_code, 403)
+        self.assertNotIn('_auth_user_id', self.client.session)
+        ext = SimpleNamespace(
+            METHODS=frozenset(),
+            TENANTLESS_METHODS=frozenset(),
+            is_sign_in_path=lambda path: path in ('/accounts/ext/start', '/accounts/ext/callback'),
+            callback_flow_keys=lambda path: ('ext_flow',) if path == '/accounts/ext/callback' else (),
+        )
+        with patch('tenancy.sign_in.extension_methods', return_value=ext), \
+                patch('tenancy.sign_in.end_session', side_effect=lambda req: req.session.flush()):
+            self.assertTrue(is_sign_in_path('/accounts/ext/start'))
+            self.assertTrue(is_sign_in_path('/accounts/ext/callback'))
+            self.sign_in('worker')
+            session = self.client.session
+            session['ext_flow'] = {'state': 'keep-me'}
+            session['secret_data'] = 'drop-me'
+            session[AUTH_SEEN] -= 8 * 3600 + 1
+            session.save()
+            request = RequestFactory().get('/accounts/ext/callback')
+            request.session = session
+            request.user = User.objects.get(username='worker')
+            middleware = SessionLimitMiddleware(lambda req: HttpResponse('ok'))
+            response = middleware(request)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(request.session.get('ext_flow'), {'state': 'keep-me'})
+            self.assertNotIn('secret_data', request.session)
         del admin
 
     def test_a_wrong_password_or_another_user_never_refreshes_the_session(self):
@@ -139,6 +188,15 @@ class SessionLimitTests(SignInTestCase):
         login(request, request.user, backend='django.contrib.auth.backends.ModelBackend')
         self.assertNotEqual(request.session.session_key, key)
         self.assertEqual(request.session['_auth_user_id'], str(request.user.pk))
+        self.assertFalse(request.session.exists(key))
+        # Restored cross-site sessions without a session cookie also cycle on stamp().
+        key = self.client.session.session_key
+        request = RequestFactory().post('/accounts/ext/acs')
+        request.session = self.client.session
+        request._restored_session_key = key
+        request.user = User.objects.get(username='other')
+        login(request, request.user, backend='django.contrib.auth.backends.ModelBackend')
+        self.assertNotEqual(request.session.session_key, key)
         self.assertFalse(request.session.exists(key))
 
 

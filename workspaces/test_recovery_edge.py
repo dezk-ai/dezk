@@ -118,8 +118,56 @@ class RecoveryEdgeTests(IsolatedAsyncioTestCase):
         self.assertEqual(refused.headers.get('X-CSRF-Failure'), '1')
         other = await self.client.post('/csrf-other')
         self.assertNotIn('X-CSRF-Failure', other.headers)
-
-    async def test_document_navigation_header_is_forwarded(self):
+        # Document navigation header is forwarded so GET navigations count as session activity.
         response = await self.client.get('/', headers={'Sec-Fetch-Dest': 'document'})
         observed = await response.json()
         self.assertEqual(observed.get('Sec-Fetch-Dest'), 'document')
+        # Sign-in and extension-exempt paths bypass per-caller concurrency limits.
+        import asyncio
+        from types import SimpleNamespace
+
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        async def slow(request):
+            if request.path == '/slow':
+                entered.set()
+                await release.wait()
+            return web.json_response({'path': request.path})
+
+        upstream = web.Application()
+        upstream.router.add_route('*', '/{path:.*}', slow)
+        server = TestServer(upstream)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+
+        part = SimpleNamespace(
+            REQUEST_HEADERS={},
+            UPLOAD_LIMITS={},
+            SLOW_ACTIONS=(),
+            SLOW_ACTIONS_TIMEOUT=None,
+            SLOW_ACTIONS_ANSWER={},
+            DOWNLOAD_PATHS=(),
+            DOWNLOAD_LIMIT=None,
+            DOWNLOAD_PROBE=None,
+            CONCURRENCY_EXEMPT_PATHS=('/accounts/ext/callback',),
+            CONCURRENCY_EXEMPT_PREFIXES=('/accounts/ext/saml/',),
+        )
+        with patch('workspaces.extensions.provided', return_value=part):
+            edge = web.Application()
+            mount_shell(edge, str(server.make_url('/')), self.directory.name, max_concurrent_per_caller=1)
+        async with TestClient(TestServer(edge)) as client:
+            cookie = {'Cookie': 'sessionid=exempt-test-session'}
+            blocker = asyncio.create_task(client.get('/slow', headers=cookie))
+            await entered.wait()
+            try:
+                blocked = await client.get('/api/other', headers=cookie)
+                self.assertEqual(blocked.status, 429)
+                for path in ('/accounts/second-factor/', '/accounts/invitation/password/',
+                             '/accounts/ext/callback', '/accounts/ext/saml/org-1/acs'):
+                    with self.subTest(path=path):
+                        response = await client.get(path, headers=cookie)
+                        self.assertEqual(response.status, 200)
+            finally:
+                release.set()
+                self.assertEqual((await blocker).status, 200)

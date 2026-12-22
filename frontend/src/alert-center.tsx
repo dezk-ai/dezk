@@ -1,8 +1,8 @@
 import {createPortal} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
-import {clearSharedChatToken, getSharedChatToken, sharedChatAuthorize} from './chat-token';
-import {pageCsrf, post, retry, type ClientError} from './client';
+import {authorizeChatToken, clearSharedChatToken, getSharedChatToken} from './chat-token';
+import {post, type ClientError} from './client';
 import {markdown} from './markdown';
 import {formatRoute, parseRoute} from './route';
 import {Slot, useSlot} from './slots';
@@ -133,13 +133,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
     }
     if (!authorization.current) {
       const gen = sessionGen.current;
-      const pending = sharedChatAuthorize(() => retry(
-        () => post<{csrf: string}>('/chat/authorize', pageCsrf() || csrf, {authorization: true, body: {}}),
-        {
-          delay: (error, attempts) => error.status === 429 && attempts < 10 ? 1000
-            : (error.status || 0) >= 500 && attempts < 10 ? 3000 : null,
-        },
-      )).then(value => {
+      const pending = authorizeChatToken(csrf).then(value => {
         if (gen !== sessionGen.current) throw new Error('Signed out.');
         if (typeof value.csrf !== 'string' || !value.csrf) throw new Error('Chat unavailable.');
         chatToken.current = value.csrf;

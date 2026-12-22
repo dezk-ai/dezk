@@ -1,7 +1,7 @@
 /* Control-plane actions, chat token authorization, own-bot loading, and SSE thread streaming for rooms. */
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {clearSharedChatToken, getSharedChatToken, setSharedChatToken, sharedChatAuthorize} from '../chat-token';
-import {clientVersion, pageCsrf, post, retry, sleep, type ClientError} from '../client';
+import {authorizeChatToken, clearSharedChatToken, getSharedChatToken, setSharedChatToken} from '../chat-token';
+import {clientVersion, post, sleep, type ClientError} from '../client';
 import {
   deleteCachedRoomThread,
   deleteRoomPrefetch,
@@ -21,14 +21,7 @@ export function useChatToken(csrf: string, wanted: boolean) {
     const shared = getSharedChatToken();
     if (shared) { setToken(shared); return; }
     let live = true;
-    sharedChatAuthorize(() => retry(
-      () => post<{csrf: string}>('/chat/authorize', pageCsrf() || csrf, {authorization: true, body: {}}),
-      {
-        active: () => live,
-        delay: (error, attempts) => error.status === 429 && attempts < 10 ? 1000
-          : (error.status || 0) >= 500 && attempts < 10 ? 3000 : null,
-      },
-    ))
+    authorizeChatToken(csrf)
       .then(result => {
         if (!live) return;
         setSharedChatToken(result.csrf);
