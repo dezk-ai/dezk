@@ -87,8 +87,9 @@ class Client:
         """Finish the sign-in with an authenticator code, as the member's authenticator app does (ADR 0245).
 
         The synthetic member is a company administrator, and an open administrator needs a code after the
-        password. The first sign-in enrolls with the set-up key that the page shows. The check keeps
-        that key in the root-private run root, so a later sign-in to the same world can give a code again.
+        password. The first sign-in enrolls with the set-up key that the page shows. The page shows a key
+        once in a session, and the redirect after the password already read it, so the check then asks for
+        a new key, as the page's "Scan a new setup code" button does. The check keeps that key in the root-private run root, so a later sign-in to the same world can give a code again.
         When no code is required, the page sends the session home and this does nothing."""
         if str(REPOSITORY) not in sys.path:
             sys.path.insert(0, str(REPOSITORY))
@@ -99,6 +100,9 @@ class Client:
             form = re.search(rb'name="csrfmiddlewaretoken" value="([^"]+)"', page)
             if form is None or b'name="code"' not in page:
                 return
+            if b'name="action" value="rescan"' in page:
+                page = self.call('/accounts/second-factor/', {'csrfmiddlewaretoken': form.group(1).decode(),
+                                                              'action': 'rescan'}, form=True)
             shown = re.search(rb'enter this key in the app: <code>([A-Z2-7]+)</code>', page)
             if shown is not None:
                 key = shown.group(1).decode()
