@@ -367,6 +367,50 @@ class HostRpcResponseLimitTests(TestCase):
                 with self.assertRaises(ProviderDenied):
                     srv_beta._shared.mux.probe_ready({'$route': 'beta', '$ready': True}, os.geteuid() + 1)
 
+                from concurrent.futures import ThreadPoolExecutor
+                import threading as _threading
+
+                class SlowSerialCore:
+                    def __init__(self):
+                        self.threads = set()
+                        self.active = 0
+                        self.max_active = 0
+                        self.maintains = 0
+
+                    def handle(self, request, uid):
+                        self.threads.add(_threading.get_ident())
+                        self.active += 1
+                        self.max_active = max(self.max_active, self.active)
+                        time.sleep(0.02)
+                        self.active -= 1
+                        return {'seq': request['seq']}
+
+                    def maintain(self):
+                        self.threads.add(_threading.get_ident())
+                        self.maintains += 1
+                        self.active += 1
+                        self.max_active = max(self.max_active, self.active)
+                        time.sleep(0.01)
+                        self.active -= 1
+
+                serial_core = SlowSerialCore()
+                srv_serial = serve(f'{mux_path}#serial', serial_core, group=os.getegid(), threads=None)
+                try:
+                    with ThreadPoolExecutor(max_workers=10) as pool:
+                        futs = [pool.submit(rpc, f'{mux_path}#serial', {'seq': idx}) for idx in range(10)]
+                        srv_serial._shared.mux.maintain()
+                        results = [fut.result() for fut in futs]
+                    self.assertEqual([r['seq'] for r in results], list(range(10)))
+                    for _ in range(10):
+                        if serial_core.maintains:
+                            break
+                        time.sleep(0.02)
+                    self.assertEqual(serial_core.max_active, 1)
+                    self.assertEqual(len(serial_core.threads), 1)
+                    self.assertGreaterEqual(serial_core.maintains, 1)
+                finally:
+                    srv_serial.server_close()
+
                 # Closing one route keeps remaining routes live and keeps the shared socket bound.
                 srv_alpha.server_close()
                 self.assertIsNone(srv_alpha.refusal_log)

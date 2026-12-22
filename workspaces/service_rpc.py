@@ -11,6 +11,7 @@ import errno
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import secrets
 import signal
@@ -338,25 +339,78 @@ def _core_request_limit(core, uid):
 
 
 class _RouteEntry:
-    _SERIAL_QUEUE_LIMIT = 8
-    _SERIAL_QUEUE_TIMEOUT = 2.0
+    _STOP = object()
 
     def __init__(self, core, *, serial):
         self.core = core
-        self.serial_lock = threading.Lock() if serial else None
-        self._serial_slots = threading.BoundedSemaphore(self._SERIAL_QUEUE_LIMIT) if serial else None
+        self.serial = serial
         self.refusal_log = None
+        self._state_lock = threading.Lock()
+        self._stopped = False
+        self._maintaining = False
+        self._queue = None
+        self._worker = None
+        if serial:
+            self._queue = queue.Queue()
+            self._worker = threading.Thread(target=self._run_serial, daemon=True, name='rpc-serial')
+            self._worker.start()
+
+    def _run_serial(self):
+        while True:
+            item = self._queue.get()
+            if item is self._STOP:
+                return
+            fn, done, result_box, on_finish = item
+            try:
+                result_box.append((True, fn()))
+            except BaseException as exc:
+                result_box.append((False, exc))
+            finally:
+                if on_finish is not None:
+                    on_finish()
+                if done is not None:
+                    done.set()
 
     def call(self, request, uid):
-        if self.serial_lock is None:
+        if not self.serial:
             return self.core.handle(request, uid)
-        if not self._serial_slots.acquire(timeout=self._SERIAL_QUEUE_TIMEOUT):
-            raise FreshnessUnavailable('Host service route busy.')
-        try:
-            with self.serial_lock:
-                return self.core.handle(request, uid)
-        finally:
-            self._serial_slots.release()
+        done = threading.Event()
+        result_box = []
+        with self._state_lock:
+            if self._stopped:
+                raise ProviderDenied('Unknown service route.')
+            self._queue.put((lambda: self.core.handle(request, uid), done, result_box, None))
+        done.wait()
+        ok, value = result_box[0]
+        if ok:
+            return value
+        raise value
+
+    def trigger_maintain(self):
+        if not self.serial:
+            return True
+        with self._state_lock:
+            if self._stopped or self._maintaining:
+                return False
+            self._maintaining = True
+
+            def finish():
+                with self._state_lock:
+                    self._maintaining = False
+
+            self._queue.put((lambda: maintain_all((self.core,), type(self.core).__name__), None, [], finish))
+        return False
+
+    def stop(self):
+        if not self.serial:
+            return
+        with self._state_lock:
+            if self._stopped:
+                return
+            self._stopped = True
+            self._queue.put(self._STOP)
+        if self._worker is not None and threading.current_thread() is not self._worker:
+            self._worker.join(timeout=5)
 
 
 class MuxCore:
@@ -374,8 +428,11 @@ class MuxCore:
 
     def unregister(self, route):
         with self._lock:
-            self._routes.pop(route, None)
-            return not self._routes
+            entry = self._routes.pop(route, None)
+            empty = not self._routes
+        if entry is not None:
+            entry.stop()
+        return empty
 
     def set_refusal_log(self, route, log):
         with self._lock:
@@ -438,8 +495,10 @@ class MuxCore:
 
     def maintain(self):
         with self._lock:
-            cores = [entry.core for entry in self._routes.values()]
-        maintain_all(cores, 'MuxCore')
+            entries = list(self._routes.values())
+        concurrent = [entry.core for entry in entries if entry.trigger_maintain()]
+        if concurrent:
+            maintain_all(concurrent, 'MuxCore')
 
 
 class Handler(socketserver.StreamRequestHandler):

@@ -553,6 +553,12 @@ class ConsumerConfigTests(TestCase):
                              '/run-root/run/custody/domain.sock#bot-custody')
             self.assertEqual(demo_runtime._bot_custody_mux_socket(custody_exp, 'foreign-', ('custody', 'bot-custody')),
                              '/run-root/run/custody/domain.sock#foreign-bot-custody')
+            from scripts.connector_demo_fixture import ConnectorChain, uses_registry_mux
+            self.assertTrue(uses_registry_mux(custody_exp, ConnectorChain))
+            class CustomChain(ConnectorChain):
+                def start_registry_domain(self, authority, database_descriptors):
+                    pass
+            self.assertFalse(uses_registry_mux(custody_exp, CustomChain))
 
 
 class AlertNotifierStartTests(TestCase):

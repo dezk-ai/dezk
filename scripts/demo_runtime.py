@@ -1335,10 +1335,13 @@ def run(args):
             tenant, str(organization.authority_epoch))
         from scripts.node_process_launcher import configured_node_process_launcher
         node_launcher=configured_node_process_launcher(experiment.state,service_uid=os.geteuid())
+        from connector_demo_fixture import chain_class, uses_registry_mux
+        from workspaces.service_domain import selected_domains
+        domains = selected_domains(experiment)
         with node_launcher.turn() if node_launcher is not None else nullcontext(None) as node_capability:
             node_runtime = NodeWorldRuntime(experiment.state / 'network-node', experiment.root / 'run/node',
                 node_binding, group=experiment.custody_uid,
-                mux_socket=experiment.root / 'run/launcher/domain.sock',
+                mux_socket=(experiment.root / 'run/launcher/domain.sock' if domains is not None else None),
                 node_database=(None if node_capability is None else
                     dict(profile_fd=node_capability.fd, profile_sha256=node_capability.hash)),
                 publisher_uid=publisher_uid,
@@ -1366,7 +1369,7 @@ def run(args):
         if not durable or model is None:
             raise ProviderDenied(REFUSAL)
         refuse_historical_content(experiment.state / 'content')
-        from workspaces.service_domain import selected_domains
+        registry_mux = uses_registry_mux(experiment, chain_class(args))
         launch = ConsumerLaunch(experiment=experiment, python=python, runtime=runtime,
                                 public_key=key.public_key().public_bytes_raw().hex(), publisher_uid=publisher_uid,
                                 model=model, durable=durable, connector_chain=bool(args.web),
@@ -1375,7 +1378,7 @@ def run(args):
                                 registry_uid=service_identities.registry,
                                 skill_runtime_profile=getattr(args, 'skill_runtime_profile', None),
                                 registry_socket=(str(experiment.root / 'run/registry/domain.sock#endpoint-registry')
-                                                 if selected_domains(experiment) is not None else None))
+                                                 if registry_mux else None))
 
         def durable_content_root(name):
             # What a content consumer keeps for its tenant lives in the state
@@ -1423,7 +1426,7 @@ def run(args):
                    'prepare': functools.partial(
                        prepare_alerts, experiment, alerts_uid,
                        socket=(str(experiment.root / 'run/registry/domain.sock#alerts')
-                               if alerts_uid == service_identities.registry and selected_domains(experiment) is not None else None),
+                               if alerts_uid == service_identities.registry and registry_mux else None),
                        **alert_options)}
                   if alerts_uid is not None else None)
         if model is not None:
@@ -1819,7 +1822,9 @@ def consumer_config(launch, role, identifier, incarnation, identities, directory
                 'registry_uid': registry_uid}
             # ADR 0120: the same registry records a bot's egress access
             # request; without the connector chain the tools are not offered.
-            config['effects']['egress_requests'] = dict(config['effects']['company_skills'])
+            config['effects']['egress_requests'] = {
+                'registry': registry_endpoint,
+                'registry_uid': registry_uid}
         if role == 'content' and launch.alerts_uid is not None and config['effects'] is not None:
             config['effects']['alerts_uid'] = launch.alerts_uid
     if node is not None:
@@ -1950,8 +1955,11 @@ def launch_consumer(launch, prefix, role, uid, identifier, incarnation, identiti
             effects['content_database'] = content
             descriptors.append(content['profile_fd'])
         descriptors.extend(steps.consumer_descriptors(launch, config, role, uid, capability_scope))
-        if mux_socket is not None and descriptors:
-            raise ProviderDenied('Domain-hosted custody consumer cannot accept file descriptors.')
+        if descriptors and mux_socket is not None:
+            # A consumer that receives descriptors runs in its own subprocess and binds its standalone socket.
+            target = consumer_target(experiment.root, prefix, role, uid, identifier, socket=None)
+            config['socket'] = target['socket']
+            sockets = socket_file(target['socket']).parent
         # ADR 0279: the content service's own interpreter. Its environment holds the C build of
         # psycopg 3.3.8, which keeps the GIL off (amendment of 2026-11-11).
         content_python = Path(launch.runtime) / '.venv-content/bin/python'

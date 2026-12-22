@@ -54,6 +54,15 @@ def chain_class():
     return ConnectorChain if part is None else part(ConnectorChain)
 
 
+def uses_registry_mux(experiment, chain_cls=None):
+    """Return whether connector authority, endpoint registry, and alerts share one process."""
+    target_cls = ConnectorChain if chain_cls is None else chain_cls
+    return (
+        selected_domains(experiment) is not None
+        and getattr(target_cls, 'start_registry_domain', None) is ConnectorChain.start_registry_domain
+    )
+
+
 class ConnectorChain:
     def __init__(self, experiment, *, model, admission_path, database, publisher_uid, alerts_uid=None,
                  alert_prepare=None, host_inputs=None, service_identities=None, database_input=None,
@@ -104,11 +113,9 @@ class ConnectorChain:
         # Multiplex same-UID/GID RPC routes onto shared per-domain sockets when domain processes host them.
         # ConnectorChain.start_registry_domain launches scripts/registry_domain.py as one process.
         use_broker_mux = broker_domain(experiment) is not None
-        use_registry_mux = (
-            selected_domains(experiment) is not None
-            and type(self).start_registry_domain is ConnectorChain.start_registry_domain
-        )
-        self.sockets = {'admission': str(self.launcher_run / 'domain.sock#admission'),
+        use_registry_mux = uses_registry_mux(experiment, type(self))
+        use_launcher_mux = selected_domains(experiment) is not None
+        self.sockets = {'admission': str(self.launcher_run / 'domain.sock#admission') if use_launcher_mux else str(self.run / 'launcher/admission.sock'),
                         'audit': str(self.run / 'audit/audit.sock'),
                         'custody': str(self.run / 'custody/custody.sock'),
                         'service-mcp': str(self.broker_run / 'domain.sock#mcp') if use_broker_mux else str(self.run / 'service/mcp.sock'),
