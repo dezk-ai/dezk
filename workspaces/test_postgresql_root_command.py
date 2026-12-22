@@ -40,8 +40,11 @@ class RootPythonCommandTests(TestCase):
                 self.assertIsNone(host_command([tool, '--version'], env={'PATH': stubs + ':/usr/bin'}))
                 self.assertIsNone(host_command([str(stub)]))
                 # With no PATH in its environment a command runs from the system's path, not from the stub's.
-                with patch.dict(os.environ, {'PATH': stubs}):
+                # The tool need not be installed: the lookup is stubbed, and the test checks the path that it reads.
+                with patch.dict(os.environ, {'PATH': stubs}), \
+                        patch('testing.host_commands.shutil.which', return_value='/usr/bin/' + tool) as which:
                     self.assertEqual(host_command([tool], env={}), [tool])
+                which.assert_called_once_with(tool, path=os.defpath)
                 self.assertEqual(host_command(['/usr/bin/' + tool, '-u', 'x']), ['/usr/bin/' + tool, '-u', 'x'])
         # The test runner holds the guard for each test.
         self.assertEqual(subprocess.Popen.__init__.__module__, 'testing.host_commands')
