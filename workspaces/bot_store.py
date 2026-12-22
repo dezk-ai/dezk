@@ -199,6 +199,24 @@ class BotStore:
         self.records.execute(BotOperation.OWN_BROWSER_UPDATE, (on, row['id']))
         return {'id': row['id'], 'own_browser': on}
 
+    @stored()
+    def set_job_spend(self, owner, bot, micros):
+        """ADR 0316: the spend limit of each later background job of this agent, in millionths of a US dollar, or
+        None for the default. A job that exists keeps its own limit. Only the bot's owner sets it."""
+        from .dispatch_queue import JOB_SPEND_MICROS
+        row = self._not_assistant(self._bot(owner, bot))
+        if micros is not None and (type(micros) is not int or not 1 <= micros <= JOB_SPEND_MICROS):
+            raise ProviderDenied('Invalid job spend limit.')
+        self.records.execute(BotOperation.JOB_SPEND_UPDATE, (micros, row['id']))
+        return {'id': row['id'], 'job_spend_micros': micros}
+
+    @stored(readonly=True)
+    def job_spend(self, owner, bot):
+        """The owner's own spend limit for a job of this agent, or None for the default. A share recipient pays for
+        their own jobs, so the choice of the bot's owner does not apply to them."""
+        row = self._bot(owner, bot, invoke=True)
+        return row['job_spend_micros'] if row['subject'] == _owner(owner)['subject'] else None
+
     @stored(readonly=True)
     def assistant_kinds(self, tenant):
         """ADR 0209 owner decision 6: {bot: kind} for every assistant bot of the
@@ -380,6 +398,7 @@ class BotStore:
                  'suspended': r['suspended'] is not None, 'bot_version': r['current_version'], 'instructions': r['instructions'],
                  'tools': json.loads(r['tools']) if r['tools'] is not None else None,
                  'catalog_skills': bool(r['catalog_skills']), 'own_browser': bool(r['own_browser']),
+                 'job_spend_micros': None if r['shared'] else r['job_spend_micros'],
                  'shared': bool(r['shared']), 'owner': r['subject'],
                  # The owner sees whom they share with; a recipient sees only that it is shared.
                  'shares': [] if r['shared'] else [x['subject'] for x in self.records.execute(

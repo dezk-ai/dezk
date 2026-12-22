@@ -90,6 +90,8 @@ ADMISSION_CAPABILITIES = {
     'bot_catalog_skills': 'bot_authoring',
     # Whether the agent browses in its own session is part of it too.
     'bot_own_browser': 'bot_authoring',
+    # The spend limit of the agent's background jobs is part of it too.
+    'bot_job_spend': 'bot_authoring',
     # ADR 0052 amendment 2026-10-08: applying a bot's proposal is an edit.
     'bot_proposal': 'bot_authoring', 'bot_proposal_decide': 'bot_authoring',
     'bot_delete': 'bot_authoring',
@@ -1104,6 +1106,7 @@ _ACTION_SCHEMAS = {
     'bot_delete': (frozenset({'bot'}),),
     'bot_catalog_skills': (frozenset({'bot', 'on'}),),
     'bot_own_browser': (frozenset({'bot', 'on'}),),
+    'bot_job_spend': (frozenset({'bot', 'micros'}),),
     'bot_proposal': (frozenset({'proposal'}),),
     'bot_proposal_decide': (frozenset({'proposal', 'decision'}),),
     'bot_share': (frozenset({'bot', 'subject'}),),

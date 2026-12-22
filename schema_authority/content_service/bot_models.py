@@ -18,12 +18,14 @@ class Bot(models.Model):
     # ADR 0300 amendment, rule A4: an automated turn of this agent browses in the agent's
     # own session, not in the member's shared browser. Off unless the agent's owner turns it on.
     own_browser = models.BooleanField(default=False, db_default=False)
+    # ADR 0316: the spend limit of each background job of this agent, in millionths of a US dollar; null is the default.
+    job_spend_micros = models.BigIntegerField(null=True)
     current_version = models.ForeignKey('BotVersion', on_delete=models.DO_NOTHING,
         db_column='current_version', related_name='+', db_index=False)
     runtime_privileges = frozenset({'SELECT', 'INSERT'})
     # docs/editions.md, audit 17 N17-MA-F2-3: no code changes a stored assistant period, so the runtime role has no
     # retention_days update (migration 0033). The column stays shared schema.
-    runtime_updates = frozenset({'current_version', 'suspended', 'deleted', 'icon', 'own_browser'})
+    runtime_updates = frozenset({'current_version', 'suspended', 'deleted', 'icon', 'own_browser', 'job_spend_micros'})
 
     class Meta:
         db_table = 'bots'

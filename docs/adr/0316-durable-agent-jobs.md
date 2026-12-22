@@ -406,7 +406,7 @@ These choices apply to slice 4b:
 #### Implementation choices of 2026-12-21: phase 2, slice 5
 
 Slice 5 has two parts: the spend limit, and the model for background work.
-It does not include a way to set another limit than the default of 1 US dollar.
+The amendment of 2026-12-22 adds the setting for another spend limit.
 
 The spend limit:
 
@@ -425,6 +425,19 @@ The spend limit:
 - The limit is an estimate and not an exact cap.
   A job can pass it by the cost of one long round, of the calls that run at the same time in delegated children, or of a call that failed with no token count.
 - The checks of a tool call by another model are not part of the job's spend.
+
+The spend limit setting (amendment of 2026-12-22):
+
+- The owner of an agent sets the spend limit of each background job of that agent in Edit agent.
+  The page offers 0.50, 1, 2, 5, 10 and 20 US dollars.
+  The content service accepts each whole number of millionths of a US dollar up to 20 US dollars.
+- An agent with no choice uses the default of 1 US dollar.
+- A job keeps the limit that the agent had when the job was made.
+  A later change applies to later jobs.
+- A person who uses a shared agent gets the default for their own jobs.
+  The choice of the agent's owner does not apply to that person, because the spend is that person's.
+  That person cannot see or change the owner's choice.
+- The setting is an application guard, not a security boundary.
 
 The model for background work:
 

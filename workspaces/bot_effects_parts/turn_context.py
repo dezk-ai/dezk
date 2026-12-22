@@ -98,7 +98,8 @@ class TurnContextMixin:
             return refused('unavailable')
         return {'status': 'queued', 'delivery': delivery}
 
-    # ADR 0316 section 3 and its open decisions of 2026-12-20: a job's limits.
+    # ADR 0316 section 3 and its open decisions of 2026-12-20: a job's limits. The agent's owner can set another
+    # spend limit.
     JOB_LIMITS = {'run_seconds': 1800, 'spend_micros': 1_000_000, 'rounds': DEFAULT_TURN_ROUNDS}
 
     def agent_job(self, grant, store, bot, request):
@@ -122,7 +123,9 @@ class TurnContextMixin:
         delivery = str(be.uuid5(be.UUID(grant['run']), 'job\0' + request['call']))
         digest = be.hashlib.sha256(be.canonical_bytes({'agent': bot['bot'], 'call': request['call'],
                                                      'tasks': tasks})).hexdigest()
-        limits = be.json.dumps(self.JOB_LIMITS, sort_keys=True, separators=(',', ':'))
+        spend = None if self.content.bots is None else self.content.bots.job_spend(owner, bot['bot'])
+        limits = be.json.dumps({**self.JOB_LIMITS, **({} if spend is None else {'spend_micros': spend})},
+                               sort_keys=True, separators=(',', ':'))
         start = lambda: store.agent_job_start(
             owner['subject'], conversation, message, request['call'], tasks, agent=bot['bot'],
             workspace=owner['workspace'], run=grant['run'], session_digest=grant['session_digest'],

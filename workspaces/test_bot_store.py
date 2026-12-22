@@ -608,6 +608,18 @@ class BotStoreTests(BotDatabaseFixture, SimpleTestCase):
             self.store.set_own_browser(self.owner, bot['id'], 'yes')
         self.store.set_own_browser(self.owner, bot['id'], False)
         self.assertEqual(self.store.run_facts(self.owner, bot['id']), (None, False, bot['name']))
+        # ADR 0316: the spend limit of the bot's background jobs is its owner's choice too; None is the default.
+        spends = lambda: {b['id']: b['job_spend_micros'] for b in self.store.list(self.owner)}
+        self.assertEqual((set(spends().values()), self.store.job_spend(self.owner, default)), ({None}, None))
+        self.assertEqual(self.store.set_job_spend(self.owner, bot['id'], 20_000_000),
+                         {'id': bot['id'], 'job_spend_micros': 20_000_000})
+        self.assertEqual((spends()[bot['id']], spends()[default]), (20_000_000, None))
+        self.assertEqual(self.store.job_spend(self.owner, bot['id']), 20_000_000)
+        for wrong in (0, 20_000_001, True, 1.5, '1'):
+            with self.assertRaisesRegex(ProviderDenied, 'job spend limit'):
+                self.store.set_job_spend(self.owner, bot['id'], wrong)
+        self.store.set_job_spend(self.owner, bot['id'], None)
+        self.assertIsNone(self.store.job_spend(self.owner, bot['id']))
 
     def test_suspend_refuses_current_and_delete_hides_but_keeps_versions(self):
         bot = self.store.create(self.owner, name='Temp')
@@ -668,6 +680,10 @@ class BotStoreTests(BotDatabaseFixture, SimpleTestCase):
         # A recipient's turn follows the browser choice of the bot's owner.
         self.store.set_own_browser(self.owner, bot['id'], True)
         self.assertEqual(self.store.run_facts(self.other, bot['id']), (None, True, 'Auditor'))
+        # The spend limit of the owner's jobs is not the recipient's, and the recipient does not see it.
+        self.store.set_job_spend(self.owner, bot['id'], 20_000_000)
+        self.assertIsNone(self.store.job_spend(self.other, bot['id']))
+        self.assertIsNone(self.store.list(self.other)[0]['job_spend_micros'])
         # A grant check reads the bot row and the share row once each; belongs() above read the
         # version row, which is kept.
         with patch.object(self.store.records, 'execute', wraps=self.store.records.execute) as reads:
@@ -677,6 +693,7 @@ class BotStoreTests(BotDatabaseFixture, SimpleTestCase):
         # The recipient may not edit, delete, suspend or re-share it, nor share their own default.
         for operation in (lambda: self.store.update(self.other, bot['id'], name='Mine'),
                           lambda: self.store.set_own_browser(self.other, bot['id'], True),
+                          lambda: self.store.set_job_spend(self.other, bot['id'], 1),
                           lambda: self.store.delete(self.other, bot['id']),
                           lambda: self.store.suspend(self.other, bot['id']),
                           lambda: self.store.share(self.other, bot['id'], str(uuid4()))):

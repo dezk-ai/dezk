@@ -398,7 +398,7 @@ class BotEffectsService(
                     'schedule.due', 'schedule.wake', 'schedule.continue', 'message.due', 'message.wake',
                     'job.due', 'job.wake', 'job.state', 'job.reports', 'job.report', 'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.finished', 'run.bot',
                     'conversations', 'active', 'past_conversations', 'reopen_conversation',
-                    'bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_delete', 'bot_share', 'bot_unshare',
+                    'bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_job_spend', 'bot_delete', 'bot_share', 'bot_unshare',
                     'turn_bot', 'bot_proposal', 'bot_proposal_decide',
                     'assistant_calls', 'assistant_result', 'assistant_unavailable',
                     'rooms', 'room_reviews', 'room_history', 'room_post', 'room_changes', 'room_consent', 'room_routine',

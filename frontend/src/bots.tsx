@@ -25,6 +25,7 @@ export type Bot = {id: string; name: string; bot_version?: string; instructions?
   catalog_skills?: boolean;
   // The agent browses in its own hidden browser session; its owner chooses. Off by default.
   own_browser?: boolean;
+  job_spend_micros?: number | null;
   // ADR 0209 phase 2: an assistant bot's reserved kind; the platform fixes its name and instructions.
   kind?: string};
 // The tag, the glyph and the fixed description of each assistant bot: its stored instructions are empty, because the
@@ -38,8 +39,8 @@ const assistant = (kind: string, field: keyof typeof ADMIN_ASSISTANT) =>
 const railOrder = (bots: Bot[], order: readonly string[]) => orderBots(bots.filter(bot => !bot.kind), order);
 // A row's place in the member's order, and its drag and drop handlers.
 type Reorder = {index: number; count: number; by: (delta: number) => void; row: LiHTMLAttributes<HTMLLIElement> & {[key: `data-${string}`]: string | undefined}};
-type Mutation = 'bot_create' | 'bot_delete' | 'bot_update' | 'bot_catalog_skills' | 'bot_own_browser' | 'bot_share' | 'bot_unshare';
-export type BotActions = {computerSetup?: {size: string; setup_url: string | null}; choose: (id: string) => void; prefetch?: (id: string) => void; reset: (id: string) => Promise<void>; mutate: (action: Mutation, payload: Record<string, string | string[] | boolean>) => Promise<unknown>};
+type Mutation = 'bot_create' | 'bot_delete' | 'bot_update' | 'bot_catalog_skills' | 'bot_own_browser' | 'bot_job_spend' | 'bot_share' | 'bot_unshare';
+export type BotActions = {computerSetup?: {size: string; setup_url: string | null}; choose: (id: string) => void; prefetch?: (id: string) => void; reset: (id: string) => Promise<void>; mutate: (action: Mutation, payload: Record<string, string | string[] | boolean | number | null>) => Promise<unknown>};
 // `running` names the bots with a turn in flight, for the rail's state dot.
 type State = {bots: Bot[]; current: string | null; previews: Record<string, string>; disabled: boolean; running?: string[]};
 function Avatar({bot}: {bot: Pick<Bot, 'id' | 'name' | 'icon' | 'kind'>}) {
@@ -353,6 +354,19 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
         onClick={() => {if (move && reorder) {close(); reorder.by(move);} else if (past) {close(); window.dispatchEvent(new CustomEvent(PAST_EVENT, {detail: {bot: bot.id, name: bot.name}}));} else edit(index);}}>{label}</button>)}</div>, trigger.current?.closest('dialog[open]') || document.body)}
   </li>;
 }
+// ADR 0316: the spend limits that Edit agent offers for each background job, in US dollars; the first is the default.
+const JOB_SPEND_DOLLARS = [1, 0.5, 2, 5, 10, 20];
+const dollars = (micros: number) => '$' + (micros / 1e6).toFixed(micros % 1e6 ? 2 : 0);
+function JobSpendField({value, change, disabled}: {value: number | null; change: (value: number | null) => void; disabled: boolean}) {
+  const [standard, ...others] = JOB_SPEND_DOLLARS.map(amount => amount * 1e6);
+  const kept = value !== null && !others.includes(value) ? [value] : [];
+  return <label>Spend limit for each background job<select value={value ?? ''} disabled={disabled}
+    title="A background job stops near this estimated model cost and reports what it did. It applies from the next job. A model with no price has no spend limit."
+    onChange={event => change(event.target.value ? Number(event.target.value) : null)}>
+    <option value="">{dollars(standard)} (default)</option>
+    {[...others, ...kept].sort((a, b) => a - b).map(micros => <option key={micros} value={micros}>{dollars(micros)}</option>)}
+  </select></label>;
+}
 function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions: BotActions; disabled: boolean; intent?: BotIntent | null; taken?: string[]}) {
   const mutation = useMutation(), deletion = useMutation();
   // The names of the member's other own agents, so a rename to one of them says so before it is sent.
@@ -362,17 +376,19 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
   // Every change in Edit agent goes into one draft; the Save bar shows while it differs from the agent.
   const [draftName, setDraftName] = useState(bot.name), [draftInstructions, setDraftInstructions] = useState(bot.instructions || '');
   const [draftIcon, setDraftIcon] = useState(bot.icon || ''), [draftBrowser, setDraftBrowser] = useState(bot.own_browser === true);
+  const [draftSpend, setDraftSpend] = useState<number | null>(bot.job_spend_micros ?? null);
   const [draftModel, setDraftModel] = useState<ModelDraft>({});
   // What the last save sent, until the agent list confirms it; a slow list must not show the saved draft as unsaved.
-  const [sent, setSent] = useState<{name: string; instructions: string; icon: string; browser: boolean} | null>(null);
-  const base = sent ?? {name: bot.name, instructions: bot.instructions || '', icon: bot.icon || '', browser: bot.own_browser === true};
+  const [sent, setSent] = useState<{name: string; instructions: string; icon: string; browser: boolean; spend: number | null} | null>(null);
+  const base = sent ?? {name: bot.name, instructions: bot.instructions || '', icon: bot.icon || '', browser: bot.own_browser === true,
+    spend: bot.job_spend_micros ?? null};
   const busy = disabled || mutation.busy || deletion.busy || saving;
   const discard = () => {setDraftName(bot.name); setDraftInstructions(bot.instructions || ''); setDraftIcon(bot.icon || '');
-    setDraftBrowser(bot.own_browser === true); setDraftModel({}); setSent(null); setNameTaken(''); setSaveError(''); setModelError('');};
-  useEffect(discard, [bot.id, bot.name, bot.instructions, bot.icon, bot.own_browser]);
+    setDraftBrowser(bot.own_browser === true); setDraftSpend(bot.job_spend_micros ?? null); setDraftModel({}); setSent(null); setNameTaken(''); setSaveError(''); setModelError('');};
+  useEffect(discard, [bot.id, bot.name, bot.instructions, bot.icon, bot.own_browser, bot.job_spend_micros]);
   const identityChanged = draftName !== base.name || draftInstructions !== base.instructions || draftIcon !== base.icon;
-  const browserChanged = draftBrowser !== base.browser;
-  const dirty = identityChanged || browserChanged || modelDraftChanged(bot.id, draftModel);
+  const browserChanged = draftBrowser !== base.browser, spendChanged = draftSpend !== base.spend;
+  const dirty = identityChanged || browserChanged || spendChanged || modelDraftChanged(bot.id, draftModel);
   const edit = (change: () => void) => {setSaved(false); setSaveError(''); setModelError(''); change();};
   const save = async () => {
     if (identityChanged && taken.includes(draftName.trim().toLowerCase())) { setNameTaken(`You already have an agent named ${draftName.trim()}. Choose another name.`); return; }
@@ -384,7 +400,8 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
       setDraftModel({});
       if (identityChanged) await actions.mutate('bot_update', {bot: bot.id, name: draftName, instructions: draftInstructions, icon: draftIcon});
       if (browserChanged) await actions.mutate('bot_own_browser', {bot: bot.id, on: draftBrowser});
-      setSent({name: draftName, instructions: draftInstructions, icon: draftIcon, browser: draftBrowser});
+      if (spendChanged) await actions.mutate('bot_job_spend', {bot: bot.id, micros: draftSpend});
+      setSent({name: draftName, instructions: draftInstructions, icon: draftIcon, browser: draftBrowser, spend: draftSpend});
       setSaved(true);
     } catch { setSaveError('The change could not be confirmed. Refresh before trying again.'); }
     finally { setSaving(false); }
@@ -423,6 +440,7 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
     <section className="bot-edit-section" aria-labelledby={'bot-model-' + bot.id}>
       <h4 id={'bot-model-' + bot.id}>Model</h4>
       <BotModelField bot={bot.id} draft={draftModel} change={next => edit(() => setDraftModel(next))} disabled={busy}/>
+      {!bot.shared && <div className="bot-job-spend"><JobSpendField value={draftSpend} change={next => edit(() => setDraftSpend(next))} disabled={busy}/></div>}
       {modelError && <p role="alert">{modelError}</p>}
     </section>
     {!bot.shared && <section className="bot-edit-section bot-browser-field" aria-labelledby={'bot-browser-' + bot.id}>
