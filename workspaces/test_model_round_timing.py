@@ -95,7 +95,9 @@ class RoundTimingValueTests(TestCase):
         legacy = {key: value for key, value in staged.items() if key != 'stage_warmup'}
         self.assertNotIn('stage_warmup', round_timing_checked(legacy))
         self.assertEqual(round_timing_checked({**staged, 'tools_before_seconds': 3.25})['tools_before_seconds'], 3.25)
-        for bad in (self.valid(host_seconds=-1), self.valid(host_seconds=math.nan),
+        # ADR 0316: a job's round may have its cost, in whole millionths of a US dollar.
+        self.assertEqual(round_timing_checked(self.valid(cost_micros=11, side_cost_micros=0))['cost_micros'], 11)
+        for bad in (self.valid(cost_micros=1.5), self.valid(side_cost_micros=-1), self.valid(host_seconds=-1), self.valid(host_seconds=math.nan),
                     self.valid(host_seconds=math.inf), self.valid(host_seconds=True),
                     self.valid(host_seconds='1'), self.valid(prompt=1.0),
                     {key: value for key, value in self.valid().items() if key != 'host_seconds'},

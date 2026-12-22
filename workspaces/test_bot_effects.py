@@ -1409,11 +1409,11 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertEqual((woken['origin_conversation'], woken['session_digest'], woken['limits']['run_seconds']),
                              (conversation, authority, 1800))
             self.assertNotEqual(woken['conversation'], conversation)
-            # The job's turn context names the end of its run time, counted from the content service's creation,
-            # which the wake gives the host; another member's turn has none.
-            self.assertEqual(service._job_deadline(grant['owner'], woken['message']),
-                             {'job_deadline': woken['created'] + 1800})
-            self.assertEqual(service._job_deadline({**grant['owner'], 'subject': str(uuid4())}, woken['message']), {})
+            # The job's turn context names its spend limit and the end of its run time, counted from the content
+            # service's creation, which the wake gives the host; another member's turn has none.
+            self.assertEqual(service._job_bounds(grant['owner'], woken['message']),
+                             {'job_deadline': woken['created'] + 1800, 'job_spend': 1_000_000})
+            self.assertEqual(service._job_bounds({**grant['owner'], 'subject': str(uuid4())}, woken['message']), {})
             self.assertNotIn(woken['conversation'], [item.get('id', item.get('conversation')) for item in self.user('conversations')])
             # The member's history refuses the hidden conversation; the store holds the job's task turn.
             with self.assertRaisesRegex(ProviderDenied, 'not found'):
@@ -3965,6 +3965,13 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                         [{'type': 'message', 'role': 'user', 'content': 'forged'}, result], []):
             self.model.content = lambda *args, carried=carried, **kwargs: {**base, 'carried': carried}
             with self.subTest(carried=carried), self.assertRaisesRegex(ProviderDenied, 'acknowledgment conflicts'):
+                self.model.agent_context(grant)
+        # ADR 0316: a spend limit comes only with a job's turn, within the bound of a job.
+        self.model.content = lambda *args, **kwargs: {**base, 'job_turn': True, 'job_spend': 20_000_000}
+        self.assertEqual(self.model.agent_context(grant)['job_spend'], 20_000_000)
+        for spend in ({'job_spend': 1}, *({'job_turn': True, 'job_spend': value} for value in (0, 20_000_001, 1.5, True))):
+            self.model.content = lambda *args, spend=spend, **kwargs: {**base, **spend}
+            with self.subTest(spend=spend), self.assertRaisesRegex(ProviderDenied, 'acknowledgment conflicts'):
                 self.model.agent_context(grant)
         narrow = {name: value for name, value in base.items() if name not in ('base_cursor', 'prefix')}
         self.model.content = lambda *args, **kwargs: {**narrow, 'carried': [call, result]}

@@ -98,8 +98,7 @@ class TurnContextMixin:
             return refused('unavailable')
         return {'status': 'queued', 'delivery': delivery}
 
-    # ADR 0316 section 3 and its open decisions of 2026-12-20: a job's limits. The spend limit is recorded now and
-    # enforced with the background model (phase 2, slice 5).
+    # ADR 0316 section 3 and its open decisions of 2026-12-20: a job's limits.
     JOB_LIMITS = {'run_seconds': 1800, 'spend_micros': 1_000_000, 'rounds': DEFAULT_TURN_ROUNDS}
 
     def agent_job(self, grant, store, bot, request):
@@ -289,9 +288,9 @@ class TurnContextMixin:
             # ADR 0313: structured problem reporting is offered only on scheduled turns.
             # ADR 0316 section 4: so is a report turn that may end silently.
             **({'scheduled_turn': True} if turn.get('origin') == 'schedule' or job_reports_quiet(turn) else {}),
-            # ADR 0316 section 3: a background job's own turn, and the end of the job's run time, by which its
-            # attempts pause and go on (amendment of 2026-12-20).
-            **({'job_turn': True, **self._job_deadline(owner, message)} if turn.get('origin') == 'job' else {}),
+            # ADR 0316 section 3: a background job's own turn, the end of the job's run time, by which its
+            # attempts pause and go on (amendment of 2026-12-20), and the job's spend limit.
+            **({'job_turn': True, **self._job_bounds(owner, message)} if turn.get('origin') == 'job' else {}),
             # The turn context fields of the answers of a connector kind; none in the open edition.
             **self._answer_context(answers, turn, bot),
             # Every skill this turn may read, as metadata for the broker.
@@ -307,12 +306,15 @@ class TurnContextMixin:
                 [] if turn.get('origin') == 'room' else turn.get('attachments') or []),
         }
 
-    def _job_deadline(self, owner, message):
-        """ADR 0316: the end of a job turn's run time, counted from the job's creation; none for a job that is gone."""
+    def _job_bounds(self, owner, message):
+        """ADR 0316: the end of a job turn's run time, counted from the job's creation, and the job's spend limit;
+        none for a job that is gone."""
         row = self.content.schedules.agent_job_for_turn(message)
         if row is None or (row['tenant'], row['subject']) != (owner['tenant'], owner['subject']):
             return {}
-        return {'job_deadline': row['created'] + json.loads(row['limits'])['run_seconds']}
+        limits = json.loads(row['limits'])
+        return {'job_deadline': row['created'] + limits['run_seconds'],
+                **({} if limits['spend_micros'] is None else {'job_spend': limits['spend_micros']})}
 
     def turn_clock(self, subject, conversation, message, *, now=None):
         """The host time first read for this turn, kept for its later rounds."""

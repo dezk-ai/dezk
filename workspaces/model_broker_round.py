@@ -486,7 +486,8 @@ class _RespondV2Round:
         mb = _mb()
         broker = self.broker
         round_number, round_limit, last_round = self.round_number, self.round_limit, self.last_round
-        notice = (mb.TIME_FINAL_NOTICE if self.time_final
+        notice = ((mb.JOB_FINAL_NOTICE if getattr(broker, '_job_turn', False) else mb.TIME_FINAL_NOTICE)
+                  if self.time_final
                   else mb.CONTENT_FINAL_NOTICE if self.content_final
                   else mb.SAME_TOOL_FINAL_NOTICE.format(count=self.streak, tool=self.streak_tool) if self.streak_final
                   else mb.REPEATED_WORK_FINAL_NOTICE.format(count=self.repeat_rounds) if self.repeat_final
@@ -1887,7 +1888,8 @@ class _RespondV2Round:
                     self.policy_outcome or self.outcome, self.usage, self.event)
             if self.round_recorded:
                 # After every round effect, so host time covers them.
-                broker._record_round_timing(self.grant, self.request, self.round_started, self.spent)
+                broker._record_round_timing(self.grant, self.request, self.round_started, self.spent,
+                                            self.usage, self.cache)
                 if self.attempted and self.terminal:
                     broker._record_reply_observation(self.round_number, self.decoded_text_bytes, self.round_text)
             # Closed numeric counts stay updated on failed, canceled, round-limit, and child rounds too.

@@ -166,6 +166,11 @@ SINGLE_READ_ROUNDS = 3
 ROUND_FINAL_NOTICE = ('[Host notice: this turn has reached its round limit.] This is the final '
                       'round. Answer now in text without requesting more tools. Report what you completed, '
                       'what you found, and what remains, so the user can continue.')
+# ADR 0316: one notice for both limits of a job, because the ledger binds the final round and not its reason, and a
+# replayed round must send the same bytes.
+JOB_FINAL_NOTICE = ('[Host notice: this background job has nearly reached its time limit or its spend limit.] This is '
+                    'the final round. Answer now without requesting more tools. Report what you completed, what you '
+                    'found, and what remains, and say that the job reached a limit.')
 TIME_FINAL_NOTICE = ('[Host notice: this turn has nearly reached its time limit.] This is the final '
                      'round. Answer now without requesting more tools. Report what you completed, what '
                      'you found, and what remains, so the user can continue.')
@@ -1340,6 +1345,9 @@ class FruitlessRounds(ModelNotAttempted):
 
 
 ROUND_TIMING_KEYS = ('alignment_seconds', 'host_seconds', 'provider_seconds', 'review_seconds')
+# ADR 0316: a job's round may record its own estimated cost, and the cost of the job's other model calls, each a whole
+# number of millionths of a US dollar.
+COST_KEYS = ('cost_micros', 'side_cost_micros')
 # The round's wall time by broker stage, in seconds. Each stage ends at
 # its mark; an absent mark leaves its stage at 0 and its time in the next one.
 # The names do not end in ``_seconds``, so a sum of the split above stays whole.
@@ -1366,8 +1374,13 @@ def round_timing_checked(timings):
     """One round's closed wall-time split: finite, non-negative, bounded, in milliseconds.
 
     A row has the four split keys, and since an internal change also every stage key; since an internal change a row may also have
-    the warm-up stage and the wait before the round.
+    the warm-up stage and the wait before the round. A job's row may also have ``COST_KEYS``.
     """
+    costs = {key: timings[key] for key in COST_KEYS if key in timings} if isinstance(timings, dict) else {}
+    if costs:
+        if any(type(cost) is not int or not 0 <= cost < 2**63 for cost in costs.values()):
+            raise ProviderDenied('Invalid model round timing.')
+        return {**round_timing_checked({key: value for key, value in timings.items() if key not in costs}), **costs}
     extra = set(timings) - set(ROUND_TIMING_KEYS) if isinstance(timings, dict) else None
     if (extra is None or not set(ROUND_TIMING_KEYS) <= set(timings)
             or extra and not LEGACY_STAGE_KEYS <= extra <= set(ROUND_STAGE_KEYS) | set(ROUND_WAIT_KEYS)):
@@ -2251,10 +2264,11 @@ class ModelLedger:
     def record_round_timing(self, grant, request, timings):
         """Keep one round's diagnostic wall-time split on its durable row.
 
-        No accounting, replay, admission, or outcome reads it. ADR 0131's
+        No accounting, replay, admission, or outcome reads it, except that a
+        job's spend limit reads the cost (``turn_costs``, ADR 0316). ADR 0131's
         time trigger reads it once to bind a pacing round, and replays read
         that bound round instead. The first record of a round stands; a
-        replay never rewrites it.
+        replay never rewrites it. Only ``add_side_cost`` adds to its cost.
         Returns whether this call recorded it.
         """
         values = round_timing_checked(timings)
@@ -2276,6 +2290,49 @@ class ModelLedger:
             except (ValueError, ProviderDenied):
                 continue  # A diagnostic that does not read back is absent.
         return timings
+
+    def turn_costs(self, grant, price):
+        """ADR 0316: each round's (own cost, cost of other calls) of this turn, also of a job's earlier attempts.
+        ``price`` gives the cost of counted input and output tokens. A round with no recorded cost counts at that
+        price, which knows no cache read, and a round with no counted tokens counts its whole reservation as input.
+        So a missing record of a round makes the sum higher, not lower."""
+        bindings, costs = self.accepted_bindings(grant), []
+        for row in self.records.round_costs((grant['owner']['subject'], grant['message'])):
+            if row['binding'] not in bindings:
+                raise ProviderDenied('Model turn authority unavailable.')
+            cost, side = self._recorded_costs(row['timings'])
+            if cost is None and row['state'] != 'denied':
+                usage = closed_usage(json.loads(row['usage'])) if row['usage'] is not None else None
+                cost = (price(row['reserved'], 0) if usage is None
+                        else price(usage['input_tokens'], usage['output_tokens']))
+            costs.append((cost or 0, side))
+        return costs
+
+    @staticmethod
+    def _recorded_costs(timings):
+        try:
+            values = round_timing_checked(json.loads(timings))
+        except (TypeError, ValueError, ProviderDenied):
+            return None, 0
+        return values.get(COST_KEYS[0]), values.get(COST_KEYS[1], 0)
+
+    def add_side_cost(self, grant, cost):
+        """ADR 0316: add the cost of another model call of a job to the newest recorded round of its turn. Returns
+        False when no round has a record yet."""
+        if type(cost) is not int or cost < 1:
+            raise ProviderDenied('Invalid model round cost.')
+        subject, message = grant['owner']['subject'], grant['message']
+        with self.transaction():
+            bindings = self.accepted_bindings(grant)
+            row = next((row for row in reversed(self.records.round_costs((subject, message)))
+                        if row['timings'] is not None and row['binding'] in bindings), None)
+            if row is None:
+                return False
+            values = round_timing_checked(json.loads(row['timings']))
+            values = round_timing_checked({**values, COST_KEYS[1]: values.get(COST_KEYS[1], 0) + cost})
+            self.records.add_round_cost((json.dumps(values, sort_keys=True, separators=(',', ':')),
+                                         subject, message, row['round_number']))
+        return True
 
     def turn_pacing(self, grant):
         """ADR 0131: this turn's bound (wrap-up round, time-chosen final round), each None until bound."""

@@ -8,7 +8,8 @@ import aiohttp
 from .anthropic_model import AnthropicStreamSelectionDenied
 from .denials import DiagnosticDenied
 from .firecracker import ProviderDenied
-from .model_broker import ROUND_STAGE_KEYS, ROUND_TIMING_KEYS, ModelNotAttempted
+from .model_broker import JOB_FINAL_NOTICE, ROUND_STAGE_KEYS, ROUND_TIMING_KEYS, ModelNotAttempted
+from .model_prices import MICRO, RATE_FIELDS
 
 from testing.model_broker_v2_fixture import (ModelBrokerV2Fixture, BatchTransport, ToolProfile,
                                       completed, text_event, tool_event)
@@ -375,6 +376,38 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         done = await resumed.respond_v2('trusted', self.request(2, tools=[self.declaration()], segment=[result]),
                                         deliver=self.deliver)
         self.assertEqual((done['outcome'], len(transport.calls)), ('completed', 2))
+        # The job's spend limit counts the earlier attempts and the job's other model calls. At one micro-dollar for
+        # a token, and half of it for a cache read, round 1 costs 11 and the other call 5. The limit must keep room for two more rounds of 1.5 times
+        # that round (33), so 49 lets round 2 use its tools and 48 makes it the final round. A model with no price has
+        # no limit.
+        rates = {**dict.fromkeys(RATE_FIELDS, MICRO), 'cache_read': MICRO // 2}
+        for number, (limit, priced, early) in enumerate(
+                ((49, True, False), (48, True, False), (48, True, True), (1, False, False))):
+            with self.subTest(limit=limit, priced=priced, early=early):
+                message, call_id, first_epoch = str(uuid4()), str(uuid4()), 5 + 2 * number
+                self.grant.update(message=message, run=message, generation=first_epoch, session_epoch=first_epoch)
+                self.records = []
+                cached = completed(tool_event(call_id), input_tokens=16)
+                cached[-1]['response']['cache'] = {'read': 16, 'write': 0}
+                transport = BatchTransport([cached, completed(text_event('done'))])
+                context = lambda grant, limit=limit: {**self.agent_context(grant), 'job_turn': True, 'job_spend': limit}
+                broker = self.broker(transport, agent_context=context)
+                broker.turn_rates = {broker.profile.model: rates} if priced else None
+                broker.turn('trusted')
+                other = {'input_tokens': 10, 'output_tokens': 0}, {'read': 10, 'write': 0}
+                if early:
+                    broker.job_spend.side(*other)
+                await broker.respond_v2('trusted', self.request(tools=[self.declaration()]), deliver=self.deliver)
+                if not early:
+                    broker.job_spend.side(*other)
+                self.grant.update(run=attempt_run(message, 2), generation=first_epoch + 1, session_epoch=first_epoch + 1)
+                later = self.broker(transport, agent_context=context)
+                later.turn_rates = broker.turn_rates
+                later.turn('trusted')
+                await later.respond_v2('trusted', self.request(2, tools=[self.declaration()], segment=[
+                    {**result, 'tool_call_id': call_id}]), deliver=self.deliver)
+                self.assertEqual(JOB_FINAL_NOTICE in json.dumps(transport.calls[1][0], ensure_ascii=False),
+                                 limit == 48)
 
     async def test_later_round_reloads_context_after_tool_results(self):
         """A later round reads the stored records again. ADR 0024 amendment of 2026-11-13 (owner):
@@ -644,7 +677,9 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
             completed(tool_event(child_call, arguments={'command': 'ls'})),
             completed(text_event('child done')),
         ])
-        del_broker = del_fx.broker(parent_transport, ledger=del_ledger)
+        del_broker = del_fx.broker(parent_transport, ledger=del_ledger, agent_context=lambda grant: {
+            **del_fx.agent_context(grant), 'job_turn': True, 'job_spend': 20_000_000})
+        del_broker.turn_rates = {del_broker.profile.model: dict.fromkeys(RATE_FIELDS, MICRO)}
         del_broker.delegation = True
         del_broker.turn('trusted')
         first = await del_broker.respond_v2(
@@ -663,6 +698,8 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
             }]),
         })
         self.assertEqual(child_r2['outcome'], 'completed')
+        # ADR 0316: a job's spend counts the rounds of its children at the round that started them.
+        self.assertEqual(del_ledger.turn_costs(del_fx.grant, None), [(11, 22)])
         refused = await del_broker.respond_delegated('trusted', {
             'operation': 'model.delegate', 'schema': 1, 'call_id': d_call, 'task': 1,
             'respond': del_fx.request(4, tools=[del_fx.declaration()]),

@@ -1,6 +1,7 @@
 """Assistant rounds, context preload rounds, host MCP/note/todo tools, and turn setup."""
 
 from . import _mb
+from ..job_spend import JobSpend
 
 
 class AssistantAndPreloadMixin:
@@ -509,6 +510,8 @@ class AssistantAndPreloadMixin:
         self._job_turn = context.get('job_turn') is True
         # ADR 0316 amendment of 2026-12-20: the end of the job's run time, by which an attempt pauses for the next.
         self._job_deadline = context.get('job_deadline') if self._job_turn else None
+        spend = context.get('job_spend') if self._job_turn else None
+        self.job_spend = None if spend is None else JobSpend(spend, self.ledger, grant, self.model_rates)
         self._read_only_turn = isinstance(context.get('bot'), dict) and context['bot'].get('read_only') is True
         self._agent_reply_turn = isinstance(context.get('bot'), dict) and context['bot'].get('agent_reply') is True
         # ADR 0266: before the catalog, which is how a model finds this tool, and before

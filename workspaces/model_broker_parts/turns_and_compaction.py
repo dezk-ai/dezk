@@ -117,6 +117,7 @@ class TurnsAndCompactionMixin:
             policy_store=self.policy_store, policy_adapter=self.policy_adapter, wall=self.wall)
         child.round_limits = self.round_limits
         child.turn_usage, child.turn_rates = self.turn_usage, self.turn_rates
+        child.side_spend = self.job_spend
         child.capped_output = effective_output is not None
         child.lean_reasoning = lean_request
         self.call_refusal = None
