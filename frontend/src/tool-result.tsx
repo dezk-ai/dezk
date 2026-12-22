@@ -14,6 +14,8 @@ import {
 import {Chevron} from './tool-result/icons';
 import {ToolChipRow} from './tool-result/row';
 
+export {pairToolSteps, type PairedToolStep};
+
 export const ToolResultList = memo(function ToolResultList({
   steps,
   active = false,
