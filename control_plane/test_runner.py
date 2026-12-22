@@ -389,6 +389,16 @@ class ShardedRunner(DiscoverRunner):
             reset_test_state()
             return start(result, test)
         unittest.TestResult.startTest = start_test
+        # A test that forgets its patch never stops a service or changes a database of this computer.
+        from testing.host_commands import HostCommandGuard
+        self._host_commands = HostCommandGuard()
+        self._host_commands.install()
+        self._stop_test = unittest.TestResult.stopTest
+
+        def stop_test(result, test, stop=self._stop_test, guard=self._host_commands):
+            guard.report(result, test)
+            return stop(result, test)
+        unittest.TestResult.stopTest = stop_test
 
     def get_databases(self, suite):
         databases = super().get_databases(suite)
@@ -403,6 +413,8 @@ class ShardedRunner(DiscoverRunner):
         self._fast_hasher.disable()
         socketserver.BaseServer.serve_forever.__defaults__ = self._serve_poll
         unittest.TestResult.startTest = self._start_test
+        unittest.TestResult.stopTest = self._stop_test
+        self._host_commands.uninstall()
         if self._fast_flush:
             from .test_database_flush import uninstall
             uninstall()

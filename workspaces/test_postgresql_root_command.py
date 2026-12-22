@@ -1,8 +1,13 @@
 """Closed argv/environment cases, not native root or service qualification."""
 import os
-from unittest import TestCase
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from unittest import TestCase, TestResult
 from unittest.mock import patch
 
+from testing.host_commands import HostCommandGuard, HostCommandRefused, host_command
 from testing.postgresql_test_support import root_python_command
 
 
@@ -21,6 +26,36 @@ class RootPythonCommandTests(TestCase):
         command, environment = self.command(1234, '-B', '/fixture/driver.py')
         self.assertEqual(command, ['sudo', '-n', '/fixture/python', '-B', '/fixture/driver.py'])
         self.assertEqual(environment, self.command(0)[1])
+        self.check_host_commands(command, environment)
+
+    def check_host_commands(self, fixture, environment):
+        # The test process permits this fixture and refuses a host command, so a missing patch stops no service.
+        self.assertIsNone(host_command(fixture, env=environment))
+        self.assertIsNone(host_command(['sudo', '-n', '--', '/usr/bin/env', '-i', 'A=b', '/fixture/python3', '-c', '']))
+        for tool in ('systemctl', 'sudo', 'psql'):
+            with self.subTest(tool=tool), TemporaryDirectory() as stubs:
+                stub = Path(stubs, tool)
+                stub.write_text('#!/bin/sh\n')
+                stub.chmod(0o755)
+                self.assertIsNone(host_command([tool, '--version'], env={'PATH': stubs + ':/usr/bin'}))
+                self.assertIsNone(host_command([str(stub)]))
+                self.assertEqual(host_command(['/usr/bin/' + tool, '-u', 'x']), ['/usr/bin/' + tool, '-u', 'x'])
+        # The test runner holds the guard for each test.
+        self.assertEqual(subprocess.Popen.__init__.__module__, 'testing.host_commands')
+        guard, result = HostCommandGuard(), TestResult()
+        guard.install()
+        try:
+            # Code that catches the refusal still fails its test, once for each command.
+            for _ in range(2):
+                with self.assertRaises(HostCommandRefused):
+                    subprocess.run(['/usr/bin/systemctl', '--version'], capture_output=True)
+            self.assertEqual(subprocess.run([sys.executable, '-c', '']).returncode, 0)
+        finally:
+            guard.uninstall()
+        guard.report(result, self)
+        guard.report(result, self)
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn('Patch it in the test: /usr/bin/systemctl --version', result.failures[0][1])
 
     def test_ambient_database_and_deployment_selectors_are_not_forwarded(self):
         with patch.dict(os.environ, {'PGPASSWORD': 'synthetic-ambient-marker',
