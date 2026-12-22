@@ -399,6 +399,7 @@ These choices apply to slice 4b:
 - A second live run on 2026-12-21 showed a job, its panel entry, its stop and its report on a real install.
   The stop ended the job after 4 seconds, and its shell loop wrote nothing more.
   Background jobs are now on by default for a workspace image that runs parallel turns.
+  The host reads the running image at each turn, because on another image the member's turns would wait for the job.
   The launcher setting `DEZK_BACKGROUND_JOBS=0` turns them off for a deployment.
 - The spend limit of a job is recorded, but it is not enforced until slice 5.
   Until then the rounds, the run time and the count of jobs bound a job, with the member's and the company's own spend limits where a deployment has them.

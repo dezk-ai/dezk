@@ -400,10 +400,13 @@ class ChatHost:
 
     def background_jobs_offered(self):
         """ADR 0316 section 3: whether a turn of this host may start background jobs. A job runs in a parallel
-        slot of its agent, so only a persistent host that runs several turns offers them. An operator can turn
-        them off for a deployment (``DEZK_BACKGROUND_JOBS=0``)."""
+        slot of its agent, so only a persistent host that runs several turns offers them, and only on an image
+        whose runner serves several turns: on another image the member's turns would wait for the job. An operator
+        can turn them off for a deployment (``DEZK_BACKGROUND_JOBS=0``)."""
+        from workspaces.worker_assembly import parallel_turns_image
         return (dezk_env.get('DEZK_BACKGROUND_JOBS') != '0' and self.concurrent() and self.persistent
-                and not getattr(self, 'room_turn', False))
+                and not getattr(self, 'room_turn', False)
+                and parallel_turns_image(self.computer.inspect(self.owner).get('image')))
 
     def parallel_admissible(self, claim):
         """ADR 0300 step 4: whether this turn may run beside the turns of the workspace's held generation.
