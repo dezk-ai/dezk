@@ -31,7 +31,7 @@ from workspaces.bot_watch import mount_bot_watch
 from workspaces.chat_service import ChatCoordinator, mount_chat
 from workspaces.desktop_admission import DesktopAdmission
 from workspaces.desktop_gateway import app_expiry_server, create_app, publication_server
-from workspaces.service_rpc import endpoint_ready, rpc
+from workspaces.service_rpc import require_endpoint_ready, rpc
 from workspaces.dispatch_queue import WorkspaceAdmission
 from workspaces.admission_owner import owner_checked
 from workspaces.database_tasks import database_task
@@ -671,7 +671,7 @@ def start_network_observation(experiment, python, runtime, world_root, reader_ui
         process = experiment.processes['network-observation']
         if process_exited(process):
             raise ProviderDenied('Network observation service exited during startup.')
-        return endpoint_ready(path)
+        return require_endpoint_ready(path)
     wait_for(ready, timeout=10)
     return {'NETWORK_OBSERVATION_SOCKET': path, 'NETWORK_OBSERVATION_UID': str(os.geteuid())}
 
@@ -717,7 +717,7 @@ def start_admin_round_service(experiment, model, audit_socket, django_uid):
         process = experiment.processes['admin-round']
         if process_exited(process):
             raise RuntimeError('Administrative round service exited during startup.')
-        return endpoint_ready(path)
+        return require_endpoint_ready(path)
     wait_for(ready, timeout=10)
     return {'ADMIN_ROUND_SOCKET': path, 'ADMIN_ROUND_UID': str(uid)}
 

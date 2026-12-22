@@ -297,7 +297,7 @@ class HostRpcResponseLimitTests(TestCase):
             finally:
                 replaced.server_close()
 
-        from .service_rpc import REQUEST_LINE_LIMIT, RefusalLog, endpoint_ready, socket_file, split_endpoint
+        from .service_rpc import REQUEST_LINE_LIMIT, RefusalLog, _SharedMuxServer, endpoint_ready, socket_file, split_endpoint
         with TemporaryDirectory() as directory:
             root = Path(directory)
             self.assertEqual(split_endpoint(str(root / 'plain.sock')), (str(root / 'plain.sock'), None))
@@ -324,18 +324,20 @@ class HostRpcResponseLimitTests(TestCase):
 
             mux_path = root / 'domain.sock'
             alpha_ep, beta_ep = f'{mux_path}#alpha', f'{mux_path}#beta'
+            self.assertFalse(endpoint_ready(alpha_ep))
             srv_alpha = serve(alpha_ep, AlphaCore(), group=os.getegid())
             srv_beta = serve(beta_ep, BetaCore(), group=os.getegid(), threads=4)
             try:
                 self.assertEqual([p.name for p in root.iterdir()], ['domain.sock'])
                 self.assertTrue(endpoint_ready(alpha_ep))
                 self.assertTrue(endpoint_ready(beta_ep))
-                with self.assertRaises(ProviderDenied):
-                    endpoint_ready(f'{mux_path}#gamma')
+                self.assertFalse(endpoint_ready(f'{mux_path}#gamma'))
                 with self.assertRaises(ProviderDenied):
                     serve(f'{mux_path}#alpha', AlphaCore(), group=os.getegid())
                 with self.assertRaises(ProviderDenied):
                     serve(f'{mux_path}#gamma', AlphaCore(), group=None)
+                with self.assertRaises(ProviderDenied):
+                    _SharedMuxServer(str(mux_path), group=os.getegid(), threads=None)
                 with self.assertRaises(ProviderDenied):
                     rpc(f'{mux_path}#gamma', {'action': 'ping'})
                 self.assertEqual(rpc(alpha_ep, {'action': 'ping'}),
@@ -357,10 +359,13 @@ class HostRpcResponseLimitTests(TestCase):
                 self.assertIn('Denied on alpha.', (root / 'a-refusals.log').read_text())
                 self.assertIn('Denied on beta.', (root / 'b-refusals.log').read_text())
 
-                with patch.object(srv_beta._shared.mux, 'probe_ready', side_effect=srv_beta._shared.mux.probe_ready) as probe:
+                with patch('workspaces.service_rpc.rpc',
+                           side_effect=lambda p, req, **kw: {'ready': False} if False else (_ for _ in ()).throw(
+                               ProviderDenied('Host service denied the operation.'))):
                     with self.assertRaises(ProviderDenied):
-                        srv_beta._shared.mux.probe_ready({'$route': 'beta', '$ready': True}, os.geteuid() + 1)
-                    self.assertEqual(probe.call_count, 1)
+                        endpoint_ready(beta_ep)
+                with self.assertRaises(ProviderDenied):
+                    srv_beta._shared.mux.probe_ready({'$route': 'beta', '$ready': True}, os.geteuid() + 1)
 
                 # Closing one route keeps remaining routes live and keeps the shared socket bound.
                 srv_alpha.server_close()

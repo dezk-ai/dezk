@@ -33,7 +33,7 @@ from runtime_storage import (check_launch_classes, check_storage, fixture_class,
                              requested_storage, storage_fields,
                              storage_modes)
 from desktop_runtime import prepare_runtime, GatewayBackend, launch_record, launch_records
-from workspaces.service_rpc import endpoint_ready, rpc, socket_file
+from workspaces.service_rpc import require_endpoint_ready, rpc, socket_file
 from workspaces.local_keys import LocalKeys
 from workspaces.desktop_provider import RESOURCE_PROFILES, DesktopBackend
 from workspaces.firecracker import Owner, ProviderDenied, durable_json
@@ -1366,6 +1366,7 @@ def run(args):
         if not durable or model is None:
             raise ProviderDenied(REFUSAL)
         refuse_historical_content(experiment.state / 'content')
+        from workspaces.service_domain import broker_domain
         launch = ConsumerLaunch(experiment=experiment, python=python, runtime=runtime,
                                 public_key=key.public_key().public_bytes_raw().hex(), publisher_uid=publisher_uid,
                                 model=model, durable=durable, connector_chain=bool(args.web),
@@ -1373,7 +1374,8 @@ def run(args):
                                 content_database=content_database,
                                 registry_uid=service_identities.registry,
                                 skill_runtime_profile=getattr(args, 'skill_runtime_profile', None),
-                                registry_socket=str(experiment.root / 'run/registry/domain.sock#endpoint-registry'))
+                                registry_socket=(str(experiment.root / 'run/registry/domain.sock#endpoint-registry')
+                                                 if broker_domain(experiment) is not None else None))
 
         def durable_content_root(name):
             # What a content consumer keeps for its tenant lives in the state
@@ -1421,7 +1423,7 @@ def run(args):
                    'prepare': functools.partial(
                        prepare_alerts, experiment, alerts_uid,
                        socket=(str(experiment.root / 'run/registry/domain.sock#alerts')
-                               if alerts_uid == service_identities.registry else None),
+                               if alerts_uid == service_identities.registry and broker_domain(experiment) is not None else None),
                        **alert_options)}
                   if alerts_uid is not None else None)
         if model is not None:
@@ -1829,6 +1831,16 @@ def consumer_target(root, prefix, role, uid, identifier, *, socket=None):
     return {'id': identifier, 'socket': socket or str(root / 'run' / (prefix + 'bot-' + role) / 'authority.sock'), 'uid': uid}
 
 
+def _bot_custody_mux_socket(experiment, instance, *, has_descriptors=False):
+    if instance is None or instance[0] != 'custody' or has_descriptors:
+        return None
+    from workspaces.service_domain import selected_domains
+    domains = selected_domains(experiment)
+    if domains is None or not domains.has('custody'):
+        return None
+    return str(experiment.root / 'run/custody/domain.sock#bot-custody')
+
+
 def plan_further_consumers(further, experiment, consumer_uids, consumer_ids):
     """Check the extension's readers and destinations using the reserved identities, before any consumer starts.
     A planning callback gives the extension the same target as a start but records only the requested launch."""
@@ -1883,8 +1895,7 @@ def plan_further_consumers(further, experiment, consumer_uids, consumer_ids):
                     or any(type(item) is not str or not item for item in instance)
                     or instance != (role, domain_entries.get(role)) or uid != domain_uids.get(role)))):
             raise EditionRefused(refusal)
-        socket = (str(experiment.root / 'run/custody/domain.sock#bot-custody')
-                  if instance is not None and instance[0] == 'custody' else None)
+        socket = _bot_custody_mux_socket(experiment, instance)
         starts[role] = uid, {'effects': {'caller_uid': owner_uids[role]}, 'instance': instance}
         targets[role] = consumer_target(experiment.root, '', role, uid, consumer_ids[role], socket=socket)
         return targets[role].copy()
@@ -1911,11 +1922,8 @@ def launch_consumer(launch, prefix, role, uid, identifier, incarnation, identiti
     directory = experiment.root / (prefix + 'bot-' + role)
     from workspaces.service_domain import selected_domains
     domains = selected_domains(experiment)
-    mux_socket = (str(experiment.root / 'run/custody/domain.sock#bot-custody')
-                  if instance is not None and domains is not None and domains.has(instance[0]) and instance[0] == 'custody'
-                  else None)
-    target = consumer_target(experiment.root, prefix, role, uid, identifier, socket=mux_socket)
-    sockets = socket_file(target['socket']).parent
+    target = consumer_target(experiment.root, prefix, role, uid, identifier,
+                             socket=_bot_custody_mux_socket(experiment, instance))
     config = consumer_config(launch, role, identifier, incarnation, identities, directory, target['socket'],
                              content_root, node=node, effects=effects)
     steps = steps_of(experiment)
@@ -1938,6 +1946,11 @@ def launch_consumer(launch, prefix, role, uid, identifier, incarnation, identiti
             effects['content_database'] = content
             descriptors.append(content['profile_fd'])
         descriptors.extend(steps.consumer_descriptors(launch, config, role, uid, capability_scope))
+        target = consumer_target(experiment.root, prefix, role, uid, identifier,
+                                 socket=_bot_custody_mux_socket(experiment, instance,
+                                                                has_descriptors=bool(descriptors)))
+        config['socket'] = target['socket']
+        sockets = socket_file(target['socket']).parent
         # ADR 0279: the content service's own interpreter. Its environment holds the C build of
         # psycopg 3.3.8, which keeps the GIL off (amendment of 2026-11-11).
         content_python = Path(launch.runtime) / '.venv-content/bin/python'
@@ -1970,7 +1983,7 @@ def launch_consumer(launch, prefix, role, uid, identifier, incarnation, identiti
                     **({'pass_fds':tuple(dict.fromkeys(descriptors))} if descriptors else {}),
                     **({'env': {**os.environ, **environment}} if environment else {}),
                     cwd=launch.runtime, stdout=log, stderr=log)
-    wait_for(lambda: endpoint_ready(target['socket']))
+    wait_for(lambda: require_endpoint_ready(target['socket']))
     return target
 
 

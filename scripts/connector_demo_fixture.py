@@ -27,7 +27,7 @@ from workspaces.connector_endpoint_registry import MCPEndpoints, endpoint_option
 from workspaces.connector_grant_authority import AdmissionDispatches, AdmissionQuery
 from workspaces.connector_host import connector_services_process
 from workspaces.connector_proxy_stream import ROUTE_PROXY_SOCKET
-from workspaces.service_rpc import endpoint_ready, rpc, serve
+from workspaces.service_rpc import require_endpoint_ready, rpc, serve
 from workspaces.service_domain import broker_domain
 from workspaces.errors import ProviderDenied
 
@@ -101,21 +101,22 @@ class ConnectorChain:
         # ADR 0077 step two: the tenant's remote MCP connectors, offered per
         # subject at each turn's grant through the same registry.
         self.mcp_endpoints = None
-        # Multiplex same-UID/GID RPC routes onto shared per-domain sockets.
+        # Multiplex same-UID/GID RPC routes onto shared per-domain sockets when domain processes host them.
         use_broker_mux = broker_domain(experiment) is not None
+        use_registry_mux = use_broker_mux
         self.sockets = {'admission': str(self.launcher_run / 'domain.sock#admission'),
                         'audit': str(self.run / 'audit/audit.sock'),
                         'custody': str(self.run / 'custody/custody.sock'),
                         'service-mcp': str(self.broker_run / 'domain.sock#mcp') if use_broker_mux else str(self.run / 'service/mcp.sock'),
-                        'custody-authority': str(self.registry_run / 'domain.sock#custody-authority'),
-                        'connector-authority': str(self.registry_run / 'domain.sock#connector-authority'),
-                        'lookup': str(self.registry_run / 'internal.sock#lookup'),
-                        'endpoint-registry': str(self.registry_run / 'domain.sock#endpoint-registry'),
+                        'custody-authority': str(self.registry_run / 'domain.sock#custody-authority') if use_registry_mux else str(self.run / 'authority/custody.sock'),
+                        'connector-authority': str(self.registry_run / 'domain.sock#connector-authority') if use_registry_mux else str(self.run / 'authority/connector.sock'),
+                        'lookup': str(self.registry_run / 'internal.sock#lookup') if use_registry_mux else str(self.run / 'authority/lookup.sock'),
+                        'endpoint-registry': str(self.registry_run / 'domain.sock#endpoint-registry') if use_registry_mux else str(self.run / 'endpoint-registry/registry.sock'),
                         'search-custody': str(self.run / 'custody/search-custody.sock'),
-                        'search-custody-authority': str(self.registry_run / 'domain.sock#search-custody-authority'),
+                        'search-custody-authority': str(self.registry_run / 'domain.sock#search-custody-authority') if use_registry_mux else str(self.run / 'authority/search-custody.sock'),
                         'service-web-search': str(self.broker_run / 'domain.sock#web-search') if use_broker_mux else str(self.run / 'service/web-search.sock'),
                         'site-login-custody': str(self.run / 'custody/site-login-custody.sock'),
-                        'site-login-custody-authority': str(self.registry_run / 'domain.sock#site-login-custody-authority'),
+                        'site-login-custody-authority': str(self.registry_run / 'domain.sock#site-login-custody-authority') if use_registry_mux else str(self.run / 'authority/site-login-custody.sock'),
                         **self.further_sockets(),
                         # ADR 0230: the route proxy, beside the MCP provider in the open chain.
                         'proxy': str(experiment.root / ROUTE_PROXY_SOCKET)}
@@ -188,7 +189,9 @@ class ConnectorChain:
                           ('endpoint-registry', self.registry_uid)):
             (self.run / name).mkdir(mode=0o750)
             os.chown(self.run / name, uid, experiment.custody_uid)
-        for directory, uid in ((self.registry_run, self.registry_uid), (self.launcher_run, 0)):
+        registry_run = getattr(self, 'registry_run', experiment.root / 'run/registry')
+        launcher_run = getattr(self, 'launcher_run', experiment.root / 'run/launcher')
+        for directory, uid in ((registry_run, self.registry_uid), (launcher_run, 0)):
             directory.mkdir(mode=0o750, parents=True, exist_ok=True)
             os.chown(directory, uid, experiment.custody_uid)
         state = experiment.state / 'connector'
@@ -233,8 +236,9 @@ class ConnectorChain:
         from workspaces.service_domain import broker_domain
         broker = broker_domain(experiment)
         if broker is not None:
-            self.broker_run.mkdir(mode=0o750, parents=True, exist_ok=True)
-            os.chown(self.broker_run, self.connector_uid, experiment.custody_uid)
+            broker_run = getattr(self, 'broker_run', experiment.root / 'run/broker')
+            broker_run.mkdir(mode=0o750, parents=True, exist_ok=True)
+            os.chown(broker_run, self.connector_uid, experiment.custody_uid)
         with self.database_delivery.turn(providers, service_uid=self.connector_uid) as provider_databases, \
              (launcher.turn() if launcher is not None else nullcontext(None)) as records_database:
             records = {} if records_database is None else {'records_database': records_database}
@@ -258,7 +262,7 @@ class ConnectorChain:
                 child.start()
         experiment.processes['connector-service'] = child
         for config in providers.values():
-            wait_for(lambda target=config['socket']: endpoint_ready(target))
+            wait_for(lambda target=config['socket']: require_endpoint_ready(target))
         self.ready(providers, review)
         return self
 
@@ -293,7 +297,7 @@ class ConnectorChain:
                                          self.connector_uid if resolver_uid is None else resolver_uid) else None)
         child, _ = start_secret_store(config, experiment.custody_uid, experiment.custody_uid)
         experiment.processes[key_class + '-secret-store'] = child
-        wait_for(lambda target=socket: endpoint_ready(target))
+        wait_for(lambda target=socket: require_endpoint_ready(target))
 
     def service_configurations(self, state, provider_state):
         """The closed provider service configuration for this host chain; ``provider_state`` is the value of
@@ -418,9 +422,9 @@ class ConnectorChain:
         if 'alert-notifier' in instances:
             experiment.processes['alert-notifier'] = process
         wait_for(lambda: rpc(self.sockets['lookup'], {'action': 'ping'}))
-        wait_for(lambda: endpoint_ready(registry_socket))
+        wait_for(lambda: require_endpoint_ready(registry_socket))
         if 'alert-notifier' in instances:
-            wait_for(lambda: endpoint_ready(instances['alert-notifier']['socket']))
+            wait_for(lambda: require_endpoint_ready(instances['alert-notifier']['socket']))
         self.registry = registry_client(registry_socket, self.registry_uid)
         self.mcp_endpoints = MCPEndpoints(self.registry, memberships=self.registry.memberships,
                                           catalog=self.registry.catalog, **self.endpoint_options)

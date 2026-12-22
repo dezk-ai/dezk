@@ -76,17 +76,23 @@ class NodeWorldRuntimeTests(TestCase):
         with self.assertRaises(ProviderDenied):
             self.open(activity_profile={'incarnation': str(uuid4())})
 
-        self.runtime.close()
-        mux_runtime = self.open(mux_socket=self.root / 'launcher' / 'domain.sock')
-        try:
-            self.assertEqual(mux_runtime.login_config['socket'], str(self.root / 'launcher' / 'domain.sock#node'))
-            self.assertEqual([p.name for p in (self.root / 'launcher').iterdir()], ['domain.sock'])
-            self.assertIs(rpc(mux_runtime.wake_config['socket'], {'action': 'node.wake'},
-                              expected_uid=mux_runtime.wake_config['server_uid']), True)
-            self.assertTrue(mux_runtime.wake.wait(0))
-        finally:
-            mux_runtime.close()
-        self.assertFalse((self.root / 'launcher' / 'domain.sock').exists())
+        with tempfile.TemporaryDirectory() as mux_dir:
+            mux_root = Path(mux_dir)
+            (mux_root / 'state').mkdir(mode=0o700)
+            mux_runtime = NodeWorldRuntime(
+                mux_root / 'state', mux_root / 'sockets', self.binding,
+                group=os.getgid(), readers=frozenset({os.getuid() + 1}), placements=self.placements,
+                publisher_uid=os.getuid(), node_factory=FixtureNodeFactory(self.node_records, mux_root / 'state'),
+                mux_socket=mux_root / 'launcher' / 'domain.sock')
+            try:
+                self.assertEqual(mux_runtime.login_config['socket'], str(mux_root / 'launcher' / 'domain.sock#node'))
+                self.assertEqual([p.name for p in (mux_root / 'launcher').iterdir()], ['domain.sock'])
+                self.assertIs(rpc(mux_runtime.wake_config['socket'], {'action': 'node.wake'},
+                                  expected_uid=mux_runtime.wake_config['server_uid']), True)
+                self.assertTrue(mux_runtime.wake.wait(0))
+            finally:
+                mux_runtime.close()
+            self.assertFalse((mux_root / 'launcher' / 'domain.sock').exists())
 
     def test_one_source_admits_renews_and_retires_without_consumer_publications(self):
         import socket

@@ -20,7 +20,7 @@ from fixture_helpers import HOST_MODEL_GATE, host_model_account, model_worker_re
 from workspaces.worker_assembly import native_mcp_image, workspace_images_image
 from workspaces.browser_tool_config import browser_tool_configuration
 from workspaces.bot_dispatch import MAX_RUN_SECONDS
-from workspaces.service_rpc import RPC_HISTORY_RESPONSE_LIMIT, RPC_MAX_RESPONSE_LIMIT, endpoint_ready, rpc
+from workspaces.service_rpc import RPC_HISTORY_RESPONSE_LIMIT, RPC_MAX_RESPONSE_LIMIT, require_endpoint_ready, rpc
 from workspaces.firecracker import ProviderDenied
 from workspaces.admission_owner import owner_checked
 from workspaces.desktop_authority import sign_envelope
@@ -798,7 +798,7 @@ class LiveModelFixture:
                      '--uid', str(self.model_registry['uid']), '--gid', str(self.experiment.custody_uid)],
                     cwd=self.runtime, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
                     pass_fds=descriptors)
-        wait_for(lambda: endpoint_ready(registry_socket))
+        wait_for(lambda: require_endpoint_ready(registry_socket))
         if getattr(self, 'node_sessions', None) is not None:
             from workspaces.node_model_registry import NodeModelRegistry
             self.model_selection = NodeModelRegistry(self.node_sessions).selection
@@ -1052,7 +1052,7 @@ class LiveModelFixture:
             )
             authority.start()
         self.experiment.processes['model-provider-authority'] = authority
-        wait_for(lambda: endpoint_ready(authority_socket))
+        wait_for(lambda: require_endpoint_ready(authority_socket))
         config = {
             'socket': str(custody_socket),
             'authority': authority_socket,
@@ -1084,9 +1084,10 @@ class LiveModelFixture:
         config['admin_uid'] = self.admin_round_uid
         custody = keys.start(self.experiment, config)
         self.experiment.processes['model-provider-custody'] = custody
-        wait_for(custody_socket.stat)
+        custody_endpoint = str(config['socket'])
+        wait_for(lambda target=custody_endpoint: require_endpoint_ready(target))
         # The page registers each company's keys.
-        self.model_provider_custody = str(custody_socket)
+        self.model_provider_custody = custody_endpoint
 
     def content(self, action, cookie, **values):
         target = self.targets['content']

@@ -7,6 +7,7 @@ The peer uid check is an application guard on a socket whose mode and owner the
 operating system enforces.
 """
 from concurrent.futures import ThreadPoolExecutor
+import errno
 import json
 import os
 from pathlib import Path
@@ -63,16 +64,33 @@ def socket_file(target):
 
 
 def endpoint_ready(target, *, expected_uid=None, wait=2):
-    """Verify that a plain socket or multiplexed route is accepting requests."""
+    """Return whether a plain socket or multiplexed route is accepting requests."""
     path, route = split_endpoint(target)
-    info = os.lstat(path)
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return False
     if not stat.S_ISSOCK(info.st_mode):
         raise ProviderDenied('Unexpected host socket path.')
     if route is None:
+        if expected_uid is not None and info.st_uid != expected_uid:
+            raise ProviderDenied('Unexpected host service identity.')
         return True
-    reply = rpc(path, {'$route': route, '$ready': True}, expected_uid=expected_uid, wait=wait)
-    if type(reply) is not dict or reply.get('ready') is not True:
-        raise ProviderDenied('Service route not ready.')
+    try:
+        reply = rpc(path, {'$route': route, '$ready': True}, expected_uid=expected_uid, wait=wait)
+    except ProviderDenied as exc:
+        if getattr(exc, 'rpc_phase', None) == 'peer':
+            raise
+        if str(exc) == 'Host service unavailable.':
+            return False
+        raise
+    return type(reply) is dict and reply.get('ready') is True
+
+
+def require_endpoint_ready(target, *, expected_uid=None, wait=2):
+    """Verify that ``endpoint_ready`` is true, raising ``ProviderDenied`` until ready."""
+    if not endpoint_ready(target, expected_uid=expected_uid, wait=wait):
+        raise ProviderDenied('Host service not ready.')
     return True
 
 
@@ -320,16 +338,24 @@ def _core_request_limit(core, uid):
 
 
 class _RouteEntry:
+    _SERIAL_QUEUE_LIMIT = 4
+
     def __init__(self, core, *, serial):
         self.core = core
         self.serial_lock = threading.Lock() if serial else None
+        self._serial_slots = threading.BoundedSemaphore(self._SERIAL_QUEUE_LIMIT) if serial else None
         self.refusal_log = None
 
     def call(self, request, uid):
         if self.serial_lock is None:
             return self.core.handle(request, uid)
-        with self.serial_lock:
-            return self.core.handle(request, uid)
+        if not self._serial_slots.acquire(blocking=False):
+            raise FreshnessUnavailable('Host service route busy.')
+        try:
+            with self.serial_lock:
+                return self.core.handle(request, uid)
+        finally:
+            self._serial_slots.release()
 
 
 class MuxCore:
@@ -378,9 +404,7 @@ class MuxCore:
             raise ProviderDenied('Invalid host RPC readiness probe.')
         with self._lock:
             ready = envelope['$route'] in self._routes
-        if not ready:
-            raise ProviderDenied('Service route not ready.')
-        return {'ready': True}
+        return {'ready': ready}
 
     def resolve(self, envelope):
         if (type(envelope) is not dict or set(envelope) != {'$route', 'request'}
@@ -612,14 +636,39 @@ def _bind_server(socket_path, core, *, group=None, threads=None):
     return server
 
 
+def _ensure_mux_socket_unused(socket_path):
+    """Fail closed when another live process is already listening on ``socket_path``."""
+    path = Path(socket_path)
+    if not os.path.lexists(path):
+        return
+    info = path.lstat()
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid():
+        raise ProviderDenied('Unexpected host socket path.')
+    probe = socket.socket(socket.AF_UNIX)
+    try:
+        probe.setblocking(False)
+        try:
+            probe.connect(str(path))
+        except (ConnectionRefusedError, FileNotFoundError):
+            return
+        except OSError as exc:
+            if exc.errno in (errno.ECONNREFUSED, errno.ENOENT):
+                return
+            raise ProviderDenied('Host mux socket already in use.') from exc
+        raise ProviderDenied('Host mux socket already in use.')
+    finally:
+        probe.close()
+
+
 class _SharedMuxServer:
     """Process-local multiplexed Unix socket server keyed by normalized path."""
 
     def __init__(self, socket_path, *, group, threads):
         self.socket_path = str(socket_path)
+        _ensure_mux_socket_unused(self.socket_path)
         self.group = group
         self.mux = MuxCore()
-        self.server = _bind_server(self.socket_path, self.mux, group=group, threads=max(threads or 1, 16))
+        self.server = _bind_server(self.socket_path, self.mux, group=group, threads=max(threads or 1, 24))
         try:
             self.bound = os.stat(self.socket_path)
         except OSError:
