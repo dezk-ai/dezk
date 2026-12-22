@@ -389,6 +389,12 @@ These choices apply to slice 4b:
 - The page reads the jobs with the routines and when the section comes into view.
   While the section is visible, the page reads them every 5 seconds when a job has not ended, and every 15 seconds otherwise, because another conversation or a routine can start a job.
 - These are application guards in the chat edge and the content service, not a security boundary.
+- The first live run on 2026-12-21 found three defects, which are corrected.
+  A task with no context was refused, because the model broker sent an empty context that the content service does not accept.
+  The host asked for due work only while no turn ran, and a job is itself a turn, so a running job kept the state "queued" and no stop reached it.
+  The host ended a stopped job in its queue and not the job's running turn.
+  Now the host also asks for due work while turns run, and a stop ends the running turn as a member's cancel does.
+  Routines and agent messages of other conversations also do not wait for the end of a running turn (ADR 0300).
 - Slice 4b does not turn background jobs on.
   The launcher setting `DEZK_BACKGROUND_JOBS` stays off by default until a live run shows a job, its panel entry and its stop on a real install.
 

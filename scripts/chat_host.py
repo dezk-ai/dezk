@@ -448,6 +448,14 @@ class ChatHost:
                        'kind': 'bot', 'channel_class': 'parallel'}
         return turn if self.parallel_admissible(provisional) else None
 
+    def wake_beside(self):
+        """Ask for due work while turns run, and return whether it asked. A background job is itself a turn that can
+        run for a long time: its state and its stop, and the work of other conversations, do not wait for its end."""
+        if not self.due_pending or self.admitting is not None or self.draining() or getattr(self, 'room_turn', False):
+            return False
+        self.wake_due()
+        return True
+
     def reconcile_others(self, broker, queue):
         """Reconcile the held bot slots whose turn this host does not run: after a restart, all of them."""
         running = self.running_slots()
@@ -2009,16 +2017,21 @@ class ChatHost:
         copies = {item['id']: item['state'] for item in mine}
         for item in mine:
             if item.get('stop') is not None:
-                # A suspended or deleted agent: end the job here first, then copy its end.
+                # A stop by the member or the agent, or a suspended or deleted agent: end the job here first, then
+                # its running turn, then copy the end. A failed step copies nothing, so the next pass tries again.
+                copies.pop(item['id'])
                 try:
                     with closing(self.queue()) as queue:
                         # A job that ended before keeps its own end; one the host never took stops here.
                         state, outcome = queue.stop_job(self.owner.fields(), item['id'], item['stop']) or (
                             'stopped', item['stop'])
+                        running = [turn for turn in list(self.turn_threads or {})
+                                   if (queue.turn_job(self.owner.fields(), turn) or {}).get('id') == item['id']]
+                    for turn in running:
+                        self.cancel(self.owner.fields(), turn)
                     rpc(target['socket'], {'action': 'job.state', 'id': item['id'], 'state': state,
                                            **({'outcome': outcome} if outcome is not None else {})},
                         expected_uid=target['uid'])
-                    copies.pop(item['id'])
                 except (ProviderDenied, OSError) as exc:
                     logging.getLogger(__name__).warning('Background job not stopped: job=%s reason=%s',
                                                         item['id'], type(exc).__name__)
@@ -2581,6 +2594,8 @@ class ChatHost:
                         # joins them, and nothing here may end their session.
                         turn = self.beside_candidate(queue, row)
                         if turn is None:
+                            if not observation and self.wake_beside():
+                                continue
                             return
                         beside = turn
                         break
@@ -2591,6 +2606,8 @@ class ChatHost:
                             self.reconcile_others(broker, queue)
                             turn = self.beside_candidate(queue, row)
                             if turn is None:
+                                if not observation and self.wake_beside():
+                                    continue
                                 return
                             beside = turn
                             break

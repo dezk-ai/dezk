@@ -717,6 +717,25 @@ class DrainTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.host.tick()
         self.assertTrue(self.host.tick_idle)
         self.assertEqual(len(opened), 2)
+        # While a turn runs, with its slot held or just released, a due flag still asks once: a background job is
+        # such a turn, and its stop does not wait for its end. A draining host or a room's host does not ask.
+        with patch.multiple(self.host, create=True, max_agent_turns=None, turn_threads={str(uuid4()): Mock()},
+                            reconcile_others=Mock(), beside_candidate=Mock(return_value=None), wake_due=Mock()):
+            for slot, due, blocked, asked in ((None, True, None, 1), (str(uuid4()), True, None, 1),
+                                              (str(uuid4()), False, None, 0), (str(uuid4()), True, 'draining', 0),
+                                              (str(uuid4()), True, 'room_turn', 0)):
+                state = {'workspace': {'slot': slot, 'kind': 'bot'}, 'bot_channel': None, 'turn': None}
+                self.host.due_pending = due
+                self.host.wake_due.reset_mock()
+                with self.subTest(slot=slot, due=due, blocked=blocked), \
+                        patch.object(self.host, 'draining', return_value=blocked == 'draining'), \
+                        patch.object(self.host, 'room_turn', blocked == 'room_turn', create=True), \
+                        patch('workspaces.dispatch_queue.WorkspaceAdmission.poll_state', return_value=state):
+                    self.host.tick()
+                    self.assertEqual(self.host.wake_due.call_count, asked)
+        opened.clear()
+        opened.extend([None, None])
+        self.host.due_pending = True
         command = str(uuid4())
         def wake_into_repair():
             wake()
@@ -1502,10 +1521,18 @@ class ScheduledWakeTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.host.wake_due()
         self.assertNotIn('job.state', [call['action'] for call in self.calls[sent:]])
         # A stop request of a suspended agent cancels the job's queued turn, ends the job and copies the end.
+        # A job that runs has its turn ended too, and no other turn; until that works, the stop is not copied.
         self.job_due = [{'id': job, 'state': 'queued', 'owner': self.owner, 'stop': 'agent-unavailable'}]
-        self.host.wake_checked = 0.0
-        with patch('scripts.chat_host.rpc', side_effect=self.content):
-            self.host.wake_due()
+        self.host.turn_threads = {self.job_wake['message']: Mock(), str(uuid4()): Mock()}
+        sent = len(self.calls)
+        for failure in (ProviderDenied('Turn still runs.'), None):
+            self.host.wake_checked = 0.0
+            with patch('scripts.chat_host.rpc', side_effect=self.content), \
+                    patch.object(self.host, 'cancel', side_effect=failure) as canceled:
+                self.host.wake_due()
+            canceled.assert_called_once_with(self.owner, self.job_wake['message'])
+            self.assertEqual('job.state' in [call['action'] for call in self.calls[sent:]], failure is None)
+        self.host.turn_threads = {}
         with closing(self.host.queue()) as queue:
             self.assertEqual((queue.job(self.owner, job)['state'], queue.job(self.owner, job)['outcome']),
                              ('stopped', 'agent-unavailable'))
