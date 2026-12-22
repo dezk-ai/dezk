@@ -13,7 +13,8 @@
       "sources": [
         "frontend/src/turn.tsx",
         "frontend/src/bot-presets.ts",
-        "frontend/src/bots.tsx"
+        "frontend/src/bots.tsx",
+        "frontend/src/jobs.tsx"
       ],
       "scenarios": [
         {

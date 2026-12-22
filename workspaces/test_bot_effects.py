@@ -1613,9 +1613,11 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                              ('job-report', [[jobs[1], 'finished'], [stopping, 'stopped'], [jobs[0], 'expired']]))
             self.assertEqual(shown(report['message'])['text'], (
                 f'Background job {jobs[1]} finished.\nSummary:\nCounted 12 files.\nFiles written: /w/count.md.\n\n'
-                f'Background job {stopping} was stopped (agent-unavailable).\n\n'
-                f'Background job {jobs[0]} expired (job-time-limit).'))
-            from .job_reports import QUIET_NOTE, report_prompt
+                f'Background job {stopping} was stopped because its agent was suspended or deleted.\n\n'
+                f'Background job {jobs[0]} reached its time limit before it finished.'))
+            from .job_reports import QUIET_NOTE, report_prompt, report_text
+            other = {'job': taken, 'state': 'failed', 'outcome': 'model-unavailable', 'summary': None, 'files': []}
+            self.assertEqual(report_text([other]), f'Background job {taken} failed (model-unavailable).')
             self.assertNotIn(QUIET_NOTE, report_prompt(shown(report['message'])))
             self.assertIn(QUIET_NOTE, report_prompt({'origin': 'job-report', 'text': '', 'reports': [[taken, 'finished']]}))
             finished(report, 'completed', '[SILENT]')
@@ -1625,7 +1627,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             bind(taken)
             self.assertEqual(host('job.reports'), [{'id': taken, 'owner': grant['owner']}])
             later = host('job.report', id=taken)
-            self.assertEqual(shown(later['message'])['text'], f'Background job {taken} failed (job-time-limit).')
+            self.assertEqual(shown(later['message'])['text'], f'Background job {taken} reached its time limit before it finished.')
             # When the origin conversation is gone, the report goes to no other conversation.
             with patch.object(ConversationStore, 'owned', lambda *args: False):
                 self.assertEqual(host('job.report', id=taken), {'undeliverable': 1})

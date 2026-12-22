@@ -13,6 +13,11 @@ from .conversation_validators import job_reports_quiet
 
 SUMMARY_BYTES = 4096
 STATE_WORDS = {'finished': 'finished', 'failed': 'failed', 'stopped': 'was stopped', 'expired': 'expired'}
+# The ends that a member meets in normal use, in words; another end shows its code, which support can look up.
+END_WORDS = {'canceled-by-member': 'was stopped by the member', 'stopped-by-agent': 'was stopped by the agent',
+             'stopped-by-administrator': 'was stopped by an administrator',
+             'agent-unavailable': 'was stopped because its agent was suspended or deleted',
+             'job-time-limit': 'reached its time limit before it finished'}
 QUIET_NOTE = ('\n\n[Host note for this report: nobody is waiting for an answer. If the result needs nothing from the '
               'member, answer with exactly "[SILENT]" and nothing else, and no message is shown. Never translate it '
               'or add text to it. Otherwise tell the member the result.]')
@@ -24,7 +29,8 @@ def report_text(items):
     parts = []
     for item in items:
         code = f" ({item['outcome']})" if item['outcome'] else ''
-        lines = [f"Background job {item['job']} {STATE_WORDS[item['state']]}{code}."]
+        end = END_WORDS.get(item['outcome']) or STATE_WORDS[item['state']] + code
+        lines = [f"Background job {item['job']} {end}."]
         if item['summary']:
             lines.append('Summary:\n' + fitted(item['summary'], SUMMARY_BYTES))
         if item['files']:
