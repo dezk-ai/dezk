@@ -5170,6 +5170,7 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await expect(list.locator('summary')).toHaveText('New job');
   // ADR 0316 section 8: a proposed goal shows on its turn and in the panel, and runs only after the member starts it.
   const card = page.locator('.goal-card'), panel = page.locator('#chat-goal');
+  await page.addStyleTag({content: script('home.css')});
   await expect(card.or(panel)).toHaveCount(0);
   goal = {id: goalId, state: 'proposed', reason: null, objective: 'Move <b>each</b> page', check: 'No page uses old.css.', runs: 0,
     limits: {runs: 10, budget_micros: 5_000_000, wait_seconds: 60}, spent_micros: 0, running: false, next_run: null, ended: null, last: null};
@@ -5187,6 +5188,9 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await expect(card).toContainText('Done when: No page uses old.css.');
   await expect(card.locator('summary')).toHaveText('Move <b>each</b> page');
   await expect(panel).toContainText('Waiting for you to start it');
+  const [said, start] = await Promise.all([panel.locator('.routine-line').last(), panel.getByRole('button', {name: 'Start goal'})]
+    .map(part => part.boundingBox()));
+  expect(start!.x).toBeGreaterThanOrEqual(said!.x - 1);
   expect(decisions).toEqual([]);
   // Another tab started the goal: Decline on this older card asks only to decline, and the card then shows the goal.
   const proposed = goal;
@@ -5213,6 +5217,9 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await expect(panel).toContainText('Stopped: all its runs are used');
   await expect(panel).toContainText('10 of 10 runs · $1.25 of $5.00');
   await expect(panel).toContainText('Moved 9.');
+  // The last result stands under the goal's text, not over it.
+  const [text, last] = await Promise.all(['.prompt', 'details.routine-line'].map(name => panel.locator(name).boundingBox()));
+  expect(last!.y).toBeGreaterThanOrEqual(text!.y + text!.height);
   await panel.getByRole('button', {name: /^Resume goal:/}).click();
   await expect(panel).toContainText('It can use up to 20 runs and $5.00 in total.');
   await panel.getByRole('button', {name: 'Resume goal', exact: true}).click();

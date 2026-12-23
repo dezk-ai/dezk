@@ -14,7 +14,7 @@
         "frontend/src/turn.tsx",
         "frontend/src/bot-presets.ts",
         "frontend/src/bots.tsx",
-        "frontend/src/jobs.tsx"
+        "frontend/src/jobs.tsx", "frontend/src/goals.tsx"
       ],
       "scenarios": [
         {

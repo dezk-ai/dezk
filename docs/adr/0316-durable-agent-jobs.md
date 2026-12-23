@@ -579,8 +579,11 @@ Until the host has goal jobs, the `goal` skill works as it does now.
 
 The product owner accepted this amendment on 2026-12-23.
 Slice 1 is built: the record, the chain, both limits, the end report, and the report and the cost of a run.
-The host part of slice 2 is built: the proposal, the card, and Start, Resume and Clear.
-The smaller skill and the live run of slice 2 are not done.
+Slice 2 is built: the proposal, the card, Start, Resume and Clear, and the smaller skill (`goal` 2.0.0).
+A live run on 2026-12-23 with a test agent and one model without a price did these steps: a proposal with no run before Start, three runs with a stop at the run limit and a resume, a complete goal, and a clear that stopped an active run in 6 seconds.
+Each of the four decisions had a reserved and a succeeded audit record.
+The run did not test the budget, because the model has no price.
+In that run the agent chose the published old skill first; the new revision takes its place.
 
 This amendment replaces the parts of section 8 that it names.
 It also removes the dependency of phase 4 on phase 3.
