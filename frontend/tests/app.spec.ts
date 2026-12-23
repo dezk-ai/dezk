@@ -15495,7 +15495,7 @@ test('Run details opens from the composer line with the calls, tokens, cost and 
   await expect(details).toBeVisible();
   await page.locator('#chat-history').click({position: {x: 5, y: 5}});
   await expect(details).toHaveCount(0);
-  // #1880: renamed endpoints resolve their display name while unmapped recorded labels stay unchanged.
+  // Renamed endpoints resolve their display name while unmapped recorded labels stay unchanged.
   renamed = true;
   await page.unroute('https://app.test/**');
   await page.unroute('https://app.test/chat/api/stream_page');
