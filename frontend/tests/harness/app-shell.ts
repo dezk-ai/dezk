@@ -461,7 +461,7 @@ export async function speakerColours(message: import('@playwright/test').Locator
   });
 }
 
-// ADR 0178 test 27. Each scheme's own surfaces, from home.css (Graphite) and appearance.css (the other five schemes).
+// ADR 0178 test 27. Each scheme's own surfaces, from home.css (Graphite) and appearance.css (the other six schemes).
 // A visible element painted with a surface of another scheme has not followed the member's choice.
 export const SCHEME_SURFACES: Record<string, string[]> = {
   dark: ['#09090b', '#111114', '#1b1b20', '#121215', '#1c1c21', '#24242b', '#1e1e24', '#0a0a0c', '#0e0e11', '#070709', '#131a29', '#050506', '#0b0b0e', '#0d0d10', '#0a0a0d'],

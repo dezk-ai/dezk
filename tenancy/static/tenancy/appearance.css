@@ -101,7 +101,7 @@ html[data-theme="dark"] {
   --bot-olive-bg: #1f1e0e;
   --bot-green-fg: #7ee098;
   --bot-green-bg: #0f2115;
-  --bot-indigo-fg: #a8b8ff;
+  --bot-indigo-fg: #c7d2fe;
   --bot-indigo-bg: #161a2e;
   --bot-violet-fg: #e3a1fa;
   --bot-violet-bg: #241429;
@@ -4190,7 +4190,8 @@ html[data-theme="dark"] .secondary:hover:not(:disabled) {
 html[data-theme="dark"] #chat-history .chat-turn > .log-row.you.said {
   background: var(--bubble-user);
   color: var(--text);
-  border: 1px solid #282830;
+  border: 0;
+  box-shadow: inset 0 0 0 1px #282830;
 }
 html[data-theme="dark"] #chat-history .chat-turn > .log-row.you.said :is(.chat-user, .chat-origin, .chat-origin-name) {
   color: var(--text);
@@ -4204,7 +4205,8 @@ html[data-theme="dark"] #chat-history .chat-turn > .log-row.you.said .chat-turn-
 html[data-theme="dark"] #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-turn-steering {
   background: var(--bubble-user);
   color: var(--text);
-  border: 1px solid #282830;
+  border: 0;
+  box-shadow: inset 0 0 0 1px #282830;
 }
 html[data-theme="dark"] #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-turn-steering a {
   color: var(--accent);
@@ -4264,7 +4266,7 @@ html[data-theme="dark"] .rail .bot-rail-row[data-accent]:is([data-current="true"
   box-shadow: inset 3px 0 0 var(--bot-fg), inset 0 0 0 1px color-mix(in srgb, var(--bot-fg) 18%, var(--line));
 }
 @media (min-width: 701px) {
-  html[data-theme="dark"] #settings.drawer.page {
+  html[data-font="system"] #settings.drawer.page {
     grid-template-columns: minmax(16rem, max-content) minmax(0, 1fr);
   }
 }
@@ -4282,12 +4284,16 @@ html[data-theme="dark"] .drawer.page .tab[aria-selected="true"] {
   color: var(--text);
   font-weight: 500;
 }
-html[data-theme="dark"] .drawer.page .activity-switch button {
+html[data-theme="dark"] .drawer.page .activity-switch button.secondary,
+html[data-theme="dark"] .activity-show button.secondary {
   border-color: transparent;
+  color: var(--muted);
 }
-html[data-theme="dark"] .drawer.page .activity-switch button[aria-pressed="true"] {
+html[data-theme="dark"] .drawer.page .activity-switch button.secondary[aria-pressed="true"],
+html[data-theme="dark"] .activity-show button.secondary[aria-pressed="true"] {
   background: var(--surface-active);
   border-color: var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
   color: var(--text);
 }
 html[data-theme="dark"] .app > .panel > .panel-view-switch button[aria-pressed="true"] {

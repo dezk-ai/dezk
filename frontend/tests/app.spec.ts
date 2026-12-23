@@ -6642,8 +6642,8 @@ test('ADR 0178 turn states show a shape, a colour and words together', async ({p
     const style = getComputedStyle(document.documentElement);
     return {fail: style.getPropertyValue('--fail').trim(), text: getComputedStyle(document.querySelector('.chat-turn-status[data-state="failed"]')!).color};
   });
-  expect(colors.text).toBe('rgb(255, 107, 94)');
-  expect(colors.fail).toBe('#ff6b5e');
+  expect(colors.text).toBe('rgb(248, 113, 113)');
+  expect(colors.fail).toBe('#f87171');
   const runningDot = page.locator('.chat-turn', {hasText: 'Working'}).locator('.run-status-dot');
   await expect(runningDot).toHaveCount(1);
   await expect(runningDot).toHaveCSS('animation-name', 'run-status-pulse');
@@ -8494,8 +8494,8 @@ test('the phone Activity page pins Needs attention first, shows a 15 min strip p
   await expect(show.getByRole('button')).toHaveText(['Everyone', 'Attention 1', 'Running 1']);
   await tall(show.getByRole('button'));
   // The chosen filter is marked, as in the design (live check, 2026-10-19).
-  await expect(show.getByRole('button', {name: 'Everyone'})).toHaveCSS('color', 'rgb(92, 200, 232)');
-  await expect(show.getByRole('button', {name: 'Running 1'})).not.toHaveCSS('color', 'rgb(92, 200, 232)');
+  await expect(show.getByRole('button', {name: 'Everyone'})).toHaveCSS('color', 'rgb(244, 244, 246)');
+  await expect(show.getByRole('button', {name: 'Running 1'})).not.toHaveCSS('color', 'rgb(244, 244, 246)');
   await show.getByRole('button', {name: 'Running 1'}).click();
   await expect(view.locator('.activity-bot-row')).toHaveCount(1);
   await expect(view.locator('.activity-bot-row')).toContainText('Research');
@@ -8740,9 +8740,9 @@ test('the chat shows run details and stops the turn from the composer or Escape'
     const answer = turn.querySelector('.chat-answer')!;
     return {gap: Math.round(answer.getBoundingClientRect().top - prompt.bottom) <= 12, bubble: getComputedStyle(answer).backgroundColor};
   });
-  // Owner 2026-11-18: the answer is a bubble of its own.
+  // Dark renders borderless assistant prose directly on #000000; other schemes keep a tinted bubble.
   expect(geometry.gap).toBe(true);
-  expect(geometry.bubble).not.toBe('rgba(0, 0, 0, 0)');
+  expect(geometry.bubble).toBe('rgba(0, 0, 0, 0)');
   const running = page.locator('.chat-turn', {hasText: 'Summarize my mail'});
   await expect(running.getByRole('progressbar', {name: 'Working'})).toBeVisible();
   // The owner (2026-10-21): the live detail is collapsed by default inside Steps; redundant Now/step lines are removed.
@@ -12709,7 +12709,7 @@ test('Issue #218: the Account pane shows the identity block and five rows, and n
   await expect(identity.getByRole('button', {name: 'Sign out'})).toBeVisible();
   await expect(pane.locator('form.company-picker')).toHaveCount(0);
   await expect(accountRows(page).locator('.account-row-label')).toHaveText(ACCOUNT_ROWS);
-  await expect(page.locator('#account-row-appearance')).toHaveAccessibleName(/^Appearance\s*Graphite · Medium/);
+  await expect(page.locator('#account-row-appearance')).toHaveAccessibleName(/^Appearance\s*Dark · Medium/);
   await expect(page.locator('#account-row-help .account-row-value')).toHaveText('Version 2026.10.20');
   // Rows carry no explanation lines; nothing else shows in the pane.
   await expect(accountRows(page).locator('small, p')).toHaveCount(0);
@@ -15809,7 +15809,7 @@ test('the admin assistant hides the bot\'s workspace chips and model line, and a
 });
 
 // The owner (2026-10-23): the shared routine item keeps its contrast in every theme, for a bot and an assistant.
-test('the shared routine item keeps its contrast in all six themes, for bot and assistant routines', async ({page}) => {
+test('the shared routine item keeps its contrast in all seven themes, for bot and assistant routines', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   const data = bootstrap();
   data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
@@ -16677,7 +16677,7 @@ test('the computer chip and the live indicator keep their contrast in every them
     expect(text, `${theme} ${kind} text`).toBeGreaterThanOrEqual(4.5);
     expect(mark, `${theme} ${kind} icon`).toBeGreaterThanOrEqual(3);
   }
-  expect(results).toHaveLength(42);
+  expect(results).toHaveLength(49);
 });
 
 test('the live indicator explains Live in a tooltip and shows Reconnecting… beside the computer chip', async ({page}) => {
