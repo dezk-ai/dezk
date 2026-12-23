@@ -1212,7 +1212,11 @@ class ModelEndpointTests(TestCase):
         self.assertEqual(self.client.get(callback_url).status_code, 404)
         self.client.force_login(self.admin_user)
 
-        with override_settings(PUBLIC_ORIGIN='https://install.example.test', DEZK_INSTALL_NAME='Acme Install'):
+        with override_settings(
+            PUBLIC_ORIGIN='https://install.example.test',
+            DEZK_INSTALL_NAME='Acme Install',
+            DEZK_MANAGED_AI_CONNECT_PROFILE='',
+        ):
             started = self.client.post(
                 start_url,
                 {
@@ -1246,6 +1250,9 @@ class ModelEndpointTests(TestCase):
              handoff['enable_read_aloud'], handoff['enable_search']),
             (True, 'anthropic/claude-opus-5.5', True, False, True),
         )
+        with override_settings(PUBLIC_ORIGIN='https://install.example.test', DEZK_MANAGED_AI_CONNECT_PROFILE='saas'):
+            saas_started = self.client.post(start_url, {'enable_models': 'on'})
+        self.assertEqual((saas_started.status_code, parse_qs(urlsplit(saas_started['Location']).query)['profile']), (302, ['saas']))
 
         # Fail-closed callback checks: state mismatch, expired handoff, mismatched user/org, cancel, and exchange failure.
         mismatch = self.client.get(callback_url, {'code': 'c' * 40, 'state': 'wrong-state'})
