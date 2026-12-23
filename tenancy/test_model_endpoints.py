@@ -292,7 +292,10 @@ class ModelEndpointTests(TestCase):
                 ({**REACHABLE, 'outcome': 'unreachable', 'credential_unavailable': True},
                  'The model was not saved. The key could not be loaded'),
                 (ProviderDenied('lost'), "The test didn't finish, so the model was not saved.")):
-            with self.subTest(answer=answer), patch('tenancy.model_endpoints.registry_probe', side_effect=[answer]):
+            # Only the key that never arrives needs a zero wait; a second request for another answer fails here.
+            wait = 0 if isinstance(answer, dict) and 'credential_unavailable' in answer else 5
+            with self.subTest(answer=answer), patch('tenancy.model_provider_keys.KEY_READY_SECONDS', wait), \
+                    patch('tenancy.model_endpoints.registry_probe', side_effect=[answer]):
                 refused = self.post(reverse('model-endpoint-update'), edit)
                 self.assertContains(refused, text)
                 self.assertContains(refused, 'The previous settings are still in use.')
@@ -321,6 +324,14 @@ class ModelEndpointTests(TestCase):
         # A key version that changed after the Test refuses the save, so an untested key is never bound.
         with self.assertRaisesMessage(ValidationError, 'The key changed while the model was tested.'):
             register_model_endpoint(self.admin, **{**LLAMA, 'label': 'other'}, probed=enabled.pk)
+        # A key that the runtime cannot load yet is tested again, and the save then succeeds.
+        late = {**REACHABLE, 'outcome': 'key-refused', 'credential_unavailable': True}
+        with patch('tenancy.model_endpoints.registry_probe', side_effect=[late, REACHABLE]) as probe, \
+                patch('tenancy.model_provider_keys.time.sleep') as sleep:
+            self.assertContains(self.post(reverse('model-endpoint-update'), {**LLAMA, 'label': 'late', 'enabled': 'on'}),
+                                'late')
+        self.assertEqual((probe.call_count, sleep.call_count), (2, 1))
+        self.assertIn('late', [saved.name for saved in current_model_endpoints(self.company)])
 
     def test_an_untested_ollama_revision_leaves_the_selection_on_the_tested_one(self):
         from .model_endpoints import revise_model_endpoint

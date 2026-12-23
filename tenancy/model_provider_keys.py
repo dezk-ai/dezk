@@ -32,7 +32,7 @@ from workspaces.service_rpc import rpc
 from workspaces.errors import ProviderDenied
 from .models import Membership, ModelKey, ModelProviderKey, Organization, WorldAssignment, default_model_key
 
-ROTATION_READY_SECONDS = 5
+KEY_READY_SECONDS = 5  # The longest wait for the runtime's published copy of a new key.
 
 KEY_ROLES = (Membership.Role.SECURITY_ADMIN,)
 KEY_PREFIX = "sk-ant-"
@@ -283,27 +283,33 @@ def register_key(member, secret, *, provider_workspace, key_id, provider=ModelPr
     return record
 
 
+def ready_probe(member, target):
+    """`registry_probe`, repeated while the runtime cannot load the key of `target` yet.
+    The runtime reads its own published copy of the keys, which can be a moment behind a new key.
+    Only that local refusal is retried, for at most KEY_READY_SECONDS. No provider request
+    was made; a provider authentication refusal has no such flag."""
+    from .model_endpoints import registry_probe
+    deadline = time.monotonic() + KEY_READY_SECONDS
+    while True:
+        result = registry_probe(member, target)
+        remaining = deadline - time.monotonic()
+        if result.get('credential_unavailable') is not True or remaining <= 0:
+            return result
+        time.sleep(min(0.1, remaining))
+
+
 def _verify_rotation(member, record, targets):
     """Probe the new version against each target; on any outcome but
     reachable, or no answer, retire it and refuse the rotation."""
-    from .model_endpoints import OUTCOME_TEXT, registry_probe, rotation_target
+    from .model_endpoints import OUTCOME_TEXT, rotation_target
     for endpoint in targets:
-        deadline = time.monotonic() + ROTATION_READY_SECONDS
-        unavailable = False
-        while True:
-            try:
-                result = registry_probe(member, rotation_target(endpoint, record))
-                outcome = result['outcome']
-                unavailable = result.get('credential_unavailable') is True
-            except (ProviderDenied, OSError):
-                outcome = None
-                break
-            remaining = deadline - time.monotonic()
-            if not unavailable or remaining <= 0:
-                break
-            # Only a local readiness refusal is retried. No provider request
-            # was made; a provider authentication refusal has no such flag.
-            time.sleep(min(0.1, remaining))
+        outcome, unavailable = None, False
+        try:
+            result = ready_probe(member, rotation_target(endpoint, record))
+            outcome = result['outcome']
+            unavailable = result.get('credential_unavailable') is True
+        except (ProviderDenied, OSError):
+            pass
         if outcome == 'reachable':
             continue
         try:

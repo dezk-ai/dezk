@@ -345,7 +345,7 @@ class ValidatedRotationTests(TestCase):
         custody.side_effect = None
         probe.side_effect = None
         probe.return_value = {'outcome': 'key-refused', 'credential_unavailable': True}
-        with patch('tenancy.model_provider_keys.ROTATION_READY_SECONDS', 0):
+        with patch('tenancy.model_provider_keys.KEY_READY_SECONDS', 0):
             with self.assertRaisesMessage(ValidationError, "couldn't test it"):
                 self.key(named_key=spark.named_key)
         self.assertEqual(current_version(spark.named_key), spark)
