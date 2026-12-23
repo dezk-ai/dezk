@@ -22,7 +22,7 @@ from .computer_features import (current_group_access_policy, group_access, save_
 # features as off, has only the open entries and takes no further action. A tree with extensions that lacks the
 # group.action hook refuses (``required_around``).
 from workspaces.extensions import required_around, required_contribution
-from .group_model_policy import (current_group_model_policy, effective_group_model,
+from .group_model_policy import (current_group_model_policy, describe_group_model_keys, effective_group_model,
                                  model_choices, save_group_model_policy)
 from .hostname_policy import create_hostname_policy, current_hostname_policy, parse_hostname_lines
 from .managed_policy import resolve_subject_policy
@@ -118,6 +118,15 @@ def group_snapshot(member):
             'review_revision': None if review is None else review.revision,
             'review': {} if review is None else dict(review.modes),
         }, {**shared, 'group': group, 'setting': ssh_policy}))
+    available_keys = {choice['key'] for choice in choices}
+    extra_keys = sorted({
+        key for row in rows
+        for key in (*(row.get('allowed_models') or ()), row.get('default_model') or '')
+        if key and key not in available_keys
+    })
+    if extra_keys:
+        extra = describe_group_model_keys(member.organization, extra_keys)
+        choices.extend(sorted(extra.values(), key=lambda item: (item['name'].casefold(), item['label'].casefold(), item['key'])))
     # One current authority read for every flag, not one per flag.
     from .capabilities import capabilities
     permissions = capabilities(member)

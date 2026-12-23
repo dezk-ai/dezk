@@ -293,3 +293,31 @@ class GroupSettingsTests(TestCase):
         model = self.client.get(reverse('company-groups'), {
             'format': 'json', 'subject': str(self.person.pk)}).json()['model']
         self.assertEqual((model['key'], model['source']), (self.spark, 'group-default'))
+        # Disabling an allowed model marks it unavailable in group_snapshot and lets an admin add qwen without dropping it;
+        # an unrestricted group (allowed_models=None) in the same organization also renders cleanly.
+        from .models import ModelEndpoint
+        unrestricted = save_group(self.admin, name='Unrestricted', subjects=[])
+        save_group_model_policy(self.admin, unrestricted, allowed_models=None, default_model='')
+        ModelEndpoint.objects.filter(pk=self.spark_endpoint.pk).update(enabled=False)
+        snap = group_snapshot(self.admin)
+        self.assertEqual({c['key']: c.get('unavailable') for c in snap['model_choices']}[self.spark], 'disabled')
+        group.refresh_from_db()
+        policy = group.model_policies.latest('revision')
+        added = self.client.post(reverse('company-groups'), {
+            'group': str(group.pk), 'revision': group.revision, 'name': group.name,
+            'subjects': [str(self.person.pk)], 'model_policy': '1',
+            'model_revision': str(policy.revision), 'allowed_models': [self.spark, self.qwen], 'default_model': self.spark})
+        self.assertEqual(added.status_code, 302)
+        self.assertEqual(sorted(group.model_policies.latest('revision').allowed_models), sorted([self.spark, self.qwen]))
+        # Adding an uncarried cross-tenant or unknown model key is still refused.
+        other_admin = cutover_roles(Membership.objects.create(
+            organization=self.foreign.organization, role=Membership.Role.COMPANY_ADMIN,
+            user=User.objects.create_user(username='other-admin')))
+        from .model_endpoints import register_model_endpoint
+        foreign_ep = register_model_endpoint(
+            other_admin, label='foreign', kind='openai', base_url='https://foreign.example.test',
+            model='foreign-model', context_tokens=131072, max_output_tokens=4096)
+        with self.assertRaises(ValidationError):
+            save_group_model_policy(
+                self.admin, group, allowed_models=[self.qwen, f'endpoint:{foreign_ep.pk}'],
+                expected_revision=group.model_policies.latest('revision').revision)

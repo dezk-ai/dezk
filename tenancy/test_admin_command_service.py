@@ -204,6 +204,40 @@ class AdminCommandServiceTests(ServiceFixture):
                                                           expected_revision=saved,
                                                           changes={'allowed_models': [removed], 'default_model': ''})),
                               Failure.INVALID_ARGUMENTS)
+        # Adding a new model to a group preserves carried unavailable entries without forcing removal,
+        # while still refusing any newly added unavailable, removed, or cross-tenant key.
+        from .model_endpoints import register_model_endpoint
+        from .models import GroupModelPolicy, ModelEndpoint
+        third_record, third = self.endpoint('third')
+        first_record = self.company.model_endpoints.get(label='first')
+        ModelEndpoint.objects.filter(pk=first_record.pk).update(enabled=False)
+        inspected = execute(admin, call('admin.inspect', kind='groups', target=str(self.team.pk)))
+        self.assertEqual(inspected['models']['unavailable_models'][first]['unavailable'], 'disabled')
+        add_third = execute(admin, propose('set_group_models', target=str(self.team.pk), expected_revision=saved,
+                                           changes={'allowed_models': sorted([first, second, third]),
+                                                    'default_model': first}))
+        self.assertEqual(add_third['preview']['after']['default_model'], 'first · first-model (disabled)')
+        self.assertIn('first · first-model (disabled)', add_third['preview']['after']['allowed_models'])
+        add_receipt, _ = confirm(admin, add_third['proposal'])
+        saved = add_receipt['outcome']['saved_revision']
+        self.assertEqual(sorted(GroupModelPolicy.objects.get(team=self.team, revision=saved).allowed_models),
+                         sorted([first, second, third]))
+        # Cross-tenant or uncarried disabled keys are still refused when added.
+        foreign_ep = register_model_endpoint(
+            Membership.objects.get(pk=self.outsider.pk), label='foreign', kind='openai',
+            base_url='https://foreign.example.test', model='foreign-model',
+            context_tokens=131072, max_output_tokens=4096)
+        fourth_disabled = register_model_endpoint(
+            Membership.objects.get(pk=self.admin.pk), label='fourth', kind='openai',
+            base_url='https://fourth.example.test', model='fourth-model',
+            context_tokens=131072, max_output_tokens=4096)
+        ModelEndpoint.objects.filter(pk=fourth_disabled.pk).update(enabled=False)
+        for bad_new in (f'endpoint:{foreign_ep.pk}', f'endpoint:{fourth_disabled.pk}', 'endpoint:nope'):
+            self.assertIs(self.refused(admin, propose('set_group_models', target=str(self.team.pk),
+                                                      expected_revision=saved,
+                                                      changes={'allowed_models': sorted([first, second, bad_new]),
+                                                               'default_model': ''})),
+                          Failure.INVALID_ARGUMENTS)
 
     def test_company_model_selection(self):
         admin = self.principal(self.admin)
