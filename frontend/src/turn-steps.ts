@@ -21,6 +21,7 @@ const ACTION_NAMES: Record<string, string> = {
   'browser.type': 'Typed on the page', browser_type: 'Typed on the page', 'browser.snapshot': 'Inspected the page',
   browser_snapshot: 'Inspected the page', browser_vision: 'Analyzed an image', vision_analyze: 'Analyzed an image',
   tool_search: 'Found a tool', tool_describe: 'Inspected a tool', file_undo: 'Undid a file edit',
+  'file.show': 'Showed a file',
   // ADR 0230 slice 10: the current name; stored turns keep the earlier one.
   browser_navigate: 'Opened a web page'};
 export function actionName(name: string) {
@@ -32,7 +33,7 @@ export function actionName(name: string) {
   const words = name.replace(/[._]/g, ' ').trim();
   return words ? words[0].toUpperCase() + words.slice(1) : 'Tool';
 }
-const ARGUMENT_KEYS = ['path', 'file', 'query', 'q', 'url', 'command', 'prompt', 'name', 'action', 'operation', 'goal', 'task'];
+const ARGUMENT_KEYS = ['path', 'image_url', 'file', 'query', 'q', 'url', 'command', 'prompt', 'name', 'action', 'operation', 'goal', 'task'];
 function argumentOf(text: string, keys: string[], limit: number): [string, string] {
   let value: unknown;
   try { value = JSON.parse(text); } catch { return /^https?:\/\//.test(text) ? ['url', text.slice(0, limit)] : ['', '']; }

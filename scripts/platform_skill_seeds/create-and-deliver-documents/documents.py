@@ -774,8 +774,8 @@ def generate(value, kind, output):
         output.unlink(missing_ok=True)
 
 
-# vision_analyze takes at most four images a turn, each up to 1,024 pixels a side and 256 KiB (ADR 0238).
-SHEETS, SHEET_SIDE, SHEET_BYTES, PER_SHEET = 4, 1024, 250 * 1024, 4
+# vision_analyze takes at most four images a turn, each up to 1,024 pixels a side and 256 KiB base64 (<= 192 KiB raw, ADR 0238).
+SHEETS, SHEET_SIDE, SHEET_BYTES, PER_SHEET = 4, 1024, 180 * 1024, 4
 NUMBER = re.compile(r'(?<![\w.])[-+]?[$€£]?\d[\d,]*(?:\.\d+)?%?')
 
 
@@ -794,7 +794,7 @@ def _sheet(images, path):
         sheet.paste(image, (x, y))
         draw.rectangle([x - 1, y - 1, x + image.width, y + image.height], outline=(150, 156, 166))
         draw.text((x, y + image.height + 6), f'page {number}', fill=(110, 116, 128))
-    for colours in (None, 128, 64):
+    for colours in (None, 128, 64, 32):
         candidate = sheet if colours is None else sheet.quantize(colours)
         candidate.save(path, optimize=True)
         if path.stat().st_size <= SHEET_BYTES:

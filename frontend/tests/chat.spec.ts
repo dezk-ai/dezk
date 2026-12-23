@@ -1512,6 +1512,21 @@ test('the workspace context the platform loaded is not shown as the bot\'s choic
   await loaded.locator('summary').click();
   await loaded.locator('.toolchips-row').first().click();
   await expect(loaded.locator('.toolchips-detail-lines').first()).toContainText('"action": "inspect"');
+  // Host-observed tool refusals (such as vision_analyze with outcome=refused) count as failed, not success.
+  turns.push({
+    ...turn(2),
+    actions: [
+      {type: 'tool_call', round: 1, name: 'vision_analyze', origin: 'host-observed', call_id: 'v1', text: '{"image_url":"records/sheets/p1.png","question":"Check"}'},
+      {type: 'tool_result', round: 1, name: 'vision_analyze', origin: 'host-observed', call_id: 'v1', text: '{"outcome":"refused","reason":"source-unavailable"}'},
+      {type: 'tool_call', round: 2, name: 'file.show', origin: 'host-observed', call_id: 'f1', text: '{"path":"out.docx"}'},
+      {type: 'tool_result', round: 2, name: 'file.show', origin: 'host-observed', call_id: 'f1', text: '{"outcome":"shown","path":"out.docx"}'},
+    ],
+  } as Turn);
+  const nextChips = page.locator('.toolchips').last();
+  await expect(nextChips.locator('.toolchips-header')).toHaveText('2 tool calls · 1 failed');
+  await nextChips.locator('.toolchips-header').click();
+  await expect(nextChips.locator('.toolchips-label')).toHaveText(['Analyzed an image', 'Showed a file']);
+  await expect(nextChips.locator('.toolchips-chip')).toHaveText(['records/sheets/p1.png', 'out.docx']);
 });
 
 test('a running turn offers one animated activity disclosure for its recorded details', async ({page}) => {
