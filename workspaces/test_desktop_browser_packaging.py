@@ -89,7 +89,7 @@ class DesktopBrowserPackagingTests(TestCase):
                 chosen['refresh'](Path(empty), Path(empty) / 'package.deb', '', '', Path(empty))
         else:
             self.assertEqual((chosen, browser_inputs(REPOSITORY)), (None, []))
-        self.assertIn('chromium_version=156.0.8078.149', source)
+        self.assertIn('chromium_version=156.0.8078.159', source)
         import re
         pins = re.findall(r'^ "(\S+\.deb) ([0-9a-f]{64})"$', source, re.M)
         self.assertEqual([name.split('_')[0] for name, _ in pins],

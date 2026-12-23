@@ -1,7 +1,7 @@
 {
- "apt_snapshot": "20261218T000000Z",
- "chromium_version": "156.0.8078.149",
+ "apt_snapshot": "20261223T000000Z",
+ "chromium_version": "156.0.8078.159",
  "kernel_sha256": "58c32295819cb0e1525762917741c34d345559ab23905e5f26096293fe700ae9",
  "kernel_version": "6.18.65",
- "root_sha256": "ebed6850bb883397ca2c922280a238b7e82bfbbd169753f425a5307f011b0596"
+ "root_sha256": "4ba69b432e5696c4b84245d89b7ee1e3a0d649d8bdcaccd91cde4bc59572b60b"
 }

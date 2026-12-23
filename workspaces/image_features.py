@@ -87,6 +87,8 @@ COMMUNITY_ROOTS = {
     '8252c9b252b9f57b': ('137f900eb28f9a9b', ()),
     # Package refresh of 2026-12-18 (Ubuntu snapshot 20261218T000000Z, shadow-utils CVE-2026-150246).
     'ebed6850bb883397': ('8252c9b252b9f57b', ()),
+    # Chromium 156.0.8078.159 without the setuid chromium-sandbox, and the 2026-12-23 snapshot, from a full build.
+    '4ba69b432e5696c4': ('ebed6850bb883397', ()),
 }
 
 
