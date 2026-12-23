@@ -1,7 +1,7 @@
 ---
 name: goal
 description: "Required when the member asks you to keep working on one objective over many runs until it is done, with no new message from them: agree on the objective and the check, propose the goal, and prove that it is done. Not for a reminder or a routine at fixed times, and not for one long task."
-version: 2.0.1
+version: 2.0.2
 author: Dezk
 license: MIT
 metadata:
@@ -92,5 +92,9 @@ In a run that a routine started:
 4. Do the completion audit. If it passes, run `goal.py finish <folder> --status complete --text '<summary>'`. If the same problem stopped three runs in sequence, use `--status blocked`. Then do what `next` says.
 5. If the goal goes on and nothing needs the member, answer with exactly `[SILENT]`. In all other cases, give a short answer.
 
-When the member asks in a chat, run `goal.py show`, `pause` or `clear` with the folder, and do what `next` says.
+The agent panel does not show such a goal and cannot change it. When the member asks in a chat:
+
+- To show, pause or clear it, run `goal.py show`, `pause` or `clear` with the folder, and do what `next` says.
+- To resume it, run `goal.py resume <folder>`. If the goal used all its runs, ask how many more runs to give, and add `--runs <new total>`. Do what `next` says: remove a pending run if it names one, then run `goal.py start <folder>` one time, with no `--wake`. Then follow steps 2 to 4 in this turn, and give a normal short answer.
+
 When `next` names a pending run to remove, call `cronjob_manage` with the action `remove`, then run `goal.py removed <folder> --job <job_id>`.
