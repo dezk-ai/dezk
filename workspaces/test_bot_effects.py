@@ -1767,9 +1767,10 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertEqual(shown(message)['reports'], [[last, 'goal']])
             self.assertTrue(shown(message)['text'].startswith('The goal is complete. It used 2 runs.\n'))
             self.assertIn('It used 1 run. The user can resume or clear it in the agent panel.', agent_goals.report_line('run-limit', 1))
-            most = {'runs': 100, 'spent_micros': 0}
+            most = {'runs': 100, 'spent_micros': 0, 'reason': 'run-limit', 'limits': {'budget_micros': 50_000_000}}
             self.assertEqual([agent_goals.resumable({**most, **change}) for change in (
-                {}, {'runs': 99}, {'runs': 1, 'spent_micros': 50_000_000})], [False, True, False])
+                {}, {'runs': 99}, {'runs': 1, 'spent_micros': 50_000_000}, {'runs': 1, 'reason': 'budget'},
+                {'runs': 1, 'reason': 'budget', 'limits': {'budget_micros': 5}})], [False, True, False, False, True])
             self.assertTrue(agent_goals.report_line('run-limit', 100, False).endswith('runs. The user can clear it in the agent panel.'))
             self.assertTrue(report_prompt(shown(message)).endswith(GOAL_NOTE))
             finished(host('job.report', id=last), 'completed', 'The goal is complete.')

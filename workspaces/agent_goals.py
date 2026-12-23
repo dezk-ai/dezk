@@ -109,4 +109,7 @@ def report_line(reason, runs, resumable=True):
 
 def resumable(goal):
     """Whether a resume can still give the goal a run and a budget."""
-    return goal['runs'] < _BOUNDS['runs'][1] and goal['spent_micros'] < _BOUNDS['budget_micros'][1]
+    most = _BOUNDS['budget_micros'][1]
+    # A goal can end on its budget with a rest that is too small for a run, so only a higher budget helps it.
+    return (goal['runs'] < _BOUNDS['runs'][1] and goal['spent_micros'] < most
+            and (goal['reason'] != 'budget' or goal['limits']['budget_micros'] < most))

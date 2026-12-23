@@ -5232,6 +5232,9 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await expect(panel).toContainText('Stopped: its budget is used');
   await panel.getByRole('button', {name: /^Resume goal:/}).click();
   await expect(panel).toContainText('It can use up to 20 runs and $10.00 in total.');
+  goal = {...goal!, limits: {runs: 20, budget_micros: 50_000_000, wait_seconds: 60}, spent_micros: 49_000_000};
+  await again();
+  await expect(panel).toContainText('It has used the most that one goal can use.');
   goal = {...goal!, state: 'limited', reason: 'run-limit', runs: 100, limits: {runs: 100, budget_micros: 5_000_000, wait_seconds: 60}, running: false};
   await again();
   await expect(panel).toContainText('It has used the most that one goal can use.');

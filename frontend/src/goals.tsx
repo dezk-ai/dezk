@@ -62,7 +62,8 @@ export function resumeTotals({runs, spent_micros, limits, reason}: Goal) {
     runs: runs < limits.runs ? limits.runs : Math.min(MOST.runs, limits.runs + MORE.runs),
     budget_micros: spent_micros < limits.budget_micros && reason !== 'budget' ? limits.budget_micros
       : Math.min(MOST.budget_micros, Math.max(limits.budget_micros, spent_micros) + MORE.budget_micros)};
-  return runs < totals.runs && spent_micros < totals.budget_micros ? totals : null;
+  return runs < totals.runs && spent_micros < totals.budget_micros
+    && (reason !== 'budget' || limits.budget_micros < totals.budget_micros) ? totals : null;
 }
 
 function stateText(goal: Goal) {

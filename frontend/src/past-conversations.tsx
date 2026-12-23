@@ -184,7 +184,7 @@ export function PastConversations() {
       </div>)}
     </div>}
     {state === 'idle' && !items.length && <p className="muted" role="status">{next === null
-      ? 'No past conversations with this agent yet.' : 'No past conversations in the newest records.'}</p>}
+      ? 'No past conversations with this agent yet.' : 'No past conversations in these records.'}</p>}
     {state === 'failed' && <p className="error" role="alert">Your past conversations could not be loaded. Try again.</p>}
     <div className="past-conversations-actions">
       {next !== null && state !== 'loading' && agent && <button type="button" className="secondary" onClick={() => void load(agent.bot, next)}>Show older</button>}
