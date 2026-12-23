@@ -41,7 +41,7 @@ export function bootstrap(overrides: Record<string, unknown> = {}) {
     schema: 1, bundle,
     member: {display_name: 'Alice Admin', role: 'Security administrator', organization: 'Fixture Company', timezone: 'Europe/London',
       // ADR 0188 amendment (2026-10-21): the fixture member turned the Move to Trash question off; its own tests turn it on.
-      appearance: {theme: 'graphite', layout: 'workspace', url: '/account/appearance', confirm_trash: false, files_preferences_url: '/account/files-preferences',
+      appearance: {theme: 'dark', layout: 'workspace', url: '/account/appearance', confirm_trash: false, files_preferences_url: '/account/files-preferences',
         bot_order: [] as string[], bot_order_url: '/account/bot-order'} as
         {theme: string; layout: string; url: string; confirm_trash?: boolean; files_preferences_url?: string; bot_order?: string[]; bot_order_url?: string}},
     account: {...structuredClone(BOOTSTRAP_FIELDS.account), email: 'alice@example.com',
@@ -154,7 +154,7 @@ export const SIZE_CHOICES = [
   {value: 'small', label: 'Small · 4 GB memory, 4 processors, 20 GB disk', memory_gib: 4, vcpus: 4, disk_gib: 20},
   {value: 'medium', label: 'Medium · 8 GB memory, 4 processors, 40 GB disk', memory_gib: 8, vcpus: 4, disk_gib: 40},
   {value: 'large', label: 'Large · 16 GB memory, 8 processors, 80 GB disk', memory_gib: 16, vcpus: 8, disk_gib: 80}];
-export function sizedPeopleFixture(theme = 'graphite') {
+export function sizedPeopleFixture(theme = 'dark') {
   const data: any = bootstrap();
   data.member.appearance.theme = theme;
   data.shell.company_tabs = ['overview', 'people'];
@@ -205,7 +205,7 @@ export async function botModels(page: Page, picks: Record<string, string> = {}, 
   return posted;
 }
 
-export function accountData(theme = 'graphite') {
+export function accountData(theme = 'dark') {
   const data = bootstrap();
   Object.assign(data.member.appearance, {theme, text_size: 100});
   Object.assign(data.shell, {alerts: true, activity_notice: {presence: true, retention_days: 7,
@@ -241,7 +241,7 @@ export const OVERVIEW_TABS: Record<OverviewRole, string[]> = {
 export const OVERVIEW_ROLES: Record<OverviewRole, string> = {owner: 'Company owner', company: 'Company administrator',
   security: 'Security administrator'};
 
-export function overviewData(role: OverviewRole = 'owner', {theme = 'graphite', model = true, logo = false} = {}) {
+export function overviewData(role: OverviewRole = 'owner', {theme = 'dark', model = true, logo = false} = {}) {
   const data = bootstrap() as any;
   const tabs = OVERVIEW_TABS[role];
   Object.assign(data.member, {role: OVERVIEW_ROLES[role], timezone: 'America/New_York'});
@@ -464,6 +464,7 @@ export async function speakerColours(message: import('@playwright/test').Locator
 // ADR 0178 test 27. Each scheme's own surfaces, from home.css (Graphite) and appearance.css (the other five schemes).
 // A visible element painted with a surface of another scheme has not followed the member's choice.
 export const SCHEME_SURFACES: Record<string, string[]> = {
+  dark: ['#09090b', '#111114', '#1b1b20', '#121215', '#1c1c21', '#24242b', '#1e1e24', '#0a0a0c', '#0e0e11', '#070709', '#131a29', '#050506', '#0b0b0e', '#0d0d10', '#0a0a0d'],
   graphite: ['#0e1013', '#15181d', '#1d2128', '#232830', '#2b313a', '#202731', '#0b0d10', '#111418'],
   daylight: ['#eceff2', '#e2e6eb', '#f7f8fa', '#e0e8ee', '#e6eaee', '#dce2e8', '#d3e3ea', '#f1f3f5', '#d9e8ee', '#e4e8ec'],
   paper: ['#ece6da', '#e3dccd', '#f5f0e6', '#e4ddcc', '#e8e1d3', '#ddd5c4', '#dcd8c4', '#f0ebe0', '#d8e0d6', '#e6dfd2'],
@@ -471,9 +472,9 @@ export const SCHEME_SURFACES: Record<string, string[]> = {
   dusk: ['#1f2227', '#262a31', '#24282e', '#2a2e35', '#2d333c', '#2b3037', '#333840', '#2f3b47', '#1b1e22', '#293843', '#1a1d21'],
   contrast: ['#111821', '#263241', '#243552', '#101820', '#1a2440', '#172849'],
 };
-export const SCHEME_BACKGROUND: Record<string, string> = {graphite: '#0e1013', daylight: '#eceff2', paper: '#ece6da', sage: '#e6ebe6', dusk: '#1f2227', contrast: '#000000'};
-// The six schemes and the names a member sees in Preferences (owner, 2026-10-20).
-export const SCHEMES = [['graphite', 'Graphite'], ['daylight', 'Daylight'], ['paper', 'Paper'], ['sage', 'Sage'], ['dusk', 'Dusk'], ['contrast', 'High Contrast']] as const;
+export const SCHEME_BACKGROUND: Record<string, string> = {dark: '#000000', graphite: '#0e1013', daylight: '#eceff2', paper: '#ece6da', sage: '#e6ebe6', dusk: '#1f2227', contrast: '#000000'};
+// The seven schemes and the names a member sees in Preferences.
+export const SCHEMES = [['dark', 'Dark'], ['graphite', 'Graphite'], ['daylight', 'Daylight'], ['paper', 'Paper'], ['sage', 'Sage'], ['dusk', 'Dusk'], ['contrast', 'High Contrast']] as const;
 export const rgbOf = (hex: string) => [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16));
 export const cssRgb = (hex: string) => `rgb(${rgbOf(hex).join(', ')})`;
 

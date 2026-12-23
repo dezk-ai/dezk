@@ -33,7 +33,7 @@ export function Account({data, csrf, page, setPage}: {data: Bootstrap; csrf: str
     ...Object.fromEntries(pages.map(page => [page.id, Boolean(member && page.shown(data.shell) && page.name)])),
     privacy: Boolean(member), help: true};
   const values: Record<string, ReactNode> = {
-    appearance: look && `${THEMES.find(([key]) => key === look.theme)?.[1] || 'Graphite'} · ${TEXT_SIZE_WORDS[look.text_size]}`,
+    appearance: look && `${THEMES.find(([key]) => key === look.theme)?.[1] || 'Dark'} · ${TEXT_SIZE_WORDS[look.text_size]}`,
     notifications: null, 'read-aloud': null, privacy: null, help: version && `Version ${version}`};
   // An extension's row value of a page (slot account.page).
   for (const entry of useSlot('account.page')) {

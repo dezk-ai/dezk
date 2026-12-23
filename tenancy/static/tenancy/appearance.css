@@ -47,8 +47,67 @@ body:has(#app) #scrim.scrim[hidden] {
 .drawer:not(.page)::-webkit-scrollbar-thumb { background: transparent; border-radius:0; }
 .drawer:not(.page)::-webkit-scrollbar-thumb:hover,
 .drawer:not(.page):has(:focus-visible)::-webkit-scrollbar-thumb { background: var(--line); }
-/* Light schemes: Daylight, Paper, and Sage. Dark schemes beside Graphite (the home.css default): Dusk and High Contrast.
-   A rule for every light scheme names all three; a rule for every scheme other than Graphite also names Dusk and High Contrast. */
+/* Light schemes: Daylight, Paper, and Sage. Dark schemes beside Graphite (the home.css default): Dark, Dusk, and High Contrast.
+   A rule for every light scheme names all three; a rule for every scheme other than Graphite also names Dark, Dusk, and High Contrast. */
+html[data-theme="dark"] {
+  --announcement-critical-tint: #240f12;
+  --announcement-important-tint: #221a0c;
+  --announcement-info-tint: #111726;
+  color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  --bg: #000000;
+  --rail: #09090b;
+  --panel: #000000;
+  --line: #1f1f24;
+  --line-soft: #151519;
+  --text: #f4f4f6;
+  --muted: #9a9aa6;
+  --faint: #82828f;
+  --bubble: #111114;
+  --bubble-user: #1b1b20;
+  --accent: #6b9eff;
+  --alert-info: #7da8ff;
+  --alert-warning: #efb357;
+  --alert-critical: #f87171;
+  --danger: #f87171;
+  --success: #5ee198;
+  --success-tint: #0c2116;
+  --ok: #f4f4f6;
+  --appearance-surface: #121215;
+  --appearance-hover: #1c1c21;
+  --appearance-selected: #1e1e24;
+  --appearance-drawer: #0a0a0c;
+  --appearance-composer: #0e0e11;
+  --appearance-deep: #070709;
+  --appearance-accent-tint: #131a29;
+  --appearance-danger-tint: #261114;
+  --appearance-ok-tint: #16161a;
+  --appearance-warning-tint: #241c0e;
+  --appearance-shadow: #000000cc;
+  --appearance-button-text: #000000;
+  --connection-divider: var(--line);
+  --surface: var(--appearance-surface);
+  --surface-hover: var(--appearance-hover);
+  --surface-active: #24242b;
+  --avatar-neutral: #2e2e36;
+  --screen-bg: #050506;
+  --screen-glyph: #282830;
+  --on-accent: #000000;
+  --run: #6b9eff;
+  --fail: #f87171;
+  --stale: #efb357;
+  --bot-olive-fg: #d4cf6a;
+  --bot-olive-bg: #1f1e0e;
+  --bot-green-fg: #7ee098;
+  --bot-green-bg: #0f2115;
+  --bot-indigo-fg: #a8b8ff;
+  --bot-indigo-bg: #161a2e;
+  --bot-violet-fg: #e3a1fa;
+  --bot-violet-bg: #241429;
+  --bot-rose-fg: #faadc8;
+  --bot-rose-bg: #29131c;
+}
 html[data-theme="daylight"] {
   --announcement-critical-tint: #f6d9d5;
   --announcement-important-tint: #f5e8d0;
@@ -338,106 +397,106 @@ html[data-theme="contrast"] {
 html[data-theme="contrast"] :focus-visible { outline-width: 3px; }
 
 /* Legacy surfaces still carry literal Graphite colors in home.css. */
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) {
   --appearance-input: var(--appearance-surface);
 }
 /* Filled buttons take the theme's button text. The rule weighs no more than a bare element, so a
    component that sets its own color (a transparent tab, pill or link-style button) keeps it. */
-:where(html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .recent-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"])) {
+:where(html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .recent-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"])) {
   color: var(--appearance-button-text);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:not(.danger),
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .icon:hover,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chip,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .template {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:not(.danger),
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .icon:hover,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chip,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .template {
   background: var(--appearance-surface);
   color: var(--text);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary.danger {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary.danger {
   background: var(--appearance-surface);
   color: var(--danger);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:hover:not(:disabled),
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chip:hover,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .rail-link:hover,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item:hover,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .recent-item:hover,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .group-item:hover,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .tab:hover {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:hover:not(:disabled),
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chip:hover,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .rail-link:hover,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item:hover,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .recent-item:hover,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .group-item:hover,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .tab:hover {
   background: var(--appearance-hover);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary.danger:hover:not(:disabled) {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary.danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 12%, var(--appearance-surface));
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item.active,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .recent-item.active,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .group-item.active {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item.active,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .recent-item.active,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .group-item.active {
   background: var(--appearance-selected);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .search,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item .bot-tag,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .icon-picker button,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-title-logo,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .company-logo-preview,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) code,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .drawer input,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .drawer select,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .drawer textarea,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .login-card input,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-card input,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-card select,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-card textarea,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .connection-actions {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .search,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item .bot-tag,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .icon-picker button,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-title-logo,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .company-logo-preview,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) code,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .drawer input,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .drawer select,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .drawer textarea,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .login-card input,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-card input,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-card select,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-card textarea,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .connection-actions {
   background: var(--appearance-input);
   color: var(--text);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .composer { background: var(--appearance-composer); }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .drawer,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .login-card {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .composer { background: var(--appearance-composer); }
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .drawer,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .login-card {
   background: var(--appearance-drawer);
   box-shadow: -12px 0 48px var(--appearance-shadow);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chat-answer.md .md-table th,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .composer .icon {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chat-answer.md .md-table th,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .composer .icon {
   background: var(--appearance-hover);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chat-answer.md .md-table tr:nth-child(even) td,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .device-facts,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .invitation-link {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chat-answer.md .md-table tr:nth-child(even) td,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .device-facts,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .invitation-link {
   background: var(--appearance-deep);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .notice,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .icon-picker button[aria-checked="true"] {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .notice,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .icon-picker button[aria-checked="true"] {
   background: var(--appearance-accent-tint);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-unsaved {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-unsaved {
   background: var(--appearance-warning-tint);
   color: var(--text);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .drawer .security-section-head {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .drawer .security-section-head {
   background: var(--appearance-drawer);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .error,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-message.error {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .error,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-message.error {
   background: var(--appearance-danger-tint);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-message.ok,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .pill.ok {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .security-message.ok,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .pill.ok {
   background: var(--appearance-ok-tint);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .pill.wait,
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .pill.warn {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .pill.wait,
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .pill.warn {
   background: var(--appearance-warning-tint);
   color: var(--text);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .screen .desktop-placeholder {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .screen .desktop-placeholder {
   color: var(--muted);
 }
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) #mobile-navigation {
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) #mobile-navigation {
   background: var(--rail);
 }
 /* A room's icon sits on a surface, not a colored avatar, so its mark takes the text color. */
-html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .room-avatar { color: var(--text); }
+html:is([data-theme="dark"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .room-avatar { color: var(--text); }
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"]) #chat-bot-avatar.room-avatar { color: #ffffff; }
 html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"]) input[type="checkbox"], html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"]) input[type="radio"] { accent-color: var(--accent); }
 
@@ -455,6 +514,10 @@ html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"]) inpu
   border: 1px solid var(--line); border-radius:0;
   background: var(--preview-bg); color: var(--preview-text);
 }
+.appearance-preview.dark { --preview-bg: #000000; --preview-rail: #09090b; --preview-card: #1b1b20; --preview-accent: #f4f4f6; --preview-text: #f4f4f6; }
+.appearance-preview.dark .preview-rail { border-right-color: #1f1f24; }
+.appearance-preview.dark .preview-panel { border-left-color: #1f1f24; }
+.appearance-preview.dark .preview-panel i { border-color: #1f1f24; }
 .appearance-preview.daylight { --preview-bg: #eceff2; --preview-rail: #e2e6eb; --preview-card: #e0e8ee; --preview-accent: #11667d; --preview-text: #1d2531; }
 .appearance-preview.paper { --preview-bg: #ece6da; --preview-rail: #e3dccd; --preview-card: #e4ddcc; --preview-accent: #1d6466; --preview-text: #2a251f; }
 .appearance-preview.sage { --preview-bg: #e6ebe6; --preview-rail: #dce3dc; --preview-card: #dbe5dd; --preview-accent: #2c6650; --preview-text: #1e2924; }
@@ -484,7 +547,9 @@ html[data-text-size="140"] { font-size: 140%; }
   --font-condensed: "Console Plex", "Arial Narrow", ui-sans-serif, system-ui, sans-serif;
   --font-standard: "Console Sans", "Noto Sans", ui-sans-serif, system-ui, sans-serif;
   --font-system: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --sans: var(--font-system);
 }
+html[data-font="condensed"] { --sans: var(--font-condensed); }
 html[data-font="standard"] { --sans: var(--font-standard); }
 html[data-font="system"] { --sans: var(--font-system); }
 [data-font-choice="condensed"] { font-family: var(--font-condensed); }
@@ -2136,6 +2201,7 @@ html[data-theme="contrast"] #rail-menu .rail-link:focus-visible { outline-width:
    on its background (7:1 in High Contrast), and on the changed-line tint. The line number is CSS content, so a selection
    and Copy hold only the file's text. Long lines scroll inside the code box, or wrap on request; the page never widens. */
 :root { --code-bg: #101317; --code-text: #d3d8df; --code-faint: #8a94a1; --tok-comment: #929cab; --tok-keyword: #c79bf2; --tok-string: #a5d68a; --tok-number: #f2a96b; --tok-title: #7fc6ef; --tok-tag: #f2878d; --tok-attr: #e6c07b; --tok-meta: #6fd3c2; }
+html[data-theme="dark"] { --code-bg: #0b0b0e; --code-text: #ededf2; --code-faint: #8b8b98; --tok-comment: #8a8a98; --tok-keyword: #c7a4ff; --tok-string: #8ee09a; --tok-number: #f2b174; --tok-title: #7eb0ff; --tok-tag: #f8868e; --tok-attr: #e8ca7e; --tok-meta: #74dec9; }
 html[data-theme="dusk"] { --code-bg: #1a1d21; --code-text: #c8cdd5; --code-faint: #959ead; --tok-comment: #9aa3b0; --tok-keyword: #c6a8f2; --tok-string: #aad18f; --tok-number: #e9a977; --tok-title: #8cc4e2; --tok-tag: #ee9496; --tok-attr: #dcc283; --tok-meta: #80cfc2; }
 html[data-theme="contrast"] { --code-bg: #000000; --code-text: #ffffff; --code-faint: #c9d3df; --tok-comment: #d2dae4; --tok-keyword: #ffadff; --tok-string: #a3ffa3; --tok-number: #ffd27a; --tok-title: #9ddcff; --tok-tag: #ffabab; --tok-attr: #ffe680; --tok-meta: #86f2e3; }
 html[data-theme="daylight"] { --code-bg: #fbfcfd; --code-text: #1d2531; --code-faint: #58636f; --tok-comment: #5b6573; --tok-keyword: #7a2fa3; --tok-string: #1f6b2a; --tok-number: #9a4a00; --tok-title: #0b5d86; --tok-tag: #a3262f; --tok-attr: #765000; --tok-meta: #0f6a62; }
@@ -4107,6 +4173,152 @@ html:is([data-theme="daylight"], [data-theme="paper"], [data-theme="sage"]) .scr
   10% { opacity: 1; }
   88% { opacity: 1; }
   100% { stroke-dashoffset: -100; opacity: 0; }
+}
+
+/* Dark theme Phase 1 polish: monochrome primary actions, calm chat bubbles, and neutral active chrome. */
+:where(html[data-theme="dark"]) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .recent-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"], .danger, .promptbar-action-btn, .agent-skill-switch, .account-row, .account-back, .account-action, .rail-strip-button, .new-chat-button, .files-tool, .panel-remove-trigger, .bot-icon-button, .chat-action-raw, .agent-skill-read, .console-product, .md-toc-link)) {
+  background: var(--text);
+  color: var(--bg);
+}
+html[data-theme="dark"] .secondary:not(.danger) {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+html[data-theme="dark"] .secondary:hover:not(:disabled) {
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 24%, var(--line));
+}
+html[data-theme="dark"] #chat-history .chat-turn > .log-row.you.said {
+  background: var(--bubble-user);
+  color: var(--text);
+  border: 1px solid #282830;
+}
+html[data-theme="dark"] #chat-history .chat-turn > .log-row.you.said :is(.chat-user, .chat-origin, .chat-origin-name) {
+  color: var(--text);
+}
+html[data-theme="dark"] #chat-history .chat-turn > .log-row.you.said a {
+  color: var(--accent);
+}
+html[data-theme="dark"] #chat-history .chat-turn > .log-row.you.said .chat-turn-steering {
+  color: var(--text);
+}
+html[data-theme="dark"] #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-turn-steering {
+  background: var(--bubble-user);
+  color: var(--text);
+  border: 1px solid #282830;
+}
+html[data-theme="dark"] #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-turn-steering a {
+  color: var(--accent);
+}
+html[data-theme="dark"] #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-answer {
+  background: transparent;
+  padding: 4px 2px;
+  border-radius: 0;
+  line-height: 1.6;
+}
+html[data-theme="dark"] .chat-answer.md pre {
+  background: var(--code-bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+html[data-theme="dark"] .chat-answer.md :not(pre) > code {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+html[data-theme="dark"] .app .composer.promptbar {
+  background: var(--appearance-composer);
+  border-color: #24242a;
+}
+html[data-theme="dark"] .app .composer.promptbar:focus-within {
+  border-color: #3c3c46;
+}
+html[data-theme="dark"] .agent-float,
+html[data-theme="dark"] .new-chat-float {
+  background: #0d0d10;
+  border-color: #24242a;
+}
+html[data-theme="dark"] .drawer:not(.page) {
+  background: var(--appearance-drawer);
+  border-left-color: var(--line);
+}
+html[data-theme="dark"] .drawer:not(.page) .appearance-save-row {
+  background: var(--appearance-drawer);
+}
+html[data-theme="dark"] #settings-security-tab .security-sections,
+html[data-theme="dark"] #settings-security-tab .security-card {
+  background: #0a0a0d;
+  border-color: var(--line);
+}
+html[data-theme="dark"] #rail-menu .rail-link[aria-current="page"] {
+  border-left-color: var(--text);
+}
+html[data-theme="dark"] #rail-menu .rail-link[aria-current="page"] .glyph {
+  color: var(--text);
+}
+html[data-theme="dark"] #rail-menu[data-icon-menu] .rail-link[aria-current="page"] {
+  box-shadow: inset 0 -2px 0 var(--text);
+}
+html[data-theme="dark"] .rail .bot-rail-row[data-accent]:is([data-current="true"], :has(> .bot-item.active)) {
+  box-shadow: inset 3px 0 0 var(--bot-fg), inset 0 0 0 1px color-mix(in srgb, var(--bot-fg) 18%, var(--line));
+}
+@media (min-width: 701px) {
+  html[data-theme="dark"] #settings.drawer.page {
+    grid-template-columns: minmax(16rem, max-content) minmax(0, 1fr);
+  }
+}
+html[data-theme="dark"] .drawer.page .tab {
+  border-color: transparent;
+}
+html[data-theme="dark"] .drawer.page .tab:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+html[data-theme="dark"] .drawer.page .tab.active,
+html[data-theme="dark"] .drawer.page .tab[aria-selected="true"] {
+  background: var(--surface-active);
+  border-color: var(--line);
+  color: var(--text);
+  font-weight: 500;
+}
+html[data-theme="dark"] .drawer.page .activity-switch button {
+  border-color: transparent;
+}
+html[data-theme="dark"] .drawer.page .activity-switch button[aria-pressed="true"] {
+  background: var(--surface-active);
+  border-color: var(--line);
+  color: var(--text);
+}
+html[data-theme="dark"] .app > .panel > .panel-view-switch button[aria-pressed="true"] {
+  border-bottom-color: var(--text);
+  color: var(--text);
+}
+html[data-theme="dark"] .appearance-options button[aria-pressed="true"] {
+  background: var(--surface-active);
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
+  color: var(--text);
+}
+html[data-theme="dark"] .rail-strip-button[aria-pressed="true"],
+html[data-theme="dark"] .rail-strip-button[aria-current="page"] {
+  box-shadow: inset 2px 0 0 var(--text);
+}
+html[data-theme="dark"] .files-row.selected {
+  background: var(--surface-active);
+  box-shadow: inset 2px 0 0 var(--text);
+}
+html[data-theme="dark"] .files-row:focus-visible {
+  outline: 1px solid var(--text);
+  outline-offset: -1px;
+}
+html[data-theme="dark"] .alert-filter[aria-pressed=true] {
+  background: var(--surface-active);
+  border-color: var(--text);
+}
+html[data-theme="dark"] #account .account-row-go,
+html[data-theme="dark"] #account .account-action span:last-child {
+  color: var(--muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

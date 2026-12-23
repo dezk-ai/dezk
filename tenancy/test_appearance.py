@@ -18,10 +18,12 @@ class AppearanceTests(TestCase):
 
 
     def test_each_scheme_is_accepted_and_an_unknown_scheme_is_refused(self):
-        """ADR 0178 (owner, 2026-10-20): six closed schemes, and the first page paint carries the saved one."""
+        """ADR 0178: seven closed schemes with Dark as default, and the first page paint carries the saved one."""
         self.client.force_login(self.user)
-        for theme, colour in (('graphite', '#0e1013'), ('daylight', '#eceff2'), ('paper', '#ece6da'),
-                              ('sage', '#e6ebe6'), ('dusk', '#1f2227'), ('contrast', '#000000')):
+        self.assertEqual(self.member.appearance_theme, 'dark')
+        self.assertEqual(self.client.get(reverse('api-bootstrap')).json()['member']['appearance']['font'], 'system')
+        for theme, colour in (('dark', '#000000'), ('graphite', '#0e1013'), ('daylight', '#eceff2'),
+                              ('paper', '#ece6da'), ('sage', '#e6ebe6'), ('dusk', '#1f2227'), ('contrast', '#000000')):
             with self.subTest(theme=theme):
                 response = self.client.post(self.url, data=json.dumps({'theme': theme, 'layout': 'workspace'}),
                                             content_type='application/json')
@@ -72,10 +74,10 @@ class TextPreferenceTests(TestCase):
         from .models import TextPreferences
         self.assertFalse(TextPreferences.objects.exists())
         self.member.refresh_from_db()
-        self.assertEqual((self.member.appearance_theme, self.member.appearance_layout), ('graphite', 'workspace'))
+        self.assertEqual((self.member.appearance_theme, self.member.appearance_layout), ('dark', 'workspace'))
 
     def test_signed_out_and_companyless_requests_are_refused(self):
-        value = {'theme': 'graphite', 'layout': 'workspace', 'text_size': 125, 'font': 'standard'}
+        value = {'theme': 'graphite', 'layout': 'workspace', 'text_size': 125, 'font': 'condensed'}
         self.assertEqual(self.post(value).status_code, 401)
         loner = User.objects.create_user(username='loner', password='password')
         self.client.force_login(loner)
@@ -170,7 +172,7 @@ class InterfaceModeTests(TestCase):
         for mode in ['beginner', '', None, True, [], {}]:
             response = self.post({'theme': 'daylight', 'layout': 'focus', 'interface_mode': mode})
             self.assertEqual(response.status_code, 400)
-            self.assertEqual(self.appearance()['theme'], 'graphite')
+            self.assertEqual(self.appearance()['theme'], 'dark')
             self.assertEqual(self.appearance()['interface_mode'], 'simple')
 
 
