@@ -579,7 +579,8 @@ Until the host has goal jobs, the `goal` skill works as it does now.
 
 The product owner accepted this amendment on 2026-12-23.
 Slice 1 is built: the record, the chain, both limits, the end report, and the report and the cost of a run.
-Nothing can propose or confirm a goal yet, so no goal can start.
+The host part of slice 2 is built: the proposal, the card, and Start, Resume and Clear.
+The smaller skill and the live run of slice 2 are not done.
 
 This amendment replaces the parts of section 8 that it names.
 It also removes the dependency of phase 4 on phase 3.
@@ -656,6 +657,11 @@ The actions are Pause, Resume, Edit and Clear, and each one is audited before it
 - Edit applies to the next run.
 - Clear ends the goal and stops its active run.
 
+The product owner decided on 2026-12-23 to build Resume and Clear first.
+Pause and Edit wait until a member needs them.
+Until then, the member clears a goal and starts a new one in place of an edit.
+A goal still becomes `paused` when the member stops its run or its agent is not available.
+
 Decision 7: a goal reports only when it needs the member or ends.
 A run that made progress sends no report to the chat.
 The goal makes one report when it becomes `complete`, `blocked` or `limited`.
@@ -700,6 +706,18 @@ Notes from slice 1:
 - An agent with a limited tool list also has the report on a goal's run, because the report gives no capability.
 - The tool is there only where the host runs background jobs.
 
+Notes from slice 2:
+
+- The tool has one declaration for a member's own turn (`propose`) and one for a goal's run (`report`). Another turn and a delegated child do not have it. The content service checks the origin of the turn again.
+- An agent with a limited tool list can propose a goal only when its list has the tool.
+- The card is on the turn that proposed the goal, and the panel shows the same goal. Decline on the card clears the goal.
+- The host never makes a standing authority stand again after it ended. So each resume names a new authority in the goal's record.
+- Resume asks for new totals. When a limit is used up, the page adds 10 runs or 5 US dollars, up to the highest limits. The host refuses a total that is lower than before or that has no room for a run.
+- Clear ends the goal and asks for the stop of its active run in one transaction.
+- The panel shows the goal that has not ended, or else the newest goal when it is complete.
+- Start, Resume and Clear are one member action, `goal_decide`. Its audit capacity is reserved before the action, and its outcome is recorded.
+- A goal with runs and no recorded cost shows "cost not metered".
+
 Open item of this amendment:
 
 - Whether a run can start its own background jobs. This amendment says no, as for each job.
@@ -711,7 +729,7 @@ Behavioral tests:
 - `progress` starts exactly one next run, also when the host stops between the end of a run and the start of the next.
 - `complete`, `blocked`, the run limit, the budget and the third run with no progress each end the chain and make one report.
 - A goal continues after sign-out, and stops when the membership ends or the agent is suspended.
-- Pause, Resume, Edit and Clear apply as decision 6 says, and each has its audit record.
+- Resume and Clear apply as decision 6 says, and each has its audit record. Pause and Edit get the same test when they are built.
 
 ### 9. Rules that stay
 

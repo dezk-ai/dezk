@@ -29,7 +29,7 @@ RECORD_OPERATIONS = frozenset({'conversation.agent-record', 'conversation.alignm
                                'conversation.source', 'conversation.citations',
                                'conversation.plugins', 'conversation.plugin-loads',
                                'conversation.bot-alert', 'agent.message', 'agent.job',
-                               'agent.jobs'})
+                               'agent.jobs', 'agent.goal'})
 TURN_WRITE_BUDGET = 4096
 TURN_CLOSE_MARGIN = 300  # Seconds after the grant expires before maintenance closes an open turn.
 # A write under a later grant moves the turn's deadline once it is this many seconds later, so a

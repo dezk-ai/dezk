@@ -556,6 +556,21 @@ class BotGateway:
         identifier(job)
         return self.content({'action': 'job_stop', 'cookie': cookie, 'conversation': conversation, 'job': job})
 
+    def goal(self, cookie, conversation):
+        """ADR 0316 section 8: the goal of this conversation's agent, for its owner, or None."""
+        _session(cookie)
+        identifier(conversation)
+        return self.content({'action': 'goal', 'cookie': cookie, 'conversation': conversation})
+
+    def goal_decide(self, cookie, conversation, goal, decision, runs=None, budget_micros=None):
+        """The member starts, resumes or clears a goal; a resume gives the new totals."""
+        _session(cookie)
+        identifier(conversation)
+        identifier(goal)
+        return self.content({'action': 'goal_decide', 'cookie': cookie, 'conversation': conversation, 'goal': goal,
+                             'decision': decision, **({} if runs is None and budget_micros is None else {
+                                 'runs': runs, 'budget_micros': budget_micros})})
+
     def schedules(self, cookie, conversation):
         _session(cookie)
         identifier(conversation)

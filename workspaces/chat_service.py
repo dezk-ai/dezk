@@ -67,6 +67,9 @@ ADMISSION_CAPABILITIES = {
     # ADR 0316 section 3: the background jobs in the agent panel, and the member's stop of one.
     'jobs': 'private_chat',
     'job_stop': 'private_chat',
+    # ADR 0316 section 8: the agent's goal, and the member's decision on it.
+    'goal': 'private_chat',
+    'goal_decide': 'private_chat',
     'schedules': 'schedules',
     'schedule_cancel': 'schedules',
     'schedule_pause': 'schedules',
@@ -149,7 +152,7 @@ ADMISSION_CAPABILITIES = {
 # audit sink before it is forwarded. Note: open code names only the action and its outcome
 # fields; the sink of the tree composes any record (:func:`member_record`).
 RECORDED_ACTIONS = frozenset({
-    'warmup', 'rename', 'reopen_conversation', 'job_stop',
+    'warmup', 'rename', 'reopen_conversation', 'job_stop', 'goal_decide',
     'schedule_cancel', 'schedule_pause', 'schedule_edit', 'schedule_room',
     'bot_skill_catalog_select', 'bot_skill_catalog_remove', 'bot_personal_select', 'bot_personal_remove',
     'personal_skill_forget', 'skill_personal_attach', 'skill_personal_detach',
@@ -169,7 +172,7 @@ READ_ACTIONS = frozenset({'room_file', 'own_attachment', 'shown_file'})
 # The identifier fields of a member action that an open tree passes to its sink; every other
 # field, such as a title, a post's text or a skill's name and description, stays out of the open record fields.
 RECORD_IDENTIFIERS = frozenset({'conversation', 'message', 'file', 'attachment', 'schedule', 'bot', 'room', 'room_bot',
-                                'turn', 'routine', 'subject', 'member', 'run', 'ask', 'asks'})
+                                'turn', 'routine', 'subject', 'member', 'run', 'ask', 'asks', 'goal'})
 
 
 def member_record(owner, action, fields):
@@ -211,6 +214,14 @@ def audited_call(client, source, action, values, call):
         conversation_title_checked(values['title'])
     if action == 'reopen_conversation':
         identifier(values['conversation'])
+    if action == 'goal_decide':
+        # ADR 0316 section 8: a malformed decision is refused here, before a reservation.
+        identifier(values['conversation'])
+        identifier(values['goal'])
+        if (values['decision'] not in ('start', 'resume', 'clear')
+                or bool({'runs', 'budget_micros'} & set(values)) != (values['decision'] == 'resume')
+                or any(type(values[name]) is not int for name in ('runs', 'budget_micros') if name in values)):
+            raise ProviderDenied('Invalid goal decision.')
     if action in ('skill_personal_attach', 'skill_personal_detach'):
         identifier(values['conversation'])
     # ADR 0295: a delivery record names only identifiers, checked before the record.
@@ -1076,6 +1087,9 @@ _ACTION_SCHEMAS = {
     'conversation_search': (frozenset({'query'}), frozenset({'query', 'cursor'})),
     'jobs': (frozenset({'conversation'}),),
     'job_stop': (frozenset({'conversation', 'job'}),),
+    'goal': (frozenset({'conversation'}),),
+    'goal_decide': (frozenset({'conversation', 'goal', 'decision'}),
+                    frozenset({'conversation', 'goal', 'decision', 'runs', 'budget_micros'})),
     'schedules': (frozenset({'conversation'}),),
     'schedule_cancel': (frozenset({'conversation', 'schedule'}),),
     'schedule_pause': (frozenset({'conversation', 'schedule', 'paused'}),),

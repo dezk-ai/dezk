@@ -34,7 +34,7 @@ from uuid import UUID as UUID, uuid5 as uuid5
 from .agent_message_tools import (TOOL_NAME as AGENT_MESSAGE_TOOL, refused as refused_agent_message,  # noqa: F401
                                   roster_note as roster_note)
 from .routine_problem_tools import TOOL_NAME as ROUTINE_PROBLEM_TOOL  # noqa: F401
-from .goal_tools import GUIDANCE as GOAL_RUN_GUIDANCE, TOOL_NAME as GOAL_TOOL  # noqa: F401
+from .goal_tools import GUIDANCE as GOAL_RUN_GUIDANCE, TOOL_NAME as GOAL_TOOL, proposing as proposing_goal  # noqa: F401
 from .model_delegation import (BACKGROUND_TASK_GUIDANCE as BACKGROUND_TASK_GUIDANCE,
                                CHILD_REFUSED_TOOLS as CHILD_REFUSED_TOOLS,
                                LONG_WORK_GUIDANCE as LONG_WORK_GUIDANCE, PARENT as _PARENT_LANE,

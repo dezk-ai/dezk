@@ -1705,8 +1705,22 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 self.assertEqual(note(result='complete'), {'recorded': False, 'reason': 'not-a-goal-run'})
                 self.content_rows(place, (None, None, job))
                 return job
-            first = propose()
-            self.assertEqual(propose(), first)
+            # The agent proposes with its turn's own grant. Only a turn that the member's own message started can.
+            limits = {'runs': 10, 'budget_micros': 5_000_000, 'wait_seconds': 60}
+            wanted = {'objective': 'Move each page to the theme.', 'check': 'No page uses old.css.'}
+            offer = lambda call='goal', **values: self.model.content(grant, 'agent.goal.propose', **{
+                'schema': 1, 'round': 1, 'call': call, 'goal': wanted, 'limits': limits, **values})
+            whole = store.history
+            for origin in ('schedule', 'job', 'room', 'job-report', 'agent-reply'):
+                with patch.object(ConversationStore, 'history', lambda self, *args, origin=origin, **options: [
+                        {**item, 'origin': origin} for item in whole(*args, **options)]):
+                    self.assertEqual(offer(), {'status': 'refused', 'reason': 'not-a-member-turn'})
+            for wrong in ({'goal': {'objective': 'x'}}, {'goal': 'x'}, {'call': ''}):
+                with self.assertRaises(ProviderDenied):
+                    offer(**wrong)
+            self.assertEqual(offer('over', limits={**limits, 'runs': 101}), {'status': 'refused', 'reason': 'unavailable'})
+            first = offer()['goal']
+            self.assertEqual((offer(), propose()), ({'status': 'proposed', 'goal': first}, first))
             self.assertNotIn(b'theme', bytes(self.content_rows('SELECT ciphertext FROM agent_goals').fetchone()[0]))
             host('job.due')
             self.assertEqual((runs_of(first), goal_row(first)['state']), ([], 'proposed'))
@@ -1720,6 +1734,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             goal = confirmed('second')
             with self.assertRaises(AgentJobBusy):
                 propose('third')
+            self.assertEqual(offer('third'), {'status': 'refused', 'reason': 'busy'})
             # The confirmed goal starts one run, also when the pass repeats, and the next one after the wait.
             host('job.due')
             host('job.due')
@@ -1773,6 +1788,49 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                     self.assertEqual(reports()[last], None if case == 'stopped' else 'pending')
                     self.content_rows('DELETE FROM agent_jobs WHERE goal=?', (goal,))
                     self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
+            # The member decides on the page: start, resume with new totals under a new authority, and clear.
+            seen = lambda: self.user('goal', conversation=conversation)
+            decide = lambda decision, **values: self.user('goal_decide', conversation=conversation, **{
+                'goal': goal, 'decision': decision, **values})['changed']
+            standing = lambda: {item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)}
+            goal = propose('decided', runs=1)
+            self.assertEqual({name: seen()[name] for name in ('id', 'state', 'objective', 'check', 'runs', 'running')}, {
+                'id': goal, 'state': 'proposed', **wanted, 'runs': 0, 'running': False})
+            for wrong in ({'decision': 'pause'}, {'decision': 'resume'}, {'decision': 'start', 'runs': 5, 'budget_micros': 5},
+                          {'decision': 'start', 'goal': str(uuid4())}):
+                with self.assertRaises(ProviderDenied):
+                    decide(**wrong)
+            with patch.object(service.content, 'conversation_bot', lambda *args: str(uuid4())), self.assertRaises(ProviderDenied):
+                decide('start')  # Another agent's goal appears not to exist.
+            self.assertFalse(decide('resume', runs=5, budget_micros=5_000_000))
+            self.assertEqual((decide('start'), decide('start'), standing() & {goal}), (True, False, {goal}))
+            bind(goal)
+            run_ends(goal, 'progress')
+            self.assertEqual((seen()['state'], seen()['reason'], standing() & {goal}), ('limited', 'run-limit', set()))
+            for runs, budget in ((1, 5_000_000), (101, 5_000_000), (5, 10), (5, 51_000_000)):
+                with self.assertRaises(ProviderDenied):
+                    decide('resume', runs=runs, budget_micros=budget)
+            earlier = standing()
+            self.assertEqual((decide('resume', runs=5, budget_micros=5_000_000), seen()['limits']['runs']), (True, 5))
+            # The ended authority never stands again, so its late binding is not the resumed goal's.
+            (resumed,) = standing() - earlier
+            self.assertNotEqual(resumed, goal)
+            with self.assertRaises(ProviderDenied):
+                bind(goal)
+            host('job.due')
+            self.assertEqual(len(runs_of(goal)), 1)
+            bind(resumed)
+            host('job.due')
+            self.assertEqual((len(runs_of(goal)), seen()['running']), (2, True))
+            active = goal_row(goal)['job']
+            self.assertEqual((decide('clear'), decide('clear'), seen()), (True, False, None))
+            self.assertEqual(schedules.agent_job(active)['outcome'], 'canceled-by-member')
+            self.assertNotIn(resumed, standing())
+            host('job.state', id=active, state='stopped')
+            self.assertEqual((goal_row(goal)['state'], goal_row(goal)['settled'], reports()[active]),
+                             ('cleared', True, None))
+            self.content_rows('DELETE FROM agent_jobs WHERE goal=?', (goal,))
+            self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
             # A suspended agent's goal pauses and loses its authority; one whose conversation is gone is cleared.
             goal = confirmed('suspended')
             schedules.expire_bot(grant['owner'], agent)

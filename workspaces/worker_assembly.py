@@ -537,8 +537,8 @@ def agent_message_tools(config, *, session, mode):
 
 
 def goal_tools(config, *, session, mode):
-    """ADR 0316 section 8: the report of a goal's run, where the host runs background jobs. The broker declares it
-    only on a goal's run."""
+    """ADR 0316 section 8: the goal tool, where the host runs background jobs. The broker declares its proposal on a
+    member's own turn and its report on a goal's run."""
     if mode.protocol_version != 2 or config.get('background_jobs') is not True or config.get('room_turn') is not None:
         return None
     from .goal_tools import GoalToolExecutor, goal_host_tools

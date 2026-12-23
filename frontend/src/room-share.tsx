@@ -6,7 +6,7 @@ import {Answer} from './turn-answer';
  * members first; the post is theirs, marked as shared from the bot, and it is
  * refused if the text or the members change before they confirm. */
 
-export type RoomRequest = (action: 'rooms' | 'room_share_preview' | 'room_share' | 'schedules' | 'schedule_room',
+export type RoomRequest = (action: 'rooms' | 'room_share_preview' | 'room_share' | 'schedules' | 'schedule_room' | 'goal' | 'goal_decide',
   values: Record<string, unknown>) => Promise<unknown>;
 type Preview = {room: string; room_name: string; text: string; members: string[]; digest: string; bot_name?: string};
 

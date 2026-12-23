@@ -15,6 +15,9 @@ RESULTS = ('progress', 'complete', 'blocked')
 _BOUNDS = {'runs': (1, 100), 'budget_micros': (1, 50_000_000), 'wait_seconds': (60, 86400)}
 # The states that need the member: a goal that enters one reports to its conversation.
 REPORTED = ('complete', 'blocked', 'limited')
+# The states from which the member can resume a goal.
+RESUMABLE = ('paused', 'blocked', 'limited')
+DEFAULT_LIMITS = {'runs': 10, 'budget_micros': 5_000_000, 'wait_seconds': 60}
 END_TEXT = {
     'run-limit': 'used all its runs before it was complete',
     'budget': 'used its budget before it was complete',

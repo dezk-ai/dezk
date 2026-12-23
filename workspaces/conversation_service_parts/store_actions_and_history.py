@@ -405,6 +405,55 @@ class StoreActionsAndHistoryMixin:
         self.changed(owner, request['conversation'])
         return {'stopping': True}
 
+    # ADR 0316 section 8: the length of a goal's last result that the panel shows.
+    GOAL_RESULT_SHOWN = 1000
+
+    def _handle_store_goal(self, store, owner, request):
+        """The goal of this conversation's agent for its owner, or None: one that has not ended, or the newest one when
+        it is complete. The state, the counts and the limits are the host's; the texts are the owner's content."""
+        cs = _cs()
+        if self.schedules is None or self.bots is None:
+            return None
+        row = self.schedules.agent_goal_of(owner, self.conversation_bot(owner, request['conversation']))
+        if row is None or row['state'] == 'cleared':
+            return None
+
+        def readable(read, value):
+            # The conversation where the member set the goal can have expired; the goal still shows and ends.
+            try:
+                return read(value)
+            except cs.ProviderDenied:
+                return None
+        content = readable(store.agent_goal_content, row) or {'objective': None, 'check': None}
+        job = None if row['job'] is None or not row['settled'] else self.schedules.agent_job(row['job'])
+        last = None if job is None else readable(lambda value: self._job_report_item(store, owner, value)['summary'], job)
+        return {'id': row['id'], 'state': row['state'], 'reason': row['reason'], **content,
+                'runs': row['runs'], 'limits': row['limits'], 'spent_micros': row['spent_micros'],
+                'running': not row['settled'], 'next_run': row['next_run'], 'created': row['created'],
+                'ended': row['ended'], 'last': None if last is None else last[:self.GOAL_RESULT_SHOWN]}
+
+    def _handle_store_goal_decide(self, store, owner, request):
+        """The member's own decision on a goal of this conversation's agent: ``start`` a proposed one, ``resume`` one
+        that stopped, or ``clear`` one that has not ended. No model reaches this action. Return whether it changed."""
+        cs = _cs()
+        decision, limits = request['decision'], {'runs', 'budget_micros'} & set(request)
+        cs.identifier(request['goal'])
+        if decision not in ('start', 'resume', 'clear') or bool(limits) != (decision == 'resume'):
+            raise cs.ProviderDenied('Invalid goal decision.')
+        row = self.schedules.agent_goal(request['goal']) if self.schedules is not None and self.bots is not None else None
+        agent = None if row is None else self.conversation_bot(owner, request['conversation'])
+        if row is None or (row['tenant'], row['subject'], row['agent']) != (owner['tenant'], owner['subject'], agent):
+            raise cs.ProviderDenied('Goal not found.')
+        now = self.wall()
+        if decision == 'start':
+            changed = self.schedules.agent_goal_confirm(owner, row['id'], now=now)
+        elif decision == 'resume':
+            changed = self.schedules.agent_goal_resume(owner, row['id'], request['runs'], request['budget_micros'], now=now)
+        else:
+            changed = self.schedules.agent_goal_clear(owner, row['id'], now=now)
+        self.changed(owner, request['conversation'])
+        return {'changed': changed}
+
     def _handle_store_feedback(self, store, owner, request):
         result = store.record_feedback(owner['subject'], request['conversation'], request['message'],
                                        request['rating'], request['comment'])

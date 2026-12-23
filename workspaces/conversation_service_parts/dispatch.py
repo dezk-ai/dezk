@@ -54,6 +54,10 @@ class DispatchMixin:
         # ADR 0316 section 3: the background jobs of the conversation's agent, and the member's stop of one.
         'jobs': (frozenset({'action', 'cookie', 'conversation'}),),
         'job_stop': (frozenset({'action', 'cookie', 'conversation', 'job'}),),
+        # ADR 0316 section 8: the agent's goal, and the member's decision on it.
+        'goal': (frozenset({'action', 'cookie', 'conversation'}),),
+        'goal_decide': (frozenset({'action', 'cookie', 'conversation', 'goal', 'decision'}),
+                        frozenset({'action', 'cookie', 'conversation', 'goal', 'decision', 'runs', 'budget_micros'})),
         'cancel': (frozenset({'action', 'cookie', 'conversation', 'message'}),),
         'steer': (
             frozenset({'action', 'cookie', 'conversation', 'message', 'request', 'text'}),
@@ -181,7 +185,7 @@ class DispatchMixin:
     _ACTIVE_CONVERSATION_ACTIONS = frozenset({
         'submit', 'cancel', 'steer', 'feedback', 'rename', 'history', 'history_page',
         'shown_file', 'shown_versions', 'conversation_files', 'learn_draft', 'learn_draft_close',
-        'jobs', 'job_stop',
+        'jobs', 'job_stop', 'goal', 'goal_decide',
     })
 
     _STORE_ACTION_HANDLERS = MappingProxyType({
@@ -193,6 +197,8 @@ class DispatchMixin:
         'feedback': '_handle_store_feedback',
         'jobs': '_handle_store_jobs',
         'job_stop': '_handle_store_job_stop',
+        'goal': '_handle_store_goal',
+        'goal_decide': '_handle_store_goal_decide',
         'rename': '_handle_store_rename',
         'conversation_search': 'conversation_search',
         'learn_draft': '_handle_store_learn_draft',

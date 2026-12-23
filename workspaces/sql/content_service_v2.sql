@@ -751,4 +751,8 @@ CREATE UNIQUE INDEX "agent_goal_open" ON "agent_goals" ("tenant", "subject", "ag
 -- Create constraint agent_goal_namespace on model agentgoal
 --
 ALTER TABLE "agent_goals" ADD CONSTRAINT "agent_goal_namespace" FOREIGN KEY ("tenant") REFERENCES "conversation_namespaces" ("tenant") DEFERRABLE INITIALLY DEFERRED;
+--
+-- Add field authority to agentgoal
+--
+ALTER TABLE "agent_goals" ADD COLUMN "authority" text NULL;
 COMMIT;

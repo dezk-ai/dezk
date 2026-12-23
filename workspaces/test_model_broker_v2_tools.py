@@ -2454,6 +2454,15 @@ class GuestToolClassificationTests(SimpleTestCase):
             broker._turn_host_tools(context)
             record = broker._bot_record({**context, 'bot': {'tools': ['terminal']}})
             self.assertEqual((GOAL in broker.host_tools, GOAL in record['tools']), (offered, offered))
+        # A member's own turn proposes, and a child of it does not. An agent with a tool list needs the tool in it.
+        from .model_delegation import child_host_tools
+        actions = lambda: broker.host_tools[GOAL]['declaration']['function']['parameters']['properties']['action']['enum']
+        self.assertEqual(actions(), ['report'])
+        broker._turn_host_tools({'member_turn': True})
+        self.assertEqual((actions(), child_host_tools(broker)), (['propose'], None))
+        self.assertEqual(broker._bot_record({'member_turn': True, 'bot': {'tools': ['terminal']}})['tools'], ['terminal'])
+        broker._turn_host_tools({'job_turn': True, 'goal_run': True})
+        self.assertEqual(actions(), ['report'])
         self.assertIsNone(broker._bot_record({'job_turn': True, 'goal_run': True, 'bot': {'tools': None}})['tools'])
         report = lambda **arguments: json.loads(entry[GOAL]['execute']({}, {}, {'name': GOAL, 'arguments': arguments}))
         for wrong in ({}, {'action': 'report'}, {'action': 'confirm', 'result': 'complete'},
@@ -2461,3 +2470,17 @@ class GuestToolClassificationTests(SimpleTestCase):
             self.assertEqual(report(**wrong), {'recorded': False, 'reason': 'invalid-arguments'})
         self.assertEqual((report(action='report', result='complete'), sent),
                          ({'recorded': True}, [('agent.goal', {'schema': 1, 'result': 'complete', 'cost': None})]))
+        answers = [{'status': 'proposed', 'goal': 'g'}, {'status': 'refused', 'reason': 'busy'}, {'status': 'started'}]
+        proposer = goal_host_tools(GoalToolExecutor(
+            lambda grant, action, **values: sent.append((action, values)) or answers.pop(0)))[GOAL]['execute']
+        propose = lambda **arguments: json.loads(proposer({}, {'round': 2}, {'name': GOAL, 'id': 'c', 'arguments': {
+            'action': 'propose', 'objective': 'Move it.', 'check': 'It moved.', **arguments}}))
+        for wrong in ({'runs': 0}, {'runs': 101}, {'budget_usd': 51}, {'budget_usd': True}, {'wait_minutes': 0},
+                      {'check': ' '}, {'state': 'active'}):
+            self.assertEqual(propose(**wrong)['reason'], 'invalid-arguments')
+        self.assertEqual((propose()['status'], sent[1:]), ('proposed', [('agent.goal.propose', {
+            'schema': 1, 'round': 2, 'call': 'c', 'goal': {'objective': 'Move it.', 'check': 'It moved.'},
+            'limits': {'runs': 10, 'budget_micros': 5_000_000, 'wait_seconds': 60}})]))
+        self.assertEqual(propose(budget_usd=2.5)['reason'], 'busy')
+        with self.assertRaises(ProviderDenied):
+            propose()
