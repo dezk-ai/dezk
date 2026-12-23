@@ -110,6 +110,10 @@ def _finish(request):
     now = _now()
     request.session[AUTH_AT] = now
     request.session[AUTH_SEEN] = now
+    from .session_limits import bind
+    from .views import selected
+    member = selected(request)
+    bind(request.session, str(member.pk) if member else None, member.organization_id if member else None)
     record_login(request, 'login.started', METHOD)
 
 

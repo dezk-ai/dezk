@@ -124,11 +124,14 @@ STREAMING = 'desktop_edge.streaming'
 HANDLED = 'desktop_edge.handled'
 # Application guard, not a network rate limit or security boundary: bound concurrent
 # upstream requests per caller so one burst cannot saturate the WSGI worker pool.
-MAX_CONCURRENT_PER_CALLER = 8
+MAX_CONCURRENT_PER_CALLER = 16
 CALLER_LIMIT_RETRY_SECONDS = '1'
 CALLER_LIMIT_TEXT = 'Too many parallel requests. Wait a moment and try again.'
 STATIC_CONCURRENCY_EXEMPT = ('/static/', '/web-assets/', '/desktop/vendor/')
-CONCURRENCY_EXEMPT_PATHS = frozenset({'/accounts/login/', '/accounts/logout/'})
+CONCURRENCY_EXEMPT_PATHS = frozenset({
+    '/accounts/login/', '/accounts/logout/',
+    '/accounts/second-factor/', '/accounts/invitation/password/',
+})
 
 
 def _caller_concurrency_key(request, trusted_client_header) -> str | None:
@@ -197,13 +200,16 @@ def edge_routes():
     if part is None:
         return SimpleNamespace(headers={}, upload_limits=UPLOAD_LIMITS, assistant_paths=ASSISTANT_API_PATHS,
                                slow_actions=frozenset(), slow_timeout=None, slow_answer=None,
-                               downloads=frozenset(), download_limit=None, download_probe=None)
+                               downloads=frozenset(), download_limit=None, download_probe=None,
+                               concurrency_exempt_paths=frozenset(), concurrency_exempt_prefixes=())
     upload_limits = {**UPLOAD_LIMITS, **part.UPLOAD_LIMITS}
     return SimpleNamespace(headers=dict(part.REQUEST_HEADERS), upload_limits=upload_limits,
                            assistant_paths=frozenset(path for path in upload_limits if path.endswith('assistant/api/')),
                            slow_actions=frozenset(part.SLOW_ACTIONS), slow_timeout=part.SLOW_ACTIONS_TIMEOUT,
                            slow_answer=dict(part.SLOW_ACTIONS_ANSWER), downloads=frozenset(part.DOWNLOAD_PATHS),
-                           download_limit=part.DOWNLOAD_LIMIT, download_probe=part.DOWNLOAD_PROBE)
+                           download_limit=part.DOWNLOAD_LIMIT, download_probe=part.DOWNLOAD_PROBE,
+                           concurrency_exempt_paths=frozenset(getattr(part, 'CONCURRENCY_EXEMPT_PATHS', ())),
+                           concurrency_exempt_prefixes=tuple(getattr(part, 'CONCURRENCY_EXEMPT_PREFIXES', ())))
 
 
 def _assistant_action(request, assistant_paths=ASSISTANT_API_PATHS):
@@ -357,7 +363,7 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
         vad_match = _VAD_ASSET_PATH.match(request.path)
         is_vad_asset = bool(vad_match and vad_match.group(1) in VAD_ASSET_RESPONSE_LIMITS)
         hashed_vad_request = is_vad_asset and 'm' in request.query
-        allowed = ('Content-Type', 'Cookie', 'Origin', 'Referer', 'X-CSRFToken', 'Accept')
+        allowed = ('Content-Type', 'Cookie', 'Origin', 'Referer', 'X-CSRFToken', 'Accept', 'Sec-Fetch-Dest')
         if public_asset_path and not hashed_vad_request and request.method in ('GET', 'HEAD'):
             allowed += ('If-None-Match', 'If-Modified-Since')
         # A route of the part may read more request headers; no other path gets them.
@@ -497,7 +503,10 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
 
     async def proxy(request):
         caller_key = None
-        exempt = request.path in CONCURRENCY_EXEMPT_PATHS or request.path.startswith(STATIC_CONCURRENCY_EXEMPT)
+        exempt = (request.path in CONCURRENCY_EXEMPT_PATHS
+                  or request.path in routes.concurrency_exempt_paths
+                  or request.path.startswith(STATIC_CONCURRENCY_EXEMPT)
+                  or request.path.startswith(routes.concurrency_exempt_prefixes))
         if max_concurrent_per_caller and not exempt:
             # Application guard, not a network rate limit or security boundary.
             caller_key = _caller_concurrency_key(request, trusted_client_header)

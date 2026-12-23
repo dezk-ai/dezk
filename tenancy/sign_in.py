@@ -17,7 +17,7 @@ These are application guards over the Django session; none is a boundary.
 """
 import hashlib
 import hmac
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from functools import wraps
 from urllib.parse import urlencode
 
@@ -70,11 +70,15 @@ ACTIVITY_PATH = '/api/session/activity'
 PASSIVE_PATHS = frozenset(('/desktop/authorize', '/chat/authorize'))
 PASSIVE_PREFIXES = ('/api/alerts/',)
 # Ending the session on these paths must not redirect back to themselves.
-SIGN_IN_PATHS = frozenset(('/accounts/login/', '/accounts/logout/'))
+SIGN_IN_PATHS = frozenset(('/accounts/login/', '/accounts/logout/', '/accounts/invitation/password/'))
 
 
 def is_sign_in_path(path):
-    return path in SIGN_IN_PATHS or path.startswith('/accounts/password/recovery/')
+    if path in SIGN_IN_PATHS or path.startswith('/accounts/password/recovery/'):
+        return True
+    part = extension_methods()
+    check = getattr(part, 'is_sign_in_path', None)
+    return bool(callable(check) and check(path))
 
 
 SEEN_WRITE_SECONDS = 30
@@ -161,7 +165,8 @@ def stamp(sender, request, user, **kwargs):
     # session still has the key that the browser sent, give it a new one, so every sign-in issues a new session key
     # and a copy of the old session cookie stops working at once. ``sign_in_again`` does the same for its sessions.
     key = request.session.session_key
-    if key is not None and getattr(request, 'COOKIES', {}).get(settings.SESSION_COOKIE_NAME) == key:
+    if key is not None and key in (getattr(request, 'COOKIES', {}).get(settings.SESSION_COOKIE_NAME),
+                                   getattr(request, '_restored_session_key', None)):
         request.session.cycle_key()
     login_routed(request, user)
     now = _now()
@@ -199,6 +204,9 @@ def sign_in_again(request, user, method):
     request.session.cycle_key()
     request.session[AUTH_AT] = now
     request.session[AUTH_SEEN] = now
+    from .session_limits import of_session
+    _, absolute = of_session(request.session)
+    request.session.set_expiry(datetime.fromtimestamp(now + absolute, tz=dt_timezone.utc))
     set_method(request, method)
     request.session[START_COMPUTER] = True
     _marked(request, again=True)
@@ -386,13 +394,24 @@ class SessionLimitMiddleware:
                 bind(data, str(member.pk) if member else None, member.organization_id if member else None)
                 reason = ended_by(data, now)
         if reason is not None:
+            preserved = self.preserved_sign_in_flow(request)
             end_session(request)
+            for key, value in preserved.items():
+                request.session[key] = value
             return self.get_response(request) if self.sign_in_path(request.path) else self.ended(request, reason)
         if _counts_as_activity(request) and now - data[AUTH_SEEN] >= SEEN_WRITE_SECONDS:
             data[AUTH_SEEN] = now
         response = self.get_response(request)
         marks = extension_marks()
         return response if marks is None else marks.responding(request, response)
+
+    def preserved_sign_in_flow(self, request):
+        if not self.sign_in_path(request.path):
+            return {}
+        part = extension_methods()
+        keys_for = getattr(part, 'callback_flow_keys', None)
+        keys = keys_for(request.path) if callable(keys_for) else ()
+        return {key: request.session[key] for key in keys if key in request.session}
 
     def sign_in_path(self, path):
         """Whether ``path`` is a sign-in page, which an ended session still reaches."""

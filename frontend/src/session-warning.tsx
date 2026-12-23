@@ -11,14 +11,21 @@ const WARN_SECONDS = 120;
 const MAXIMUM_NOTICE_SECONDS = 600;
 type Limits = {idle_limit: number; idle_remaining: number; maximum_remaining: number};
 
-async function read(): Promise<Limits | null> {
-  const response = await fetch('/api/session/limits', {credentials: 'same-origin', headers: {Accept: 'application/json'}});
-  if (response.status === 401) {
-    const body = await response.json().catch(() => ({}));
-    window.dispatchEvent(new CustomEvent('platform-signed-out', {detail: {reason: body.reason || 'idle'}}));
-    return null;
+type ReadResult = {kind: 'ok'; limits: Limits} | {kind: 'signed-out'} | {kind: 'retry'};
+
+async function read(): Promise<ReadResult> {
+  try {
+    const response = await fetch('/api/session/limits', {credentials: 'same-origin', headers: {Accept: 'application/json'}});
+    if (response.status === 401) {
+      const body = await response.json().catch(() => ({}));
+      window.dispatchEvent(new CustomEvent('platform-signed-out', {detail: {reason: body.reason || 'idle'}}));
+      return {kind: 'signed-out'};
+    }
+    if (!response.ok) return {kind: 'retry'};
+    return {kind: 'ok', limits: await response.json()};
+  } catch {
+    return {kind: 'retry'};
   }
-  return response.ok ? response.json() : null;
 }
 
 const minutes = (seconds: number) => seconds >= 60 ? `${Math.ceil(seconds / 60)} minutes` : `${seconds} seconds`;
@@ -29,10 +36,19 @@ function SessionWarning() {
   const [noticeClosed, setNoticeClosed] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   const stay = useRef<HTMLButtonElement>(null);
+  const lastLimits = useRef<Limits | null>(null);
+  const cancelled = useRef(false);
+
+  const schedulePoll = (delayMs: number) => {
+    window.clearTimeout(timer.current);
+    if (cancelled.current) return;
+    timer.current = window.setTimeout(() => void read().then(handleResult), delayMs);
+  };
 
   const schedule = (limits: Limits | null) => {
     window.clearTimeout(timer.current);
-    if (!limits) return;
+    if (!limits || cancelled.current) return;
+    lastLimits.current = limits;
     const warn = limits.idle_remaining <= WARN_SECONDS;
     setIdle(warn ? limits.idle_remaining : null);
     setMaximum(limits.maximum_remaining <= MAXIMUM_NOTICE_SECONDS ? limits.maximum_remaining : null);
@@ -40,12 +56,28 @@ function SessionWarning() {
     const next = warn ? Math.min(15, Math.max(1, limits.idle_remaining))
       : Math.max(5, Math.min(limits.idle_remaining - WARN_SECONDS,
         limits.maximum_remaining > MAXIMUM_NOTICE_SECONDS ? limits.maximum_remaining - MAXIMUM_NOTICE_SECONDS : Infinity, 3600));
-    timer.current = window.setTimeout(() => void read().then(schedule).catch(() => schedule(limits)), next * 1000);
+    schedulePoll(next * 1000);
+  };
+
+  const handleResult = (result: ReadResult) => {
+    if (cancelled.current || result.kind === 'signed-out') {
+      window.clearTimeout(timer.current);
+      return;
+    }
+    if (result.kind === 'retry') {
+      schedulePoll(lastLimits.current ? 15_000 : 5_000);
+      return;
+    }
+    schedule(result.limits);
   };
 
   useEffect(() => {
-    void read().then(schedule).catch(() => {});
-    return () => window.clearTimeout(timer.current);
+    cancelled.current = false;
+    void read().then(handleResult);
+    return () => {
+      cancelled.current = true;
+      window.clearTimeout(timer.current);
+    };
   }, []);
   useEffect(() => { if (idle !== null) stay.current?.focus(); }, [idle !== null]);
 

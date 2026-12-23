@@ -1,5 +1,5 @@
 /* Chat edge authorization, authenticated RPC requests, idempotent turn admission, and warmup hints. */
-import {clearSharedChatToken, setSharedChatToken} from '../chat-token';
+import {authorizeChatToken, clearSharedChatToken, setSharedChatToken} from '../chat-token';
 import {post, retry, singleFlight, type ClientError} from '../client';
 import {readWithTimeout} from '../read-timeout';
 import {requestServiceProbe} from '../service-health';
@@ -20,25 +20,10 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
   const authorize = singleFlight(async () => {
     try {
       // Publication can lag sign-in by a minute. The server still grants access.
-      // ADR 0071: the browser's zone anchors the bot's clock and the person's schedules.
-      let zone = '';
-      try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { zone = ''; }
-      const result = await retry(
-        () => post<{csrf: string; scope?: string}>('/chat/authorize', page.csrf, {
-          authorization: true,
-          body: zone ? {timezone: zone} : {},
-        }),
-        {
-          active: () => !state.stopped,
-          delay: (error, attempts) => {
-            if ((error.status || 0) >= 500 && attempts < 20) {
-              status('Waiting for chat access…');
-              return 3000;
-            }
-            return null;
-          },
-        },
-      );
+      // ADR 0071: authorizeChatToken sends the browser's zone with every shared call.
+      const result = await authorizeChatToken(page.csrf, {
+        onWait: () => status('Waiting for chat access…'),
+      });
       if (!state.stopped) {
         state.token = result.csrf;
         setSharedChatToken(result.csrf);

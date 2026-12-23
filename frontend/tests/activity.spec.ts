@@ -60,3 +60,31 @@ test('pages without the signed-in marker never report', async ({page}) => {
   await page.waitForTimeout(100);
   expect(reports).toBe(0);
 });
+
+test('transient activity failures retry after 30 seconds using the latest csrf meta token', async ({page}) => {
+  const tokens: string[] = [];
+  await page.clock.install();
+  await page.route('https://chat.test/api/session/activity', route => {
+    tokens.push(route.request().headers()['x-csrftoken']);
+    if (tokens.length === 1) {
+      return route.fulfill({status: 429, contentType: 'text/plain', body: 'Too many parallel requests.'});
+    }
+    return route.fulfill({contentType: 'application/json', body: '{"idle_limit":3600}'});
+  });
+  await page.route('https://chat.test/', route => route.fulfill({contentType: 'text/html', body:
+    '<!doctype html><html><head><meta name="platform-activity" content="csrf-old"></head><body><input id="text"></body></html>'}));
+  await page.goto('https://chat.test/');
+  await page.addScriptTag({content: bundle});
+  await page.clock.fastForward('05:01');
+  await page.locator('#text').press('a');
+  await expect.poll(() => tokens.length).toBe(1);
+  expect(tokens).toEqual(['csrf-old']);
+  await page.evaluate(() => document.querySelector('meta[name="platform-activity"]')?.setAttribute('content', 'csrf-new'));
+  await page.clock.fastForward('00:15');
+  await page.locator('#text').press('b');
+  expect(tokens).toHaveLength(1);
+  await page.clock.fastForward('00:16');
+  await page.locator('#text').press('c');
+  await expect.poll(() => tokens.length).toBe(2);
+  expect(tokens).toEqual(['csrf-old', 'csrf-new']);
+});
