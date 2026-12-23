@@ -5232,6 +5232,12 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await expect(panel).toContainText('Stopped: its budget is used');
   await panel.getByRole('button', {name: /^Resume goal:/}).click();
   await expect(panel).toContainText('It can use up to 20 runs and $10.00 in total.');
+  // A small budget grows by its own size, not by 5 dollars.
+  goal = {...goal!, id: goalId + '-small', limits: {runs: 20, budget_micros: 10_000, wait_seconds: 60}, spent_micros: 9_885};
+  await again();
+  await panel.getByRole('button', {name: /^Resume goal:/}).click();
+  await expect(panel).toContainText('It can use up to 20 runs and $0.02 in total.');
+  goal = {...goal!, id: goalId};
   goal = {...goal!, limits: {runs: 20, budget_micros: 50_000_000, wait_seconds: 60}, spent_micros: 49_000_000};
   await again();
   await expect(panel).toContainText('It has used the most that one goal can use.');

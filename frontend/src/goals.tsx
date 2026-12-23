@@ -56,12 +56,13 @@ const money = (micros: number) => `$${(micros / 1_000_000).toFixed(2)}`;
 export const isGoal = (value: unknown): value is Goal =>
   !!value && typeof value === 'object' && typeof (value as Goal).id === 'string' && !!(value as Goal).limits;
 
-/** The totals that a resume asks for, or null when a used-up limit is already at the host's highest value. */
+/** The totals that a resume asks for. A used-up budget grows by its own size, so a small budget stays small, and by at
+ * most `MORE`. Null when a used-up limit is already at the host's highest value. */
 export function resumeTotals({runs, spent_micros, limits, reason}: Goal) {
   const totals = {
     runs: runs < limits.runs ? limits.runs : Math.min(MOST.runs, limits.runs + MORE.runs),
     budget_micros: spent_micros < limits.budget_micros && reason !== 'budget' ? limits.budget_micros
-      : Math.min(MOST.budget_micros, Math.max(limits.budget_micros, spent_micros) + MORE.budget_micros)};
+      : Math.min(MOST.budget_micros, Math.max(limits.budget_micros, spent_micros) + Math.min(limits.budget_micros, MORE.budget_micros))};
   return runs < totals.runs && spent_micros < totals.budget_micros
     && (reason !== 'budget' || limits.budget_micros < totals.budget_micros) ? totals : null;
 }
