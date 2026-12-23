@@ -184,7 +184,7 @@ def _served(organization):
 
 
 def register_key(member, secret, *, provider_workspace, key_id, provider=ModelProviderKey.Provider.ANTHROPIC,
-                 named_key=None, name=None):
+                 named_key=None, name=None, moved=None):
     """Create the new version in custody, record its handle, then retire the
     previous version of the same named key (ADR 0199).
 
@@ -193,7 +193,9 @@ def register_key(member, secret, *, provider_workspace, key_id, provider=ModelPr
     A new named key made here is removed again if custody refuses the version.
     A rotation of a key with enabled models retires the previous version only
     after the new one passes a Test against each of them, and only
-    after its models move to the new version."""
+    after its models move to the new version. `moved` maps the primary key of a
+    model that the caller saves next to its new kind, base_url and model: the
+    Test then uses that connection, not the saved one it replaces."""
     from .model_endpoints import rotation_targets
     _administrator(member)
     _served(member.organization)
@@ -271,7 +273,7 @@ def register_key(member, secret, *, provider_workspace, key_id, provider=ModelPr
     # The registry's Test resolves only a named key's current version, so the
     # new version is current while it is probed. A failed probe makes the
     # previous version current again.
-    _verify_rotation(member, record, targets)
+    _verify_rotation(member, record, targets, moved or {})
     if previous is not None:
         # The models of this key move to the new version before the
         # previous one is retired, as Save models would move them; a retired
@@ -298,14 +300,17 @@ def ready_probe(member, target):
         time.sleep(min(0.1, remaining))
 
 
-def _verify_rotation(member, record, targets):
-    """Probe the new version against each target; on any outcome but
-    reachable, or no answer, retire it and refuse the rotation."""
+def _verify_rotation(member, record, targets, moved):
+    """Probe the new version against each target, at its `moved` connection if it has one; on any
+    outcome but reachable, or no answer, retire it and refuse the rotation."""
     from .model_endpoints import OUTCOME_TEXT, rotation_target
     for endpoint in targets:
         outcome, unavailable = None, False
         try:
-            result = ready_probe(member, rotation_target(endpoint, record))
+            target = rotation_target(endpoint, record)
+            if endpoint.pk in moved:
+                target = {**target, 'digest': None, **moved[endpoint.pk]}
+            result = ready_probe(member, target)
             outcome = result['outcome']
             unavailable = result.get('credential_unavailable') is True
         except (ProviderDenied, OSError):

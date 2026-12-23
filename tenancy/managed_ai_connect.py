@@ -22,7 +22,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from django.views.decorators.http import require_GET, require_POST
 
 from workspaces.errors import ProviderDenied
-from . import model_endpoints, model_provider_keys, model_selection, voice_settings, web_search
+from . import model_access, model_endpoints, model_provider_keys, model_selection, voice_settings, web_search
 from .capability_contract import Capability as C
 from .models import (
     Membership,
@@ -276,9 +276,14 @@ def connect(
             enable_models or want_dictation or want_read_aloud or enable_search
         ):
             raise ValidationError('Paste your Dezk Managed AI API key to connect.')
+        ep = _managed_endpoint(org)
+        chosen_model = (model_id or '').strip() or (ep.model if ep is not None and not ep.removed else DEFAULT_MODEL)
         if secret:
             if not settings.MODEL_PROVIDER_KEYS_ENABLED:
                 raise ValidationError('Saving model keys is unavailable on this install.')
+            if ep is not None and ep.enabled and not model_access.origin_allowed(org, origin):
+                # The Test of the new key goes to this address, so refuse before any request carries the key there.
+                raise ValidationError('Company security restrictions do not permit this provider origin.')
             key_record = model_provider_keys.register_key(
                 member,
                 secret,
@@ -287,12 +292,14 @@ def connect(
                 provider=ModelProviderKey.Provider.OPENAI,
                 named_key=named_key.pk if named_key is not None else None,
                 name=MANAGED_KEY_NAME if named_key is None else None,
+                # The saved address can be one that the gateway left; the new key belongs to the current one.
+                moved={ep.pk: {'kind': ModelEndpoint.Kind.OPENAI.value, 'base_url': origin,
+                               'model': chosen_model if enable_models else ep.model}} if ep is not None else None,
             )
             named_key = key_record.named_key
             active_version = key_record
+            ep = _managed_endpoint(org)  # The rotation saved a new revision with the new key.
 
-        ep = _managed_endpoint(org)
-        chosen_model = (model_id or '').strip() or (ep.model if ep is not None and not ep.removed else DEFAULT_MODEL)
         models_changed = False
         if enable_models:
             if ep is None or ep.removed:
