@@ -36,7 +36,7 @@
   </mouse>
   <windowRules>
     <windowRule identifier="*" serverDecoration="yes" />
-    <windowRule identifier="chromium-browser (/run/workspace/profile)" matchOnce="true">
+    <windowRule identifier="* (/run/workspace/profile)" matchOnce="true">
       <action name="Maximize" />
     </windowRule>
   </windowRules>

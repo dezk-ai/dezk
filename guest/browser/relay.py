@@ -23,8 +23,15 @@ from uuid import UUID
 MAX = 2 * 1024 * 1024
 PROFILE = '/run/workspace/profile'
 LOG = '/run/workspace/profile/browser-relay.log'
-# Debian's Chromium of the image.
-CHROME = '/usr/lib/chromium/chromium'
+try:
+    import browser_relay_overlay as _overlay
+except ModuleNotFoundError as exc:
+    if exc.name != 'browser_relay_overlay':
+        raise
+    _overlay = None
+
+# Debian's Chromium of the image, or the overlay browser when installed.
+CHROME = _overlay.CHROME if _overlay is not None else '/usr/lib/chromium/chromium'
 # The member's home, as the desktop session sets it (guest/desktop/start.sh).
 # Chrome gets it as HOME, so its file chooser, downloads and Save as PDF start
 # there; the managed policy (guest/browser/chrome-policy.json) saves downloads
@@ -1745,7 +1752,8 @@ class Browser:
         action = request.get('action')
         arguments = {'navigate': {'url'}, 'read': set(), 'screenshot': set(),
                      'find': {'text'}, 'click': {'x', 'y'}, 'type': {'text'},
-                     **V2_ARGUMENTS}
+                     **V2_ARGUMENTS,
+                     **(_overlay.EXTRA_ARGUMENTS if _overlay is not None else {})}
         common = {'schema', 'action', 'window', 'generation', 'request'}
         if action == 'inspect-selected':
             expected = common
@@ -1830,7 +1838,8 @@ class Browser:
                     result = self.navigate_or_replace(selected['target'], request['url'])
                 else:
                     try:
-                        result = self._command({key: request[key] for key in {'action'} | arguments[action]})
+                        cmd = {key: request[key] for key in {'action'} | arguments[action]}
+                        result = self._command(cmd, page_checked=True) if _overlay is not None else self._command(cmd)
                     except DialogOpen:
                         # The action was sent and the page opened a dialog.
                         return {'dialog': self.dialog_info()}
@@ -2669,7 +2678,7 @@ class Browser:
         finally:
             self.command_deadline = None
 
-    def _command(self, request):
+    def _command(self, request, page_checked=False):
         action = request['action']
         if action not in RELAY_ACTIONS:
             raise ValueError('Unsupported command')
@@ -2694,6 +2703,8 @@ class Browser:
         if action in ('tabs', 'tab'):
             # Tabs are the member's shared browser; the standalone relay has one page.
             raise ValueError('Unsupported command')
+        if _overlay is not None and action in _overlay.EXTRA_ACTIONS:
+            return _overlay.handle_command(self, request, page_checked=page_checked)
         if action == 'navigate':
             url = request['url']
             if not isinstance(url, str) or len(url) > 2048 or not url.startswith(('http://', 'https://')):
@@ -2788,7 +2799,8 @@ class Browser:
 RELAY_ACTIONS = frozenset({'navigate', 'screenshot', 'read', 'type', 'click', 'close', 'find',
                            'press', 'scroll', 'snapshot', 'click-ref', 'type-ref', 'select',
                            'back', 'reload', 'tabs', 'tab', 'dialog', 'upload',
-                           'inspect-selected'})
+                           'inspect-selected'}
+                          | (_overlay.EXTRA_ACTIONS if _overlay is not None else set()))
 
 
 def marked_command(browser, request, *, clock=time.monotonic, out=None):
@@ -2883,6 +2895,8 @@ def serve_controller(browser=None, path=CONTROLLER_SOCKET):
                         outcome = browser.shutdown_for_fence()
                     else:
                         outcome = browser.shared_command(request)
+                        if _overlay is not None:
+                            outcome = _overlay.filter_reply(browser, outcome)
                     result = {'ok': True, 'result': outcome}
                 except Exception as exc:
                     reason = rejection_reason(exc)
@@ -3140,6 +3154,8 @@ def serve_session(key, *, browser=None, idle=SESSION_IDLE_SECONDS):
                                 raise ValueError('Invalid controller request')
                             # A probe connects and sends nothing; only a command is marked.
                             outcome = marked_command(browser, request)
+                            if _overlay is not None:
+                                outcome = _overlay.filter_reply(browser, outcome)
                         result = {'ok': True, 'result': outcome}
                     except Exception as exc:
                         result = {'ok': False, 'reason': rejection_reason(exc)}
@@ -3184,6 +3200,10 @@ def serve_proxy(path=CONTROLLER_SOCKET):
                 raise RuntimeError('Visible browser controller unavailable') from exc
             time.sleep(.2)
     serve(SessionRouter(path), concurrent=True)
+
+
+if _overlay is not None:
+    _overlay.bind(sys.modules[__name__], Browser)
 
 
 if __name__ == '__main__':

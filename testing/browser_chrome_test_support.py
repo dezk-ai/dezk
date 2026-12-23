@@ -21,6 +21,7 @@ from tempfile import TemporaryDirectory
 from unittest import SkipTest
 
 RELAY_PATH = Path(__file__).resolve().parents[1] / 'guest' / 'browser' / 'relay.py'
+OVERLAY_TARGET = 'opt/browser_relay_overlay.py'
 CHROME_FOR_TESTS = next((path for path in ('/usr/bin/google-chrome', '/usr/bin/chromium', '/opt/chrome/chrome')
                          if os.access(path, os.X_OK)), None)
 
@@ -28,23 +29,39 @@ CHROME_FOR_TESTS = next((path for path in ('/usr/bin/google-chrome', '/usr/bin/c
 def load_relay(name='guest_browser_relay'):
     """The guest relay of the edition that the tests run, loaded once and shared by the tests.
 
-    docs/editions.md amendment of 2026-11-25: an edition with a browser guest overlay runs the relay that its image gets, with
-    the relay patch of the overlay (``scripts.package_desktop_browser.relay_bytes``); the open edition runs
-    ``guest/browser/relay.py``."""
+    ``guest/browser/relay.py`` is shipped in both editions; when the process edition declares a
+    ``browser`` guest overlay with ``opt/browser_relay_overlay.py``, that optional sibling module
+    is loaded into ``sys.modules['browser_relay_overlay']`` before executing the relay."""
     if name in sys.modules:
         return sys.modules[name]
     from scripts.package_desktop_browser import COMPONENT, relay_bytes
     from workspaces.extensions import registry
-    # The relay patch of the guest overlay of this process's edition; an open process has none.
-    text = relay_bytes(RELAY_PATH.parents[2], commercial=None if registry('guest_overlays').get(COMPONENT) else False)
+    entry = registry('guest_overlays').get(COMPONENT)
+    loaded_overlay = False
+    if entry is not None and 'browser_relay_overlay' not in sys.modules:
+        source = next((src for src, dst in entry.get('files', {}).items() if dst == OVERLAY_TARGET), None)
+        if source is not None:
+            overlay_path = RELAY_PATH.parents[2] / source
+            overlay_spec = importlib.util.spec_from_file_location('browser_relay_overlay', str(overlay_path))
+            overlay_module = importlib.util.module_from_spec(overlay_spec)
+            sys.modules['browser_relay_overlay'] = overlay_module
+            loaded_overlay = True
+            try:
+                overlay_spec.loader.exec_module(overlay_module)
+            except BaseException:
+                sys.modules.pop('browser_relay_overlay', None)
+                raise
+    text = relay_bytes(RELAY_PATH.parents[2], commercial=None if entry else False)
     spec = importlib.util.spec_from_loader(name, loader=None, origin=str(RELAY_PATH))
     module = importlib.util.module_from_spec(spec)
     module.__file__ = str(RELAY_PATH)
     sys.modules[name] = module
     try:
-        exec(compile(text, str(RELAY_PATH), 'exec'), module.__dict__)  # noqa: S102  # loads in-memory patched relay.py for tests
+        exec(compile(text, str(RELAY_PATH), 'exec'), module.__dict__)  # noqa: S102  # loads relay.py for tests
     except BaseException:
         del sys.modules[name]
+        if loaded_overlay:
+            sys.modules.pop('browser_relay_overlay', None)
         raise
     return module
 

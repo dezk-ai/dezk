@@ -2,6 +2,7 @@
 set -eu
 # Reject missing or conflicting host selection before changing session state.
 boot_mode=$(/usr/bin/python3 /opt/desktop/boot_mode.py)
+[ -r /opt/desktop/start-overlay.sh ] && /bin/sh /opt/desktop/start-overlay.sh
 /usr/bin/mountpoint -q /run/workspace
 test -d /run/workspace/home -a -d /run/workspace/profile
 /usr/bin/python3 /opt/browser-home.py

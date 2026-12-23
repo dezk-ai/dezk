@@ -2,8 +2,10 @@
 set -eu
 case "${1:-}" in
  browser)
-  # The window of the image's Chromium.
+  # The window of the image's Chromium, or of the configured overlay browser.
   match='app_id:chromium-browser (/run/workspace/profile)'
+  [ -r /opt/desktop/browser-env.sh ] && . /opt/desktop/browser-env.sh
+  match=${browser_app_id:-$match}
   shift
   # The session controller owns Chrome and its profile. Reopen through that
   # controller if the member closed the last window.

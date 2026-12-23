@@ -124,10 +124,11 @@ class DesktopBrowserPackagingTests(TestCase):
         # A second build of the same inputs gives the same root: no file keeps the build time.
         self.assertIn('SOURCE_DATE_EPOCH="$source_date_epoch"', source)
         self.assertIn('"$root/var/log/apt/"* "$root/var/cache/ldconfig/aux-cache"', source)
-        # docs/editions.md amendment of 2026-11-25: guest/browser/relay.py is the Community relay. The commercial tree adds
-        # the patch of its guest overlay, and a dezk export, which has no overlay, installs the file byte for byte.
+        # ADR 0303 (#1538): guest/browser/relay.py and guest/desktop/* ship unpatched in both editions.
+        # Commercial trees add optional overlay modules (start-overlay.sh, browser-env.sh, browser_relay_overlay.py)
+        # through guest_overlays['browser'] and guest_overlays['desktop'] without modifying open files.
         from scripts.package_desktop_browser import (
-            COMPONENT, HUNK, RELAY, overlay_patch, relay_bytes, repository_commercial,
+            COMPONENT, RELAY, relay_bytes, repository_commercial,
         )
         from workspaces.extensions import Registry
         community = (REPOSITORY / RELAY).read_text()
@@ -136,26 +137,33 @@ class DesktopBrowserPackagingTests(TestCase):
         self.assertIn("'inspect-selected'", community)
         install(self.root, REPOSITORY)
         installed = (self.root / 'opt/browser-relay.py').read_bytes()
-        self.assertEqual(installed, relay_bytes(REPOSITORY))
+        self.assertEqual(installed, community.encode())
+        self.assertEqual(relay_bytes(REPOSITORY), community.encode())
         self.assertEqual(relay_bytes(REPOSITORY, commercial=False), community.encode())
         commercial = repository_commercial(REPOSITORY)
-        self.assertEqual(installed == community.encode(), not commercial)
+        self.assertEqual((self.root / 'opt/browser_relay_overlay.py').exists(), commercial)
         compile(installed, 'browser-relay.py', 'exec')
-        # Note: the open desktop start makes no TUN device; the desktop overlay of the commercial tree adds it.
-        # Audit 17 N17-SR-1: the open desktop files name only Chromium; the overlay adds the Chrome path, the Chrome
-        # window app id and its window rule.
-        from scripts.package_desktop_browser import DESKTOP_FILES, DESKTOP_START, desktop_files
+        from scripts.package_desktop_browser import DESKTOP_COMPONENT, DESKTOP_FILES, DESKTOP_START, desktop_files
         start = (self.root / 'opt/desktop/start.sh').read_bytes()
         self.assertEqual({source: (self.root / target).read_bytes() for source, target in DESKTOP_FILES.items()},
                          desktop_files(REPOSITORY))
         self.assertNotIn(b'/dev/net/tun', (REPOSITORY / DESKTOP_START).read_bytes())
-        self.assertEqual(b'mknod -m 0666 /dev/net/tun c 10 200\n' in start, commercial)
+        self.assertNotIn(b'/dev/net/tun', start)
+        self.assertIn(b'/opt/desktop/start-overlay.sh', start)
+        self.assertEqual((self.root / 'opt/desktop/start-overlay.sh').exists(), commercial)
+        self.assertEqual((self.root / 'opt/desktop/browser-env.sh').exists(), commercial)
+        if commercial:
+            self.assertIn(b'mknod -m 0666 /dev/net/tun c 10 200\n',
+                          (self.root / 'opt/desktop/start-overlay.sh').read_bytes())
+            browser_env = (self.root / 'opt/desktop/browser-env.sh').read_bytes()
+            self.assertIn(b'/opt/chrome/chrome', browser_env)
+            self.assertIn(b'google-chrome (/run/workspace/profile)', browser_env)
         for source, target in DESKTOP_FILES.items():
             self.assertNotIn(b'chrome/chrome', (REPOSITORY / source).read_bytes())
             self.assertNotIn(b'chrome (/run/workspace/profile)', (REPOSITORY / source).read_bytes())
             self.assertEqual(os.access(self.root / target, os.X_OK), source != 'guest/desktop/labwc/rc.xml')
-        self.assertEqual(b'chrome (/run/workspace/profile)' in (self.root / 'opt/desktop/labwc/rc.xml').read_bytes(),
-                         commercial)
+        self.assertIn(b'identifier="* (/run/workspace/profile)"',
+                      (self.root / 'opt/desktop/labwc/rc.xml').read_bytes())
         # Without a live Wayland socket, open-link.sh opens the tab once and exits 0 without invoking focus.
         open_link = (REPOSITORY / 'guest/desktop/open-link.sh').read_text()
         self.assertIn('WAYLAND_DISPLAY', open_link)
@@ -191,9 +199,8 @@ class DesktopBrowserPackagingTests(TestCase):
                 'relay:--open-url https://example.test/b',
                 'focus:browser',
             ])
-        # In a dezk export, which has no overlay, the refusals below use a patch of one added line.
-        enterprise = (overlay_patch(REPOSITORY, COMPONENT) if commercial else
-                      f'--- a/{RELAY}\n+++ b/{RELAY}\n@@ -1,1 +1,2 @@\n {community.splitlines(True)[0]}+# added\n')
+        # In a dezk export, which has no overlay, files install byte for byte; overlay modules refuse when present
+        # in an open tree, missing in a commercial tree, or colliding with an open target.
         export = self.root / 'export'
         export_marker(export)
         self.assertFalse(repository_commercial(export))
@@ -206,30 +213,49 @@ class DesktopBrowserPackagingTests(TestCase):
                          hashlib.sha256(community.encode()).hexdigest())
         for source, target in DESKTOP_FILES.items():
             self.assertEqual((self.root / target).read_bytes(), (REPOSITORY / source).read_bytes())
-        # All or none: an export with the patch, a relay that changed under a hunk, and a commercial tree without the
-        # patch each refuse before the first file is written. The overlay here is one of the test, in each edition.
-        patch = 'overlay/relay.patch'
+        overlay_mod = 'overlay/browser_relay_overlay.py'
+        (export / overlay_mod).parent.mkdir(parents=True)
+        (export / overlay_mod).write_text('EXTRA = 1\n')
         overlays = mock.patch('workspaces.extensions.registry', return_value=Registry(
-            'guest_overlays', [{'component': COMPONENT, 'labels': (), 'patch': patch}]))
+            'guest_overlays', [{'component': COMPONENT, 'labels': (),
+                                'files': {overlay_mod: 'opt/browser_relay_overlay.py'}}]))
         overlays.start()
         self.addCleanup(overlays.stop)
-        (export / patch).parent.mkdir(parents=True)
-        (export / patch).write_text(enterprise)
-        lines = community.splitlines(True)
-        under = int(HUNK.search(enterprise)[1]) - 1
-        changed = ''.join(lines[:under] + ['#' + lines[under]] + lines[under + 1:])
-        for relay, refusal in ((community, 'not commercial'), (changed, 'changed under'),
-                               (community, 'no patch of the browser guest overlay')):
+        for refusal in ('not commercial', 'missing', 'replaces an open guest file'):
             if refusal != 'not commercial':
                 (export / 'pyproject.toml').write_text('[project]\nname = "dezk"\n'
                                                        '[project.entry-points."dezk.settings"]\nenterprise = "a:b"\n')
-            if refusal == 'no patch of the browser guest overlay':
-                (export / patch).unlink()
-            (export / RELAY).write_text(relay)
+            if refusal == 'missing':
+                (export / overlay_mod).unlink()
+            if refusal == 'replaces an open guest file':
+                (export / overlay_mod).write_text('EXTRA = 1\n')
+                overlays.stop()
+                overlays = mock.patch('workspaces.extensions.registry', return_value=Registry(
+                    'guest_overlays', [{'component': COMPONENT, 'labels': (),
+                                        'files': {overlay_mod: 'opt/browser-relay.py'}}]))
+                overlays.start()
             (self.root / 'opt/browser-home.py').unlink(missing_ok=True)
             with self.subTest(refusal=refusal), self.assertRaisesRegex(ValueError, refusal):
                 install(self.root, export)
             self.assertFalse((self.root / 'opt/browser-home.py').exists())
+        overlays.stop()
+        overlays = mock.patch('workspaces.extensions.registry', return_value=Registry(
+            'guest_overlays', [
+                {'component': COMPONENT, 'labels': (),
+                 'files': {overlay_mod: 'opt/browser_relay_overlay.py'}},
+                {'component': DESKTOP_COMPONENT, 'labels': (),
+                 'files': {overlay_mod: 'opt/browser_relay_overlay.py'}},
+            ]))
+        overlays.start()
+        with self.assertRaisesRegex(ValueError, 'conflict on target path'):
+            install(self.root, export)
+        overlays.stop()
+        overlays = mock.patch('workspaces.extensions.registry', return_value=Registry(
+            'guest_overlays', [{'component': COMPONENT, 'labels': (),
+                                'files': {overlay_mod: 'opt/browser_relay_overlay.py'}}]))
+        overlays.start()
+        install(self.root, export)
+        self.assertEqual((self.root / 'opt/browser_relay_overlay.py').read_text(), 'EXTRA = 1\n')
         overlays.stop()
         self.check_hermes_guest_files_of_the_edition()
 

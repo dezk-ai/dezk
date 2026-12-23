@@ -82,12 +82,51 @@ def overlay_patch(repository, component, commercial=None):
     return patch.read_text()
 
 
+def overlay_files(repository, component, commercial=None):
+    """{target: bytes} of the added files that the guest overlay of ``component`` installs, or {}."""
+    if commercial is False:
+        return {}
+    from workspaces.edition import COMMERCIAL, EDITION_ENVIRONMENT
+    from workspaces.extensions import registry
+    repository, tree_commercial = Path(repository), repository_commercial(repository)
+    entry = registry('guest_overlays', {EDITION_ENVIRONMENT: COMMERCIAL} if tree_commercial else None).get(component)
+    if entry is None:
+        return {}
+    files = entry.get('files', {})
+    listed = tuple(dict.fromkeys((*entry.get('requires', ()), *files, *entry.get('units', ()))))
+    found = [path for path in listed if (repository / path).exists()]
+    if not tree_commercial:
+        if found:
+            raise ValueError(f'A tree that is not commercial has files of the {component} guest overlay.')
+        return {}
+    if len(found) != len(listed):
+        raise ValueError(f'Some files of the {component} guest overlay are missing.')
+    open_targets = set(FILES.values()) | set(DESKTOP_FILES.values())
+    extra = {}
+    for source, target in files.items():
+        pure = PurePosixPath(target) if type(target) is str else None
+        if pure is None or pure.is_absolute() or '..' in pure.parts or not pure.parts or str(pure) != target:
+            raise ValueError(f'The {component} guest overlay names an invalid target path.')
+        if target in open_targets or target in extra:
+            raise ValueError(f'The {component} guest overlay replaces an open guest file: {target}')
+        extra[target] = (repository / source).read_bytes()
+    return extra
+
+
 def relay_bytes(repository, commercial=None):
-    """The relay of the tree's edition: the relay with the patch of its guest overlay (:func:`overlay_patch`), all
-    hunks or a refusal."""
+    """The relay bytes for the tree; open guest relay stays unpatched once overlays use added modules."""
     data = (Path(repository) / RELAY).read_bytes()
-    patch = overlay_patch(repository, COMPONENT, commercial)
-    return data if patch is None else patched(data.decode(), patch).encode()
+    if commercial is False:
+        return data
+    from workspaces.edition import COMMERCIAL, EDITION_ENVIRONMENT
+    from workspaces.extensions import registry
+    tree_commercial = repository_commercial(repository)
+    entry = registry('guest_overlays', {EDITION_ENVIRONMENT: COMMERCIAL} if tree_commercial else None).get(COMPONENT)
+    if entry is not None and 'patch' in entry:
+        patch = overlay_patch(repository, COMPONENT, commercial)
+        return data if patch is None else patched(data.decode(), patch).encode()
+    overlay_files(repository, COMPONENT, commercial)
+    return data
 
 
 def desktop_patches(text):
@@ -118,14 +157,22 @@ def desktop_patches(text):
 
 
 def desktop_files(repository, commercial=None):
-    """{source: bytes} of the desktop files of the tree's edition (:data:`DESKTOP_FILES`): each file with its part
-    of the patch of the desktop guest overlay (:func:`overlay_patch`), all hunks or a refusal."""
+    """{source: bytes} of the desktop files of :data:`DESKTOP_FILES`."""
     repository = Path(repository)
     files = {source: (repository / source).read_bytes() for source in DESKTOP_FILES}
-    patch = overlay_patch(repository, DESKTOP_COMPONENT, commercial)
-    if patch is not None:
-        for source, part in desktop_patches(patch).items():
-            files[source] = patched(files[source].decode(), part).encode()
+    if commercial is False:
+        return files
+    from workspaces.edition import COMMERCIAL, EDITION_ENVIRONMENT
+    from workspaces.extensions import registry
+    tree_commercial = repository_commercial(repository)
+    entry = registry('guest_overlays', {EDITION_ENVIRONMENT: COMMERCIAL} if tree_commercial else None).get(DESKTOP_COMPONENT)
+    if entry is not None and 'patch' in entry:
+        patch = overlay_patch(repository, DESKTOP_COMPONENT, commercial)
+        if patch is not None:
+            for source, part in desktop_patches(patch).items():
+                files[source] = patched(files[source].decode(), part).encode()
+        return files
+    overlay_files(repository, DESKTOP_COMPONENT, commercial)
     return files
 
 
@@ -178,11 +225,18 @@ def installed_manifest(root):
 
 
 def install(root, repository):
-    """Install the browser guest files and the desktop files of the tree's edition. Each file is read and the relay
-    and the desktop files are made before the first write, so a refused patch installs nothing."""
+    """Install the browser guest files, desktop files, and any browser/desktop overlay files.
+
+    Each file is read before the first write, so a refused overlay installs nothing."""
     root, repository = Path(root), Path(repository)
     files = {target: source_bytes(repository, source) for source, target in FILES.items()}
     desktop = desktop_files(repository)
+    browser_extra = overlay_files(repository, COMPONENT)
+    desktop_extra = overlay_files(repository, DESKTOP_COMPONENT)
+    overlap = sorted(set(browser_extra) & set(desktop_extra))
+    if overlap:
+        raise ValueError(f'Guest overlays conflict on target path: {overlap[0]}')
+    extra = {**browser_extra, **desktop_extra}
     for target, data in files.items():
         path = root / target
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -194,6 +248,11 @@ def install(root, repository):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         path.chmod(0o644 if source.endswith('.xml') else 0o755)
+    for target, data in extra.items():
+        path = root / target
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        path.chmod(0o644)
     # Remove the inherited standalone bootstrap: it would mount the workspace
     # again and cannot arbitrate the shared desktop browser profile.
     (root / 'opt/browser-start.sh').unlink(missing_ok=True)
