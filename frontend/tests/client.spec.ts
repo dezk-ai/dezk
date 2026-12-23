@@ -108,11 +108,22 @@ test('sharedChatAuthorize coalesces concurrent calls and never returns a token f
   expect(await early).toEqual({csrf: 'newest'});
   expect(getSharedChatToken()).toBe('newest');
 
+  // An authorization that fails after a refusal joins the newer one; its failure goes to no one.
+  let failOld!: () => void;
+  const failing = sharedChatAuthorize(() => new Promise((_, reject) => { failOld = () => reject(new Error('busy')); }));
+  await expect.poll(() => typeof failOld).toBe('function');
+  rejectSharedChatToken('newest');
+  const replacement = sharedChatAuthorize(held);
+  await started(4);
+  failOld();
+  releases[3]('replacement');
+  expect(await Promise.all([failing, replacement])).toEqual([{csrf: 'replacement'}, {csrf: 'replacement'}]);
+
   // A sign-out ends the authorization in flight, and its token goes to no one.
   const ended = sharedChatAuthorize(held).catch(error => error);
-  await started(4);
+  await started(5);
   clearSharedChatToken();
-  releases[3]('signed-out');
+  releases[4]('signed-out');
   expect(await ended).toMatchObject({name: 'AbortError'});
   expect(getSharedChatToken()).toBe('');
 });
