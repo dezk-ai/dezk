@@ -125,7 +125,7 @@
    },
    {
     "function": {
-     "description": "Set a group's allowed and default models (keys from inspect). Keep existing allowed_models entries—including unavailable ones—unless asked to remove them.",
+     "description": "Set a group's allowed and default models (keys from inspect); keep existing/unavailable entries unless removing.",
      "name": "propose_group_models",
      "parameters": {
       "additionalProperties": false,
