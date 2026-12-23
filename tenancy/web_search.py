@@ -283,6 +283,12 @@ def _key_test(member, record, mode, daily_cap=None, read_page=False, provider=No
     if result['outcome'] not in ('read', 'empty'):
         if result['outcome'] == 'credential-expired' and record is None:
             raise ValidationError('The SearXNG instance refused the search. Ask your operator to check it.')
+        if (result['outcome'] == 'credential-expired' and mode == 'saved'
+                and record.provider == WebSearchSetting.Provider.DEZK):
+            # Search keeps its own copy of the gateway key, so a new Models key does not repair this one.
+            raise ValidationError('Dezk Managed AI refused the saved key, or your credits are used up. '
+                'To get a new key, open Dezk Managed AI in Models, select "Use for Web search", '
+                'then select "Reconnect with console.dezk.ai".')
         if result['outcome'] == 'credential-expired':
             raise ValidationError('The provider refused the key or its Search API plan. Check both and try again.')
         raise ValidationError(ERRORS[result['outcome']])

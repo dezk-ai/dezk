@@ -351,6 +351,9 @@ class WebSearchTests(_WebSearchFixture, TestCase):
         dezk_key, _ = web_search.register_key(self.admin, 'dezk_gw_0000000000000000', provider='dezk')
         dezk_row = web_search.save_settings(self.admin, enabled=True, audience='everyone', daily_cap=40, provider='dezk')
         self.assertEqual(dezk_row.provider, 'dezk')
+        with patch.object(self.key_service.transports['dezk'], 'fail', 'credential-expired'), \
+                self.assertRaisesRegex(ValidationError, 'Use for Web search.*Reconnect with console.dezk.ai'):
+            web_search.test_saved_key(self.admin, enabled=True, provider='dezk')
         self.assertEqual(self.answer()['handle'], str(dezk_key.handle))
         web_search.save_settings(self.admin, enabled=True, audience='everyone', daily_cap=40, provider='tavily')
         # The Exa and Parallel notices say what each provider's terms allow.
