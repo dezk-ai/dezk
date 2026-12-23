@@ -2,6 +2,7 @@
 import type {Proposal} from '../bot-proposals';
 import {mount} from '../chat-mount';
 import type {Page} from '../history';
+import {isGoal, type Goal} from '../goals';
 import {mountJobs, unended, type Job} from '../jobs';
 import type {RoutineEditResult} from '../routine-edit';
 import type {Routine} from '../routine-types';
@@ -29,11 +30,11 @@ export function mountChatPanels(ctx: ChatContext) {
       // ADR 0133, 2026-10-10: share a finished answer to a room, after a preview.
       // ADR 0133, 2026-10-11: and approve the room a private routine posts to.
       room: async (
-        action: 'rooms' | 'room_share_preview' | 'room_share' | 'schedules' | 'schedule_room',
+        action: 'rooms' | 'room_share_preview' | 'room_share' | 'schedules' | 'schedule_room' | 'goal' | 'goal_decide',
         values: Record<string, unknown>,
       ) => {
         const result = await ctx.transport.request(action, values);
-        if (action === 'schedule_room' && !state.stopped) void refreshSchedules(state.epoch);
+        if ((action === 'schedule_room' || action === 'goal_decide') && !state.stopped) void refreshSchedules(state.epoch);
         return result;
       },
       // ADR 0052 amendment 2026-10-08: a bot's proposed instructions, read and decided by its owner.
@@ -151,11 +152,19 @@ export function mountChatPanels(ctx: ChatContext) {
       await ctx.transport.request('job_stop', {conversation: owner, job: id});
       if (!state.stopped && attempt === state.epoch) await refreshJobs(attempt);
     },
+    // ADR 0316 section 8: the member starts, resumes or clears the agent's goal.
+    decide: async (owner, id, decision) => {
+      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.epoch;
+      const result = await ctx.transport.request('goal_decide', {conversation: owner, goal: id, ...decision});
+      if (!state.stopped && attempt === state.epoch) await refreshJobs(attempt);
+      return result;
+    },
   });
   let jobRead = 0;
   let jobsVisible = false;
   let jobTimer: number | undefined;
-  let jobsShown: {owner: string | null; items: Job[]} = {owner: null, items: []};
+  let jobsShown: {owner: string | null; items: Job[]; goal: Goal | null} = {owner: null, items: [], goal: null};
 
   async function refreshJobs(attempt: number) {
     if (!jobsView || state.stopped) return;
@@ -163,16 +172,18 @@ export function mountChatPanels(ctx: ChatContext) {
     const serial = ++jobRead;
     window.clearTimeout(jobTimer);
     if (jobsShown.owner !== owner) {
-      jobsShown = {owner, items: []};
+      jobsShown = {owner, items: [], goal: null};
       jobsView.update(owner || '', []);
     }
     if (!owner) return;
     try {
-      const items = await ctx.transport.request('jobs', {conversation: owner});
+      // One failed read keeps what the last read of that part showed.
+      const [items, goal] = await Promise.all([ctx.transport.request('jobs', {conversation: owner}),
+        ctx.transport.request('goal', {conversation: owner}).catch(() => jobsShown.owner === owner ? jobsShown.goal : null)]);
       if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
       if (Array.isArray(items)) {
-        jobsShown = {owner, items: items as Job[]};
-        jobsView.update(owner, jobsShown.items);
+        jobsShown = {owner, items: items as Job[], goal: isGoal(goal) ? goal : null};
+        jobsView.update(owner, jobsShown.items, jobsShown.goal);
       }
     } catch {
       // The jobs of the last read stay, and a failed read is tried again below.

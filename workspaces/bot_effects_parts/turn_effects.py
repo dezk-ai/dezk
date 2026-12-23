@@ -23,6 +23,7 @@ EFFECT_FIELDS = {
     'agent.summary': {'action', 'schema', 'run', 'through', 'text'},
     'agent.plan': {'action', 'schema', 'run', 'todos'},
     'agent.goal': {'action', 'schema', 'run', 'result', 'cost'},
+    'agent.goal.propose': {'action', 'schema', 'run', 'round', 'call', 'goal', 'limits'},
     'agent.append': {'action', 'schema', 'run', 'round', 'sequence', 'origin', 'record'},
     'agent.answer': {'action', 'schema', 'run', 'round', 'sequence', 'answer_sequence', 'text'},
     'alignment': {'action', 'run', 'round', 'result'},

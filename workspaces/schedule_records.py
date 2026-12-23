@@ -98,7 +98,23 @@ class ScheduleOperation(Enum):
         'UPDATE agent_jobs SET goal_result=COALESCE(CAST(%s AS text),goal_result),'
         'cost_micros=COALESCE(CAST(%s AS bigint),cost_micros) WHERE tenant=%s AND subject=%s AND agent=%s '
         'AND job_turn=%s AND goal IS NOT NULL AND ended IS NULL')
-    AGENT_GOAL_BIND_UPDATE = "UPDATE agent_goals SET authority_digest=%s WHERE id=%s AND state='active'"
+    AGENT_GOAL_AUTHORITY_SELECT = 'SELECT id FROM agent_goals WHERE COALESCE(authority,id)=%s'
+    AGENT_GOAL_BIND_UPDATE = (
+        "UPDATE agent_goals SET authority_digest=%s WHERE COALESCE(authority,id)=%s AND state='active'")
+    # The goal that the panel shows: the one that has not ended, or else the newest one.
+    AGENT_GOAL_OF_SELECT = (
+        'SELECT * FROM agent_goals WHERE tenant=%s AND subject=%s AND agent=%s '
+        'ORDER BY ended IS NOT NULL, created DESC, id LIMIT 1')
+    # A resume names a new authority, because one that ended never stands again.
+    AGENT_GOAL_RESUME_UPDATE = (
+        "UPDATE agent_goals SET state='active',reason=NULL,idle=0,limits=%s,next_run=%s,authority=%s,"
+        'authority_digest=NULL WHERE id=%s AND state=%s AND runs=%s AND spent_micros=%s')
+    AGENT_GOAL_CLEAR_UPDATE = (
+        "UPDATE agent_goals SET state='cleared',reason='cleared-by-member',next_run=NULL,ended=%s "
+        'WHERE id=%s AND tenant=%s AND subject=%s AND ended IS NULL')
+    # The stop request of a cleared goal's run; the owner's host ends the job.
+    AGENT_GOAL_RUN_STOP_UPDATE = (
+        "UPDATE agent_jobs SET outcome='canceled-by-member' WHERE goal=%s AND ended IS NULL AND outcome IS NULL")
     # Only a goal that the member did not confirm yet can be confirmed; its first run is due at once.
     AGENT_GOAL_CONFIRM_UPDATE = (
         "UPDATE agent_goals SET state='active',next_run=%s WHERE id=%s AND tenant=%s AND subject=%s "

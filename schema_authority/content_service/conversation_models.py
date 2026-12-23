@@ -534,7 +534,9 @@ class AgentGoal(models.Model):
 
     The objective and the check are encrypted under the key of the conversation where the member set the goal, as a
     job's task is. ``job`` is the newest run and ``settled`` says whether its end is counted. A goal that is active
-    has its own standing authority, bound as a job's is. Only a member's action confirms or resumes a goal."""
+    has its own standing authority, bound as a job's is. ``authority`` names it, or it has the goal's identifier: an
+    authority that ended never stands again, so a resume makes a new one. Only a member's action confirms or resumes
+    a goal."""
     pk = models.CompositePrimaryKey('tenant', 'id')
     tenant = models.TextField()
     id = models.TextField()
@@ -557,12 +559,13 @@ class AgentGoal(models.Model):
     session_digest = models.TextField()
     permission_revision = models.BigIntegerField()
     created = models.FloatField()
+    authority = models.TextField(null=True)
     authority_digest = models.TextField(null=True)
     ended = models.FloatField(null=True)
     runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
     runtime_updates = frozenset(('nonce', 'ciphertext', 'limits', 'state', 'reason', 'runs', 'idle', 'spent_micros',
                                  'job', 'settled', 'next_run', 'run', 'session_digest', 'permission_revision',
-                                 'authority_digest', 'ended'))
+                                 'authority', 'authority_digest', 'ended'))
 
     class Meta:
         db_table = 'agent_goals'

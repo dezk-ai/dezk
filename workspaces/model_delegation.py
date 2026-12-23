@@ -104,11 +104,12 @@ def extension_blocked_tools():
 
 def child_host_tools(parent):
     """The host tools a child gets: the parent's current table without the blocked tools
-    and the assistant's answered tools, or None."""
+    and the assistant's answered tools, or None. A child neither proposes a goal nor reports for its run."""
     from .model_broker import ANSWERED
+    from .goal_tools import TOOL_NAME as GOAL_TOOL
     blocked = extension_blocked_tools()
     table = {name: entry for name, entry in (parent.host_tools or {}).items()
-             if child_host_tool(name) and name not in blocked and entry['execution'] != ANSWERED}
+             if child_host_tool(name) and name != GOAL_TOOL and name not in blocked and entry['execution'] != ANSWERED}
     return table or None
 
 

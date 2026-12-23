@@ -18,6 +18,7 @@ import {durationLabel, tokenLabel, useLiveRunUsage} from './run-usage';
 import {formatRoute, parseRoute} from './route';
 import {ShareToRoom, type RoomRequest} from './room-share';
 import {RoutineRoomCard} from './routines';
+import {GoalCard} from './goals';
 import type {Turn} from './history';
 import {saidHead, saidLabel, saidTime, YOU} from './speaker';
 import {ToolChipRow, ToolResultList, pairToolSteps, type PairedToolStep} from './tool-result';
@@ -339,6 +340,18 @@ function roomRoutines(actions: ChatTurn['actions']): string[] {
   }
   return found;
 }
+// ADR 0316 section 8: the goal this turn's agent proposed; a later proposal takes the place of an earlier one.
+function proposedGoal(actions: ChatTurn['actions']): string | null {
+  let found: string | null = null;
+  for (const action of actions || []) {
+    if (action.name !== 'goal' || action.type === 'tool_call' || action.truncated) continue;
+    try {
+      const value = JSON.parse(action.text);
+      if (value && value.status === 'proposed' && uuid(value.goal)) found = value.goal;
+    } catch { /* not a proposal answer */ }
+  }
+  return found;
+}
 // ADR 0202 /learn: each personal skill draft this turn's bot made.
 function skillDrafts(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
@@ -581,6 +594,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const publishedIds = useMemo(() => publishRequests(turn.actions), [turn.actions]);
   const publishedPages = useMemo(() => pagePublishRequests(turn.actions), [turn.actions]);
   const createdRoutines = useMemo(() => roomRoutines(turn.actions), [turn.actions]);
+  const goal = useMemo(() => proposedGoal(turn.actions), [turn.actions]);
   const proposalsList = useMemo(() => instructionProposals(turn.actions), [turn.actions]);
   const draftsList = useMemo(() => skillDrafts(turn.actions), [turn.actions]);
   const [openToolCalls, setOpenToolCalls] = useState(0);
@@ -701,6 +715,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     {publishedPages.map(path => <PagePublishRequestCard key={path} conversation={conversation} path={path}/>)}
     {turnCards({turn, running: running(turn), place: 'request'})}
     {actions.room && createdRoutines.map(id => <RoutineRoomCard key={id} conversation={conversation} schedule={id} request={actions.room!}/>)}
+    {actions.room && goal && <GoalCard key={goal} conversation={conversation} id={goal} request={actions.room}/>}
     {turnCards({turn, running: running(turn), place: 'record'})}
     {actions.proposal && actions.decideProposal && proposalsList.map(id =>
       <InstructionProposalCard key={id} id={id} actions={actions as ProposalActions}/>)}

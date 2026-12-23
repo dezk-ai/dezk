@@ -65,7 +65,7 @@ class ScheduleAndMessageMixin:
                 return self.schedules.agent_message_bind(request['schedule'], request['authority_digest'])
             if self.schedules.agent_job(request['schedule']) is not None:
                 return self.schedules.agent_job_bind(request['schedule'], request['authority_digest'])
-            if self.schedules.agent_goal(request['schedule']) is not None:
+            if self.schedules.agent_goal_authority(request['schedule']):
                 return self.schedules.agent_goal_bind(request['schedule'], request['authority_digest'])
             return self.schedules.bind(request['schedule'], request['authority_digest'], request['conversation'])
         if action == 'schedule.continue':

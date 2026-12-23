@@ -5049,6 +5049,10 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   let jobs: unknown[] = [{...job, id: 'job-c', task: null, usage: null, step: null, state: 'failed', ended: job.created + 5, detail: 'It reached its limit.'}];
   const stops: unknown[] = [];
   let jobReads = 0, refuseJobs = false;
+  // ADR 0316 section 8: the goal that the agent proposed on this turn, and what the member decides.
+  const goalId = '40000000-0000-4000-8000-000000000001';
+  let goal: Record<string, unknown> | null = null;
+  const decisions: Record<string, unknown>[] = [];
   await page.route('https://chat.test/chat/**', async route => {
     const action = route.request().url().split('/').at(-1), body = route.request().postDataJSON();
     let result: unknown = [];
@@ -5058,7 +5062,8 @@ test('late routine reads cannot replace the newly opened conversation list', asy
     if (action === 'conversation_bot') result = {bot, name: 'Assistant'};
     // The resume token lets a conversation that opens again show its cached turns and routines.
     if (action === 'history_page') return route.fulfill({headers: {'X-Chat-Resume': 'resume-' + body.conversation},
-      json: {turns: [turn(body.conversation === a ? 1 : 2)], next_before: null}});
+      json: {turns: [body.conversation === a ? turn(1) : {...turn(2), actions: [{type: 'tool_result', name: 'goal', sequence: 1,
+        text: JSON.stringify({status: 'proposed', goal: goalId, note: 'n'})}]}], next_before: null}});
     if (action === 'stream_page') return route.fulfill({status: 503});
     if (action === 'schedules') {
       if (body.conversation === a) await new Promise<void>(resolve => {releaseOld = resolve;});
@@ -5068,6 +5073,12 @@ test('late routine reads cannot replace the newly opened conversation list', asy
     if (action === 'jobs' && refuseJobs) return route.fulfill({status: 503});
     if (action === 'jobs') result = body.conversation === a ? [{...job, id: 'job-a', task: 'Old job'}] : jobs;
     if (action === 'job_stop') { stops.push(body); jobs = [{...job, stopping: true}]; result = {stopping: true}; }
+    if (action === 'goal') result = body.conversation === a ? null : goal;
+    if (action === 'goal_decide') {
+      decisions.push(body);
+      goal = body.decision === 'clear' ? null : {...goal, state: 'active', runs: 1, running: true};
+      result = {changed: true};
+    }
     await route.fulfill({json: result});
   });
   await page.clock.install();
@@ -5142,6 +5153,51 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   expect(jobReads).toBe(reads);
   await show(true);
   await expect(list.locator('summary')).toHaveText('New job');
+  // ADR 0316 section 8: a proposed goal shows on its turn and in the panel, and runs only after the member starts it.
+  const card = page.locator('.goal-card'), panel = page.locator('#chat-goal');
+  await expect(card.or(panel)).toHaveCount(0);
+  goal = {id: goalId, state: 'proposed', reason: null, objective: 'Move <b>each</b> page', check: 'No page uses old.css.', runs: 0,
+    limits: {runs: 10, budget_micros: 5_000_000, wait_seconds: 60}, spent_micros: 0, running: false, next_run: null, ended: null, last: null};
+  jobs = [];
+  const again = async () => {
+    for (const id of [a, b]) {
+      current = id;
+      await page.evaluate(value => {location.hash = 'conversation=' + value;}, id);
+      await expect(page).toHaveURL(new RegExp(id));
+      if (id === a) await expect(list.locator('summary')).toHaveText('Old job');
+    }
+  };
+  await again();
+  await expect(card).toContainText('Up to 10 runs · up to $5.00');
+  await expect(card).toContainText('Done when: No page uses old.css.');
+  await expect(card.locator('summary')).toHaveText('Move <b>each</b> page');
+  await expect(panel).toContainText('Waiting for you to start it');
+  expect(decisions).toEqual([]);
+  await card.getByRole('button', {name: 'Start goal'}).click();
+  await expect(card).toContainText('Working on run 1');
+  await expect(card.getByRole('button')).toHaveCount(0);
+  await expect(panel).toContainText('1 of 10 runs · up to $5.00');
+  await expect(panel.getByRole('button', {name: /^Resume/})).toHaveCount(0);
+  // A goal that used a limit resumes with a higher total; one at the host's highest limit can only be cleared.
+  goal = {...goal!, state: 'limited', reason: 'run-limit', runs: 10, running: false, spent_micros: 1_250_000, last: 'Moved 9.'};
+  await again();
+  await expect(panel).toContainText('Stopped: all its runs are used');
+  await expect(panel).toContainText('10 of 10 runs · $1.25 of $5.00');
+  await expect(panel).toContainText('Moved 9.');
+  await panel.getByRole('button', {name: /^Resume goal:/}).click();
+  await expect(panel).toContainText('It can use up to 20 runs and $5.00 in total.');
+  await panel.getByRole('button', {name: 'Resume goal', exact: true}).click();
+  await expect(panel).toContainText('Working on run 1');
+  goal = {...goal!, state: 'limited', reason: 'run-limit', runs: 100, limits: {runs: 100, budget_micros: 5_000_000, wait_seconds: 60}, running: false};
+  await again();
+  await expect(panel).toContainText('It has used the most that one goal can use.');
+  await expect(panel.getByRole('button')).toHaveCount(1);
+  await panel.getByRole('button', {name: /^Clear goal:/}).click();
+  await panel.getByRole('button', {name: 'Clear goal', exact: true}).click();
+  await expect(panel).toHaveCount(0);
+  expect(decisions).toEqual([{conversation: b, goal: goalId, decision: 'start'},
+    {conversation: b, goal: goalId, decision: 'resume', runs: 20, budget_micros: 5_000_000},
+    {conversation: b, goal: goalId, decision: 'clear'}]);
 });
 
 test('a turn the member canceled says so, without an internal code', async ({page}) => {

@@ -98,10 +98,13 @@ class ToolsAndGuidanceMixin:
         absent = set() if context.get('agent_roster') else {mb.AGENT_MESSAGE_TOOL} & set(full)
         if not context.get('scheduled_turn'):
             absent |= {mb.ROUTINE_PROBLEM_TOOL} & set(full)
-        if not context.get('goal_run'):
+        # ADR 0316 section 8: a goal's run reports, a member's own turn proposes, and no other turn has the tool.
+        proposes = mb.GOAL_TOOL in full and not context.get('goal_run') and context.get('member_turn') is True
+        if not context.get('goal_run') and not proposes:
             absent |= {mb.GOAL_TOOL} & set(full)
-        if absent:
-            self.host_tools = self._proxy_view = {name: entry for name, entry in full.items() if name not in absent}
+        if absent or proposes:
+            table = {name: entry for name, entry in full.items() if name not in absent}
+            self.host_tools = self._proxy_view = mb.proposing_goal(table) if proposes else table
 
     @staticmethod
     def _without_provider_tools(table):

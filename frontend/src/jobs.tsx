@@ -3,6 +3,7 @@
  * other job; this page decides nothing. A task and a step are shown only as text. */
 import {createRoot} from 'react-dom/client';
 import {ConfirmButton} from './confirm';
+import {GoalSection, type Goal, type GoalDecision} from './goals';
 import {costLabel, durationLabel} from './run-usage';
 import {savedStamp} from './time';
 import {liveStep} from './turn-steps';
@@ -66,14 +67,16 @@ function JobItem({job, now, stop}: {job: Job; now: number; stop: () => Promise<u
   </li>;
 }
 
-export function mountJobs(container: HTMLElement, actions: {stop: (conversation: string, id: string) => Promise<void>}) {
+export function mountJobs(container: HTMLElement, actions: {stop: (conversation: string, id: string) => Promise<void>;
+    decide: (conversation: string, id: string, decision: GoalDecision) => Promise<unknown>}) {
   const root = createRoot(container);
-  return {update(conversation: string, jobs: Job[]) {
+  return {update(conversation: string, jobs: Job[], goal: Goal | null = null) {
     const now = Date.now() / 1000;
-    root.render(jobs.length ? <section key={conversation} className="background-jobs" aria-label="Background jobs">
+    root.render(<>{goal && <GoalSection key={'goal-' + conversation} goal={goal}
+      decide={(id, decision) => actions.decide(conversation, id, decision)}/>}{jobs.length ? <section key={conversation} className="background-jobs" aria-label="Background jobs">
       <div className="section-row"><h3>Background jobs</h3></div>
       <ul id="chat-job-list" className="routine-list">
         {jobs.map(job => <JobItem key={job.id} job={job} now={now} stop={() => actions.stop(conversation, job.id)}/>)}</ul>
-    </section> : null);
+    </section> : null}</>);
   }};
 }

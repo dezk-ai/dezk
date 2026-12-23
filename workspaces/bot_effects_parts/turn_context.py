@@ -145,6 +145,44 @@ class TurnContextMixin:
         return {'status': 'queued',
                 'jobs': [{'task_index': index, 'job': job, 'state': 'queued'} for index, job in enumerate(jobs)]}
 
+    def agent_goal_propose(self, grant, store, bot, request):
+        """ADR 0316 section 8: store a goal that waits for the member. The owner, the agent, the conversation and the
+        run come from the grant; the texts and the limits are the model's, within the host's bounds. Only a turn that
+        the member's own message started can propose. The delivery broker reserves the write before the store makes
+        it. Nothing here starts a run. An application guard."""
+        be = _be()
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        content, limits = request['goal'], request['limits']
+        if (type(request['call']) is not str or not 1 <= len(request['call']) <= 256
+                or type(content) is not dict or set(content) != {'objective', 'check'}):
+            raise be.ProviderDenied('Invalid goal request.')
+        turn = next((item for item in store.history(owner['subject'], conversation, include_details=False)
+                     if item['message'] == message), None)
+        if turn is None or turn.get('origin') is not None or not be.may_message(turn):
+            return {'status': 'refused', 'reason': 'not-a-member-turn'}
+        if self.delivery_broker is None or self.content.schedules is None:
+            return {'status': 'refused', 'reason': 'unavailable'}
+        delivery = str(be.uuid5(be.UUID(grant['run']), 'goal\0' + request['call']))
+        digest = be.hashlib.sha256(be.canonical_bytes({'agent': bot['bot'], 'call': request['call'], 'goal': content,
+                                                     'limits': limits})).hexdigest()
+        propose = lambda: store.agent_goal_propose(
+            owner['subject'], conversation, message, request['call'], content, agent=bot['bot'],
+            workspace=owner['workspace'], run=grant['run'], session_digest=grant['session_digest'],
+            permission_revision=grant['permission_revision'], limits=limits)
+        goals = []
+        try:
+            self.delivery_broker.record(grant, 'agent.goal', request['round'], int(be.UUID(delivery)) >> 65, digest,
+                                        ledger=store, effect=lambda: goals.append(propose()))
+        except be.AgentJobBusy:
+            return {'status': 'refused', 'reason': 'busy'}
+        except be.ProviderDenied as exc:
+            if be.lapsed(exc):
+                raise
+            be.logging.getLogger(__name__).warning('Goal not stored: run=%s reason=%s', grant['run'], exc)
+            return {'status': 'refused', 'reason': 'unavailable'}
+        # A repeated call finds the goal that the first one stored.
+        return {'status': 'proposed', 'goal': goals[0] if goals else propose()}
+
     JOBS_LISTED = 20
     JOB_TASK_CHARS = 200
 
