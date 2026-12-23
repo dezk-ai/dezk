@@ -422,11 +422,11 @@ function StepsPane({pane, turns: live}: {pane: Extract<PaneSpec, {kind: 'steps'}
   const turn = (pane.message ? turns.find(item => item.message === pane.message) : turns[turns.length - 1]) as StepsTurn | undefined;
   const running = !!turn && (['queued', 'admitted'].includes(turn.state || '') || open.has(turn.message));
   const usage = useRunUsage(turn?.run, !!turn && !running);
+  const modelNames = useModelDisplayNames();
   if (!turn) return <div className="pane-body"><p className="muted">{moment !== null && pane.message ? 'This turn had not started at this moment.' : 'No turn to show yet.'}</p></div>;
   const steps = stepsAt(live, turn.message, turn.actions || [], moment);
   const asked = saidTime(turn.started_at), answered = saidTime(turn.finished_at);
   const took = turn.started_at && turn.finished_at ? durationLabel(turn.finished_at - turn.started_at) : '';
-  const modelNames = useModelDisplayNames();
   const spent = usage ? [tokenLabel(usage.input_tokens + usage.output_tokens), costLabel(usage), runModelLabel(usage, modelNames)].filter(Boolean).join(' · ') : '';
   const meta = [took, spent].filter(Boolean).join(' · ');
   return <div className="pane-body pane-steps">

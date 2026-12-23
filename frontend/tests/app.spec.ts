@@ -15422,14 +15422,18 @@ for (const [width, panel] of [[1440, true], [1100, true], [1920, false], [800, f
 test('Run details opens from the composer line with the calls, tokens, cost and model, and closes with Escape or an outside click', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   let renamed = false;
-  await page.route('https://app.test/account/model/api/**', route => renamed
-    ? route.fulfill({json: {
-      ...modelPicker(bot, 'endpoint:qwen', 'endpoint:qwen'),
+  await page.route('https://app.test/account/model/api/**', route => {
+    if (!renamed) return route.fulfill({status: 404, json: {}});
+    const picker = modelPicker(bot, 'endpoint:qwen', 'endpoint:qwen');
+    return route.fulfill({json: {
+      ...picker,
       current_label: 'Qwen Display', current_registration_label: 'Qwen',
-      choices: modelPicker(bot, 'endpoint:qwen').choices.map(item =>
-        item.key === 'endpoint:qwen' ? {...item, name: 'Qwen Display', registration_label: 'Qwen'} : item),
-    }})
-    : route.fulfill({status: 404, json: {}}));
+      choices: picker.choices.map(item =>
+        item['key'] === 'endpoint:qwen'
+          ? {...item, name: 'Qwen Display', registration_label: 'Qwen'}
+          : item),
+    }});
+  });
   await startDetailedRun(page);
   // A finished run's header hides on a wide screen, so the agent float holds its Run details.
   const info = page.locator('.agent-float').getByRole('button', {name: 'Run details'});
@@ -15456,6 +15460,9 @@ test('Run details opens from the composer line with the calls, tokens, cost and 
   await expect(details).toHaveCount(0);
   // #1880: renamed endpoints resolve their display name while unmapped recorded labels stay unchanged.
   renamed = true;
+  await page.unroute('https://app.test/**');
+  await page.unroute('https://app.test/chat/api/stream_page');
+  await page.goto('about:blank');
   await startDetailedRun(page, bootstrap(), [
     {model: 'qwen', label: 'Qwen', revision: 1},
     {model: 'legacy', label: 'Legacy Label', revision: 1},
