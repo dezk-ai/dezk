@@ -22,7 +22,8 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       // Hermes: claude-fable 1,000,000 context (model_metadata.py) and 128,000 output (anthropic_adapter.py).
       {id: 'claude-fable-5-2', label: 'Claude Fable 5.2', context: 1_000_000, output: 128_000},
       {id: 'claude-fable-5-1', label: 'Claude Fable 5.1', context: 1_000_000, output: 128_000},
-      // Opus 5.5 and Haiku 5.5 from Anthropic's model overview (1M context, 128K output); Hermes 0.21.5 lists neither.
+      // Opus 5.6, Opus 5.5, and Haiku 5.5 from Anthropic's model overview (1M context, 128K output); Hermes 0.21.5 lists none of them.
+      {id: 'claude-opus-5-6', label: 'Claude Opus 5.6', context: 1_000_000, output: 128_000},
       {id: 'claude-opus-5-5', label: 'Claude Opus 5.5', context: 1_000_000, output: 128_000},
       {id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', context: 1_000_000, output: 128_000},
       {id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', context: 1_000_000, output: 128_000},

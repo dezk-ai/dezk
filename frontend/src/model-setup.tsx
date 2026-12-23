@@ -216,21 +216,26 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
   function pickDiscovered(id:string){
     const picked=discovered?.find(item=>item.id===id);
     if(!picked)return;
+    const preset=provider.models.find(item=>item.id===id);
     setModel(picked.id);
-    if(!named.current)setLabel(picked.label||picked.id);
+    if(!named.current)setLabel(picked.label||preset?.label||picked.id);
     let nextContext=contextTokens;
-    if(picked.context_tokens){
-      const ctx=clamp(picked.context_tokens,data.bounds.context);
+    const rawContext=picked.context_tokens ?? preset?.context;
+    if(rawContext){
+      const ctx=clamp(rawContext,data.bounds.context);
       nextContext=String(ctx);setContextTokens(nextContext);
     }
-    if(picked.max_output_tokens){
+    const rawOutput=picked.max_output_tokens ?? preset?.output;
+    if(rawOutput){
       const room=/^\d+$/.test(nextContext)?Number(nextContext)-1:data.bounds.output[1];
-      const out=Math.min(clamp(picked.max_output_tokens,data.bounds.output),room);
+      const out=Math.min(clamp(rawOutput,data.bounds.output),room);
       setOutputTokens(String(out));typed.current=false;setSuggested(out);
     }else suggest(picked.id,nextContext);
     setDetails(true);
   }
   const server=provider.servers;
+  const extraDiscovered=(discovered||[]).filter(item=>!provider.models.some(preset=>preset.id===item.id));
+  const modelSelectValue=template || extraDiscovered.some(item=>item.id===model) ? model : '';
   const isManagedProvider=providerId==='dezk-managed-ai';
   const managedAuto=isManagedProvider && Boolean(data.managed_ai?.key_managed);
   const rateTable=isManagedProvider ? data.managed_ai?.rates : data.model_rates;
@@ -259,8 +264,11 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
           {server.filter(item=>offered.has(item.kind)).map(item=><option key={item.kind} value={item.kind}>{item.label}</option>)}
         </select></>
       : provider.models.length>0 && <><label htmlFor="model-endpoint-template">Model</label>
-        <select id="model-endpoint-template" value={template ? model : ''} onChange={event=>chooseModel(event.target.value)}>
+        <select id="model-endpoint-template" value={modelSelectValue} onChange={event=>{const id=event.target.value;if(!id || provider.models.some(item=>item.id===id))chooseModel(id);else pickDiscovered(id);}}>
           {provider.models.map(item=><option key={item.id} value={item.id}>{item.label}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
+          {extraDiscovered.length>0 && <optgroup label="Loaded from server">
+            {extraDiscovered.map(item=><option key={item.id} value={item.id}>{item.label && item.label!==item.id ? `${item.label} (${item.id})` : item.id}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
+          </optgroup>}
           <option value="">Other model…</option>
         </select></>}
       {selectedRate && <p className="muted small model-add-pricing" role="status"><strong>Pricing:</strong> {formatRateSummary(selectedRate)}{isManagedProvider ? ' · Dezk Managed AI' : ' · Estimated rate'}</p>}
