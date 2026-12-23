@@ -31,7 +31,8 @@ QUIET_NOTE = ('\n\n[Host note for this report: nobody is waiting for an answer. 
 def report_text(items):
     """The stored text of one report turn. ``items`` holds, for each job, its ``job``, ``state``, ``outcome``,
     ``summary`` (None when the job wrote no answer) and the work entry's ``files`` and ``more_files``. The last run
-    of a goal that needs the member also holds its ``goal``: why it stopped and how many runs it used."""
+    of a goal that needs the member also holds its ``goal``: why it stopped, how many runs it used and
+    whether it can resume."""
     parts = []
     for item in items:
         code = f" ({item['outcome']})" if item['outcome'] else ''

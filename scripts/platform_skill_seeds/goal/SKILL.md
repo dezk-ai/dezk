@@ -1,7 +1,7 @@
 ---
 name: goal
 description: "Required when the member asks you to keep working on one objective over many runs until it is done, with no new message from them: agree on the objective and the check, propose the goal, and prove that it is done. Not for a reminder or a routine at fixed times, and not for one long task."
-version: 2.0.0
+version: 2.0.1
 author: Dezk
 license: MIT
 metadata:
@@ -18,7 +18,7 @@ The platform starts each run, counts the runs and the cost, and stops the goal a
 
 If you have no `goal` tool in a chat with the member, say that goals are not available for this agent, and stop.
 Do not make a chain of routines in its place.
-If a routine's prompt starts with `Goal run. Use the goal skill`, read only "A goal from the old skill".
+If a routine's prompt starts with `Goal run. Use the goal skill`, read only "A goal from the old skill", "Completion audit" and "Keep goals safe".
 
 ## Propose a goal
 

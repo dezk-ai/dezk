@@ -1767,6 +1767,10 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertEqual(shown(message)['reports'], [[last, 'goal']])
             self.assertTrue(shown(message)['text'].startswith('The goal is complete. It used 2 runs.\n'))
             self.assertIn('It used 1 run. The user can resume or clear it in the agent panel.', agent_goals.report_line('run-limit', 1))
+            most = {'runs': 100, 'spent_micros': 0}
+            self.assertEqual([agent_goals.resumable({**most, **change}) for change in (
+                {}, {'runs': 99}, {'runs': 1, 'spent_micros': 50_000_000})], [False, True, False])
+            self.assertTrue(agent_goals.report_line('run-limit', 100, False).endswith('runs. The user can clear it in the agent panel.'))
             self.assertNotIn(QUIET_NOTE, report_prompt(shown(message)))
             finished(host('job.report', id=last), 'completed', 'The goal is complete.')
             # Each other end of the chain. A run with no recorded cost counts its whole spend limit.

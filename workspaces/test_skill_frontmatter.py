@@ -172,7 +172,10 @@ class SkillFrontmatterTests(TestCase):
         browser_scenario = re.compile(r'(?:[a-z_]+/)?frontend/tests/[^/].*\.spec\.ts')
         for skill in sorted(required_help):
             with self.subTest(skill=skill):
-                mapping = json.loads((SEEDS / f'{skill}.maintenance.json').read_text())
+                written = (SEEDS / f'{skill}.maintenance.json').read_text()
+                mapping = json.loads(written)
+                # The exact form that a tool which prunes this map writes, so a copy of it stays equal.
+                self.assertEqual(written, json.dumps(mapping, indent=2) + '\n')
                 self.assertEqual(set(mapping), {'schema', 'skill', 'bundle', 'owners', 'qualification_limit', 'sections'})
                 self.assertEqual((mapping['schema'], mapping['skill']), (1, skill))
                 self.assertEqual(mapping['bundle'], f'scripts/platform_skill_seeds/{skill}/SKILL.md')
