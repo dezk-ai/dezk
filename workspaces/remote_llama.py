@@ -677,12 +677,17 @@ class SSEDecoder:
         self.terminal = True
         kind = 'response.incomplete' if self.finish_reason == 'length' else 'response.completed'
         response = {'usage': closed}
-        # OpenAI-compatible servers report automatic prefix-cache reads only and
-        # price no cache write. An absent or malformed count stays missing, not zero.
+        # Standard OpenAI-compatible servers report automatic prefix-cache reads
+        # only (`cache_write_tokens` absent -> 0), whereas gateways that price
+        # cache writes also emit `cache_write_tokens`.
+        # An absent or malformed count stays missing, not zero.
         details = usage.get('prompt_tokens_details')
-        cached = details.get('cached_tokens') if isinstance(details, dict) else None
-        if type(cached) is int and 0 <= cached <= closed['input_tokens']:
-            response['cache'] = {'read': cached, 'write': 0}
+        if isinstance(details, dict):
+            cached = details.get('cached_tokens')
+            written = details.get('cache_write_tokens', 0)
+            if (type(cached) is int and type(written) is int
+                    and cached >= 0 and written >= 0 and cached + written <= closed['input_tokens']):
+                response['cache'] = {'read': cached, 'write': written}
         if self.finish_reason == 'length':
             response['incomplete_details'] = {'reason': 'max_output_tokens'}
         events.append(self.event(kind, response=response))

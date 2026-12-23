@@ -212,8 +212,12 @@ class ResponsesDecoder(SSEDecoder):
         if isinstance(usage, dict):
             details = usage.get('input_tokens_details')
             self.usage = {'prompt_tokens': usage.get('input_tokens'), 'completion_tokens': usage.get('output_tokens'),
-                          'prompt_tokens_details': {'cached_tokens': details.get('cached_tokens')}
-                          if isinstance(details, dict) else None}
+                          'prompt_tokens_details': (
+                              {'cached_tokens': details.get('cached_tokens'),
+                               **({'cache_write_tokens': details['cache_write_tokens']}
+                                  if 'cache_write_tokens' in details else {})}
+                              if isinstance(details, dict) else None
+                          )}
         if kind == 'response.incomplete':
             details = response.get('incomplete_details')
             reason = details.get('reason') if isinstance(details, dict) else None

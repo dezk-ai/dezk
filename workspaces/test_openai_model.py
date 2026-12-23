@@ -657,8 +657,12 @@ class OpenAIAPIDialectTests(OpenAIHTTPTests):
              'function': {'name': call['name'], 'arguments': call['arguments']}}]},
             {'role': 'tool', 'tool_call_id': call['call_id'], 'name': call['name'], 'content': 'none'}]
         self.body = frames({'type': 'response.output_text.delta', 'delta': 'No mail.'},
-                           {'type': 'response.completed', 'response': {'usage': {'input_tokens': 20, 'output_tokens': 2}}})
-        self.assertEqual((await self.events())[-1]['type'], 'response.completed')
+                           {'type': 'response.completed', 'response': {
+                               'usage': {'input_tokens': 20, 'output_tokens': 2,
+                                         'input_tokens_details': {'cached_tokens': 3, 'cache_write_tokens': 2}}}})
+        replay_events = await self.events()
+        self.assertEqual(replay_events[-1]['type'], 'response.completed')
+        self.assertEqual(replay_events[-1]['response'].get('cache'), {'read': 3, 'write': 2})
         replay = self.seen[-1][2]['input']
         self.assertEqual([item['type'] for item in replay],
                          ['message', 'reasoning', 'message', 'function_call', 'function_call_output'])

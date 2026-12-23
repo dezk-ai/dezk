@@ -108,6 +108,22 @@ class SSEDecoderTests(TestCase):
         events = batched.feed(raw)
         self.assertEqual([e['type'] for e in events], ['response.output_text.delta', 'response.output_item.done', 'response.completed'])
         self.assertEqual(events[0]['delta'], 'Let me look.')
+        for details, expected in (
+            ({'cached_tokens': 3}, {'read': 3, 'write': 0}),
+            ({'cached_tokens': 3, 'cache_write_tokens': 4}, {'read': 3, 'write': 4}),
+            ({'cached_tokens': 0, 'cache_write_tokens': 5}, {'read': 0, 'write': 5}),
+            ({'cached_tokens': 10, 'cache_write_tokens': 5}, {'read': 10, 'write': 5}),
+            ({'cached_tokens': 10, 'cache_write_tokens': 6}, None),
+            ({'cached_tokens': 3, 'cache_write_tokens': None}, None),
+            ({'cached_tokens': 3, 'cache_write_tokens': -1}, None),
+            ({'cached_tokens': 3, 'cache_write_tokens': True}, None),
+        ):
+            with self.subTest(details=details):
+                cache_events = SSEDecoder('scope', set()).feed(sse(
+                    chunk({'content': 'ok'}), chunk(finish='stop'),
+                    chunk(usage={'prompt_tokens': 15, 'completion_tokens': 1, 'prompt_tokens_details': details}),
+                ))
+                self.assertEqual(cache_events[-1]['response'].get('cache'), expected)
 
 
     def test_undeclared_names_and_missing_usage_are_refused(self):
