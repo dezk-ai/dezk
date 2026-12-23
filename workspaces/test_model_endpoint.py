@@ -583,6 +583,29 @@ class ProbeTests(TestCase):
         Handler.routes = {'/v1/models': (401, {})}
         self.assertEqual(discover_models({'kind': 'openai', 'base_url': self.base}, credential='sk-bad'),
                          {'outcome': 'key-refused', 'models': []})
+        # Anthropic discovery requires a key and follows bounded after_id pagination across pages.
+        from unittest.mock import patch
+        with patch('workspaces.model_endpoint.ANTHROPIC_API_BASE', self.base):
+            self.assertEqual(discover_models({'kind': 'anthropic', 'base_url': self.base}),
+                             {'outcome': 'key-refused', 'models': []})
+            Handler.routes = {
+                '/v1/models?limit=1000': (200, {
+                    'data': [{'id': 'claude-opus-5-5', 'display_name': 'Claude Opus 5.5'}],
+                    'has_more': True, 'last_id': 'claude-opus-5-5',
+                }),
+                '/v1/models?limit=1000&after_id=claude-opus-5-5': (200, {
+                    'data': [{'id': 'claude-opus-5-6', 'display_name': 'Claude Opus 5.6',
+                              'max_input_tokens': 1_000_000, 'max_tokens': 128_000}],
+                    'has_more': False, 'last_id': 'claude-opus-5-6',
+                }),
+            }
+            self.assertEqual(discover_models({'kind': 'anthropic', 'base_url': self.base}, credential='sk-ant-test'),
+                             {'outcome': 'ok', 'models': [
+                                 {'id': 'claude-opus-5-5', 'label': 'Claude Opus 5.5',
+                                  'context_tokens': None, 'max_output_tokens': None},
+                                 {'id': 'claude-opus-5-6', 'label': 'Claude Opus 5.6',
+                                  'context_tokens': 1_000_000, 'max_output_tokens': 128_000},
+                             ]})
 
     def test_llama_server_and_anthropic_outcomes(self):
         Handler.routes = {'/props': (200, {'build_info': 'b10798', 'model_path': '/models/q.gguf', 'model_alias': 'q'}),

@@ -6951,7 +6951,7 @@ test('Models shows one list of boxes, keeps one open, and reopens the box a form
   await expect(page.getByLabel('Model',{exact:true})).toHaveValue('claude-fable-5-2');
   await expect(page.getByLabel('Name shown to members')).toHaveValue('Claude Fable 5.2');
   await expect(page.getByLabel('Model',{exact:true}).locator('option')).toHaveText(
-    ['Claude Fable 5.2', 'Claude Fable 5.1', 'Claude Opus 5.5', 'Claude Sonnet 5.5', 'Claude Haiku 5.5', 'Other model…']);
+    ['Claude Fable 5.2', 'Claude Fable 5.1', 'Claude Opus 5.6', 'Claude Opus 5.5', 'Claude Sonnet 5.5', 'Claude Haiku 5.5', 'Other model…']);
   await page.getByLabel('Provider').selectOption('openai');
   await expect(page.getByLabel('Model',{exact:true})).toHaveValue('gpt-6.1-sol');
   await page.getByLabel('Provider').selectOption('anthropic');
@@ -7156,14 +7156,20 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(page.getByLabel('Name shown to members')).toHaveValue('Grok 4.7');
   await page.getByLabel('Provider').selectOption('openrouter');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://openrouter.ai/api/v1');
-  // Loading models from the provider lists searchable options and fills Model ID, name, and bounds.
+  // Loading models from the provider lists searchable options, surfaces new ones in Model, and fills Model ID, name, and bounds.
   await page.evaluate(()=>{
     (window as any).postReply={outcome:'ok',message:'',models:[
       {id:'anthropic/claude-sonnet-4.5',label:'Anthropic: Claude Sonnet 4.5',context_tokens:1000000,max_output_tokens:64000},
-      {id:'deepseek/deepseek-v4-pro',label:'DeepSeek V4 Pro',context_tokens:1048576,max_output_tokens:32768}]};
+      {id:'deepseek/deepseek-v4-pro',label:'DeepSeek V4 Pro',context_tokens:1048576,max_output_tokens:32768},
+      {id:'qwen/qwen3.8-max',label:'Qwen 3.8 Max',context_tokens:1000000,max_output_tokens:65536}]};
   });
   await page.getByRole('button',{name:'Load models from server'}).click();
-  await expect(page.getByText('Loaded 2 models from the server.')).toBeVisible();
+  await expect(page.getByText('Loaded 3 models from the server.')).toBeVisible();
+  await expect(page.locator('#model-endpoint-template optgroup[label="Loaded from server"] option')).toHaveText(['Qwen 3.8 Max (qwen/qwen3.8-max)']);
+  await page.locator('#model-endpoint-template').selectOption('qwen/qwen3.8-max');
+  await expect(page.locator('#model-endpoint-template')).toHaveValue('qwen/qwen3.8-max');
+  await expect(page.getByLabel('Model ID')).toHaveValue('qwen/qwen3.8-max');
+  await expect(page.getByLabel('Name shown to members')).toHaveValue('Qwen 3.8 Max');
   await page.getByLabel('Filter loaded models').fill('deepseek');
   await page.getByLabel('Loaded models (1)').selectOption('deepseek/deepseek-v4-pro');
   await expect(page.getByLabel('Model ID')).toHaveValue('deepseek/deepseek-v4-pro');

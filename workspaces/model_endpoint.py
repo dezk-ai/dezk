@@ -1047,17 +1047,28 @@ def discover_models(target, *, timeout=PROBE_TIMEOUT, credential=None):
         if kind == 'anthropic':
             if credential is None:
                 return {'outcome': 'key-refused', 'models': []}
-            status, data = client.get('/v1/models?limit=100',
-                                      {'anthropic-version': ANTHROPIC_API_VERSION, 'x-api-key': credential})
-            if status in (401, 403):
-                return {'outcome': 'key-refused', 'models': []}
-            if status in (404, 405):
-                return {'outcome': 'unsupported', 'models': []}
-            if status != 200:
-                return {'outcome': 'unreachable', 'models': []}
-            rows = _json(data).get('data')
-            if not isinstance(rows, list):
-                return {'outcome': 'unsupported', 'models': []}
+            rows, seen_cursors, after_id = [], set(), None
+            for _ in range(10):
+                path = '/v1/models?limit=1000' + ('' if after_id is None else '&after_id=' + quote(after_id, safe=''))
+                status, data = client.get(path, {'anthropic-version': ANTHROPIC_API_VERSION, 'x-api-key': credential})
+                if status in (401, 403):
+                    return {'outcome': 'key-refused', 'models': []}
+                if status in (404, 405):
+                    return {'outcome': 'unsupported', 'models': []}
+                if status != 200:
+                    return {'outcome': 'unreachable', 'models': []}
+                payload = _json(data)
+                page_rows = payload.get('data')
+                if not isinstance(page_rows, list):
+                    return {'outcome': 'unsupported', 'models': []}
+                rows.extend(page_rows)
+                if len(rows) >= DISCOVER_MODEL_LIMIT or payload.get('has_more') is not True:
+                    break
+                last_id = payload.get('last_id')
+                if not isinstance(last_id, str) or not last_id or last_id in seen_cursors:
+                    break
+                seen_cursors.add(last_id)
+                after_id = last_id
             return {'outcome': 'ok', 'models': _discover_entries(kind, rows)}
         if kind == 'openai':
             headers = {'Authorization': 'Bearer ' + credential} if credential else {}
