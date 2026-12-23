@@ -368,7 +368,9 @@ class BillingInvoice(ImmutableBillingRecord):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     account = models.ForeignKey(BillingAccount, on_delete=models.PROTECT, related_name='invoices')
-    cycle = models.OneToOneField(BillingCycle, on_delete=models.PROTECT, related_name='invoice')
+    cycle = models.ForeignKey(BillingCycle, on_delete=models.PROTECT, related_name='invoices')
+    # Zero is the first invoice of the cycle; each invoice that replaces a void one has the next number.
+    replacement = models.PositiveSmallIntegerField(default=0, db_default=0)
     source = models.CharField(max_length=100)
     external_id = models.CharField(max_length=200)
     number = models.CharField(max_length=100)
@@ -386,6 +388,7 @@ class BillingInvoice(ImmutableBillingRecord):
     class Meta:
         indexes = [models.Index(fields=['account', 'due_on'], name='billing_invoice_due_idx')]
         constraints = [models.UniqueConstraint(fields=['account', 'source', 'external_id'], name='one_external_billing_invoice'),
+                       models.UniqueConstraint(fields=['cycle', 'replacement'], name='one_billing_invoice_per_replacement'),
                        models.CheckConstraint(condition=models.Q(total__gte=0), name='billing_invoice_nonnegative')]
 
 
