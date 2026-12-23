@@ -347,9 +347,18 @@ def _read(member, call, now):
             raise AdminCommandError(Failure.NOT_FOUND)
         return {'kind': kind.value, 'member': _member_row(row)}
     if kind is ReadKind.GROUPS:
+        from .group_model_policy import describe_group_model_keys
         team = _team(organization.pk, call.arguments['target'])
-        return {'kind': kind.value, 'group': str(team.pk), 'name': team.name, 'revision': team.revision,
-                'members': _group_members(team), 'models': _group_models(team), 'choices': _choices(organization)}
+        choices = _choices(organization)
+        models = _group_models(team)
+        current_keys = {choice['key'] for choice in choices}
+        carried_keys = [key for key in (*(models['allowed_models'] or ()), models['default_model'])
+                        if key and key not in current_keys]
+        answer = {'kind': kind.value, 'group': str(team.pk), 'name': team.name, 'revision': team.revision,
+                  'members': _group_members(team), 'models': models, 'choices': choices}
+        if carried_keys:
+            answer['models'] = {**models, 'unavailable_models': describe_group_model_keys(organization, carried_keys)}
+        return answer
     if kind is ReadKind.COMPANY_MODEL:
         selection = _selection(organization)
         key = _key_of(selection)
@@ -600,20 +609,37 @@ def _bind_revoke_invitation(member, call, now):
 
 
 def _bind_group_models(member, call, now):
+    from .group_model_policy import describe_group_model_keys
     organization = member.organization
     changes = call.arguments['changes']
     team = _team(organization.pk, call.arguments['target'])
     current = _group_models(team)
     _expected(current['revision'], call)
     labels = _model_labels(organization)
-    if not set(changes['allowed_models'] or ()) <= set(labels) or (
-            changes['default_model'] and changes['default_model'] not in labels):
+    carried = set(current['allowed_models'] or ())
+    carried_default = {current['default_model']} if current['default_model'] else set()
+    if not set(changes['allowed_models'] or ()) <= (set(labels) | carried) or (
+            changes['default_model'] and changes['default_model'] not in labels
+            and changes['default_model'] not in carried_default):
         raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'Choose current company models.')
+    if changes['default_model'] and changes['allowed_models'] is not None and (
+            changes['default_model'] not in changes['allowed_models']):
+        raise AdminCommandError(Failure.INVALID_ARGUMENTS, 'The group default must be one of its allowed models.')
+    extra = [key for key in (*(changes['allowed_models'] or ()), *(current['allowed_models'] or ()),
+                             changes['default_model'], current['default_model'])
+             if key and key not in labels]
+    unavailable = describe_group_model_keys(organization, extra)
+
+    def display(key):
+        if key in labels:
+            return labels[key]
+        info = unavailable.get(key)
+        return f"{info['label']} ({info['unavailable']})" if info else key
 
     def named(models):
         return {'allowed_models': None if models['allowed_models'] is None
-                else [labels.get(key, key) for key in models['allowed_models']],
-                'default_model': labels.get(models['default_model'], models['default_model'])}
+                else [display(key) for key in models['allowed_models']],
+                'default_model': display(models['default_model']) if models['default_model'] else ''}
 
     return digest({'group': str(team.pk), 'revision': current['revision']}), {
         'target': {'group': str(team.pk), 'name': team.name},

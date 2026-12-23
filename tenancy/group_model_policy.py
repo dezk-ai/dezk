@@ -67,13 +67,68 @@ def model_choices(organization, *, ignore_security=False):
     return filtered
 
 
-def _checked_key(organization, key, available=None):
+def _checked_key(organization, key, available=None, *, carried=()):
     if not isinstance(key, str):
         raise ValidationError("Choose current company models.")
     available = available if available is not None else {choice["key"] for choice in model_choices(organization)}
-    if key not in available:
+    if key not in available and key not in carried:
         raise ValidationError("Choose current company models.")
     return key
+
+
+def carried_group_model_keys(current):
+    """Model keys already named by a group's current policy."""
+    if current is None or not isinstance(current.allowed_models, list):
+        return frozenset()
+    return frozenset(current.allowed_models)
+
+
+def describe_group_model_keys(organization, keys):
+    """Describe non-current group model keys within ``organization`` (tenant-scoped)."""
+    ordered = list(dict.fromkeys(key for key in keys if isinstance(key, str) and key))
+    if not ordered:
+        return {}
+    uuids = []
+    for key in ordered:
+        if key.startswith("endpoint:"):
+            try:
+                uuids.append(UUID(key.removeprefix("endpoint:")))
+            except ValueError:
+                pass
+    by_id, newest = {}, {}
+    if uuids:
+        from .model_endpoints import recorded_digests, selectable
+        from .model_access import current as current_access
+        policy = current_access(organization)
+        for record in ModelEndpoint.objects.filter(organization=organization, pk__in=uuids).select_related("key"):
+            by_id[f"endpoint:{record.pk}"] = record
+        labels = {record.label for record in by_id.values()}
+        if labels:
+            for head in (ModelEndpoint.objects.filter(organization=organization, label__in=labels)
+                         .order_by("label", "-revision")):
+                newest.setdefault(head.label, head)
+        digests = recorded_digests(list(by_id.values()))
+    from .removed_models import removed_label
+    described = {}
+    for key in ordered:
+        record = by_id.get(key)
+        if record is not None:
+            head = newest.get(record.label)
+            if record.removed:
+                reason = "removed"
+            elif head is not None and head.pk != record.pk:
+                reason = "earlier revision"
+            else:
+                ok, why = selectable(record, policy=policy, digests=digests)
+                reason = why or "unavailable"
+            described[key] = {"key": key, "label": f"{record.name} · {record.model}",
+                              "name": record.name, "unavailable": reason}
+        elif removed_key(key):
+            name = removed_label(key) or key
+            described[key] = {"key": key, "label": name, "name": name, "unavailable": "retired built-in model"}
+        else:
+            described[key] = {"key": key, "label": key, "name": key, "unavailable": "not found"}
+    return described
 
 
 @transaction.atomic
@@ -96,8 +151,14 @@ def save_group_model_policy(member, team, *, allowed_models, default_model="", e
     if allowed_models is not None and type(allowed_models) is not list:
         raise ValidationError("Choose current company models.")
     available = {choice["key"] for choice in model_choices(member.organization)}
-    allowed = None if allowed_models is None else sorted({_checked_key(member.organization, key, available) for key in allowed_models})
-    default = "" if not default_model else _checked_key(member.organization, default_model, available)
+    carried = carried_group_model_keys(current)
+    carried_default = {current.default_model} if current is not None and current.default_model else ()
+    allowed = None if allowed_models is None else sorted(
+        {_checked_key(member.organization, key, available, carried=carried) for key in allowed_models}
+    )
+    default = "" if not default_model else _checked_key(
+        member.organization, default_model, available, carried=carried_default
+    )
     if default and allowed is not None and default not in allowed:
         raise ValidationError("The group default must be one of its allowed models.")
     if current is not None and current.allowed_models == allowed and current.default_model == default:
