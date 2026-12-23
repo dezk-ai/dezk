@@ -93,6 +93,7 @@ jobs:
       DEZK_TEST_POSTGRESQL_BIN: /usr/lib/postgresql/18/bin
       UV_CACHE_DIR: /tmp/ci-cache/uv
       npm_config_cache: /tmp/ci-cache/npm
+      DEZK_WAKE_MODEL_CACHE: /tmp/ci-cache/wake-models
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -109,6 +110,13 @@ jobs:
           key: app-deps-py314-node22-${{ hashFiles('pyproject.toml', 'uv.lock', 'frontend/package-lock.json') }}
           restore-keys: |
             app-deps-py314-node22-
+      # The build checks the SHA-256 digest of each cached file before it uses it.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/ci-cache/wake-models
+          key: wake-models-${{ hashFiles('frontend/stage-wake-models.mjs') }}
+          restore-keys: |
+            wake-models-
       - name: Prepare frontend and verify licences
         run: |
           npm --prefix frontend ci --no-audit --no-fund
@@ -223,6 +231,7 @@ jobs:
     env:
       UV_CACHE_DIR: /tmp/ci-cache/uv
       npm_config_cache: /tmp/ci-cache/npm
+      DEZK_WAKE_MODEL_CACHE: /tmp/ci-cache/wake-models
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -235,6 +244,13 @@ jobs:
           key: browser-deps-py314-node22-${{ hashFiles('pyproject.toml', 'uv.lock', 'frontend/package-lock.json') }}
           restore-keys: |
             browser-deps-py314-node22-
+      # The build checks the SHA-256 digest of each cached file before it uses it.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/ci-cache/wake-models
+          key: wake-models-${{ hashFiles('frontend/stage-wake-models.mjs') }}
+          restore-keys: |
+            wake-models-
       - name: Prepare frontend and run browser tests shard ${{ matrix.shard }}/4
         run: |
           uv_dir=$(mktemp -d)
