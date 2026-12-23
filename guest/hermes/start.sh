@@ -77,6 +77,9 @@ if [ "$packages" = on ]; then
 else
  rm -f "$pth"
 fi
+if [ -r /opt/agent-platform/guest/hermes/start-overlay.sh ]; then
+ . /opt/agent-platform/guest/hermes/start-overlay.sh
+fi
 exec /usr/bin/python3 /opt/agent-platform/guest/hermes/console_launcher.py setpriv --reuid=1000 --regid=1000 --clear-groups env \
  HOME=/run/workspace/home \
  HERMES_HOME=/run/workspace/hermes \

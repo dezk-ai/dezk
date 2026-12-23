@@ -232,3 +232,20 @@ FALLBACKS = {
     ("tools.checkpoint_pruning", "store_lock"): None,
     ("tools.checkpoint_manager", "CheckpointManager", "_safe_restore_plan"): "safe_restore_plan",
 }
+
+
+def _load_overlay():
+    import importlib
+    try:
+        return (importlib.import_module(".hermes_overlay", __package__) if __package__
+                else importlib.import_module("hermes_overlay"))
+    except ModuleNotFoundError as exc:
+        if exc.name != (f"{__package__}.hermes_overlay" if __package__ else "hermes_overlay"):
+            raise
+        return None
+
+
+_overlay = _load_overlay()
+if _overlay is not None:
+    MODULES, NAMES, CLASSES = _overlay.merged_seams(MODULES, NAMES, CLASSES)
+del _load_overlay, _overlay

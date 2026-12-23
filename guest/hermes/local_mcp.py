@@ -10,11 +10,20 @@ This code is part of the untrusted guest. It is not a broker or a boundary.
 """
 
 from dataclasses import dataclass
+import importlib
 import json
 from pathlib import Path
 import re
 
 from .protocol import HostProtocolError, canonical_json, decode_json
+
+try:
+    _overlay = (importlib.import_module('.hermes_overlay', __package__) if __package__
+                else importlib.import_module('hermes_overlay'))
+except ModuleNotFoundError as exc:
+    if exc.name != (f'{__package__}.hermes_overlay' if __package__ else 'hermes_overlay'):
+        raise
+    _overlay = None
 
 
 CONFIG_PATH = Path("/run/workspace/home/.config/agent-platform/mcp.json")
@@ -47,6 +56,7 @@ def _closed(value, fields, message):
 class ServerSpec:
     name: str
     command: tuple[str, ...]
+    env: tuple[tuple[str, str], ...] = ()
 
 
 def load_server_specs(path=CONFIG_PATH):
@@ -71,14 +81,22 @@ def load_server_specs(path=CONFIG_PATH):
     for name, entry in servers.items():
         if not isinstance(name, str) or NAME_PATTERN.fullmatch(name) is None:
             raise LocalMCPError("Local MCP server name is invalid.")
-        if not isinstance(entry, dict) or set(entry) != {"command"}:
+        if not isinstance(entry, dict):
+            raise LocalMCPError("Local MCP server configuration is invalid.")
+        if _overlay is not None:
+            env = _overlay.parse_server_env(entry, LocalMCPError)
+        else:
+            if set(entry) != {"command"}:
+                raise LocalMCPError("Local MCP server configuration is invalid.")
+            env = ()
+        if "command" not in entry:
             raise LocalMCPError("Local MCP server configuration is invalid.")
         command = entry["command"]
         if (not isinstance(command, list) or not 1 <= len(command) <= MAX_COMMAND_PARTS
                 or any(not isinstance(part, str) or not part or "\x00" in part
                        for part in command)):
             raise LocalMCPError("Local MCP command is invalid.")
-        result.append(ServerSpec(name=name, command=tuple(command)))
+        result.append(ServerSpec(name=name, command=tuple(command), env=env))
     return tuple(result)
 
 
@@ -101,14 +119,15 @@ class LocalMCPManager:
     equals one is unavailable for the turn.
     """
 
-    def __init__(self, specs, reserved=()):
+    def __init__(self, specs, reserved=(), fetch_env=None):
         self.specs = {spec.name: spec for spec in specs}
         self.reserved = frozenset(reserved)
+        self.fetch_env = fetch_env
         self.started = None
 
     @classmethod
-    def from_path(cls, path=CONFIG_PATH, reserved=()):
-        return cls(load_server_specs(path), reserved=reserved)
+    def from_path(cls, path=CONFIG_PATH, reserved=(), fetch_env=None):
+        return cls(load_server_specs(path), reserved=reserved, fetch_env=fetch_env)
 
     @property
     def enabled(self):
@@ -123,8 +142,11 @@ class LocalMCPManager:
         if self.started is not None:
             return self.started
         from tools.mcp_tool_discovery import register_mcp_servers
-        servers = {self.hermes_name(name): hermes_server_config(spec) for name, spec in self.specs.items()
-                   if self.hermes_name(name) not in self.reserved}
+        if _overlay is not None:
+            servers = _overlay.build_mcp_servers(self, hermes_server_config)
+        else:
+            servers = {self.hermes_name(name): hermes_server_config(spec) for name, spec in self.specs.items()
+                       if self.hermes_name(name) not in self.reserved}
         self.started = frozenset(servers)
         if servers:
             register_mcp_servers(servers)

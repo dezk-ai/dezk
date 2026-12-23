@@ -377,16 +377,15 @@ class LinkAction(TypedDict):
 
 
 class GuestOverlay(TypedDict):
-    """``guest_overlays``: files or a patch for one guest component, and the image labels that follow from it.
-    ``patch`` is a relative path in the source tree that the image build reads. The full image build and the
-    derivation also read the other fields (scripts/package_guest_overlays.py): the source files that the overlay
-    needs (``requires``, all or none), its Ubuntu ``packages``, its ``files`` ({source: root path}), its systemd
-    ``units``, an ``install`` step that gets the image root, the ``manifest`` sections that record its files
-    ({section: {key: root path}}), the guest kernel configuration symbols that it needs (``kernel_symbols``) and the
-    browser of the image in place of Chromium (``browser``)."""
+    """``guest_overlays``: whole added files and packaging rules for one guest component, plus image labels.
+    The full image build and the derivation read these fields (scripts/package_guest_overlays.py):
+    the source files that the overlay needs (``requires``, all or none), its Ubuntu ``packages``,
+    its ``files`` ({source: root path}), its systemd ``units``, an ``install`` step that gets the
+    image root, the ``manifest`` sections that record its files ({section: {key: root path}}), the
+    guest kernel configuration symbols that it needs (``kernel_symbols``) and the browser of the
+    image in place of Chromium (``browser``)."""
     component: str
     labels: tuple[str, ...]
-    patch: NotRequired[str]
     files: NotRequired[Mapping[str, str]]
     requires: NotRequired[tuple[str, ...]]
     packages: NotRequired[tuple[str, ...]]
