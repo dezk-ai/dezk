@@ -143,7 +143,7 @@ class DesktopBrowserPackagingTests(TestCase):
         commercial = repository_commercial(REPOSITORY)
         self.assertEqual((self.root / 'opt/browser_relay_overlay.py').exists(), commercial)
         compile(installed, 'browser-relay.py', 'exec')
-        from scripts.package_desktop_browser import DESKTOP_FILES, DESKTOP_START, desktop_files
+        from scripts.package_desktop_browser import DESKTOP_COMPONENT, DESKTOP_FILES, DESKTOP_START, desktop_files
         start = (self.root / 'opt/desktop/start.sh').read_bytes()
         self.assertEqual({source: (self.root / target).read_bytes() for source, target in DESKTOP_FILES.items()},
                          desktop_files(REPOSITORY))
@@ -238,6 +238,17 @@ class DesktopBrowserPackagingTests(TestCase):
             with self.subTest(refusal=refusal), self.assertRaisesRegex(ValueError, refusal):
                 install(self.root, export)
             self.assertFalse((self.root / 'opt/browser-home.py').exists())
+        overlays.stop()
+        overlays = mock.patch('workspaces.extensions.registry', return_value=Registry(
+            'guest_overlays', [
+                {'component': COMPONENT, 'labels': (),
+                 'files': {overlay_mod: 'opt/browser_relay_overlay.py'}},
+                {'component': DESKTOP_COMPONENT, 'labels': (),
+                 'files': {overlay_mod: 'opt/browser_relay_overlay.py'}},
+            ]))
+        overlays.start()
+        with self.assertRaisesRegex(ValueError, 'conflict on target path'):
+            install(self.root, export)
         overlays.stop()
         overlays = mock.patch('workspaces.extensions.registry', return_value=Registry(
             'guest_overlays', [{'component': COMPONENT, 'labels': (),

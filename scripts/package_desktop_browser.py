@@ -231,7 +231,12 @@ def install(root, repository):
     root, repository = Path(root), Path(repository)
     files = {target: source_bytes(repository, source) for source, target in FILES.items()}
     desktop = desktop_files(repository)
-    extra = {**overlay_files(repository, COMPONENT), **overlay_files(repository, DESKTOP_COMPONENT)}
+    browser_extra = overlay_files(repository, COMPONENT)
+    desktop_extra = overlay_files(repository, DESKTOP_COMPONENT)
+    overlap = sorted(set(browser_extra) & set(desktop_extra))
+    if overlap:
+        raise ValueError(f'Guest overlays conflict on target path: {overlap[0]}')
+    extra = {**browser_extra, **desktop_extra}
     for target, data in files.items():
         path = root / target
         path.parent.mkdir(parents=True, exist_ok=True)

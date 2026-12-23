@@ -25,7 +25,9 @@ PROFILE = '/run/workspace/profile'
 LOG = '/run/workspace/profile/browser-relay.log'
 try:
     import browser_relay_overlay as _overlay
-except ImportError:
+except ModuleNotFoundError as exc:
+    if exc.name != 'browser_relay_overlay':
+        raise
     _overlay = None
 
 # Debian's Chromium of the image, or the overlay browser when installed.
