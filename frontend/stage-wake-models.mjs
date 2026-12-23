@@ -77,12 +77,30 @@ function resolveCacheDir() {
   throw new Error('Could not create a cache directory for wake-word assets.');
 }
 
+/* A server error, a rate limit or a broken connection is tried again, after 2, 4 and 8 seconds. Another refusal is
+ * final, and so is a wrong digest: the caller checks the bytes. */
+async function download(url) {
+  for (let wait = 2000; ; wait *= 2) {
+    let failure;
+    try {
+      const response = await fetch(url, {redirect: 'follow'});
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      failure = new Error(`Failed to fetch ${url}: HTTP ${response.status}`);
+      await response.body?.cancel().catch(() => {});
+      if (response.status < 500 && response.status !== 429) wait = Infinity;
+    } catch (error) {
+      failure = new Error(`Failed to fetch ${url}: ${error.message}`, {cause: error});
+    }
+    if (wait > 8000) throw failure;
+    console.warn(`${failure.message}; trying again in ${wait / 1000} s`);
+    await new Promise(done => setTimeout(done, wait));
+  }
+}
+
 async function ensureFile(cacheDir, spec) {
   const dest = join(cacheDir, spec.cacheName);
   if (existsSync(dest) && sha256File(dest) === spec.sha256) return dest;
-  const response = await fetch(spec.url, {redirect: 'follow'});
-  if (!response.ok) throw new Error(`Failed to fetch ${spec.url}: HTTP ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = await download(spec.url);
   const actual = createHash('sha256').update(bytes).digest('hex');
   if (actual !== spec.sha256) {
     throw new Error(`SHA-256 mismatch for ${spec.url}: expected ${spec.sha256}, got ${actual}`);
