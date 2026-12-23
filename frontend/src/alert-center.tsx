@@ -1,7 +1,7 @@
 import {createPortal} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
-import {authorizeChatToken, clearSharedChatToken, getSharedChatToken} from './chat-token';
+import {authorizeChatToken, getSharedChatToken, rejectSharedChatToken} from './chat-token';
 import {post, type ClientError} from './client';
 import {markdown} from './markdown';
 import {formatRoute, parseRoute} from './route';
@@ -160,7 +160,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
           try {value = await post<BotContext>('/chat/api/conversation_bot',token,{body:{conversation}});}
           catch (error) {
             if ((error as ClientError).status !== 403 || gen !== sessionGen.current) throw error;
-            clearSharedChatToken();
+            rejectSharedChatToken(token);
             chatToken.current = '';
             token = await chatCsrf();
             if (gen !== sessionGen.current) return;

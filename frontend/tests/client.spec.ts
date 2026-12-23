@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test';
-import {clearSharedChatToken, getSharedChatToken, sharedChatAuthorize} from '../src/chat-token';
+import {clearSharedChatToken, getSharedChatToken, rejectSharedChatToken, sharedChatAuthorize} from '../src/chat-token';
 import {post, retry, singleFlight} from '../src/client';
 
 // Shared connection helpers in Node, with a synthetic fetch. These check the
@@ -63,7 +63,7 @@ test('sign-in redirects end authorization; server error pages remain transient',
   expect(redirected).toMatchObject({status: 401, signedOut: true});
 });
 
-test('sharedChatAuthorize coalesces concurrent calls and resets on clearSharedChatToken', async () => {
+test('sharedChatAuthorize coalesces concurrent calls and never returns a token from before a refusal or a sign-out', async () => {
   clearSharedChatToken();
   let calls = 0;
   let release!: () => void;
@@ -87,7 +87,34 @@ test('sharedChatAuthorize coalesces concurrent calls and resets on clearSharedCh
   const third = await sharedChatAuthorize(async () => ({csrf: `token-${++calls}`}));
   expect(third).toEqual({csrf: 'token-2'});
   expect(getSharedChatToken()).toBe('token-2');
+
+  // The server refuses token-2 while an authorization that started before the refusal is still in flight.
+  const releases: ((token: string) => void)[] = [];
+  const held = () => new Promise<{csrf: string}>(resolve => { releases.push(csrf => resolve({csrf})); });
+  const started = async (count: number) => { await expect.poll(() => releases.length).toBe(count); };
+  const early = sharedChatAuthorize(held);
+  await started(1);
+  rejectSharedChatToken('token-2');
+  const fresh = sharedChatAuthorize(held);
+  await started(2);
+  releases[1]('fresh');
+  expect(await fresh).toEqual({csrf: 'fresh'});
+  releases[0]('old');
+  await started(3); // The early caller asks again; it does not get the old token.
+  expect(getSharedChatToken()).toBe('fresh');
+  // A late refusal of the replaced token does not disturb the authorization in flight.
+  rejectSharedChatToken('token-2');
+  releases[2]('newest');
+  expect(await early).toEqual({csrf: 'newest'});
+  expect(getSharedChatToken()).toBe('newest');
+
+  // A sign-out ends the authorization in flight, and its token goes to no one.
+  const ended = sharedChatAuthorize(held).catch(error => error);
+  await started(4);
   clearSharedChatToken();
+  releases[3]('signed-out');
+  expect(await ended).toMatchObject({name: 'AbortError'});
+  expect(getSharedChatToken()).toBe('');
 });
 
 test('only caller-selected failures retry and the retry count is bounded', async () => {

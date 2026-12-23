@@ -1,5 +1,5 @@
 /* Chat edge authorization, authenticated RPC requests, idempotent turn admission, and warmup hints. */
-import {authorizeChatToken, clearSharedChatToken, setSharedChatToken} from '../chat-token';
+import {authorizeChatToken, rejectSharedChatToken, setSharedChatToken} from '../chat-token';
 import {post, retry, singleFlight, type ClientError} from '../client';
 import {readWithTimeout} from '../read-timeout';
 import {requestServiceProbe} from '../service-health';
@@ -55,17 +55,17 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
     signal?: AbortSignal,
     onResponse?: (response: Response) => void,
   ): Promise<T> {
-    const activityRead = action === 'activity_state';
+    const activityRead = action === 'activity_state', token = state.token;
     try {
       return await (activityRead
-        ? readWithTimeout(attempt => post<T>('/chat/api/' + action, state.token, {body, signal: attempt, onResponse}), signal)
-        : post<T>('/chat/api/' + action, state.token, {body, signal, onResponse}));
+        ? readWithTimeout(attempt => post<T>('/chat/api/' + action, token, {body, signal: attempt, onResponse}), signal)
+        : post<T>('/chat/api/' + action, token, {body, signal, onResponse}));
     } catch (exc) {
       const error = exc as ClientError;
       if (activityRead && ['AbortError', 'TimeoutError'].includes(error.name)) throw error;
       if (error.signedOut) { ops.signedOut(); throw error; }
       if (error.status === 403 && refresh) {
-        clearSharedChatToken();
+        rejectSharedChatToken(token);
         state.token = '';
         if (activityRead) await waitForActivityAuthorization(signal);
         else await authorize();
