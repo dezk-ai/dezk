@@ -1,7 +1,7 @@
 ---
 name: goal
 description: "Required when the member asks you to keep working on one objective over many runs until it is done, with no new message from them: agree on the objective and the check, propose the goal, and prove that it is done. Not for a reminder or a routine at fixed times, and not for one long task."
-version: 2.0.2
+version: 2.0.3
 author: Dezk
 license: MIT
 metadata:
@@ -68,7 +68,7 @@ In all other cases, report `progress`.
 You cannot start, resume, clear or change a goal. The member does that in the agent panel, above the background jobs.
 The panel shows the state, the runs, the cost and the last result. Do not count them yourself.
 
-- Resume continues a goal that stopped. If a limit is used up, it adds 10 runs or 5 US dollars.
+- Resume continues a goal that stopped. If the runs are used up, it adds 10 runs. If the budget is used up, it adds the same budget again, at most 5 US dollars.
 - Clear ends a goal and stops its active run. The files stay.
 - To change a goal, the member clears it and you propose a new one.
 

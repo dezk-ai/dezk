@@ -723,7 +723,7 @@ Notes from slice 2:
 - An agent with a limited tool list can propose a goal only when its list has the tool.
 - The card is on the turn that proposed the goal, and the panel shows the same goal. Decline on the card clears a goal that has not started, and does nothing to a goal that has.
 - The host never makes a standing authority stand again after it ended. So each resume names a new authority in the goal's record.
-- Resume asks for new totals. When a limit is used up, the page adds 10 runs or 5 US dollars, up to the highest limits. The host refuses a total that is lower than before or that has no room for a run.
+- Resume asks for new totals. When the run limit is used up, the page adds 10 runs. When the budget is used up, it adds the size of the current budget, and 5 US dollars at most, so that a small budget stays small (product owner, 2026-12-23). The highest limits still apply. The host refuses a total that is lower than before or that has no room for a run.
 - Clear ends the goal and asks for the stop of its active run in one transaction.
 - The panel shows the goal that has not ended, or else the newest goal when it is complete.
 - Start, Decline, Resume and Clear are one member action, `goal_decide`. Its audit capacity is reserved before the action, and its outcome is recorded.
