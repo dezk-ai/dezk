@@ -175,8 +175,8 @@ TOOLS = [
             'emails': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1, 'maxItems': 20}}}}},
     {'type': 'function', 'function': {
         'name': 'propose_group_models',
-        'description': "Set a group's allowed and default models (keys from inspect). "
-                       'Keep existing allowed_models entries—including unavailable ones—unless asked to remove them.',
+        'description': "Set a group's allowed and default models (keys from inspect); "
+                       'keep existing/unavailable entries unless removing.',
         'parameters': {'type': 'object', 'additionalProperties': False,
                        'required': ['group', 'expected_revision', 'allowed_models', 'default_model'], 'properties': {
                            'group': {'type': 'string'}, 'expected_revision': _REVISION,
