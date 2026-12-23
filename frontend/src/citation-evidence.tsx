@@ -68,11 +68,12 @@ export function citationMarkup(text: string, details: CitationDetails | undefine
     // Remove a surrounding inline-code marker or link. The words of a link are part of the answer, so they stay.
     else if (text[start - 1] === '`' && text[end] === '`') { start--; end++; }
     else if (text[end] === ')') {
-      const link = /\[([^\]\n]+)\]\($/.exec(text.slice(previous, start));
+      const link = /\[([^\[\]\n]+)\]\($/.exec(text.slice(previous, start));
       if (link) {
         start = previous + link.index; end++;
         // Words that only name the source would repeat its label.
-        if (![item.citation, webHost(item.source!), 'source', 'link'].includes(link[1].trim())) words = link[1].trimEnd() + ' ';
+        const name = link[1].trim();
+        if (!['', item.citation.toLowerCase(), webHost(item.source!), 'source', 'link'].includes(name.toLowerCase())) words = name + ' ';
       }
     }
     if (start < previous) continue;

@@ -8340,7 +8340,7 @@ test('verified connector citations open recorded sources without guessing provid
     const w = window as any;
     const sources = ['calendar:event/e1@updated/2026-10-16T10:00:00.123Z', 'mail:message/m1@history/9', 'drive:file/f1@version/3',
       'https://www.python.org/downloads/', 'https://docs.python.org/3/'];
-    const text = `😀 Meeting \`${sources[0]}\`. Mail ${sources[1]}. File [Document](${sources[2]}). Latest **[3.14.7](${sources[3]})**, see [docs.python.org](${sources[4]}).`;
+    const text = `😀 Meeting \`${sources[0]}\`. Mail ${sources[1]}. File [Document](${sources[2]}). Latest **[3.14.7](${sources[3]})**, see [notes [Docs.python.org](${sources[4]})].`;
     w.turns[0] = {...w.turns[0], chunks: [text], sources, citations: sources,
       citation_details: {omitted: 0, references: sources.map(citation => ({start: text.indexOf(citation), end: text.indexOf(citation) + citation.length, citation, source: citation, reason: null}))}};
     w.view.update('one', [...w.turns], false);
@@ -8348,7 +8348,7 @@ test('verified connector citations open recorded sources without guessing provid
   const answer = page.locator('.chat-answer');
   await expect(answer.getByRole('link')).toHaveCount(5);
   // The words of a link stay in the answer, unless they only name the source.
-  await expect(answer).toHaveText(`😀 Meeting Connector source 1. Mail Connector source 2. File Document Connector source 3. Latest 3.14.7 Web source 4 (www.python.org), see Web source 5 (docs.python.org).`);
+  await expect(answer).toHaveText(`😀 Meeting Connector source 1. Mail Connector source 2. File Document Connector source 3. Latest 3.14.7 Web source 4 (www.python.org), see [notes Web source 5 (docs.python.org)].`);
   await answer.getByRole('link', {name: `Connector source 2`}).click();
   await expect(page.getByRole('dialog', {name: `Connector source 2`})).toContainText('mail:message/m1@history/9');
   await expect(page.getByRole('dialog', {name: `Connector source 2`})).toContainText('It is not the current item.');
