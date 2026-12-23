@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from scripts import content_database_launcher as selection
 from workspaces.firecracker import ProviderDenied
+from workspaces.operator_records import digest
 from workspaces.test_demo_runtime import demo_runtime
 
 
@@ -134,7 +135,38 @@ class ContentSelectionTests(TestCase):
             with self.assertRaises(ProviderDenied):selection.configured_content_launcher(root, service_uid=88)
             value = dict(schema=True, service='content-service', runtime_profile='/private/profile',
                 profile_sha256='a'*64, binding={}, operator='operator', service_uid=88)
-            marker = dict(schema=1, service='content-service', launch_sha256=selection.digest(value))
+            marker = dict(schema=1, service='content-service', launch_sha256=digest(value))
             with patch.object(selection, 'read_root_record', side_effect=[value, marker]):
                 (root/'content-service.postgresql-required.json').touch()
                 with self.assertRaises(ProviderDenied):selection.configured_content_launcher(root, service_uid=88)
+        from scripts import current_leaf_database_launcher as leaf
+        from scripts import node_process_launcher as node_launcher
+        with TemporaryDirectory() as directory:
+            other = Path(directory)
+            # Content and leaf refuse non-root callers before checking for missing pins; node allows missing pins.
+            with patch.object(selection.os, 'geteuid', return_value=1000), \
+                    self.assertRaises(ProviderDenied):
+                selection.configured_content_launcher(other, service_uid=88)
+            with patch.object(leaf.os, 'geteuid', return_value=1000), \
+                    self.assertRaises(ProviderDenied):
+                leaf.configured_browser_launcher(other, service_uid=0, required=False)
+            with patch.object(leaf.os, 'geteuid', return_value=0):
+                self.assertIsNone(leaf.configured_browser_launcher(other, service_uid=0, required=False))
+                (other / 'pins').mkdir()
+                leaf_pin = dict(schema=1, service='browser-execution', runtime_profile='/private/profile',
+                    profile_sha256='a'*64, binding={}, operator='operator:alice', service_uid=0)
+                leaf_marker = dict(schema=1, service='browser-execution', launch_sha256=digest(leaf_pin))
+                (other / 'pins/browser-execution-database.json').touch()
+                (other / 'browser-execution.postgresql-required.json').touch()
+                failing_launcher = Mock(side_effect=ValueError('boom'))
+                with patch.object(leaf, 'read_root_record', side_effect=[leaf_pin, leaf_marker]), \
+                        self.assertRaises(ProviderDenied):
+                    leaf._configured(other, 'browser-execution', service_uid=0, required=True,
+                        launcher=failing_launcher)
+                failing_launcher.assert_called_once_with(leaf_pin, service_uid=0)
+            with patch.object(node_launcher.os, 'geteuid', return_value=1000):
+                self.assertIsNone(node_launcher.configured_node_process_launcher(other, service_uid=99))
+            (other / 'pins/node-process-database.json').write_text('{}')
+            with patch.object(node_launcher.os, 'geteuid', return_value=0), \
+                    self.assertRaises(ProviderDenied):
+                node_launcher.configured_node_process_launcher(other, service_uid=99)

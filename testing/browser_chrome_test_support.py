@@ -60,9 +60,10 @@ def load_relay(name='guest_browser_relay'):
         exec(compile(text, str(RELAY_PATH), 'exec'), module.__dict__)  # noqa: S102  # loads relay.py for tests
     except BaseException:
         del sys.modules[name]
+        raise
+    finally:
         if loaded_overlay:
             sys.modules.pop('browser_relay_overlay', None)
-        raise
     return module
 
 

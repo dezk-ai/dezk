@@ -3,10 +3,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import os
 from pathlib import Path
-import re
 
-from workspaces.alert_selection import actor
-from workspaces.operator_records import digest
+from scripts.service_database_launcher import read_launch_selection
 from workspaces.content_database import ContentConnectionFactory
 from workspaces.errors import ProviderDenied
 from workspaces.network_observation_selection import absolute_syntax
@@ -44,31 +42,17 @@ def configured_content_launcher(state, *, service_uid):
 
     A root without the pin and its marker refuses (ADR 0198).
     """
-    try:
-        if os.geteuid() != 0 or type(service_uid) is not int or not 0 < service_uid < 2**32 - 1:
-            raise ValueError
-        state = absolute_syntax(str(state))
-        pin = state / 'pins/content-service-database.json'
-        required = state / 'content-service.postgresql-required.json'
-        present = (os.path.lexists(pin), os.path.lexists(required))
-        if present == (False, False):
-            raise ProviderDenied(MISSING)
-        if present != (True, True):
-            raise ValueError
-        value, marker = read_root_record(pin), read_root_record(required)
-        fields = {'schema', 'service', 'runtime_profile', 'profile_sha256', 'binding', 'operator', 'service_uid'}
-        if (type(value) is not dict or set(value) != fields
-                or type(value['schema']) is not int or value['schema'] != 1
-                or value['service'] != 'content-service'
-                or type(value['service_uid']) is not int or value['service_uid'] != service_uid
-                or type(value['profile_sha256']) is not str
-                or not re.fullmatch('[a-f0-9]{64}', value['profile_sha256'])
-                or type(value['binding']) is not dict
-                or type(marker) is not dict or type(marker.get('schema')) is not int
-                or marker != dict(schema=1, service='content-service', launch_sha256=digest(value))):
-            raise ValueError
-        actor(value['operator'])
-        return ContentDatabaseLauncher(absolute_syntax(value['runtime_profile']), value['profile_sha256'],
-                                       value['binding'], service_uid)
-    except (OSError, ValueError, TypeError, KeyError):
-        raise ProviderDenied(REFUSAL) from None
+    if type(service_uid) is not int or not 0 < service_uid < 2**32 - 1:
+        raise ProviderDenied(REFUSAL)
+    value = read_launch_selection(
+        state,
+        refusal=REFUSAL,
+        service='content-service',
+        missing_error=MISSING,
+        service_uid=service_uid,
+        require_pin_uid=True,
+        read_record=read_root_record,
+        geteuid=os.geteuid,
+    )
+    return ContentDatabaseLauncher(absolute_syntax(value['runtime_profile']), value['profile_sha256'],
+                                   value['binding'], service_uid)

@@ -5,15 +5,12 @@ with its class."""
 from contextlib import contextmanager, ExitStack
 import os
 
-from workspaces.alert_selection import actor, sha
-from workspaces.operator_records import canonical, digest
+from scripts.service_database_launcher import read_launch_selection
+from workspaces.boot_identity import same_binding
 from workspaces.browser_execution_database import BrowserConnectionFactory
 from workspaces.errors import ProviderDenied
 from workspaces.network_observation_selection import absolute_syntax
-from workspaces.runtime_postgresql_profile import (
-    read_root_record, protect_service_profile, service_profile_binding,
-)
-from workspaces.boot_identity import same_binding
+from workspaces.runtime_postgresql_profile import protect_service_profile, read_root_record, service_profile_binding
 
 REFUSAL = 'Exact current leaf database selection required.'
 
@@ -63,28 +60,23 @@ class LeafLauncher:
 
 
 def _configured(state, service, *, service_uid, required, launcher=LeafLauncher):
+    if (type(service_uid) is not int or not 0 <= service_uid < 2**31
+            or type(required) is not bool or (service == 'browser-execution' and service_uid != 0)):
+        raise ProviderDenied(REFUSAL)
+    value = read_launch_selection(
+        state,
+        refusal=REFUSAL,
+        service=service,
+        allow_missing=not required,
+        require_binding=False,
+        service_uid=service_uid,
+        require_pin_uid=True,
+        read_record=read_root_record,
+        geteuid=os.geteuid,
+    )
+    if value is None:
+        return None
     try:
-        if (os.geteuid() != 0 or type(service_uid) is not int or not 0 <= service_uid < 2**31
-                or type(required) is not bool or service == 'browser-execution' and service_uid != 0):
-            raise ValueError
-        state = absolute_syntax(str(state))
-        pin = state / 'pins' / (service + '-database.json')
-        marker = state / (service + '.postgresql-required.json')
-        present = os.path.lexists(pin), os.path.lexists(marker)
-        if present == (False, False) and not required:
-            return None
-        if present != (True, True):
-            raise ValueError
-        value = read_root_record(pin)
-        fields = {'schema', 'service', 'runtime_profile', 'profile_sha256', 'binding', 'operator', 'service_uid'}
-        if (type(value) is not dict or set(value) != fields or type(value['schema']) is not int
-                or value['schema'] != 1 or value['service'] != service
-                or type(value['service_uid']) is not int or value['service_uid'] != service_uid):
-            raise ValueError
-        actor(value['operator']); sha(value['profile_sha256'])
-        absolute_syntax(value['runtime_profile'])
-        if canonical(read_root_record(marker)) != canonical(dict(schema=1, service=service, launch_sha256=digest(value))):
-            raise ValueError
         return launcher(value, service_uid=service_uid)
     except (OSError, ValueError, TypeError, KeyError, ProviderDenied):
         raise ProviderDenied(REFUSAL) from None
