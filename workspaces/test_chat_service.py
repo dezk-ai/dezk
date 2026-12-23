@@ -3128,3 +3128,19 @@ class RoomFileAuditInputTests(TestCase):
             edge.release_stream.assert_called_once_with('reserved-slot')
 
         asyncio.run(_verify_open_cancel())
+        # ADR 0316 section 8: so is a goal decision whose identifiers or totals are not well formed.
+        from .bot_gateway import BotGateway
+        client, sent, gateway = Mock(), [], BotGateway.__new__(BotGateway)
+        gateway.content = lambda request: sent.append(request) or {'changed': True}
+        owner, good = {'owner': {'tenant': str(uuid4()), 'subject': str(uuid4())}}, {
+            'conversation': str(uuid4()), 'goal': str(uuid4()), 'decision': 'resume', 'runs': 20, 'budget_micros': 5}
+        for wrong in ({'conversation': 'free text'}, {'goal': 'free text'}, {'decision': 'edit'}, {'decision': 'start'},
+                      {'runs': '20'}, {'budget_micros': True}):
+            with self.subTest(wrong=wrong), self.assertRaises(ProviderDenied):
+                audited_call(client, owner, 'goal_decide', {**good, **wrong}, call)
+        self.assertEqual((client.mock_calls, call.mock_calls), ([], []))
+        gateway.goal_decide('cookie', **good)
+        start = {**good, 'decision': 'start'}
+        del start['runs'], start['budget_micros']
+        gateway.goal_decide('cookie', **start)
+        self.assertEqual(sent, [{'action': 'goal_decide', 'cookie': 'cookie', **values} for values in (good, start)])

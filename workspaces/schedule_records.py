@@ -108,13 +108,14 @@ class ScheduleOperation(Enum):
     # A resume names a new authority, because one that ended never stands again.
     AGENT_GOAL_RESUME_UPDATE = (
         "UPDATE agent_goals SET state='active',reason=NULL,idle=0,limits=%s,next_run=%s,authority=%s,"
-        'authority_digest=NULL WHERE id=%s AND state=%s AND runs=%s AND spent_micros=%s')
+        'authority_digest=NULL WHERE id=%s AND tenant=%s AND subject=%s AND state=%s AND runs=%s AND spent_micros=%s')
     AGENT_GOAL_CLEAR_UPDATE = (
         "UPDATE agent_goals SET state='cleared',reason='cleared-by-member',next_run=NULL,ended=%s "
         'WHERE id=%s AND tenant=%s AND subject=%s AND ended IS NULL')
     # The stop request of a cleared goal's run; the owner's host ends the job.
     AGENT_GOAL_RUN_STOP_UPDATE = (
-        "UPDATE agent_jobs SET outcome='canceled-by-member' WHERE goal=%s AND ended IS NULL AND outcome IS NULL")
+        "UPDATE agent_jobs SET outcome='canceled-by-member' WHERE goal=%s AND tenant=%s AND subject=%s "
+        'AND ended IS NULL AND outcome IS NULL')
     # Only a goal that the member did not confirm yet can be confirmed; its first run is due at once.
     AGENT_GOAL_CONFIRM_UPDATE = (
         "UPDATE agent_goals SET state='active',next_run=%s WHERE id=%s AND tenant=%s AND subject=%s "

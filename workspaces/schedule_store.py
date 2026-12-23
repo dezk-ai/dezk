@@ -782,7 +782,8 @@ class ScheduleStore:
                 raise ProviderDenied('Goal limit.')
             return self.records.execute(ScheduleOperation.AGENT_GOAL_RESUME_UPDATE, (
                 json.dumps(limits, sort_keys=True, separators=(',', ':')), time.time() if now is None else now,
-                str(uuid4()), row['id'], row['state'], row['runs'], row['spent_micros'])).rowcount == 1
+                str(uuid4()), row['id'], owner['tenant'], owner['subject'], row['state'], row['runs'],
+                row['spent_micros'])).rowcount == 1
 
     @stored()
     def agent_goal_clear(self, owner, goal, now=None):
@@ -793,7 +794,8 @@ class ScheduleStore:
             if self.records.execute(ScheduleOperation.AGENT_GOAL_CLEAR_UPDATE, (
                     time.time() if now is None else now, goal, owner['tenant'], owner['subject'])).rowcount != 1:
                 return False
-            self.records.execute(ScheduleOperation.AGENT_GOAL_RUN_STOP_UPDATE, (goal,))
+            self.records.execute(ScheduleOperation.AGENT_GOAL_RUN_STOP_UPDATE, (
+                goal, owner['tenant'], owner['subject']))
         return True
 
     @stored()
