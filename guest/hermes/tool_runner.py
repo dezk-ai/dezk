@@ -340,12 +340,12 @@ class ToolRunner:
         # The bridge's host calls name this one call, as they name a pending call of the Hermes loop.
         self.bridge.hold_call({'id': call_id, 'name': name, 'arguments': frame['arguments']}, frame['round'])
         outcome = {}
-        call_env = _overlay.prepare_call_env(self) if _overlay is not None else None
 
         def work():
             with self.lock:
                 self.running = (call_id, threading.get_ident())
             try:
+                call_env = _overlay.prepare_call_env(self) if _overlay is not None else None
                 with (_overlay.call_env_scope(call_env) if (_overlay is not None and call_env) else nullcontext()):
                     # ADR 0292: a room computer is text-only, so no host tool is registered in Hermes there;
                     # the host relays room.skill.run here only so the bridge can stream its files.

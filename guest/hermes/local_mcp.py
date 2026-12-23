@@ -89,6 +89,8 @@ def load_server_specs(path=CONFIG_PATH):
             if set(entry) != {"command"}:
                 raise LocalMCPError("Local MCP server configuration is invalid.")
             env = ()
+        if "command" not in entry:
+            raise LocalMCPError("Local MCP server configuration is invalid.")
         command = entry["command"]
         if (not isinstance(command, list) or not 1 <= len(command) <= MAX_COMMAND_PARTS
                 or any(not isinstance(part, str) or not part or "\x00" in part

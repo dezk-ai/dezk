@@ -265,6 +265,11 @@ class DesktopBrowserPackagingTests(TestCase):
         from scripts.package_desktop_browser import repository_commercial
         from scripts.package_hermes_guest import COMPONENT, HERMES, guest_sources, hermes_files, write
         from workspaces.extensions import Registry
+        source = (REPOSITORY / 'scripts/build_desktop_image_2604.sh').read_text()
+        self.assertIn('python3 scripts/package_hermes_guest.py --repository "$project" > /dev/null\n', source)
+        self.assertIn('python3 scripts/package_hermes_guest.py --repository "$project" --output '
+                      '"$root/opt/agent-platform/guest/hermes"\n', source)
+        self.assertNotIn('cp guest/hermes/', source)
         community = hermes_files(REPOSITORY, commercial=False)
         self.assertEqual(sorted(community), guest_sources(REPOSITORY))
         for name, data in community.items():

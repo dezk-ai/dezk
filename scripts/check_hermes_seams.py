@@ -28,7 +28,7 @@ SEAMS = 'guest/hermes/seams.py'
 
 
 def edition_seams(repository=ROOT):
-    """The seams module of the tree's edition. ``seams.py`` holds only data, so this runs no other guest code."""
+    """The seams module of the tree's edition. Runs only ``seams.py`` and, when present, ``hermes_overlay.py``."""
     files = hermes_files(repository)
     overlay_key = 'guest/hermes/hermes_overlay.py'
     module = ModuleType('guest_hermes_edition_seams')
