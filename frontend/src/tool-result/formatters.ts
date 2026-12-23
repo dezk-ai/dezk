@@ -50,7 +50,14 @@ export function toolIconKind(name: string): ToolChipIcon {
 export function inferResultStatus(text: string): 'success' | 'error' {
   if (!text) return 'success';
   const parsed = parseJsonRecord(text);
-  if (parsed && (parsed.error || parsed.success === false || parsed.ok === false)) {
+  if (parsed && (
+    parsed.error
+    || parsed.success === false
+    || parsed.ok === false
+    || parsed.outcome === 'refused'
+    || parsed.outcome === 'failed'
+    || parsed.outcome === 'denied'
+  )) {
     return 'error';
   }
   return 'success';

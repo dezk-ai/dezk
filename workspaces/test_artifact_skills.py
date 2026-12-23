@@ -1,4 +1,5 @@
 """Artifact behavior checks; these do not qualify a guest or workstation grant."""
+import base64
 import csv
 import datetime
 import hashlib
@@ -844,9 +845,14 @@ class ArtifactSkillsTests(unittest.TestCase):
                 from PIL import Image
                 report = helper('create-and-deliver-documents', 'documents.py').check(Path(folder) / 'themed.docx', Path(folder) / 'sheets')
                 self.assertEqual((report['pages'], report['problems']), (2, []))
-                for sheet in report['sheets']:  # Within the vision_analyze limits of ADR 0238.
-                    self.assertLessEqual(Path(sheet).stat().st_size, 256 * 1024)
+                for sheet in report['sheets']:  # Within the vision_analyze limits of ADR 0238 (<= 256 KiB base64).
+                    raw = Path(sheet).read_bytes()
+                    self.assertLessEqual(len(raw), 180 * 1024)
+                    self.assertLessEqual(len(base64.b64encode(raw)), 256 * 1024)
                     self.assertLessEqual(max(Image.open(sheet).size), 1024)
+                skill_text = (ROOT / 'create-and-deliver-documents' / 'SKILL.md').read_text()
+                self.assertIn('only `.docx` is supported', skill_text)
+                self.assertIn('conversion, visual-review, and delivery status', skill_text)
                 self.assertIn('14,600', [item['number'] for item in report['numbers']])
                 # Live run, Haiku: an SVG drawn with its own names is reported, so the names go in labels.
                 build = helper('diagrams', 'diagrams.py').build
