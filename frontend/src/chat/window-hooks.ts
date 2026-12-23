@@ -195,8 +195,8 @@ function installReadHooks(ctx: ChatContext): void {
     if (response.status === 403 && response.headers.get('X-CSRF-Failure') !== '1'
         && !contentType.includes('application/json') && !state.stopped && !signal?.aborted) {
       rejectSharedChatToken(sent);
-      state.token = '';
-      await ctx.transport.authorize();
+      if (state.token === sent) state.token = '';
+      if (!state.token) await ctx.transport.authorize();
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       if (state.stopped) throw new Error('Listen is unavailable. Reload this page.');
       response = await send();

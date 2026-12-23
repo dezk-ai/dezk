@@ -28,7 +28,7 @@ export function startActivity(csrf: string, target: Window = window, every = INT
       .then(() => { last = sent; })
       .catch((err: ClientError) => {
         if (err?.signedOut) stopped = true;
-        else last = sent - every + Math.min(every, 30_000);
+        else last = Date.now() - every + Math.min(every, 30_000);
       })
       .finally(() => { sending = false; });
   };

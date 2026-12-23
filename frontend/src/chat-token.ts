@@ -46,6 +46,9 @@ export function sharedChatAuthorize(loader: () => Promise<ChatAuthorization>): P
     if (gen !== sharedGen) return sharedChatAuthorize(loader);
     if (typeof result.csrf === 'string' && result.csrf) sharedChatToken = result.csrf;
     return result;
+  }, error => {
+    if (session === sharedSession && gen !== sharedGen) return sharedChatAuthorize(loader);
+    throw error;
   }).finally(() => {
     if (sharedFlight === flight) {
       sharedFlight = null;
@@ -65,20 +68,22 @@ export function authorizeChatToken(
   {onWait, max429 = 10, max5xx = 20}: {onWait?: () => void; max429?: number; max5xx?: number} = {},
 ): Promise<ChatAuthorization> {
   if (onWait) sharedWaiters.add(onWait);
-  const session = sharedSession;
   const zone = browserTimeZone();
   const body = zone ? {timezone: zone} : {};
   const notify = () => { for (const waiter of sharedWaiters) waiter(); };
-  return sharedChatAuthorize(() => retry(
-    () => post<ChatAuthorization>('/chat/authorize', pageCsrf() || fallbackCsrf, {authorization: true, body}),
-    {
-      // Stop retrying once clearSharedChatToken() runs (e.g. sign-out or teardown).
-      active: () => session === sharedSession,
-      delay: (error, attempts) => {
-        if (error.status === 429 && attempts < max429) { notify(); return 1000; }
-        if ((error.status || 0) >= 500 && attempts < max5xx) { notify(); return 3000; }
-        return null;
+  return sharedChatAuthorize(() => {
+    const gen = sharedGen;
+    return retry(
+      () => post<ChatAuthorization>('/chat/authorize', pageCsrf() || fallbackCsrf, {authorization: true, body}),
+      {
+        // Stop retrying after a sign-out, and after a refusal: a newer authorization then replaces this one.
+        active: () => gen === sharedGen,
+        delay: (error, attempts) => {
+          if (error.status === 429 && attempts < max429) { notify(); return 1000; }
+          if ((error.status || 0) >= 500 && attempts < max5xx) { notify(); return 3000; }
+          return null;
+        },
       },
-    },
-  ));
+    );
+  });
 }

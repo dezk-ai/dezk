@@ -66,9 +66,12 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
       if (error.signedOut) { ops.signedOut(); throw error; }
       if (error.status === 403 && refresh) {
         rejectSharedChatToken(token);
-        state.token = '';
-        if (activityRead) await waitForActivityAuthorization(signal);
-        else await authorize();
+        // A late refusal of a token that is already replaced keeps the newer one.
+        if (state.token === token) state.token = '';
+        if (!state.token) {
+          if (activityRead) await waitForActivityAuthorization(signal);
+          else await authorize();
+        }
         return request<T>(action, body, false, signal, onResponse);
       }
       throw Object.assign(new Error(chatFailure(error.status)), {status: error.status});
