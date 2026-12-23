@@ -159,6 +159,10 @@ def _default_model_display_name(model_id):
     return label[:64]
 
 
+def _managed_suffixed_name(base, suffix=' (Managed)'):
+    return f'{base[:64 - len(suffix)]}{suffix}'
+
+
 def _available_managed_display_name(organization, model_id):
     base = _default_model_display_name(model_id)
     used = {
@@ -168,11 +172,16 @@ def _available_managed_display_name(organization, model_id):
     }
     if base not in used:
         return base
-    suffix = ' (Managed)'
-    candidate = f'{base[:64 - len(suffix)]}{suffix}'
+    candidate = _managed_suffixed_name(base)
     if candidate not in used:
         return candidate
+    for index in range(2, 100):
+        numbered = _managed_suffixed_name(base, f' (Managed {index})')
+        if numbered not in used:
+            return numbered
     return MANAGED_ENDPOINT_DISPLAY_NAME
+
+
 TOKEN_PREFIX = 'dezk_gw_'
 MIN_KEY_BYTES, MAX_KEY_BYTES = 20, 512
 HANDOFF_SESSION_KEY = '_managed_ai_connect_handoff'
@@ -442,17 +451,23 @@ def connect(
                 models_changed = True
             else:
                 existing_name = (ep.display_name or '').strip()
-                auto_names = {'', MANAGED_ENDPOINT_DISPLAY_NAME, _default_model_display_name(ep.model)}
-                needs_name_upgrade = existing_name in ('', MANAGED_ENDPOINT_DISPLAY_NAME)
+                prev_default = _default_model_display_name(ep.model)
+                auto_names = {
+                    '',
+                    MANAGED_ENDPOINT_DISPLAY_NAME,
+                    prev_default,
+                    _managed_suffixed_name(prev_default),
+                }
+                target_name = _available_managed_display_name(org, chosen_model)
+                needs_name_upgrade = (
+                    existing_name in ('', MANAGED_ENDPOINT_DISPLAY_NAME)
+                    and target_name != existing_name
+                )
                 if (not ep.enabled or ep.kind != ModelEndpoint.Kind.OPENAI or ep.base_url != origin
                         or ep.model != chosen_model or ep.key_id != active_version.pk or needs_name_upgrade):
                     context_tokens = ep.context_tokens or DEFAULT_CONTEXT_TOKENS
                     max_output = min(ep.max_output_tokens or DEFAULT_MAX_OUTPUT_TOKENS, context_tokens - 1)
-                    revised_name = (
-                        _available_managed_display_name(org, chosen_model)
-                        if existing_name in auto_names
-                        else ep.display_name
-                    )
+                    revised_name = target_name if existing_name in auto_names else ep.display_name
                     ep = model_endpoints.revise_model_endpoint(
                         member,
                         ep,
