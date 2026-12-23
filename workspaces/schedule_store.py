@@ -786,12 +786,13 @@ class ScheduleStore:
                 row['spent_micros'])).rowcount == 1
 
     @stored()
-    def agent_goal_clear(self, owner, goal, now=None):
+    def agent_goal_clear(self, owner, goal, now=None, proposed=False):
         """The member ends a goal of their own that has not ended, and its active run gets a stop request in the
-        same transaction. Return whether it changed."""
+        same transaction. With ``proposed``, only a goal that never started ends. Return whether it changed."""
         owner, goal = self._owner(owner), _uuid(goal, 'goal')
         with self.records.transaction():
-            if self.records.execute(ScheduleOperation.AGENT_GOAL_CLEAR_UPDATE, (
+            if self.records.execute(ScheduleOperation.AGENT_GOAL_DECLINE_UPDATE if proposed
+                                    else ScheduleOperation.AGENT_GOAL_CLEAR_UPDATE, (
                     time.time() if now is None else now, goal, owner['tenant'], owner['subject'])).rowcount != 1:
                 return False
             self.records.execute(ScheduleOperation.AGENT_GOAL_RUN_STOP_UPDATE, (

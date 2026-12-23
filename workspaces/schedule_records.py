@@ -112,6 +112,8 @@ class ScheduleOperation(Enum):
     AGENT_GOAL_CLEAR_UPDATE = (
         "UPDATE agent_goals SET state='cleared',reason='cleared-by-member',next_run=NULL,ended=%s "
         'WHERE id=%s AND tenant=%s AND subject=%s AND ended IS NULL')
+    # A decline from a page that is out of date never ends a goal that started.
+    AGENT_GOAL_DECLINE_UPDATE = AGENT_GOAL_CLEAR_UPDATE + " AND state='proposed'"
     # The stop request of a cleared goal's run; the owner's host ends the job.
     AGENT_GOAL_RUN_STOP_UPDATE = (
         "UPDATE agent_jobs SET outcome='canceled-by-member' WHERE goal=%s AND tenant=%s AND subject=%s "
