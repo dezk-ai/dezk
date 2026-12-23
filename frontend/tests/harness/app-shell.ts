@@ -461,10 +461,11 @@ export async function speakerColours(message: import('@playwright/test').Locator
   });
 }
 
-// ADR 0178 test 27. Each scheme's own surfaces, from home.css (Graphite) and appearance.css (the other six schemes).
+// ADR 0178 test 27. Each scheme's own surfaces, from home.css (Graphite) and appearance.css (the other seven schemes).
 // A visible element painted with a surface of another scheme has not followed the member's choice.
 export const SCHEME_SURFACES: Record<string, string[]> = {
   dark: ['#09090b', '#111114', '#1b1b20', '#121215', '#1c1c21', '#24242b', '#1e1e24', '#0a0a0c', '#0e0e11', '#070709', '#131a29', '#050506', '#0b0b0e', '#0d0d10', '#0a0a0d'],
+  light: ['#f7f7f8', '#f5f5f7', '#f2f2f5', '#f3f3f5', '#ebebef', '#e2e2e8', '#e8e8ee', '#fafafa', '#f9f9fb', '#f0f0f3', '#ecf2fe', '#f0f0f4', '#f8f8fa'],
   graphite: ['#0e1013', '#15181d', '#1d2128', '#232830', '#2b313a', '#202731', '#0b0d10', '#111418'],
   daylight: ['#eceff2', '#e2e6eb', '#f7f8fa', '#e0e8ee', '#e6eaee', '#dce2e8', '#d3e3ea', '#f1f3f5', '#d9e8ee', '#e4e8ec'],
   paper: ['#ece6da', '#e3dccd', '#f5f0e6', '#e4ddcc', '#e8e1d3', '#ddd5c4', '#dcd8c4', '#f0ebe0', '#d8e0d6', '#e6dfd2'],
@@ -472,9 +473,9 @@ export const SCHEME_SURFACES: Record<string, string[]> = {
   dusk: ['#1f2227', '#262a31', '#24282e', '#2a2e35', '#2d333c', '#2b3037', '#333840', '#2f3b47', '#1b1e22', '#293843', '#1a1d21'],
   contrast: ['#111821', '#263241', '#243552', '#101820', '#1a2440', '#172849'],
 };
-export const SCHEME_BACKGROUND: Record<string, string> = {dark: '#000000', graphite: '#0e1013', daylight: '#eceff2', paper: '#ece6da', sage: '#e6ebe6', dusk: '#1f2227', contrast: '#000000'};
-// The seven schemes and the names a member sees in Preferences.
-export const SCHEMES = [['dark', 'Dark'], ['graphite', 'Graphite'], ['daylight', 'Daylight'], ['paper', 'Paper'], ['sage', 'Sage'], ['dusk', 'Dusk'], ['contrast', 'High Contrast']] as const;
+export const SCHEME_BACKGROUND: Record<string, string> = {dark: '#000000', light: '#ffffff', graphite: '#0e1013', daylight: '#eceff2', paper: '#ece6da', sage: '#e6ebe6', dusk: '#1f2227', contrast: '#000000'};
+// The eight schemes and the names a member sees in Preferences.
+export const SCHEMES = [['dark', 'Dark'], ['light', 'Light'], ['graphite', 'Graphite'], ['daylight', 'Daylight'], ['paper', 'Paper'], ['sage', 'Sage'], ['dusk', 'Dusk'], ['contrast', 'High Contrast']] as const;
 export const rgbOf = (hex: string) => [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16));
 export const cssRgb = (hex: string) => `rgb(${rgbOf(hex).join(', ')})`;
 

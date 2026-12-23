@@ -10,8 +10,8 @@ from django.views.decorators.http import require_POST
 from .views import selected
 
 
-# ADR 0178: the closed colour schemes; Dark is the default and Graphite remains available.
-THEMES = ('dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast')
+# ADR 0178: the closed colour schemes; Dark is the default, Light is its modern light counterpart, and Graphite remains available.
+THEMES = ('dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast')
 # Owner, 2026-11-03: the Focus layout is retired, so the page has one wide layout. A page from
 # before still sends 'focus'; it is accepted and saved as 'workspace', so no client breaks. A stored
 # 'focus' needs no migration: the bootstrap and the page read every row as 'workspace'.

@@ -169,7 +169,7 @@ function contrast(foreground: string, background: string) {
 
 test('About is readable on a phone in each colour scheme', async ({page}) => {
   await page.setViewportSize({width: 390, height: 780});
-  for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+  for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
     const data = bootstrap();
     data.member.appearance.theme = theme;
     await page.unrouteAll({behavior: 'ignoreErrors'});

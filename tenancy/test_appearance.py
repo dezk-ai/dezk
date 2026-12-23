@@ -18,11 +18,11 @@ class AppearanceTests(TestCase):
 
 
     def test_each_scheme_is_accepted_and_an_unknown_scheme_is_refused(self):
-        """ADR 0178: seven closed schemes with Dark as default, and the first page paint carries the saved one."""
+        """ADR 0178: eight closed schemes with Dark as default, and the first page paint carries the saved one."""
         self.client.force_login(self.user)
         self.assertEqual(self.member.appearance_theme, 'dark')
         self.assertEqual(self.client.get(reverse('api-bootstrap')).json()['member']['appearance']['font'], 'system')
-        for theme, colour in (('dark', '#000000'), ('graphite', '#0e1013'), ('daylight', '#eceff2'),
+        for theme, colour in (('dark', '#000000'), ('light', '#ffffff'), ('graphite', '#0e1013'), ('daylight', '#eceff2'),
                               ('paper', '#ece6da'), ('sage', '#e6ebe6'), ('dusk', '#1f2227'), ('contrast', '#000000')):
             with self.subTest(theme=theme):
                 response = self.client.post(self.url, data=json.dumps({'theme': theme, 'layout': 'workspace'}),

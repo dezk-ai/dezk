@@ -1638,7 +1638,7 @@ test('the Computer tab opens first, and many routines cannot bury Skills in the 
 });
 
 test('every scheme keeps chat and bot navigation in the viewport', async ({page}) => {
-  for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'] as const) {
+  for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'] as const) {
     const data = bootstrap();
     data.member.appearance = {theme, layout: 'workspace', url: '/account/appearance'};
     for (const width of [1280, 375]) {
@@ -2008,7 +2008,7 @@ test('alert history filters severity and unread state across older pages', async
   await history.getByRole('button', {name: 'Older alerts'}).click();
   await history.getByRole('button', {name: 'Critical'}).click();
   await expect(history.locator('.alert-history-item.critical')).toHaveCount(1);
-  for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+  for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
     const colors = await history.evaluate((element, theme) => {
       document.documentElement.dataset.theme = theme;
       const critical = element.querySelector('.alert-history-item.critical')!;
@@ -6289,7 +6289,7 @@ test('the Files status chip says the computer is restarting and holds its start 
   await expect(rail.getByRole('button', {name: 'Refresh'})).toBeEnabled();
 });
 
-for (const [theme, label] of [['dark', 'Dark'], ['graphite', 'Graphite'], ['daylight', 'Daylight'], ['paper', 'Paper'], ['sage', 'Sage'], ['dusk', 'Dusk'], ['contrast', 'High Contrast']] as const)
+for (const [theme, label] of [['dark', 'Dark'], ['light', 'Light'], ['graphite', 'Graphite'], ['daylight', 'Daylight'], ['paper', 'Paper'], ['sage', 'Sage'], ['dusk', 'Dusk'], ['contrast', 'High Contrast']] as const)
 test(`computer restart progress and results are readable in the ${label} scheme`, async ({page}) => {
   const data = bootstrap();
   data.member.appearance = {theme, layout: 'workspace', url: '/account/appearance'};
@@ -12207,7 +12207,7 @@ test('bot sidebar phone menus preserve navigation and shared/default action limi
   await expect(page.locator('#chat-bot-edit').getByRole('textbox', {name: 'Agent name'})).toHaveCount(0);
 });
 
-for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
   test(`agent sidebar keeps ${theme} styling, text preferences, and long names`, async ({page}) => {
     const longName = 'Customer Research and Competitive Intelligence';
     const sizes = [90, 100, 110, 125, 140];
@@ -12996,7 +12996,7 @@ print("<b>not bold</b>")
 ***
 `;
 
-for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a Markdown file previews as a document in the ${theme} scheme`, async ({page}) => {
+for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a Markdown file previews as a document in the ${theme} scheme`, async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   const requested: string[] = [];
   page.on('request', request => {if (request.url().startsWith('https://example.com')) requested.push(request.url());});
@@ -13287,7 +13287,7 @@ test('a live refresh keeps the drawn image, and a changed diagram keeps it until
   await expect(box().locator('img')).toHaveCount(1);
 });
 
-for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a diagram takes the ${theme} scheme's colours`, async ({page}) => {
+for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a diagram takes the ${theme} scheme's colours`, async ({page}) => {
   const {doc} = await openDiagrams(page, () => `\`\`\`mermaid\n${flowchart}\n\`\`\`\n`, {theme});
   const image = doc.locator('.md-diagram img');
   await expect(doc.locator('.md-diagram')).toHaveAttribute('data-state', 'drawn');
@@ -13358,7 +13358,7 @@ async function openOffice(page: Page, name: string, body: () => Buffer, {theme =
   return {preview, chunks, calls, outside};
 }
 
-for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a workbook previews in the Files viewer in the ${theme} scheme`, async ({page}) => {
+for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a workbook previews in the Files viewer in the ${theme} scheme`, async ({page}) => {
   const book = await budgetWorkbook();
   const {preview, chunks, outside} = await openOffice(page, 'budget.xlsx', () => book, {theme});
   const grid = preview.getByRole('region', {name: 'Sheet Budget'});
@@ -15809,7 +15809,7 @@ test('the admin assistant hides the bot\'s workspace chips and model line, and a
 });
 
 // The owner (2026-10-23): the shared routine item keeps its contrast in every theme, for a bot and an assistant.
-test('the shared routine item keeps its contrast in all seven themes, for bot and assistant routines', async ({page}) => {
+test('the shared routine item keeps its contrast in all eight themes, for bot and assistant routines', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   const data = bootstrap();
   data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
@@ -15833,7 +15833,7 @@ test('the shared routine item keeps its contrast in all seven themes, for bot an
       return 'rgb(255, 255, 255)';
     };
     const out: [string, string, number][] = [];
-    for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+    for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
       document.documentElement.dataset.theme = theme;
       for (const part of ['summary', '.routine-when', '.routine-line', '.routine-paused', '.routine-buttons button:not(:disabled)',
         '.routine-delete-trigger', '.routine-note']) {
@@ -15853,7 +15853,7 @@ test('the shared routine item keeps its contrast in all seven themes, for bot an
   expect(bot.length).toBeGreaterThanOrEqual(30);
   expect(assistant.length).toBeGreaterThanOrEqual(36);
   for (const [theme, part, value] of [...bot, ...assistant]) expect(value, `${theme} ${part}`).toBeGreaterThanOrEqual(4.5);
-  if (ROUTINE_SHOTS) for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+  if (ROUTINE_SHOTS) for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     await page.locator('#panel').screenshot({path: `${ROUTINE_SHOTS}/theme-${theme}.png`});
   }
@@ -16658,7 +16658,7 @@ test('the computer chip and the live indicator keep their contrast in every them
     const chip = document.getElementById('computer-chip')!, text = chip.querySelector('.computer-chip-text')!;
     const top = document.getElementById('console-top')!, live = document.getElementById('live-indicator')!;
     const out: [string, string, number, number][] = [];
-    for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+    for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
       document.documentElement.dataset.theme = theme;
       const background = getComputedStyle(top).backgroundColor;
       for (const kind of ['on', 'starting', 'off', 'unavailable', 'checking']) {
@@ -16677,7 +16677,7 @@ test('the computer chip and the live indicator keep their contrast in every them
     expect(text, `${theme} ${kind} text`).toBeGreaterThanOrEqual(4.5);
     expect(mark, `${theme} ${kind} icon`).toBeGreaterThanOrEqual(3);
   }
-  expect(results).toHaveLength(49);
+  expect(results).toHaveLength(56);
 });
 
 test('the live indicator explains Live in a tooltip and shows Reconnecting… beside the computer chip', async ({page}) => {
@@ -17489,7 +17489,7 @@ async function installMenuColors(page: Page) {
   });
 }
 
-for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'])
+for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'])
   test(`#285 the ${theme} theme keeps menu text, the selected state and hover readable`, async ({page}) => {
     await page.setViewportSize({width: 1440, height: 900});
     await page.emulateMedia({reducedMotion: 'reduce'});

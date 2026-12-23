@@ -6,7 +6,7 @@ import {applyInterfaceMode, type InterfaceMode} from '../interface-mode';
 export const TEXT_SIZES = [90, 100, 110, 125, 140] as const satisfies readonly TextSize[];
 export const FONT_STYLES = [['condensed', 'Condensed'], ['standard', 'Standard'], ['system', 'System']] as const satisfies readonly (readonly [FontStyle, string])[];
 // ADR 0178: the closed colour schemes the server accepts, with the name a member sees and the scheme background.
-export const THEMES = [['dark', 'Dark', '#000000'], ['graphite', 'Graphite', '#0e1013'], ['daylight', 'Daylight', '#eceff2'],
+export const THEMES = [['dark', 'Dark', '#000000'], ['light', 'Light', '#ffffff'], ['graphite', 'Graphite', '#0e1013'], ['daylight', 'Daylight', '#eceff2'],
   ['paper', 'Paper', '#ece6da'], ['sage', 'Sage', '#e6ebe6'], ['dusk', 'Dusk', '#1f2227'], ['contrast', 'High Contrast', '#000000']] as const satisfies readonly (readonly [Theme, string, string])[];
 export const TEXT_DEFAULTS = {text_size: 100 as TextSize, font: 'system' as FontStyle};
 // The row value names the text size in words (the owner's example: "Graphite · Medium").

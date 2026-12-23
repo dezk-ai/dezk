@@ -236,7 +236,7 @@ test('large and minified files have bounded, readable previews and never widen t
   await expect(card('big.py').getByRole('button', {name: 'Download', exact: true})).toBeEnabled();
 });
 
-const THEMES = ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'] as const;
+const THEMES = ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'] as const;
 const PALETTE = `class TokenTest:  # comment
     @decorator
     def run(self, value=42, flag=True):

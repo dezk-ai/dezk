@@ -5444,7 +5444,7 @@ test('a connector state differs by colour and by shape in every theme', async ({
     rows[0].dataset.tone = 'warn';
     rows[1].dataset.tone = 'off';
   });
-  for (const theme of ['dark', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+  for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
     await page.evaluate(value => {document.documentElement.dataset.theme = value;}, theme);
     const states = await page.evaluate(() => {
       const channels = (color: string) => {
