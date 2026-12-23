@@ -172,12 +172,6 @@ def catalog_operations():
     return dispatch_operations(SimpleNamespace(browser_tools=True, **({} if options is None else options())))
 
 
-# The operation catalog check of a release before 4768d13a0 (2026-11-27, scripts/release_bundle.py) calls
-# this former name in a newer release's source when it checks a rollback to itself. Remove it once no staged or
-# installed release is older than 4768d13a0 (coordinator decision 7 of round 19).
-google_dispatch_operations = dispatch_operations
-
-
 def diagnostic_operations(args):
     """Both demo launchers publish the diagnostic ceiling of a launch service while its operator policy is enabled
     (part ``diagnostic_ceiling``). docs/editions.md: an edition with no such service refuses a start whose

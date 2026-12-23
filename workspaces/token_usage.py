@@ -25,10 +25,6 @@ def review_observation_enabled(config):
     return _projection().observation_enabled(config)
 
 
-# Note: the former name, kept for one release because a released reviewer launcher imports it.
-review_performance_enabled = review_observation_enabled
-
-
 def review_usage_sink(config, binding, profile):
     """Return the reviewer's usage sink for ``config``, or None when none is configured."""
     if 'usage_projection' not in config:

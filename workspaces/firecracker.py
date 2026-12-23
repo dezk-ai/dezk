@@ -187,10 +187,6 @@ def node_groups():
     return registry('providers').require('node_groups')['value']()
 
 
-# The former names of :func:`node_groups`, for one release.
-activity_operations = generation_activity = node_groups
-
-
 def _provider(point):
     """The value of an extension point (``workspaces.extensions.provider``); None in the open edition. Imported at
     the call, because workspaces.extensions imports this module."""
