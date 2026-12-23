@@ -89,6 +89,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     help: 'Dezk Managed AI OpenAI-compatible endpoint. Get an API key at https://console.dezk.ai/managed-ai/portal/ and pick a model from the list or load models from the server.',
     models: [
       {id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', context: 200_000, output: 64_000},
+      {id: 'anthropic/claude-opus-5.6', label: 'Claude Opus 5.6', context: 1_000_000, output: 128_000},
       {id: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5', context: 200_000, output: 64_000},
       {id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5', context: 200_000, output: 64_000},
       {id: 'anthropic/claude-sonnet-5.5-beta', label: 'Claude Sonnet 5.5 (Direct Beta)', context: 200_000, output: 64_000},
