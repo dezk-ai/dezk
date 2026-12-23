@@ -101,5 +101,6 @@ export function clockLabel(seconds: number) {
 
 const effortLabel = (effort?: string | null) => !effort ? '' : effort === 'none' ? ' (no thinking)'
   : ` (${EFFORT_NAMES[effort] ?? effort} effort)`;
-/** The model the run used, by its label and effort; '' when the run recorded none. */
-export const runModelLabel = (usage: RunUsage) => (usage.models || []).map(item => item.label + effortLabel(item.effort)).join(' + ');
+/** The model the run used, by its display name (when known) or recorded label, and effort; '' when none. */
+export const runModelLabel = (usage: RunUsage, names?: Record<string, string>) =>
+  (usage.models || []).map(item => (names?.[item.label] || item.label) + effortLabel(item.effort)).join(' + ');

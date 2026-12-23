@@ -159,6 +159,20 @@ class BotModelChoiceTests(TestCase):
         choose_effort(self.person, self.bot, 'high')
         choose(self.person, self.bot, sol, field='job_model_key')
         self.assertEqual(current(str(self.org.pk), str(self.person.pk), self.bot, job=True)['endpoint']['effort'], 'high')
+        # #1880: renamed endpoints expose both registration_label and display name (including single-model companies).
+        sol_endpoint = revise_model_endpoint(
+            self.admin, sol_endpoint, kind='openai', base_url='https://api.openai.com', model='gpt-6.1-sol',
+            context_tokens=131072, max_output_tokens=4096, display_name='Sol Display')
+        choose(self.person, self.bot, sol)
+        renamed = snapshot(self.person, self.bot)
+        self.assertEqual(
+            {c['key']: (c['name'], c['registration_label']) for c in renamed['choices']}[sol],
+            ('Sol Display', 'sol'))
+        self.assertEqual((renamed['current_label'], renamed['current_registration_label']), ('Sol Display', 'sol'))
+        self.allow([sol], default=sol)
+        single = snapshot(self.person, self.bot)
+        self.assertEqual(single['choices'], [])
+        self.assertEqual((single['current_label'], single['current_registration_label']), ('Sol Display', 'sol'))
 
 
     def test_the_picker_says_plainly_when_the_company_has_no_model(self):

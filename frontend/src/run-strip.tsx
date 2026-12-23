@@ -7,6 +7,7 @@ import {memo, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {TurnState} from './turn';
 import {clockLabel, costLabel, durationLabel, runModelLabel, tokenLabel, useRunUsage, type RunUsage} from './run-usage';
+import {useModelDisplayNames} from './model-pill';
 import {savedStamp} from './time';
 import {useClock, useOnScreen} from './clock-store';
 
@@ -67,7 +68,8 @@ const RunDetails = memo(function RunDetails({id, state, calls, started, finished
   if (usage && costLabel(usage)) rows.push(['Estimated cost', costLabel(usage)]);
   // A run with no price has tokens and no cost; no record shows nothing; Loading… only while the read is open.
   else if (!live && usage === undefined) rows.push(['Tokens and cost', 'Loading…']);
-  const model = usage ? runModelLabel(usage) : '';
+  const modelNames = useModelDisplayNames();
+  const model = usage ? runModelLabel(usage, modelNames) : '';
   if (model) rows.push(['Model', model]);
   if (started) rows.push(['Started', savedStamp(started * 1000)]);
   if (finished && !live) rows.push(['Finished', savedStamp(finished * 1000)]);

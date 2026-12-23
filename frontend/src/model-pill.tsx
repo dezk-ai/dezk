@@ -2,7 +2,7 @@
  * among the models their groups allow. The server rechecks every pick and the published
  * model settings apply it from that bot's next turn, in chats, routines and rooms; a pick
  * the groups no longer allow falls back to the default. */
-import {Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {pageCsrf as csrf} from './client';
 import {hasModelLogo, ModelLogo} from './model-logo';
@@ -13,12 +13,13 @@ import {useSlot, extensionText} from './slots';
 
 /** The server may send more entries for a model and for a picker; only an extension reads them, through the
  * `model.badge` entries below. */
-export type ModelChoice = {key: string; label: string; name?: string; model?: string; rates: {input: number; output: number} | null;
+export type ModelChoice = {key: string; label: string; name?: string; model?: string; registration_label?: string; rates: {input: number; output: number} | null;
   // Whether a member can choose an effort on this model.
   effort?: boolean;
   // The cost tier, "$" to "$$$$", from the rate the company pays; '' when not metered.
   tier?: string};
-export type ModelPicker = {bot: string; choices: ModelChoice[]; current: string; current_label?: string; current_model?: string; current_tier?: string;
+export type ModelPicker = {bot: string; choices: ModelChoice[]; current: string; current_label?: string; current_model?: string;
+  current_registration_label?: string; current_tier?: string;
   default: string; choice: string; choice_dropped: boolean; no_model?: string;
   // The bot's own effort, the levels its current model accepts, and the model's own setting.
   effort?: string; efforts?: string[]; effort_default?: string; effort_dropped?: boolean;
@@ -90,6 +91,25 @@ function publish(answer: ModelPicker) { pickers.set({...pickers.get(), [answer.b
 export function useModelPicker() {
   const bot = currentBot.use(), all = pickers.use();
   return bot ? all[bot] ?? null : null;
+}
+
+/** Map recorded endpoint registration labels to current display names from loaded pickers. */
+export function useModelDisplayNames(): Record<string, string> {
+  const all = pickers.use();
+  return useMemo(() => {
+    const names: Record<string, string> = {};
+    for (const picker of Object.values(all)) {
+      if (picker.current_registration_label && picker.current_label) {
+        names[picker.current_registration_label] = picker.current_label;
+      }
+      for (const choice of picker.choices) {
+        if (choice.registration_label && (choice.name || choice.label)) {
+          names[choice.registration_label] = choice.name || choice.label;
+        }
+      }
+    }
+    return names;
+  }, [all]);
 }
 
 async function load(bot: string, live: () => boolean) {
