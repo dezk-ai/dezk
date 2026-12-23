@@ -21,13 +21,14 @@ export function startActivity(csrf: string, target: Window = window, every = INT
   const report = () => {
     if (stopped || sending || Date.now() - last < every) return;
     sending = true;
+    const sent = Date.now();
     const token = (target.document.querySelector('meta[name="platform-activity"]') as HTMLMetaElement | null)?.content
       || pageCsrf() || csrf;
     post('/api/session/activity', token)
-      .then(() => { last = Date.now(); })
+      .then(() => { last = sent; })
       .catch((err: ClientError) => {
         if (err?.signedOut) stopped = true;
-        else last = Date.now() - every + Math.min(every, 30_000);
+        else last = sent - every + Math.min(every, 30_000);
       })
       .finally(() => { sending = false; });
   };
