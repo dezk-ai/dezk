@@ -8,10 +8,15 @@ summary and the file paths are the job's own model output, so the prompt frames 
 did not finish always shows; a report of finished jobs can end with ``[SILENT]``.
 These checks are application guards in trusted host code, not a security boundary.
 """
+from .agent_goals import report_line
 from .agent_message_tools import fitted, relabelled
 from .conversation_validators import job_reports_quiet
+from .model_protocol import DEFAULT_TURN_ROUNDS
 
 SUMMARY_BYTES = 4096
+# ADR 0316 section 3 and its open decisions of 2026-12-20: a job's limits. The agent's owner can set another spend
+# limit.
+JOB_LIMITS = {'run_seconds': 1800, 'spend_micros': 1_000_000, 'rounds': DEFAULT_TURN_ROUNDS}
 STATE_WORDS = {'finished': 'finished', 'failed': 'failed', 'stopped': 'was stopped', 'expired': 'expired'}
 # The ends that a member meets in normal use, in words; another end shows its code, which support can look up.
 END_WORDS = {'canceled-by-member': 'was stopped by the member', 'stopped-by-agent': 'was stopped by the agent',
@@ -25,12 +30,15 @@ QUIET_NOTE = ('\n\n[Host note for this report: nobody is waiting for an answer. 
 
 def report_text(items):
     """The stored text of one report turn. ``items`` holds, for each job, its ``job``, ``state``, ``outcome``,
-    ``summary`` (None when the job wrote no answer) and the work entry's ``files`` and ``more_files``."""
+    ``summary`` (None when the job wrote no answer) and the work entry's ``files`` and ``more_files``. The last run
+    of a goal that needs the member also holds its ``goal``: why it stopped and how many runs it used."""
     parts = []
     for item in items:
         code = f" ({item['outcome']})" if item['outcome'] else ''
         end = END_WORDS.get(item['outcome']) or STATE_WORDS[item['state']] + code
         lines = [f"Background job {item['job']} {end}."]
+        if item.get('goal') is not None:
+            lines.insert(0, report_line(*item['goal']))
         if item['summary']:
             lines.append('Summary:\n' + fitted(item['summary'], SUMMARY_BYTES))
         if item['files']:

@@ -8,6 +8,7 @@ import uuid
 
 from cryptography.exceptions import InvalidTag
 
+from ..agent_goals import goal_limits, goal_text
 from ..conversation_records import ConversationConflict, ConversationOperation as Op
 from ..conversation_validators import AgentJobBusy, AgentMessageBusy, AgentMessageLimit, identifier
 from ..errors import ProviderDenied
@@ -116,8 +117,64 @@ class NotesAndFilesMixin:
                 self.records.execute(Op.AGENT_JOB_INSERT, (
                     jobs[index], subject, workspace, agent, conversation, message, call, index, nonce,
                     cipher.encrypt(nonce, text.encode('utf-8'), self._job_aad(subject, jobs[index])), limits, run,
-                    session_digest, permission_revision, moment))
+                    session_digest, permission_revision, moment, None))
         return jobs
+
+    # ADR 0316 section 8: the goals. Both writes are in one transaction, so a run and its count agree.
+    def _goal_aad(self, subject, goal):
+        return json.dumps(['agent-goal', 1, self.tenant, subject, goal], separators=(',', ':')).encode()
+
+    def agent_goal_propose(self, subject, conversation, message, call, content, *, agent, workspace, run,
+                           session_digest, permission_revision, limits, now=None):
+        """Store one goal that waits for the member's confirmation, and return its identifier. Nothing runs before
+        that. A repeated call returns the same goal. A new proposal takes the place of one that the member did not
+        confirm. Raise ``AgentJobBusy`` while the agent has a goal that the member confirmed and that has not
+        ended."""
+        for value in (conversation, message, agent, run):
+            identifier(value)
+        if type(call) is not str or not call or len(call) > 256:
+            raise ProviderDenied('Invalid goal.')
+        text = json.dumps(goal_text(content['objective'], content['check']), ensure_ascii=False)
+        encoded = json.dumps(goal_limits(limits), sort_keys=True, separators=(',', ':'))
+        goal = str(uuid.uuid5(uuid.UUID(message), f'goal\0{call}'))
+        cipher, nonce = self.key(subject, 'append', conversation, message), _conv().os.urandom(12)
+        with self.transaction():
+            if self.records.execute(Op.AGENT_GOAL_SELECT, (subject, goal)).fetchone() is not None:
+                return goal
+            self.records.execute(Op.AGENT_GOAL_PROPOSED_DELETE, (subject, agent))
+            if self.records.execute(Op.AGENT_GOAL_INSERT, (
+                    goal, subject, workspace, agent, conversation, nonce,
+                    cipher.encrypt(nonce, text.encode('utf-8'), self._goal_aad(subject, goal)), encoded, run,
+                    session_digest, permission_revision, _conv().time.time() if now is None else now)).rowcount != 1:
+                raise AgentJobBusy('Goal limit.')
+        return goal
+
+    def agent_goal_content(self, row):
+        """The objective and the check of one stored goal."""
+        cipher = self.key(row['subject'], 'history', row['conversation'])
+        try:
+            return json.loads(cipher.decrypt(bytes(row['nonce']), bytes(row['ciphertext']),
+                                             self._goal_aad(row['subject'], row['id'])))
+        except (InvalidTag, ValueError, TypeError):
+            raise ProviderDenied('Content authentication failed.') from None
+
+    def agent_goal_run(self, row, text, limits, *, now):
+        """Store the next run of an active goal as one pending background job, and count it. Return the job, or
+        None when the goal changed after the caller read ``row``: then nothing is stored, so a run starts once."""
+        job, subject = str(uuid.uuid5(uuid.UUID(row['id']), f"run\0{row['runs'] + 1}")), row['subject']
+        # A standing authority submits turns; it does not append to one.
+        cipher, nonce = self.key(subject, 'submit', row['conversation']), _conv().os.urandom(12)
+        with self.transaction():
+            if self.records.execute(Op.AGENT_JOB_ACTIVE_COUNT, (subject, row['agent'])).fetchone()[0] >= (
+                    self.AGENT_JOBS_UNENDED):
+                return None  # The next pass tries again.
+            if self.records.execute(Op.AGENT_GOAL_RUN_UPDATE, (job, row['id'], row['runs'])).rowcount != 1:
+                return None
+            self.records.execute(Op.AGENT_JOB_INSERT, (
+                job, subject, row['workspace'], row['agent'], row['conversation'], row['id'], 'goal', 0, nonce,
+                cipher.encrypt(nonce, text.encode('utf-8'), self._job_aad(subject, job)), limits, row['run'],
+                row['session_digest'], row['permission_revision'], now, row['id']))
+        return job
 
     def agent_job_step(self, row):
         """The latest tool call of one job's turn as ``{'name', 'text'}``, or None before its first call."""

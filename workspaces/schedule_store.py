@@ -21,6 +21,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from .agent_goals import REPORTED, after_run
 from .errors import ProviderDenied
 from .identifiers import canonical_uuid, workspace_owner
 from .timezones import zone, zone_name
@@ -699,6 +700,75 @@ class ScheduleStore:
             return self.records.execute(ScheduleOperation.AGENT_JOB_STATE_UPDATE,
                                         (state, ended, outcome, job)).rowcount == 1
 
+    # ADR 0316 section 8: the goals. A goal that is not active has no standing authority.
+    @stored(readonly=True)
+    def agent_goals_standing(self, now=None):
+        return [{'id': row['id'], 'owner': {'tenant': row['tenant'], 'subject': row['subject'],
+                                            'workspace': row['workspace']},
+                 'conversation': row['conversation'], 'proposer_session_digest': row['session_digest'],
+                 'proposer_run': row['run'], 'permission_revision': row['permission_revision'],
+                 'ends': None, 'authority_digest': row['authority_digest']}
+                for row in self.records.execute(ScheduleOperation.AGENT_GOAL_STANDING_SELECT).fetchall()]
+
+    @staticmethod
+    def _goal_row(row):
+        return None if row is None else {**dict(row), 'limits': json.loads(row['limits'])}
+
+    @stored(readonly=True)
+    def agent_goals_open(self):
+        """The active goals, and each goal whose last run is not counted yet."""
+        return [self._goal_row(row)
+                for row in self.records.execute(ScheduleOperation.AGENT_GOAL_OPEN_SELECT).fetchall()]
+
+    @stored(readonly=True)
+    def agent_goal(self, goal):
+        return self._goal_row(self.records.execute(ScheduleOperation.AGENT_GOAL_ROW_SELECT, (goal,)).fetchone())
+
+    @stored()
+    def agent_goal_bind(self, goal, digest):
+        with self.records.transaction():
+            self.records.execute(ScheduleOperation.AGENT_GOAL_BIND_UPDATE, (digest, goal))
+
+    @stored()
+    def agent_goal_confirm(self, owner, goal, now=None):
+        """The member confirms a proposed goal of their own, and its first run is due. Return whether it changed."""
+        owner = self._owner(owner)
+        with self.records.transaction():
+            return self.records.execute(ScheduleOperation.AGENT_GOAL_CONFIRM_UPDATE, (
+                time.time() if now is None else now, _uuid(goal, 'goal'), owner['tenant'],
+                owner['subject'])).rowcount == 1
+
+    @stored()
+    def agent_goal_settle(self, goal, job):
+        """Count the end of a goal's run once and move the goal to what follows. When the goal then needs the
+        member, the run's report waits in the same transaction. Return the goal's new state, or None."""
+        changed = after_run(goal, {**job, 'limits': json.loads(job['limits'])})
+        state = changed['state']
+        with self.records.transaction():
+            if self.records.execute(ScheduleOperation.AGENT_GOAL_SETTLE_UPDATE, (
+                    state, changed['reason'], changed['idle'], changed['spent_micros'], changed['next_run'],
+                    goal['ended'] if state == goal['state'] else job['ended'] if state == 'complete' else None,
+                    goal['id'], job['id'], goal['state'])).rowcount != 1:
+                return None
+            if state != goal['state'] and state in REPORTED:
+                self.records.execute(ScheduleOperation.AGENT_GOAL_REPORT_UPDATE, (job['id'],))
+        return state
+
+    @stored()
+    def agent_goal_end(self, goal, state, reason, now):
+        """Pause or clear an active goal that can run no more. Return whether it changed."""
+        if state not in ('paused', 'cleared'):
+            raise ProviderDenied('Invalid goal state.')
+        with self.records.transaction():
+            return self.records.execute(ScheduleOperation.AGENT_GOAL_END_UPDATE, (
+                state, reason, now if state == 'cleared' else None, goal)).rowcount == 1
+
+    @stored()
+    def remove_ended_goals(self, cutoff):
+        """Delete the goals that ended before ``cutoff`` and the goals of a deleted agent."""
+        with self.records.transaction():
+            return self.records.execute(ScheduleOperation.AGENT_GOAL_ENDED_DELETE, (float(cutoff),)).rowcount
+
     @stored(readonly=True)
     def standing(self, now=None):
         """Every schedule whose authority stands, for the publisher that keeps it
@@ -943,6 +1013,8 @@ class ScheduleStore:
         with self.records.transaction():
             self.records.execute(ScheduleOperation.AGENT_JOB_BOT_UPDATE,
                                  (owner['tenant'], owner['subject'], _uuid(bot, 'bot')))
+            self.records.execute(ScheduleOperation.AGENT_GOAL_BOT_UPDATE,
+                                 (owner['tenant'], owner['subject'], _uuid(bot, 'bot')))
             return self.records.execute(ScheduleOperation.EXPIRE_BOT_UPDATE, (reason, now, owner['tenant'], owner['subject'],
                                                     _uuid(bot, 'bot'))).rowcount
 
@@ -1005,6 +1077,7 @@ class ScheduleStore:
         with self.records.transaction():
             target = (_uuid(tenant, 'tenant'), _uuid(subject, 'subject'))
             self.records.execute(ScheduleOperation.AGENT_JOB_ERASE_DELETE, target)
+            self.records.execute(ScheduleOperation.AGENT_GOAL_ERASE_DELETE, target)
             self.records.execute(ScheduleOperation.ERASE_MEMBER_TURNS_DELETE, target)
             return self.records.execute(ScheduleOperation.ERASE_MEMBER_DELETE, target).rowcount
 

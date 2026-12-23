@@ -1,7 +1,10 @@
 """Schedule wake, continuation, reconciliation, and agent-message handlers for ``ConversationService``."""
 
+import logging
 import uuid
 
+from ..agent_goals import END_TEXT, run_spend, run_task
+from ..job_reports import JOB_LIMITS, SUMMARY_BYTES
 from . import _cs
 
 # ADR 0131: the host diagnostics that mean a turn stopped at its time or round
@@ -53,7 +56,8 @@ class ScheduleAndMessageMixin:
                 raise cs.ProviderDenied('Content operation denied.')
             self.reconcile_schedules()
             return (self.schedules.standing(self.wall()) + self.schedules.agent_messages_standing(self.wall())
-                    + self.schedules.agent_jobs_standing(self.wall()))
+                    + self.schedules.agent_jobs_standing(self.wall())
+                    + self.schedules.agent_goals_standing(self.wall()))
         if action == 'schedule.bind':
             if set(request) != {'action', 'schedule', 'authority_digest', 'conversation'}:
                 raise cs.ProviderDenied('Content operation denied.')
@@ -61,6 +65,8 @@ class ScheduleAndMessageMixin:
                 return self.schedules.agent_message_bind(request['schedule'], request['authority_digest'])
             if self.schedules.agent_job(request['schedule']) is not None:
                 return self.schedules.agent_job_bind(request['schedule'], request['authority_digest'])
+            if self.schedules.agent_goal(request['schedule']) is not None:
+                return self.schedules.agent_goal_bind(request['schedule'], request['authority_digest'])
             return self.schedules.bind(request['schedule'], request['authority_digest'], request['conversation'])
         if action == 'schedule.continue':
             stops = cs.schedule_stops()
@@ -435,6 +441,7 @@ class ScheduleAndMessageMixin:
         changed = self.schedules.agent_job_state(request['id'], request['state'], outcome=request.get('outcome'),
                                                  now=self.wall())
         if changed:
+            self.settle_goal(request['id'])
             self.remove_job_of_deleted_agent(request['id'])
         return {'changed': changed}
 
@@ -445,6 +452,7 @@ class ScheduleAndMessageMixin:
         cs = _cs()
         due, now = [], self.wall()
         self.remove_ended_jobs(now)
+        self.advance_goals(now)
         for row in self.schedules.agent_job_rows():
             run_seconds = cs.json.loads(row['limits'])['run_seconds']
             owner = {'tenant': row['tenant'], 'subject': row['subject'], 'workspace': row['workspace']}
@@ -499,7 +507,7 @@ class ScheduleAndMessageMixin:
         conversation was deleted or has expired, the reports go to no other conversation and end as
         ``undeliverable``."""
         cs = _cs()
-        from ..conversation_validators import JOB_REPORTS_PER_TURN
+        from ..conversation_validators import GOAL_REPORT, JOB_REPORTS_PER_TURN
         from ..job_reports import report_text
         row = self.schedules.agent_job(job)
         if row is None or row['report'] != 'pending' or row['authority_digest'] is None:
@@ -531,10 +539,11 @@ class ScheduleAndMessageMixin:
                     request = str(uuid.uuid5(uuid.UUID(batch[0]['id']), 'report'))
                     earlier = store.submitted(owner['subject'], request)
                     if earlier is None:
-                        items = [self._job_report_item(store, owner, item) for item in batch]
+                        items = [self._goal_report_item(store, owner, item) for item in batch]
                         written = store.submit(owner['subject'], conversation, request,
                                                cs.fitted(report_text(items), cs.MESSAGE_LIMIT), origin='job-report',
-                                               reports=[[item['id'], item['state']] for item in batch])
+                                               reports=[[item['id'], item['state'] if item['goal'] is None else GOAL_REPORT]
+                                                        for item in batch])
                     else:
                         written = earlier[1]
                 carried = store.history_turn(owner['subject'], conversation, written, prior=False,
@@ -568,6 +577,74 @@ class ScheduleAndMessageMixin:
         return {'job': row['id'], 'state': row['state'], 'outcome': row['outcome'], 'summary': answer or None,
                 'files': work['files'], 'more_files': work['more_files']}
 
+    def _goal_report_item(self, store, owner, row):
+        """``_job_report_item``, and why the goal of a goal's last run stopped."""
+        item, goal = self._job_report_item(store, owner, row), None
+        if row['goal'] is not None:
+            goal = self.schedules.agent_goal(row['goal'])
+        # A goal that the member changed since then reports as its run alone.
+        return item if goal is None or goal['reason'] not in END_TEXT else {
+            **item, 'goal': (goal['reason'], goal['runs'])}
+
+    def settle_goal(self, job):
+        """ADR 0316 section 8: count the end of one job when it is the last run of a goal. ``advance_goals`` repeats
+        this for a run whose end was copied and not counted."""
+        row = self.schedules.agent_job(job)
+        if row is None or row['goal'] is None or row['ended'] is None:
+            return None
+        goal = self.schedules.agent_goal(row['goal'])
+        if goal is None or goal['job'] != job or goal['settled']:
+            return None
+        return self.schedules.agent_goal_settle(goal, row)
+
+    def advance_goals(self, now):
+        """ADR 0316 section 8: count each run that ended, and start each run that is due as a pending background job
+        under its goal's own authority. The job then takes its own authority before it wakes, as each job does. A
+        goal that cannot start now waits for the next pass, and one goal's failure stops no other job."""
+        cs = _cs()
+        for goal in self.schedules.agent_goals_open():
+            try:
+                if not goal['settled']:
+                    self.settle_goal(goal['job'])
+                    goal = self.schedules.agent_goal(goal['id'])
+                if goal['state'] == 'active' and goal['settled'] and goal['next_run'] <= now:
+                    self._start_goal_run(goal, now)
+            except cs.ProviderDenied as exc:
+                logging.getLogger(__name__).warning('Goal not advanced: goal=%s reason=%s', goal['id'], exc)
+
+    def _start_goal_run(self, goal, now):
+        cs = _cs()
+        found = self.access(goal['authority_digest']) if goal['authority_digest'] is not None else None
+        if found is None or self.bots is None:
+            return  # The publisher has not bound the goal's authority, or it is between eligibilities.
+        content, access = found
+        owner = content['payload']['owner']
+        if owner['subject'] != goal['subject'] or owner['tenant'] != goal['tenant']:
+            raise cs.ProviderDenied('Goal owner conflicts.')
+        try:
+            self.bots.current(owner, goal['agent'])
+        except cs.ProviderDenied:
+            # A suspended or deleted agent takes no run.
+            self.schedules.agent_goal_end(goal['id'], 'paused', 'agent-unavailable', now)
+            return
+        store = self.open_conversation(owner['tenant'], authorize=access.authorize, resolve_key=access.resolve_key,
+                                       owner=owner)
+        try:
+            if not store.owned(owner['subject'], goal['conversation']):
+                self.schedules.agent_goal_end(goal['id'], 'cleared', 'conversation-gone', now)
+                return
+            before = self.schedules.agent_job(goal['job']) if goal['job'] is not None else None
+            summary = None if before is None else self._job_report_item(store, owner, before)['summary']
+            summary = summary and cs.fitted(summary, SUMMARY_BYTES)
+            limits = {**JOB_LIMITS}
+            limits['spend_micros'] = run_spend(goal, self.bots.job_spend(owner, goal['agent'])
+                                               or limits['spend_micros'])
+            store.agent_goal_run(goal, run_task(store.agent_goal_content(goal), goal, summary),
+                                 cs.json.dumps(limits, sort_keys=True, separators=(',', ':')), now=now)
+        finally:
+            store.close()
+        self.consumer.check(content)
+
     def remove_ended_jobs(self, now):
         """ADR 0316 retention: remove the jobs that ended 7 days ago, each with its hidden turn and then its row, so
         that no task or transcript stays after the record. Each pass removes at most ``JOB_REMOVE_LIMIT`` jobs. A
@@ -577,6 +654,7 @@ class ScheduleAndMessageMixin:
         from ..schedule_store import JOB_KEEP_SECONDS
         for row in self.schedules.agent_jobs_ended(now - JOB_KEEP_SECONDS):
             self._remove_job(row)
+        self.schedules.remove_ended_goals(now - JOB_KEEP_SECONDS)
 
     def remove_deleted_agent_jobs(self, owner, agent):
         """At an agent's deletion: remove each of its ended jobs at once, also one that finished or failed before.

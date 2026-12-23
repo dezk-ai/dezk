@@ -3,8 +3,8 @@
 import json
 
 from . import _be
-from ..model_protocol import DEFAULT_TURN_ROUNDS
 from ..conversation_validators import job_reports_quiet
+from ..job_reports import JOB_LIMITS
 from ..work_log import work_text
 
 
@@ -98,9 +98,7 @@ class TurnContextMixin:
             return refused('unavailable')
         return {'status': 'queued', 'delivery': delivery}
 
-    # ADR 0316 section 3 and its open decisions of 2026-12-20: a job's limits. The agent's owner can set another
-    # spend limit.
-    JOB_LIMITS = {'run_seconds': 1800, 'spend_micros': 1_000_000, 'rounds': DEFAULT_TURN_ROUNDS}
+    JOB_LIMITS = JOB_LIMITS
 
     def agent_job(self, grant, store, bot, request):
         """ADR 0316 section 3: start one background job for each task of a delegate_task call. The owner, the
