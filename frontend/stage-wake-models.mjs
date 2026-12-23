@@ -86,6 +86,7 @@ async function download(url) {
       const response = await fetch(url, {redirect: 'follow'});
       if (response.ok) return Buffer.from(await response.arrayBuffer());
       failure = new Error(`Failed to fetch ${url}: HTTP ${response.status}`);
+      await response.body?.cancel().catch(() => {});
       if (response.status < 500 && response.status !== 429) wait = Infinity;
     } catch (error) {
       failure = new Error(`Failed to fetch ${url}: ${error.message}`, {cause: error});
