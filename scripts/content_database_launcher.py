@@ -8,7 +8,6 @@ from scripts.service_database_launcher import read_launch_selection
 from workspaces.content_database import ContentConnectionFactory
 from workspaces.errors import ProviderDenied
 from workspaces.network_observation_selection import absolute_syntax
-from workspaces.operator_records import digest
 from workspaces.runtime_postgresql_profile import checked_spawn_profile, read_root_record
 
 REFUSAL = 'Selected current content launch unavailable or conflicting.'

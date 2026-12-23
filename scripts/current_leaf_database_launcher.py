@@ -6,7 +6,6 @@ from contextlib import contextmanager, ExitStack
 import os
 
 from scripts.service_database_launcher import read_launch_selection
-from workspaces.alert_selection import sha
 from workspaces.boot_identity import same_binding
 from workspaces.browser_execution_database import BrowserConnectionFactory
 from workspaces.errors import ProviderDenied
