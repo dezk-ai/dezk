@@ -895,7 +895,7 @@ function openManagedAiTab(tab: string) {
   tabButton?.focus();
 }
 
-function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiSetup; csrf: string; list: string; refreshed: number}) {
+function ManagedAiBox({managedAi, csrf, refreshed}: {managedAi: ManagedAiSetup; csrf: string; refreshed: number}) {
   const modelPreset = MODEL_PROVIDERS.find(item => item.id === 'dezk-managed-ai');
   const presetModels = modelPreset?.models ?? [{id: managedAi.models.model, label: managedAi.models.model}];
   const dictationManaged = Boolean(managedAi.voice.dictation_managed ?? (managedAi.voice.mode === 'managed'));
@@ -928,23 +928,36 @@ function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiS
   const needsKey = !managedAi.has_key && (enableModels || enableDictation || enableReadAloud || enableSearch);
   const portalExternal = managedAi.portal_url.startsWith('http');
   const oneClickAvailable = Boolean(managedAi.connect_start_action && portalExternal);
+  const modelsActive = managedAi.models.enabled;
+  const searchActive = managedAi.web_search.mode === 'managed';
+  const capabilityPills = <div className="managed-ai-capability-pills" aria-label="Managed service status">
+    <span className="managed-ai-capability-pill" data-active={modelsActive ? 'true' : 'false'}>Models</span>
+    <span className="managed-ai-capability-pill" data-active={dictationManaged ? 'true' : 'false'}>Dictation</span>
+    <span className="managed-ai-capability-pill" data-active={readAloudManaged ? 'true' : 'false'}>Read aloud</span>
+    {(managedAi.web_search.available || searchActive) && <span className="managed-ai-capability-pill" data-active={searchActive ? 'true' : 'false'}>Web search</span>}
+  </div>;
 
   const setupTab = managedAi.portal_tab || '';
   if (managedAi.key_managed && (managedAi.has_key || (setupTab && setupTab !== 'models'))) {
     const actionLabel = managedAi.has_key
       ? (managedAi.portal_tab_label || 'Manage')
       : 'Set up Dezk Managed AI';
-    return <ConnectorRow id="model-box-managed-ai" list={list} name="Dezk Managed AI" label="Dezk Managed AI" glyph="D"
-      status={managedAiStatus(managedAi)}>
+    return <div id="model-box-managed-ai" className="managed-ai-account-panel">
       <BoxNotice box="model-box-managed-ai"/>
+      <div className="managed-ai-account-bar">
+        <div className="managed-ai-account-summary">
+          {capabilityPills}
+          <span className="muted small">{managedAi.origin}</span>
+        </div>
+        {setupTab && <div className="managed-ai-account-actions">
+          <button type="button" className={managedAi.has_key ? 'secondary small-button' : 'small-button'}
+            onClick={() => openManagedAiTab(setupTab)}>{actionLabel}</button>
+        </div>}
+      </div>
       <p className="muted small">{managedAi.has_key
         ? `Models, voice, and web search share your company's Dezk Managed AI connection (${managedAi.origin}) automatically. No API key is needed here.`
         : 'Enable hosted models, voice, and web search from one Dezk Managed AI account with no separate provider keys.'}</p>
-      {setupTab && <div className="model-card-actions">
-        <button type="button" className={managedAi.has_key ? 'secondary' : undefined}
-          onClick={() => openManagedAiTab(setupTab)}>{actionLabel}</button>
-      </div>}
-    </ConnectorRow>;
+    </div>;
   }
 
   const serviceChoiceInputs = <>
@@ -980,32 +993,36 @@ function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiS
       {enableSearch && !managedAi.web_search.has_key && !hasDraftKey && managedAi.has_key && <p className="muted small">
         {oneClickAvailable
           ? 'Web search keys are stored separately: reconnect with console.dezk.ai or paste your key below to enable Web search with it.'
-          : 'Web search keys are stored separately: paste your key above to enable Web search with it.'}</p>}
+          : 'Web search keys are stored separately: paste your key below to enable Web search with it.'}</p>}
     </>}
   </>;
 
-  return <ConnectorRow id="model-box-managed-ai" list={list} name="Dezk Managed AI" label="Dezk Managed AI" glyph="D"
-    status={managedAiStatus(managedAi)}>
+  return <div id="model-box-managed-ai" className="managed-ai-account-panel">
     <BoxNotice box="model-box-managed-ai"/>
-    <p className="muted small">Connect once with a Dezk Managed AI API key ({managedAi.origin}) to enable managed models, voice, and web search together.</p>
-    {oneClickAvailable ? <>
-      <div className="model-card-actions">
-        {managedAi.portal_tab && <button type="button" className="secondary" onClick={() => {
-          const tabButton = document.querySelector<HTMLElement>(`[data-tab="settings-${managedAi.portal_tab}-tab"]`);
-          tabButton?.click();
-          tabButton?.focus();
-        }}>{managedAi.portal_tab_label || 'Open setup'}</button>}
-        <form method="post" action={managedAi.connect_start_action}>
+    <div className="managed-ai-account-bar">
+      <div className="managed-ai-account-summary">
+        {capabilityPills}
+        <span className="muted small">{managedAi.origin}</span>
+      </div>
+      <div className="managed-ai-account-actions">
+        {managedAi.portal_tab && <button type="button" className="secondary small-button"
+          onClick={() => openManagedAiTab(managedAi.portal_tab!)}>{managedAi.portal_tab_label || 'Open setup'}</button>}
+        {oneClickAvailable && <form method="post" action={managedAi.connect_start_action}>
           <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
           {serviceChoiceInputs}
-          <button type="submit">{managedAi.has_key ? 'Reconnect with console.dezk.ai' : 'Connect with console.dezk.ai'}</button>
-        </form>
-        <a className="setup-go" href={managedAi.portal_url} target="_blank" rel="noopener noreferrer">
+          <button type="submit" className={managedAi.has_key ? 'secondary small-button' : undefined}>
+            {managedAi.has_key ? 'Reconnect with console.dezk.ai' : 'Connect with console.dezk.ai'}</button>
+        </form>}
+        {portalExternal ? <a className="setup-go" href={managedAi.portal_url} target="_blank" rel="noopener noreferrer">
           Manage credits on console.dezk.ai ↗</a>
+          : managedAi.portal_url && <a className="setup-go" href={managedAi.portal_url}>
+            {managedAi.portal_label || 'Get a key'} ↗</a>}
       </div>
-      {serviceControls}
-      <div className="model-credentials">
-        <p className="muted small">Or paste an API key manually</p>
+    </div>
+    <details className="managed-ai-settings-disclosure">
+      <summary>Services &amp; manual API key</summary>
+      <div className="managed-ai-settings-body">
+        <p className="muted small">Connect once with a Dezk Managed AI API key ({managedAi.origin}) to enable managed models, voice, and web search together.</p>
         <form method="post" action={managedAi.action} autoComplete="off"
           onSubmit={event => {
             const form = event.currentTarget;
@@ -1013,53 +1030,24 @@ function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiS
             form.addEventListener('platform:clear-secrets', resetDraft, {once: true});
           }}>
           <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
-          {serviceChoiceInputs}
-          <label htmlFor="managed-ai-api-key">Dezk Managed AI API key</label>
-          <input id="managed-ai-api-key" name="api_key" type="password" autoComplete="new-password" spellCheck={false} maxLength={512}
-            placeholder={managedAi.has_key ? 'Saved (paste to replace or rotate)' : 'dezk_gw_…'}
-            onChange={event => setHasDraftKey(event.currentTarget.value.trim().length > 0)}/>
-          <p className="muted small">{managedAi.has_key
-            ? 'A Dezk Managed AI key is saved. Leave blank to keep it while updating services above.'
-            : 'Paste a Dezk Managed AI API key (starting with dezk_gw_).'}</p>
-          <div className="model-form-actions">
-            <button type="submit" disabled={needsKey && !hasDraftKey}>
-              {managedAi.has_key ? 'Update Dezk Managed AI' : 'Connect Dezk Managed AI'}</button>
+          {serviceControls}
+          <div className="model-credentials">
+            <label htmlFor="managed-ai-api-key">Dezk Managed AI API key</label>
+            <input id="managed-ai-api-key" name="api_key" type="password" autoComplete="new-password" spellCheck={false} maxLength={512}
+              placeholder={managedAi.has_key ? 'Saved (paste to replace or rotate)' : 'dezk_gw_…'}
+              onChange={event => setHasDraftKey(event.currentTarget.value.trim().length > 0)}/>
+            <p className="muted small">{managedAi.has_key
+              ? 'A Dezk Managed AI key is saved. Leave blank to keep it while updating services above.'
+              : 'Paste a Dezk Managed AI API key (starting with dezk_gw_).'}</p>
+            <div className="model-form-actions">
+              <button type="submit" disabled={needsKey && !hasDraftKey}>
+                {managedAi.has_key ? 'Update Dezk Managed AI' : 'Connect Dezk Managed AI'}</button>
+            </div>
           </div>
         </form>
       </div>
-    </> : <>
-      <div className="model-card-actions">
-        {managedAi.portal_tab && <button type="button" className="secondary" onClick={() => {
-          const tabButton = document.querySelector<HTMLElement>(`[data-tab="settings-${managedAi.portal_tab}-tab"]`);
-          tabButton?.click();
-          tabButton?.focus();
-        }}>{managedAi.portal_tab_label || 'Open setup'}</button>}
-        <a className="setup-go" href={managedAi.portal_url} target={portalExternal ? '_blank' : undefined}
-          rel={portalExternal ? 'noopener noreferrer' : undefined}>
-          {managedAi.portal_label || 'Get a key'} ↗</a>
-      </div>
-      <form method="post" action={managedAi.action} autoComplete="off"
-        onSubmit={event => {
-          const form = event.currentTarget;
-          const resetDraft = () => setHasDraftKey(false);
-          form.addEventListener('platform:clear-secrets', resetDraft, {once: true});
-        }}>
-        <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
-        <label htmlFor="managed-ai-api-key">Dezk Managed AI API key</label>
-        <input id="managed-ai-api-key" name="api_key" type="password" autoComplete="new-password" spellCheck={false} maxLength={512}
-          placeholder={managedAi.has_key ? 'Saved (paste to replace or rotate)' : 'dezk_gw_…'}
-          onChange={event => setHasDraftKey(event.currentTarget.value.trim().length > 0)}/>
-        <p className="muted small">{managedAi.has_key
-          ? 'A Dezk Managed AI key is saved. Leave blank to keep it while updating services below.'
-          : 'Paste a Dezk Managed AI API key (starting with dezk_gw_).'}</p>
-        {serviceControls}
-        <div className="model-form-actions">
-          <button type="submit" disabled={needsKey && !hasDraftKey}>
-            {managedAi.has_key ? 'Update Dezk Managed AI' : 'Connect Dezk Managed AI'}</button>
-        </div>
-      </form>
-    </>}
-  </ConnectorRow>;
+    </details>
+  </div>;
 }
 
 /* The Models tab, as one list of boxes in the form of Connections. One box stays open, and a closed box
@@ -1250,7 +1238,7 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
     if(!actions.has(targetPath))return;
     event.preventDefault();
     sessionStorage.removeItem(REOPEN);
-    const box=target.closest('.connector')?.id||'';
+    const box=target.closest('.connector, #model-box-managed-ai')?.id||'';
     const body=new FormData(target,(event.nativeEvent as SubmitEvent).submitter ?? undefined);
     const saveActionPath=new URL(setup.action,location.href).pathname;
     const isEndpointForm=targetPath===saveActionPath;
@@ -1440,7 +1428,10 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
         <div className="model-provider-title">
           <span className="connector-tile" aria-hidden={typeof group.glyph==='string'||undefined}>{group.glyph}</span>
           <div>
-            <h4>{group.label}</h4>
+            <div className="model-provider-name-row">
+              <h4>{group.label}</h4>
+              {isManaged&&<span className="managed-ai-service-badge">Managed service</span>}
+            </div>
             <span className="connector-status" data-tone={groupStatus.tone}><span className="connector-mark" aria-hidden="true"></span>{groupStatus.text}</span>
           </div>
         </div>
@@ -1458,16 +1449,19 @@ function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,c
               <BoxNotice box="model-box-managed-ai"/>
               <Slot name="model.provider" props={{provider:'dezk-managed-ai',managedAi:setup.managed_ai,csrf,refreshed,openManage:()=>openManagedAiTab(setup.managed_ai?.portal_tab||'')}}/>
             </div>
-          :<ManagedAiBox managedAi={setup.managed_ai} csrf={csrf} list={list} refreshed={refreshed}/>}
+          :<ManagedAiBox managedAi={setup.managed_ai} csrf={csrf} refreshed={refreshed}/>}
       </div>}
-      {group.endpoints.length>0&&<div className="model-provider-endpoints">
-        {group.endpoints.map(endpoint=><ConnectorRow key={endpoint.id} id={'model-box-endpoint-'+endpoint.id} list={list} name={endpoint.label} label={endpoint.label}
-          glyph={<ModelLogo kind={endpoint.kind} model={endpoint.model} baseUrl={endpoint.base_url}/>} status={endpointStatus(endpoint)} open={editState?.id===endpoint.id||reopen==='model-box-endpoint-'+endpoint.id}>
-          <EndpointCard endpoint={endpoint} data={setup!} csrf={csrf} onEdit={edit}
-            editing={editState?.id===endpoint.id} editSeq={editState?.id===endpoint.id?editState.seq:0}
-            editDraft={editState?.id===endpoint.id?editState.draft:null} cancelEdit={cancelEdit}
-            refreshed={refreshed} busy={!!bulkProgress||autoTuningId===endpoint.id}/></ConnectorRow>)}
-      </div>}
+      {group.endpoints.length>0&&<>
+        {isManaged&&<p className="model-provider-subhead">Models</p>}
+        <div className="model-provider-endpoints">
+          {group.endpoints.map(endpoint=><ConnectorRow key={endpoint.id} id={'model-box-endpoint-'+endpoint.id} list={list} name={endpoint.label} label={endpoint.label}
+            glyph={<ModelLogo kind={endpoint.kind} model={endpoint.model} baseUrl={endpoint.base_url}/>} status={endpointStatus(endpoint)} open={editState?.id===endpoint.id||reopen==='model-box-endpoint-'+endpoint.id}>
+            <EndpointCard endpoint={endpoint} data={setup!} csrf={csrf} onEdit={edit}
+              editing={editState?.id===endpoint.id} editSeq={editState?.id===endpoint.id?editState.seq:0}
+              editDraft={editState?.id===endpoint.id?editState.draft:null} cancelEdit={cancelEdit}
+              refreshed={refreshed} busy={!!bulkProgress||autoTuningId===endpoint.id}/></ConnectorRow>)}
+        </div>
+      </>}
       {!isManaged&&<div className="model-provider-keys-section">
         {showInlineKeyForm&&<AddKeyRow key={`new-key-${keyAddState.seq}-${keyAddState.provider}`} data={setup!} csrf={csrf} list={list} initialProvider={keyAddState.provider} open cancel={cancelAddKey}/>}
         {group.keys.length>0&&<><p className="model-provider-subhead">Keys</p>

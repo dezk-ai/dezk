@@ -7281,6 +7281,12 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await page.getByLabel('API address',{exact:true}).fill('https://selfhosted.example.test/TenantA/v1');
   await expect(page.getByLabel('Other service or your own server key')).toHaveValue('key-managed');
   // When key_managed is enabled, ManagedAiBox hides the manual API key form and Company keys hides Dezk Managed AI.
+  const managedCard=page.locator('.model-provider-card[data-provider="dezk-managed-ai"]');
+  await expect(managedCard.locator('.managed-ai-service-badge')).toHaveText('Managed service');
+  await expect(managedCard.locator('.model-provider-subhead')).toHaveText('Models');
+  await expect(page.locator('#model-box-managed-ai')).toHaveClass(/\bmanaged-ai-account-panel\b/);
+  await expect(page.locator('#model-box-managed-ai')).not.toHaveClass(/\bconnector\b/);
+  await expect(page.locator('#model-box-managed-ai .managed-ai-capability-pill[data-active="true"]')).toHaveText(['Models']);
   await expect(page.locator('#model-box-managed-ai #managed-ai-api-key')).toHaveCount(0);
   await expect(page.locator('#model-box-managed-ai')).toContainText('No API key is needed here.');
   await expect(page.locator('#model-keys-section')).not.toContainText('Dezk Managed AI');
@@ -7302,10 +7308,13 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   });
   await page.locator('#model-box-endpoint-endpoint-1 > details > summary').click();
   await page.locator('#model-box-endpoint-endpoint-1').getByRole('button',{name:'Disable'}).click();
-  await page.locator('#model-box-managed-ai > details > summary').click();
   const oneClickForm=page.locator('#model-box-managed-ai form[action="/company/managed-ai/connect/start"]');
+  await expect(oneClickForm).toHaveCount(1);
   await expect(oneClickForm.getByRole('button',{name:'Connect with console.dezk.ai'})).toBeVisible();
   await expect(page.locator('#model-box-managed-ai a.setup-go')).toContainText('Manage credits on console.dezk.ai');
+  await expect(page.locator('#model-box-managed-ai .managed-ai-capability-pill')).toHaveText(['Models','Dictation','Read aloud','Web search']);
+  await expect(page.locator('#model-box-managed-ai #managed-ai-api-key')).toBeHidden();
+  await page.locator('#model-box-managed-ai > details > summary').click();
   await expect(page.locator('#model-box-managed-ai #managed-ai-api-key')).toBeVisible();
   await expect(oneClickForm.locator('input[name="enable_search"]')).toHaveValue('on');
   await page.locator('#model-box-managed-ai').getByLabel('Use for Web search').uncheck();

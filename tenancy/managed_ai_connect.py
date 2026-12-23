@@ -3,6 +3,7 @@ import base64
 import hashlib
 import http.client
 import json
+import re
 import secrets
 import ssl
 import time
@@ -47,6 +48,131 @@ DEFAULT_MAX_OUTPUT_TOKENS = 8_192
 DEFAULT_STT_MODEL = 'whisper-1'
 DEFAULT_TTS_MODEL = 'gpt-4o-mini-tts'
 DEFAULT_VOICE = 'alloy'
+_DEFAULT_MODEL_DISPLAY_NAMES = {
+    'anthropic/claude-sonnet-5.5': 'Claude Sonnet 5.5',
+    'anthropic/claude-opus-5.5': 'Claude Opus 5.5',
+    'anthropic/claude-haiku-5.5': 'Claude Haiku 5.5',
+    'anthropic/claude-sonnet-5.5-beta': 'Claude Sonnet 5.5 (Direct Beta)',
+    'anthropic/claude-sonnet-5': 'Claude Sonnet 5',
+    'anthropic/claude-opus-5': 'Claude Opus 5',
+    'anthropic/claude-sonnet-4.6': 'Claude Sonnet 4.6',
+    'anthropic/claude-opus-4.8': 'Claude Opus 4.8',
+    'anthropic/claude-opus-4.7': 'Claude Opus 4.7',
+    'anthropic/claude-opus-4.6': 'Claude Opus 4.6',
+    'anthropic/claude-sonnet-4.5': 'Claude Sonnet 4.5',
+    'anthropic/claude-opus-4.5': 'Claude Opus 4.5',
+    'anthropic/claude-haiku-4.5': 'Claude Haiku 4.5',
+    'anthropic/claude-fable-5.2': 'Claude Fable 5.2',
+    'anthropic/claude-fable-5.1': 'Claude Fable 5.1',
+    'anthropic/claude-fable-5': 'Claude Fable 5',
+    'openai/gpt-6.3-astra': 'GPT-6.3 Astra (Bedrock)',
+    'openai/gpt-6.2-astra': 'GPT-6.2 Astra (Bedrock)',
+    'openai/gpt-6.2-sol': 'GPT-6.2 Sol (Bedrock)',
+    'openai/gpt-6.1-sol': 'GPT-6.1 Sol (Bedrock)',
+    'openai/gpt-6.1-terra': 'GPT-6.1 Terra (Bedrock)',
+    'openai/gpt-6-astra': 'GPT-6 Astra (Bedrock)',
+    'openai/gpt-6-luna': 'GPT-6 Luna (Bedrock)',
+    'openai/gpt-6-sol': 'GPT-6 Sol (Bedrock)',
+    'openai/gpt-5.6-luna': 'GPT-5.6 Luna (Bedrock)',
+    'openai/gpt-5.6-sol': 'GPT-5.6 Sol (Bedrock)',
+    'openai/gpt-5.6-terra': 'GPT-5.6 Terra (Bedrock)',
+    'openai/gpt-5.5': 'GPT-5.5 (Bedrock)',
+    'openai/gpt-5.4': 'GPT-5.4 (Bedrock)',
+    'openai/gpt-oss-120b': 'GPT OSS 120B',
+    'openai/gpt-oss-20b': 'GPT OSS 20B',
+    'openai/gpt-6': 'GPT-6',
+    'openai/gpt-5': 'GPT-5',
+    'openai/gpt-4o-mini': 'GPT-4o mini',
+    'amazon/nova-2-lite': 'Amazon Nova 2 Lite',
+    'amazon/nova-pro': 'Amazon Nova Pro',
+    'amazon/nova-lite': 'Amazon Nova Lite',
+    'amazon/nova-micro': 'Amazon Nova Micro',
+    'amazon/ergo-1.0': 'Amazon Ergo 1.0',
+    'meta/llama-4-maverick': 'Llama 4 Maverick 17B',
+    'meta/llama-4-scout': 'Llama 4 Scout 17B',
+    'meta/llama-3.3-70b': 'Llama 3.3 70B Instruct',
+    'meta/llama-3.1-70b': 'Llama 3.1 70B Instruct',
+    'meta/llama-3.1-8b': 'Llama 3.1 8B Instruct',
+    'deepseek/deepseek-r1': 'DeepSeek R1',
+    'deepseek/deepseek-v3.2': 'DeepSeek V3.2',
+    'mistral/mistral-large-3': 'Mistral Large 3',
+    'mistral/pixtral-large': 'Pixtral Large 25.02',
+    'mistral/devstral-2-123b': 'Devstral 2 123B',
+    'mistral/magistral-small': 'Magistral Small 2509',
+    'mistral/ministral-3-14b': 'Ministral 3 14B',
+    'mistral/ministral-3-8b': 'Ministral 3 8B',
+    'mistral/ministral-3-3b': 'Ministral 3 3B',
+    'xai/grok-4.7': 'Grok 4.7',
+    'xai/grok-4.6': 'Grok 4.6',
+    'moonshotai/kimi-k3.1': 'Kimi K3.1',
+    'moonshotai/kimi-k3': 'Kimi K3',
+    'moonshotai/kimi-k2.5': 'Kimi K2.5',
+    'moonshotai/kimi-k2-thinking': 'Kimi K2 Thinking',
+    'zai/glm-5.4': 'GLM 5.4',
+    'zai/glm-5.3': 'GLM 5.3',
+    'zai/glm-5': 'GLM 5',
+    'zai/glm-4.7': 'GLM 4.7',
+    'zai/glm-4.7-flash': 'GLM 4.7 Flash',
+    'qwen/qwen3-coder-next': 'Qwen3 Coder Next',
+    'qwen/qwen3-coder-30b': 'Qwen3 Coder 30B',
+    'qwen/qwen3-vl-235b': 'Qwen3 VL 235B',
+    'qwen/qwen3-next-80b': 'Qwen3 Next 80B',
+    'qwen/qwen3-32b': 'Qwen3 32B',
+    'minimax/minimax-m2.5': 'MiniMax M2.5',
+    'minimax/minimax-m2.1': 'MiniMax M2.1',
+    'minimax/minimax-m2': 'MiniMax M2',
+    'nvidia/nemotron-super-3-120b': 'Nemotron 3 Super 120B',
+    'nvidia/nemotron-nano-3-30b': 'Nemotron Nano 3 30B',
+    'nvidia/nemotron-nano-12b-v2': 'Nemotron Nano 12B v2',
+    'nvidia/nemotron-nano-9b-v2': 'Nemotron Nano 9B v2',
+    'google/gemma-3-27b': 'Gemma 3 27B',
+    'google/gemma-3-12b': 'Gemma 3 12B',
+    'google/gemma-3-4b': 'Gemma 3 4B',
+    'writer/palmyra-x5': 'Writer Palmyra X5',
+    'writer/palmyra-x4': 'Writer Palmyra X4',
+    'google/gemini-2.5-pro': 'Gemini 2.5 Pro',
+    'google/gemini-2.5-flash': 'Gemini 2.5 Flash',
+}
+
+
+def _default_model_display_name(model_id):
+    """Return a clean display name for a Managed AI model ID."""
+    clean = str(model_id or '').strip()
+    if not clean:
+        return 'Managed model'
+    known = _DEFAULT_MODEL_DISPLAY_NAMES.get(clean)
+    if known:
+        return known
+    slug = clean.rsplit('/', 1)[-1].strip() or clean
+    words = []
+    for part in re.split(r'[-_]+', slug):
+        if not part:
+            continue
+        low = part.lower()
+        if low in ('gpt', 'oss', 'vl', 'glm'):
+            words.append(low.upper())
+        elif re.fullmatch(r'\d+[a-z]', low):
+            words.append(low.upper())
+        else:
+            words.append(part.capitalize())
+    label = ' '.join(words) or slug
+    return label[:64]
+
+
+def _available_managed_display_name(organization, model_id):
+    base = _default_model_display_name(model_id)
+    used = {
+        record.name
+        for record in model_endpoints.current_model_endpoints(organization)
+        if record.label != MANAGED_ENDPOINT_LABEL
+    }
+    if base not in used:
+        return base
+    suffix = ' (Managed)'
+    candidate = f'{base[:64 - len(suffix)]}{suffix}'
+    if candidate not in used:
+        return candidate
+    return MANAGED_ENDPOINT_DISPLAY_NAME
 TOKEN_PREFIX = 'dezk_gw_'
 MIN_KEY_BYTES, MAX_KEY_BYTES = 20, 512
 HANDOFF_SESSION_KEY = '_managed_ai_connect_handoff'
@@ -310,28 +436,37 @@ def connect(
                     max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
                     use_key=True,
                     enabled=True,
-                    display_name=MANAGED_ENDPOINT_DISPLAY_NAME,
+                    display_name=_available_managed_display_name(org, chosen_model),
                     model_key=str(named_key.pk),
                 )
                 models_changed = True
-            elif (not ep.enabled or ep.kind != ModelEndpoint.Kind.OPENAI or ep.base_url != origin
-                  or ep.model != chosen_model or ep.key_id != active_version.pk):
-                context_tokens = ep.context_tokens or DEFAULT_CONTEXT_TOKENS
-                max_output = min(ep.max_output_tokens or DEFAULT_MAX_OUTPUT_TOKENS, context_tokens - 1)
-                ep = model_endpoints.revise_model_endpoint(
-                    member,
-                    ep,
-                    kind=ModelEndpoint.Kind.OPENAI,
-                    base_url=origin,
-                    model=chosen_model,
-                    context_tokens=context_tokens,
-                    max_output_tokens=max_output,
-                    use_key=True,
-                    enabled=True,
-                    display_name=ep.display_name or MANAGED_ENDPOINT_DISPLAY_NAME,
-                    model_key=str(named_key.pk),
-                )
-                models_changed = True
+            else:
+                existing_name = (ep.display_name or '').strip()
+                auto_names = {'', MANAGED_ENDPOINT_DISPLAY_NAME, _default_model_display_name(ep.model)}
+                needs_name_upgrade = existing_name in ('', MANAGED_ENDPOINT_DISPLAY_NAME)
+                if (not ep.enabled or ep.kind != ModelEndpoint.Kind.OPENAI or ep.base_url != origin
+                        or ep.model != chosen_model or ep.key_id != active_version.pk or needs_name_upgrade):
+                    context_tokens = ep.context_tokens or DEFAULT_CONTEXT_TOKENS
+                    max_output = min(ep.max_output_tokens or DEFAULT_MAX_OUTPUT_TOKENS, context_tokens - 1)
+                    revised_name = (
+                        _available_managed_display_name(org, chosen_model)
+                        if existing_name in auto_names
+                        else ep.display_name
+                    )
+                    ep = model_endpoints.revise_model_endpoint(
+                        member,
+                        ep,
+                        kind=ModelEndpoint.Kind.OPENAI,
+                        base_url=origin,
+                        model=chosen_model,
+                        context_tokens=context_tokens,
+                        max_output_tokens=max_output,
+                        use_key=True,
+                        enabled=True,
+                        display_name=revised_name,
+                        model_key=str(named_key.pk),
+                    )
+                    models_changed = True
             if model_selection.current_model_selection(org) is None and ep.enabled:
                 ok, _reason = model_endpoints.selectable(ep)
                 if ok:
