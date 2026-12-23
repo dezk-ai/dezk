@@ -2,7 +2,7 @@
 import type {Proposal} from '../bot-proposals';
 import {mount} from '../chat-mount';
 import type {Page} from '../history';
-import {isGoal, type Goal} from '../goals';
+import {isGoal, publishGoal, type Goal} from '../goals';
 import {mountJobs, unended, type Job} from '../jobs';
 import type {RoutineEditResult} from '../routine-edit';
 import type {Routine} from '../routine-types';
@@ -183,6 +183,7 @@ export function mountChatPanels(ctx: ChatContext) {
     if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
     jobsShown = {owner, items: Array.isArray(items) ? items as Job[] : jobsShown.items, goal: isGoal(goal) ? goal : null};
     jobsView.update(owner, jobsShown.items, jobsShown.goal);
+    publishGoal(owner, jobsShown.goal);
     const wait = jobsShown.items.some(unended) ? JOBS_READ_MS : JOBS_IDLE_READ_MS;
     const again = () => {
       // A hidden section is read again when it comes into view.

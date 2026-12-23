@@ -5194,10 +5194,12 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await card.getByRole('button', {name: 'Decline'}).click();
   await expect(card).toContainText('Working on run 1');
   expect(decisions.splice(0)).toEqual([{conversation: b, goal: goalId, decision: 'decline'}]);
-  // A jobs read that fails does not hide what the goal's read found.
+  // A jobs read that fails does not hide what the goal's read found, and external goal changes refresh the card.
   goal = proposed; refuseJobs = true;
   await page.clock.fastForward(15000);
   await expect(panel).toContainText('Waiting for you to start it');
+  await expect(card).toContainText('Up to 10 runs · up to $5.00');
+  await expect(card.getByRole('button', {name: 'Start goal'})).toHaveCount(1);
   refuseJobs = false;
   await again();
   await card.getByRole('button', {name: 'Start goal'}).click();
@@ -5215,6 +5217,8 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await expect(panel).toContainText('It can use up to 20 runs and $5.00 in total.');
   await panel.getByRole('button', {name: 'Resume goal', exact: true}).click();
   await expect(panel).toContainText('Working on run 1');
+  await expect(card).toContainText('Working on run 1');
+  await expect(card.getByRole('button')).toHaveCount(0);
   goal = {...goal!, state: 'limited', reason: 'run-limit', runs: 100, limits: {runs: 100, budget_micros: 5_000_000, wait_seconds: 60}, running: false};
   await again();
   await expect(panel).toContainText('It has used the most that one goal can use.');
@@ -5222,6 +5226,7 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await panel.getByRole('button', {name: /^Clear goal:/}).click();
   await panel.getByRole('button', {name: 'Clear goal', exact: true}).click();
   await expect(panel).toHaveCount(0);
+  await expect(card).toHaveCount(0);
   expect(decisions).toEqual([{conversation: b, goal: goalId, decision: 'start'},
     {conversation: b, goal: goalId, decision: 'resume', runs: 20, budget_micros: 5_000_000},
     {conversation: b, goal: goalId, decision: 'clear'}]);

@@ -1,10 +1,32 @@
 /* ADR 0316 section 8: an agent's goal, in the chat where the agent proposed it and above the agent's background jobs.
  * The member starts, resumes or clears it here. The content service gives the goal of the member's own agent and checks
  * each decision; this page decides nothing. Every text of a goal is shown only as text. */
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {ConfirmButton} from './confirm';
 import {plural} from './text';
 import {savedStamp} from './time';
+
+const GOAL_POLL_MS = 15_000;
+const listeners = new Map<string, Set<(goal: Goal | null) => void>>();
+const versions = new Map<string, number>();
+
+/** Notify any rendered card for ``conversation`` after an authoritative read or decision. */
+export function publishGoal(conversation: string, goal: Goal | null) {
+  versions.set(conversation, (versions.get(conversation) || 0) + 1);
+  for (const listener of listeners.get(conversation) || []) listener(goal);
+}
+
+function subscribeGoal(conversation: string, listener: (goal: Goal | null) => void) {
+  let set = listeners.get(conversation);
+  if (!set) listeners.set(conversation, set = new Set());
+  set.add(listener);
+  return () => {
+    const current = listeners.get(conversation);
+    if (!current) return;
+    current.delete(listener);
+    if (!current.size) listeners.delete(conversation);
+  };
+}
 
 export type Goal = {
   id: string;
@@ -123,13 +145,35 @@ export function GoalSection({goal, decide}: {goal: Goal; decide: Decide}) {
 export function GoalCard({conversation, id, request}: {conversation: string; id: string;
     request: (action: 'goal' | 'goal_decide', values: Record<string, unknown>) => Promise<unknown>}) {
   const [goal, setGoal] = useState<Goal | null>(null);
-  const load = async () => {
+  const doneRef = useRef(false);
+  doneRef.current = goal?.state === 'complete';
+  const load = async (cancelled?: () => boolean) => {
+    const version = versions.get(conversation) || 0;
     try {
       const value = await request('goal', {conversation});
-      setGoal(isGoal(value) && value.id === id ? value : null);
+      if (cancelled?.() || (versions.get(conversation) || 0) !== version) return;
+      publishGoal(conversation, isGoal(value) ? value : null);
     } catch { /* The card of the last read stays. */ }
   };
-  useEffect(() => { void load(); }, [conversation, id]);
+  useEffect(() => {
+    let stale = false;
+    const stop = subscribeGoal(conversation, next => {
+      if (!stale) setGoal(next && next.id === id ? next : null);
+    });
+    const refresh = () => { if (!stale && !document.hidden) void load(() => stale); };
+    const onFocus = () => { if (!stale) void load(() => stale); };
+    void load(() => stale);
+    const timer = window.setInterval(() => { if (!doneRef.current) refresh(); }, GOAL_POLL_MS);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      stale = true;
+      stop();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [conversation, id]);
   if (!goal) return null;
   const waiting = goal.state === 'proposed';
   return <section className="app-approval-card goal-card" aria-label="Goal">
