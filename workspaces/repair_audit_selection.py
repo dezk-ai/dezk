@@ -5,7 +5,7 @@ from pathlib import Path
 import stat
 
 from .errors import ProviderDenied
-from .network_observation_selection import canonical, publish_record
+from .store_selection import canonical, file_identity, publish_record, replace_record
 
 REFUSAL = 'Selected controller repair audit capability required.'
 
@@ -13,11 +13,6 @@ REFUSAL = 'Selected controller repair audit capability required.'
 def selected_marker(path):
     path = Path(path)
     return path.with_name('.' + path.name + '.controller-repair-selected')
-
-
-def _identity(info):
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
-            info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def pin_current(source, path):
@@ -65,8 +60,8 @@ def pin_current(source, path):
         os.fsync(parent)
         named = os.stat(marker.name, dir_fd=parent, follow_symlinks=False)
         current_parent = marker.parent.lstat()
-        if (_identity(before) != _identity(os.fstat(descriptor))
-                or _identity(before) != _identity(named)
+        if (file_identity(before) != file_identity(os.fstat(descriptor))
+                or file_identity(before) != file_identity(named)
                 or (directory.st_dev, directory.st_ino, directory.st_mode, directory.st_uid, directory.st_gid)
                 != (current_parent.st_dev, current_parent.st_ino, current_parent.st_mode,
                     current_parent.st_uid, current_parent.st_gid)):
@@ -78,7 +73,6 @@ def pin_current(source, path):
             os.close(parent)
     if upgrade:
         # The source verified the migrated catalog and every other binding field is exact.
-        from .controller_selection import replace_record
         source.check_selection()
         replace_record(marker, expected)
         return pin_current(source, path)

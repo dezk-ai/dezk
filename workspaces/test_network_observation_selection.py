@@ -48,6 +48,14 @@ class ObservationSelectionTests(SimpleTestCase):
                 patch('workspaces.extensions.registry', return_value=SimpleNamespace(get=lambda name: None)), \
                 self.assertRaises(ValueError):
             further_receipt(2)
+        from .store_selection import file_identity, replace_record, validate_uuid
+        record_path = self.root / 'record.json'
+        replace_record(record_path, {'schema': 1, 'step': 1})
+        replace_record(record_path, {'schema': 1, 'step': 2})
+        self.assertEqual(file_identity(record_path.lstat()), file_identity(record_path.lstat()))
+        validate_uuid('11111111-1111-4111-8111-111111111111')
+        with self.assertRaises(ValueError):
+            validate_uuid('not-a-uuid')
 
     def test_report_launcher_passes_only_its_explicit_observation_descriptor(self):
         from scripts import chat_runtime

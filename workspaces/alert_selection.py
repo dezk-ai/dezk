@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import stat
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -15,22 +14,15 @@ from psycopg.pq import TransactionStatus
 
 from .alert_database import AlertConnectionFactory, alert_descriptor_for_service, read_alert_profile
 from .alert_source import AlertSourceGuard, private
-from .operator_records import BINDING, binding_checked, canonical, digest, identifier, is_fresh_creation, read_record
+from .operator_records import BINDING, binding_checked, digest, identifier, is_fresh_creation, read_record
 from .firecracker import ProviderDenied
-from .network_observation_selection import publish_record, sync_directory, _pairs, absolute_syntax
+from .network_observation_selection import _pairs
+from .store_selection import absolute_syntax, actor as actor, canonical, publish_record, sha as sha, sync_directory
 from .boot_identity import inodes
 
 REFUSAL = 'Alert launch or selection unavailable or conflicting.'
 LAUNCH_FIELDS = {'schema','service','profile_path','selection_sha256','operator'}
 FRESH_SELECTION_FIELDS = {'schema','service','backend','source','binding','fresh','operator'}
-
-
-def actor(value):
-    if type(value) is not str or not re.fullmatch(r'operator:[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}',value): raise ValueError
-
-
-def sha(value):
-    if type(value) is not str or not re.fullmatch('[0-9a-f]{64}',value): raise ValueError
 
 
 def service_uid(source):

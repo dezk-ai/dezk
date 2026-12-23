@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .errors import ProviderDenied
 from .network_observation_database import _private
-from .network_observation_selection import canonical, publish_record, sync_directory
+from .store_selection import canonical, publish_record, sync_directory
 
 REFUSAL = 'Durable current web-search selection required.'
 FIELDS = ('database', 'user', 'host', 'port', 'database_identity', 'store', 'epoch')
@@ -49,6 +49,24 @@ class SearchSelection:
             raise ProviderDenied(REFUSAL)
 
 
+def _pin_marker(marker, expected):
+    if not os.path.lexists(marker):
+        import json
+        publish_record(marker, json.loads(expected))
+    descriptor = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    try:
+        before = _pin(os.fstat(descriptor))
+        if os.pread(descriptor, 16385, 0) != expected:
+            raise ValueError
+        os.fsync(descriptor)
+        sync_directory(marker.parent)
+        if _pin(os.fstat(descriptor)) != before or _pin(marker.lstat()) != before:
+            raise ValueError
+        return before
+    finally:
+        os.close(descriptor)
+
+
 def prepare_search_selection(providers, uid, configuration, *, initialize):
     """Root publishes before admission; ordinary startup never overwrites."""
     try:
@@ -79,20 +97,7 @@ def prepare_search_selection(providers, uid, configuration, *, initialize):
             schema=1, service='web-search', quota=quota, call_log=call_log,
             service_uid=uid, profile_sha256=configuration['profile_sha256'],
             binding=dict(zip(FIELDS, binding, strict=True))))
-        if not os.path.lexists(marker):
-            import json
-            publish_record(marker, json.loads(expected))
-        descriptor = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
-        try:
-            before = _pin(os.fstat(descriptor))
-            if os.pread(descriptor, 16385, 0) != expected:
-                raise ValueError
-            os.fsync(descriptor)
-            sync_directory(marker.parent)
-            if _pin(os.fstat(descriptor)) != before or _pin(marker.lstat()) != before:
-                raise ValueError
-        finally:
-            os.close(descriptor)
+        before = _pin_marker(marker, expected)
         return SearchSelection(quota, call_log, uid, configuration['profile_sha256'], binding, before)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, ProviderDenied):
         raise ProviderDenied(REFUSAL) from None
@@ -231,20 +236,7 @@ def prepare_connector_selections(providers, uid, configurations, *, initialize):
                 schema=1, service='connector-bookkeeping', provider=provider,
                 paths=paths, service_uid=uid, profile_sha256=value['profile_sha256'],
                 binding=dict(zip(FIELDS, binding, strict=True))))
-            if not os.path.lexists(marker):
-                import json
-                publish_record(marker, json.loads(expected))
-            descriptor = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
-            try:
-                before = _pin(os.fstat(descriptor))
-                if os.pread(descriptor, 16385, 0) != expected:
-                    raise ValueError
-                os.fsync(descriptor)
-                sync_directory(marker.parent)
-                if _pin(os.fstat(descriptor)) != before or _pin(marker.lstat()) != before:
-                    raise ValueError
-            finally:
-                os.close(descriptor)
+            before = _pin_marker(marker, expected)
             result[provider] = ProviderSelection(provider, tuple(sorted(paths.items())), uid,
                 value['profile_sha256'], binding, str(marker), before)
         return result

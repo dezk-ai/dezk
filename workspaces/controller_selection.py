@@ -8,7 +8,7 @@ from .controller_database import ControllerConnectionFactory
 from .controller_execution_schema import REFUSAL
 from .errors import ProviderDenied
 from .runtime_postgresql_profile import read_root_record
-from .network_observation_selection import canonical, publish_record, sync_directory
+from .store_selection import publish_record, replace_record as replace_record
 
 # Reviewed earlier controller catalog pins that an existing selected marker may name.
 # Migration controller_execution.0006 replaced c82fff..., 0007 replaced 51a0c1..., and 0008 replaced
@@ -35,19 +35,6 @@ PREDECESSOR_FINGERPRINTS = frozenset({
 def selected_marker(path):
     path=Path(path)
     return path.with_name('.'+path.name+'.controller-postgresql-selected')
-
-
-def replace_record(path, value):
-    """Atomically replace one root-private marker; an uncertain sync never restores the old one."""
-    temporary=path.with_name(path.name+'.new')
-    descriptor=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
-    try:
-        with os.fdopen(descriptor,'wb') as output:
-            output.write(canonical(value));output.flush();os.fsync(output.fileno())
-        os.replace(temporary,path)
-        sync_directory(path.parent)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 class ControllerSource:
