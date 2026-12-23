@@ -3,20 +3,22 @@ import json
 import os
 from pathlib import Path
 import re
-from uuid import UUID
 
 from .errors import ProviderDenied
 from .network_observation_fence import ObservationSourceGuard, marker_path, private, source_path, recovery_pending_path, fresh_pending_path
 from .runtime_postgresql_primitives import _pairs
+from .store_selection import (
+    absolute_syntax as absolute_syntax,
+    canonical as canonical,
+    publish_record as publish_record,
+    sync_directory as sync_directory,
+    validate_uuid as _uuid,
+)
 from .boot_identity import inodes
 
 REFUSAL = 'Observation storage selection unavailable or conflicting.'
 BINDING_FIELDS = {'database', 'user', 'host', 'port', 'database_identity', 'store', 'capacity',
                   'budget_directory', 'budget_identity'}
-
-
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('ascii')
 
 
 def budget_identity(path):
@@ -31,18 +33,6 @@ def budget_identity(path):
         slot = private(directory / str(index))
         values.append([slot.st_dev, slot.st_ino])
     return values
-
-
-def _uuid(value):
-    if type(value) is not str or str(UUID(value)) != value:
-        raise ValueError
-
-
-def absolute_syntax(value):
-    if (type(value) is not str or not Path(value).is_absolute() or str(Path(value)) != value
-            or '..' in Path(value).parts):
-        raise ValueError
-    return Path(value)
 
 
 def archived_binding(value):
@@ -102,28 +92,6 @@ def check_blocker(source, receipt):
     private(source, directory=True)
     if read_receipt(Path(source) / 'selection.json', source) != receipt:
         raise ValueError
-
-
-def sync_directory(directory):
-    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
-
-
-def publish_record(path, value):
-    """Publish once. An uncertain fsync never removes the published marker."""
-    temporary = path.with_name(path.name + '.new')
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        with os.fdopen(descriptor, 'wb') as output:
-            output.write(canonical(value)); output.flush(); os.fsync(output.fileno())
-        os.link(temporary, path, follow_symlinks=False)
-        temporary.unlink()
-        sync_directory(path.parent)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def observation_configuration(path, profile_fd=None):

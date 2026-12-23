@@ -48,6 +48,25 @@ class ObservationSelectionTests(SimpleTestCase):
                 patch('workspaces.extensions.registry', return_value=SimpleNamespace(get=lambda name: None)), \
                 self.assertRaises(ValueError):
             further_receipt(2)
+        import stat
+        from .store_selection import canonical, file_identity, replace_record, validate_uuid
+        record_path = self.root / 'record.json'
+        replace_record(record_path, {'schema': 1, 'step': 1})
+        before_identity = file_identity(record_path.lstat())
+        replace_record(record_path, {'schema': 1, 'step': 2})
+        self.assertEqual(record_path.read_bytes(), canonical({'schema': 1, 'step': 2}))
+        self.assertFalse(record_path.with_name('record.json.new').exists())
+        after_info = record_path.lstat()
+        self.assertEqual(stat.S_IMODE(after_info.st_mode), 0o600)
+        self.assertNotEqual(file_identity(after_info), before_identity)
+        descriptor = os.open(record_path, os.O_RDONLY)
+        try:
+            self.assertEqual(file_identity(os.fstat(descriptor)), file_identity(after_info))
+        finally:
+            os.close(descriptor)
+        validate_uuid('11111111-1111-4111-8111-111111111111')
+        with self.assertRaises(ValueError):
+            validate_uuid('not-a-uuid')
 
     def test_report_launcher_passes_only_its_explicit_observation_descriptor(self):
         from scripts import chat_runtime

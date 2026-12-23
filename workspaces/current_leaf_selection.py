@@ -15,7 +15,7 @@ from .errors import ProviderDenied
 from .network_observation_fence import (
     ObservationSourceGuard, fresh_pending_path, marker_path, private, recovery_pending_path, source_path,
 )
-from .network_observation_selection import absolute_syntax, sync_directory
+from .store_selection import absolute_syntax, sha, sync_directory
 from .boot_identity import same_binding
 
 REFUSAL = 'Genuine fresh current leaf selection required.'
@@ -94,9 +94,8 @@ def validate_fresh_receipt(value, source, service):
             or set(fresh['bootstrap']) != {'attempt', 'request_sha256', 'outcome_sha256'}):
         raise ValueError
     absolute_syntax(fresh['bootstrap']['attempt'])
-    for digest in (fresh['profile_sha256'], fresh['bootstrap']['request_sha256'], fresh['bootstrap']['outcome_sha256']):
-        if type(digest) is not str or not re.fullmatch('[0-9a-f]{64}', digest):
-            raise ValueError
+    for value_digest in (fresh['profile_sha256'], fresh['bootstrap']['request_sha256'], fresh['bootstrap']['outcome_sha256']):
+        sha(value_digest)
     return value
 
 
