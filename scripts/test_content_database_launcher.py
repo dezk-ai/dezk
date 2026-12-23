@@ -138,3 +138,14 @@ class ContentSelectionTests(TestCase):
             with patch.object(selection, 'read_root_record', side_effect=[value, marker]):
                 (root/'content-service.postgresql-required.json').touch()
                 with self.assertRaises(ProviderDenied):selection.configured_content_launcher(root, service_uid=88)
+        from scripts import current_leaf_database_launcher as leaf
+        from scripts import node_process_launcher as node_launcher
+        with TemporaryDirectory() as directory:
+            other = Path(directory)
+            self.assertIsNone(leaf.configured_browser_launcher(other, service_uid=0, required=False))
+            self.assertIsNone(node_launcher.configured_node_process_launcher(other, service_uid=99))
+            (other / 'pins').mkdir()
+            (other / 'pins/node-process-database.json').write_text('{}')
+            with patch.object(node_launcher.os, 'geteuid', return_value=0), \
+                    self.assertRaises(ProviderDenied):
+                node_launcher.configured_node_process_launcher(other, service_uid=99)
