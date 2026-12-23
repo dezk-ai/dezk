@@ -292,7 +292,9 @@ class ModelEndpointTests(TestCase):
                 ({**REACHABLE, 'outcome': 'unreachable', 'credential_unavailable': True},
                  'The model was not saved. The key could not be loaded'),
                 (ProviderDenied('lost'), "The test didn't finish, so the model was not saved.")):
-            with self.subTest(answer=answer), patch('tenancy.model_provider_keys.KEY_READY_SECONDS', 0), \
+            # Only the key that never arrives needs a zero wait; a second request for another answer fails here.
+            wait = 0 if isinstance(answer, dict) and 'credential_unavailable' in answer else 5
+            with self.subTest(answer=answer), patch('tenancy.model_provider_keys.KEY_READY_SECONDS', wait), \
                     patch('tenancy.model_endpoints.registry_probe', side_effect=[answer]):
                 refused = self.post(reverse('model-endpoint-update'), edit)
                 self.assertContains(refused, text)
