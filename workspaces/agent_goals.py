@@ -68,6 +68,10 @@ def after_run(goal, job):
         return to('paused', job['outcome'] or 'run-stopped')
     if result == 'blocked':
         return to('blocked', 'blocked')
+    if result not in RESULTS and limits['budget_micros'] - changed['spent_micros'] < cost:
+        # The rest of the budget is too small for a run like this one, which ended at its spend limit or failed. Such
+        # runs would use the rest and then look like runs with no progress.
+        return to('limited', 'budget')
     if idle >= IDLE_RUNS:
         return to('blocked', 'no-progress')
     if goal['runs'] >= limits['runs']:
@@ -105,4 +109,7 @@ def report_line(reason, runs, resumable=True):
 
 def resumable(goal):
     """Whether a resume can still give the goal a run and a budget."""
-    return goal['runs'] < _BOUNDS['runs'][1] and goal['spent_micros'] < _BOUNDS['budget_micros'][1]
+    most = _BOUNDS['budget_micros'][1]
+    # A goal can end on its budget with a rest that is too small for a run, so only a higher budget helps it.
+    return (goal['runs'] < _BOUNDS['runs'][1] and goal['spent_micros'] < most
+            and (goal['reason'] != 'budget' or goal['limits']['budget_micros'] < most))

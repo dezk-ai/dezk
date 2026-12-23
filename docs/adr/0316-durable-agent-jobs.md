@@ -584,6 +584,11 @@ A live run on 2026-12-23 with a test agent and one model without a price did the
 Each of the four decisions had a reserved and a succeeded audit record.
 The run did not test the budget, because the model has no price.
 In that run the agent chose the published old skill first; the new revision takes its place.
+A second live run on 2026-12-23 used a model with a price and a budget of 1 US cent, in a new conversation that did not name a goal or a skill.
+The host loaded the new skill, and the agent proposed the goal with one call.
+Six runs reported progress, and then three short runs used the rest of the budget with no report, so the goal ended as `no-progress` and not as `budget`.
+After the report, the agent went on with the work of the goal by itself, outside the budget.
+The two rules below about the rest of the budget and about the report turn correct this.
 
 This amendment replaces the parts of section 8 that it names.
 It also removes the dependency of phase 4 on phase 3.
@@ -639,6 +644,7 @@ The host takes the goal and the run from the grant of the turn, not from an argu
 | The member stopped the run | Sets the goal to `paused`. |
 
 A goal that has no run or no budget left becomes `limited`.
+When a run ends with no report and the rest of the budget is less than the cost of that run, the budget also counts as used.
 
 Decision 5: both limits are required.
 
@@ -669,6 +675,8 @@ Decision 7: a goal reports only when it needs the member or ends.
 A run that made progress sends no report to the chat.
 The goal makes one report when it becomes `complete`, `blocked` or `limited`.
 The report uses the report turn of section 4, and it is never `[SILENT]`.
+The host tells the agent to do no more of the goal's work in that turn, because only the member can resume the goal.
+This is an instruction to the model, not a control: the report turn keeps the full tools of the agent.
 
 Decision 8: authority.
 A goal that is `active` has its own standing authority, as a routine has (ADR 0053).
