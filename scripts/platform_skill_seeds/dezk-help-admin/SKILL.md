@@ -3,7 +3,7 @@ name: dezk-help-admin
 description: Setup and administration for Dezk, covering agent model rules, computer sizes, company models, the Admin assistant and skills. Use for setup and admin questions. For everyday member tasks, use dezk-help.
 license: MIT
 metadata:
-  version: "1.7.11"
+  version: "1.7.12"
   author: Dezk
   dezk:
     edition: open
@@ -69,7 +69,8 @@ Resetting erases files and browser state; the account, agents, and connections s
 ## Register and test company models
 
 Admins with Manage models and provider keys use Admin → Models.
-Connect Dezk Managed AI: paste a `dezk_gw_` key from the portal link, check Models, Voice, or Web search, and select Connect Dezk Managed AI (sets default if unset).
+For Dezk Managed AI, select Connect with console.dezk.ai.
+Or open Services & manual API key, paste a `dezk_gw_` key, check Models, Voice, or Web search, then Connect Dezk Managed AI (sets default if unset).
 Add a model: pick a provider, template or Other model, and check endpoint, limits, and Authentication.
 Anthropic uses https://api.anthropic.com only; other OpenAI servers use OpenAI-compatible.
 AWS Bedrock uses a regional URL like https://bedrock-runtime.us-east-1.amazonaws.com and an AWS key (Access Key ID, Secret Access Key, optional Session Token, Role ARN, External ID).
@@ -77,12 +78,12 @@ Dezk suggests max response for known models; match limits to your provider.
 Only the creator of an OpenAI-compatible key can bind it to a new server; others add a new key.
 Enter secrets only in key fields, never in chat.
 Saving an enabled model runs Test connection first; failures save nothing.
-Open a model box to run Test connection or Test model (short prompt).
+Open a model box for Test connection or Test model (short prompt).
 New models auto-tune (opt-out); Tune settings or Tune untuned (max $1.00) tunes stale ones.
 Checks may use credits and do not prove full capacity or quality.
 A local key-load failure does not mean the provider rejected the key.
 
-Other new models do not change company default or group choices.
+Other new models change no company default or group choice.
 Save company default or Set as company default applies on the next turn.
 People → Groups sets each group's allowed models and default.
 Confirm the saved result before saying a change succeeded.
