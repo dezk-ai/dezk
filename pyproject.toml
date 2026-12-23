@@ -29,7 +29,7 @@ agent-platform-runtime = "agent_platform_runtime:main"
 web-server = ["gunicorn==26.2.0"]
 desktop-test = ["playwright==1.62.0"]
 # The create-and-deliver-documents skill helper; CI installs it so its tests run.
-document-test = ["openpyxl==3.1.5", "pypdf==6.21.4", "python-docx==1.2.0", "python-pptx==1.0.2", "reportlab==5.0.1"]
+document-test = ["openpyxl==3.1.5", "pypdf==7.4.2", "python-docx==1.2.0", "python-pptx==1.0.2", "reportlab==5.0.1"]
 # ADR 0214: the nightly test impact map records per-module coverage.
 test-impact = ["coverage==7.17.0"]
 
