@@ -561,9 +561,21 @@ class ConversationOperation(Enum):
         "id=%(p2)s AND state IN ('pending','queued','running','resume_pending') AND outcome IS NULL")
     AGENT_JOB_INSERT = (
         'INSERT INTO agent_jobs (tenant,id,subject,workspace,agent,conversation,message,call,task_index,nonce,'
-        'ciphertext,limits,state,run,session_digest,permission_revision,created) VALUES '
+        'ciphertext,limits,state,run,session_digest,permission_revision,created,goal) VALUES '
         "(%(tenant)s,%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,%(p5)s,%(p6)s,%(p7)s,%(p8)s,%(p9)s,%(p10)s,'pending',"
-        '%(p11)s,%(p12)s,%(p13)s,%(p14)s)')
+        '%(p11)s,%(p12)s,%(p13)s,%(p14)s,%(p15)s)')
+    # ADR 0316 section 8: a new proposal takes the place of one that the member did not confirm.
+    AGENT_GOAL_PROPOSED_DELETE = (
+        "DELETE FROM agent_goals WHERE tenant=%(tenant)s AND subject=%(p0)s AND agent=%(p1)s AND state='proposed'")
+    AGENT_GOAL_SELECT = 'SELECT id FROM agent_goals WHERE tenant=%(tenant)s AND subject=%(p0)s AND id=%(p1)s'
+    AGENT_GOAL_INSERT = (
+        'INSERT INTO agent_goals (tenant,id,subject,workspace,agent,conversation,nonce,ciphertext,limits,state,run,'
+        "session_digest,permission_revision,created) VALUES (%(tenant)s,%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,%(p5)s,"
+        "%(p6)s,%(p7)s,'proposed',%(p8)s,%(p9)s,%(p10)s,%(p11)s) ON CONFLICT DO NOTHING")
+    # A run starts once: the count of runs that the caller read must still stand.
+    AGENT_GOAL_RUN_UPDATE = (
+        'UPDATE agent_goals SET job=%(p0)s,runs=runs+1,settled=false,next_run=NULL WHERE tenant=%(tenant)s '
+        "AND id=%(p1)s AND runs=%(p2)s AND settled AND state='active'")
     # ADR 0275: an entry is stored in the transaction of its write, within the turn budget.
     DELIVERY_TURN_ENTRY_INSERT = (
         'INSERT INTO delivery_turn_entries (tenant,entry,turn,operation,round,position,digest,result_digest,'

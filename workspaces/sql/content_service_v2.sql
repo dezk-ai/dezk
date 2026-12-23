@@ -707,4 +707,48 @@ ALTER TABLE "agent_jobs" ADD CONSTRAINT "agent_job_report_states" CHECK ((("repo
 -- Add field job_spend_micros to bot
 --
 ALTER TABLE "bots" ADD COLUMN "job_spend_micros" bigint NULL;
+--
+-- Create model AgentGoal
+--
+CREATE TABLE "agent_goals" ("tenant" text NOT NULL, "id" text NOT NULL, "subject" text NOT NULL, "workspace" text NOT NULL, "agent" text NOT NULL, "conversation" text NOT NULL, "nonce" bytea NOT NULL, "ciphertext" bytea NOT NULL, "limits" text NOT NULL, "state" text NOT NULL, "reason" text NULL, "runs" integer DEFAULT 0 NOT NULL, "idle" smallint DEFAULT 0 NOT NULL, "spent_micros" bigint DEFAULT 0 NOT NULL, "job" text NULL, "settled" boolean DEFAULT true NOT NULL, "next_run" double precision NULL, "run" text NOT NULL, "session_digest" text NOT NULL, "permission_revision" bigint NOT NULL, "created" double precision NOT NULL, "authority_digest" text NULL, "ended" double precision NULL, PRIMARY KEY ("tenant", "id"));
+--
+-- Add field cost_micros to agentjob
+--
+ALTER TABLE "agent_jobs" ADD COLUMN "cost_micros" bigint NULL;
+--
+-- Add field goal to agentjob
+--
+ALTER TABLE "agent_jobs" ADD COLUMN "goal" text NULL;
+--
+-- Add field goal_result to agentjob
+--
+ALTER TABLE "agent_jobs" ADD COLUMN "goal_result" text NULL;
+--
+-- Create constraint agent_job_goal_result on model agentjob
+--
+ALTER TABLE "agent_jobs" ADD CONSTRAINT "agent_job_goal_result" CHECK (("goal_result" IS NULL OR ("goal" IS NOT NULL AND "goal_result" IN ('progress', 'complete', 'blocked'))));
+--
+-- Create index agent_goal_state on field(s) state of model agentgoal
+--
+CREATE INDEX "agent_goal_state" ON "agent_goals" ("state");
+--
+-- Create constraint agent_goal_closed_states on model agentgoal
+--
+ALTER TABLE "agent_goals" ADD CONSTRAINT "agent_goal_closed_states" CHECK ("state" IN ('proposed', 'active', 'paused', 'blocked', 'limited', 'complete', 'cleared'));
+--
+-- Create constraint agent_goal_ended_state on model agentgoal
+--
+ALTER TABLE "agent_goals" ADD CONSTRAINT "agent_goal_ended_state" CHECK ((("ended" IS NOT NULL AND "state" IN ('complete', 'cleared')) OR ("ended" IS NULL AND "state" IN ('proposed', 'active', 'paused', 'blocked', 'limited'))));
+--
+-- Create constraint agent_goal_counts on model agentgoal
+--
+ALTER TABLE "agent_goals" ADD CONSTRAINT "agent_goal_counts" CHECK (("idle" >= 0 AND "runs" >= 0 AND "spent_micros" >= 0));
+--
+-- Create constraint agent_goal_open on model agentgoal
+--
+CREATE UNIQUE INDEX "agent_goal_open" ON "agent_goals" ("tenant", "subject", "agent") WHERE "ended" IS NULL;
+--
+-- Create constraint agent_goal_namespace on model agentgoal
+--
+ALTER TABLE "agent_goals" ADD CONSTRAINT "agent_goal_namespace" FOREIGN KEY ("tenant") REFERENCES "conversation_namespaces" ("tenant") DEFERRABLE INITIALLY DEFERRED;
 COMMIT;

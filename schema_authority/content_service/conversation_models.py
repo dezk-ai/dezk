@@ -483,9 +483,13 @@ class AgentJob(models.Model):
     # ADR 0316 section 4: the report of an ended job to its origin conversation, and the turn that carries it.
     report = models.TextField(null=True)
     report_turn = models.TextField(null=True)
+    # ADR 0316 section 8: the goal whose run this job is, what the run said of the goal, and its estimated cost.
+    goal = models.TextField(null=True)
+    goal_result = models.TextField(null=True)
+    cost_micros = models.BigIntegerField(null=True)
     runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
     runtime_updates = frozenset(('state', 'authority_digest', 'ended', 'outcome', 'job_conversation', 'job_turn',
-                                 'report', 'report_turn'))
+                                 'report', 'report_turn', 'goal_result', 'cost_micros'))
 
     class Meta:
         db_table = 'agent_jobs'
@@ -498,6 +502,10 @@ class AgentJob(models.Model):
             models.Index(fields=['report_turn'], name='agent_job_report_turn'),
         ]
         constraints = [
+            models.CheckConstraint(condition=(
+                models.Q(goal_result__isnull=True)
+                | models.Q(goal__isnull=False, goal_result__in=('progress', 'complete', 'blocked'))),
+                name='agent_job_goal_result'),
             models.CheckConstraint(condition=models.Q(state__in=(
                 'pending', 'queued', 'running', 'resume_pending', 'finished', 'failed', 'stopped', 'expired')),
                 name='agent_job_closed_states'),
@@ -518,4 +526,60 @@ class AgentJob(models.Model):
                 name='agent_job_report_states'),
             CompositeForeignKey(fields=('tenant',), to='content_service.ConversationNamespace',
                                 to_fields=('tenant',), name='agent_job_namespace'),
+        ]
+
+
+class AgentGoal(models.Model):
+    """ADR 0316 section 8: one objective that an agent works on in a chain of background jobs.
+
+    The objective and the check are encrypted under the key of the conversation where the member set the goal, as a
+    job's task is. ``job`` is the newest run and ``settled`` says whether its end is counted. A goal that is active
+    has its own standing authority, bound as a job's is. Only a member's action confirms or resumes a goal."""
+    pk = models.CompositePrimaryKey('tenant', 'id')
+    tenant = models.TextField()
+    id = models.TextField()
+    subject = models.TextField()
+    workspace = models.TextField()
+    agent = models.TextField()
+    conversation = models.TextField()
+    nonce = models.BinaryField()
+    ciphertext = models.BinaryField()
+    limits = models.TextField()
+    state = models.TextField()
+    reason = models.TextField(null=True)
+    runs = models.IntegerField(db_default=0)
+    idle = models.SmallIntegerField(db_default=0)
+    spent_micros = models.BigIntegerField(db_default=0)
+    job = models.TextField(null=True)
+    settled = models.BooleanField(db_default=True)
+    next_run = models.FloatField(null=True)
+    run = models.TextField()
+    session_digest = models.TextField()
+    permission_revision = models.BigIntegerField()
+    created = models.FloatField()
+    authority_digest = models.TextField(null=True)
+    ended = models.FloatField(null=True)
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(('nonce', 'ciphertext', 'limits', 'state', 'reason', 'runs', 'idle', 'spent_micros',
+                                 'job', 'settled', 'next_run', 'run', 'session_digest', 'permission_revision',
+                                 'authority_digest', 'ended'))
+
+    class Meta:
+        db_table = 'agent_goals'
+        indexes = [models.Index(fields=['state'], name='agent_goal_state')]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(state__in=(
+                'proposed', 'active', 'paused', 'blocked', 'limited', 'complete', 'cleared')),
+                name='agent_goal_closed_states'),
+            models.CheckConstraint(condition=(
+                models.Q(state__in=('complete', 'cleared'), ended__isnull=False)
+                | models.Q(state__in=('proposed', 'active', 'paused', 'blocked', 'limited'), ended__isnull=True)),
+                name='agent_goal_ended_state'),
+            models.CheckConstraint(condition=models.Q(runs__gte=0, idle__gte=0, spent_micros__gte=0),
+                                   name='agent_goal_counts'),
+            # An agent has at most one goal that has not ended for each owner.
+            models.UniqueConstraint(fields=['tenant', 'subject', 'agent'], condition=models.Q(ended__isnull=True),
+                                    name='agent_goal_open'),
+            CompositeForeignKey(fields=('tenant',), name='agent_goal_namespace',
+                                to='content_service.ConversationNamespace', to_fields=('tenant',)),
         ]

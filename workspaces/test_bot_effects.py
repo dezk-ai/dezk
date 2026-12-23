@@ -1657,6 +1657,120 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                     host('job.due')
                 self.assertEqual(set(job_rows()), rows)
             self.assertEqual(live(woken['message']), 0)
+            # ADR 0316 section 8: a goal is a chain of background jobs. A proposed goal runs nothing.
+            from .conversation_validators import AgentJobBusy
+            schedules, clock = service.content.schedules, [time.time()]
+            service.content.wall = lambda: clock[0]
+            store = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
+                                                      resolve_key=service.content.access(authority)[1].resolve_key)
+            self.addCleanup(store.close)
+            goal_row = lambda goal: schedules.agent_goal(goal)
+            runs_of = lambda goal: [row[0] for row in self.content_rows(
+                'SELECT id FROM agent_jobs WHERE goal=? ORDER BY created', (goal,))]
+
+            def propose(call='goal', objective='Move each page to the theme.', **limits):
+                return store.agent_goal_propose(
+                    subject, conversation, grant['message'], call,
+                    {'objective': objective, 'check': 'No page uses old.css.'}, agent=agent,
+                    workspace=grant['owner']['workspace'], run=grant['run'], session_digest=grant['session_digest'],
+                    permission_revision=grant['permission_revision'], limits={
+                        'runs': 10, 'budget_micros': 5_000_000, 'wait_seconds': 60, **limits})
+
+            def confirmed(call, **limits):
+                goal = propose(call, **limits)
+                self.assertTrue(schedules.agent_goal_confirm(grant['owner'], goal, now=clock[0]))
+                self.assertIn(goal, [item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)])
+                bind(goal)
+                return goal
+
+            def run_ends(goal, result=None, state='finished', cost=10, **end):
+                host('job.due')
+                job = runs_of(goal)[-1]
+                self.assertEqual(goal_row(goal)['job'], job)
+                self.content_rows('UPDATE agent_jobs SET goal_result=?, cost_micros=? WHERE id=?', (result, cost, job))
+                host('job.state', id=job, state=state, **end)
+                return job
+            first = propose()
+            self.assertEqual(propose(), first)
+            self.assertNotIn(b'theme', bytes(self.content_rows('SELECT ciphertext FROM agent_goals').fetchone()[0]))
+            host('job.due')
+            self.assertEqual((runs_of(first), goal_row(first)['state']), ([], 'proposed'))
+            for changed in ({'runs': 0}, {'budget_micros': None}, {'objective': 'x' * 4001}, {'objective': ' '}):
+                with self.assertRaises(ProviderDenied):
+                    propose('refused', **changed)
+            # A new proposal takes the place of one that the member did not confirm; only the owner confirms.
+            goal = propose('second')
+            self.assertIsNone(goal_row(first))
+            self.assertFalse(schedules.agent_goal_confirm({**grant['owner'], 'subject': str(uuid4())}, goal))
+            goal = confirmed('second')
+            with self.assertRaises(AgentJobBusy):
+                propose('third')
+            # The confirmed goal starts one run, also when the pass repeats, and the next one after the wait.
+            host('job.due')
+            host('job.due')
+            self.assertEqual(len(runs_of(goal)), 1)
+            task = store.agent_job_task(schedules.agent_job(runs_of(goal)[0]))
+            self.assertIn('run 1 of at most 10', task)
+            self.assertIn('Move each page to the theme.', task)
+            stale = goal_row(goal)
+            ended_job = run_ends(goal, 'progress')
+            self.assertIsNone(store.agent_goal_run({**stale, 'runs': 0}, 'x', '{}', now=clock[0]))
+            self.assertIsNone(reports()[ended_job])  # A run that made progress reports nothing.
+            clock[0] = goal_row(goal)['next_run'] - 1
+            host('job.due')
+            self.assertEqual(len(runs_of(goal)), 1)
+            clock[0] += 2
+            host('job.due')
+            self.assertEqual(len(runs_of(goal)), 2)
+            # An end that was copied and not counted is counted by the next pass, once.
+            with patch.object(service.content, 'settle_goal'):
+                last = run_ends(goal, 'complete')
+            self.assertFalse(goal_row(goal)['settled'])
+            host('job.due')
+            host('job.due')
+            self.assertEqual([goal_row(goal)[name] for name in ('state', 'runs', 'spent_micros')], ['complete', 2, 20])
+            self.assertEqual((reports()[last], len(runs_of(goal))), ('pending', 2))
+            bind(last)
+            message = host('job.report', id=last)['message']
+            self.assertEqual(shown(message)['reports'], [[last, 'goal']])
+            self.assertTrue(shown(message)['text'].startswith('The goal is complete. It used 2 runs.\n'))
+            self.assertNotIn(QUIET_NOTE, report_prompt(shown(message)))
+            finished(host('job.report', id=last), 'completed', 'The goal is complete.')
+            # Each other end of the chain. A run with no recorded cost counts its whole spend limit.
+            for case, limits, results, end in (
+                    ('blocked', {}, [('blocked', 'finished', 10)], ('blocked', 'blocked')),
+                    ('idle', {}, [(None, 'finished', 10), (None, 'failed', 10), (None, 'expired', 10)],
+                     ('blocked', 'no-progress')),
+                    ('runs', {'runs': 1}, [('progress', 'finished', 10)], ('limited', 'run-limit')),
+                    ('budget', {'budget_micros': 1_000_000}, [('progress', 'finished', None)], ('limited', 'budget')),
+                    ('stopped', {}, [(None, 'stopped', 10)], ('paused', 'run-stopped'))):
+                with self.subTest(case=case):
+                    goal = confirmed(case, **limits)
+                    for result, state, cost in results:
+                        self.assertEqual(goal_row(goal)['state'], 'active')
+                        last = run_ends(goal, result, state, cost)
+                        clock[0] += 61
+                    host('job.due')
+                    self.assertEqual((goal_row(goal)['state'], goal_row(goal)['reason'], len(runs_of(goal))),
+                                     (*end, len(results)))
+                    self.assertEqual(reports()[last], None if case == 'stopped' else 'pending')
+                    self.content_rows('DELETE FROM agent_jobs WHERE goal=?', (goal,))
+                    self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
+            # A suspended agent's goal pauses and loses its authority; one whose conversation is gone is cleared.
+            goal = confirmed('suspended')
+            schedules.expire_bot(grant['owner'], agent)
+            host('job.due')
+            self.assertEqual((goal_row(goal)['state'], runs_of(goal)), ('paused', []))
+            self.assertNotIn(goal, [item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)])
+            self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
+            goal = confirmed('gone')
+            with patch.object(ConversationStore, 'owned', lambda *args: False):
+                host('job.due')
+            self.assertEqual((goal_row(goal)['state'], runs_of(goal)), ('cleared', []))
+            clock[0] += 7 * 86400 + 5402
+            host('job.due')
+            self.assertEqual((self.content_rows('SELECT count(*) FROM agent_goals').fetchone()[0], job_rows()), (0, {}))
+            service.content.wall = time.time
             # A deleted agent's ended jobs go at once: a job that its wake ends, at the deletion also a job that
             # finished before, and a job that ends after the deletion. The next pass retries a removal that failed.
             waking, done, late = (start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job'] for _ in range(3))

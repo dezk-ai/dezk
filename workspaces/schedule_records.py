@@ -60,9 +60,10 @@ class ScheduleOperation(Enum):
     # A copy of a state that does not end the job keeps a stop request in its outcome.
     AGENT_JOB_PROGRESS_UPDATE = (
         "UPDATE agent_jobs SET state=%s WHERE id=%s AND state IN ('pending','queued','running','resume_pending')")
-    # ADR 0316 section 4: the end of a job makes its report pending.
+    # ADR 0316 section 4: the end of a job makes its report pending. A goal's run reports only when its goal needs
+    # the member (section 8).
     AGENT_JOB_STATE_UPDATE = (
-        "UPDATE agent_jobs SET state=%s,ended=%s,outcome=%s,report='pending' WHERE id=%s AND state IN ('pending',"
+        "UPDATE agent_jobs SET state=%s,ended=%s,outcome=%s,report=CASE WHEN goal IS NULL THEN 'pending' END WHERE id=%s AND state IN ('pending',"
         "'queued','running','resume_pending')")
     # The reports to send; a job keeps its authority until its report goes, within its standing time.
     AGENT_JOB_REPORT_STANDING_SELECT = "SELECT * FROM agent_jobs WHERE report='pending' ORDER BY ended, id"
@@ -87,6 +88,31 @@ class ScheduleOperation(Enum):
     AGENT_JOBS_OF_SELECT = (
         'SELECT * FROM agent_jobs WHERE tenant=%s AND subject=%s AND agent=%s '
         'ORDER BY ended IS NOT NULL, created DESC, id LIMIT %s')
+    # ADR 0316 section 8: the goals. An active goal has its own standing authority.
+    AGENT_GOAL_STANDING_SELECT = "SELECT * FROM agent_goals WHERE state='active' ORDER BY created, id"
+    # The goals that a job pass looks at: an active one, and one whose last run is not counted yet.
+    AGENT_GOAL_OPEN_SELECT = "SELECT * FROM agent_goals WHERE state='active' OR NOT settled ORDER BY created, id"
+    AGENT_GOAL_ROW_SELECT = 'SELECT * FROM agent_goals WHERE id=%s'
+    AGENT_GOAL_BIND_UPDATE = "UPDATE agent_goals SET authority_digest=%s WHERE id=%s AND state='active'"
+    # Only a goal that the member did not confirm yet can be confirmed; its first run is due at once.
+    AGENT_GOAL_CONFIRM_UPDATE = (
+        "UPDATE agent_goals SET state='active',next_run=%s WHERE id=%s AND tenant=%s AND subject=%s "
+        "AND state='proposed'")
+    # The end of one run is counted once: the run and the state that the decision read must still stand.
+    AGENT_GOAL_SETTLE_UPDATE = (
+        'UPDATE agent_goals SET settled=true,state=%s,reason=%s,idle=%s,spent_micros=%s,next_run=%s,ended=%s '
+        'WHERE id=%s AND job=%s AND NOT settled AND state=%s')
+    AGENT_GOAL_REPORT_UPDATE = (
+        "UPDATE agent_jobs SET report='pending' WHERE id=%s AND ended IS NOT NULL AND report IS NULL")
+    AGENT_GOAL_END_UPDATE = (
+        "UPDATE agent_goals SET state=%s,reason=%s,next_run=NULL,ended=%s WHERE id=%s AND state='active'")
+    AGENT_GOAL_BOT_UPDATE = (
+        "UPDATE agent_goals SET state='paused',reason='agent-unavailable',next_run=NULL WHERE tenant=%s "
+        "AND subject=%s AND agent=%s AND state='active'")
+    AGENT_GOAL_ERASE_DELETE = 'DELETE FROM agent_goals WHERE tenant=%s AND subject=%s'
+    AGENT_GOAL_ENDED_DELETE = (
+        "DELETE FROM agent_goals g WHERE settled AND (ended<%s OR EXISTS (SELECT 1 FROM bots b WHERE "
+        "b.tenant=g.tenant AND b.id=g.agent AND b.deleted IS NOT NULL))")
     AGENT_JOB_ENDED_DELETE = 'DELETE FROM agent_jobs WHERE id=%s AND ended IS NOT NULL'
     # The stop request of a suspended or deleted agent; the owner's host ends the job (ADR 0316 section 3).
     AGENT_JOB_BOT_UPDATE = (

@@ -59,12 +59,15 @@ class AgentMessageBusy(ProviderDenied):
 # may run at the same time.
 JOB_REPORTS_PER_TURN = 3
 JOB_END_STATES = ('finished', 'failed', 'stopped', 'expired')
+# ADR 0316 section 8: the last run of a goal that needs the member; its report is never silent.
+GOAL_REPORT = 'goal'
 
 
 def job_reports_checked(reports):
     """Return a report turn's closed list of ``[job, state]`` pairs; refuse anything else."""
     if (type(reports) is not list or not 1 <= len(reports) <= JOB_REPORTS_PER_TURN
-            or any(type(pair) is not list or len(pair) != 2 or pair[1] not in JOB_END_STATES for pair in reports)):
+            or any(type(pair) is not list or len(pair) != 2 or pair[1] not in (*JOB_END_STATES, GOAL_REPORT)
+                   for pair in reports)):
         raise ProviderDenied('Invalid job report.')
     return [[canonical_uuid(job, ProviderDenied, 'Invalid job report.'), state] for job, state in reports]
 
