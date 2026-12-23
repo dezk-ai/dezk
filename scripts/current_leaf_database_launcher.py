@@ -69,12 +69,18 @@ def _configured(state, service, *, service_uid, required, launcher=LeafLauncher)
         refusal=REFUSAL,
         service=service,
         allow_missing=not required,
+        require_binding=False,
         service_uid=service_uid,
         require_pin_uid=True,
         read_record=read_root_record,
         geteuid=os.geteuid,
     )
-    return None if value is None else launcher(value, service_uid=service_uid)
+    if value is None:
+        return None
+    try:
+        return launcher(value, service_uid=service_uid)
+    except (OSError, ValueError, TypeError, KeyError, ProviderDenied):
+        raise ProviderDenied(REFUSAL) from None
 
 
 def configured_browser_launcher(state, *, service_uid, required=False):
