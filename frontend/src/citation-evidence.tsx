@@ -59,21 +59,26 @@ export function citationMarkup(text: string, details: CitationDetails | undefine
     const index = item.source === null ? -1 : sources.indexOf(item.source);
     if (item.reason !== null || index < 0 || !Number.isInteger(start) || !Number.isInteger(end)
         || start < previous || end <= start || end > text.length || text.slice(start, end) !== item.citation) continue;
+    let words = '';
     // Remove a complete model wrapper only around this host-verified span.
     const wrapper = 'cite';
     if (start >= wrapper.length && text.slice(start - wrapper.length, start) === wrapper && text[end] === '') {
       start -= wrapper.length; end++;
     }
-    // Remove a surrounding inline-code marker or unsupported citation link.
+    // Remove a surrounding inline-code marker or link. The words of a link are part of the answer, so they stay.
     else if (text[start - 1] === '`' && text[end] === '`') { start--; end++; }
     else if (text[end] === ')') {
-      const prefix = /\[[^\]\n]+\]\($/.exec(text.slice(previous, start));
-      if (prefix) { start = previous + prefix.index; end++; }
+      const link = /\[([^\]\n]+)\]\($/.exec(text.slice(previous, start));
+      if (link) {
+        start = previous + link.index; end++;
+        // Words that only name the source would repeat its label.
+        if (![item.citation, webHost(item.source!), 'source', 'link'].includes(link[1].trim())) words = link[1].trimEnd() + ' ';
+      }
     }
     if (start < previous) continue;
     const marker = prefix + links.size + '\uE001';
     links.set(marker, {target: '#' + sourceId(message, index), label: sourceLabel(item.source!, index)});
-    rendered += text.slice(previous, start) + marker;
+    rendered += text.slice(previous, start) + words + marker;
     previous = end;
   }
   return {text: rendered + text.slice(previous), links};
