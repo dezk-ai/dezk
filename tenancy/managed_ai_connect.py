@@ -497,9 +497,7 @@ def _callback_redirect_uri(request, callback_path):
 
 def _connect_profile():
     configured = str(getattr(settings, 'DEZK_MANAGED_AI_CONNECT_PROFILE', '') or '').strip()
-    if configured:
-        return configured
-    return 'enterprise_aws' if getattr(settings, 'FEATURES', ()) else 'community'
+    return configured or 'community'
 
 
 def _redirect_home_no_referrer():
