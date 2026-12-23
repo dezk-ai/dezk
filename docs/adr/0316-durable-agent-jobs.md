@@ -1,6 +1,6 @@
 # ADR 0316: Durable Agent Jobs for Crash Recovery, Background Work and Event Triggers
 
-- Status: Accepted on 2026-12-19 by the product owner; phase 1 amended on 2026-12-19 and phase 2 amended on 2026-12-20 and 2026-12-22 by the product owner
+- Status: Accepted on 2026-12-19 by the product owner; phase 1 amended on 2026-12-19 and phase 2 amended on 2026-12-20 and 2026-12-22 and phase 4 amended on 2026-12-23 by the product owner
 - Date: 2026-12-19
 - Decision owners: Product owner, model and agent lane, host and lifecycle lane, control plane lane
 - Issue: An internal issue
@@ -574,6 +574,135 @@ The skill then no longer schedules one-time routines for the chain.
 The member pauses, resumes, edits or clears a goal in the agent panel, through a trusted adapter.
 The job's spend limit is the goal's budget, and the attempt limit is the goal's run limit.
 Until the host has goal jobs, the `goal` skill works as it does now.
+
+#### Amendment of 2026-12-23: a goal is a chain of background jobs
+
+The product owner accepted this amendment on 2026-12-23.
+Nothing of it is built yet.
+
+This amendment replaces the parts of section 8 that it names.
+It also removes the dependency of phase 4 on phase 3.
+
+Reason.
+Section 8 was written before background jobs existed.
+It keeps the objective only in a file in the guest, so the host cannot build the prompt of a run, and the member cannot edit the goal in the panel.
+The agent can also change that file.
+A goal run in the origin conversation would hold the agent's slot, so it would need the preemption of section 7 first.
+
+How Hermes does it (`hermes_cli/goals.py`, 0.21.1).
+A goal has a turn budget (20 by default) and an optional contract: outcome, verification, constraints, boundaries and stop condition.
+After each turn, an auxiliary model reads the last answer and returns done, blocked, continue or wait.
+Blocked pauses the goal at once.
+A failed judge call means continue, and the budget is the limit.
+Hermes continues in the same session, because its host serves one person.
+
+Decision 1: each run of a goal is one background job.
+The run has its own hidden conversation, run time limit, attempts, crash resume, model choice, stop and retention, as section 3 says.
+It runs beside the member's turns and does not stop them.
+The controller job has the kind `goal`.
+The next run starts only when the run before it ended, so a goal has at most one run at a time.
+A run does not see the chat.
+It gets the objective, the check, its run number, and the summary of the run before it (at most 4 KiB).
+It reads the current state of the files itself.
+
+Decision 2: the host keeps the goal.
+The content service has one goal record: owner, workspace, agent, origin conversation, objective, check, limits, state, runs used, cost and times.
+The objective (at most 4,000 characters) and the check (at most 1,000 characters) are encrypted under the key of the origin conversation, as a job's task is.
+This replaces "The objective text stays in the agent's Goals folder".
+The controller record still holds no content.
+The states are `proposed`, `active`, `paused`, `blocked`, `limited`, `complete` and `cleared`.
+This is a closed set.
+An agent has at most one goal that has not ended for each owner.
+
+Decision 3: only the member starts a goal.
+On a turn that a member's own message started, the agent can propose a goal with one host tool, `goal`.
+The proposal shows a short card with the objective, the check, the run limit and the budget.
+Nothing runs until the member confirms the card through a trusted adapter.
+A routine, a room turn, a report turn, a job and a goal run cannot propose a goal.
+The model cannot confirm, resume or edit a goal, or raise a limit.
+
+Decision 4: how a run ends.
+A goal run has the `goal` tool with one action, `report`, and three results: `progress`, `complete` or `blocked`, with a text of at most 4 KiB.
+The host takes the goal and the run from the grant of the turn, not from an argument.
+
+| End of the run | What the host does |
+| --- | --- |
+| `progress` | Starts the next run after the goal's wait. |
+| `complete` | Ends the goal as `complete`. |
+| `blocked` | Sets the goal to `blocked` at once, as Hermes does. |
+| No report, or the job failed or expired | Counts a run with no progress. The third in sequence sets the goal to `blocked`. |
+| The member stopped the run | Sets the goal to `paused`. |
+
+A goal that has no run or no budget left becomes `limited`.
+
+Decision 5: both limits are required.
+
+- The run limit is 10 by default and 100 at most.
+- The budget is 5 US dollars by default and 50 US dollars at most.
+- The wait between runs is 1 minute by default and 24 hours at most.
+- The spend limit of a run is the smaller of the agent's job spend limit and the budget that is left.
+- The budget is an estimate, as the job spend limit is, and it can pass by the same amounts.
+- A model with no price has no cost to bound. The run limit and the run time bound such a goal, and the panel says that it is not metered.
+- The member's and the company's own spend limits stay where they are, and they also apply.
+
+Decision 6: the member controls the goal in the agent panel.
+The goal is above the background jobs and shows only when the agent has one.
+It shows the objective, the state, the runs used, the cost and the last result.
+The actions are Pause, Resume, Edit and Clear, and each one is audited before it takes effect.
+
+- Pause starts no new run. The run that is active continues, and the member can stop it in the list of jobs.
+- Resume can raise the run limit and the budget.
+- Edit applies to the next run.
+- Clear ends the goal and stops its active run.
+
+Decision 7: a goal reports only when it needs the member or ends.
+A run that made progress sends no report to the chat.
+The goal makes one report when it becomes `complete`, `blocked` or `limited`.
+The report uses the report turn of section 4, and it is never `[SILENT]`.
+
+Decision 8: authority.
+A goal that is `active` has its own standing authority, as a routine has (ADR 0053).
+So a goal continues after the member signs out.
+Each run is one job with its own bound authority, and the host checks the owner, the agent and the membership again at each run.
+A goal that is not `active` has no standing authority, and a resume makes a new one.
+A suspended agent's goal becomes `paused`.
+The goal of a deleted agent or an erased member is removed.
+A goal that ended is removed after 7 days, as a job is.
+
+Decision 9: the skill gets smaller.
+The `goal` skill tells the agent how to agree on an objective and a check with the member, and how to do the completion audit.
+It no longer schedules routines, and `goal.py` is retired.
+A chain that the old skill started continues on routines until it ends; nothing converts it.
+
+Why this needs host code and not only a skill: the member's confirmation, the controls and the limits must not be in the guest, where the agent can change them.
+
+Slices:
+
+1. The goal record, its chain of runs, both limits and the end report. Off by default.
+2. The confirmation card, the panel with its actions, and the smaller skill. Then a live run on a test agent, and goals are on by default.
+3. A completion check by a second model, in its own amendment.
+
+Until slice 3, the agent itself decides that the goal is complete.
+The completion audit of the skill is guidance, and an agent can be wrong about it.
+Slice 3 must decide which model checks, whose key pays, and what occurs when the check and the agent do not agree.
+
+The objective, the check, the summaries and the reports are untrusted data in each prompt.
+They give no permission and never name a tenant.
+All checks here are application guards in trusted host code, not a security boundary.
+
+Open items of this amendment:
+
+- How the content service gets the cost of a finished run. The ledger has it, and the host copies only the state of a job now.
+- Whether a run can start its own background jobs. This amendment says no, as for each job.
+
+Behavioral tests:
+
+- A proposed goal runs nothing before the member confirms it, and a turn that no member started cannot propose one.
+- Another owner's or another agent's goal appears not to exist.
+- `progress` starts exactly one next run, also when the host stops between the end of a run and the start of the next.
+- `complete`, `blocked`, the run limit, the budget and the third run with no progress each end the chain and make one report.
+- A goal continues after sign-out, and stops when the membership ends or the agent is suspended.
+- Pause, Resume, Edit and Clear apply as decision 6 says, and each has its audit record.
 
 ### 9. Rules that stay
 
