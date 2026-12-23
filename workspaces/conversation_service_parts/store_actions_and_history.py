@@ -433,12 +433,12 @@ class StoreActionsAndHistoryMixin:
                 'ended': row['ended'], 'last': None if last is None else last[:self.GOAL_RESULT_SHOWN]}
 
     def _handle_store_goal_decide(self, store, owner, request):
-        """The member's own decision on a goal of this conversation's agent: ``start`` a proposed one, ``resume`` one
-        that stopped, or ``clear`` one that has not ended. No model reaches this action. Return whether it changed."""
+        """The member's own decision on a goal of this conversation's agent: ``start`` or ``decline`` a proposed one,
+        ``resume`` one that stopped, or ``clear`` one that has not ended. No model reaches this action. Return whether it changed."""
         cs = _cs()
         decision, limits = request['decision'], {'runs', 'budget_micros'} & set(request)
         cs.identifier(request['goal'])
-        if decision not in ('start', 'resume', 'clear') or bool(limits) != (decision == 'resume'):
+        if decision not in ('start', 'decline', 'resume', 'clear') or bool(limits) != (decision == 'resume'):
             raise cs.ProviderDenied('Invalid goal decision.')
         row = self.schedules.agent_goal(request['goal']) if self.schedules is not None and self.bots is not None else None
         agent = None if row is None else self.conversation_bot(owner, request['conversation'])
@@ -450,7 +450,7 @@ class StoreActionsAndHistoryMixin:
         elif decision == 'resume':
             changed = self.schedules.agent_goal_resume(owner, row['id'], request['runs'], request['budget_micros'], now=now)
         else:
-            changed = self.schedules.agent_goal_clear(owner, row['id'], now=now)
+            changed = self.schedules.agent_goal_clear(owner, row['id'], now=now, proposed=decision == 'decline')
         self.changed(owner, request['conversation'])
         return {'changed': changed}
 

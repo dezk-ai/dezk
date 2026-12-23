@@ -710,12 +710,12 @@ Notes from slice 2:
 
 - The tool has one declaration for a member's own turn (`propose`) and one for a goal's run (`report`). Another turn and a delegated child do not have it. The content service checks the origin of the turn again.
 - An agent with a limited tool list can propose a goal only when its list has the tool.
-- The card is on the turn that proposed the goal, and the panel shows the same goal. Decline on the card clears the goal.
+- The card is on the turn that proposed the goal, and the panel shows the same goal. Decline on the card clears a goal that has not started, and does nothing to a goal that has.
 - The host never makes a standing authority stand again after it ended. So each resume names a new authority in the goal's record.
 - Resume asks for new totals. When a limit is used up, the page adds 10 runs or 5 US dollars, up to the highest limits. The host refuses a total that is lower than before or that has no room for a run.
 - Clear ends the goal and asks for the stop of its active run in one transaction.
 - The panel shows the goal that has not ended, or else the newest goal when it is complete.
-- Start, Resume and Clear are one member action, `goal_decide`. Its audit capacity is reserved before the action, and its outcome is recorded.
+- Start, Decline, Resume and Clear are one member action, `goal_decide`. Its audit capacity is reserved before the action, and its outcome is recorded.
 - A goal with runs and no recorded cost shows "cost not metered".
 
 Open item of this amendment:

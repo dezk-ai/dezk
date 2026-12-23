@@ -5091,8 +5091,8 @@ test('late routine reads cannot replace the newly opened conversation list', asy
     if (action === 'goal') result = body.conversation === a ? null : goal;
     if (action === 'goal_decide') {
       decisions.push(body);
-      goal = body.decision === 'clear' ? null : {...goal, state: 'active', runs: 1, running: true};
-      result = {changed: true};
+      result = {changed: body.decision !== 'decline' || goal?.state === 'proposed'};
+      if (body.decision !== 'decline') goal = body.decision === 'clear' ? null : {...goal, state: 'active', runs: 1, running: true};
     }
     await route.fulfill({json: result});
   });
@@ -5188,6 +5188,18 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await expect(card.locator('summary')).toHaveText('Move <b>each</b> page');
   await expect(panel).toContainText('Waiting for you to start it');
   expect(decisions).toEqual([]);
+  // Another tab started the goal: Decline on this older card asks only to decline, and the card then shows the goal.
+  const proposed = goal;
+  goal = {...proposed, state: 'active', runs: 1, running: true};
+  await card.getByRole('button', {name: 'Decline'}).click();
+  await expect(card).toContainText('Working on run 1');
+  expect(decisions.splice(0)).toEqual([{conversation: b, goal: goalId, decision: 'decline'}]);
+  // A jobs read that fails does not hide what the goal's read found.
+  goal = proposed; refuseJobs = true;
+  await page.clock.fastForward(15000);
+  await expect(panel).toContainText('Waiting for you to start it');
+  refuseJobs = false;
+  await again();
   await card.getByRole('button', {name: 'Start goal'}).click();
   await expect(card).toContainText('Working on run 1');
   await expect(card.getByRole('button')).toHaveCount(0);

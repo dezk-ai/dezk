@@ -1793,6 +1793,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             decide = lambda decision, **values: self.user('goal_decide', conversation=conversation, **{
                 'goal': goal, 'decision': decision, **values})['changed']
             standing = lambda: {item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)}
+            goal = propose('declined', runs=1)
+            self.assertEqual((seen()['state'], decide('decline'), seen()), ('proposed', True, None))
             goal = propose('decided', runs=1)
             self.assertEqual({name: seen()[name] for name in ('id', 'state', 'objective', 'check', 'runs', 'running')}, {
                 'id': goal, 'state': 'proposed', **wanted, 'runs': 0, 'running': False})
@@ -1804,6 +1806,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 decide('start')  # Another agent's goal appears not to exist.
             self.assertFalse(decide('resume', runs=5, budget_micros=5_000_000))
             self.assertEqual((decide('start'), decide('start'), standing() & {goal}), (True, False, {goal}))
+            self.assertEqual((decide('decline'), goal_row(goal)['state']), (False, 'active'))  # From a page out of date.
             bind(goal)
             run_ends(goal, 'progress')
             self.assertEqual((seen()['state'], seen()['reason'], standing() & {goal}), ('limited', 'run-limit', set()))

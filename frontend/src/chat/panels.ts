@@ -176,19 +176,13 @@ export function mountChatPanels(ctx: ChatContext) {
       jobsView.update(owner || '', []);
     }
     if (!owner) return;
-    try {
-      // One failed read keeps what the last read of that part showed.
-      const [items, goal] = await Promise.all([ctx.transport.request('jobs', {conversation: owner}),
-        ctx.transport.request('goal', {conversation: owner}).catch(() => jobsShown.owner === owner ? jobsShown.goal : null)]);
-      if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
-      if (Array.isArray(items)) {
-        jobsShown = {owner, items: items as Job[], goal: isGoal(goal) ? goal : null};
-        jobsView.update(owner, jobsShown.items, jobsShown.goal);
-      }
-    } catch {
-      // The jobs of the last read stay, and a failed read is tried again below.
-      if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
-    }
+    // A read that failed keeps what the last read of that part showed, and is tried again below.
+    const [items, goal] = await Promise.all([
+      ctx.transport.request('jobs', {conversation: owner}).catch(() => jobsShown.items),
+      ctx.transport.request('goal', {conversation: owner}).catch(() => jobsShown.goal)]);
+    if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
+    jobsShown = {owner, items: Array.isArray(items) ? items as Job[] : jobsShown.items, goal: isGoal(goal) ? goal : null};
+    jobsView.update(owner, jobsShown.items, jobsShown.goal);
     const wait = jobsShown.items.some(unended) ? JOBS_READ_MS : JOBS_IDLE_READ_MS;
     const again = () => {
       // A hidden section is read again when it comes into view.

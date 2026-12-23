@@ -218,7 +218,7 @@ def audited_call(client, source, action, values, call):
         # ADR 0316 section 8: a malformed decision is refused here, before a reservation.
         identifier(values['conversation'])
         identifier(values['goal'])
-        if (values['decision'] not in ('start', 'resume', 'clear')
+        if (values['decision'] not in ('start', 'decline', 'resume', 'clear')
                 or bool({'runs', 'budget_micros'} & set(values)) != (values['decision'] == 'resume')
                 or any(type(values[name]) is not int for name in ('runs', 'budget_micros') if name in values)):
             raise ProviderDenied('Invalid goal decision.')

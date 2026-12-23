@@ -24,7 +24,7 @@ export type Goal = {
   /** The answer of the last run. */
   last: string | null;
 };
-export type GoalDecision = {decision: 'start' | 'clear'} | {decision: 'resume'; runs: number; budget_micros: number};
+export type GoalDecision = {decision: 'start' | 'decline' | 'clear'} | {decision: 'resume'; runs: number; budget_micros: number};
 type Decide = (id: string, decision: GoalDecision) => Promise<unknown>;
 
 // The host's highest limits, and what one Resume adds to a limit that is used up.
@@ -80,7 +80,7 @@ function GoalActions({goal, decide}: {goal: Goal; decide: Decide}) {
   return <>
     {goal.state === 'proposed' ? <div className="desktop-actions">
       <button type="button" disabled={busy} onClick={() => void act({decision: 'start'})}>Start goal</button>
-      <button type="button" className="secondary" disabled={busy} onClick={() => void act({decision: 'clear'})}>Decline</button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => void act({decision: 'decline'})}>Decline</button>
     </div> : <div className="routine-buttons">
       {goal.state !== 'active' && totals && <ConfirmButton label="Resume" className="quiet" ariaLabel={`Resume goal: ${label}`} wait
         disabled={busy} groupLabel="Confirm goal resume" confirm="Resume goal" cancel="Not now"
