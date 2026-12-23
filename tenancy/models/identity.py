@@ -180,7 +180,7 @@ class Membership(models.Model):
     content_erased_at = models.DateTimeField(null=True, blank=True)
     # When the publisher retired the member's conversation key, after their content erase.
     conversation_key_retired_at = models.DateTimeField(null=True, blank=True)
-    appearance_theme = models.CharField(max_length=16, default="graphite")
+    appearance_theme = models.CharField(max_length=16, default="dark")
     appearance_layout = models.CharField(max_length=16, default="workspace")
     # ADR 0139: this member's computer size; empty follows the company default.
     computer_size = models.CharField(max_length=16, choices=ComputerSize, blank=True)
@@ -403,7 +403,7 @@ class TextPreferences(models.Model):
     SIZES = (90, 100, 110, 125, 140)
     FONTS = ('condensed', 'standard', 'system')
     DEFAULT_SIZE = 100
-    DEFAULT_FONT = 'condensed'
+    DEFAULT_FONT = 'system'
     INTERFACE_MODES = ('full', 'simple')
 
     membership = models.OneToOneField(Membership, on_delete=models.CASCADE, related_name='text_preferences')

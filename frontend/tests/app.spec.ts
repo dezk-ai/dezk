@@ -290,7 +290,7 @@ test('appearance saves the colours without replacing the conversation viewport, 
   await page.locator('#chat-history').evaluate(element => ((element as any).appearanceMarker = 42));
   await page.getByRole('button', {name: 'Daylight'}).click();
   await expect(page.locator('.appearance-preview')).toHaveClass(/daylight/);
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'graphite');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByRole('button', {name: 'Save appearance'}).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');
   // The owner (2026-11-03): the Focus layout is retired, so Appearance has no Layout choice and the page has one
@@ -298,7 +298,7 @@ test('appearance saves the colours without replacing the conversation viewport, 
   await expect(page.getByRole('button', {name: 'Focus', exact: true})).toHaveCount(0);
   await expect(page.locator('#account legend').filter({hasText: /^Layout$/})).toHaveCount(0);
   await expect(page.locator('html')).not.toHaveAttribute('data-layout');
-  expect(saved).toEqual([{theme: 'daylight', layout: 'workspace', text_size: 100, font: 'condensed', interface_mode: 'full'}]);
+  expect(saved).toEqual([{theme: 'daylight', layout: 'workspace', text_size: 100, font: 'system', interface_mode: 'full'}]);
   expect(await page.locator('#chat-history').evaluate(element => (element as any).appearanceMarker)).toBe(42);
   // The saved colours come back from the bootstrap.
   await start(page, {data});
@@ -347,7 +347,7 @@ test('text size and font style work from the keyboard and apply without a reload
   await page.keyboard.press('Enter');
   await expect(page.locator('html')).toHaveAttribute('data-text-size', '125');
   await expect(page.locator('html')).toHaveAttribute('data-font', 'standard');
-  expect(saved).toEqual([{theme: 'graphite', layout: 'workspace', text_size: 125, font: 'standard', interface_mode: 'full'}]);
+  expect(saved).toEqual([{theme: 'dark', layout: 'workspace', text_size: 125, font: 'standard', interface_mode: 'full'}]);
   expect(await rootSize(page)).toBe('20px');
   const fonts = await page.evaluate(() => ({
     body: getComputedStyle(document.body).fontFamily,
@@ -370,10 +370,10 @@ test('text size and font style work from the keyboard and apply without a reload
 test('reset returns text to the defaults and the saved choice comes back from the bootstrap', async ({page}) => {
   const saved: any[] = [];
   const data = bootstrap();
-  Object.assign(data.member.appearance, {text_size: 140, font: 'system'});
+  Object.assign(data.member.appearance, {text_size: 140, font: 'condensed'});
   await start(page, {data});
   await expect(page.locator('html')).toHaveAttribute('data-text-size', '140');
-  await expect(page.locator('html')).toHaveAttribute('data-font', 'system');
+  await expect(page.locator('html')).toHaveAttribute('data-font', 'condensed');
   expect(await rootSize(page)).toBe('22.4px');
   await page.route('https://app.test/account/appearance', async route => {
     saved.push(route.request().postDataJSON());
@@ -382,19 +382,19 @@ test('reset returns text to the defaults and the saved choice comes back from th
   });
   await openAppearance(page);
   await expect(page.locator('#text-size-value')).toHaveText('140%');
-  await expect(page.getByRole('button', {name: 'System', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', {name: 'Condensed', exact: true})).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', {name: 'Reset text to defaults'}).click();
   await expect(page.locator('#text-size-value')).toHaveText('100%');
-  await expect(page.getByRole('button', {name: 'Condensed', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', {name: 'System', exact: true})).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', {name: 'Reset text to defaults'})).toBeDisabled();
   await page.getByRole('button', {name: 'Save appearance'}).click();
   await expect(page.locator('html')).toHaveAttribute('data-text-size', '100');
-  await expect(page.locator('html')).toHaveAttribute('data-font', 'condensed');
-  expect(saved).toEqual([{theme: 'graphite', layout: 'workspace', text_size: 100, font: 'condensed', interface_mode: 'full'}]);
+  await expect(page.locator('html')).toHaveAttribute('data-font', 'system');
+  expect(saved).toEqual([{theme: 'dark', layout: 'workspace', text_size: 100, font: 'system', interface_mode: 'full'}]);
   expect(await rootSize(page)).toBe('16px');
   await start(page, {data});
   await expect(page.locator('html')).toHaveAttribute('data-text-size', '100');
-  expect(await page.evaluate(() => getComputedStyle(document.body).fontFamily)).toContain('Console Plex');
+  expect(await page.evaluate(() => getComputedStyle(document.body).fontFamily)).toContain('system-ui');
 });
 
 test('an unknown saved text choice falls back to the defaults', async ({page}) => {
@@ -402,7 +402,7 @@ test('an unknown saved text choice falls back to the defaults', async ({page}) =
   Object.assign(data.member.appearance, {text_size: 999, font: 'https://fonts.example/x'});
   await start(page, {data});
   await expect(page.locator('html')).toHaveAttribute('data-text-size', '100');
-  await expect(page.locator('html')).toHaveAttribute('data-font', 'condensed');
+  await expect(page.locator('html')).toHaveAttribute('data-font', 'system');
 });
 
 test('the largest text keeps chat, navigation and settings inside the window', async ({page}) => {
@@ -1638,7 +1638,7 @@ test('the Computer tab opens first, and many routines cannot bury Skills in the 
 });
 
 test('every scheme keeps chat and bot navigation in the viewport', async ({page}) => {
-  for (const theme of ['graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'] as const) {
+  for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'] as const) {
     const data = bootstrap();
     data.member.appearance = {theme, layout: 'workspace', url: '/account/appearance'};
     for (const width of [1280, 375]) {
@@ -2008,7 +2008,7 @@ test('alert history filters severity and unread state across older pages', async
   await history.getByRole('button', {name: 'Older alerts'}).click();
   await history.getByRole('button', {name: 'Critical'}).click();
   await expect(history.locator('.alert-history-item.critical')).toHaveCount(1);
-  for (const theme of ['graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+  for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
     const colors = await history.evaluate((element, theme) => {
       document.documentElement.dataset.theme = theme;
       const critical = element.querySelector('.alert-history-item.critical')!;
@@ -6289,7 +6289,7 @@ test('the Files status chip says the computer is restarting and holds its start 
   await expect(rail.getByRole('button', {name: 'Refresh'})).toBeEnabled();
 });
 
-for (const [theme, label] of [['graphite', 'Graphite'], ['daylight', 'Daylight'], ['paper', 'Paper'], ['sage', 'Sage'], ['dusk', 'Dusk'], ['contrast', 'High Contrast']] as const)
+for (const [theme, label] of [['dark', 'Dark'], ['light', 'Light'], ['graphite', 'Graphite'], ['daylight', 'Daylight'], ['paper', 'Paper'], ['sage', 'Sage'], ['dusk', 'Dusk'], ['contrast', 'High Contrast']] as const)
 test(`computer restart progress and results are readable in the ${label} scheme`, async ({page}) => {
   const data = bootstrap();
   data.member.appearance = {theme, layout: 'workspace', url: '/account/appearance'};
@@ -6642,8 +6642,8 @@ test('ADR 0178 turn states show a shape, a colour and words together', async ({p
     const style = getComputedStyle(document.documentElement);
     return {fail: style.getPropertyValue('--fail').trim(), text: getComputedStyle(document.querySelector('.chat-turn-status[data-state="failed"]')!).color};
   });
-  expect(colors.text).toBe('rgb(255, 107, 94)');
-  expect(colors.fail).toBe('#ff6b5e');
+  expect(colors.text).toBe('rgb(248, 113, 113)');
+  expect(colors.fail).toBe('#f87171');
   const runningDot = page.locator('.chat-turn', {hasText: 'Working'}).locator('.run-status-dot');
   await expect(runningDot).toHaveCount(1);
   await expect(runningDot).toHaveCSS('animation-name', 'run-status-pulse');
@@ -6688,7 +6688,7 @@ function consoleChat(now: number) {
     return undefined;
   };
 }
-function consoleData(theme = 'graphite', timezone = 'Europe/London') {
+function consoleData(theme = 'dark', timezone = 'Europe/London') {
   const data = bootstrap();
   Object.assign(data.member, {timezone});
   data.member.appearance.theme = theme;
@@ -6719,7 +6719,7 @@ test(`ADR 0178 test 27: a member who chooses ${label} sees it on every page, and
   await routeConsoleReads(page, now);
   await page.route('https://app.test/account/appearance', route => { saved.push(route.request().postDataJSON());
     Object.assign(data.member.appearance, saved.at(-1)); return route.fulfill({json: saved.at(-1)}); });
-  if (theme !== 'graphite') {
+  if (theme !== 'dark') {
     // The member chooses the scheme in Preferences, as a member does.
     await openAccount(page);
     await page.locator('#account').getByText('Appearance', {exact: true}).first().click();
@@ -8494,8 +8494,8 @@ test('the phone Activity page pins Needs attention first, shows a 15 min strip p
   await expect(show.getByRole('button')).toHaveText(['Everyone', 'Attention 1', 'Running 1']);
   await tall(show.getByRole('button'));
   // The chosen filter is marked, as in the design (live check, 2026-10-19).
-  await expect(show.getByRole('button', {name: 'Everyone'})).toHaveCSS('color', 'rgb(92, 200, 232)');
-  await expect(show.getByRole('button', {name: 'Running 1'})).not.toHaveCSS('color', 'rgb(92, 200, 232)');
+  await expect(show.getByRole('button', {name: 'Everyone'})).toHaveCSS('color', 'rgb(244, 244, 246)');
+  await expect(show.getByRole('button', {name: 'Running 1'})).not.toHaveCSS('color', 'rgb(244, 244, 246)');
   await show.getByRole('button', {name: 'Running 1'}).click();
   await expect(view.locator('.activity-bot-row')).toHaveCount(1);
   await expect(view.locator('.activity-bot-row')).toContainText('Research');
@@ -8740,9 +8740,9 @@ test('the chat shows run details and stops the turn from the composer or Escape'
     const answer = turn.querySelector('.chat-answer')!;
     return {gap: Math.round(answer.getBoundingClientRect().top - prompt.bottom) <= 12, bubble: getComputedStyle(answer).backgroundColor};
   });
-  // Owner 2026-11-18: the answer is a bubble of its own.
+  // Dark renders borderless assistant prose directly on #000000; other schemes keep a tinted bubble.
   expect(geometry.gap).toBe(true);
-  expect(geometry.bubble).not.toBe('rgba(0, 0, 0, 0)');
+  expect(geometry.bubble).toBe('rgba(0, 0, 0, 0)');
   const running = page.locator('.chat-turn', {hasText: 'Summarize my mail'});
   await expect(running.getByRole('progressbar', {name: 'Working'})).toBeVisible();
   // The owner (2026-10-21): the live detail is collapsed by default inside Steps; redundant Now/step lines are removed.
@@ -12207,7 +12207,7 @@ test('bot sidebar phone menus preserve navigation and shared/default action limi
   await expect(page.locator('#chat-bot-edit').getByRole('textbox', {name: 'Agent name'})).toHaveCount(0);
 });
 
-for (const theme of ['graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
   test(`agent sidebar keeps ${theme} styling, text preferences, and long names`, async ({page}) => {
     const longName = 'Customer Research and Competitive Intelligence';
     const sizes = [90, 100, 110, 125, 140];
@@ -12709,7 +12709,7 @@ test('Issue #218: the Account pane shows the identity block and five rows, and n
   await expect(identity.getByRole('button', {name: 'Sign out'})).toBeVisible();
   await expect(pane.locator('form.company-picker')).toHaveCount(0);
   await expect(accountRows(page).locator('.account-row-label')).toHaveText(ACCOUNT_ROWS);
-  await expect(page.locator('#account-row-appearance')).toHaveAccessibleName(/^Appearance\s*Graphite · Medium/);
+  await expect(page.locator('#account-row-appearance')).toHaveAccessibleName(/^Appearance\s*Dark · Medium/);
   await expect(page.locator('#account-row-help .account-row-value')).toHaveText('Version 2026.10.20');
   // Rows carry no explanation lines; nothing else shows in the pane.
   await expect(accountRows(page).locator('small, p')).toHaveCount(0);
@@ -12996,7 +12996,7 @@ print("<b>not bold</b>")
 ***
 `;
 
-for (const theme of ['graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a Markdown file previews as a document in the ${theme} scheme`, async ({page}) => {
+for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a Markdown file previews as a document in the ${theme} scheme`, async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   const requested: string[] = [];
   page.on('request', request => {if (request.url().startsWith('https://example.com')) requested.push(request.url());});
@@ -13287,7 +13287,7 @@ test('a live refresh keeps the drawn image, and a changed diagram keeps it until
   await expect(box().locator('img')).toHaveCount(1);
 });
 
-for (const theme of ['graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a diagram takes the ${theme} scheme's colours`, async ({page}) => {
+for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a diagram takes the ${theme} scheme's colours`, async ({page}) => {
   const {doc} = await openDiagrams(page, () => `\`\`\`mermaid\n${flowchart}\n\`\`\`\n`, {theme});
   const image = doc.locator('.md-diagram img');
   await expect(doc.locator('.md-diagram')).toHaveAttribute('data-state', 'drawn');
@@ -13358,7 +13358,7 @@ async function openOffice(page: Page, name: string, body: () => Buffer, {theme =
   return {preview, chunks, calls, outside};
 }
 
-for (const theme of ['graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a workbook previews in the Files viewer in the ${theme} scheme`, async ({page}) => {
+for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a workbook previews in the Files viewer in the ${theme} scheme`, async ({page}) => {
   const book = await budgetWorkbook();
   const {preview, chunks, outside} = await openOffice(page, 'budget.xlsx', () => book, {theme});
   const grid = preview.getByRole('region', {name: 'Sheet Budget'});
@@ -15809,7 +15809,7 @@ test('the admin assistant hides the bot\'s workspace chips and model line, and a
 });
 
 // The owner (2026-10-23): the shared routine item keeps its contrast in every theme, for a bot and an assistant.
-test('the shared routine item keeps its contrast in all six themes, for bot and assistant routines', async ({page}) => {
+test('the shared routine item keeps its contrast in all eight themes, for bot and assistant routines', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   const data = bootstrap();
   data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
@@ -15833,7 +15833,7 @@ test('the shared routine item keeps its contrast in all six themes, for bot and 
       return 'rgb(255, 255, 255)';
     };
     const out: [string, string, number][] = [];
-    for (const theme of ['graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+    for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
       document.documentElement.dataset.theme = theme;
       for (const part of ['summary', '.routine-when', '.routine-line', '.routine-paused', '.routine-buttons button:not(:disabled)',
         '.routine-delete-trigger', '.routine-note']) {
@@ -15853,7 +15853,7 @@ test('the shared routine item keeps its contrast in all six themes, for bot and 
   expect(bot.length).toBeGreaterThanOrEqual(30);
   expect(assistant.length).toBeGreaterThanOrEqual(36);
   for (const [theme, part, value] of [...bot, ...assistant]) expect(value, `${theme} ${part}`).toBeGreaterThanOrEqual(4.5);
-  if (ROUTINE_SHOTS) for (const theme of ['graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+  if (ROUTINE_SHOTS) for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     await page.locator('#panel').screenshot({path: `${ROUTINE_SHOTS}/theme-${theme}.png`});
   }
@@ -16658,7 +16658,7 @@ test('the computer chip and the live indicator keep their contrast in every them
     const chip = document.getElementById('computer-chip')!, text = chip.querySelector('.computer-chip-text')!;
     const top = document.getElementById('console-top')!, live = document.getElementById('live-indicator')!;
     const out: [string, string, number, number][] = [];
-    for (const theme of ['graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+    for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
       document.documentElement.dataset.theme = theme;
       const background = getComputedStyle(top).backgroundColor;
       for (const kind of ['on', 'starting', 'off', 'unavailable', 'checking']) {
@@ -16677,7 +16677,7 @@ test('the computer chip and the live indicator keep their contrast in every them
     expect(text, `${theme} ${kind} text`).toBeGreaterThanOrEqual(4.5);
     expect(mark, `${theme} ${kind} icon`).toBeGreaterThanOrEqual(3);
   }
-  expect(results).toHaveLength(42);
+  expect(results).toHaveLength(56);
 });
 
 test('the live indicator explains Live in a tooltip and shows Reconnecting… beside the computer chip', async ({page}) => {
@@ -17489,7 +17489,7 @@ async function installMenuColors(page: Page) {
   });
 }
 
-for (const theme of ['graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'])
+for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'])
   test(`#285 the ${theme} theme keeps menu text, the selected state and hover readable`, async ({page}) => {
     await page.setViewportSize({width: 1440, height: 900});
     await page.emulateMedia({reducedMotion: 'reduce'});

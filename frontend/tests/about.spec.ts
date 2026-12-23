@@ -14,7 +14,7 @@ function bootstrap(overrides: Record<string, unknown> = {}) {
   return {
     schema: 1, bundle,
     member: {display_name: 'Pat Member', role: 'Member', organization: 'Fixture Company', timezone: 'Europe/London',
-      appearance: {theme: 'graphite', layout: 'workspace', url: '/account/appearance'}},
+      appearance: {theme: 'dark', layout: 'workspace', url: '/account/appearance'}},
     account: {email: 'pat@example.com', memberships: [
       {id: 'm1', organization: 'Fixture Company', role: 'Member', selected: true},
       {id: 'm2', organization: 'Other Private Company', role: 'Security administrator', selected: false}],
@@ -169,7 +169,7 @@ function contrast(foreground: string, background: string) {
 
 test('About is readable on a phone in each colour scheme', async ({page}) => {
   await page.setViewportSize({width: 390, height: 780});
-  for (const theme of ['graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+  for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
     const data = bootstrap();
     data.member.appearance.theme = theme;
     await page.unrouteAll({behavior: 'ignoreErrors'});

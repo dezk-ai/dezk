@@ -278,7 +278,7 @@ export function startApp(container: HTMLElement, options: Options) {
     let data: Bootstrap;
     try { data = await response.json(); } catch (_) { return failed(); }
     if (data?.schema !== 1) return failed();
-    applyAppearance(data.member?.appearance?.theme || 'graphite',
+    applyAppearance(data.member?.appearance?.theme || 'dark',
       textSize(data.member?.appearance?.text_size), fontStyle(data.member?.appearance?.font), interfaceMode(data.member?.appearance?.interface_mode));
     setTimeZone(data.member?.timezone);
     // An alert link opens the destination resolved for this member, including

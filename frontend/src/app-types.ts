@@ -17,7 +17,7 @@ export type ModelSelectionDetail = {default: true; text: string; revision: numbe
 // The closed text sizes (percent of the browser text size), font styles, and colour schemes the server accepts.
 export type TextSize = 90 | 100 | 110 | 125 | 140;
 export type FontStyle = 'condensed' | 'standard' | 'system';
-export type Theme = 'graphite' | 'daylight' | 'paper' | 'sage' | 'dusk' | 'contrast';
+export type Theme = 'dark' | 'light' | 'graphite' | 'daylight' | 'paper' | 'sage' | 'dusk' | 'contrast';
 
 // An extension's pages (slot account.page) follow Notifications.
 export type AccountPage = 'appearance' | 'notifications' | 'read-aloud' | 'privacy' | 'help' | (string & {});

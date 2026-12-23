@@ -72,7 +72,7 @@ def manifest(request):
                                 ('tenancy/icon-maskable-512.png', '512x512', 'maskable')):
         icons.append({'src': _asset(name)[1], 'sizes': size, 'type': 'image/png', 'purpose': purpose})
     body = {'name': settings.PRODUCT_NAME, 'short_name': settings.PRODUCT_NAME, 'id': '/', 'start_url': '/', 'scope': '/',
-            'display': 'standalone', 'background_color': '#0e1013', 'theme_color': '#0e1013', 'icons': icons}
+            'display': 'standalone', 'background_color': '#000000', 'theme_color': '#000000', 'icons': icons}
     response = HttpResponse(json.dumps(body), content_type='application/manifest+json')
     response['Cache-Control'] = 'no-cache'
     response['X-Content-Type-Options'] = 'nosniff'
