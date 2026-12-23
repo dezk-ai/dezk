@@ -1687,8 +1687,23 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 host('job.due')
                 job = runs_of(goal)[-1]
                 self.assertEqual(goal_row(goal)['job'], job)
-                self.content_rows('UPDATE agent_jobs SET goal_result=?, cost_micros=? WHERE id=?', (result, cost, job))
+                # The run reports with its own turn's grant, which names the goal; a turn of no goal records nothing.
+                note = lambda **values: self.model.content(grant, 'agent.goal', schema=1, **{'result': None, 'cost': None, **values})
+                self.assertEqual(note(result='complete'), {'recorded': False, 'reason': 'not-a-goal-run'})
+                place = 'UPDATE agent_jobs SET job_conversation=?, job_turn=? WHERE id=?'
+                self.content_rows(place, (conversation, grant['message'], job))
+                self.assertIs(service._job_bounds(grant['owner'], grant['message'])['goal_run'], True)
+                for wrong in ({}, {'result': 'done'}, {'cost': -1}, {'cost': 1.5}, {'result': 'progress', 'cost': 1}):
+                    with self.assertRaises(ProviderDenied):
+                        note(**wrong)
+                if result is not None:
+                    note(result='blocked')  # The last report of the run stands, and the cost keeps it.
+                    self.assertEqual(note(result=result), {'recorded': True})
+                if cost is not None:
+                    self.assertEqual(note(cost=cost), {'recorded': True})
                 host('job.state', id=job, state=state, **end)
+                self.assertEqual(note(result='complete'), {'recorded': False, 'reason': 'not-a-goal-run'})
+                self.content_rows(place, (None, None, job))
                 return job
             first = propose()
             self.assertEqual(propose(), first)
@@ -1713,6 +1728,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertIn('run 1 of at most 10', task)
             self.assertIn('Move each page to the theme.', task)
             stale = goal_row(goal)
+            bind(runs_of(goal)[0])
+            self.assertEqual((host('job.wake', id=runs_of(goal)[0])['kind'], woken['kind']), ('goal', 'background'))
             ended_job = run_ends(goal, 'progress')
             self.assertIsNone(store.agent_goal_run({**stale, 'runs': 0}, 'x', '{}', now=clock[0]))
             self.assertIsNone(reports()[ended_job])  # A run that made progress reports nothing.
@@ -4096,6 +4113,13 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         for spend in ({'job_spend': 1}, *({'job_turn': True, 'job_spend': value} for value in (0, 20_000_001, 1.5, True))):
             self.model.content = lambda *args, spend=spend, **kwargs: {**base, **spend}
             with self.subTest(spend=spend), self.assertRaisesRegex(ProviderDenied, 'acknowledgment conflicts'):
+                self.model.agent_context(grant)
+        # Section 8: only a job's turn is a goal's run.
+        self.model.content = lambda *args, **kwargs: {**base, 'job_turn': True, 'goal_run': True}
+        self.assertIs(self.model.agent_context(grant)['goal_run'], True)
+        for run in ({'goal_run': True}, {'job_turn': True, 'goal_run': 1}):
+            self.model.content = lambda *args, run=run, **kwargs: {**base, **run}
+            with self.subTest(run=run), self.assertRaisesRegex(ProviderDenied, 'acknowledgment conflicts'):
                 self.model.agent_context(grant)
         # A member's own turn is no routine's and no job's.
         self.model.content = lambda *args, **kwargs: {**base, 'member_turn': True}

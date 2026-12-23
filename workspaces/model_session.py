@@ -238,7 +238,7 @@ class ModelSession:
             {'base_cursor', 'prefix'} if whole else set())
         optional = {'bot', 'plugins', 'preload_tools', 'preload_hint_issues', 'attachments', 'host_clock',
                     'sovereignty', 'guest_hub_skills', 'skill_index', 'host_notes', 'agent_roster',
-                    'agent_roster_more', 'member_turn', 'scheduled_turn', 'job_turn', 'job_deadline', 'job_spend',
+                    'agent_roster_more', 'member_turn', 'scheduled_turn', 'job_turn', 'job_deadline', 'job_spend', 'goal_run',
                     'steering'} | (
                         {'earlier_tools', 'compaction', 'carried', 'plan'} if whole else set())
         added = set(value) - optional - fields if isinstance(value, dict) else set()
@@ -281,6 +281,7 @@ class ModelSession:
                 or 'job_spend' in value and (value.get('job_turn') is not True
                                              or type(value['job_spend']) is not int
                                              or not 0 < value['job_spend'] <= JOB_SPEND_MICROS)
+                or 'goal_run' in value and (value['goal_run'] is not True or value.get('job_turn') is not True)
                 or 'steering' in value and not _steering_checked(value['steering'])
                 or whole and (type(value['base_cursor']) is not int
                               or not 1 <= value['base_cursor'] < 2 ** 63)
@@ -407,6 +408,11 @@ class ModelSession:
         if result not in ({'kept': True}, {'kept': False}):
             raise ProviderDenied('Kept plan acknowledgment conflicts.')
         return result['kept']
+
+    def goal_cost(self, grant, cost):
+        """ADR 0316 section 8: keep what this goal run's turn cost."""
+        if self.content(grant, 'agent.goal', schema=1, result=None, cost=cost) != {'recorded': True}:
+            raise ProviderDenied('Goal run cost acknowledgment conflicts.')
 
     def note_read(self, grant, target):
         """ADR 0243 section 5: one note of the grant's member, or None."""

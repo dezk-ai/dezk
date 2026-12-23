@@ -536,6 +536,15 @@ def agent_message_tools(config, *, session, mode):
     return agent_message_host_tools(AgentMessageToolExecutor(session.content))
 
 
+def goal_tools(config, *, session, mode):
+    """ADR 0316 section 8: the report of a goal's run, where the host runs background jobs. The broker declares it
+    only on a goal's run."""
+    if mode.protocol_version != 2 or config.get('background_jobs') is not True or config.get('room_turn') is not None:
+        return None
+    from .goal_tools import GoalToolExecutor, goal_host_tools
+    return goal_host_tools(GoalToolExecutor(session.content))
+
+
 def room_file_tools(config, *, session, mode):
     """ADR 0133, 2026-10-10: the room folder tools, only in a room turn's
     workspace, where the launcher enables them."""
@@ -825,7 +834,7 @@ def assemble(config, *, session, ledger, audit, gate, policy_store=None, host_to
     vision = browser_vision_tools(host_tools, profile) or None
     tools = merge_host_tools(host_tools, vision, schedules, room_files, agent_messages, history, skills, attached_files,
                              extended, shown_files, desktop_alerts, egress, apps,
-                             instructions, learned)
+                             instructions, learned, goal_tools(config, session=session, mode=mode))
     broker = build_broker(
         mode, session=session, ledger=ledger, profile=profile, transport=transport,
         policy_store=policy_store,

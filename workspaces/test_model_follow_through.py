@@ -1,6 +1,7 @@
 """A bounded behavior correction preserves the existing model authority and accounting."""
 import json
 from .firecracker import ProviderDenied
+from types import SimpleNamespace
 from unittest import TestCase
 from uuid import uuid4
 
@@ -123,6 +124,8 @@ class FollowThroughTests(ModelBrokerV2Fixture):
             return self.policy_context(grant, metadata)
         broker = self.broker(transport, profile=profile, policy_adapter=node_policy)
         broker.job_spend = JobSpend(20_000_000, self.ledger, self.grant, lambda: dict.fromkeys(RATE_FIELDS, MICRO))
+        broker._goal_run, costs = True, []
+        broker.note_session = SimpleNamespace(goal_cost=lambda grant, cost: costs.append(cost))
         tools = [self.declaration()]
         first = await broker.respond_v2('trusted', self.request(tools=tools))
         self.assertEqual(first['outcome'], 'continuation_required')
@@ -174,6 +177,9 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         self.assertEqual(sum(side for _, side in self.ledger.turn_costs(self.grant, None)), 33)
         seventh = await broker.respond_v2('trusted', self.request(7, tools=tools))
         self.assertEqual(seventh['outcome'], 'completed')
+        # A goal's run gives its cost once, before its last round settles, and it is what the ledger then holds.
+        self.assertEqual(costs, [sum(own + side for own, side in self.ledger.turn_costs(self.grant, None))])
+        self.assertIn('Goal run:', transport.calls[0][0]['messages'][0]['content'])
         self.assertFalse(transport.calls[9][0].get('tools'))
         self.assertEqual((len(transport.calls), broker.follow_through_count, broker.correction_limit_reached),
                          (10, 3, 6))

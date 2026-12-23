@@ -737,6 +737,7 @@ class ScheduleAndMessageMixin:
         self.consumer.check(content)
         return {'job': job, 'message': row['job_turn'], 'conversation': row['job_conversation'], 'owner': owner,
                 'agent': row['agent'], 'origin_conversation': row['conversation'],
+                'kind': 'background' if row['goal'] is None else 'goal',
                 'limits': cs.json.loads(row['limits']), 'session_digest': row['authority_digest'],
                 'created': row['created'],
                 'permission_revision': content['payload']['permission_revision'], 'bot_version': version}

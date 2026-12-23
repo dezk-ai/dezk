@@ -98,6 +98,8 @@ class ToolsAndGuidanceMixin:
         absent = set() if context.get('agent_roster') else {mb.AGENT_MESSAGE_TOOL} & set(full)
         if not context.get('scheduled_turn'):
             absent |= {mb.ROUTINE_PROBLEM_TOOL} & set(full)
+        if not context.get('goal_run'):
+            absent |= {mb.GOAL_TOOL} & set(full)
         if absent:
             self.host_tools = self._proxy_view = {name: entry for name, entry in full.items() if name not in absent}
 
@@ -168,6 +170,9 @@ class ToolsAndGuidanceMixin:
         if self._read_only_turn:
             bot = {**bot, 'tools': mb.read_only_tools(self.host_tools, self.native_mcp_tools, mb._bot_tools(bot))
                    + ([mb.AGENT_MESSAGE_TOOL] if self._read_only_messages else [])}
+        if (isinstance(context, dict) and context.get('goal_run') is True and mb._bot_tools(bot) is not None):
+            # ADR 0316 section 8: the report is part of the run and not a capability that the agent's list gives.
+            bot = {**bot, 'tools': [*bot['tools'], mb.GOAL_TOOL]}
         return bot
 
     def guest_called_tools(self, bot_tools=None):
@@ -641,7 +646,9 @@ class ToolsAndGuidanceMixin:
         asked = [name for name in dict.fromkeys([*ranked, *sorted(bridged)]) if mb._tool_family(name) in named]
         # app.run comes before app.publish, which sorts first.
         private = [name for name in ('app.run',) if name in bridged]
-        return list(dict.fromkeys([*readers, *private, *asked, *providers, *ranked])), asked
+        # A goal's run that cannot see its report tool would end as a run with no progress.
+        report = [name for name in (mb.GOAL_TOOL,) if name in bridged]
+        return list(dict.fromkeys([*report, *readers, *private, *asked, *providers, *ranked])), asked
 
     @staticmethod
     def _fit_direct_declaration(combined, full_decl):

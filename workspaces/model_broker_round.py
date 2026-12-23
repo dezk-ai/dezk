@@ -362,6 +362,7 @@ class _RespondV2Round:
                 has_web_search=any(tool['function']['name'] == 'web_search' for tool in declared))
              + broker._assistant_instructions())
             + (mb.BACKGROUND_TASK_GUIDANCE if getattr(broker, '_job_turn', False) else '')
+            + (mb.GOAL_RUN_GUIDANCE if getattr(broker, '_goal_run', False) else '')
             + mb.turn_identity_guidance(self.bot, getattr(broker.profile, 'endpoint', None))
             + mb.CURRENT_TOOL_GUIDANCE
             + mb.workspace_notes_guidance(mb.workspace_notes_generation(self.request.get('tools', [])))
@@ -1621,6 +1622,7 @@ class _RespondV2Round:
         if recorded in ('tool_results_required', 'continuation_required'):
             return
         broker.keep_plan(self.grant)  # dezk-ai/dezk#363: before the finish, so the next turn reads it.
+        broker.keep_goal_cost(self.grant, self.usage, self.cache)
         corrected = (broker.ledger.last_continuation(self.grant, self.round_number)
                      if recorded in ('completed', 'failed') and not self.held_turn else None)
         working = {} if self.held_turn else broker._working(self.prior, self.answer_sequence)
@@ -1818,6 +1820,7 @@ class _RespondV2Round:
         if self.attempted:
             try:
                 broker.check(self.channel, self.grant)
+                broker.keep_goal_cost(self.grant, self.usage, self.cache)
                 if self.outcome == 'canceled':
                     broker.finish_content(self.grant, 'canceled')
                 else:

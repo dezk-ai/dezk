@@ -22,6 +22,7 @@ EFFECT_FIELDS = {
     'agent.note.import': {'action', 'schema', 'run', 'notes'},
     'agent.summary': {'action', 'schema', 'run', 'through', 'text'},
     'agent.plan': {'action', 'schema', 'run', 'todos'},
+    'agent.goal': {'action', 'schema', 'run', 'result', 'cost'},
     'agent.append': {'action', 'schema', 'run', 'round', 'sequence', 'origin', 'record'},
     'agent.answer': {'action', 'schema', 'run', 'round', 'sequence', 'answer_sequence', 'text'},
     'alignment': {'action', 'run', 'round', 'result'},
@@ -280,6 +281,7 @@ class TurnEffectsMixin:
     """Domain mixin for dispatch checks, external channel effects, and store-backed turn effects."""
 
     _DIRECT_EFFECT_HANDLERS = {
+        'agent.goal': '_effect_agent_goal',
         'assistant.call': '_effect_assistant',
         'assistant.poll': '_effect_assistant',
         'assistant.mark': '_effect_assistant',
@@ -680,6 +682,15 @@ class TurnEffectsMixin:
             raise be.ProviderDenied('Workspace note denied for a room turn.')
         return {'imported': store.note_import(
             owner['subject'], [(item['scope'], item['bot'], item['text']) for item in notes])}
+
+    def _effect_agent_goal(self, action, request, grant, bot, opts):
+        """ADR 0316 section 8: a goal's run gives its result, or its cost. The grant names the owner and the turn,
+        and the turn names the run and the goal; the request names none of them."""
+        schedules = self.content.schedules
+        if schedules is not None and schedules.agent_goal_run_note(
+                grant['owner'], bot['bot'], grant['message'], result=request['result'], cost=request['cost']):
+            return {'recorded': True}
+        return {'recorded': False, 'reason': 'not-a-goal-run'}
 
     def _effect_agent_plan(self, action, request, grant, bot, opts, store, current):
         # dezk-ai/dezk#363: the grant names the owner, the conversation, the turn and the agent; the request names only the plan.

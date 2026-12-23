@@ -445,6 +445,16 @@ class AssistantAndPreloadMixin:
         except mb.ProviderDenied:
             pass
 
+    def keep_goal_cost(self, grant, usage=None, cache=None):
+        """ADR 0316 section 8: at the end of a goal run's turn, give the content service what the run cost. A refused
+        or lost write leaves the turn's outcome as it is, and the goal then counts the run's whole spend limit."""
+        if not getattr(self, '_goal_run', False) or self.job_spend is None:
+            return
+        try:
+            self.note_session.goal_cost(grant, self.job_spend.total(usage, cache))
+        except _mb().ProviderDenied:
+            pass
+
     def turn_table(self):
         """The tool table of a turn before its computer starts, or None to start it now.
         A room's computer is text-only and declares only the catalog bridge (ADR 0133), so a room
@@ -508,6 +518,7 @@ class AssistantAndPreloadMixin:
         self._room_turn = isinstance(context.get('bot'), dict) and 'families' in context['bot']
         self._scheduled_turn = context.get('scheduled_turn') is True
         self._job_turn = context.get('job_turn') is True
+        self._goal_run = self._job_turn and context.get('goal_run') is True
         # ADR 0316 amendment of 2026-12-20: the end of the job's run time, by which an attempt pauses for the next.
         self._job_deadline = context.get('job_deadline') if self._job_turn else None
         spend = context.get('job_spend') if self._job_turn else None
