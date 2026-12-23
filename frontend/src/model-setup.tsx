@@ -57,6 +57,7 @@ export function keyProvider(kind: string, baseUrl: string): Provider|null {
 type DiscoveredModel = {id:string; label:string; context_tokens:number|null; max_output_tokens:number|null};
 export type ManagedAiSetup = {
   action: string;
+  connect_start_action?: string;
   origin: string;
   portal_url: string;
   portal_label?: string;
@@ -918,6 +919,7 @@ function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiS
     : [{id: model, label: model}, ...presetModels];
   const needsKey = !managedAi.has_key && (enableModels || enableDictation || enableReadAloud || enableSearch);
   const portalExternal = managedAi.portal_url.startsWith('http');
+  const oneClickAvailable = Boolean(managedAi.connect_start_action && portalExternal);
 
   const setupTab = managedAi.portal_tab || '';
   if (managedAi.key_managed && (managedAi.has_key || (setupTab && setupTab !== 'models'))) {
@@ -937,62 +939,118 @@ function ManagedAiBox({managedAi, csrf, list, refreshed}: {managedAi: ManagedAiS
     </ConnectorRow>;
   }
 
+  const serviceChoiceInputs = <>
+    {enableModels && <input type="hidden" name="enable_models" value="on"/>}
+    {enableModels && <input type="hidden" name="model" value={model}/>}
+    <input type="hidden" name="voice_controls" value="split"/>
+    {enableDictation && <input type="hidden" name="enable_dictation" value="on"/>}
+    {enableReadAloud && <input type="hidden" name="enable_read_aloud" value="on"/>}
+    {managedAi.web_search.available && enableSearch && <input type="hidden" name="enable_search" value="on"/>}
+  </>;
+
+  const serviceControls = <>
+    <label className="check"><input type="checkbox" name="enable_models" checked={enableModels}
+      onChange={event => setEnableModels(event.target.checked)}/> Use for Models</label>
+    {enableModels && <>
+      <label htmlFor="managed-ai-model">Default managed model</label>
+      <select id="managed-ai-model" name="model" value={model} onChange={event => setModel(event.target.value)}>
+        {modelChoices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+      </select>
+    </>}
+    <input type="hidden" name="voice_controls" value="split"/>
+    <label className="check"><input type="checkbox" name="enable_dictation" checked={enableDictation}
+      onChange={event => setEnableDictation(event.target.checked)}/> Use for Voice dictation</label>
+    {managedAi.voice.dictation && !dictationManaged && !enableDictation && <p className="muted small">Existing voice dictation is active and will be preserved unless you check this box.</p>}
+    <label className="check"><input type="checkbox" name="enable_read_aloud" checked={enableReadAloud}
+      onChange={event => setEnableReadAloud(event.target.checked)}/> Use for Voice read-aloud</label>
+    {managedAi.voice.read_aloud && !readAloudManaged && !enableReadAloud && <p className="muted small">Existing voice read-aloud is active and will be preserved unless you check this box.</p>}
+    {managedAi.web_search.available && <>
+      <label className="check"><input type="checkbox" name="enable_search" checked={enableSearch}
+        onChange={event => setEnableSearch(event.target.checked)}/> Use for Web search</label>
+      {managedAi.web_search.mode === 'byok' && !enableSearch && <p className="muted small">
+        {managedAi.web_search.provider_label || 'Another'} web search is active and will be preserved unless you check this box.</p>}
+      {enableSearch && !managedAi.web_search.has_key && !hasDraftKey && managedAi.has_key && <p className="muted small">
+        {oneClickAvailable
+          ? 'Web search keys are stored separately: reconnect with console.dezk.ai or paste your key below to enable Web search with it.'
+          : 'Web search keys are stored separately: paste your key above to enable Web search with it.'}</p>}
+    </>}
+  </>;
+
   return <ConnectorRow id="model-box-managed-ai" list={list} name="Dezk Managed AI" label="Dezk Managed AI" glyph="D"
     status={managedAiStatus(managedAi)}>
     <BoxNotice box="model-box-managed-ai"/>
     <p className="muted small">Connect once with a Dezk Managed AI API key ({managedAi.origin}) to enable managed models, voice, and web search together.</p>
-    <div className="model-card-actions">
-      {managedAi.portal_tab && <button type="button" className="secondary" onClick={() => {
-        const tabButton = document.querySelector<HTMLElement>(`[data-tab="settings-${managedAi.portal_tab}-tab"]`);
-        tabButton?.click();
-        tabButton?.focus();
-      }}>{managedAi.portal_tab_label || 'Open setup'}</button>}
-      <a className="setup-go" href={managedAi.portal_url} target={portalExternal ? '_blank' : undefined}
-        rel={portalExternal ? 'noopener noreferrer' : undefined}>
-        {managedAi.portal_label || 'Get a key'} ↗</a>
-    </div>
-    <form method="post" action={managedAi.action} autoComplete="off"
-      onSubmit={event => {
-        const form = event.currentTarget;
-        const resetDraft = () => setHasDraftKey(false);
-        form.addEventListener('platform:clear-secrets', resetDraft, {once: true});
-      }}>
-      <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
-      <label htmlFor="managed-ai-api-key">Dezk Managed AI API key</label>
-      <input id="managed-ai-api-key" name="api_key" type="password" autoComplete="new-password" spellCheck={false} maxLength={512}
-        placeholder={managedAi.has_key ? 'Saved (paste to replace or rotate)' : 'dezk_gw_…'}
-        onChange={event => setHasDraftKey(event.currentTarget.value.trim().length > 0)}/>
-      <p className="muted small">{managedAi.has_key
-        ? 'A Dezk Managed AI key is saved. Leave blank to keep it while updating services below.'
-        : 'Paste a Dezk Managed AI API key (starting with dezk_gw_).'}</p>
-      <label className="check"><input type="checkbox" name="enable_models" checked={enableModels}
-        onChange={event => setEnableModels(event.target.checked)}/> Use for Models</label>
-      {enableModels && <>
-        <label htmlFor="managed-ai-model">Default managed model</label>
-        <select id="managed-ai-model" name="model" value={model} onChange={event => setModel(event.target.value)}>
-          {modelChoices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
-      </>}
-      <input type="hidden" name="voice_controls" value="split"/>
-      <label className="check"><input type="checkbox" name="enable_dictation" checked={enableDictation}
-        onChange={event => setEnableDictation(event.target.checked)}/> Use for Voice dictation</label>
-      {managedAi.voice.dictation && !dictationManaged && !enableDictation && <p className="muted small">Existing voice dictation is active and will be preserved unless you check this box.</p>}
-      <label className="check"><input type="checkbox" name="enable_read_aloud" checked={enableReadAloud}
-        onChange={event => setEnableReadAloud(event.target.checked)}/> Use for Voice read-aloud</label>
-      {managedAi.voice.read_aloud && !readAloudManaged && !enableReadAloud && <p className="muted small">Existing voice read-aloud is active and will be preserved unless you check this box.</p>}
-      {managedAi.web_search.available && <>
-        <label className="check"><input type="checkbox" name="enable_search" checked={enableSearch}
-          onChange={event => setEnableSearch(event.target.checked)}/> Use for Web search</label>
-        {managedAi.web_search.mode === 'byok' && !enableSearch && <p className="muted small">
-          {managedAi.web_search.provider_label || 'Another'} web search is active and will be preserved unless you check this box.</p>}
-        {enableSearch && !managedAi.web_search.has_key && !hasDraftKey && managedAi.has_key && <p className="muted small">
-          Web search keys are stored separately: paste your key above to enable Web search with it.</p>}
-      </>}
-      <div className="model-form-actions">
-        <button type="submit" disabled={needsKey && !hasDraftKey}>
-          {managedAi.has_key ? 'Update Dezk Managed AI' : 'Connect Dezk Managed AI'}</button>
+    {oneClickAvailable ? <>
+      <div className="model-card-actions">
+        {managedAi.portal_tab && <button type="button" className="secondary" onClick={() => {
+          const tabButton = document.querySelector<HTMLElement>(`[data-tab="settings-${managedAi.portal_tab}-tab"]`);
+          tabButton?.click();
+          tabButton?.focus();
+        }}>{managedAi.portal_tab_label || 'Open setup'}</button>}
+        <form method="post" action={managedAi.connect_start_action}>
+          <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
+          {serviceChoiceInputs}
+          <button type="submit">{managedAi.has_key ? 'Reconnect with console.dezk.ai' : 'Connect with console.dezk.ai'}</button>
+        </form>
+        <a className="setup-go" href={managedAi.portal_url} target="_blank" rel="noopener noreferrer">
+          Manage credits on console.dezk.ai ↗</a>
       </div>
-    </form>
+      {serviceControls}
+      <div className="model-credentials">
+        <p className="muted small">Or paste an API key manually</p>
+        <form method="post" action={managedAi.action} autoComplete="off"
+          onSubmit={event => {
+            const form = event.currentTarget;
+            const resetDraft = () => setHasDraftKey(false);
+            form.addEventListener('platform:clear-secrets', resetDraft, {once: true});
+          }}>
+          <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
+          {serviceChoiceInputs}
+          <label htmlFor="managed-ai-api-key">Dezk Managed AI API key</label>
+          <input id="managed-ai-api-key" name="api_key" type="password" autoComplete="new-password" spellCheck={false} maxLength={512}
+            placeholder={managedAi.has_key ? 'Saved (paste to replace or rotate)' : 'dezk_gw_…'}
+            onChange={event => setHasDraftKey(event.currentTarget.value.trim().length > 0)}/>
+          <p className="muted small">{managedAi.has_key
+            ? 'A Dezk Managed AI key is saved. Leave blank to keep it while updating services above.'
+            : 'Paste a Dezk Managed AI API key (starting with dezk_gw_).'}</p>
+          <div className="model-form-actions">
+            <button type="submit" disabled={needsKey && !hasDraftKey}>
+              {managedAi.has_key ? 'Update Dezk Managed AI' : 'Connect Dezk Managed AI'}</button>
+          </div>
+        </form>
+      </div>
+    </> : <>
+      <div className="model-card-actions">
+        {managedAi.portal_tab && <button type="button" className="secondary" onClick={() => {
+          const tabButton = document.querySelector<HTMLElement>(`[data-tab="settings-${managedAi.portal_tab}-tab"]`);
+          tabButton?.click();
+          tabButton?.focus();
+        }}>{managedAi.portal_tab_label || 'Open setup'}</button>}
+        <a className="setup-go" href={managedAi.portal_url} target={portalExternal ? '_blank' : undefined}
+          rel={portalExternal ? 'noopener noreferrer' : undefined}>
+          {managedAi.portal_label || 'Get a key'} ↗</a>
+      </div>
+      <form method="post" action={managedAi.action} autoComplete="off"
+        onSubmit={event => {
+          const form = event.currentTarget;
+          const resetDraft = () => setHasDraftKey(false);
+          form.addEventListener('platform:clear-secrets', resetDraft, {once: true});
+        }}>
+        <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
+        <label htmlFor="managed-ai-api-key">Dezk Managed AI API key</label>
+        <input id="managed-ai-api-key" name="api_key" type="password" autoComplete="new-password" spellCheck={false} maxLength={512}
+          placeholder={managedAi.has_key ? 'Saved (paste to replace or rotate)' : 'dezk_gw_…'}
+          onChange={event => setHasDraftKey(event.currentTarget.value.trim().length > 0)}/>
+        <p className="muted small">{managedAi.has_key
+          ? 'A Dezk Managed AI key is saved. Leave blank to keep it while updating services below.'
+          : 'Paste a Dezk Managed AI API key (starting with dezk_gw_).'}</p>
+        {serviceControls}
+        <div className="model-form-actions">
+          <button type="submit" disabled={needsKey && !hasDraftKey}>
+            {managedAi.has_key ? 'Update Dezk Managed AI' : 'Connect Dezk Managed AI'}</button>
+        </div>
+      </form>
+    </>}
   </ConnectorRow>;
 }
 

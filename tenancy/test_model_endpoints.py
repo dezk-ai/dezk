@@ -1169,6 +1169,223 @@ class ModelEndpointTests(TestCase):
         self.assertIn('Rename', spoof_refused.json()['notice'])
         with override_settings(DEZK_MANAGED_AI_GATEWAY_URL='http://insecure.example.com'):
             self.assertIsNone(self.boot().json()['snapshots']['model_setup']['managed_ai'])
+        # 1-click "Connect with console.dezk.ai" PKCE handoff: snapshot gating, start redirect,
+        # fail-closed callback validation, code exchange, and service selection preservation.
+        import hashlib
+        import http.client
+        import io
+        import json
+        import time
+        from urllib.parse import parse_qs, urlsplit
+        from .managed_ai_connect import (
+            HANDOFF_SESSION_KEY,
+            _exchange_connect_code,
+            _portal_connect_urls,
+        )
+
+        ModelKey.objects.filter(organization=self.company, name='Dezk Managed AI').update(
+            deleted_at=timezone.now(), default=False,
+        )
+        self.assertEqual(
+            _portal_connect_urls(),
+            ('https://console.dezk.ai/managed-ai/connect/', 'https://console.dezk.ai/managed-ai/connect/exchange/'),
+        )
+        with override_settings(DEZK_MANAGED_AI_PORTAL_URL='http://127.0.0.1:8080/managed-ai/portal/'):
+            self.assertEqual(
+                _portal_connect_urls(),
+                ('http://127.0.0.1:8080/managed-ai/connect/', 'http://127.0.0.1:8080/managed-ai/connect/exchange/'),
+            )
+        with override_settings(DEZK_MANAGED_AI_PORTAL_URL='http://insecure.example.com/managed-ai/portal/'):
+            self.assertIsNone(_portal_connect_urls())
+        with override_settings(DEZK_MANAGED_AI_PORTAL_URL='/managed-ai/portal/'):
+            self.assertIsNone(_portal_connect_urls())
+            local_snap = self.boot().json()['snapshots']['model_setup']['managed_ai']
+            self.assertEqual(local_snap['connect_start_action'], '')
+
+        ext_snap = self.boot().json()['snapshots']['model_setup']['managed_ai']
+        start_url = reverse('managed-ai-connect-start')
+        callback_url = reverse('managed-ai-connect-callback')
+        self.assertEqual(ext_snap['connect_start_action'], start_url)
+
+        self.client.force_login(self.network_user)
+        self.assertEqual(self.client.post(start_url, {'enable_models': 'on'}).status_code, 404)
+        self.assertEqual(self.client.get(callback_url).status_code, 404)
+        self.client.force_login(self.admin_user)
+
+        with override_settings(PUBLIC_ORIGIN='https://install.example.test', DEZK_INSTALL_NAME='Acme Install'):
+            started = self.client.post(
+                start_url,
+                {
+                    'enable_models': 'on',
+                    'model': 'anthropic/claude-opus-5.5',
+                    'voice_controls': 'split',
+                    'enable_dictation': 'on',
+                    'enable_search': 'on',
+                },
+            )
+        self.assertEqual(started.status_code, 302)
+        self.assertEqual(started.headers.get('Referrer-Policy'), 'no-referrer')
+        self.assertIn('no-store', started.headers.get('Cache-Control', ''))
+        target = urlsplit(started['Location'])
+        params = parse_qs(target.query)
+        self.assertEqual((target.scheme, target.netloc, target.path), ('https', 'console.dezk.ai', '/managed-ai/connect/'))
+        handoff = self.client.session[HANDOFF_SESSION_KEY]
+        expected_challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(handoff['code_verifier'].encode('ascii')).digest())
+            .rstrip(b'=')
+            .decode('ascii')
+        )
+        self.assertEqual(params['redirect_uri'], ['https://install.example.test' + callback_url])
+        self.assertEqual(params['state'], [handoff['state']])
+        self.assertEqual(params['code_challenge'], [expected_challenge])
+        self.assertEqual(params['code_challenge_method'], ['S256'])
+        self.assertEqual(params['profile'], ['community'])
+        self.assertEqual(params['install_name'], ['Acme Install'])
+        self.assertEqual(
+            (handoff['enable_models'], handoff['model_id'], handoff['enable_dictation'],
+             handoff['enable_read_aloud'], handoff['enable_search']),
+            (True, 'anthropic/claude-opus-5.5', True, False, True),
+        )
+
+        # Fail-closed callback checks: state mismatch, expired handoff, mismatched user/org, cancel, and exchange failure.
+        mismatch = self.client.get(callback_url, {'code': 'c' * 40, 'state': 'wrong-state'})
+        self.assertEqual(mismatch.status_code, 302)
+        self.assertEqual(mismatch.headers.get('Referrer-Policy'), 'no-referrer')
+        self.assertNotIn(HANDOFF_SESSION_KEY, self.client.session)
+        self.assertIn('expired or did not match', self.client.session['settings_notice'])
+        self.assertFalse(ModelKey.objects.filter(organization=self.company, name='Dezk Managed AI', deleted_at__isnull=True).exists())
+
+        def _seed_handoff(**overrides):
+            sess = self.client.session
+            sess[HANDOFF_SESSION_KEY] = {
+                'state': 'valid-state-token',
+                'code_verifier': 'verifier-' + ('v' * 40),
+                'redirect_uri': 'https://install.example.test' + callback_url,
+                'org_id': str(self.company.pk),
+                'user_id': str(self.admin_user.pk),
+                'created_at': time.time(),
+                'enable_models': True,
+                'model_id': 'anthropic/claude-opus-5.5',
+                'enable_dictation': True,
+                'enable_read_aloud': False,
+                'enable_search': True,
+                **overrides,
+            }
+            sess.save()
+
+        _seed_handoff(created_at=time.time() - 601)
+        expired = self.client.get(callback_url, {'code': 'c' * 40, 'state': 'valid-state-token'})
+        self.assertEqual(expired.status_code, 302)
+        self.assertIn('expired or did not match', self.client.session['settings_notice'])
+        self.assertNotIn(HANDOFF_SESSION_KEY, self.client.session)
+
+        _seed_handoff(user_id='other-user')
+        wrong_user = self.client.get(callback_url, {'code': 'c' * 40, 'state': 'valid-state-token'})
+        self.assertEqual(wrong_user.status_code, 302)
+        self.assertIn('expired or did not match', self.client.session['settings_notice'])
+
+        _seed_handoff(org_id='other-org')
+        wrong_org = self.client.get(callback_url, {'code': 'c' * 40, 'state': 'valid-state-token'})
+        self.assertEqual(wrong_org.status_code, 302)
+        self.assertIn('expired or did not match', self.client.session['settings_notice'])
+
+        _seed_handoff()
+        cancelled = self.client.get(callback_url, {'error': 'access_denied', 'state': 'valid-state-token'})
+        self.assertEqual(cancelled.status_code, 302)
+        self.assertIn('cancelled', self.client.session['settings_notice'])
+        self.assertNotIn(HANDOFF_SESSION_KEY, self.client.session)
+
+        _seed_handoff()
+        with patch('tenancy.managed_ai_connect._exchange_connect_code', side_effect=ProviderDenied('exchange down')):
+            failed_exchange = self.client.get(callback_url, {'code': 'c' * 40, 'state': 'valid-state-token'})
+        self.assertEqual(failed_exchange.status_code, 302)
+        self.assertIn('could not be connected', self.client.session['settings_notice'])
+        self.assertFalse(ModelKey.objects.filter(organization=self.company, name='Dezk Managed AI', deleted_at__isnull=True).exists())
+
+        # Direct _exchange_connect_code response validation (happy path + malformed/oversized/bad token).
+        class _FakeResp:
+            def __init__(self, body, status=200, read_error=None):
+                self.status = status
+                self._buf = io.BytesIO(body)
+                self._read_error = read_error
+
+            def read(self, n=-1):
+                if self._read_error is not None:
+                    raise self._read_error
+                return self._buf.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        class _FakeOpener:
+            def __init__(self, body=b'', open_error=None, read_error=None):
+                self._body = body
+                self._open_error = open_error
+                self._read_error = read_error
+
+            def open(self, req, timeout=None):
+                if self._open_error is not None:
+                    raise self._open_error
+                return _FakeResp(self._body, read_error=self._read_error)
+
+        with patch('tenancy.managed_ai_connect.urllib.request.build_opener',
+                   return_value=_FakeOpener(json.dumps({'token': 'dezk_gw_2222222222222222', 'organization_name': 'Acme Cloud'}).encode())):
+            self.assertEqual(
+                _exchange_connect_code('https://console.dezk.ai/managed-ai/connect/exchange/',
+                                       code='c' * 40, code_verifier='v' * 48, redirect_uri='https://install.example.test/cb'),
+                {'token': 'dezk_gw_2222222222222222', 'organization_name': 'Acme Cloud'},
+            )
+        with patch('tenancy.managed_ai_connect.urllib.request.build_opener',
+                   return_value=_FakeOpener(b'x' * 9000)):
+            with self.assertRaises(ProviderDenied):
+                _exchange_connect_code('https://console.dezk.ai/managed-ai/connect/exchange/',
+                                       code='c' * 40, code_verifier='v' * 48, redirect_uri='https://install.example.test/cb')
+        with patch('tenancy.managed_ai_connect.urllib.request.build_opener',
+                   return_value=_FakeOpener(json.dumps({'token': 'bad_prefix'}).encode())):
+            with self.assertRaises(ValidationError):
+                _exchange_connect_code('https://console.dezk.ai/managed-ai/connect/exchange/',
+                                       code='c' * 40, code_verifier='v' * 48, redirect_uri='https://install.example.test/cb')
+        for http_err in (http.client.IncompleteRead(b''), http.client.BadStatusLine('')):
+            opener = (_FakeOpener(read_error=http_err)
+                      if isinstance(http_err, http.client.IncompleteRead)
+                      else _FakeOpener(open_error=http_err))
+            with patch('tenancy.managed_ai_connect.urllib.request.build_opener', return_value=opener):
+                with self.assertRaises(ProviderDenied):
+                    _exchange_connect_code('https://console.dezk.ai/managed-ai/connect/exchange/',
+                                           code='c' * 40, code_verifier='v' * 48,
+                                           redirect_uri='https://install.example.test/cb')
+
+        # Successful callback exchanges code, stores key, applies start selections, and clears handoff.
+        _seed_handoff()
+        with override_settings(WEB_SEARCH_ENABLED=True, WEB_SEARCH_CUSTODY_SOCKET='/private/search-custody.sock',
+                               WEB_SEARCH_SERVICE_SOCKET='/private/search.sock', WEB_SEARCH_SERVICE_UID=0):
+            with patch('tenancy.managed_ai_connect._exchange_connect_code',
+                       return_value={'token': 'dezk_gw_2222222222222222', 'organization_name': 'Acme Cloud'}) as exchange_mock, \
+                    patch('tenancy.web_search._control_on', return_value=True), \
+                    patch('tenancy.web_search.rpc', side_effect=_ws_rpc):
+                done = self.client.get(callback_url, {'code': 'c' * 40, 'state': 'valid-state-token'})
+        self.assertEqual(done.status_code, 302)
+        self.assertEqual(done.headers.get('Referrer-Policy'), 'no-referrer')
+        self.assertIn('no-store', done.headers.get('Cache-Control', ''))
+        self.assertNotIn(HANDOFF_SESSION_KEY, self.client.session)
+        self.assertEqual((self.client.session['settings_tab'], self.client.session['models_task']), ('models', 'manage'))
+        self.assertIn('Acme Cloud', self.client.session['settings_notice'])
+        exchange_mock.assert_called_once_with(
+            'https://console.dezk.ai/managed-ai/connect/exchange/',
+            code='c' * 40,
+            code_verifier='verifier-' + ('v' * 40),
+            redirect_uri='https://install.example.test' + callback_url,
+        )
+        new_ep = ModelEndpoint.objects.filter(organization=self.company, label='dezk-managed-ai').order_by('-revision').first()
+        self.assertEqual((new_ep.model, new_ep.enabled), ('anthropic/claude-opus-5.5', True))
+        self.assertTrue(new_ep.key.key_id.startswith('dezk_gw_#'))
+        speech.refresh_from_db()
+        self.assertEqual((speech.dictation, speech.key_id), (True, new_ep.key.named_key_id))
+        ws = WebSearchSetting.objects.get(organization=self.company)
+        self.assertEqual((ws.provider, ws.enabled), ('dezk', True))
 
     @override_settings(MODEL_SELECTION_REGISTRY_SOCKET='')
     def test_without_a_registry_the_test_button_reports_it_and_records_nothing(self):
