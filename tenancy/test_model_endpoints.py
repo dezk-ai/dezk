@@ -1172,6 +1172,7 @@ class ModelEndpointTests(TestCase):
         # 1-click "Connect with console.dezk.ai" PKCE handoff: snapshot gating, start redirect,
         # fail-closed callback validation, code exchange, and service selection preservation.
         import hashlib
+        import http.client
         import io
         import json
         import time
@@ -1303,11 +1304,14 @@ class ModelEndpointTests(TestCase):
 
         # Direct _exchange_connect_code response validation (happy path + malformed/oversized/bad token).
         class _FakeResp:
-            def __init__(self, body, status=200):
+            def __init__(self, body, status=200, read_error=None):
                 self.status = status
                 self._buf = io.BytesIO(body)
+                self._read_error = read_error
 
             def read(self, n=-1):
+                if self._read_error is not None:
+                    raise self._read_error
                 return self._buf.read(n)
 
             def __enter__(self):
@@ -1317,11 +1321,15 @@ class ModelEndpointTests(TestCase):
                 return False
 
         class _FakeOpener:
-            def __init__(self, body):
+            def __init__(self, body=b'', open_error=None, read_error=None):
                 self._body = body
+                self._open_error = open_error
+                self._read_error = read_error
 
             def open(self, req, timeout=None):
-                return _FakeResp(self._body)
+                if self._open_error is not None:
+                    raise self._open_error
+                return _FakeResp(self._body, read_error=self._read_error)
 
         with patch('tenancy.managed_ai_connect.urllib.request.build_opener',
                    return_value=_FakeOpener(json.dumps({'token': 'dezk_gw_2222222222222222', 'organization_name': 'Acme Cloud'}).encode())):
@@ -1340,6 +1348,15 @@ class ModelEndpointTests(TestCase):
             with self.assertRaises(ValidationError):
                 _exchange_connect_code('https://console.dezk.ai/managed-ai/connect/exchange/',
                                        code='c' * 40, code_verifier='v' * 48, redirect_uri='https://install.example.test/cb')
+        for http_err in (http.client.IncompleteRead(b''), http.client.BadStatusLine('')):
+            opener = (_FakeOpener(read_error=http_err)
+                      if isinstance(http_err, http.client.IncompleteRead)
+                      else _FakeOpener(open_error=http_err))
+            with patch('tenancy.managed_ai_connect.urllib.request.build_opener', return_value=opener):
+                with self.assertRaises(ProviderDenied):
+                    _exchange_connect_code('https://console.dezk.ai/managed-ai/connect/exchange/',
+                                           code='c' * 40, code_verifier='v' * 48,
+                                           redirect_uri='https://install.example.test/cb')
 
         # Successful callback exchanges code, stores key, applies start selections, and clears handoff.
         _seed_handoff()

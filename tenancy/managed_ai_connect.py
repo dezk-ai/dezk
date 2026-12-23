@@ -1,6 +1,7 @@
 """One-step Dezk Managed AI connection across Models, Voice, and Web Search."""
 import base64
 import hashlib
+import http.client
 import json
 import secrets
 import ssl
@@ -538,7 +539,7 @@ def _exchange_connect_code(exchange_url, *, code, code_verifier, redirect_uri):
                 raw_bytes = answer.read(EXCHANGE_MAX_BYTES + 1)
         except urllib.error.HTTPError as exc:
             raise ProviderDenied(f'Dezk Managed AI portal returned HTTP {exc.code}.') from None
-        except urllib.error.URLError:
+        except (urllib.error.URLError, http.client.HTTPException):
             raise ProviderDenied('Could not reach Dezk Managed AI portal.') from None
         if len(raw_bytes) > EXCHANGE_MAX_BYTES:
             raise ProviderDenied('Oversized response from Dezk Managed AI portal.')
