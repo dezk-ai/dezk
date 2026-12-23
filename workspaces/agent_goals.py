@@ -96,7 +96,13 @@ def run_task(content, goal, summary):
     return '\n\n'.join(parts)
 
 
-def report_line(reason, runs):
-    """The host's first line of a goal's report."""
+def report_line(reason, runs, resumable=True):
+    """The host's first line of a goal's report. ``resumable`` is false at the highest run limit or budget."""
     line = f"The goal {END_TEXT[reason]}. It used {runs} {'run' if runs == 1 else 'runs'}."
-    return line if reason == 'complete' else line + ' The user can resume or clear it in the agent panel.'
+    return line if reason == 'complete' else line + (
+        ' The user can resume or clear it in the agent panel.' if resumable else ' The user can clear it in the agent panel.')
+
+
+def resumable(goal):
+    """Whether a resume can still give the goal a run and a budget."""
+    return goal['runs'] < _BOUNDS['runs'][1] and goal['spent_micros'] < _BOUNDS['budget_micros'][1]

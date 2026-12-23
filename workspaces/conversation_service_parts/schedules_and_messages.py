@@ -3,7 +3,7 @@
 import logging
 import uuid
 
-from ..agent_goals import END_TEXT, run_spend, run_task
+from ..agent_goals import END_TEXT, resumable, run_spend, run_task
 from ..job_reports import JOB_LIMITS, SUMMARY_BYTES
 from . import _cs
 
@@ -584,7 +584,7 @@ class ScheduleAndMessageMixin:
             goal = self.schedules.agent_goal(row['goal'])
         # A goal that the member changed since then reports as its run alone.
         return item if goal is None or goal['reason'] not in END_TEXT else {
-            **item, 'goal': (goal['reason'], goal['runs'])}
+            **item, 'goal': (goal['reason'], goal['runs'], resumable(goal))}
 
     def settle_goal(self, job):
         """ADR 0316 section 8: count the end of one job when it is the last run of a goal. ``advance_goals`` repeats
