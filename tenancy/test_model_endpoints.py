@@ -1030,8 +1030,8 @@ class ModelEndpointTests(TestCase):
         self.assertTrue(ok_res.json()['ok'], ok_res.json())
         managed_ep = ModelEndpoint.objects.filter(organization=self.company, label='dezk-managed-ai').order_by('-revision').first()
         self.assertIsNotNone(managed_ep)
-        self.assertEqual((managed_ep.base_url, managed_ep.model, managed_ep.enabled),
-                         ('https://models.dezk.ai', 'anthropic/claude-opus-5.5', True))
+        self.assertEqual((managed_ep.base_url, managed_ep.model, managed_ep.enabled, managed_ep.display_name),
+                         ('https://models.dezk.ai', 'anthropic/claude-opus-5.5', True, 'Claude Opus 5.5'))
         self.assertTrue(managed_ep.key.key_id.startswith('dezk_gw_#'))
         self.assertNotIn('00000000', managed_ep.key.key_id)
         speech = SpeechSetting.objects.get(organization=self.company)
@@ -1046,6 +1046,39 @@ class ModelEndpointTests(TestCase):
                 headers={'Accept': 'application/json'},
             )
         self.assertTrue(keep_voice.json()['ok'])
+        managed_ep = ModelEndpoint.objects.filter(organization=self.company, label='dezk-managed-ai').order_by('-revision').first()
+        self.assertEqual(managed_ep.display_name, 'Claude Sonnet 5.5')
+        # A legacy 'Dezk Managed AI' display name upgrades to the model name; a custom admin name is preserved.
+        from .managed_ai_connect import _default_model_display_name
+        self.assertEqual(
+            (_default_model_display_name('anthropic/claude-sonnet-5.5'),
+             _default_model_display_name('openai/gpt-4o-mini'),
+             _default_model_display_name('deepseek/deepseek-v3.2'),
+             _default_model_display_name('google/gemini-2.5-pro'),
+             _default_model_display_name('vendor/custom-model-70b')),
+            ('Claude Sonnet 5.5', 'GPT-4o mini', 'DeepSeek V3.2', 'Gemini 2.5 Pro', 'Custom Model 70B'),
+        )
+        ModelEndpoint.objects.filter(pk=managed_ep.pk).update(display_name='Dezk Managed AI')
+        with override_settings(WEB_SEARCH_ENABLED=True), patch('tenancy.web_search._control_on', return_value=True):
+            upgraded_name = self.client.post(
+                connect_url,
+                {'enable_models': 'on', 'model': 'anthropic/claude-sonnet-5.5', 'enable_voice': 'on', 'enable_search': 'on'},
+                headers={'Accept': 'application/json'},
+            )
+        self.assertTrue(upgraded_name.json()['ok'])
+        managed_ep = ModelEndpoint.objects.filter(organization=self.company, label='dezk-managed-ai').order_by('-revision').first()
+        self.assertEqual(managed_ep.display_name, 'Claude Sonnet 5.5')
+        ModelEndpoint.objects.filter(pk=managed_ep.pk).update(display_name='Team Flagship')
+        with override_settings(WEB_SEARCH_ENABLED=True), patch('tenancy.web_search._control_on', return_value=True):
+            kept_custom_name = self.client.post(
+                connect_url,
+                {'enable_models': 'on', 'model': 'anthropic/claude-haiku-5.5', 'enable_voice': 'on', 'enable_search': 'on'},
+                headers={'Accept': 'application/json'},
+            )
+        self.assertTrue(kept_custom_name.json()['ok'])
+        managed_ep = ModelEndpoint.objects.filter(organization=self.company, label='dezk-managed-ai').order_by('-revision').first()
+        self.assertEqual(managed_ep.display_name, 'Team Flagship')
+        ModelEndpoint.objects.filter(pk=managed_ep.pk).update(display_name='Claude Haiku 5.5')
         speech.refresh_from_db()
         self.assertEqual((speech.model, speech.voice_name), ('gpt-4o-transcribe', 'nova'))
         ws = WebSearchSetting.objects.get(organization=self.company)

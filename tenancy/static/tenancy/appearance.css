@@ -2555,12 +2555,12 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
  * needs action. The word beside the mark says the same for a screen reader. */
 .connector-mark, .connection-dot { display: inline-grid; flex: none; place-items: center; box-sizing: border-box; width: 14px; height: 14px; border: 1px dashed var(--muted); border-radius: 50%; background: transparent; color: var(--muted); font-size: 0.625rem; font-weight: 700; line-height: 1; }
 .connector-mark::before, .connection-dot::before { content: "–"; }
-.connector[data-tone="ok"] .connector-mark, .connection-dot:not(.withheld, .expired) { border: 1px solid var(--bot-green-fg); background: var(--bot-green-fg); color: var(--panel); }
-.connector[data-tone="ok"] .connector-mark::before, .connection-dot:not(.withheld, .expired)::before { content: "✓"; }
-.connector[data-tone="warn"] .connector-mark, .connection-dot.expired { border: 1px solid var(--alert-warning); border-radius: 2px; background: var(--alert-warning); color: var(--panel); transform: rotate(45deg); }
-.connector[data-tone="warn"] .connector-mark::before, .connection-dot.expired::before { content: "!"; transform: rotate(-45deg); }
-.connector[data-tone="ok"] .connector-status { color: var(--bot-green-fg); }
-.connector[data-tone="warn"] .connector-status { color: var(--alert-warning); }
+.connector[data-tone="ok"] .connector-mark, .connector-status[data-tone="ok"] .connector-mark, .connection-dot:not(.withheld, .expired) { border: 1px solid var(--bot-green-fg); background: var(--bot-green-fg); color: var(--panel); }
+.connector[data-tone="ok"] .connector-mark::before, .connector-status[data-tone="ok"] .connector-mark::before, .connection-dot:not(.withheld, .expired)::before { content: "✓"; }
+.connector[data-tone="warn"] .connector-mark, .connector-status[data-tone="warn"] .connector-mark, .connection-dot.expired { border: 1px solid var(--alert-warning); border-radius: 2px; background: var(--alert-warning); color: var(--panel); transform: rotate(45deg); }
+.connector[data-tone="warn"] .connector-mark::before, .connector-status[data-tone="warn"] .connector-mark::before, .connection-dot.expired::before { content: "!"; transform: rotate(-45deg); }
+.connector[data-tone="ok"] .connector-status, .connector-status[data-tone="ok"] { color: var(--bot-green-fg); }
+.connector[data-tone="warn"] .connector-status, .connector-status[data-tone="warn"] { color: var(--alert-warning); }
 .connections .connection { grid-template-columns: 14px minmax(0, 1fr) auto auto; }
 /* An account's word takes the colour of its mark, so the two never disagree (owner, 2026-11-05). */
 .connections .connection .connection-state { color: var(--muted); }
