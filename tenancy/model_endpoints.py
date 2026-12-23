@@ -26,7 +26,7 @@ from workspaces.model_endpoint import (ANTHROPIC_API_BASE, CONTEXT_TOKENS, EFFOR
                                        normalized_base_url, normalized_label, normalized_model, result_checked,
                                        sampling_kind, x_search_capable)
 from workspaces.model_family import admin_efforts
-from .model_provider_keys import current_key, current_version, named_key_checked
+from .model_provider_keys import current_key, current_version, named_key_checked, ready_probe
 from .model_access import UNRESOLVED
 from .models import Membership, ModelEndpoint, ModelEndpointTest, ModelProviderKey, Organization
 
@@ -995,13 +995,14 @@ def proposed_target(member, *, previous=None, kind, base_url, model, use_key=Fal
 
 def validated_probe(member, target, *, replacing):
     """One registry Test of a proposed save, outside any SQL lock. Anything but
-    reachable refuses the save; there is no retry or fallback. The Test authenticates
-    and discovers the model; it sends no prompt and does not qualify a generation turn."""
+    reachable refuses the save; there is no fallback, and only a key that the runtime
+    cannot load yet is retried. The Test authenticates and discovers the model; it sends
+    no prompt and does not qualify a generation turn."""
     kept = ' The previous settings are still in use.' if replacing else ''
     if not settings.MODEL_SELECTION_REGISTRY_SOCKET:
         raise ValidationError(f"The model can't be tested right now, so it was not saved.{kept} Try again later.")
     try:
-        result = registry_probe(member, target)
+        result = ready_probe(member, target)
     except (ProviderDenied, OSError):
         raise ValidationError(f"The test didn't finish, so the model was not saved.{kept} "
                               'Try again in a minute.') from None
