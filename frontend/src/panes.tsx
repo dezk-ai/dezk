@@ -19,6 +19,7 @@ import {NotesView} from './workspace-notes';
 import {StepTable} from './turn';
 import {saidTime} from './speaker';
 import {costLabel, durationLabel, runModelLabel, tokenLabel, useRunUsage} from './run-usage';
+import {useModelDisplayNames} from './model-pill';
 import {ActivityView} from './activity-view';
 import {AppPane, appTitle, useApps} from './app-pane';
 import {PagePane, pageTitle, usePageTitles} from './page-preview';
@@ -425,7 +426,8 @@ function StepsPane({pane, turns: live}: {pane: Extract<PaneSpec, {kind: 'steps'}
   const steps = stepsAt(live, turn.message, turn.actions || [], moment);
   const asked = saidTime(turn.started_at), answered = saidTime(turn.finished_at);
   const took = turn.started_at && turn.finished_at ? durationLabel(turn.finished_at - turn.started_at) : '';
-  const spent = usage ? [tokenLabel(usage.input_tokens + usage.output_tokens), costLabel(usage), runModelLabel(usage)].filter(Boolean).join(' · ') : '';
+  const modelNames = useModelDisplayNames();
+  const spent = usage ? [tokenLabel(usage.input_tokens + usage.output_tokens), costLabel(usage), runModelLabel(usage, modelNames)].filter(Boolean).join(' · ') : '';
   const meta = [took, spent].filter(Boolean).join(' · ');
   return <div className="pane-body pane-steps">
     <p className="muted small">{turn.text ? `“${turn.text.length > 120 ? turn.text.slice(0, 120) + '…' : turn.text}”` : 'The latest turn'}{running ? ' · working' : ''}</p>

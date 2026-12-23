@@ -15367,12 +15367,13 @@ const detailRun = '10000000-0000-4000-8000-0000000000d1';
 const detailPage = {next_before: null, turns: [{message: '00000000-0000-4000-8000-0000000000d1', cursor: 1, run: detailRun, text: 'what is your name?',
   chunks: ['I am Assistant.'], state: 'retired', outcome: 'completed', started_at: 1_800_000_000, finished_at: 1_800_000_102,
   actions: Array.from({length: 10}, (_, index) => ({type: 'tool_call', round: index + 1, name: 'connector.mail.search', origin: 'host-observed', text: '{}'}))}]};
-async function startDetailedRun(page: Page, data: unknown = bootstrap()) {
+async function startDetailedRun(page: Page, data: unknown = bootstrap(),
+  models: {model: string; label: string; revision: number}[] = [{model: 'qwen', label: 'Qwen', revision: 1}]) {
   await start(page, {data, hash: '#conversation=' + conversation, chat: action => {
     if (action === 'history_page') return {json: detailPage};
     if (action === 'conversations') return {json: [{conversation, bot, turns: 1, updated: 1, title: 'what is your name?', renamed: false}]};
     if (action === 'run_usage') return {json: {schema: 1, runs: {[detailRun]: {rounds: 11, input_tokens: 220000, output_tokens: 9600,
-      estimated_micro_usd: 10000, unpriced: false, models: [{model: 'qwen', label: 'Qwen', revision: 1}]}}}};
+      estimated_micro_usd: 10000, unpriced: false, models}}}};
     return undefined;
   }});
   await page.route('https://app.test/chat/api/stream_page', route => route.fulfill({contentType: 'text/event-stream',
@@ -15420,6 +15421,15 @@ for (const [width, panel] of [[1440, true], [1100, true], [1920, false], [800, f
 
 test('Run details opens from the composer line with the calls, tokens, cost and model, and closes with Escape or an outside click', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
+  let renamed = false;
+  await page.route('https://app.test/account/model/api/**', route => renamed
+    ? route.fulfill({json: {
+      ...modelPicker(bot, 'endpoint:qwen', 'endpoint:qwen'),
+      current_label: 'Qwen Display', current_registration_label: 'Qwen',
+      choices: modelPicker(bot, 'endpoint:qwen').choices.map(item =>
+        item.key === 'endpoint:qwen' ? {...item, name: 'Qwen Display', registration_label: 'Qwen'} : item),
+    }})
+    : route.fulfill({status: 404, json: {}}));
   await startDetailedRun(page);
   // A finished run's header hides on a wide screen, so the agent float holds its Run details.
   const info = page.locator('.agent-float').getByRole('button', {name: 'Run details'});
@@ -15444,6 +15454,15 @@ test('Run details opens from the composer line with the calls, tokens, cost and 
   await expect(details).toBeVisible();
   await page.locator('#chat-history').click({position: {x: 5, y: 5}});
   await expect(details).toHaveCount(0);
+  // #1880: renamed endpoints resolve their display name while unmapped recorded labels stay unchanged.
+  renamed = true;
+  await startDetailedRun(page, bootstrap(), [
+    {model: 'qwen', label: 'Qwen', revision: 1},
+    {model: 'legacy', label: 'Legacy Label', revision: 1},
+  ]);
+  await page.locator('.agent-float').getByRole('button', {name: 'Run details'}).click();
+  await expect(page.getByRole('dialog', {name: 'Run details'}).locator('dl > div').filter({has: page.locator('dt', {hasText: /^Model$/})}))
+    .toHaveText(['ModelQwen Display + Legacy Label']);
 });
 
 test('Run details fits a phone screen and Simple mode keeps the short run line', async ({page}) => {

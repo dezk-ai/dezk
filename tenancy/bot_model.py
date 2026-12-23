@@ -77,7 +77,7 @@ def snapshot(member, bot):
     from .bootstrap_view import extended
     from .revisions import newest
     empty = {'bot': bot, 'choices': [], 'current': '', 'current_label': '', 'current_model': '',
-             'default': '', 'choice': '', 'choice_dropped': False,
+             'current_registration_label': '', 'default': '', 'choice': '', 'choice_dropped': False,
              'effort': '', 'efforts': [], 'effort_default': '', 'effort_dropped': False,
              'job_choice': '', 'job_choice_dropped': False}
     try:
@@ -89,6 +89,7 @@ def snapshot(member, bot):
     available = model_choices(member.organization)
     labels = {choice['key']: choice['label'] for choice in available}
     names = {choice['key']: choice.get('name', choice['label']) for choice in available}
+    registration_labels = {choice['key']: choice.get('registration_label', '') for choice in available}
     from .company_prices import prices
     own = prices(member.organization)
     # Single read of (model_key, effort, job_model_key) and shared enabled ModelEndpoint rows across tiers, efforts, and models.
@@ -118,6 +119,7 @@ def snapshot(member, bot):
     for key in effective['choosable']:
         rates = estimated_rates(own, models.get(key, ''))
         choices.append({'key': key, 'label': labels.get(key, key), 'name': names.get(key, labels.get(key, key)), 'model': model_id(key),
+                        'registration_label': registration_labels.get(key, ''),
                         'rates': None if rates is None else {'input': rates['input'], 'output': rates['output']},
                         'tier': tiers.get(models.get(key, ''), ''),
                         'effort': efforts.get(key, 0) > 1})
@@ -128,10 +130,15 @@ def snapshot(member, bot):
     # ADR 0200: with no company model, the composer says so in plain words.
     from .model_selection import no_model_text
     current_record = by_key.get(current)
+    current_registration_label = (
+        registration_labels.get(current)
+        or (current_record.label if current_record is not None else '')
+    )
     if current_record is not None and not current_record.enabled:
         current_record = None
     payload = {
         'bot': bot, 'choices': choices, 'current': picked['key'] or '', 'current_label': label,
+        'current_registration_label': current_registration_label,
         'current_model': model_id(current), 'current_tier': tiers.get(models.get(current, ''), ''),
         'default': effective['key'] or '', 'no_model': '' if current else no_model_text(),
         'choice': picked['choice'], 'choice_dropped': picked['choice_dropped'],

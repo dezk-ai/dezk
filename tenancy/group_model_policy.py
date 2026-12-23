@@ -54,7 +54,8 @@ def model_choices(organization, *, ignore_security=False):
     from .model_endpoints import recorded_digests, selectable
     digests = {} if ignore_security else recorded_digests(list(newest.values()))
     # `name` is the admin's display name alone, for places that show one model (the composer line).
-    choices.extend({"key": _endpoint_key(endpoint), "label": f"{endpoint.name} · {endpoint.model}", "name": endpoint.name}
+    choices.extend({"key": _endpoint_key(endpoint), "label": f"{endpoint.name} · {endpoint.model}",
+                    "name": endpoint.name, "registration_label": endpoint.label}
                    for endpoint in newest.values()
                    if not endpoint.removed and (ignore_security or selectable(endpoint, policy=policy, digests=digests)[0]))
     endpoints = {_endpoint_key(record): record for record in newest.values()}
