@@ -9,6 +9,7 @@ let lister: ((bot: string, before: number | null) => Promise<PastPage>) | null =
 let reopener: ((bot: string, conversation: string) => Promise<void>) | null = null;
 let pastRenamer: ((conversation: string, title: string) => Promise<{title: string; renamed: boolean}>) | null = null;
 const MAX_PAST_CACHE = 16;
+const EMPTY_PAGES = 10;
 const pastCache = new Map<string, PastPage>();
 let pastCacheGen = 0;
 
@@ -66,7 +67,12 @@ export function PastConversations() {
       setState('loading');
     }
     try {
-      const page = await lister(bot, before);
+      // The host reads a fixed number of records for a page, and the hidden ones, such as a job's, can fill it.
+      let page = await lister(bot, before);
+      for (let more = 0; more < EMPTY_PAGES && !page.conversations.length && page.next_before !== null; more++) {
+        if (mine !== loadEpoch.current || gen !== pastCacheGen) return;
+        page = await lister(bot, page.next_before);
+      }
       if (mine !== loadEpoch.current || gen !== pastCacheGen) return;
       if (before === null) {
         if (pastCache.has(bot)) pastCache.delete(bot);
@@ -177,7 +183,8 @@ export function PastConversations() {
         <span className="skel-bar sm" style={{width: '40%'}}/>
       </div>)}
     </div>}
-    {state === 'idle' && !items.length && <p className="muted" role="status">No past conversations with this agent yet.</p>}
+    {state === 'idle' && !items.length && <p className="muted" role="status">{next === null
+      ? 'No past conversations with this agent yet.' : 'No past conversations in the newest records.'}</p>}
     {state === 'failed' && <p className="error" role="alert">Your past conversations could not be loaded. Try again.</p>}
     <div className="past-conversations-actions">
       {next !== null && state !== 'loading' && agent && <button type="button" className="secondary" onClick={() => void load(agent.bot, next)}>Show older</button>}

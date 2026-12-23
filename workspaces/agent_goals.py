@@ -68,6 +68,10 @@ def after_run(goal, job):
         return to('paused', job['outcome'] or 'run-stopped')
     if result == 'blocked':
         return to('blocked', 'blocked')
+    if result not in RESULTS and limits['budget_micros'] - changed['spent_micros'] < cost:
+        # The rest of the budget is too small for a run like this one, which ended at its spend limit or failed. Such
+        # runs would use the rest and then look like runs with no progress.
+        return to('limited', 'budget')
     if idle >= IDLE_RUNS:
         return to('blocked', 'no-progress')
     if goal['runs'] >= limits['runs']:

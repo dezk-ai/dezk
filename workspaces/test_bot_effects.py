@@ -1625,7 +1625,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 f'Background job {jobs[1]} finished.\nSummary:\nCounted 12 files.\nFiles written: /w/count.md.\n\n'
                 f'Background job {stopping} was stopped because its agent was suspended or deleted.\n\n'
                 f'Background job {jobs[0]} reached its time limit before it finished.'))
-            from .job_reports import QUIET_NOTE, report_prompt, report_text
+            from .job_reports import GOAL_NOTE, QUIET_NOTE, report_prompt, report_text
             other = {'job': taken, 'state': 'failed', 'outcome': 'model-unavailable', 'summary': None, 'files': []}
             self.assertEqual(report_text([other]), f'Background job {taken} failed (model-unavailable).')
             self.assertNotIn(QUIET_NOTE, report_prompt(shown(report['message'])))
@@ -1771,7 +1771,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertEqual([agent_goals.resumable({**most, **change}) for change in (
                 {}, {'runs': 99}, {'runs': 1, 'spent_micros': 50_000_000})], [False, True, False])
             self.assertTrue(agent_goals.report_line('run-limit', 100, False).endswith('runs. The user can clear it in the agent panel.'))
-            self.assertNotIn(QUIET_NOTE, report_prompt(shown(message)))
+            self.assertTrue(report_prompt(shown(message)).endswith(GOAL_NOTE))
             finished(host('job.report', id=last), 'completed', 'The goal is complete.')
             # Each other end of the chain. A run with no recorded cost counts its whole spend limit.
             for case, limits, results, end in (
@@ -1780,6 +1780,8 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                      ('blocked', 'no-progress')),
                     ('runs', {'runs': 1}, [('progress', 'finished', 10)], ('limited', 'run-limit')),
                     ('budget', {'budget_micros': 1_000_000}, [('progress', 'finished', None)], ('limited', 'budget')),
+                    # The rest of the budget has no room for one more run like the last one, which did not report.
+                    ('rest', {'budget_micros': 100}, [('progress', 'finished', 40), (None, 'finished', 35)], ('limited', 'budget')),
                     ('stopped', {}, [(None, 'stopped', 10)], ('paused', 'run-stopped'))):
                 with self.subTest(case=case):
                     goal = confirmed(case, **limits)
