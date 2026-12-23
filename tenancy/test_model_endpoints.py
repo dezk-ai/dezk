@@ -1085,6 +1085,29 @@ class ModelEndpointTests(TestCase):
         self.assertEqual((boot_managed['has_key'], boot_managed['models']['enabled'], boot_managed['voice']['mode'],
                           boot_managed['voice']['dictation_managed'], boot_managed['voice']['read_aloud_managed']),
                          (True, True, 'managed', True, True))
+        # A new key is tested at the current gateway address and model, not at the saved ones that the save replaces.
+        self.live_registry = False
+        self.probed.clear()
+        with override_settings(DEZK_MANAGED_AI_GATEWAY_URL='https://moved.example.com'):
+            moved = self.client.post(
+                connect_url,
+                {'api_key': 'dezk_gw_2222222222222222', 'enable_models': 'on', 'model': 'anthropic/claude-haiku-5.5',
+                 'enable_voice': 'on'},
+                headers={'Accept': 'application/json'},
+            )
+            probed = list(self.probed)
+            with patch('tenancy.model_access.origin_allowed', return_value=False):
+                blocked = self.client.post(connect_url, {'api_key': 'dezk_gw_3333333333333333', 'enable_models': 'on'},
+                                           headers={'Accept': 'application/json'})
+        self.assertIn('do not permit', blocked.json()['notice'])
+        self.assertEqual(self.probed, probed)
+        self.assertTrue(moved.json()['ok'], moved.json())
+        self.assertEqual({(target['base_url'], target['model']) for target in self.probed},
+                         {('https://moved.example.com', 'anthropic/claude-haiku-5.5')})
+        moved_ep = ModelEndpoint.objects.filter(organization=self.company, label='dezk-managed-ai').order_by('-revision').first()
+        self.assertEqual((moved_ep.base_url, moved_ep.model, moved_ep.enabled),
+                         ('https://moved.example.com', 'anthropic/claude-haiku-5.5', True))
+        self.live_registry = True
         # Independent split voice checkboxes preserve BYOK halves and allow explicit takeover or opt-out.
         from django.utils import timezone
         from . import model_provider_keys

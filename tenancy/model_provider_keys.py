@@ -184,7 +184,7 @@ def _served(organization):
 
 
 def register_key(member, secret, *, provider_workspace, key_id, provider=ModelProviderKey.Provider.ANTHROPIC,
-                 named_key=None, name=None):
+                 named_key=None, name=None, moved=None):
     """Create the new version in custody, record its handle, then retire the
     previous version of the same named key (ADR 0199).
 
@@ -193,8 +193,12 @@ def register_key(member, secret, *, provider_workspace, key_id, provider=ModelPr
     A new named key made here is removed again if custody refuses the version.
     A rotation of a key with enabled models retires the previous version only
     after the new one passes a Test against each of them, and only
-    after its models move to the new version."""
+    after its models move to the new version. `moved` maps the primary key of a
+    model that the caller saves next to its new kind, base_url and model: the
+    Test then uses that connection, not the saved one it replaces."""
+    from .model_access import origin_allowed
     from .model_endpoints import rotation_targets
+    moved = moved or {}
     _administrator(member)
     _served(member.organization)
     provider_workspace = _label(provider_workspace, "Provider workspace")
@@ -235,6 +239,10 @@ def register_key(member, secret, *, provider_workspace, key_id, provider=ModelPr
             # never replaces a working one. Without a registry nothing can be
             # tested, and the rotation is refused before custody is asked.
             targets = [] if previous is None else rotation_targets(member.organization, named_key)
+            # Refuse before any request carries the new key to an address that company security does not permit.
+            if any(not origin_allowed(member.organization, moved[target.pk]['base_url'])
+                   for target in targets if target.pk in moved):
+                raise ValidationError('Company security restrictions do not permit this provider origin.')
             if targets and not settings.MODEL_SELECTION_REGISTRY_SOCKET:
                 raise ValidationError("The new key can't be tested right now, so it was not saved. "
                                       "The previous key is still in use. Try again later.")
@@ -271,7 +279,7 @@ def register_key(member, secret, *, provider_workspace, key_id, provider=ModelPr
     # The registry's Test resolves only a named key's current version, so the
     # new version is current while it is probed. A failed probe makes the
     # previous version current again.
-    _verify_rotation(member, record, targets)
+    _verify_rotation(member, record, targets, moved)
     if previous is not None:
         # The models of this key move to the new version before the
         # previous one is retired, as Save models would move them; a retired
@@ -298,14 +306,17 @@ def ready_probe(member, target):
         time.sleep(min(0.1, remaining))
 
 
-def _verify_rotation(member, record, targets):
-    """Probe the new version against each target; on any outcome but
-    reachable, or no answer, retire it and refuse the rotation."""
+def _verify_rotation(member, record, targets, moved):
+    """Probe the new version against each target, at its `moved` connection if it has one; on any
+    outcome but reachable, or no answer, retire it and refuse the rotation."""
     from .model_endpoints import OUTCOME_TEXT, rotation_target
     for endpoint in targets:
         outcome, unavailable = None, False
         try:
-            result = ready_probe(member, rotation_target(endpoint, record))
+            target = rotation_target(endpoint, record)
+            if endpoint.pk in moved:
+                target = {**target, 'digest': None, **moved[endpoint.pk]}
+            result = ready_probe(member, target)
             outcome = result['outcome']
             unavailable = result.get('credential_unavailable') is True
         except (ProviderDenied, OSError):
