@@ -578,7 +578,8 @@ Until the host has goal jobs, the `goal` skill works as it does now.
 #### Amendment of 2026-12-23: a goal is a chain of background jobs
 
 The product owner accepted this amendment on 2026-12-23.
-Nothing of it is built yet.
+Slice 1 is built: the record, the chain, both limits, the end report, and the report and the cost of a run.
+Nothing can propose or confirm a goal yet, so no goal can start.
 
 This amendment replaces the parts of section 8 that it names.
 It also removes the dependency of phase 4 on phase 3.
@@ -690,9 +691,17 @@ The objective, the check, the summaries and the reports are untrusted data in ea
 They give no permission and never name a tenant.
 All checks here are application guards in trusted host code, not a security boundary.
 
-Open items of this amendment:
+Notes from slice 1:
 
-- How the content service gets the cost of a finished run. The ledger has it, and the host copies only the state of a job now.
+- The report of a run is its result only. The answer of the run is its summary, cut to 4 KiB, so the model does not write the same text two times. This differs from decision 4, which gives the report a text.
+- The model worker reads the cost of a run from the model ledger at the end of its turn, and gives it to the content service under the grant of the run. The per-turn usage record of the open edition is not used, because it is not in each edition and a failed write of it is ignored.
+- A run with no recorded cost, for example after a crash or a stop, counts its whole spend limit.
+- The last report of a run stands. A run that ended takes no report.
+- An agent with a limited tool list also has the report on a goal's run, because the report gives no capability.
+- The tool is there only where the host runs background jobs.
+
+Open item of this amendment:
+
 - Whether a run can start its own background jobs. This amendment says no, as for each job.
 
 Behavioral tests:

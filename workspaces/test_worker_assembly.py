@@ -335,6 +335,9 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
         connector reads."""
         self.assertEqual(set(self.assemble().broker.host_tools), {'message_agent'})
         self.assertEqual(set(self.assemble(host_schedule_tools=False).broker.host_tools), {'message_agent'})
+        # ADR 0316 section 8: the goal report is there where the host runs background jobs, never in a room turn.
+        self.assertEqual(set(self.assemble(background_jobs=True).broker.host_tools), {'message_agent', 'goal'})
+        self.assertEqual(set(self.assemble(background_jobs=True, room_turn=str(uuid4())).broker.host_tools), {'message_agent'})
         for invalid in ('yes', 1, {'enabled': True}):
             with self.subTest(invalid=invalid), self.assertRaises(ProviderDenied):
                 self.assemble(host_schedule_tools=invalid)

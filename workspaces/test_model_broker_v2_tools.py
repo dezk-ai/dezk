@@ -2442,3 +2442,22 @@ class GuestToolClassificationTests(SimpleTestCase):
         self.assertEqual(broker.host_tools, {})
         broker._turn_host_tools({'scheduled_turn': True})
         self.assertIn(TOOL_NAME, broker.host_tools)
+        # ADR 0316 section 8: a goal's run alone has the goal tool, also for an agent whose tool list does not name
+        # it, and the tool takes one closed result.
+        from .goal_tools import TOOL_NAME as GOAL, GoalToolExecutor, goal_host_tools
+        sent = []
+        entry = goal_host_tools(GoalToolExecutor(
+            lambda grant, action, **values: sent.append((action, values)) or {'recorded': True}))
+        broker.host_tools, broker._host_tools_all, broker._proxy_view = entry, None, None
+        broker.native_mcp_tools = None
+        for context, offered in (({}, False), ({'job_turn': True}, False), ({'job_turn': True, 'goal_run': True}, True)):
+            broker._turn_host_tools(context)
+            record = broker._bot_record({**context, 'bot': {'tools': ['terminal']}})
+            self.assertEqual((GOAL in broker.host_tools, GOAL in record['tools']), (offered, offered))
+        self.assertIsNone(broker._bot_record({'job_turn': True, 'goal_run': True, 'bot': {'tools': None}})['tools'])
+        report = lambda **arguments: json.loads(entry[GOAL]['execute']({}, {}, {'name': GOAL, 'arguments': arguments}))
+        for wrong in ({}, {'action': 'report'}, {'action': 'confirm', 'result': 'complete'},
+                      {'action': 'report', 'result': 'done'}, {'action': 'report', 'result': 'progress', 'goal': 'x'}):
+            self.assertEqual(report(**wrong), {'recorded': False, 'reason': 'invalid-arguments'})
+        self.assertEqual((report(action='report', result='complete'), sent),
+                         ({'recorded': True}, [('agent.goal', {'schema': 1, 'result': 'complete', 'cost': None})]))

@@ -2150,7 +2150,7 @@ class ChatHost:
                                         generation=self.admission_generation, fenced=self.fenced)) as queue:
             if job:
                 queue.create_job(source['owner'], woken['job'], agent=woken['agent'],
-                                 origin_conversation=woken['origin_conversation'], kind='background',
+                                 origin_conversation=woken['origin_conversation'], kind=woken.get('kind', 'background'),
                                  limits=woken['limits'], created=woken['created'])
                 record = queue.job(source['owner'], woken['job'])
                 if record is None or record['state'] not in ('queued', 'running', 'resume_pending'):

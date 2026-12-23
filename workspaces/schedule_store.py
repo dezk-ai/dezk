@@ -21,7 +21,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from .agent_goals import REPORTED, after_run
+from .agent_goals import REPORTED, RESULTS, after_run
 from .errors import ProviderDenied
 from .identifiers import canonical_uuid, workspace_owner
 from .timezones import zone, zone_name
@@ -723,6 +723,20 @@ class ScheduleStore:
     @stored(readonly=True)
     def agent_goal(self, goal):
         return self._goal_row(self.records.execute(ScheduleOperation.AGENT_GOAL_ROW_SELECT, (goal,)).fetchone())
+
+    @stored()
+    def agent_goal_run_note(self, owner, agent, turn, *, result=None, cost=None):
+        """Keep the result or the cost, in millionths of a US dollar, of the goal run whose turn this is. The caller
+        takes the owner, the agent and the turn from the run's grant. Return whether the run took it: a turn that is
+        no goal's run, or a run that ended, takes nothing."""
+        if ((result is None) == (cost is None) or result is not None and result not in RESULTS
+                or cost is not None and (type(cost) is not int or not 0 <= cost < 2**53)):
+            raise ProviderDenied('Invalid goal run report.')
+        owner = self._owner(owner)
+        with self.records.transaction():
+            return self.records.execute(ScheduleOperation.AGENT_GOAL_RUN_NOTE_UPDATE, (
+                result, cost, owner['tenant'], owner['subject'], _uuid(agent, 'bot'),
+                _uuid(turn, 'turn'))).rowcount == 1
 
     @stored()
     def agent_goal_bind(self, goal, digest):

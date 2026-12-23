@@ -93,6 +93,11 @@ class ScheduleOperation(Enum):
     # The goals that a job pass looks at: an active one, and one whose last run is not counted yet.
     AGENT_GOAL_OPEN_SELECT = "SELECT * FROM agent_goals WHERE state='active' OR NOT settled ORDER BY created, id"
     AGENT_GOAL_ROW_SELECT = 'SELECT * FROM agent_goals WHERE id=%s'
+    # What a goal's run says of itself while it has not ended: its result, and its cost at the end of its turn.
+    AGENT_GOAL_RUN_NOTE_UPDATE = (
+        'UPDATE agent_jobs SET goal_result=COALESCE(CAST(%s AS text),goal_result),'
+        'cost_micros=COALESCE(CAST(%s AS bigint),cost_micros) WHERE tenant=%s AND subject=%s AND agent=%s '
+        'AND job_turn=%s AND goal IS NOT NULL AND ended IS NULL')
     AGENT_GOAL_BIND_UPDATE = "UPDATE agent_goals SET authority_digest=%s WHERE id=%s AND state='active'"
     # Only a goal that the member did not confirm yet can be confirmed; its first run is due at once.
     AGENT_GOAL_CONFIRM_UPDATE = (

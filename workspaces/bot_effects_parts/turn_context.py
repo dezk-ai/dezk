@@ -317,7 +317,9 @@ class TurnContextMixin:
             return {}
         limits = json.loads(row['limits'])
         return {'job_deadline': row['created'] + limits['run_seconds'],
-                **({} if limits['spend_micros'] is None else {'job_spend': limits['spend_micros']})}
+                **({} if limits['spend_micros'] is None else {'job_spend': limits['spend_micros']}),
+                # Section 8: a goal's run reports how it ended.
+                **({} if row['goal'] is None else {'goal_run': True})}
 
     def turn_clock(self, subject, conversation, message, *, now=None):
         """The host time first read for this turn, kept for its later rounds."""

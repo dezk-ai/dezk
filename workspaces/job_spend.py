@@ -42,6 +42,17 @@ class JobSpend:
             # No round of the turn has a record yet; the next round's record takes it.
             self.pending += cost
 
+    def total(self, usage=None, cache=None):
+        """What the job's turn cost, at its end. ``usage`` and ``cache`` are those of its last round, whose record is
+        not settled yet and would count its whole reservation."""
+        rates = self.rates()
+        costs = self.ledger.turn_costs(
+            self.grant, lambda given, made: 0 if rates is None else round_cost(rates, given, made))
+        last = None if usage is None else self.cost(usage, cache)
+        if costs and last is not None:
+            costs[-1] = (last, costs[-1][1])
+        return self.pending + sum(own + side for own, side in costs)
+
     def near(self, rounds):
         """Whether the limit has no room for one more usual round and then ``rounds`` rounds for the answer. Costs
         that cannot be read count as a reached limit."""
