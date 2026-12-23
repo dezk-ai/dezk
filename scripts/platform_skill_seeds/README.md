@@ -76,14 +76,12 @@ This seed has no extension, so its app shows no link and its commands take no ex
 
 ## Goals
 
-`goal` keeps one objective of an agent over many runs, until a check shows that it is done.
-The member sets the goal in a chat, with a done-when check and a run limit (ADR 0131 amendment of 2026-12-18).
-Its helper `goal.py` keeps `goal.json` and a readable `goal.md` in the agent's Goals folder.
-At the start of each run, the agent schedules the next run as a one-time routine with `cronjob_manage`.
-A run that made progress and needs nothing from the member answers `[SILENT]` (ADR 0313 amendment of 2026-12-17).
-The run limit is an application guard that the helper and the skill keep in the guest; it is not a boundary.
-The host's limits on model use and its schedule bounds stay as they are.
-It needs no host code other than the Goals folder line.
+`goal` tells an agent how to agree on one objective and a check with the member, and how to prove that it is done.
+The agent proposes the goal with the `goal` host tool, and the member starts it on a card (ADR 0316 section 8).
+The host starts each run as a background job, and it keeps the run limit and the budget.
+The member resumes or clears the goal in the agent panel.
+Before revision 2.0.0, the helper `goal.py` kept the goal in the agent's Goals folder, and each run scheduled the next one as a routine.
+Such a goal continues until it ends, with the copy of the helper that is on the agent's computer.
 
 ## Memory tidy
 

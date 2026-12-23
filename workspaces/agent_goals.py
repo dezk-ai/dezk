@@ -98,4 +98,5 @@ def run_task(content, goal, summary):
 
 def report_line(reason, runs):
     """The host's first line of a goal's report."""
-    return f"The goal {END_TEXT[reason]}. It used {runs} {'run' if runs == 1 else 'runs'}."
+    line = f"The goal {END_TEXT[reason]}. It used {runs} {'run' if runs == 1 else 'runs'}."
+    return line if reason == 'complete' else line + ' The user can resume or clear it in the agent panel.'

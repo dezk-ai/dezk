@@ -114,8 +114,8 @@ function GoalActions({goal, decide}: {goal: Goal; decide: Decide}) {
         onConfirm={() => act({decision: 'clear'})}/>
     </div>}
     {goal.state !== 'proposed' && goal.state !== 'active' && !totals
-      && <p className="muted small">It has used the most that one goal can use. Clear it to set a new goal.</p>}
-    {note && <p className="muted small" role="status">{note}</p>}
+      && <p className="routine-line">It has used the most that one goal can use. Clear it to set a new goal.</p>}
+    {note && <p className="routine-line" role="status">{note}</p>}
   </>;
 }
 
@@ -135,7 +135,7 @@ export function GoalSection({goal, decide}: {goal: Goal; decide: Decide}) {
       <GoalText goal={goal}/>
       <span className="muted routine-when">{stateText(goal)}</span>
       <span className="routine-line">{usedText(goal)}</span>
-      {goal.last && <details className="prompt"><summary>Last result</summary><p className="routine-instructions">{goal.last}</p></details>}
+      {goal.last && <details className="routine-line"><summary>Last result</summary><p className="routine-instructions">{goal.last}</p></details>}
       <GoalActions key={goal.id} goal={goal} decide={decide}/>
     </li></ul>
   </section>;

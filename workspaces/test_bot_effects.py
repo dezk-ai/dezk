@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from .bot_effects import CALL_NOTE_ENDING, BotEffectsService
 from .content_delivery import RECORD_OPERATIONS, TURN_CLOSE_MARGIN, TURN_WRITE_BUDGET, ContentDeliveryBroker, turn_request
-from . import conversations
+from . import agent_goals, conversations
 from .conversations import ConversationStore
 from .node_bot_runtime import NodeBotRun, NodeEffectAuthority, NodeEffectConsumer, NodeModelSession
 from .conversations import identifier
@@ -1766,6 +1766,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             message = host('job.report', id=last)['message']
             self.assertEqual(shown(message)['reports'], [[last, 'goal']])
             self.assertTrue(shown(message)['text'].startswith('The goal is complete. It used 2 runs.\n'))
+            self.assertIn('It used 1 run. The user can resume or clear it in the agent panel.', agent_goals.report_line('run-limit', 1))
             self.assertNotIn(QUIET_NOTE, report_prompt(shown(message)))
             finished(host('job.report', id=last), 'completed', 'The goal is complete.')
             # Each other end of the chain. A run with no recorded cost counts its whole spend limit.
