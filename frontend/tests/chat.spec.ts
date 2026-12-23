@@ -7190,6 +7190,25 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await page.locator('#model-box-endpoint-endpoint-managed-retired > details > summary').click();
   await page.locator('#model-box-endpoint-endpoint-managed-retired').getByRole('button',{name:'Edit'}).click();
   await expect(page.locator('#model-box-endpoint-endpoint-managed-retired input[name="model_key"]')).toHaveValue('key-managed');
+  // When key_managed is false and connect_start_action + external portal_url are present, 1-click connect form mirrors checkboxes.
+  await page.evaluate(()=>{
+    const raw=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
+    raw.managed_ai={action:'/company/managed-ai/connect',connect_start_action:'/company/managed-ai/connect/start',
+      origin:'https://models.dezk.ai',portal_url:'https://console.dezk.ai/managed-ai/portal/',has_key:false,
+      models:{enabled:false,model:'anthropic/claude-sonnet-5.5'},voice:{mode:'off',dictation:false,read_aloud:false},
+      web_search:{available:true,mode:'off',has_key:false,provider_label:''}};
+    (window as any).bootstrapReply={snapshots:{model_setup:raw},notices:{settings:''}};
+  });
+  await page.locator('#model-box-endpoint-endpoint-1 > details > summary').click();
+  await page.locator('#model-box-endpoint-endpoint-1').getByRole('button',{name:'Disable'}).click();
+  await page.locator('#model-box-managed-ai > details > summary').click();
+  const oneClickForm=page.locator('#model-box-managed-ai form[action="/company/managed-ai/connect/start"]');
+  await expect(oneClickForm.getByRole('button',{name:'Connect with console.dezk.ai'})).toBeVisible();
+  await expect(page.locator('#model-box-managed-ai a.setup-go')).toContainText('Manage credits on console.dezk.ai');
+  await expect(page.locator('#model-box-managed-ai #managed-ai-api-key')).toBeVisible();
+  await expect(oneClickForm.locator('input[name="enable_search"]')).toHaveValue('on');
+  await page.locator('#model-box-managed-ai').getByLabel('Use for Web search').uncheck();
+  await expect(oneClickForm.locator('input[name="enable_search"]')).toHaveCount(0);
 });
 
 test('Models Add has Cancel, and a new display name submits without asking',async({page})=>{

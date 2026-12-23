@@ -1,6 +1,13 @@
 """One-step Dezk Managed AI connection across Models, Voice, and Web Search."""
+import base64
 import hashlib
-from urllib.parse import urlsplit
+import json
+import secrets
+import ssl
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import urlencode, urlsplit
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
@@ -11,7 +18,7 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from workspaces.errors import ProviderDenied
 from . import model_endpoints, model_provider_keys, model_selection, voice_settings, web_search
@@ -41,6 +48,36 @@ DEFAULT_TTS_MODEL = 'gpt-4o-mini-tts'
 DEFAULT_VOICE = 'alloy'
 TOKEN_PREFIX = 'dezk_gw_'
 MIN_KEY_BYTES, MAX_KEY_BYTES = 20, 512
+HANDOFF_SESSION_KEY = '_managed_ai_connect_handoff'
+HANDOFF_TTL_SECONDS = 600
+EXCHANGE_TIMEOUT_SECONDS = 10
+EXCHANGE_MAX_BYTES = 8192
+MIN_CODE_BYTES, MAX_CODE_BYTES = 32, 128
+
+
+def _portal_url():
+    return str(getattr(settings, 'DEZK_MANAGED_AI_PORTAL_URL', '') or PORTAL_URL).strip()
+
+
+def _portal_connect_urls():
+    """Return ``(authorize_url, exchange_url)`` for console handoff, or None when local/invalid."""
+    raw = _portal_url()
+    try:
+        parsed = urlsplit(raw)
+        _ = parsed.port
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    hostname = (parsed.hostname or '').lower()
+    netloc = parsed.netloc.lower()
+    if not scheme or not netloc or not hostname or parsed.username or parsed.password:
+        return None
+    if scheme == 'https' or (scheme == 'http' and hostname in ('localhost', '127.0.0.1')):
+        return (
+            f'{scheme}://{netloc}/managed-ai/connect/',
+            f'{scheme}://{netloc}/managed-ai/connect/exchange/',
+        )
+    return None
 
 
 def managed_ai_origin(raw_url=None):
@@ -170,8 +207,9 @@ def snapshot(member):
 
     return {
         'action': reverse('managed-ai-connect'),
+        'connect_start_action': reverse('managed-ai-connect-start') if _portal_connect_urls() else '',
         'origin': origin,
-        'portal_url': PORTAL_URL,
+        'portal_url': _portal_url(),
         'portal_label': 'Get a key at console.dezk.ai',
         'portal_tab': '',
         'portal_tab_label': '',
@@ -410,6 +448,118 @@ def connect(
         del api_key, secret
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _posted_service_choices(post):
+    split_voice = (
+        post.get('voice_controls') == 'split'
+        or 'enable_dictation' in post
+        or 'enable_read_aloud' in post
+    )
+    if split_voice:
+        enable_dictation = post.get('enable_dictation') == 'on'
+        enable_read_aloud = post.get('enable_read_aloud') == 'on'
+    else:
+        enable_voice = post.get('enable_voice') == 'on'
+        enable_dictation = enable_voice
+        enable_read_aloud = enable_voice
+    return {
+        'enable_models': post.get('enable_models') == 'on',
+        'model_id': str(post.get('model', '') or '').strip(),
+        'enable_dictation': enable_dictation,
+        'enable_read_aloud': enable_read_aloud,
+        'enable_search': post.get('enable_search') == 'on',
+    }
+
+
+def _callback_redirect_uri(request, callback_path):
+    raw_public = str(getattr(settings, 'PUBLIC_ORIGIN', '') or '').strip()
+    if raw_public:
+        try:
+            parsed = urlsplit(raw_public)
+            _ = parsed.port
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            scheme = parsed.scheme.lower()
+            hostname = (parsed.hostname or '').lower()
+            netloc = parsed.netloc.lower()
+            if (netloc and hostname and not parsed.username and not parsed.password
+                    and parsed.path in ('', '/') and not parsed.query and not parsed.fragment
+                    and (scheme == 'https' or (scheme == 'http' and hostname in ('localhost', '127.0.0.1')))):
+                return f'{scheme}://{netloc}{callback_path}'
+    return request.build_absolute_uri(callback_path)
+
+
+def _connect_profile():
+    configured = str(getattr(settings, 'DEZK_MANAGED_AI_CONNECT_PROFILE', '') or '').strip()
+    if configured:
+        return configured
+    return 'enterprise_aws' if getattr(settings, 'FEATURES', ()) else 'community'
+
+
+def _redirect_home_no_referrer():
+    response = redirect('home')
+    response['Referrer-Policy'] = 'no-referrer'
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+@sensitive_variables('code_verifier', 'raw_token', 'payload')
+def _exchange_connect_code(exchange_url, *, code, code_verifier, redirect_uri):
+    raw_token = ''
+    payload = json.dumps({
+        'code': code,
+        'code_verifier': code_verifier,
+        'redirect_uri': redirect_uri,
+    }).encode('utf-8')
+    try:
+        opener = urllib.request.build_opener(
+            _NoRedirect,
+            urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+        )
+        req = urllib.request.Request(
+            exchange_url,
+            data=payload,
+            method='POST',
+            headers={
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'User-Agent': 'dezk-install/1',
+            },
+        )
+        try:
+            with opener.open(req, timeout=EXCHANGE_TIMEOUT_SECONDS) as answer:
+                if getattr(answer, 'status', 200) != 200:
+                    raise ProviderDenied('Dezk Managed AI portal rejected the authorization code.')
+                raw_bytes = answer.read(EXCHANGE_MAX_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            raise ProviderDenied(f'Dezk Managed AI portal returned HTTP {exc.code}.') from None
+        except urllib.error.URLError:
+            raise ProviderDenied('Could not reach Dezk Managed AI portal.') from None
+        if len(raw_bytes) > EXCHANGE_MAX_BYTES:
+            raise ProviderDenied('Oversized response from Dezk Managed AI portal.')
+        try:
+            data = json.loads(raw_bytes.decode('utf-8'))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ProviderDenied('Malformed response from Dezk Managed AI portal.') from None
+        if not isinstance(data, dict):
+            raise ProviderDenied('Malformed response from Dezk Managed AI portal.')
+        token_value = data.get('token')
+        if not isinstance(token_value, str):
+            raise ValidationError('Dezk Managed AI portal did not return a valid API key.')
+        raw_token = _checked_gateway_key(token_value)
+        return {
+            'token': raw_token,
+            'organization_name': str(data.get('organization_name') or '').strip(),
+        }
+    finally:
+        del raw_token, payload
+
+
 @never_cache
 @require_POST
 @login_required
@@ -420,28 +570,13 @@ def company_managed_ai_connect(request):
     if member is None or not member.has_capability(C.MODELS):
         raise Http404
     api_key = request.POST.get('api_key', '')
-    split_voice = (
-        request.POST.get('voice_controls') == 'split'
-        or 'enable_dictation' in request.POST
-        or 'enable_read_aloud' in request.POST
-    )
-    voice_kwargs = (
-        {
-            'enable_dictation': request.POST.get('enable_dictation') == 'on',
-            'enable_read_aloud': request.POST.get('enable_read_aloud') == 'on',
-        }
-        if split_voice
-        else {'enable_voice': request.POST.get('enable_voice') == 'on'}
-    )
+    choices = _posted_service_choices(request.POST)
     ok = False
     try:
         result = connect(
             member,
             api_key=api_key,
-            enable_models=request.POST.get('enable_models') == 'on',
-            model_id=request.POST.get('model', ''),
-            enable_search=request.POST.get('enable_search') == 'on',
-            **voice_kwargs,
+            **choices,
         )
         notice = result['notice']
         ok = result['ok'] and not result['warnings']
@@ -457,3 +592,131 @@ def company_managed_ai_connect(request):
         return JsonResponse({'ok': ok, 'notice': notice})
     request.session['settings_notice'] = notice
     return redirect('home')
+
+
+@never_cache
+@require_POST
+@login_required
+@sensitive_variables('code_verifier')
+def company_managed_ai_connect_start(request):
+    """Start 1-click PKCE handoff to the Dezk Managed AI console portal."""
+    member = selected(request)
+    if member is None or not member.has_capability(C.MODELS):
+        raise Http404
+    urls = _portal_connect_urls()
+    if urls is None:
+        raise Http404
+    authorize_url = urls[0]
+    state = secrets.token_urlsafe(32)
+    code_verifier = secrets.token_urlsafe(48)
+    code_challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode('ascii')).digest())
+        .rstrip(b'=')
+        .decode('ascii')
+    )
+    callback_path = reverse('managed-ai-connect-callback')
+    redirect_uri = _callback_redirect_uri(request, callback_path)
+    choices = _posted_service_choices(request.POST)
+    request.session[HANDOFF_SESSION_KEY] = {
+        'state': state,
+        'code_verifier': code_verifier,
+        'redirect_uri': redirect_uri,
+        'org_id': str(member.organization_id),
+        'user_id': str(request.user.pk),
+        'created_at': time.time(),
+        **choices,
+    }
+    install_name = str(getattr(settings, 'DEZK_INSTALL_NAME', '') or member.organization.name or '').strip()[:80]
+    query = urlencode({
+        'redirect_uri': redirect_uri,
+        'state': state,
+        'code_challenge': code_challenge,
+        'code_challenge_method': 'S256',
+        'profile': _connect_profile(),
+        'install_name': install_name,
+    })
+    response = redirect(f'{authorize_url}?{query}')
+    response['Referrer-Policy'] = 'no-referrer'
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+@never_cache
+@require_GET
+@login_required
+@sensitive_variables('raw_token')
+def company_managed_ai_connect_callback(request):
+    """Complete 1-click PKCE handoff from the Dezk Managed AI console portal."""
+    member = selected(request)
+    if member is None or not member.has_capability(C.MODELS):
+        raise Http404
+    handoff = request.session.pop(HANDOFF_SESSION_KEY, None)
+    request.session['settings_tab'] = 'models'
+    request.session['models_task'] = 'manage'
+
+    valid_handoff = isinstance(handoff, dict)
+    if valid_handoff:
+        try:
+            created_at = float(handoff.get('created_at') or 0)
+        except (TypeError, ValueError):
+            created_at = 0.0
+        returned_state = str(request.GET.get('state') or '')
+        expected_state = str(handoff.get('state') or '')
+        valid_handoff = (
+            created_at > 0
+            and (time.time() - created_at) <= HANDOFF_TTL_SECONDS
+            and handoff.get('org_id') == str(member.organization_id)
+            and handoff.get('user_id') == str(request.user.pk)
+            and bool(returned_state)
+            and bool(expected_state)
+            and secrets.compare_digest(returned_state, expected_state)
+        )
+    if not valid_handoff:
+        request.session['settings_notice'] = (
+            'Dezk Managed AI connection request expired or did not match. Start again from Models.'
+        )
+        return _redirect_home_no_referrer()
+
+    if request.GET.get('error'):
+        request.session['settings_notice'] = 'Dezk Managed AI connection was cancelled.'
+        return _redirect_home_no_referrer()
+
+    urls = _portal_connect_urls()
+    code = str(request.GET.get('code') or '').strip()
+    if (urls is None or not (MIN_CODE_BYTES <= len(code) <= MAX_CODE_BYTES)
+            or any(ord(ch) < 33 or ord(ch) > 126 for ch in code)):
+        request.session['settings_notice'] = (
+            'Dezk Managed AI connection failed: missing or invalid authorization code.'
+        )
+        return _redirect_home_no_referrer()
+
+    raw_token = ''
+    try:
+        exchanged = _exchange_connect_code(
+            urls[1],
+            code=code,
+            code_verifier=str(handoff.get('code_verifier') or ''),
+            redirect_uri=str(handoff.get('redirect_uri') or ''),
+        )
+        raw_token = str(exchanged.get('token') or '')
+        result = connect(
+            member,
+            api_key=raw_token,
+            enable_models=bool(handoff.get('enable_models', True)),
+            model_id=str(handoff.get('model_id') or ''),
+            enable_dictation=bool(handoff.get('enable_dictation', False)),
+            enable_read_aloud=bool(handoff.get('enable_read_aloud', False)),
+            enable_search=bool(handoff.get('enable_search', False)),
+        )
+        notice = result['notice']
+        org_name = str(exchanged.get('organization_name') or '').strip()
+        if org_name:
+            notice = f'Connected Dezk Managed AI ({org_name}). {notice}'
+    except ValidationError as exc:
+        notice = '; '.join(exc.messages)
+    except (ProviderDenied, OSError):
+        notice = "Dezk Managed AI could not be connected right now. Try again in a minute."
+    finally:
+        del raw_token
+    request.session['settings_notice'] = notice
+    return _redirect_home_no_referrer()
