@@ -1,5 +1,5 @@
 /* Window runtime hooks and page reader registration for streams, files, speech, and assistant relay. */
-import {clearSharedChatToken} from '../chat-token';
+import {rejectSharedChatToken} from '../chat-token';
 import {clientVersion, pageCsrf, retry, type ClientError} from '../client';
 import {setPageReader} from '../page-reader';
 import {slotText} from '../slots';
@@ -189,11 +189,12 @@ function installReadHooks(ctx: ChatContext): void {
       },
       body: JSON.stringify(values),
     });
+    const sent = state.token;
     let response = await send();
     const contentType = response.headers.get('Content-Type') || '';
     if (response.status === 403 && response.headers.get('X-CSRF-Failure') !== '1'
         && !contentType.includes('application/json') && !state.stopped && !signal?.aborted) {
-      clearSharedChatToken();
+      rejectSharedChatToken(sent);
       state.token = '';
       await ctx.transport.authorize();
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');

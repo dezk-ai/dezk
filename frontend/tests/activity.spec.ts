@@ -9,9 +9,12 @@ const bundle = readFileSync(resolve(root, 'tenancy/static/tenancy/chat-assets', 
 // page or its same-origin desktop frame; a page left alone never reports.
 test('activity reports follow member input, not time', async ({page}) => {
   const reports: string[] = [];
+  let answer!: () => void;
+  const slow = new Promise<void>(resolve => { answer = resolve; });
   await page.clock.install();
-  await page.route('https://chat.test/api/session/activity', route => {
+  await page.route('https://chat.test/api/session/activity', async route => {
     reports.push(route.request().headers()['x-csrftoken']);
+    if (reports.length === 1) await slow;
     return route.fulfill({contentType: 'application/json', body: '{"idle_limit":3600}'});
   });
   await page.route('https://chat.test/', route => route.fulfill({contentType: 'text/html', body: `<!doctype html>
@@ -28,8 +31,12 @@ test('activity reports follow member input, not time', async ({page}) => {
   await page.locator('#text').press('c');
   expect(reports).toEqual(['csrf-activity']);
   await page.clock.fastForward('05:01');
-  await page.frameLocator('#frame').locator('#screen').click();
-  await expect.poll(() => reports.length).toBe(2);
+  // The interval starts when a report is sent, so a slow answer does not delay the next report.
+  answer();
+  await expect.poll(async () => {
+    await page.frameLocator('#frame').locator('#screen').click();
+    return reports.length;
+  }).toBe(2);
 });
 
 test('a shortened idle limit shortens the report interval', async ({page}) => {
@@ -84,7 +91,6 @@ test('transient activity failures retry after 30 seconds using the latest csrf m
   await page.locator('#text').press('b');
   expect(tokens).toHaveLength(1);
   await page.clock.fastForward('00:16');
-  await page.locator('#text').press('c');
-  await expect.poll(() => tokens.length).toBe(2);
+  await expect.poll(async () => { await page.locator('#text').press('c'); return tokens.length; }).toBe(2);
   expect(tokens).toEqual(['csrf-old', 'csrf-new']);
 });
