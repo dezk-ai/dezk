@@ -22,7 +22,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from django.views.decorators.http import require_GET, require_POST
 
 from workspaces.errors import ProviderDenied
-from . import model_access, model_endpoints, model_provider_keys, model_selection, voice_settings, web_search
+from . import model_endpoints, model_provider_keys, model_selection, voice_settings, web_search
 from .capability_contract import Capability as C
 from .models import (
     Membership,
@@ -281,9 +281,6 @@ def connect(
         if secret:
             if not settings.MODEL_PROVIDER_KEYS_ENABLED:
                 raise ValidationError('Saving model keys is unavailable on this install.')
-            if ep is not None and ep.enabled and not model_access.origin_allowed(org, origin):
-                # The Test of the new key goes to this address, so refuse before any request carries the key there.
-                raise ValidationError('Company security restrictions do not permit this provider origin.')
             key_record = model_provider_keys.register_key(
                 member,
                 secret,

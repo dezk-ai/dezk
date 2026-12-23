@@ -196,7 +196,9 @@ def register_key(member, secret, *, provider_workspace, key_id, provider=ModelPr
     after its models move to the new version. `moved` maps the primary key of a
     model that the caller saves next to its new kind, base_url and model: the
     Test then uses that connection, not the saved one it replaces."""
+    from .model_access import origin_allowed
     from .model_endpoints import rotation_targets
+    moved = moved or {}
     _administrator(member)
     _served(member.organization)
     provider_workspace = _label(provider_workspace, "Provider workspace")
@@ -237,6 +239,10 @@ def register_key(member, secret, *, provider_workspace, key_id, provider=ModelPr
             # never replaces a working one. Without a registry nothing can be
             # tested, and the rotation is refused before custody is asked.
             targets = [] if previous is None else rotation_targets(member.organization, named_key)
+            # Refuse before any request carries the new key to an address that company security does not permit.
+            if any(not origin_allowed(member.organization, moved[target.pk]['base_url'])
+                   for target in targets if target.pk in moved):
+                raise ValidationError('Company security restrictions do not permit this provider origin.')
             if targets and not settings.MODEL_SELECTION_REGISTRY_SOCKET:
                 raise ValidationError("The new key can't be tested right now, so it was not saved. "
                                       "The previous key is still in use. Try again later.")
@@ -273,7 +279,7 @@ def register_key(member, secret, *, provider_workspace, key_id, provider=ModelPr
     # The registry's Test resolves only a named key's current version, so the
     # new version is current while it is probed. A failed probe makes the
     # previous version current again.
-    _verify_rotation(member, record, targets, moved or {})
+    _verify_rotation(member, record, targets, moved)
     if previous is not None:
         # The models of this key move to the new version before the
         # previous one is retired, as Save models would move them; a retired
