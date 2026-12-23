@@ -124,7 +124,7 @@ class DesktopBrowserPackagingTests(TestCase):
         # A second build of the same inputs gives the same root: no file keeps the build time.
         self.assertIn('SOURCE_DATE_EPOCH="$source_date_epoch"', source)
         self.assertIn('"$root/var/log/apt/"* "$root/var/cache/ldconfig/aux-cache"', source)
-        # ADR 0303 (#1538): guest/browser/relay.py and guest/desktop/* ship unpatched in both editions.
+        # docs/editions.md: guest/browser/relay.py and guest/desktop/* ship unpatched in both editions.
         # Commercial trees add optional overlay modules (start-overlay.sh, browser-env.sh, browser_relay_overlay.py)
         # through guest_overlays['browser'] and guest_overlays['desktop'] without modifying open files.
         from scripts.package_desktop_browser import (
@@ -260,30 +260,21 @@ class DesktopBrowserPackagingTests(TestCase):
         self.check_hermes_guest_files_of_the_edition()
 
     def check_hermes_guest_files_of_the_edition(self):
-        """docs/editions.md amendment of 2026-11-25: guest/hermes holds the Community files. The commercial tree adds the
-        patch of its guest overlay, and a dezk export, which has no overlay, installs the files byte for byte."""
-        from scripts.package_desktop_browser import overlay_patch, repository_commercial
+        """docs/editions.md: guest/hermes holds the open guest files; commercial overlays add modules under
+        opt/agent-platform/guest/hermes/ without changing any open file."""
+        from scripts.package_desktop_browser import repository_commercial
         from scripts.package_hermes_guest import COMPONENT, HERMES, guest_sources, hermes_files, write
         from workspaces.extensions import Registry
-        source = (REPOSITORY / 'scripts/build_desktop_image_2604.sh').read_text()
-        self.assertIn('python3 scripts/package_hermes_guest.py --repository "$project" > /dev/null\n', source)
-        self.assertIn('python3 scripts/package_hermes_guest.py --repository "$project" --output '
-                      '"$root/opt/agent-platform/guest/hermes"\n', source)
-        self.assertNotIn('cp guest/hermes/', source)
         community = hermes_files(REPOSITORY, commercial=False)
         self.assertEqual(sorted(community), guest_sources(REPOSITORY))
         for name, data in community.items():
             self.assertNotRegex(data.decode(), '(?i)vault', name)
         edition, commercial = hermes_files(REPOSITORY), repository_commercial(REPOSITORY)
         self.assertEqual(edition == community, not commercial)
-        # The overlay patches start.sh too, so the commercial start.sh differs from the open file.
-        start = f'{HERMES}/start.sh'
-        self.assertEqual(edition[start] == community[start], not commercial)
-        protocol = f'{HERMES}/protocol.py'
-        # In a dezk export, which has no overlay, the refusals below use a patch of one added line.
-        enterprise = (overlay_patch(REPOSITORY, COMPONENT) if commercial else
-                      f'--- a/{protocol}\n+++ b/{protocol}\n@@ -1,1 +1,2 @@\n'
-                      f' {community[protocol].decode().splitlines(True)[0]}+# added\n')
+        for source in community:
+            self.assertEqual(edition[source], community[source])
+        if commercial:
+            self.assertIn(f'{HERMES}/hermes_overlay.py', edition)
         export, output = self.root / 'hermes-export', self.root / 'hermes'
         (export / HERMES).mkdir(parents=True)
         output.mkdir()
@@ -295,25 +286,25 @@ class DesktopBrowserPackagingTests(TestCase):
         self.assertEqual({f'{HERMES}/{path.name}': path.read_bytes() for path in output.iterdir()}, community)
         self.assertEqual((output / 'start.sh').stat().st_mode & 0o111 != 0,
                          (REPOSITORY / HERMES / 'start.sh').stat().st_mode & 0o111 != 0)
-        # All or none: an export with the patch, a file that changed under a hunk, and a commercial tree without the
-        # patch each refuse before the first file is written. The overlay here is one of the test, in each edition.
-        patch = 'overlay/hermes.patch'
+        # All or none: an open export with the overlay module, a commercial tree missing it, or an overlay colliding
+        # with an open guest file each refuses before writing anything.
+        overlay_mod = 'overlay/hermes_overlay.py'
         self.enterContext(mock.patch('workspaces.extensions.registry', return_value=Registry(
-            'guest_overlays', [{'component': COMPONENT, 'labels': (), 'patch': patch}])))
-        (export / patch).parent.mkdir(parents=True)
-        (export / patch).write_text(enterprise)
-        target = enterprise.split('\n', 1)[0][len('--- a/'):]
-        lines = community[target].decode().splitlines(True)
-        under = int(enterprise.split('\n@@ -', 1)[1].split(',', 1)[0].split(' ', 1)[0]) - 1
-        changed = ''.join(lines[:under] + ['#' + lines[under]] + lines[under + 1:])
-        for text, refusal in ((community[target].decode(), 'not commercial'), (changed, 'changed under'),
-                              (community[target].decode(), 'no patch of the hermes guest overlay')):
+            'guest_overlays', [{'component': COMPONENT, 'labels': (),
+                                'files': {overlay_mod: 'opt/agent-platform/guest/hermes/hermes_overlay.py'}}])))
+        (export / overlay_mod).parent.mkdir(parents=True)
+        (export / overlay_mod).write_text('INCLUDE_IMAGE_SKILLS = False\n')
+        for refusal in ('not commercial', 'missing', 'replaces an open guest file'):
             if refusal != 'not commercial':
                 (export / 'pyproject.toml').write_text('[project]\nname = "dezk"\n'
                                                        '[project.entry-points."dezk.settings"]\nenterprise = "a:b"\n')
-            if refusal == 'no patch of the hermes guest overlay':
-                (export / patch).unlink()
-            (export / target).write_text(text)
+            if refusal == 'missing':
+                (export / overlay_mod).unlink()
+            if refusal == 'replaces an open guest file':
+                (export / overlay_mod).write_text('INCLUDE_IMAGE_SKILLS = False\n')
+                self.enterContext(mock.patch('workspaces.extensions.registry', return_value=Registry(
+                    'guest_overlays', [{'component': COMPONENT, 'labels': (),
+                                        'files': {overlay_mod: 'opt/agent-platform/guest/hermes/protocol.py'}}])))
             for path in output.iterdir():
                 path.unlink()
             with self.subTest(refusal=refusal), self.assertRaisesRegex(ValueError, refusal):

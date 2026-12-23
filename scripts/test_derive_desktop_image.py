@@ -127,41 +127,47 @@ class DeriveDesktopImageTests(SimpleTestCase):
         policy = self.repository / 'guest/browser/chrome-policy.json'
         policy.parent.mkdir(parents=True)
         policy.write_text('{"EncryptedClientHelloEnabled": false}\n')
-        # docs/editions.md amendment of 2026-11-25: a commercial tree installs the relay and the Hermes guest files with the
-        # patches of its guest overlays (registry('guest_overlays')). Without a patch the derivation refuses before it
-        # unpacks the image. The overlays here are those of the test, in each edition.
+        # docs/editions.md: a commercial tree adds optional overlay modules through guest_overlays; missing overlay
+        # files refuse before the image is unpacked.
         from workspaces.extensions import Registry
         self.enterContext(patch('workspaces.extensions.registry', return_value=Registry('guest_overlays', [
-            {'component': 'browser', 'labels': (), 'patch': 'overlay/relay.patch'},
-            {'component': 'hermes', 'labels': (), 'patch': 'overlay/hermes.patch'}])))
+            {'component': 'browser', 'labels': (),
+             'files': {'overlay/browser_relay_overlay.py': 'opt/browser_relay_overlay.py'},
+             'manifest': {'browser_overlay_files': {'browser_relay_overlay.py': 'opt/browser_relay_overlay.py'}}},
+            {'component': 'hermes', 'labels': (),
+             'files': {'overlay/hermes_overlay.py': f'{HERMES_ROOT}/hermes_overlay.py'},
+             'manifest': {'hermes_overlay_files': {'hermes_overlay.py': f'{HERMES_ROOT}/hermes_overlay.py'}}}])))
         (self.repository / 'pyproject.toml').write_text('[project]\nname = "dezk"\n'
                                                         '[project.entry-points."dezk.settings"]\nenterprise = "a:b"\n')
         (self.repository / 'guest/browser/relay.py').write_text('a\nb\n')
-        with self.assertRaisesRegex(DerivationError, 'no patch of the browser guest overlay'):
+        with self.assertRaisesRegex(DerivationError, 'browser guest overlay are missing'):
             self.derive(['guest/browser/relay.py'], allow_drift=True)
         self.assertFalse((self.work / 'build').exists())
-        enterprise = self.repository / 'overlay/relay.patch'
-        enterprise.parent.mkdir(parents=True)
-        enterprise.write_text('--- a/guest/browser/relay.py\n+++ b/guest/browser/relay.py\n@@ -1,2 +1,3 @@\n'
-                              ' a\n+enterprise\n b\n')
-        with self.assertRaisesRegex(DerivationError, 'no patch of the hermes guest overlay'):
+        browser_overlay = self.repository / 'overlay/browser_relay_overlay.py'
+        browser_overlay.parent.mkdir(parents=True)
+        browser_overlay.write_text('CHROME = "/opt/chrome/chrome"\n')
+        with self.assertRaisesRegex(DerivationError, 'hermes guest overlay are missing'):
             self.derive(['guest/hermes/protocol.py'], allow_drift=True)
         self.assertFalse((self.work / 'build').exists())
-        hermes = self.repository / 'overlay/hermes.patch'
-        hermes.write_text('--- a/guest/hermes/protocol.py\n+++ b/guest/hermes/protocol.py\n@@ -1 +1,2 @@\n'
-                          ' protocol v1\n+enterprise\n')
+        hermes_overlay = self.repository / 'overlay/hermes_overlay.py'
+        hermes_overlay.write_text('EXTRA = 1\n')
         gone = ['guest/hermes/bridge.py']
         with self.assertRaisesRegex(DerivationError, 'still in the repository'):
             self.derive(['guest/browser/chrome-policy.json'], allow_drift=True, removed=gone)
         (self.repository / gone[0]).unlink()
+        (self.repository / 'guest/hermes/protocol.py').write_text('protocol v2\n')
         manifest, changed = self.derive(['guest/browser/chrome-policy.json', 'guest/browser/relay.py',
-                                         'guest/hermes/protocol.py'], allow_drift=True, removed=gone)
+                                         'guest/hermes/protocol.py', 'overlay/browser_relay_overlay.py',
+                                         'overlay/hermes_overlay.py'], allow_drift=True, removed=gone)
         self.assertEqual(json.loads((self.work / 'output/desktop.squashfs').read_text())[f'{HERMES_ROOT}/protocol.py'],
-                         ['protocol v1\nenterprise\n', 0o644])
-        self.assertEqual(manifest['hermes_guest_files']['protocol.py'], digest(b'protocol v1\nenterprise\n'))
+                         ['protocol v2\n', 0o644])
+        self.assertEqual(manifest['hermes_guest_files']['protocol.py'], digest(b'protocol v2\n'))
         self.assertEqual(json.loads((self.work / 'output/desktop.squashfs').read_text())['opt/browser-relay.py'],
-                         ['a\nenterprise\nb\n', 0o644])
-        self.assertEqual(manifest['browser_guest_files']['opt/browser-relay.py'], digest(b'a\nenterprise\nb\n'))
+                         ['a\nb\n', 0o644])
+        self.assertEqual(manifest['browser_guest_files']['opt/browser-relay.py'], digest(b'a\nb\n'))
+        self.assertEqual(manifest['hermes_overlay_files']['hermes_overlay.py'], digest(b'EXTRA = 1\n'))
+        self.assertEqual(manifest['browser_overlay_files']['browser_relay_overlay.py'],
+                         digest(b'CHROME = "/opt/chrome/chrome"\n'))
         self.assertNotIn(f'{HERMES_ROOT}/bridge.py', json.loads((self.work / 'output/desktop.squashfs').read_text()))
         self.assertNotIn('bridge.py', manifest['hermes_guest_files'])
         self.assertIsNone(changed[f'{HERMES_ROOT}/bridge.py']['after'])

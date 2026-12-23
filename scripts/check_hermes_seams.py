@@ -29,8 +29,23 @@ SEAMS = 'guest/hermes/seams.py'
 
 def edition_seams(repository=ROOT):
     """The seams module of the tree's edition. ``seams.py`` holds only data, so this runs no other guest code."""
+    files = hermes_files(repository)
+    overlay_key = 'guest/hermes/hermes_overlay.py'
     module = ModuleType('guest_hermes_edition_seams')
-    exec(compile(hermes_files(repository)[SEAMS], str(Path(repository) / SEAMS), 'exec'), module.__dict__)  # noqa: S102  # loads repository seams.py data module
+    previous = sys.modules.get('hermes_overlay')
+    installed_overlay = overlay_key in files
+    try:
+        if installed_overlay:
+            overlay = ModuleType('hermes_overlay')
+            exec(compile(files[overlay_key], str(Path(repository) / overlay_key), 'exec'), overlay.__dict__)  # noqa: S102
+            sys.modules['hermes_overlay'] = overlay
+        exec(compile(files[SEAMS], str(Path(repository) / SEAMS), 'exec'), module.__dict__)  # noqa: S102  # loads repository seams.py data module
+    finally:
+        if installed_overlay:
+            if previous is None:
+                sys.modules.pop('hermes_overlay', None)
+            else:
+                sys.modules['hermes_overlay'] = previous
     return module
 
 

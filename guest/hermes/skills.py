@@ -1,11 +1,20 @@
 """Bounded adapters for user-authored Hermes skills in persistent guest storage."""
 
 import copy
+import importlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+
+try:
+    _overlay = (importlib.import_module(".hermes_overlay", __package__) if __package__
+                else importlib.import_module("hermes_overlay"))
+except ModuleNotFoundError as exc:
+    if exc.name != (f"{__package__}.hermes_overlay" if __package__ else "hermes_overlay"):
+        raise
+    _overlay = None
 
 
 from .protocol import LOCAL_TOOL_DECLARATIONS
@@ -204,6 +213,8 @@ def _offered_files():
     skills whose folder name the store does not use."""
     root, files = _skill_files()
     offered = [(root, fallback, skill_file, False) for fallback, skill_file in files]
+    if not getattr(_overlay, "INCLUDE_IMAGE_SKILLS", True):
+        return offered
     own = {fallback for fallback, _skill in files}
     image_root, image_files = _skill_files(IMAGE_SKILLS)
     offered += [(image_root, fallback, skill_file, True) for fallback, skill_file in image_files

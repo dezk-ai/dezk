@@ -2,14 +2,24 @@
 
 import base64
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import sys
 import time
 import threading
 from uuid import UUID, uuid4, uuid5
+
+try:
+    _overlay = (importlib.import_module('.hermes_overlay', __package__) if __package__
+                else importlib.import_module('hermes_overlay'))
+except ModuleNotFoundError as exc:
+    if exc.name != (f'{__package__}.hermes_overlay' if __package__ else 'hermes_overlay'):
+        raise
+    _overlay = None
 
 from .protocol import (
     LOCAL_TOOL_DECLARATIONS, LOCAL_TOOL_NAMES, MCP_TOOL_DECLARATIONS, MCP_TOOL_NAMES,
@@ -418,6 +428,8 @@ class TurnBridge:
         self._host_results = {}
         self._fatal_error = None
         self._own_round = 0
+        if _overlay is not None:
+            _overlay.init_bridge(self)
 
     @property
     def _round(self):
@@ -544,6 +556,10 @@ class TurnBridge:
                 return self._copy_tool(call, arguments, request_id, round_number, source_key=source_key)
             if name == 'room.skill.run':
                 return self._room_skill_tool(call, request_id, round_number)
+            if _overlay is not None:
+                handled = _overlay.dispatch_host_tool(self, call, name, arguments, request_id, round_number)
+                if handled is not _overlay.UNHANDLED:
+                    return handled
             try:
                 self.connection.sendall(canonical_json(
                     build_tool_call(request_id, round_number, call, result_files=True)) + b"\n")
@@ -883,3 +899,7 @@ class TurnBridge:
 
     def request_id_for_round(self, round_number):
         return str(uuid5(REQUEST_NAMESPACE, f"{self.cache_label}\0{round_number}"))
+
+
+if _overlay is not None:
+    _overlay.bind_bridge(sys.modules[__name__], TurnBridge)

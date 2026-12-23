@@ -1,10 +1,20 @@
 """Closed, bounded guest-side validation for the host model channel."""
 
 import hashlib
+import importlib
 import json
 import math
 import re
+import sys
 from uuid import UUID
+
+try:
+    _overlay = (importlib.import_module('.hermes_overlay', __package__) if __package__
+                else importlib.import_module('hermes_overlay'))
+except ModuleNotFoundError as exc:
+    if exc.name != (f'{__package__}.hermes_overlay' if __package__ else 'hermes_overlay'):
+        raise
+    _overlay = None
 
 MAX_FRAME_BYTES = 576 * 1024
 MAX_CONTEXT_BYTES = 256 * 1024
@@ -324,7 +334,7 @@ CHILD_BLOCKED_HOST_TOOLS = DELEGATE_BLOCKED_TOOLS | frozenset({
     "routine.report_problem",
     # They change the bot's persistent configuration, as memory does.
     "bot.propose_instructions", "personal_skills.draft",
-})
+}) | getattr(_overlay, "CHILD_BLOCKED_HOST_TOOLS", frozenset())
 CHILD_BLOCKED_HOST_PREFIXES = ("schedule.", "room.")
 
 
@@ -601,13 +611,15 @@ def validate_turn(value):
     """
     fields = {"operation", "schema", "text", "cache_label"}
     optional = {"host_tools", "programmatic_reads", "observation_sequence_start", "plugins", "run_seconds",
-                "correction_limit", "bot_memory", "mcp_servers", "round_limit", "turn_name"}
+                "correction_limit", "bot_memory", "mcp_servers", "round_limit", "turn_name"} | getattr(
+        _overlay, "EXTRA_TURN_FIELDS", frozenset())
     version = value.get('schema') if isinstance(value, dict) else None
     if version == 2:
         from .catalog import valid_descriptor
         fields = fields | {'catalog'}
         optional = {'observation_sequence_start', 'plugins', 'run_seconds', 'correction_limit', 'bot_memory',
-                    'mcp_servers', 'driver', 'round_limit', 'turn_name'}
+                    'mcp_servers', 'driver', 'round_limit', 'turn_name'} | getattr(
+            _overlay, "EXTRA_TURN_FIELDS", frozenset())
         if not valid_descriptor(value.get('catalog')):
             raise HostProtocolError('catalog-version-mismatch')
     if (not isinstance(value, dict)
@@ -664,6 +676,8 @@ def validate_turn(value):
             raise HostProtocolError("Programmatic read tool is not a host tool.")
     if "plugins" in value:
         validate_turn_plugins(value["plugins"], {item["function"]["name"] for item in value.get("host_tools", [])})
+    if _overlay is not None:
+        _overlay.validate_turn_extras(value, HostProtocolError)
     return value
 
 
@@ -787,3 +801,7 @@ def single_tool_search_call(value):
             or not isinstance(value['arguments'], dict)):
         return None
     return value
+
+
+if _overlay is not None:
+    _overlay.bind_protocol(sys.modules[__name__])

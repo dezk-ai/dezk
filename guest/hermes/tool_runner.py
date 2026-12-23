@@ -11,12 +11,23 @@ so each turn has its own tasks.
 
 These are application guards. The operating-system boundary is the per-user microVM.
 """
+from contextlib import nullcontext
 import contextvars
+import importlib
 import os
 from pathlib import Path
 import queue
+import sys
 import threading
 from uuid import UUID
+
+try:
+    _overlay = (importlib.import_module('.hermes_overlay', __package__) if __package__
+                else importlib.import_module('hermes_overlay'))
+except ModuleNotFoundError as exc:
+    if exc.name != (f'{__package__}.hermes_overlay' if __package__ else 'hermes_overlay'):
+        raise
+    _overlay = None
 
 from . import turn_scope
 from .bridge import _bounded_result, over_record_bound
@@ -51,8 +62,9 @@ class HermesTools:
             local_tools = not Path('/run/workspace/hermes/text-only').exists()
         self.local_tools = local_tools
         labels = tuple(turn.get('mcp_servers') or ()) if local_tools else ()
+        fetch_env = _overlay.turn_env_fetcher(bridge, turn) if _overlay is not None else None
         self.mcp_manager = (bootstrap.LocalMCPManager.from_path(mcp_config or bootstrap.MCP_CONFIG_PATH,
-                                                                reserved=labels)
+                                                                reserved=labels, fetch_env=fetch_env)
                             if local_tools else None)
         self.proxy_labels = labels
         bot_memory = turn.get('bot_memory')
@@ -328,20 +340,22 @@ class ToolRunner:
         # The bridge's host calls name this one call, as they name a pending call of the Hermes loop.
         self.bridge.hold_call({'id': call_id, 'name': name, 'arguments': frame['arguments']}, frame['round'])
         outcome = {}
+        call_env = _overlay.prepare_call_env(self) if _overlay is not None else None
 
         def work():
             with self.lock:
                 self.running = (call_id, threading.get_ident())
             try:
-                # ADR 0292: a room computer is text-only, so no host tool is registered in Hermes there;
-                # the host relays room.skill.run here only so the bridge can stream its files.
-                if name in BRIDGE_BY_NAME or name in RELAYED_HOST_TOOLS:
-                    # Hermes unwraps tool_call in its dispatcher, so these go straight to the host,
-                    # as the Hermes loop sends them. A copy tool streams its file here.
-                    outcome['content'] = self.bridge.call_tool(name, frame['arguments'])
-                else:
-                    outcome['content'] = self.tools.call(name, frame['arguments'], task_id=task_id,
-                                                         call_id=call_id)
+                with (_overlay.call_env_scope(call_env) if (_overlay is not None and call_env) else nullcontext()):
+                    # ADR 0292: a room computer is text-only, so no host tool is registered in Hermes there;
+                    # the host relays room.skill.run here only so the bridge can stream its files.
+                    if name in BRIDGE_BY_NAME or name in RELAYED_HOST_TOOLS:
+                        # Hermes unwraps tool_call in its dispatcher, so these go straight to the host,
+                        # as the Hermes loop sends them. A copy tool streams its file here.
+                        outcome['content'] = self.bridge.call_tool(name, frame['arguments'])
+                    else:
+                        outcome['content'] = self.tools.call(name, frame['arguments'], task_id=task_id,
+                                                             call_id=call_id)
             except Exception as error:  # A tool failure is a result for the model, as in the Hermes loop.
                 outcome['content'] = canonical_json({'error': f'{type(error).__name__}: {error}'}).decode()
             finally:
@@ -363,6 +377,8 @@ class ToolRunner:
             raise HostProtocolError('Host channel failed.') from error
 
     def serve(self):
+        if _overlay is not None:
+            _overlay.before_serve(self)
         self.bridge.sensor.round(1)
         self.send(build_tool_catalog(self.tools.declarations()))
         frames = FrameDemultiplexer(self.bridge.reader, self.cancel, self.stop_running).start()
@@ -387,3 +403,7 @@ class ToolRunner:
                 self.run_one(frame)
         finally:
             self.tools.close(sorted(self.tasks))
+
+
+if _overlay is not None:
+    _overlay.bind_tool_runner(sys.modules[__name__], ToolRunner)
