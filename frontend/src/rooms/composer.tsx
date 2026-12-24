@@ -2,7 +2,7 @@
 import {forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState} from 'react';
 import {useAccents} from '../bot-accents';
 import {BotIcon} from '../bot-icon';
-import {MicButton} from '../dictation';
+import {MicButton, focusAfterDictation, voiceMode} from '../dictation';
 import {slotText} from '../slots';
 import {ASKED_PER_POST, headerParts, type Post, type Room, type ThreadBot} from './types';
 
@@ -182,15 +182,16 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
     const sentText = draftRef.current;
     const {busy: curBusy, token: curToken, quote: hasQuote, targetsLength, onSend: sendFn, change: setDraft} = stateRef.current;
     if (!sentText.trim() || curBusy || !curToken || (hasQuote && !targetsLength)) return;
+    if (voiceMode() && document.activeElement === inputRef.current) inputRef.current?.blur();
     void sendFn(sentText).then(ok => {
       if (ok) setDraft(current => current === sentText ? '' : current);
     });
   }, []);
 
-  const onMicText = useCallback((spoken: string) => {
+  const onMicText = useCallback((spoken: string, options?: {autoSend?: boolean}) => {
     const before = draftRef.current.trimEnd();
     stateRef.current.change(before ? before + ' ' + spoken : spoken);
-    inputRef.current?.focus();
+    focusAfterDictation(inputRef.current, options);
   }, []);
 
   return <div className="room-promptbar-host">
@@ -204,7 +205,7 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
     <form ref={formRef} id="room-composer"
       className={'composer promptbar room-composer' + (targets.length ? ' asking' : '') + (expanded ? ' expanded' : '')}
       onSubmit={e => { e.preventDefault(); submitDraft(); }}
-      onMouseDown={e => { if (document.activeElement?.id === 'room-text' && (e.target as Element).closest('button')) e.preventDefault(); }}>
+      onMouseDown={e => { if (document.activeElement?.id === 'room-text' && (e.target as Element).closest('button') && !(e.target as Element).closest('.composer-voice-controls, .composer-dictation')) e.preventDefault(); }}>
       <span ref={measureRef} aria-hidden="true" className="promptbar-measure">{text}</span>
       {quote && <div className="room-quote-draft small" role="status">
         <span>Asking about {quote.author_name}'s answer</span>

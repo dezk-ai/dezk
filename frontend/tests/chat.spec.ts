@@ -2428,9 +2428,11 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await input.fill('');
   await dictate('book the meeting room');
   await expect(status).toContainText('Sending in 1 s');
+  await expect(input).not.toBeFocused();
   await page.clock.runFor(1100);
   await expect.poll(sent).toEqual([...(await sent()).slice(0, already), 'book the meeting room']);
   await expect(input).toHaveValue('');
+  await expect(input).not.toBeFocused();
   // Voice mode is off: sending dictated text plays no acknowledgment cue.
   expect(await page.evaluate(() => (window as any).cueTones)).toEqual([]);
   // Edit, typing, or typed text before the words stop the send: the words wait for Send.
@@ -2481,15 +2483,18 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await page.evaluate(() => { (window as any).gestureAudio = true; });
   await input.fill('/voice'); await input.press('Enter');
   await expect(status).toContainText('Listening');
+  await expect(input).not.toBeFocused();
   answers.push({status: 200, body: {text: 'what is the weather'}});
   await page.evaluate(() => { (window as any).level = 0.2; });
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(1600);
   await expect(status).toContainText('Sending in');
+  await expect(input).not.toBeFocused();
   await page.clock.runFor(2100);
   await expect.poll(async () => (await sent()).slice(already + 1)).toEqual(['what is the weather']);
   await expect(input).toHaveValue('');
+  await expect(input).not.toBeFocused();
   // Voice mode plays a short synthesized cue on the automatic send, with no key press near it: the /voice Enter unlocked
   // the cue's AudioContext. It stays open until voice mode is off.
   await page.clock.runFor(200);
@@ -2507,6 +2512,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await choice.uncheck();
   await dictate('fix the heater');
   await expect(input).toHaveValue('fix the heater');
+  await expect(input).toBeFocused();
   expect(await page.evaluate(() => (window as any).typed)).toEqual(['fix the heater', true]);
   await input.press('End'); await input.pressSequentially(' now'); await input.press('Enter');
   await dictate('call the bank');
@@ -2539,6 +2545,7 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(page.locator('#voice-stop-reading')).toHaveCount(0);
   const stopReply = page.getByRole('button', {name: 'Stop reading'});
   await expect(stopReply).toBeVisible();
+  await expect(input).not.toBeFocused();
   await stopReply.click();
   await expect(stopReply).toHaveCount(0);
   await input.fill('/voice stop'); await input.press('Enter');

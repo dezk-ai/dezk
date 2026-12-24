@@ -19,8 +19,25 @@ import {wakeWordSupported} from './voice-wake';
 import {registerVoiceCommand} from './dictation/commands';
 import {voiceController} from './dictation/controller';
 import {registerMicLevelTarget, registerWakePulseTarget} from './dictation/mic-level';
-import {dictationSupported, useVoiceSnapshot} from './dictation/store';
+import {dictationSupported, useVoiceSnapshot, voiceMode} from './dictation/store';
 import {DictationStatusBar} from './dictation/status';
+
+function blurComposer(onlyWhenEmpty: boolean, emptyOverride?: boolean) {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLTextAreaElement)) return;
+  if (active.id !== 'chat-text' && active.id !== 'room-text') return;
+  const empty = emptyOverride ?? !active.value;
+  if (onlyWhenEmpty && !empty) return;
+  active.blur();
+}
+
+export function focusAfterDictation(field: HTMLTextAreaElement | null, options?: {autoSend?: boolean}) {
+  if (!field) return;
+  const coarse = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia('(pointer: coarse)').matches;
+  if (!options?.autoSend && !voiceMode() && !coarse) field.focus();
+  else if (document.activeElement === field) field.blur();
+}
 
 export {playVoiceSendCue, playVoiceWakeCue} from './dictation/cues';
 export {DictationSettings, mountDictationSettings} from './dictation/settings';
@@ -52,7 +69,7 @@ registerVoiceCommand();
  * empty box are sent after SEND_DELAY_MS, unless the member changes the text or the files, selects Edit, turns the
  * choice off, or dictation goes away first. */
 export const MicButton = memo(function MicButton({disabled, draft, onText, text, draftRef, subscribeDraft, attached, onSend, turnRunning = false, onInterrupt, onWarmup, statusSlot, onStatus}: {
-  disabled: boolean; draft: number; onText: (text: string) => void; text?: string; draftRef?: MutableRefObject<string>;
+  disabled: boolean; draft: number; onText: (text: string, options?: {autoSend?: boolean}) => void; text?: string; draftRef?: MutableRefObject<string>;
   subscribeDraft?: (listener: () => void) => () => void; attached: unknown;
   onSend: () => void; turnRunning?: boolean; onInterrupt?: () => void; onWarmup?: () => void;
   statusSlot?: HTMLElement | null; onStatus?: (status: string) => void;
@@ -83,6 +100,14 @@ export const MicButton = memo(function MicButton({disabled, draft, onText, text,
   const micEqRef = useRef<HTMLSpanElement | null>(null);
   useEffect(() => wakeOffered ? registerWakePulseTarget(wakeBtnRef.current) : undefined, [wakeOffered]);
   useEffect(() => liveMicEq ? registerMicLevelTarget(micEqRef.current) : undefined, [liveMicEq]);
+  useEffect(() => { if (voiceModeActive || recording) blurComposer(false); }, [voiceModeActive, recording]);
+  useEffect(() => {
+    if (!voiceRead.speaking) return;
+    blurComposer(true, draftRef ? !draftRef.current : undefined);
+    return subscribeDraft?.(() => {
+      if (!draftRef?.current) blurComposer(true, true);
+    });
+  }, [voiceRead.speaking, subscribeDraft, draftRef]);
   const showReadAloudBar = Boolean(!handsFree && snapshot.mode !== 'enrolling' && voiceRead.auto && voiceRead.offered && snapshot.ui.phase === 'idle' && !snapshot.ended);
   if (!available && !showReadAloudBar) return null;
 

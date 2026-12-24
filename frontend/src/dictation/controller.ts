@@ -591,7 +591,7 @@ class VoiceController {
       }
       const empty = !this.currentText().trim();
       const autoSend = empty && sendsDictation() && !commandShaped(transcript);
-      this.host?.onText(transcript);
+      this.host?.onText(transcript, {autoSend});
       if (fromWake && autoSend && getVoiceSnapshot().mode === 'standby' && voiceModeSupported()) {
         this.skipInitialArm = true;
         setVoiceMode(true);

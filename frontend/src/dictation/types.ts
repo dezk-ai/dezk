@@ -44,7 +44,7 @@ export type VoiceHostContext = {
   voiceSpeaking: boolean;
   interrupt: boolean;
   sends: boolean;
-  onText: (text: string) => void;
+  onText: (text: string, options?: {autoSend?: boolean}) => void;
   onSend: () => void;
   onInterrupt?: () => void;
   onWarmup?: () => void;
