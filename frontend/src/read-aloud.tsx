@@ -14,7 +14,7 @@
  * from the stored reply with the company's key, one part after another (platformSpeechRead, /chat/speech), under the
  * same stop and tap rules; the browser voices are not used. The host, not this page, decides the text it speaks. */
 import {createRoot} from 'react-dom/client';
-import {memo, useMemo} from 'react';
+import {memo, useMemo, useState} from 'react';
 import {setAutoRead, setReadRate, speak, stopReading} from './read-aloud/engine';
 import {
   chosenVoice,
@@ -160,6 +160,7 @@ export function mountReadAloudSettings(root: HTMLElement) {
 /* The Account page of the member's read-aloud choices on this device. */
 export function ReadAloudSettings() {
   const {offered, auto} = useReadAloud();
+  const [testError, setTestError] = useState('');
   const autoBox = <label className="check voice-row voice-toggle-row read-aloud-auto">
     <input type="checkbox" id="read-aloud-auto" checked={auto}
       onChange={event => setAutoRead(event.target.checked)}/>
@@ -198,13 +199,14 @@ export function ReadAloudSettings() {
           </div>
           <div className="voice-row-control voice-row-control-nowrap">
             {choices.length > 1 && <select id="read-aloud-provider-voice" className="voice-pill-select" value={selectedStyle}
-              onChange={event => setProviderVoiceChoice(event.target.value)}>
+              onChange={event => { setTestError(''); setProviderVoiceChoice(event.target.value); }}>
               <option value="">{defaultStyle ? `Default (${formatVoice(defaultStyle)})` : 'Default'}</option>
               {choices.map(item => <option key={item} value={item}>{formatVoice(item)}</option>)}
             </select>}
-            <ProviderVoiceTestButton override={selectedStyle} rate={rate}/>
+            <ProviderVoiceTestButton override={selectedStyle} rate={rate} onError={setTestError}/>
           </div>
         </div>
+        {testError && <p className="voice-card-error voice-test-error" role="alert">{testError}</p>}
         {speed}
         {autoBox}
       </div>

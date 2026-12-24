@@ -4479,6 +4479,8 @@ html:is([data-theme="dark"], [data-theme="graphite"], [data-theme="dusk"], [data
 #account.account-modal .voice-row-control-nowrap { flex: none; flex-wrap: nowrap; white-space: nowrap; }
 #account.account-modal .voice-inline-status { font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
 #account.account-modal .voice-card-note { margin: 0; padding: 10px 16px; background: var(--surface); font-size: 0.78rem; line-height: 1.42; }
+#account.account-modal .voice-card-error { margin: 0; padding: 10px 16px; background: var(--announcement-critical-tint); color: var(--danger); font-size: 0.8rem; line-height: 1.4; border-left: 0; }
+#account.account-modal .field-error { border-left: 0; border-radius: 8px; padding: 8px 12px; margin: 0; }
 #account.account-modal :is(select.voice-pill-select, .voice-select .model-select-trigger, .voice-test-btn, .voice-pill-btn, .voice-wake-sub button.small-button, input.voice-pill-input) {
   min-height: 34px; height: 34px; border: 1px solid transparent; border-radius: 999px;
   background-color: var(--surface); color: var(--text); font: 500 0.8125rem/1 inherit; box-shadow: none;
