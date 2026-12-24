@@ -4,6 +4,7 @@ import {AgentPill} from '../agent-pill';
 import type {Bootstrap} from '../app-types';
 import {GETTING_STARTED_GREETING, GETTING_STARTED_TOPICS, isGettingStarted} from '../bot-presets';
 import {AgentApps} from '../bots';
+import {ConversationArtifacts} from '../conversation-artifacts';
 import {ConnectionNotice} from '../chat-notices';
 import {NewChatButton} from '../composer';
 import {ComposerLine} from '../composer-line';
@@ -20,6 +21,7 @@ const STARTERS: [string, string][] = [
   ['A web page to summarize', 'Read the web page that I give you and summarize it with source citations.'],
   ['A file to review', 'Find a recent file in my Files that I should review, read it, and summarize it with source citations.'],
   ['Plan my week', 'Help me plan my week. Ask what I must get done, then make a to-do list with the most important items first.'],
+  ['Create a visual artifact', 'Create an interactive visual artifact or diagram comparing our options side by side.'],
 ];
 const starters = (): [string, string][] => STARTERS.map(([label, prompt], index) =>
   [slotText(`chat.starter-${index + 1}`, label), slotText(`chat.starter-${index + 1}.prompt`, prompt)]);
@@ -76,6 +78,7 @@ export function ChatStage({
         {/* Where the header is the control (a room, the split layout), it holds the computer chip too. */}
         {/* Owner, 2026-11-07: the shown agent's running apps, as a count that opens them. */}
         {!phone && headerControls && !roomOpen && <AgentApps/>}
+        {!phone && headerControls && !roomOpen && <ConversationArtifacts/>}
         {!phone && headerControls && filesAvailable && computerChip}
         <a id="conversation-link" className="quiet-link" hidden>Saved link</a>
         {/* The owner (2026-11-02): on a wide screen the model and reach pills share the header's one line. */}
@@ -92,6 +95,7 @@ export function ChatStage({
       <ConversationTitle/>
       {!headerControls && <RunStrip/>}
       {!headerControls && <AgentApps/>}
+      {!headerControls && <ConversationArtifacts/>}
     </AgentPill>}
     {shell.chat && !phone && !headerControls && <span className="new-chat-float"><NewChatButton/></span>}
     {member && phone && statusPills}

@@ -1,7 +1,7 @@
 ---
 name: interactive-charts
 description: "Use it when the member asks for a chart they can explore in the chat. Show the member's numbers as interactive 2D and 3D charts in the chat - scatter plots, correlation heatmaps, 3D points and surfaces that they hover over and turn."
-version: 1.1.8
+version: 1.1.9
 author: Agent Platform
 license: MIT
 metadata:
@@ -16,8 +16,8 @@ Use this skill when the member wants a chart to explore in the chat: points they
 A chart that the member sees in the chat comes only from this skill.
 A Plotly HTML file runs in the chat only where the company lets pages run, and it is about 5 MB, so never offer one as the chat view.
 For a file to download, a report, or a figure for a paper, use the data-analysis skills, which write Plotly HTML and a PNG.
-For a page with tables, filters and text, use dashboard; its charts are bar and line charts.
-This skill draws no bar, line or pie chart. For one of those, use the dashboard skill, even when the member names this skill, and say why in one line.
+For an interactive artifact with tables, filters, progress bars, KPI cards, `AreaChart`, `DonutChart`, `Sparkline`, `FlowDiagram`, `BarChart` or `LineChart`, use the `dashboard` skill.
+This skill draws no bar, line, area, donut or pie chart. For one of those, use the dashboard skill, even when the member names this skill, and say why in one line.
 This skill grants no permission, network access or file access beyond what you already have.
 
 The chart is a page that the member sees in the chat.

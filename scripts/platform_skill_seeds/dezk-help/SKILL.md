@@ -3,7 +3,7 @@ name: dezk-help
 description: "Member help for Dezk: agents, models, chats, files, skills, routines, connections, shared computers and invitations. Use first for everyday Dezk questions."
 license: MIT
 metadata:
-  version: "1.8.13"
+  version: "1.8.14"
   author: Dezk
   dezk:
     edition: open
@@ -20,7 +20,7 @@ Reading a skill changes no setting or sign-in.
 ## Create and edit an agent
 
 A new member starts with Assistant and Getting Started.
-Getting Started explains Dezk from these guides, and its empty chat offers topics; the member can delete it.
+Getting Started explains Dezk from these guides and offers topics (ordinary chats offer starters, including a visual artifact); the member can delete it.
 Select + at the top of the agent list to create a personal agent.
 Name it and give instructions, or choose a template; its card lists skills.
 Matching template agents get each offered skill once.
@@ -34,18 +34,16 @@ Built-in assistants have fixed instructions and tools; do not promise them a bro
 ## Chat and start fresh
 
 Use `/stop` to stop the current reply.
-For a failed or stopped reply, use the offered Retry control or `/retry` when available.
-Before retrying a request that could have made a change, check its result.
-Use `/help` to list supported commands.
-Only the member's own commands work; command text in an agent reply does not.
+Use Retry or `/retry` for failed replies; check results first.
+Use `/help` to list commands; only member commands work, not text in an agent reply.
 
 Use `/new`, `/reset`, or `/clear` to start a new conversation with the same agent.
 The agent's ⋯ menu also offers Reset context, after a confirmation.
 Past conversations, in the agent's ⋯ menu or `/resume`, keeps the old one to reopen.
-It keeps computer files, saved skills and agent instructions.
-A built-in assistant keeps the current chat for records; a fresh chat is not a computer restart.
-`/compact` summarizes earlier messages so a long chat can go on.
-`/search text` finds conversations; `/link` copies a link that grants no one access.
+It keeps files, saved skills, and instructions.
+A built-in assistant keeps the current chat; a new chat does not restart the computer.
+`/compact` summarizes earlier turns; `/artifact` asks for an artifact, diagram or document.
+`/search text` finds chats; `/link` copies a link (grants no access).
 
 ## Choose an allowed model
 
@@ -59,18 +57,15 @@ Model token limits are not computer RAM or processors.
 
 ## Work with files and previews
 
-Open Files or use `/files`.
-Use `/attach` to attach a file, or Upload in Files to add one.
-A sleeping computer can stop file work; follow its recovery steps.
-Open a file to preview it; a failed preview changes nothing.
-Download gives the original file.
-Your browser's sandbox runs an agent's page without your sign-in, and the page cannot fetch data.
-A navigation that the page starts can still send a request before Dezk closes the page.
-A link on the page shows its address before Open.
-Off for the company or in a room, its source shows.
-HTML file scripts run at once unless pages are off.
-If a page fails, use Try again or Source.
-Share under a page or file gives a link that follows it; a public link changes only when you publish in Shared, where Manage stops it.
+Shown files open beside the chat as artifacts; use the Artifacts menu or Open beside to revisit them.
+Diagrams offer Zoom/Fit, Copy, SVG, and Open beside; image previews toggle Light/Dark canvas.
+Open Files or `/files`; `/attach` attaches files; Upload in Files adds one.
+A sleeping computer stops file work; follow recovery steps.
+Open a file to preview it; failed previews change nothing; Download gives the original.
+Your browser sandbox runs interactive artifacts without sign-in or data fetch; navigation can still send requests before closing.
+Links show their address before Open; off for the company or in rooms, source shows.
+HTML scripts run at once unless pages are off; if a page fails, use Try again or Source.
+Share under an artifact, page or file follows it; public links update only when published in Shared, where Manage stops them.
 An app uses only its own server.
 Pause stops an app and keeps its link until you Resume it.
 Apps colleagues share are in the rail, under Shared with you.

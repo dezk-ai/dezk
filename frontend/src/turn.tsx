@@ -542,6 +542,7 @@ function ShownFileCard({file, conversation, message, slides}: {file: ShownFile; 
     openBeside({kind: 'file', path: file.path});
   }, [state.open, key]);
   return <FileCard name={file.name} title={file.title} type={file.type} size={file.size} pane={pane}
+    artifact={isArtifact(file.type) && !!file.path}
     compact={!!file.path && isArtifact(file.type) && paneRoom(window.innerWidth) > 0} shareable={isArtifact(file.type)}
     follow={file.path ? {conversation, path: file.path} : undefined} version={state.version > 1 ? `v${state.version} · updated` : ''}
     source={{conversation, message, file: file.id}} slides={slides ? {conversation, message, file: slides} : undefined}

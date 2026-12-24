@@ -3,6 +3,7 @@
  * frame, which has an opaque origin and no network: everything here works on
  * the page's own data, and the colours come from the member's colour scheme. */
 import {createContext, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode} from 'react';
+export {FlowDiagram, type DiagramTone, type FlowEdge, type FlowGroup, type FlowNode} from './flow-diagram';
 
 export type Tone = 'neutral' | 'good' | 'warning' | 'bad';
 type Row = Record<string, unknown>;
@@ -53,6 +54,54 @@ export function Section({title, description, children}: {title?: string; descrip
 
 export function Row({children}: {children?: ReactNode}) {
   return <div className="pk-row">{children}</div>;
+}
+
+export function Grid({columns, minWidth = 220, gap = 12, children}: {
+  columns?: number; minWidth?: number; gap?: number; children?: ReactNode;
+}) {
+  const style = columns
+    ? {gridTemplateColumns: `repeat(${Math.max(1, Math.floor(columns))}, minmax(0, 1fr))`, gap: `${gap}px`}
+    : {gridTemplateColumns: `repeat(auto-fit, minmax(${Math.max(120, minWidth)}px, 1fr))`, gap: `${gap}px`};
+  return <div className="pk-grid" style={style}>{children}</div>;
+}
+
+export function Card({title, subtitle, tone = 'neutral', action, children}: {
+  title?: string; subtitle?: string; tone?: Tone; action?: ReactNode; children?: ReactNode;
+}) {
+  return <section className={`pk-card pk-card-${tone}`}>
+    {(title || subtitle || action) && <header className="pk-card-head">
+      <div className="pk-card-titles">
+        {title && <h3>{title}</h3>}
+        {subtitle && <p className="pk-muted pk-small">{subtitle}</p>}
+      </div>
+      {action && <div className="pk-card-action">{action}</div>}
+    </header>}
+    <div className="pk-card-body">{children}</div>
+  </section>;
+}
+
+export function Callout({title, tone = 'neutral', children}: {title?: string; tone?: Tone; children?: ReactNode}) {
+  return <aside className={`pk-callout pk-callout-${tone}`} role="note">
+    {title && <p className="pk-callout-title">{title}</p>}
+    <div className="pk-callout-body">{children}</div>
+  </aside>;
+}
+
+export function Progress({value, max = 100, label, showValue = false, tone = 'neutral'}: {
+  value: number; max?: number; label?: string; showValue?: boolean; tone?: Tone;
+}) {
+  const bound = max > 0 && Number.isFinite(max) ? max : 100;
+  const safe = Number.isFinite(value) ? Math.max(0, Math.min(bound, value)) : 0;
+  const pct = Math.round((safe / bound) * 1000) / 10;
+  return <div className="pk-progress">
+    {(label || showValue) && <div className="pk-progress-head">
+      {label && <span className="pk-progress-label">{label}</span>}
+      {showValue && <span className="pk-muted pk-small pk-num">{formatNumber(safe)} / {formatNumber(bound)}</span>}
+    </div>}
+    <div className="pk-progress-track" role="progressbar" aria-label={label || 'Progress'} aria-valuemin={0} aria-valuemax={bound} aria-valuenow={safe}>
+      <div className={`pk-progress-fill pk-progress-${tone}`} style={{width: `${pct}%`}}/>
+    </div>
+  </div>;
 }
 
 export function Badge({tone = 'neutral', children}: {tone?: Tone; children?: ReactNode}) {
@@ -174,6 +223,35 @@ export function Tabs<V extends string>({value, tabs, onChange}: {value: V; tabs:
     }}>{tab.label}</button>)}</div>;
 }
 
+export function Slider({label, value, min, max, step = 1, format = value => formatNumber(value), onChange}: {
+  label: string; value: number; min: number; max: number; step?: number; format?: (value: number) => string; onChange: (value: number) => void;
+}) {
+  const id = useId();
+  return <span className="pk-field pk-slider">
+    <span className="pk-slider-head"><label htmlFor={id}>{label}</label><strong className="pk-num">{format(value)}</strong></span>
+    <input id={id} type="range" min={min} max={max} step={step} value={value} onChange={event => onChange(Number(event.target.value))}/>
+  </span>;
+}
+
+export function SegmentedControl<V extends string>({label, value, options, onChange}: {
+  label?: string; value: V; options: readonly Option<V>[]; onChange: (value: V) => void;
+}) {
+  const list = options.map(optionOf);
+  return <div className="pk-segmented" role="group" aria-label={label || 'Options'}>
+    {label && <span className="pk-segmented-label">{label}</span>}
+    <div className="pk-segmented-track">
+      {list.map(option => <button key={option.value} type="button" className="pk-segmented-btn"
+        aria-pressed={option.value === value} onClick={() => onChange(option.value)}>{option.label}</button>)}
+    </div>
+  </div>;
+}
+
+export function Button({variant = 'secondary', size = 'md', disabled = false, onClick, children}: {
+  variant?: 'primary' | 'secondary' | 'ghost'; size?: 'sm' | 'md'; disabled?: boolean; onClick: () => void; children?: ReactNode;
+}) {
+  return <button type="button" className={`pk-btn pk-btn-${variant} pk-btn-${size}`} disabled={disabled} onClick={onClick}>{children}</button>;
+}
+
 export type Series = {label: string; values: readonly number[]};
 type TipState = {x: number; y: number; text: string} | null;
 const SERIES = 7;
@@ -211,7 +289,7 @@ function ticks(low: number, high: number) {
 }
 
 function Chart({labels, series, title, format = value => formatNumber(value), kind, stacked = false}: {
-  labels: readonly string[]; series: readonly Series[]; title?: string; format?: (value: number) => string; kind: 'bar' | 'line'; stacked?: boolean;
+  labels: readonly string[]; series: readonly Series[]; title?: string; format?: (value: number) => string; kind: 'bar' | 'line' | 'area'; stacked?: boolean;
 }) {
   const [ref, width] = useWidth();
   const [hidden, toggle] = useHidden();
@@ -220,15 +298,26 @@ function Chart({labels, series, title, format = value => formatNumber(value), ki
   const visible = series.map((item, at) => ({item, at})).filter(({at}) => !hidden.has(at));
   const count = labels.length;
   const totals = labels.map((_, index) => visible.reduce((sum, {item}) => sum + (item.values[index] ?? 0), 0));
-  const all = stacked && kind === 'bar' ? totals : visible.flatMap(({item}) => item.values.filter(Number.isFinite));
+  const all = stacked && (kind === 'bar' || kind === 'area') ? totals : visible.flatMap(({item}) => item.values.filter(Number.isFinite));
   const marks = ticks(all.reduce((low, value) => Math.min(low, value), 0), all.reduce((high, value) => Math.max(high, value), 0));
   const low = marks[0], high = marks[marks.length - 1];
   const plot = width - LEFT - RIGHT, band = count ? plot / count : plot;
   const y = (value: number) => TOP + (HEIGHT - TOP - BOTTOM) * (1 - (value - low) / (high - low));
   const x = (index: number) => LEFT + band * index + band / 2;
   const every = Math.max(1, Math.ceil(count / Math.max(1, Math.floor(plot / 72))));
-  const summary = `${title ? title + ': ' : ''}${kind === 'bar' ? 'bar' : 'line'} chart of ${series.map(item => item.label).join(', ')} over ${count} ${count === 1 ? 'value' : 'values'}`;
+  const summary = `${title ? title + ': ' : ''}${kind === 'bar' ? 'bar' : kind === 'area' ? 'area' : 'line'} chart of ${series.map(item => item.label).join(', ')} over ${count} ${count === 1 ? 'value' : 'values'}`;
   const singleArea = kind === 'line' && visible.length === 1;
+  const baseline = y(Math.max(low, Math.min(high, 0)));
+  const stackedBases = useMemo(() => {
+    if (!(kind === 'area' && stacked)) return null;
+    const running = Array.from({length: count}, () => 0);
+    return visible.map(({item}) => {
+      const from = [...running];
+      const to = running.map((base, idx) => base + (Number.isFinite(item.values[idx]) ? item.values[idx] : 0));
+      for (let idx = 0; idx < count; idx++) running[idx] = to[idx];
+      return {from, to};
+    });
+  }, [kind, stacked, visible, count]);
   return <figure className="pk-chart">
     {title && <figcaption>{title}</figcaption>}
     <div className="pk-chart-canvas" ref={ref}>
@@ -259,13 +348,23 @@ function Chart({labels, series, title, format = value => formatNumber(value), ki
             onPointerEnter={() => setTip({x: left + barW / 2, y: barY, text: tipText})}
             onPointerLeave={() => setTip(null)}><title>{tipText}</title></rect>;
         })}</g>;
-      }) : visible.map(({item, at}) => {
-        const pts = item.values.map((value, index) => Number.isFinite(value) ? [x(index), y(value), value, labels[index]] as const : null).filter(Boolean) as readonly (readonly [number, number, number, string])[];
-        const baseline = y(Math.max(low, Math.min(high, 0)));
-        const areaPoints = singleArea && pts.length > 1 ? `${pts[0][0]},${baseline} ${pts.map(p => `${p[0]},${p[1]}`).join(' ')} ${pts.at(-1)![0]},${baseline}` : '';
+      }) : visible.map(({item, at}, slot) => {
+        const stack = stackedBases?.[slot];
+        const pts = labels.map((label, index) => {
+          const raw = item.values[index];
+          if (!Number.isFinite(raw)) return null;
+          const pyVal = stack ? stack.to[index] : raw;
+          const byVal = stack ? stack.from[index] : null;
+          return [x(index), y(pyVal), raw, label, byVal !== null ? y(byVal) : baseline] as const;
+        }).filter(Boolean) as readonly (readonly [number, number, number, string, number])[];
+        const topPoly = pts.map(([px, py]) => `${px},${py}`).join(' ');
+        const bottomPoly = [...pts].reverse().map(([px, , , , by]) => `${px},${by}`).join(' ');
+        const areaPolygon = (singleArea || kind === 'area') && pts.length > 1 ? `${topPoly} ${bottomPoly}` : '';
         return <g key={at} className={`pk-line pk-s${at % SERIES}`}>
-          {areaPoints && <polygon points={areaPoints} fill={`url(#area-${areaId})`} stroke="none"/>}
-          <polyline fill="none" points={pts.map(([px, py]) => `${px},${py}`).join(' ')}/>
+          {areaPolygon && <polygon points={areaPolygon}
+            fill={singleArea ? `url(#area-${areaId})` : `var(--pk-s${at % SERIES})`}
+            fillOpacity={singleArea ? undefined : stacked ? 0.28 : 0.16} stroke="none"/>}
+          <polyline fill="none" points={topPoly}/>
           {pts.map(([px, py, value, label], index) => {
             const tipText = `${label} · ${item.label}: ${format(value)}`;
             return <circle key={index} cx={px} cy={py} r={count > 40 ? 1.5 : 3.5}
@@ -286,6 +385,104 @@ export function BarChart(props: {labels: readonly string[]; series: readonly Ser
 
 export function LineChart(props: {labels: readonly string[]; series: readonly Series[]; title?: string; format?: (value: number) => string}) {
   return <Chart {...props} kind="line"/>;
+}
+
+export function AreaChart(props: {labels: readonly string[]; series: readonly Series[]; title?: string; stacked?: boolean; format?: (value: number) => string}) {
+  return <Chart {...props} kind="area"/>;
+}
+
+function donutArcPath(cx: number, cy: number, outer: number, inner: number, startAngle: number, endAngle: number) {
+  const x1 = cx + outer * Math.cos(startAngle), y1 = cy + outer * Math.sin(startAngle);
+  const x2 = cx + outer * Math.cos(endAngle), y2 = cy + outer * Math.sin(endAngle);
+  const x3 = cx + inner * Math.cos(endAngle), y3 = cy + inner * Math.sin(endAngle);
+  const x4 = cx + inner * Math.cos(startAngle), y4 = cy + inner * Math.sin(startAngle);
+  const large = endAngle - startAngle > Math.PI ? 1 : 0;
+  return `M ${x1} ${y1} A ${outer} ${outer} 0 ${large} 1 ${x2} ${y2} L ${x3} ${y3} A ${inner} ${inner} 0 ${large} 0 ${x4} ${y4} Z`;
+}
+
+export function DonutChart({items, title, centerLabel, centerValue, format = value => formatNumber(value)}: {
+  items: readonly {label: string; value: number}[]; title?: string; centerLabel?: string; centerValue?: ReactNode; format?: (value: number) => string;
+}) {
+  const [hidden, toggle] = useHidden();
+  const [tip, setTip] = useState<TipState>(null);
+  const visible = items.map((item, at) => ({label: item.label, value: Number.isFinite(item.value) ? Math.max(0, item.value) : 0, at}))
+    .filter(item => !hidden.has(item.at));
+  const total = visible.reduce((sum, item) => sum + item.value, 0);
+  const size = 210, cx = size / 2, cy = size / 2, outer = 88, inner = 56;
+  let angle = -Math.PI / 2;
+  const slices = total > 0 ? visible.filter(item => item.value > 0).map(item => {
+    const share = item.value / total;
+    const sweep = share * Math.PI * 2;
+    const start = angle, end = angle + sweep;
+    angle = end;
+    const mid = (start + end) / 2, midR = (outer + inner) / 2;
+    return {...item, share, start, end, full: share >= 0.9999,
+      tx: cx + midR * Math.cos(mid), ty: cy + midR * Math.sin(mid),
+      tipText: `${item.label}: ${format(item.value)} (${Math.round(share * 1000) / 10}%)`};
+  }) : [];
+  const summary = `${title ? title + ': ' : ''}donut chart of ${items.map(item => item.label).join(', ')}, total ${format(total)}`;
+  return <figure className="pk-chart pk-donut">
+    {title && <figcaption>{title}</figcaption>}
+    <div className="pk-donut-wrap">
+      <div className="pk-chart-canvas pk-donut-canvas">
+        <ChartTooltip tip={tip} width={size}/>
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={summary} onPointerLeave={() => setTip(null)}>
+          {slices.length === 0
+            ? <circle cx={cx} cy={cy} r={(outer + inner) / 2} fill="none" stroke="var(--pk-line)" strokeWidth={outer - inner}/>
+            : slices.map(slice => slice.full
+              ? <circle key={slice.at} cx={cx} cy={cy} r={(outer + inner) / 2} fill="none" stroke={`var(--pk-s${slice.at % SERIES})`}
+                  strokeWidth={outer - inner} className="pk-donut-slice"
+                  onPointerEnter={() => setTip({x: cx, y: cy - outer + 12, text: slice.tipText})}
+                  onPointerLeave={() => setTip(null)}><title>{slice.tipText}</title></circle>
+              : <path key={slice.at} d={donutArcPath(cx, cy, outer, inner, slice.start, slice.end)}
+                  className={`pk-donut-slice pk-s${slice.at % SERIES}`}
+                  onPointerEnter={() => setTip({x: slice.tx, y: slice.ty, text: slice.tipText})}
+                  onPointerLeave={() => setTip(null)}><title>{slice.tipText}</title></path>)}
+        </svg>
+        <div className="pk-donut-center" aria-hidden="true">
+          <strong className="pk-num">{centerValue ?? format(total)}</strong>
+          {centerLabel && <span className="pk-muted pk-small">{centerLabel}</span>}
+        </div>
+      </div>
+      <ul className="pk-legend pk-donut-legend">{items.map((item, at) => <li key={at}>
+        <button type="button" className="pk-legend-item" aria-pressed={!hidden.has(at)} onClick={() => toggle(at)}>
+          <span className={`pk-swatch pk-s${at % SERIES}`} aria-hidden="true"/>
+          <span>{item.label}</span>
+          <span className="pk-muted pk-small pk-num">{format(Number.isFinite(item.value) ? item.value : 0)}</span>
+        </button>
+      </li>)}</ul>
+    </div>
+  </figure>;
+}
+
+export function Sparkline({values, tone, label, height = 32, format = value => formatNumber(value)}: {
+  values: readonly number[]; tone?: Tone; label?: string; height?: number; format?: (value: number) => string;
+}) {
+  const id = useId().replace(/:/g, '');
+  const clean = values.filter(Number.isFinite);
+  const w = 120, h = Math.max(20, height), pad = 3;
+  const [low, high] = span(clean);
+  const pts = clean.map((value, idx) => {
+    const x = clean.length === 1 ? w / 2 : pad + ((w - pad * 2) * idx) / (clean.length - 1);
+    const y = pad + (h - pad * 2) * (1 - (value - low) / (high - low));
+    return [x, y] as const;
+  });
+  const color = tone === 'good' ? 'var(--pk-good)' : tone === 'warning' ? 'var(--pk-warning)'
+    : tone === 'bad' ? 'var(--pk-bad)' : tone === 'neutral' ? 'var(--pk-muted)' : 'var(--pk-accent)';
+  const line = pts.map(([px, py]) => `${px},${py}`).join(' ');
+  const area = pts.length > 1 ? `${line} ${pts.at(-1)![0]},${h} ${pts[0][0]},${h}` : '';
+  const summary = clean.length
+    ? `${label ? label + ': ' : ''}latest ${format(clean.at(-1)!)}, range ${format(Math.min(...clean))} to ${format(Math.max(...clean))}`
+    : `${label ? label + ': ' : ''}no values`;
+  return <svg className="pk-sparkline" width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={summary}>
+    <defs><linearGradient id={`spk-${id}`} x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0%" stopColor={color} stopOpacity="0.26"/><stop offset="100%" stopColor={color} stopOpacity="0"/>
+    </linearGradient></defs>
+    {area && <polygon points={area} fill={`url(#spk-${id})`}/>}
+    {pts.length > 1 && <polyline fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" points={line}/>}
+    {pts.length > 0 && <circle cx={pts.at(-1)![0]} cy={pts.at(-1)![1]} r="2.5" fill={color}/>}
+    <title>{summary}</title>
+  </svg>;
 }
 
 /* Owner, 2026-11-03: scatter, heatmap and 3D charts, drawn in SVG like the charts above, with

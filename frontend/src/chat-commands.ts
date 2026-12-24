@@ -42,6 +42,8 @@ export const COMMANDS: CommandSpec[] = [
   {name: 'files', argument: 'none', summary: 'Open your files.'},
   {name: 'computer', argument: 'none', summary: 'Show the computer of this agent.'},
   {name: 'attach', argument: 'none', summary: 'Attach a file to your next message.'},
+  {name: 'artifact', argument: 'optional', usage: '/artifact [diagram | dashboard | explainer] topic', message: true,
+    summary: 'Ask this agent to create an interactive artifact, diagram or document beside the chat.'},
   // ADR 0305 (owner 2026-12-06): voice mode listens, puts the words in the message box and reads each reply aloud.
   {name: 'voice', argument: 'optional',
     usage: '/voice [on | off | style | wake on|off | read on|off | interrupt on|off | stop | replay | send on|off | speed | pause | delay | timeout | status]',

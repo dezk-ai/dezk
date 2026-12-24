@@ -893,12 +893,17 @@ body:is(.assistant-open) #status-pills{display:none}
 /* A member's attached files sit under their own message, on the right (GUI sweep). */
 .chat-turn>.chat-attachments{justify-content:flex-end}
 .file-card{border:1px solid var(--line);border-radius:0;margin:8px 0;padding:8px 10px;max-width:100%;overflow:hidden}
+.file-card-artifact{border-radius:8px;border-left:3px solid var(--accent);background:var(--panel)}
+.pane-artifact-list{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
 .file-card-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .file-card-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40ch}
 .file-card-actions{display:flex;gap:6px;margin-left:auto}
 .file-card-actions button{padding:4px 10px;font-size:0.8125rem}
 .file-preview{margin-top:8px}
-.file-preview-image{display:block;max-width:100%;max-height:480px;border-radius:0;background:#fff}
+.file-preview-image-wrap{display:flex;flex-direction:column;gap:6px}
+.file-preview-image-bar{display:flex;justify-content:flex-end}
+.file-preview-image{display:block;max-width:100%;max-height:480px;border-radius:6px;background:#fff;border:1px solid var(--line)}
+.file-preview-image-wrap[data-canvas="dark"] .file-preview-image{background:#14181f}
 .file-preview-video{display:block;max-width:100%;max-height:480px;background:#000}
 .file-preview-audio{display:block;width:100%;max-width:520px}
 .file-preview-frame{display:block;width:100%;height:420px;border:1px solid var(--line);border-radius:0;background:#fff}
@@ -935,10 +940,18 @@ body:is(.assistant-open) #status-pills{display:none}
 .md-doc .md-image,.md-doc del{color:var(--muted)}
 /* Mermaid diagrams (owner, 2026-10-20): an image that fits the pane and scrolls inside its own box when wider.
  * The code shows until the image is ready, and stays with a note when the diagram cannot be drawn. */
-.md-doc .md-diagram,.chat-answer.md .md-diagram{margin:0 0 .75em}
+.md-doc .md-diagram,.chat-answer.md .md-diagram{margin:0 0 .75em;position:relative}
 .md-doc .md-diagram[data-state="drawn"]>pre,.chat-answer.md .md-diagram[data-state="drawn"]>pre{display:none}
-.md-doc .md-diagram-view,.chat-answer.md .md-diagram-view{overflow-x:auto;overflow-y:hidden;padding:12px;border:1px solid var(--line);background:var(--panel)}
+.md-doc .md-diagram-view,.chat-answer.md .md-diagram-view{overflow-x:auto;overflow-y:hidden;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .md-doc .md-diagram-image,.chat-answer.md .md-diagram-image{display:block;max-width:100%;height:auto;margin:0 auto}
+.md-doc .md-diagram-tools,.chat-answer.md .md-diagram-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;margin-top:4px;opacity:.72;transition:opacity .12s}
+.md-doc .md-diagram:hover .md-diagram-tools,.md-doc .md-diagram:focus-within .md-diagram-tools,.chat-answer.md .md-diagram:hover .md-diagram-tools,.chat-answer.md .md-diagram:focus-within .md-diagram-tools{opacity:1}
+.md-diagram-tool{padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--muted);font-size:0.75rem;line-height:1.4;min-height:0;cursor:pointer}
+.md-diagram-tool:hover,.md-diagram-tool[aria-pressed="true"]{color:var(--text);background:var(--surface-hover);border-color:color-mix(in oklab,var(--accent) 45%,var(--line))}
+.md-diagram-pane-canvas{overflow:auto;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.md-diagram-pane-canvas[data-canvas="light"]{background:#ffffff}
+.md-diagram-pane-canvas[data-canvas="dark"]{background:#14181f}
+.md-diagram-dialog-body{flex:1;overflow:auto;padding:16px;background:var(--panel)}
 .md-doc .md-diagram-note,.chat-answer.md .md-diagram-note{margin:-.4em 0 .75em;font-size:0.75rem;color:var(--muted)}
 .file-preview-table table{border-collapse:collapse;font-size:0.8125rem}
 .file-preview-table th,.file-preview-table td{border:1px solid var(--line);padding:3px 8px;text-align:left}

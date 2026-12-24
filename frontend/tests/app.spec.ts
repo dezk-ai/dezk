@@ -5220,9 +5220,10 @@ test('adding a bot confirms it, opens its chat and sets the model chosen for it'
   await expect(page.locator('#bot-templates button.template', {hasText: 'Inbox Triage'})).toContainText('Sort messages by what needs me');
   await page.keyboard.press('Escape');
   await expect(page.locator('#chat-starters')).toContainText('Try a starting question');
-  await expect(page.locator('#chat-starters button.chip')).toHaveText(['A web page to summarize', 'A file to review', 'Plan my week']);
+  await expect(page.locator('#chat-starters button.chip')).toHaveText(['A web page to summarize', 'A file to review', 'Plan my week', 'Create a visual artifact']);
   await page.locator('#bot-list').getByRole('button', {name: 'Getting Started', exact: true}).click();
   await expect(page.locator('#chat-starters')).toContainText('Hi! I am here to help you learn Dezk.');
+  await expect(page.locator('#chat-starters')).toContainText('Artifacts, diagrams & pages');
   const sent = submitted;
   await page.locator('#chat-starters').getByRole('button', {name: 'Approvals: what asks me first'}).click();
   await expect(page.locator('#chat-text')).toHaveValue('Which actions need my approval, and how do I approve or deny them?');
@@ -7768,7 +7769,11 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   const pane = page.getByRole('article', {name: 'Pane: out/notes.md'});
   await expect(pane.locator('.md-doc h1')).toHaveText('Notes');
   const cards = page.getByRole('region', {name: 'File notes.md'});
+  await expect(cards.first()).toHaveClass(/file-card-artifact/);
   await expect(cards.locator('.file-preview')).toHaveCount(0);
+  // Conversation Artifacts switcher lists shown artifacts and opens them beside.
+  const artifactsChip = page.getByRole('button', {name: /1 artifact in this conversation/});
+  await expect(artifactsChip).toBeVisible();
   // A new version on the default view moves to Source to show the marks, and stays there.
   versions = 2;
   await expect(pane).toContainText('v2 of 2', {timeout: 15_000});
@@ -7784,6 +7789,13 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   await expect(pane.locator('.md-doc')).toContainText('third');
   await expect(pane.getByRole('button', {name: 'Document'})).toHaveAttribute('aria-pressed', 'true');
   await expect(pane.locator('.code-line')).toHaveCount(0);
+  // Open beside from the Artifacts menu reopens a closed pane cleanly.
+  await page.getByRole('button', {name: 'Close the pane out/notes.md', exact: true}).click();
+  await artifactsChip.click();
+  const artifactsMenu = page.getByRole('menu', {name: 'Artifacts in this conversation'});
+  await expect(artifactsMenu).toContainText('Markdown · v3');
+  await artifactsMenu.getByRole('menuitem', {name: /notes\.md/}).click();
+  await expect(pane).toBeVisible();
   // ADR 0280: where the company lets members share, a shown artifact's card shares a frozen copy of its bytes.
   await expect(cards.nth(2).getByRole('button', {name: 'Share', exact: true})).toHaveCount(0);
   await page.evaluate(() => (window as any).PlatformChatView.setPagesAllowed(false, false, false, true));
@@ -13240,6 +13252,17 @@ test('a Markdown preview draws a flowchart and a sequence diagram as images, and
   await expect(doc.locator(':scope > .md-code > pre code[data-language="js"]')).toHaveText('const kept = "code";');
   expect(chunks.some(path => /^mermaid\/entry-[\w-]+\.js$/.test(path))).toBe(true);
   expect(requested).toEqual([]);
+  // Drawn diagrams offer Zoom/Fit, Copy source, SVG download, and Open beside (with dark/light canvas toggle in pane).
+  await boxes.nth(0).getByRole('button', {name: 'Zoom'}).click();
+  await expect(boxes.nth(0)).toHaveAttribute('data-zoom', 'in');
+  await boxes.nth(0).getByRole('button', {name: 'Fit'}).click();
+  await expect(boxes.nth(0)).not.toHaveAttribute('data-zoom', 'in');
+  await boxes.nth(0).getByRole('button', {name: 'Open diagram beside'}).click();
+  const diagramPane = page.getByRole('article', {name: 'Pane: Diagram'});
+  await expect(diagramPane).toBeVisible();
+  await diagramPane.getByRole('button', {name: 'Dark', exact: true}).click();
+  await expect(diagramPane.locator('.md-diagram-pane-canvas')).toHaveAttribute('data-canvas', 'dark');
+  await page.getByRole('button', {name: 'Close the pane Diagram', exact: true}).click();
   await page.locator('.files-preview').screenshot({path: '../.artifacts/member-files-ui/mermaid-flowchart.png'});
 
 });
@@ -13779,7 +13802,7 @@ const failedTurn = (text: string) => ({message: '00000000-0000-4000-8000-0000000
   run: '10000000-0000-4000-8000-000000000001', text, chunks: [], state: 'retired', outcome: 'incomplete',
   failure: {message: 'The host stopped.', code: 'host-failure'}, actions: []});
 // The built-in commands.
-const COMMAND_COUNT = 21;
+const COMMAND_COUNT = 22;
 async function typeAndSend(page: Page, text: string) {
   const field = page.locator('#chat-text');
   await field.fill(text);
@@ -13806,6 +13829,7 @@ test('chat commands: unknown and ordinary slash text is sent unchanged, and // s
   await expect(page.locator('#chat-command-help')).toHaveCount(0);
   await typeAndSend(page, '/help');
   await expect(page.locator('#chat-command-help')).toContainText('/compact [focus]');
+  await expect(page.locator('#chat-command-help')).toContainText('/artifact [diagram | dashboard | explainer] topic');
 });
 
 test('chat commands: /new starts a new conversation, and a retried /new is only text', async ({page}) => {

@@ -124,19 +124,39 @@ export function pageFrame() {
 export const PAGE = 'application/vnd.agent-platform.page+json';
 export const REVENUE = `import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useEffect, useState } from 'react';
-import { BarChart, Heatmap, Page, Scatter3D, ScatterChart, Select, Surface3D, Table, usePageData } from 'page-kit';
+import { AreaChart, BarChart, Button, Callout, Card, DonutChart, FlowDiagram, Grid, Heatmap, Page, Progress, Scatter3D, ScatterChart, SegmentedControl, Select, Slider, Sparkline, Surface3D, Table, usePageData } from 'page-kit';
 export default function Revenue() {
     const { rows } = usePageData();
     const [region, setRegion] = useState('All');
+    const [selectedNode, setSelectedNode] = useState('ingest');
+    const [threshold, setThreshold] = useState(50);
+    const [mode, setMode] = useState('overview');
+    const [clicks, setClicks] = useState(0);
     const [network, setNetwork] = useState('pending');
     let cookie = 'readable';
     try { void document.cookie; } catch { cookie = 'blocked'; }
     useEffect(() => { fetch('https://chat.test/chat/api/history').then(() => setNetwork('open'), () => setNetwork('blocked')); }, []);
     const webrtc = typeof RTCPeerConnection === 'undefined' ? 'none' : 'present';
     return _jsxs(Page, { title: "Revenue", children: [_jsx("p", { children: \`cookie \${cookie} · network \${network} · webrtc \${webrtc}\` }),
+        _jsx(Callout, { title: "Artifact check", tone: "good", children: "Rendered with page-kit v1." }),
+        _jsxs(Grid, { columns: 2, children: [
+            _jsxs(Card, { title: \`Node: \${selectedNode}\`, subtitle: \`Threshold \${threshold}% · clicks \${clicks}\`,
+                action: _jsx(Button, { size: "sm", variant: "secondary", onClick: () => setClicks(c => c + 1), children: "Step" }),
+                children: [_jsx(Progress, { label: "Readiness", value: threshold, showValue: true, tone: "good" }),
+                    _jsx(Sparkline, { label: "Trend", values: [12, 18, 15, 24] })] }),
+            _jsxs(Card, { title: "Controls", children: [
+                _jsx(SegmentedControl, { label: "View", value: mode, options: [{value: 'overview', label: 'Overview'}, {value: 'detail', label: 'Detail'}], onChange: setMode }),
+                _jsx(Slider, { label: "Threshold", value: threshold, min: 0, max: 100, step: 10, onChange: setThreshold })] })] }),
+        _jsx(FlowDiagram, { title: "Pipeline", direction: "LR", selectedId: selectedNode, onSelectNode: setSelectedNode,
+            groups: [{id: 'core', label: 'Core', tone: 'blue'}],
+            nodes: [{id: 'ingest', label: 'Ingest', subtitle: 'CSV + API', tone: 'blue', group: 'core'},
+                {id: 'model', label: 'Model', subtitle: 'Scoring', tone: 'green', group: 'core', badge: 'live'}],
+            edges: [{from: 'ingest', to: 'model', label: 'validated'}] }),
         _jsx(Select, { label: "Region", value: region, options: ['All', 'EU', 'US'], onChange: setRegion }),
         _jsx(Table, { rows: region === 'All' ? rows : rows.filter(r => r.region === region), columns: [{ key: 'region' }, { key: 'revenue' }] }),
         _jsx(BarChart, { title: "Quarter", labels: ['Q1', 'Q2'], series: [{ label: 'Actual', values: [120, 195] }, { label: 'Target', values: [100, 180] }] }),
+        _jsx(AreaChart, { title: "Growth", labels: ['Q1', 'Q2'], stacked: true, series: [{ label: 'North', values: [40, 65] }, { label: 'South', values: [80, 130] }] }),
+        _jsx(DonutChart, { title: "Mix", centerLabel: "Total", items: [{ label: 'EMEA', value: 195 }, { label: 'AMER', value: 340 }] }),
         _jsx(ScatterChart, { title: "Spend", xLabel: "month", series: [{ label: 'EU', x: [1, 2, 3], y: [5, 7, 6] }, { label: 'US', x: [1, 2], y: [9, 8] }] }),
         _jsx(Heatmap, { title: "Correlation", rows: ['a', 'b'], columns: ['a', 'b'], scale: 'diverging', values: [[1, -0.5], [null, 1]] }),
         _jsx(Surface3D, { title: "Plane", x: [0, 1, 2, 3], y: [0, 1, 2, 3], z: [0, 1, 2, 3].map(y => [0, 1, 2, 3].map(x => 1 + x + 2 * y)), zLabel: "z" }),
