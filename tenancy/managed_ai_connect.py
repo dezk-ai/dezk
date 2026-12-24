@@ -192,7 +192,19 @@ MIN_CODE_BYTES, MAX_CODE_BYTES = 32, 128
 
 
 def _portal_url():
-    return str(getattr(settings, 'DEZK_MANAGED_AI_PORTAL_URL', '') or PORTAL_URL).strip()
+    """The console of this install's gateway, or '' when none is known: a gateway refuses the keys of another console."""
+    configured = str(getattr(settings, 'DEZK_MANAGED_AI_PORTAL_URL', '') or '').strip()
+    if configured:
+        return configured
+    try:
+        return PORTAL_URL if managed_ai_origin() == DEFAULT_ORIGIN else ''
+    except ValueError:
+        return ''
+
+
+def console_connects():
+    """Whether the Dezk Managed AI form offers the one-click console connection."""
+    return _portal_connect_urls() is not None
 
 
 def _portal_connect_urls():
