@@ -352,6 +352,7 @@ def snapshot(member):
         'has_key': active_version is not None,
         'models': {
             'enabled': models_on,
+            'exists': ep is not None and not ep.removed,
             'model': ep.model if ep is not None and not ep.removed else DEFAULT_MODEL,
         },
         'voice': {

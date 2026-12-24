@@ -7369,6 +7369,21 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(oneClickForm.locator('input[name="enable_search"]')).toHaveValue('on');
   await page.locator('#model-box-managed-ai').getByLabel('Use for Web search').uncheck();
   await expect(oneClickForm.locator('input[name="enable_search"]')).toHaveCount(0);
+  // The model choice is part of the first setup only; a saved managed model, also a disabled one, changes in the model list.
+  const firstModel=page.locator('#model-box-managed-ai').getByLabel('First model to add');
+  await expect(firstModel).toHaveValue('anthropic/claude-sonnet-5.5');
+  await expect(oneClickForm.locator('input[name="model"]')).toHaveValue('anthropic/claude-sonnet-5.5');
+  await page.evaluate(()=>{
+    const reply=(window as any).bootstrapReply;
+    reply.snapshots.model_setup.managed_ai={...reply.snapshots.model_setup.managed_ai,has_key:true,
+      models:{enabled:false,exists:true,model:'anthropic/claude-sonnet-5.5'}};
+  });
+  await page.locator('#model-box-endpoint-endpoint-1').getByRole('button',{name:'Disable'}).click();
+  await expect(oneClickForm.getByRole('button',{name:'Reconnect with console.dezk.ai'})).toBeVisible();
+  await page.locator('#model-box-managed-ai').getByLabel('Use for Models').check();
+  await expect(oneClickForm.locator('input[name="enable_models"]')).toHaveValue('on');
+  await expect(firstModel).toHaveCount(0);
+  await expect(page.locator('#model-box-managed-ai [name="model"]')).toHaveCount(0);
 });
 
 test('Models Add has Cancel, and a new display name submits without asking',async({page})=>{
