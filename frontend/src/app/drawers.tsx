@@ -142,9 +142,10 @@ export function AppDrawers({
       {tabPage && connectorsTab === tabPage.id && drawer === 'connectors'
         && <section id={`connectors-${tabPage.id}`} aria-label={tabPage.name}>{tabPage.render?.({csrf})}</section>}
     </DrawerFrame>
-    <DrawerFrame id="account" title="Account" open={drawer === 'account'} onClose={() => onClose(true)}>
-      <Account data={data} csrf={csrf} page={accountPage} setPage={onSetAccountPage}/>
-    </DrawerFrame>
+    <section className="drawer account-modal" id="account" role="dialog" aria-modal="true" aria-label="Account" hidden={drawer !== 'account'}>
+      <button className="icon close account-modal-close" type="button" data-close aria-label="Close" onClick={() => onClose(true)}>×</button>
+      <Account data={data} csrf={csrf} open={drawer === 'account'} page={accountPage} setPage={onSetAccountPage}/>
+    </section>
     {/* The Shared page (owner, 2026-11-10): a card opens beside the chat, so the page closes first. */}
     {member && <DrawerFrame id="apps" title="Shared" label="Shared" page open={drawer === 'apps'} onClose={() => onClose(true)}>
       <SharedGallery csrf={csrf} open={drawer === 'apps'} onOpen={pane => { onClose(); openBeside(pane); }}/>

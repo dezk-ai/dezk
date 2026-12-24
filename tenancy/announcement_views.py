@@ -7,6 +7,7 @@ from uuid import UUID
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
+from django.db.models import Count, Q
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -147,6 +148,129 @@ def _manage(request, page):
     context = {**page.context(request), **context}
     context['viewer_zone'] = words['viewer_zone']
     return render(request, page.template, context, status=status)
+
+
+ANNOUNCEMENT_FILTERS = ('all', 'active', 'upcoming', 'draft', 'ended')
+API_PAGE_SIZE = 25
+
+
+def _serialize_company_announcements(request, member, context_key, *, page_num=None, filter_key='all'):
+    base = Announcement.objects.filter(organization_id=member.organization_id).order_by('-created_at')
+    now = timezone.now()
+    ended_q = Q(cancelled_at__isnull=False) | Q(published=True, ends_at__lte=now)
+    draft_q = Q(cancelled_at__isnull=True, published=False)
+    upcoming_q = Q(cancelled_at__isnull=True, published=True, ends_at__gt=now, starts_at__gt=now)
+    active_q = Q(cancelled_at__isnull=True, published=True, ends_at__gt=now, starts_at__lte=now)
+    counts = base.aggregate(
+        all=Count('id'),
+        active=Count('id', filter=active_q),
+        upcoming=Count('id', filter=upcoming_q),
+        draft=Count('id', filter=draft_q),
+        ended=Count('id', filter=ended_q),
+    )
+    predicates = {'active': active_q, 'upcoming': upcoming_q, 'draft': draft_q, 'ended': ended_q}
+    rows = base.filter(predicates[filter_key]) if filter_key in predicates else base
+    filtered_total = counts[filter_key]
+    max_page = max(1, (filtered_total + API_PAGE_SIZE - 1) // API_PAGE_SIZE)
+    try:
+        page = min(max(1, int(page_num or 1)), max_page)
+    except (TypeError, ValueError):
+        page = 1
+    offset = (page - 1) * API_PAGE_SIZE
+    listed = list(rows[offset:offset + API_PAGE_SIZE]) if filtered_total else []
+    records = [{
+        'id': str(row.pk),
+        'title': row.title,
+        'message': row.message,
+        'importance': row.importance,
+        'importance_label': service.IMPORTANCE.get(row.importance, str(row.importance)),
+        'starts_at': row.starts_at.isoformat(),
+        'ends_at': row.ends_at.isoformat(),
+        'popup': bool(row.popup),
+        'repeat_hours': row.repeat_hours,
+        'published': bool(row.published),
+        'revision': row.revision,
+        'issuer': row.issuer,
+        'state': service.state(row, now),
+        'can_edit': row.cancelled_at is None and (not row.published or row.ends_at > now),
+        'can_end': bool(row.published and not row.cancelled_at and row.starts_at <= now < row.ends_at),
+    } for row in listed]
+    return {
+        'schema': 1,
+        'audience': member.organization.name,
+        'scope_label': 'Company announcement',
+        'viewer_zone': timezone.get_current_timezone_name(),
+        'issuer': display_name(request.user),
+        'context': context_key,
+        'importance_choices': [{'value': k, 'label': v} for k, v in service.IMPORTANCE.items()],
+        'repeat_choices': [{'value': k, 'label': v} for k, v in service.REPEATS],
+        'page': page,
+        'has_previous': page > 1,
+        'has_next': page < max_page,
+        'total': counts['all'],
+        'filter': filter_key,
+        'counts': counts,
+        'records': records,
+    }
+
+
+@never_cache
+@require_http_methods(['GET', 'POST'])
+def company_manage_api(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({'error': 'signed-out'}, status=401)
+    member = service.manager(selected(request))
+    context_key = service.bound('member:' + str(member.pk))
+    allowed_query = {'page', 'filter'} if request.method == 'GET' else {'filter'}
+    if set(request.GET) - allowed_query:
+        return JsonResponse({'error': 'Unknown announcement selectors.'}, status=400)
+    filter_key = request.GET.get('filter', 'all')
+    if filter_key not in ANNOUNCEMENT_FILTERS:
+        return JsonResponse({'error': 'Unknown announcement filter.'}, status=400)
+    if request.method == 'GET':
+        return JsonResponse(_serialize_company_announcements(
+            request, member, context_key, page_num=request.GET.get('page'), filter_key=filter_key,
+        ))
+    try:
+        data = json.loads(request.body)
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
+    if type(data) is not dict:
+        return JsonResponse({'error': 'Invalid announcement payload.'}, status=400)
+    allowed = set(service.FIELDS) | {'action', 'id', 'revision', 'reason', 'context'}
+    if set(data) - allowed:
+        return JsonResponse({'error': 'Unknown announcement fields.'}, status=400)
+    if not _same_context(data.get('context', ''), context_key):
+        return JsonResponse({'error': 'Announcement context changed. Reload this view.'}, status=409)
+    action = data.get('action')
+    if type(action) is not str:
+        return JsonResponse({'error': 'Unknown announcement action.'}, status=400)
+    raw_id = data.get('id')
+    notice_id = _uuid(raw_id) if raw_id else None
+    try:
+        raw_revision = data.get('revision', 0) if notice_id is not None else 0
+        if isinstance(raw_revision, bool) or not isinstance(raw_revision, (int, str)):
+            return JsonResponse({'error': 'Invalid announcement revision.'}, status=400)
+        expected_revision = int(raw_revision)
+        values = {name: data.get(name) for name in service.FIELDS}
+        if 'popup' in data:
+            values['popup'] = bool(data.get('popup'))
+        row = service.change(
+            member=member,
+            action=action,
+            reason=data.get('reason'),
+            notice_id=notice_id,
+            expected_revision=expected_revision,
+            values=values,
+        )
+    except (ValidationError, ValueError, TypeError) as exc:
+        error = ' '.join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+        return JsonResponse({'error': error}, status=400)
+    return JsonResponse({
+        'ok': True,
+        'saved_id': str(row.pk),
+        **_serialize_company_announcements(request, member, context_key, filter_key=filter_key),
+    })
 
 
 @never_cache

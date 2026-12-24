@@ -14,7 +14,7 @@
  * from the stored reply with the company's key, one part after another (platformSpeechRead, /chat/speech), under the
  * same stop and tap rules; the browser voices are not used. The host, not this page, decides the text it speaks. */
 import {createRoot} from 'react-dom/client';
-import {memo, useMemo} from 'react';
+import {memo, useMemo, useState} from 'react';
 import {setAutoRead, setReadRate, speak, stopReading} from './read-aloud/engine';
 import {
   chosenVoice,
@@ -31,6 +31,7 @@ import {
   useReadAloud,
 } from './read-aloud/store';
 import {speechText} from './read-aloud/text';
+import {InfoTip} from './info-tip';
 import {ProviderVoiceTestButton, SpeedSlider, VoicePicker, VoiceTestButton} from './read-aloud/voice-picker';
 import {voiceDisplayName} from './voice-templates';
 
@@ -159,12 +160,26 @@ export function mountReadAloudSettings(root: HTMLElement) {
 /* The Account page of the member's read-aloud choices on this device. */
 export function ReadAloudSettings() {
   const {offered, auto} = useReadAloud();
-  const autoBox = <label className="check read-aloud-auto"><input type="checkbox" id="read-aloud-auto" checked={auto}
+  const [testError, setTestError] = useState('');
+  const autoBox = <label className="check voice-row voice-toggle-row read-aloud-auto">
+    <input type="checkbox" id="read-aloud-auto" checked={auto}
       onChange={event => setAutoRead(event.target.checked)}/>
-      <span>Auto-read replies<small className="muted"> · reads each new reply in the open conversation when it is complete</small></span></label>;
+    <span className="voice-row-info">
+      <span className="voice-row-label-line">
+        <strong className="voice-row-title">Auto-read replies</strong>
+        <InfoTip text="Reads each new reply in the open conversation when it is complete."/>
+      </span>
+    </span>
+  </label>;
   const rate = readRate();
-  const speed = <div className="read-aloud-row read-aloud-speed-row"><span>Speed</span>
-      <SpeedSlider value={rate} onChange={next => setReadRate(next)}/></div>;
+  const speed = <div className="voice-row read-aloud-speed-row">
+    <div className="voice-row-info">
+      <label className="voice-row-title" htmlFor="read-aloud-rate">Speed</label>
+    </div>
+    <div className="voice-row-control voice-row-slider">
+      <SpeedSlider value={rate} onChange={next => setReadRate(next)}/>
+    </div>
+  </div>;
   // Slice 2: when the company voice offers multiple styles (for example OpenAI), let each member pick their own.
   if (readAloudState.provider) {
     const formatVoice = voiceDisplayName;
@@ -172,18 +187,30 @@ export function ReadAloudSettings() {
     const choices = providerVoiceChoices();
     const defaultStyle = defaultProviderVoice();
     return <section className="account-section read-aloud-settings" aria-label="Read aloud">
-      <p className="muted small" id="read-aloud-provider">Your company reads replies with its own AI voice service. Dezk sends the reply text to that service with your company's key. These choices stay on this device.</p>
-      {choices.length > 1 && <div className="read-aloud-row">
-        <label htmlFor="read-aloud-provider-voice">Voice style</label>
-        <select id="read-aloud-provider-voice" value={selectedStyle}
-          onChange={event => setProviderVoiceChoice(event.target.value)}>
-          <option value="">{defaultStyle ? `Default (${formatVoice(defaultStyle)})` : 'Default'}</option>
-          {choices.map(item => <option key={item} value={item}>{formatVoice(item)}</option>)}
-        </select>
-      </div>}
-      {speed}
-      <div className="read-aloud-row"><span></span><ProviderVoiceTestButton override={selectedStyle} rate={rate}/></div>
-      {autoBox}</section>;
+      <div className="voice-card">
+        <div className="voice-row">
+          <div className="voice-row-info">
+            <span className="voice-row-label-line">
+              {choices.length > 1
+                ? <label className="voice-row-title" htmlFor="read-aloud-provider-voice">Voice</label>
+                : <span className="voice-row-title">Voice</span>}
+              <InfoTip id="read-aloud-provider" text="Your company reads replies with its own AI voice service. Dezk sends the reply text to that service with your company's key. These choices stay on this device."/>
+            </span>
+          </div>
+          <div className="voice-row-control voice-row-control-nowrap">
+            {choices.length > 1 && <select id="read-aloud-provider-voice" className="voice-pill-select" value={selectedStyle}
+              onChange={event => { setTestError(''); setProviderVoiceChoice(event.target.value); }}>
+              <option value="">{defaultStyle ? `Default (${formatVoice(defaultStyle)})` : 'Default'}</option>
+              {choices.map(item => <option key={item} value={item}>{formatVoice(item)}</option>)}
+            </select>}
+            <ProviderVoiceTestButton override={selectedStyle} rate={rate} onError={setTestError}/>
+          </div>
+        </div>
+        {testError && <p className="voice-card-error voice-test-error" role="alert">{testError}</p>}
+        {speed}
+        {autoBox}
+      </div>
+    </section>;
   }
   if (!synth) return <p className="muted">This browser cannot read replies aloud.</p>;
   if (!offered) return <p className="muted">{readAloudState.policy === 'local_only'
@@ -191,12 +218,22 @@ export function ReadAloudSettings() {
     : 'This browser has no voice to read replies aloud.'}</p>;
   const voices = listedVoices(offeredVoices()), voice = chosenVoice();
   return <section className="account-section read-aloud-settings" aria-label="Read aloud">
-    <p className="muted small">Your browser reads replies with its own voice. These choices stay on this device.</p>
-    <div className="read-aloud-row"><span>Voice</span>
-      <VoicePicker voices={voices} selected={voice} onChange={uri => savePreferences({voice: uri})}/></div>
-    {voice && !voice.localService && <p className="muted small" id="read-aloud-online">This is an online voice: your browser sends the reply text to the company that makes the browser. Choose a voice without “online” to keep the text on this device.</p>}
-    {speed}
-    <div className="read-aloud-row"><span></span><VoiceTestButton voice={voice} rate={rate}/></div>
-    {autoBox}
+    <div className="voice-card">
+      <div className="voice-row">
+        <div className="voice-row-info">
+          <span className="voice-row-label-line">
+            <span className="voice-row-title">Voice</span>
+            <InfoTip text="Your browser reads replies with its own voice. These choices stay on this device."/>
+          </span>
+        </div>
+        <div className="voice-row-control voice-row-control-nowrap">
+          <VoicePicker voices={voices} selected={voice} onChange={uri => savePreferences({voice: uri})}/>
+          <VoiceTestButton voice={voice} rate={rate}/>
+        </div>
+      </div>
+      {voice && !voice.localService && <p className="voice-card-note muted small" id="read-aloud-online">This is an online voice: your browser sends the reply text to the company that makes the browser. Choose a voice without “online” to keep the text on this device.</p>}
+      {speed}
+      {autoBox}
+    </div>
   </section>;
 }

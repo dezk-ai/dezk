@@ -18,7 +18,7 @@ from .admin_command_service import MembershipPrincipal, confirm, execute
 from .admin_commands import AdminCommandError, Failure
 from .models import AdminConversation, AdminProposal, Announcement, AnnouncementChange, Membership, Organization, User
 from .role_authoring import replace_roles
-from .sign_in import AUTH_AT
+from .sign_in import AUTH_AT, AUTH_METHOD
 
 TOOL_NAMES = ('propose_announcement', 'propose_announcement_edit', 'propose_announcement_cancel',
               'propose_announcement_end')
@@ -123,6 +123,47 @@ class AdminAnnouncementTests(_AnnouncementFixture, TestCase):
             self.assertNotIn(str(platform.pk), feed)
         feed.pop(str(platform.pk), None)
         self.assertEqual(feed, {str(mine.pk): 'company'})
+
+        # Verify in-modal JSON API (auth, validation, single-aggregate counts, can_end boundary, lifecycle).
+        api_url = reverse('announcements-manage-api')
+        self.assertEqual(self.client.get(api_url).status_code, 401)
+        non_manager = self.member(User.objects.create_user(username='notice-reader', password='x'), self.company, 'member').user
+        for acct, expected in ((non_manager, 404), (self.user, 400)):
+            self.client.force_login(acct)
+            sess = self.client.session
+            sess[AUTH_METHOD] = 'password_totp'
+            sess[AUTH_AT] = int(timezone.now().timestamp())
+            sess.save()
+            self.assertEqual(self.client.get(api_url + ('?filter=bogus' if expected == 400 else '')).status_code, expected)
+        self.assertEqual(self.client.get(api_url + '?extra=1').status_code, 400)
+        now = timezone.now()
+        exact = self.notice(title='Exact Active', starts_at=now, ends_at=now + timedelta(hours=1))
+        upcoming = self.notice(title='Later', starts_at=now + timedelta(hours=2), ends_at=now + timedelta(hours=4))
+        with CaptureQueriesContext(connection) as ctx:
+            listed_api = self.client.get(api_url + '?filter=active')
+        self.assertEqual(listed_api.status_code, 200)
+        body = listed_api.json()
+        self.assertEqual(body['counts'], {'all': 4, 'active': 2, 'upcoming': 1, 'draft': 1, 'ended': 0})
+        self.assertTrue(next(r for r in body['records'] if r['id'] == str(exact.pk))['can_end'])
+        self.assertEqual(len([q for q in ctx if 'COUNT(' in q['sql']]), 1)
+        ctx_key = body['context']
+        post = lambda payload: self.client.post(api_url, data=json.dumps(payload), content_type='application/json')
+        self.assertEqual(post({'context': 'wrong', 'action': 'draft'}).status_code, 409)
+        self.assertEqual(post({'context': ctx_key, 'action': 'draft', 'bogus': 1}).status_code, 400)
+        for bad_rev in (None, True, [1]):
+            self.assertEqual(post({'context': ctx_key, 'action': 'end', 'id': str(exact.pk), 'revision': bad_rev, 'reason': 'x'}).status_code, 400)
+        scheduled = post({
+            'context': ctx_key, 'action': 'schedule', 'title': 'UTC Z Notice', 'message': 'Check UTC.',
+            'importance': 10, 'starts_at': (now + timedelta(hours=5)).strftime('%Y-%m-%dT%H:%M:00Z'),
+            'ends_at': (now + timedelta(hours=6)).strftime('%Y-%m-%dT%H:%M:00Z'),
+            'popup': False, 'repeat_hours': 0, 'reason': 'Deploy',
+        })
+        self.assertEqual((scheduled.status_code, scheduled.json()['counts']['upcoming']), (200, 2))
+        self.assertEqual(post({'context': ctx_key, 'action': 'end', 'id': str(exact.pk), 'revision': exact.revision, 'reason': 'Done'}).status_code, 200)
+        cancelled = post({'context': ctx_key, 'action': 'cancel', 'id': str(upcoming.pk), 'revision': upcoming.revision, 'reason': 'Cancelled'})
+        self.assertEqual((cancelled.status_code, cancelled.json()['counts']['ended']), (200, 2))
+        draft.refresh_from_db()
+        self.assertFalse(draft.published)
 
     def test_the_list_is_bounded_and_says_so(self):
         self.notice()

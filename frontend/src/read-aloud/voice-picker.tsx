@@ -227,25 +227,13 @@ export function SpeedSlider({value, onChange}: {value: number; onChange: (rate: 
     <div className="speed-slider-track-wrap">
       <div className="speed-slider-rail" aria-hidden="true">
         <span className="speed-slider-fill" style={{width: `${pct}%`}}/>
-        {RATES.map((rate, i) => (
-          <span key={rate} className={'speed-slider-dot' + (i <= idx ? ' is-active' : '')}
-            style={{left: `${(i / (RATES.length - 1)) * 100}%`}}/>
-        ))}
       </div>
       <input id="read-aloud-rate" className="speed-slider-input" type="range"
         min={0} max={RATES.length - 1} step={1} value={idx}
         aria-label="Speed" aria-valuetext={label}
         onChange={event => onChange(RATES[Number(event.target.value)] ?? 1)}/>
     </div>
-    <div className="speed-slider-ticks">
-      {RATES.map((rate, i) => (
-        <button key={rate} type="button" className={'speed-slider-tick num' + (i === idx ? ' is-current' : '')}
-          style={{left: `${(i / (RATES.length - 1)) * 100}%`}}
-          onClick={() => onChange(rate)}>
-          {rate === 1 ? 'Normal' : `${rate}×`}
-        </button>
-      ))}
-    </div>
+    <output className="speed-slider-readout" htmlFor="read-aloud-rate">{label}</output>
   </div>;
 }
 
@@ -284,18 +272,21 @@ export function ProviderVoiceTestButton({
   id = 'read-aloud-provider-test',
   disabled = false,
   successText = '',
+  onError,
 }: {
   override: string;
   rate: number;
   id?: string;
   disabled?: boolean;
   successText?: string;
+  onError?: (message: string) => void;
 }) {
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState('');
   const [played, setPlayed] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const reportError = (message: string) => { setError(message); onError?.(message); };
 
   const stop = () => {
     abortRef.current?.abort();
@@ -313,7 +304,7 @@ export function ProviderVoiceTestButton({
   useEffect(() => () => stop(), []);
   useEffect(() => {
     stop();
-    setError('');
+    reportError('');
     setPlayed(false);
   }, [override, rate, disabled]);
 
@@ -322,11 +313,11 @@ export function ProviderVoiceTestButton({
     if (testing) { stop(); return; }
     const read = window.platformSpeechRead;
     if (!read || typeof Audio === 'undefined') {
-      setError('Voice preview is unavailable. Reload this page.');
+      reportError('Voice preview is unavailable. Reload this page.');
       return;
     }
     stopReading(false);
-    setError('');
+    reportError('');
     setPlayed(false);
     setTesting(true);
     const controller = new AbortController();
@@ -346,21 +337,21 @@ export function ProviderVoiceTestButton({
         el.onerror = () => {
           if (abortRef.current !== controller) return;
           stop();
-          setError('The voice preview could not be played. Try again.');
+          reportError('The voice preview could not be played. Try again.');
         };
         return el.play().then(() => {
           if (abortRef.current === controller && successText) setPlayed(true);
         }).catch(() => {
           if (abortRef.current !== controller) return;
           stop();
-          setError('Tap Test voice to hear the preview.');
+          reportError('Tap Test voice to hear the preview.');
         });
       })
       .catch((err: unknown) => {
         if (abortRef.current !== controller) return;
         if (err instanceof Error && err.name === 'AbortError') return;
         stop();
-        setError(err instanceof Error && err.message ? err.message : 'The voice preview could not be played. Try again.');
+        reportError(err instanceof Error && err.message ? err.message : 'The voice preview could not be played. Try again.');
       });
   };
 
@@ -370,7 +361,7 @@ export function ProviderVoiceTestButton({
       {testing ? <><span className="voice-eq" aria-hidden="true"><i/><i/><i/></span> Stop</>
         : <><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg> Test voice</>}
     </button>
-    {error && <p className="field-error voice-test-error" role="alert">{error}</p>}
+    {!onError && error && <p className="field-error voice-test-error" role="alert">{error}</p>}
     {!error && played && successText && <p className="security-message ok voice-test-ok" role="status">{successText}</p>}
   </div>;
 }

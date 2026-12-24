@@ -20,7 +20,7 @@ export type FontStyle = 'condensed' | 'standard' | 'system';
 export type Theme = 'dark' | 'light' | 'graphite' | 'daylight' | 'paper' | 'sage' | 'dusk' | 'contrast';
 
 // An extension's pages (slot account.page) follow Notifications.
-export type AccountPage = 'appearance' | 'notifications' | 'read-aloud' | 'privacy' | 'help' | (string & {});
+export type AccountPage = 'appearance' | 'notifications' | 'read-aloud' | 'privacy' | 'announcements' | 'help' | (string & {});
 
 /* docs/editions.md (amendment of 2026-11-26): the slots of the app shell (slots.tsx). The open edition has no entry, so each
  * slot shows nothing. An entry shows only when the server offers its identifier, and then only when its `shown`
@@ -49,7 +49,7 @@ export type ApprovalListData = {routes?: (shell: Shell) => {list: string; decide
  * `tab` also makes it a tab of the Connections drawer. `keep` holds its content while it is closed. `menu` adds it to the
  * account menu. `command` adds a chat command that opens it. `drawers` are old drawer names that open it. Other entries
  * give a row value (`value`), a part of the identity block, or the new places of old sections (`moved`). */
-export type AccountPageEntry = {name: string; sections: string[]; shown: (shell: Shell) => boolean;
+export type AccountPageEntry = {name: string; sections: string[]; shown: (shell: Shell) => boolean; icon?: NavIconName | NavIconDrawn;
   tab?: (props: {tab: string; setTab: (tab: string) => void}) => ReactNode; keep?: 'always' | 'opened'; menu?: boolean;
   command?: {name: string; summary: string; after: string; refused: string}; drawers?: string[]}
   | {value: AccountPage} | {place: 'identity'} | {moved: Record<string, MovedSection>};

@@ -290,9 +290,9 @@ test('appearance saves the colours without replacing the conversation viewport, 
   await page.locator('#chat-history').evaluate(element => ((element as any).appearanceMarker = 42));
   await page.getByRole('button', {name: 'Daylight'}).click();
   await expect(page.locator('.appearance-preview')).toHaveClass(/daylight/);
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await page.getByRole('button', {name: 'Save appearance'}).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');
+  await expect(page.getByRole('button', {name: 'Save appearance'})).toHaveCount(0);
+  await expect(page.locator('#account-page-appearance p[role=status]')).toHaveText('Appearance saved.');
   // The owner (2026-11-03): the Focus layout is retired, so Appearance has no Layout choice and the page has one
   // wide layout; the page still sends the layout key the server expects.
   await expect(page.getByRole('button', {name: 'Focus', exact: true})).toHaveCount(0);
@@ -338,16 +338,12 @@ test('text size and font style work from the keyboard and apply without a reload
   await page.getByRole('button', {name: 'Standard', exact: true}).focus();
   await page.keyboard.press('Space');
   await expect(page.getByRole('button', {name: 'Standard', exact: true})).toHaveAttribute('aria-pressed', 'true');
-  // The preview shows the choice; the page keeps the saved one until Save.
-  expect(await preview.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeCloseTo(before * 1.25, 1);
-  expect(await preview.evaluate(element => getComputedStyle(element).fontFamily)).toContain('Console Sans');
-  await expect(page.locator('html')).toHaveAttribute('data-text-size', '100');
-  expect(await rootSize(page)).toBe('16px');
-  await page.getByRole('button', {name: 'Save appearance'}).focus();
-  await page.keyboard.press('Enter');
+  // The choice applies immediately without a Save button.
   await expect(page.locator('html')).toHaveAttribute('data-text-size', '125');
   await expect(page.locator('html')).toHaveAttribute('data-font', 'standard');
-  expect(saved).toEqual([{theme: 'dark', layout: 'workspace', text_size: 125, font: 'standard', interface_mode: 'full'}]);
+  expect(await preview.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeCloseTo(before * 1.25, 1);
+  expect(await preview.evaluate(element => getComputedStyle(element).fontFamily)).toContain('Console Sans');
+  await expect.poll(() => saved.at(-1)).toEqual({theme: 'dark', layout: 'workspace', text_size: 125, font: 'standard', interface_mode: 'full'});
   expect(await rootSize(page)).toBe('20px');
   const fonts = await page.evaluate(() => ({
     body: getComputedStyle(document.body).fontFamily,
@@ -387,7 +383,7 @@ test('reset returns text to the defaults and the saved choice comes back from th
   await expect(page.locator('#text-size-value')).toHaveText('100%');
   await expect(page.getByRole('button', {name: 'System', exact: true})).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', {name: 'Reset text to defaults'})).toBeDisabled();
-  await page.getByRole('button', {name: 'Save appearance'}).click();
+  await expect(page.locator('#account-page-appearance p[role=status]')).toHaveText('Appearance saved.');
   await expect(page.locator('html')).toHaveAttribute('data-text-size', '100');
   await expect(page.locator('html')).toHaveAttribute('data-font', 'system');
   expect(saved).toEqual([{theme: 'dark', layout: 'workspace', text_size: 100, font: 'system', interface_mode: 'full'}]);
@@ -436,7 +432,7 @@ test('the largest text keeps chat, navigation and settings inside the window', a
     if (width < 700) for (const tab of await page.locator('#phone-tabs').getByRole('button').all()) await expect(tab).toBeInViewport({ratio: 1});
     await openAppearance(page);
     expect(await overflow(), `account at ${width}`).toBeLessThanOrEqual(0);
-    for (const name of ['Larger text', 'Smaller text', 'Save appearance', 'Reset text to defaults']) {
+    for (const name of ['Larger text', 'Smaller text', 'Reset text to defaults']) {
       const control = page.getByRole('button', {name});
       // Centre the control: scrolled to an edge, sub-pixel rem sizes can leave a fraction of a pixel outside.
       await control.evaluate(element => element.scrollIntoView({block: 'center', inline: 'nearest'}));
@@ -628,19 +624,19 @@ test('a long Account drawer stays scrollable without an idle scrollbar line', as
   await page.setViewportSize({width: 900, height: 300});
   await start(page);
   await openAccount(page);
-  const drawer = page.locator('#account');
-  const before = await drawer.evaluate(element => ({
+  const nav = page.locator('#account .account-nav-scroll');
+  const before = await nav.evaluate(element => ({
     scrollable: element.scrollHeight > element.clientHeight,
     scrollbar: getComputedStyle(element).scrollbarColor,
   }));
   expect(before.scrollable).toBe(true);
   expect(before.scrollbar).toMatch(/transparent|rgba\(0, 0, 0, 0\)/);
-  const scrollTop = await drawer.evaluate(element => {
+  const scrollTop = await nav.evaluate(element => {
     element.scrollTop = element.scrollHeight;
     return element.scrollTop;
   });
   expect(scrollTop).toBeGreaterThan(0);
-  await expect(drawer.locator('#account-row-help')).toBeInViewport();
+  await expect(nav.locator('#account-row-help')).toBeInViewport();
 });
 
 test('the strip icons show tooltips outside the scrolling rail, and a phone leaves none behind', async ({page}) => {
@@ -1738,9 +1734,8 @@ test('drawers follow the hash route and close with Escape without losing the con
   // The desktop app and What's new are on the Help and about page. docs/editions.md (amendment of 2026-11-26): the
   // desktop app is an extension's entry of the page's slot, which an extension's shell offers.
   await page.locator('#account-row-help').click();
-  await expect(page.locator('#account-page-help .account-action').first()).toHaveAttribute('href', '/updates/?client=standalone');
   await expect(page.locator('#account-page-help').getByRole('link', {name: /What's new/})).toHaveAttribute('href', '/updates/?client=standalone');
-  await page.locator('#scrim').click({position: {x: 400, y: 300}});
+  await page.locator('#scrim').click({position: {x: 40, y: 300}});
   await expect(page.locator('#account')).toBeHidden();
   // The owner (2026-11-02): the Dezk mark in the top bar opens Help and about.
   await page.getByRole('button', {name: 'About Dezk'}).click();
@@ -6726,7 +6721,6 @@ test(`ADR 0178 test 27: a member who chooses ${label} sees it on every page, and
     await expect(page.locator('#account fieldset', {has: page.locator('legend', {hasText: 'Colors'})}).getByRole('button'))
       .toHaveText(SCHEMES.map(([, name]) => name));
     await page.locator('#account').getByRole('button', {name: label, exact: true}).click();
-    await page.locator('#account').getByRole('button', {name: 'Save appearance'}).click();
     await expect(page.locator('#account')).toContainText('Appearance saved.');
     expect(saved).toEqual([expect.objectContaining({theme})]);
     await page.locator('#account .close').click();
@@ -7082,8 +7076,9 @@ test('ADR 0178 #160: security administrators set activity presence; every member
   await expect(tab.locator('.activity-settings-switch')).toContainText('Off');
   await page.locator('#settings .page-back').click();
   await openAccount(page);
+  await page.locator('#account-row-privacy').click();
   const own = page.locator('#account-activity-notice');
-  await expect(own).toContainText('What activity viewers see about you');
+  await expect(own).toContainText('Activity visibility');
   await expect(own.locator('.activity-shared li')).toHaveText(notice.shared);
   await expect(own.locator('.activity-not-shared li')).toHaveText(notice.not_shared);
   await expect(own).not.toContainText('Vera');
@@ -8703,6 +8698,7 @@ test('the rail dot shows a running turn and the panel shows what activity viewer
   await expect(page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Computer'})).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.panel-top .cap:visible')).toHaveCount(0);
   await openAccount(page);
+  await page.locator('#account-row-privacy').click();
   await expect(page.locator('#account-activity-notice')).toContainText('Whether you are active');
 });
 
@@ -10246,11 +10242,12 @@ test('the Appearance toggle for the Trash question has a 44 px target and readab
   await page.setViewportSize({width: 320, height: 680});
   const {data, saved} = await askingFiles(page);
   Object.assign(data.member.appearance, {text_size: 140});
+  await page.route('https://app.test/account/appearance', route => route.fulfill({json: route.request().postDataJSON()}));
   await start(page, {data, hash: '#drawer=account&section=appearance'});
   await page.getByRole('button', {name: 'Daylight', exact: true}).click();
-  const save = page.getByRole('button', {name: 'Save appearance'});
-  await expect(save).toBeEnabled();
-  await expect(save).toBeInViewport({ratio: 1});
+  await expect(page.getByRole('button', {name: 'Save appearance'})).toHaveCount(0);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');
+  await expect(page.locator('#account-page-appearance p[role=status]')).toHaveText('Appearance saved.');
   await expect(page.locator('#account-page-appearance').getByText(/^appearance$/i)).toHaveCount(1);
   const choice = page.locator('#account-page-appearance .files-preference-choice');
   await choice.scrollIntoViewIfNeeded();
@@ -12346,7 +12343,6 @@ async function chooseInterface(page: Page, mode: 'Simple' | 'Full') {
   await page.locator('#account-row-appearance').click();
   const appearance = page.locator('#account-page-appearance');
   await appearance.getByRole('button', {name: mode, exact: true}).click();
-  await appearance.getByRole('button', {name: 'Save appearance'}).click();
   await expect(appearance.locator('p[role=status]')).toHaveText('Appearance saved.');
   await page.locator('#account .close').click();
 }
@@ -12470,7 +12466,6 @@ test('Simple mode keeps the model name and failed preference feedback visible', 
   await page.route('https://app.test/account/appearance', route => route.fulfill({status: 503, json: {}}));
   await openAppearance(page);
   await page.getByRole('button', {name: 'Full', exact: true}).click();
-  await page.getByRole('button', {name: 'Save appearance'}).click();
   await expect(page.getByRole('status').filter({hasText: 'Appearance could not be saved.'})).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-interface-mode', 'simple');
 });
@@ -12702,44 +12697,63 @@ test('Issue #218: the Account pane shows the identity block and five rows, and n
   await startAccount(page);
   await openAccount(page);
   const pane = page.locator('#account');
+  await expect(pane).toHaveAttribute('role', 'dialog');
   const identity = pane.locator('.account-identity');
   await expect(identity).toContainText('Alice Admin');
   await expect(identity).toContainText('alice@example.com');
-  await expect(identity).toContainText('Fixture Company · Security administrator');
+  await expect(identity).toContainText('Fixture Company');
+  await expect(identity).toContainText('Security administrator');
   await expect(identity.getByRole('button', {name: 'Sign out'})).toBeVisible();
   await expect(pane.locator('form.company-picker')).toHaveCount(0);
   await expect(accountRows(page).locator('.account-row-label')).toHaveText(ACCOUNT_ROWS);
   await expect(page.locator('#account-row-appearance')).toHaveAccessibleName(/^Appearance\s*Dark · Medium/);
   await expect(page.locator('#account-row-help .account-row-value')).toHaveText('Version 2026.10.20');
-  // Rows carry no explanation lines; nothing else shows in the pane.
+  // Rows carry no explanation lines; desktop opens directly on the first page beside the sidebar.
   await expect(accountRows(page).locator('small, p')).toHaveCount(0);
-  const visible = await pane.evaluate(element => [...element.querySelectorAll('h3, summary, .account-section, .account-action, fieldset')]
-    .filter(item => (item as HTMLElement).offsetParent !== null).length);
-  expect(visible).toBe(0);
-  // The first row takes focus when the pane opens.
+  await expect(page.locator('#account-row-appearance')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#account-page-appearance')).toBeVisible();
+  // The active row takes focus when the modal opens.
   await expect(page.locator('#account-row-appearance')).toBeFocused();
+  // Search filters the sidebar navigation items.
+  const search = pane.getByRole('searchbox', {name: 'Search settings'});
+  await search.fill('privacy');
+  await expect(accountRows(page).locator('.account-row-label')).toHaveText(['Privacy']);
+  await search.fill('');
+  await expect(accountRows(page).locator('.account-row-label')).toHaveText(ACCOUNT_ROWS);
 });
 
-test('Issue #218: each Account row opens its page, and back or Escape returns to the list', async ({page}) => {
+test('Issue #218: each Account row opens its page on desktop, and Escape closes the modal', async ({page}) => {
   await startAccount(page);
   await openAccount(page);
   for (const [index, id] of ACCOUNT_PAGE_IDS.entries()) {
     await page.locator(`#account-row-${id}`).click();
     const view = page.locator(`#account-page-${id}`);
     await expect(view).toBeVisible();
-    await expect(view.getByRole('heading', {level: 3, name: ACCOUNT_ROWS[index], exact: true})).toBeFocused();
-    await expect(accountRows(page).first()).toBeHidden();
+    await expect(view.getByRole('heading', {level: 3, name: ACCOUNT_ROWS[index], exact: true})).toBeVisible();
+    await expect(page.locator(`#account-row-${id}`)).toHaveAttribute('aria-current', 'page');
+    await expect(accountRows(page).first()).toBeVisible();
     expect(page.url()).toContain(`section=${id}`);
-    if (index % 2) await page.keyboard.press('Escape');
-    else await view.getByRole('button', {name: 'Back to Account'}).click();
-    await expect(view).toBeHidden();
-    await expect(page.locator('#account')).toBeVisible();
-    await expect(page.locator(`#account-row-${id}`)).toBeFocused();
-    expect(page.url()).not.toContain('section=');
   }
-  // Escape on the list closes the drawer.
+  // Escape closes the desktop modal directly.
   await page.keyboard.press('Escape');
   await expect(page.locator('#account')).toBeHidden();
+});
+
+test('Issue #218: on a phone, Back and Escape return from an Account page to the list', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await startAccount(page);
+  await openAccount(page);
+  await page.locator('#account-row-appearance').click();
+  await expect(page.locator('#account-page-appearance')).toBeVisible();
+  await expect(page.locator('#account .account-list')).toBeHidden();
+  await page.locator('#account-page-appearance .account-back').click();
+  await expect(page.locator('#account .account-list')).toBeVisible();
+  await expect(page.locator('#account-row-appearance')).toBeFocused();
+  await page.locator('#account-row-privacy').click();
+  await expect(page.locator('#account-page-privacy')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#account .account-list')).toBeVisible();
+  await expect(page.locator('#account-row-privacy')).toBeFocused();
 });
 
 test('Issue #218: a link to the People tab opens it', async ({page}) => {
@@ -16033,8 +16047,96 @@ for (const width of [375, 1280]) test(`issue 249: overlapping plain-text banners
   expect(box!.height).toBeLessThanOrEqual(170);
   await page.screenshot({path: test.info().outputPath('announcements.png')});
   await openAccount(page);
-  await expect(page.getByRole('link', {name: 'Manage company announcements'})).toBeVisible();
+  await page.locator('#account-row-announcements').click();
+  await expect(page.locator('#account-page-announcements')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+});
+
+test('in-modal company announcements manager loads, previews, schedules, and cancels notices', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  const records: any[] = [{
+    id: 'a0000000-0000-4000-8000-000000000010',
+    title: 'Existing notice',
+    message: 'Currently running notice.',
+    importance: 20,
+    importance_label: 'Important',
+    starts_at: '2026-12-23T10:00:00Z',
+    ends_at: '2030-12-24T12:00:00Z',
+    popup: false,
+    repeat_hours: 0,
+    published: true,
+    revision: 1,
+    issuer: 'Alice Admin',
+    state: 'Active',
+    can_edit: true,
+    can_end: true,
+  }];
+  const posts: any[] = [];
+  await page.route('https://app.test/company/announcements/api/**', async route => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      const body = req.postDataJSON();
+      posts.push(body);
+      if (body.action === 'schedule') {
+        records.unshift({
+          id: 'a0000000-0000-4000-8000-000000000011',
+          title: body.title,
+          message: body.message,
+          importance: body.importance,
+          importance_label: body.importance === 30 ? 'Critical' : body.importance === 20 ? 'Important' : 'Information',
+          starts_at: '2030-01-01T10:00:00Z',
+          ends_at: '2030-01-01T11:00:00Z',
+          popup: body.popup,
+          repeat_hours: body.repeat_hours,
+          published: true,
+          revision: 1,
+          issuer: 'Alice Admin',
+          state: 'Upcoming',
+          can_edit: true,
+          can_end: false,
+        });
+      } else if (body.action === 'cancel') {
+        const hit = records.find(r => r.id === body.id);
+        if (hit) { hit.state = 'Cancelled'; hit.can_edit = false; hit.can_end = false; hit.revision += 1; }
+      }
+    }
+    return route.fulfill({json: {
+      schema: 1,
+      audience: 'Fixture Company',
+      scope_label: 'Company announcement',
+      viewer_zone: 'UTC',
+      issuer: 'Alice Admin',
+      context: 'ann-ctx',
+      importance_choices: [{value: 10, label: 'Information'}, {value: 20, label: 'Important'}, {value: 30, label: 'Critical'}],
+      repeat_choices: [{value: 0, label: 'Never'}, {value: 24, label: 'Every 24 hours'}, {value: 168, label: 'Every seven days'}],
+      page: 1,
+      has_previous: false,
+      has_next: false,
+      total: records.length,
+      records,
+    }});
+  });
+  await start(page, {data: announcementBootstrap(), hash: '#drawer=account&section=announcements'});
+  const view = page.locator('#account-page-announcements');
+  await expect(view).toBeVisible();
+  await expect(view.getByText('Existing notice')).toBeVisible();
+
+  await view.getByRole('button', {name: 'New announcement'}).click();
+  await view.getByLabel('Title').fill('Planned upgrade');
+  await view.getByLabel('Message').fill('Short restart tonight.');
+  await view.getByRole('button', {name: 'Critical'}).click();
+  await view.getByLabel('Audit reason').fill('Upgrade window');
+  await expect(view.locator('.ann-preview')).toContainText('Planned upgrade');
+  await view.getByRole('button', {name: 'Schedule announcement'}).click();
+  await expect(view.getByRole('status')).toHaveText('Announcement scheduled.');
+  expect(posts[0]).toMatchObject({action: 'schedule', title: 'Planned upgrade', importance: 30, reason: 'Upgrade window'});
+
+  const activeCard = view.locator('.ann-card', {hasText: 'Existing notice'});
+  await activeCard.getByRole('button', {name: 'Cancel'}).click();
+  await activeCard.getByLabel('Reason').fill('No longer needed');
+  await activeCard.getByRole('button', {name: 'Cancel announcement'}).click();
+  await expect(view.getByRole('status')).toHaveText('Announcement cancelled.');
+  expect(posts[1]).toMatchObject({action: 'cancel', id: 'a0000000-0000-4000-8000-000000000010', reason: 'No longer needed'});
 });
 
 test('issue 249: confirmed expiry removes notices even when the next refresh fails', async ({page}) => {
