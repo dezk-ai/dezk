@@ -74,7 +74,8 @@ export type SetupSnapshot = {action: string; discover_action?: string; kinds: {v
   draft?: {values:Record<string,string>;error:string}|null;
   bounds: {context: [number,number]; output: [number,number]; known_output?: Record<string,number>; rounds?: [number,number]; run_seconds?: [number,number]}; task: string;
   keys: Record<Provider,boolean>; can_register_keys: boolean; endpoints: Endpoint[]; provider_urls?: Record<string,string>;
-  managed_ai?: ManagedAiSetup;
+  // null when this deployment offers no Dezk Managed AI.
+  managed_ai?: ManagedAiSetup|null;
   model_rates?: Record<string, ModelRates>;
   credentials:Record<Provider,Credential>;model_keys?:NamedKey[];credential_actions:{register:string;disable:string;rebind?:string;rename?:string;default?:string;delete?:string};
   tests_offered:boolean};
@@ -118,12 +119,15 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
   const errorRef=useRef<HTMLParagraphElement>(null);
   useEffect(()=>{if(draft?.error){errorRef.current?.focus();errorRef.current?.scrollIntoView({block:'nearest'});}},[draft]);
   const offered=new Set(data.kinds.map(item=>item.value));
-  const providers=MODEL_PROVIDERS.filter(item=>offered.has(item.kind)||item.servers?.some(server=>offered.has(server.kind)));
   const providerUrl=(id:string,fallback:string)=>data.provider_urls?.[id] || fallback;
   // Owner, 2026-11-12: a provider first, then a popular model, which fills the connection.
   const savedKind=values?.kind || editing?.kind || '', savedUrl=values?.base_url ?? (editing ? apiAddress(editing.kind,editing.base_url) : '');
+  const savedProvider=savedKind ? providerOf(savedKind,savedUrl,data.provider_urls) : '';
+  // The preset sends a person to get a Dezk Managed AI key, so a deployment that does not offer the service hides it.
+  const presetOffered=(id:string)=>id!=='dezk-managed-ai'||data.managed_ai!==null||savedProvider===id;
+  const providers=MODEL_PROVIDERS.filter(item=>presetOffered(item.id)&&(offered.has(item.kind)||item.servers?.some(server=>offered.has(server.kind))));
   const presetProviderId=initialProviderId && providers.some(item=>item.id===initialProviderId) ? initialProviderId : undefined;
-  const [providerId,setProviderId]=useState(savedKind ? providerOf(savedKind,savedUrl,data.provider_urls) : presetProviderId || providers[0]?.id || 'own');
+  const [providerId,setProviderId]=useState(savedProvider || presetProviderId || providers[0]?.id || 'own');
   const provider=MODEL_PROVIDERS.find(item=>item.id===providerId) || MODEL_PROVIDERS[MODEL_PROVIDERS.length-1];
   const [kind,setKind]=useState(savedKind || provider.kind);
   const [url,setUrl]=useState(savedKind ? savedUrl : providerUrl(provider.id,provider.url));

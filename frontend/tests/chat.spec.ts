@@ -7268,6 +7268,18 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await page.locator('#model-endpoint-form').getByRole('button',{name:'Add model',exact:true}).click();
   const body=(await page.evaluate(()=>(window as any).submitted)).body;
   expect([body.model_key,body.new_key_name,body.new_key]).toEqual(['new','edge vLLM','synthetic-bearer']);
+  // A deployment that offers no Dezk Managed AI hides its preset.
+  await expect(page.getByLabel('Provider').locator('option[value="dezk-managed-ai"]')).toHaveCount(1);
+  await page.evaluate(()=>{
+    const raw=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
+    (window as any).bootstrapReply={snapshots:{model_setup:{...raw,managed_ai:null}},notices:{settings:''}};
+    delete (window as any).postReply;
+  });
+  await page.locator('#model-box-endpoint-endpoint-1 > details > summary').click();
+  await page.locator('#model-box-endpoint-endpoint-1').getByRole('button',{name:'Disable'}).click();
+  await page.getByRole('button',{name:'+ Add a model'}).click();
+  await expect(page.getByLabel('Provider').locator('option[value="anthropic"]')).toHaveCount(1);
+  await expect(page.getByLabel('Provider').locator('option[value="dezk-managed-ai"]')).toHaveCount(0);
   // A deployment override URL + matching provider key preselects that key and shows discovery refusal as a failed alert.
   await page.evaluate(()=>{
     const raw=JSON.parse(document.getElementById('model-setup-data')!.textContent!);
