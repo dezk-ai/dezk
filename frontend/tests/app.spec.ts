@@ -8642,14 +8642,38 @@ test('a phone chat uses its height: no reserved start row, little space under th
 test('ADR 0178 test 23 on a phone: the composer holds the model picker and the header controls align', async ({page}) => {
   await page.setViewportSize(PHONE);
   await botModels(page, {});
+  await page.route('https://app.test/account/apps/api/', route => route.fulfill({json: {
+    allowed: true, share_allowed: true, pending: [], stopped: [],
+    active: [{id: 'a1', name: 'Public App 1', share: 'company'}, {id: 'a2', name: 'Private App 1', share: 'private'}],
+  }}));
   const data = bootstrap() as any;
   data.snapshots.connections = {selected: true, slots: null, history: [], providers: [
     {id: 'example', name: 'Example', kind: 'example', enabled: true, origin: '', operations: [], personal: true, connect: null,
       grants: [{id: 'g1', label: 'work', name: 'work', account: 'a@example.com', status: 'active', offered: true,
         rename: '', revoke: ''}]}]};
-  await start(page, {data, hash: '#conversation=' + conversation, chat: action => action === 'history_page' ? {json: {turns: [
+  const turns23 = [
     {message: '00000000-0000-4000-8000-0000000000b2', cursor: 1, run: '10000000-0000-4000-8000-0000000000b2', text: 'Check',
-      chunks: ['Draft reply'], state: 'unverified', outcome: 'unverified', actions: [], started_at: 1_800_000_000, finished_at: 1_800_000_036}], next_before: null}} : undefined});
+      chunks: ['Draft reply'], state: 'unverified', outcome: 'unverified', actions: [], context_percent: 11, started_at: 1_800_000_000, finished_at: 1_800_000_036}];
+  await start(page, {data, hash: '#conversation=' + conversation, chat: action =>
+    action === 'history_page' ? {json: {turns: turns23, next_before: null}}
+      : action === 'stream_page' ? {sse: {turns: turns23, next_before: null}}
+      : undefined});
+  const [topBox, goToBox] = await Promise.all([
+    page.locator('#console-top').boundingBox(),
+    page.locator('#console-top #go-to').boundingBox(),
+  ]);
+  expect(topBox!.height).toBeGreaterThanOrEqual(50);
+  expect(goToBox!.y).toBeGreaterThan(topBox!.y);
+  expect(goToBox!.y + goToBox!.height).toBeLessThan(topBox!.y + topBox!.height);
+  await page.locator('#status-pills .status-pill.reach').click();
+  const reachBox = (await page.locator('#status-reach-list').boundingBox())!;
+  expect(reachBox.width).toBeGreaterThanOrEqual(180);
+  expect(reachBox.x + reachBox.width).toBeLessThanOrEqual(PHONE.width);
+  await page.locator('#status-pills .status-pill.reach').click();
+  await page.locator('#status-pills .status-pill.context-meter').click();
+  const ctxCard = (await page.locator('.context-meter-card').boundingBox())!;
+  expect(ctxCard.y).toBeGreaterThanOrEqual(topBox!.y + topBox!.height);
+  await page.locator('.context-meter-min-icon').click();
   await expect(page.locator('.chat-head .status-pill.model')).toHaveCount(0);
   await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveCount(0);
   const runStrip = page.locator('.chat-head .run-strip');
@@ -8662,6 +8686,18 @@ test('ADR 0178 test 23 on a phone: the composer holds the model picker and the h
   expect(layout[0]!.height).toBeLessThan(40);
   expect(Math.abs(layout[1]!.y - layout[2]!.y)).toBeLessThanOrEqual(4);
   expect(layout[1]!.x + layout[1]!.width).toBeLessThanOrEqual(layout[2]!.x + 1);
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('platform:run-strip', {
+    detail: {run: '10000000-0000-4000-8000-0000000000b2', state: 'done', started_at: 1_800_000_000, finished_at: 1_800_000_036, calls: 0},
+  })));
+  const [headBox, botBox, idleStripBox, navBox] = await Promise.all([
+    page.locator('.chat-head').boundingBox(),
+    page.locator('#chat-bot-line').boundingBox(),
+    runStrip.boundingBox(),
+    page.locator('#open-navigation').boundingBox(),
+  ]);
+  expect(headBox!.height).toBeLessThanOrEqual(58);
+  expect(Math.abs(botBox!.y - idleStripBox!.y)).toBeLessThan(14);
+  expect(Math.abs((botBox!.y + botBox!.height / 2) - (navBox!.y + navBox!.height / 2))).toBeLessThanOrEqual(4);
   const model = page.locator('.promptbar-model-btn');
   await expect(model).toHaveText('Sonnet');
   await model.click();

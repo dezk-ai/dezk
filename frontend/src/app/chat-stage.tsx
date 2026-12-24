@@ -62,7 +62,7 @@ export function ChatStage({
   onShowPanel, onTogglePanel,
 }: ChatStageProps) {
   return <main id="overview" className="chat">
-    <header className="chat-head"><div className="chat-title"><button id="open-navigation" className="icon mobile-navigation-control" type="button" aria-label="Open navigation" aria-controls="mobile-navigation" aria-expanded="false" aria-haspopup="dialog"><span className="nav-glyph" aria-hidden="true">☰</span><span className="phone-back" aria-hidden="true">‹ Agents</span></button>
+    <header className="chat-head"><button id="open-navigation" className="icon mobile-navigation-control" type="button" aria-label="Open navigation" aria-controls="mobile-navigation" aria-expanded="false" aria-haspopup="dialog"><span className="nav-glyph" aria-hidden="true">☰</span><span className="phone-back" aria-hidden="true">‹ Agents</span></button><div className="chat-title">
       {/* The owner (2026-11-02): no My Work › Agents breadcrumb; the rail already shows the list. The bot's name opens Edit bot. */}
       <span className="avatar small" id="chat-bot-avatar" aria-hidden="true">◇</span><button type="button" id="chat-bot-line" className="chat-bot-name" hidden
         title="Edit this agent" onClick={() => { if (!document.body.classList.contains('room-open')) window.dispatchEvent(new Event('platform:bot-edit')); }}></button>

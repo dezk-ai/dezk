@@ -1809,25 +1809,37 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
 .phone-back, .phone-dots, .chat-head-sub { display: contents; }
 .phone-back, .phone-dots { display: none; }
 @media (max-width: 700px) {
-  .app > .chat .chat-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 4px; row-gap: 0; padding: 4px 4px 6px; }
+  :root { --top-h: 52px; }
+  .console-top .go-to { border-color: transparent; background: transparent; }
+  .console-top .review-queue-button { min-height: 36px; padding: 4px 10px; line-height: 1.2; }
+  .app > .chat > #status-pills { position: relative; z-index: 25; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 4px 10px; overflow: visible; }
+  .app > .chat > #status-pills > * { min-width: 0; }
+  .app > .chat > #status-pills > .status-reach { position: static; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+  .app > .chat > #status-pills .status-pill { padding: 2px 8px; height: 26px; min-height: 26px; font-size: 0.6875rem; border-color: color-mix(in srgb, var(--line) 70%, transparent); }
+  .app > .chat > #status-pills button.status-pill.context-meter { padding: 2px 8px; height: 26px; min-height: 26px; border-color: color-mix(in srgb, var(--line) 70%, transparent) !important; }
+  .app > .chat > #status-pills .pill-details { left: 10px; right: auto; width: max-content; min-width: 200px; max-width: calc(100vw - 20px); background: var(--panel); z-index: 35; }
+  .app > .chat > #status-pills .pill-details.context-meter-card { top: 0 !important; bottom: auto !important; left: 0; transform-origin: top left; }
+  .app > .chat .chat-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 4px; row-gap: 0; padding: 4px; }
   .app > .chat .chat-head:has(#reset-bot-context) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-  .app > .chat .chat-head :is(.chat-title, .chat-meta) { display: contents; }
-  .app > .chat .chat-head #open-navigation { grid-column: 1; grid-row: 1 / span 3; width: auto; padding: 0 8px; }
+  .app > .chat .chat-head .chat-meta { display: contents; }
+  .app > .chat .chat-head #open-navigation { grid-column: 1; grid-row: 1; width: auto; padding: 0 8px; }
   .app > .chat .chat-head :is(.nav-glyph, .panel-glyph, #chat-bot-avatar, #conversation-link, #tenant-pill) { display: none !important; }
   .app > .chat .chat-head .phone-back { display: inline; font-size: 0.875rem; color: var(--text); }
   .app > .chat .chat-head .phone-dots { display: inline; letter-spacing: 1px; }
-  .app > .chat .chat-head #chat-bot-line { grid-column: 2; grid-row: 1; justify-self: center; max-width: 100%; text-align: center; }
-  .app > .chat .chat-head .chat-head-sub { display: flex; grid-column: 2; grid-row: 2; justify-self: center; align-items: center; gap: 4px 8px; min-width: 0; max-width: 100%; }
+  .app > .chat .chat-head .chat-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 4px; grid-column: 2; grid-row: 1; min-width: 0; max-width: 100%; }
+  .app > .chat .chat-head #chat-bot-line { flex: 0 1 auto; min-width: 0; max-width: 100%; text-align: center; }
+  .app > .chat .chat-head .chat-head-sub { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 4px 8px; min-width: 0; max-width: 100%; }
+  .app > .chat .chat-head .chat-head-sub:has(.run-strip:not(.done, .idle), .room-facts),
+  .app > .chat .chat-head .chat-title:has(.chat-conversation-title) .chat-head-sub { flex: 1 0 100%; }
   .app > .chat .chat-head .chat-head-sub .run-strip { flex: 0 1 auto; flex-wrap: nowrap; white-space: nowrap; gap: 4px 8px; }
-  .app > .chat .chat-head #chat-status { grid-column: 2; grid-row: 3; justify-self: center; text-align: center; }
-  .app > .chat .chat-head #reset-bot-context { grid-column: 3; grid-row: 1 / span 3; min-width: 44px; min-height: 44px; justify-self: center; align-self: center; }
-  .app > .chat .chat-head #show-panel { grid-column: 3; grid-row: 1 / span 3; min-width: 44px; min-height: 44px; }
+  .app > .chat .chat-head .run-strip-info { min-width: 28px; min-height: 28px; padding: 2px; }
+  .app > .chat .chat-head #chat-status { grid-column: 2; grid-row: 2; justify-self: center; text-align: center; }
+  .app > .chat .chat-head #reset-bot-context { grid-column: 3; grid-row: 1; min-width: 40px; min-height: 44px; padding: 0; justify-self: center; align-self: center; }
+  .app > .chat .chat-head #show-panel { grid-column: 3; grid-row: 1; min-width: 40px; min-height: 44px; padding: 0; }
+  .app > .chat .chat-head:has(#chat-status:not([data-normal="true"]):not(:empty)) :is(#open-navigation, #reset-bot-context, #show-panel) { grid-row: 1 / span 2; }
   .app > .chat .chat-head:has(#reset-bot-context) #show-panel { grid-column: 4; }
   /* ADR 0202 amendment of 2026-10-21: the title sits under the bot's name, above its run and model. */
-  .app > .chat .chat-head .chat-conversation-title { grid-column: 2; grid-row: 2; justify-self: center; min-width: 0; max-width: 100%; }
-  .app > .chat .chat-head:has(.chat-conversation-title) .chat-head-sub { grid-row: 3; }
-  .app > .chat .chat-head:has(.chat-conversation-title) #chat-status { grid-row: 4; }
-  .app > .chat .chat-head:has(.chat-conversation-title) :is(#open-navigation, #reset-bot-context, #show-panel) { grid-row: 1 / span 4; }
+  .app > .chat .chat-head .chat-conversation-title { flex: 1 0 100%; display: flex; justify-content: center; min-width: 0; max-width: 100%; }
   .chat-conversation-title .crumb-sep { display: none; }
   .chat-conversation-name { max-width: 100%; }
   .chat-rename, .chat-rename-form button { min-width: 44px; min-height: 44px; }
@@ -4283,6 +4295,10 @@ html:is([data-theme="dark"], [data-theme="light"]) #chat-history .chat-turn > .l
   padding: 4px 2px;
   border-radius: 0;
   line-height: 1.6;
+}
+html:is([data-theme="dark"], [data-theme="light"]) #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-answer.unverified {
+  padding: 8px 12px;
+  border-radius: 12px;
 }
 html:is([data-theme="dark"], [data-theme="light"]) .chat-answer.md pre {
   background: var(--code-bg);
