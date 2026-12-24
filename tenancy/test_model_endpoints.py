@@ -1259,8 +1259,8 @@ class ModelEndpointTests(TestCase):
         # A key of the public console does not work at another gateway: without its own console, nothing links there.
         with override_settings(DEZK_MANAGED_AI_GATEWAY_URL='https://gateway.example.test'):
             own = self.boot().json()['snapshots']['model_setup']['managed_ai']
-            self.assertEqual((own['origin'], own['connect_start_action'], own['portal_url']),
-                             ('https://gateway.example.test', '', ''))
+            self.assertEqual((own['origin'], own['connect_start_action']), ('https://gateway.example.test', ''))
+            self.assertNotIn('console.dezk.ai', own['portal_url'])  # An extension can link its own page here.
             with override_settings(DEZK_MANAGED_AI_PORTAL_URL='https://console.example.test/managed-ai/portal/'):
                 self.assertEqual(_portal_connect_urls()[0], 'https://console.example.test/managed-ai/connect/')
         with override_settings(DEZK_MANAGED_AI_PORTAL_URL='http://insecure.example.com/managed-ai/portal/'):
