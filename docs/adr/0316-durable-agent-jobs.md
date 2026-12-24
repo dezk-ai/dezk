@@ -654,6 +654,7 @@ Decision 5: both limits are required.
 - The spend limit of a run is the smaller of the agent's job spend limit and the budget that is left.
 - The budget is an estimate, as the job spend limit is, and it can pass by the same amounts.
 - A model with no price has no cost to bound. The run limit and the run time bound such a goal, and the panel says that it is not metered.
+  Before a start or a resume, the card and the panel say that the budget will not stop the goal, and after how many runs it stops (product owner, 2026-12-24).
 - The member's and the company's own spend limits stay where they are, and they also apply.
 
 Decision 6: the member controls the goal in the agent panel.
