@@ -349,12 +349,21 @@ def pptx(spec, drawn, path):
     kinds = {'box': MSO_SHAPE.RECTANGLE, 'round': MSO_SHAPE.ROUNDED_RECTANGLE, 'pill': MSO_SHAPE.ROUNDED_RECTANGLE,
              'diamond': MSO_SHAPE.DIAMOND, 'database': MSO_SHAPE.CAN, 'external': MSO_SHAPE.ROUNDED_RECTANGLE}
     for ln in drawn['lines']:
-        pts, conn = ([ln['points'][0], ln['points'][-1]] if ln.get('arc') else ln['points']), None
-        for (x1, y1), (x2, y2) in zip(pts, pts[1:], strict=False):
-            conn = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, e(x1), e(y1), e(x2), e(y2))
+        pts, conn = ln['points'], None
+        if ln.get('arc') and len(pts) >= 2:
+            fb = slide.shapes.build_freeform(e(pts[0][0]), e(pts[0][1]))
+            fb.add_line_segments([(e(px), e(py)) for px, py in pts[1:]], close=False)
+            conn = fb.convert_to_shape()
+            conn.fill.background()
             conn.line.color.rgb, conn.line.width = rgb(t['line']), Pt(1.25)
             if ln.get('style') == 'dashed':
                 conn.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+        else:
+            for (x1, y1), (x2, y2) in zip(pts, pts[1:], strict=False):
+                conn = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, e(x1), e(y1), e(x2), e(y2))
+                conn.line.color.rgb, conn.line.width = rgb(t['line']), Pt(1.25)
+                if ln.get('style') == 'dashed':
+                    conn.line.dash_style = MSO_LINE_DASH_STYLE.DASH
         if ln['arrow'] and conn is not None:
             from lxml import etree
             from pptx.oxml.ns import qn
@@ -529,8 +538,11 @@ def _labelled_files(spec, targets, slide):
     data = io.BytesIO()
     embedded.save(data, 'PNG', optimize=True)
     url = 'data:image/png;base64,' + base64.b64encode(data.getvalue()).decode()
+    tr = bool(theme.get('transparent'))
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{drawn["width"]:.0f}" height="{drawn["height"]:.0f}" '
-           f'font-family="{FONT}, Arial, sans-serif" font-size="13"><rect width="100%" height="100%" fill="#FFFFFF"/>']
+           f'font-family="{FONT}, Arial, sans-serif" font-size="13">']
+    if not tr:
+        out.append(f'<rect width="100%" height="100%" fill="{c("bg")}"/>')
     if spec['title']:
         out.append(f'<text x="{PAD}" y="{PAD + 16}" font-size="20" font-weight="bold" fill="{c("accent")}">{escape(spec["title"])}</text>')
     out.append(f'<image href="{url}" x="{px:.1f}" y="{py:.1f}" width="{pw:.1f}" height="{ph:.1f}"/>')
@@ -552,7 +564,7 @@ def _labelled_files(spec, targets, slide):
     bold = font_file.replace('Regular', 'Bold') if font_file and 'Liberation' in font_file else font_file
     font = (lambda size, heavy=False: ImageFont.truetype(bold if heavy else font_file, int(size * scale))) if font_file \
         else (lambda *a, **k: ImageFont.load_default())
-    image = Image.new('RGB', (int(s(drawn['width'])), int(s(drawn['height']))), (255, 255, 255))
+    image = Image.new('RGBA' if tr else 'RGB', (int(s(drawn['width'])), int(s(drawn['height']))), (0, 0, 0, 0) if tr else rgb('bg'))
     image.paste(picture.resize((int(s(pw)), int(s(ph)))), (int(s(px)), int(s(py))))
     draw = ImageDraw.Draw(image)
     if spec['title']:
@@ -577,6 +589,9 @@ def _labelled_files(spec, targets, slide):
         deck.slide_width = Emu(12192000)
         deck.slide_height = Emu(int(12192000 * drawn['height'] / drawn['width']))
         sheet = deck.slides.add_slide(deck.slide_layouts[6])
+        if not tr and theme['bg'] != 'FFFFFF':
+            sheet.background.fill.solid()
+            sheet.background.fill.fore_color.rgb = RGBColor.from_string(theme['bg'])
         k = deck.slide_width / drawn['width']
         e = lambda v: Emu(int(v * k))
         sheet.shapes.add_picture(io.BytesIO(data.getvalue()), e(px), e(py), e(pw), e(ph))
@@ -588,6 +603,7 @@ def _labelled_files(spec, targets, slide):
             frame.word_wrap = True
             run = frame.paragraphs[0].add_run()
             run.text, run.font.size, run.font.bold, run.font.name = ' '.join(label['lines']), Pt(10), True, FONT
+            run.font.color.rgb = RGBColor.from_string(theme['text'])
             frame.paragraphs[0].alignment = 3 if label['side'] == 'left' else 1
         if spec['title']:
             run = sheet.shapes.add_textbox(e(PAD), e(PAD - 6), e(drawn['width'] - 2 * PAD), e(30)).text_frame.paragraphs[0].add_run()
