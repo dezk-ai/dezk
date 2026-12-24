@@ -18,4 +18,7 @@
     const recovery = document.getElementById('session-recovery-view');
     if (recovery && view?.mountSessionRecovery)
         window.platformSessionRecovery = view.mountSessionRecovery(recovery, recovery.dataset.loginUrl);
+    const remember = document.getElementById('auth-remember-view');
+    if (remember && view?.mountRememberChoice)
+        view.mountRememberChoice(remember, remember.dataset.loginUrl || '/accounts/login/');
 })();

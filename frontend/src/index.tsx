@@ -30,7 +30,7 @@ export {setFeatures} from './features';
 export {offerSlots} from './slots';
 export {mountRoomShell} from './rooms';
 export {mountDesktopControls} from './desktop';
-export {mountAuthShell, mountSessionRecovery} from './auth';
+export {mountAuthShell, mountRememberChoice, mountSessionRecovery} from './auth';
 export {startChat} from './chat-controller';
 export {startDesktop} from './desktop-controller';
 export {setAgentLookup} from './agent-directory';

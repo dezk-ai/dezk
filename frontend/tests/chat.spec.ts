@@ -7973,11 +7973,17 @@ test('React authentication shell keeps native credentials and CSRF out of client
   // The owner (2026-12-18): nothing is kept unless the person chooses it, and the choice stays in the browser.
   const remember = page.getByLabel('Remember me on this device');
   await expect(remember).not.toBeChecked();
+  await expect(page.getByText('Remembers how you sign in here for next time.')).toBeVisible();
   // The owner (2026-12-19): the box is above every way to sign in, outside the password form.
   expect(await remember.evaluate(box => [!!box.closest('form'),
     !!(box.compareDocumentPosition(document.getElementById('id_username')!) & Node.DOCUMENT_POSITION_FOLLOWING)])).toEqual([false, true]);
   await remember.check();
   await expect(page.getByText('Do not use this on a shared computer.')).toBeVisible();
+  // Non-password refusals keep the checked choice across retry renders.
+  state = '"username":"remembered@example.test","invalid":false,"adminRequired":true';
+  await open();
+  await expect(remember).toBeChecked();
+  expect(await page.evaluate(() => sessionStorage.getItem('dezk-remember-sign-in'))).toBe('1');
   await page.getByLabel('Password').fill('browser-only-password');
   await page.getByRole('button', {name: /Sign in/}).click();
   await expect.poll(() => posts.length).toBe(1);
@@ -8002,7 +8008,23 @@ test('React authentication shell keeps native credentials and CSRF out of client
   await expect(remember).toBeChecked();
   expect(await page.evaluate(() => [Object.keys(localStorage), sessionStorage.getItem('dezk-remember-sign-in')])).toEqual([[], '1']);
   expect(await page.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // Standalone sign-in routes reflect and toggle the same tab choice and clear the hint on /accounts/login/.
+  await page.route('https://chat.test/accounts/other/', route => route.fulfill({contentType: 'text/html', body: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+    <main class="login-card auth-card"><div id="auth-remember-view" data-login-url="/accounts/login/"></div><form></form></main></body></html>`}));
+  await page.goto('https://chat.test/accounts/other/');
+  await page.addStyleTag({content: script('home.css')});
+  await page.addScriptTag({content: script('chat-assets/' + bundle)});
+  await page.addScriptTag({content: script('auth.js')});
+  await expect(remember).toBeChecked();
+  expect(await page.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await remember.uncheck();
+  expect([await kept(), await page.evaluate(() => sessionStorage.getItem('dezk-remember-sign-in'))]).toEqual([[], null]);
+  await remember.check();
+  expect(await page.evaluate(() => sessionStorage.getItem('dezk-remember-sign-in'))).toBe('1');
+  await page.context().addCookies([{name: 'dezk_last_sign_in', value: encodeURIComponent('{"method":"password","name":"alice"}'),
+    url: 'https://chat.test/accounts/login/'}]);
   // Another person clears the box and keeps the hint of the person who chose it; clearing the box forgets the hint.
+  await open();
   await page.getByRole('button', {name: 'Not you? Use another account'}).click();
   await expect(remember).not.toBeChecked();
   expect(await kept()).toHaveLength(1);

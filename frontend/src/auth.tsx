@@ -20,6 +20,8 @@ type LoginState = {
   clearStorage?: boolean;
   // A company administrator cannot sign in with a password alone; an extension names the other sign-in.
   adminRequired?: boolean;
+  // The address of the sign-in page, used to keep or clear the remembered hint on its path.
+  loginUrl?: string;
   // The slot entries that the server offers on this page; absent from an older server.
   extensions?: {offered: Offered};
 };
@@ -69,13 +71,21 @@ function suggestion(state: LoginState, last: ReturnType<typeof lastSignIn>) {
   return null;
 }
 
+function RememberChoice({remember, onChange, hint}: {remember: boolean; onChange: (chosen: boolean) => void; hint: string}) {
+  return <div className="auth-remember-box">
+    <label className="auth-remember"><input type="checkbox" checked={remember}
+      onChange={event => onChange(event.target.checked)}/> Remember me on this device</label>
+    <p className="muted small">{remember ? 'Do not use this on a shared computer.' : hint}</p>
+  </div>;
+}
+
 // docs/editions.md (amendment of 2026-11-26): the open sign-in page offers a password only; an extension adds other ways.
 function Login({state}: {state: LoginState}) {
   const [last, setLast] = useState(lastSignIn), [other, setOther] = useState(false);
   // The owner (2026-12-18): nothing is kept unless the person chooses it; the choice covers each way to sign in on this page.
   const [remember, setRemember] = useState(rememberChosen);
   const choose = (chosen: boolean) => {
-    chooseRemember(chosen);
+    chooseRemember(chosen, state.loginUrl ? {loginUrl: state.loginUrl} : undefined);
     setRemember(chosen);
     if (!chosen) setLast(null);
   };
@@ -98,9 +108,8 @@ function Login({state}: {state: LoginState}) {
     </section> : <>
       {/* The owner (2026-12-19): the box is above every way to sign in, not in the password form, so a person who signs
         * in another way (an extension's sign-in) sees it too. */}
-      <label className="auth-remember"><input type="checkbox" checked={remember}
-        onChange={event => choose(event.target.checked)}/> Remember me on this device</label>
-      {remember && <p className="muted small">Do not use this on a shared computer.</p>}
+      <RememberChoice remember={remember} onChange={choose}
+        hint={slotText('sign-in.remember-hint', 'Remembers how you sign in here for next time.')}/>
       {offer && <section className="auth-last" aria-label="Last sign-in on this device">
         {offer.method === 'password' && <p>You last signed in here as <strong>{offer.name}</strong>. Enter your password below.</p>}
         {'Continue' in offer && <offer.Continue offer={offer} state={state}/>}
@@ -186,12 +195,30 @@ function clearStoredItems(ended: boolean) {
 export function mountAuthShell(container: HTMLElement, state: AuthShellState) {
   // The server says that the session ended (sign-out, or an ended session sent back to sign in).
   clearStoredItems(state.mode === 'login' && state.clearStorage === true);
-  // A refused attempt answers a post of this tab, so it keeps the choice of that attempt. Any other sign-in page starts an
-  // attempt: a kept hint means that the person chose it, and without one an earlier attempt's choice goes.
-  if (state.mode === 'login' && !state.invalid) chooseRemember(!!lastSignIn(), {forget: false});
-  if (state.mode === 'login') offerSlots(state.extensions?.offered);
+  if (state.mode === 'login') {
+    offerSlots(state.extensions?.offered);
+    // A refused attempt answers a post of this tab, so it keeps the choice of that attempt. Any other sign-in page
+    // starts an attempt: a kept hint means that the person chose it, and without one an earlier attempt's choice goes.
+    const refused = Boolean(state.invalid || state.adminRequired || refusals().some(part => part.refused(state)));
+    if (!refused) chooseRemember(!!lastSignIn(), {forget: false});
+  }
   const root = createRoot(container);
   root.render(<AuthShell state={state}/>);
+  return {clear() { root.render(null); }};
+}
+
+function StandaloneRememberChoice({loginUrl}: {loginUrl: string}) {
+  const [remember, setRemember] = useState(rememberChosen);
+  const choose = (chosen: boolean) => {
+    chooseRemember(chosen, {loginUrl});
+    setRemember(chosen);
+  };
+  return <RememberChoice remember={remember} onChange={choose} hint="Remembers this sign-in on this device for next time."/>;
+}
+
+export function mountRememberChoice(container: HTMLElement, loginUrl: string) {
+  const root = createRoot(container);
+  root.render(<StandaloneRememberChoice loginUrl={loginUrl}/>);
   return {clear() { root.render(null); }};
 }
 
