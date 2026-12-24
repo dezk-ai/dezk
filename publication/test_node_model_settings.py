@@ -136,23 +136,37 @@ class NodeModelPublicationTests(PublicationFixture, TestCase):
         """ADR 0199: default-only documents keep the current active version."""
         from tenancy.model_endpoints import register_model_endpoint
         from tenancy.model_provider_keys import current_version
+        from workspaces.key_protocol import MODEL_PROVIDERS
+        from workspaces.node_model_registry import SETTINGS_KEY_FIELDS
         defaults = {}
         initial = self.settings(self.publish_candidate())
         self.assertEqual(initial['key'], {'state': 'never-registered', 'current': None})
         self.assertNotIn('openai_key', initial)
         self.assertNotIn('openai_api_key', initial)
+        self.assertNotIn('aws_bedrock_key', initial)
         cases = (
             ('anthropic', 'key', 'anthropic', 'https://api.anthropic.com', 'claude-haiku-4-5-20251001'),
             ('openai', 'openai_key', 'openai', 'https://spark.example.test', 'qwen3.8-flash-next'),
             ('openai-api', 'openai_api_key', 'openai', 'https://api.openai.com', 'gpt-5.6-luna'),
+            ('aws-bedrock', 'aws_bedrock_key', 'bedrock', 'https://bedrock-runtime.us-east-1.amazonaws.com',
+             'us.amazon.nova-2-lite-v1:0'),
         )
+        # Each provider whose key a company can save reaches the node.
+        self.assertEqual({case[0] for case in cases}, set(MODEL_PROVIDERS))
+        self.assertEqual({field: provider for provider, field, *_ in cases}, SETTINGS_KEY_FIELDS)
+
+        def secret_text(provider, letter):
+            if provider != 'aws-bedrock':
+                return 'sk-ant-' + letter * 48
+            return json.dumps({'mode': 'access_key', 'access_key_id': 'AKIA' + letter.upper() * 16,
+                               'secret_access_key': letter * 40})
         with patch('tenancy.model_provider_keys.custody'), \
                 override_settings(MODEL_SELECTION_REGISTRY_SOCKET='/synthetic/registry'), \
                 patch('tenancy.model_endpoints.registry_probe', return_value={'outcome': 'key-refused'}):
             for provider, field, kind, origin, model in cases:
                 with self.subTest(provider=provider):
-                    old = register_key(self.member, 'sk-ant-' + 'b' * 48, provider=provider,
-                                       provider_workspace='ws', key_id='old', name=provider)
+                    old = register_key(self.member, secret_text(provider, 'b'), provider=provider,
+                                       provider_workspace='us-east-1', key_id='old', name=provider)
                     defaults[provider] = old
                     register_model_endpoint(
                         self.member, label=provider + '-bound', kind=kind, base_url=origin,
@@ -162,8 +176,8 @@ class NodeModelPublicationTests(PublicationFixture, TestCase):
                     self.assertNotIn('model_keys', settings)
                     self.assertEqual(settings[field]['current']['handle'], str(old.handle))
                     with self.assertRaisesMessage(ValidationError, 'The previous key is still in use.'):
-                        register_key(self.member, 'sk-ant-' + 'c' * 48, provider=provider,
-                                     provider_workspace='ws', key_id='refused', named_key=old.named_key)
+                        register_key(self.member, secret_text(provider, 'c'), provider=provider,
+                                     provider_workspace='us-east-1', key_id='refused', named_key=old.named_key)
                     candidate = old.named_key.versions.exclude(pk=old.pk).get()
                     self.assertEqual(candidate.state, ModelProviderKey.State.RETIRED)
                     self.assertEqual(current_version(old.named_key), old)

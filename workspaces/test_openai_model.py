@@ -981,6 +981,14 @@ class OpenAIAPIServerSettingTests(TestCase):
         self.assertIs(payload.get('allow_tools'), False)
         self.assertEqual(payload['toolConfig']['tools'][0]['toolSpec']['name'], 'connector_mail_search')
         self.assertEqual(payload['messages'][0]['content'][0], {'image': {'format': 'png', 'source': {'bytes': img_b64}}})
+        # Amazon Nova refuses a cache point after a tool result; it takes one after a text.
+        nova = BedrockProfileV2({**bedrock_ep, 'model': 'us.amazon.nova-2-lite-v1:0'})
+        self.assertTrue(nova.enable_prompt_cache())
+        for model_profile, pointed in ((profile, {'text', 'toolResult'}), (nova, {'text'})):
+            sent = model_profile.request(ctx)[0]
+            before = [content[i - 1] for content in (sent['system'], *(m['content'] for m in sent['messages']))
+                      for i, block in enumerate(content) if 'cachePoint' in block]
+            self.assertEqual({next(iter(block)) for block in before}, pointed)
         # Even when tools=[] and history has closed tool blocks, fallback toolConfig is retained
         # and marked allow_tools=False so history-only tools cannot be called as live tools.
         closed_hist_payload, _, _ = profile.request({
