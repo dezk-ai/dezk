@@ -54,6 +54,8 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
   const attemptedRef = useRef(false);
   const reqIdRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const filterRef = useRef<FilterKey>('all');
+  filterRef.current = filter;
 
   const load = useCallback(async (pageNum?: number, nextFilter: FilterKey = 'all') => {
     abortRef.current?.abort();
@@ -88,10 +90,11 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
 
   async function postMutation(body: Record<string, unknown>, onError: (msg: string) => void, successMsg: string, onDone: () => void) {
     if (!data || busy) return;
+    const startedFilter = filter;
     setBusy(true);
     setNotice('');
     try {
-      const target = filter !== 'all' ? `${apiUrl}?filter=${encodeURIComponent(filter)}` : apiUrl;
+      const target = startedFilter !== 'all' ? `${apiUrl}?filter=${encodeURIComponent(startedFilter)}` : apiUrl;
       const response = await fetch(target, {
         method: 'POST', credentials: 'same-origin',
         headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf, Accept: 'application/json'},
@@ -99,10 +102,14 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
       });
       const json = await response.json().catch(() => ({}));
       if (!response.ok) { onError(typeof json.error === 'string' ? json.error : 'Action could not be completed.'); return; }
-      abortRef.current?.abort();
-      reqIdRef.current++;
-      setLoading(false);
-      setData(json as Payload);
+      if (filterRef.current === startedFilter) {
+        abortRef.current?.abort();
+        reqIdRef.current++;
+        setLoading(false);
+        setData(json as Payload);
+      } else {
+        void load(1, filterRef.current);
+      }
       onDone();
       setNotice(successMsg);
       notifyAnnouncementsChanged();
@@ -238,8 +245,8 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
     </form>}
 
     <div className="ann-filters" role="group" aria-label="Filter announcements">
-      {FILTERS.map(([key, label]) => <button key={key} type="button" className="secondary ann-filter-btn"
-        aria-pressed={filter === key} onClick={() => { setFilter(key); void load(1, key); }}>
+      {FILTERS.map(([key, label]) => <button key={key} type="button" className="secondary ann-filter-btn" disabled={busy}
+        aria-pressed={filter === key} onClick={() => { filterRef.current = key; setFilter(key); void load(1, key); }}>
         {label} <span className="ann-filter-count">{counts[key]}</span>
       </button>)}
     </div>
@@ -288,9 +295,9 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
     </div>}
 
     {data && (data.has_previous || data.has_next) && <div className="ann-pager">
-      <button type="button" className="secondary ann-compact-btn" disabled={!data.has_previous || loading} onClick={() => void load(data.page - 1, filter)}>Previous</button>
+      <button type="button" className="secondary ann-compact-btn" disabled={!data.has_previous || loading || busy} onClick={() => void load(data.page - 1, filter)}>Previous</button>
       <span className="muted small">Page {data.page}</span>
-      <button type="button" className="secondary ann-compact-btn" disabled={!data.has_next || loading} onClick={() => void load(data.page + 1, filter)}>Next</button>
+      <button type="button" className="secondary ann-compact-btn" disabled={!data.has_next || loading || busy} onClick={() => void load(data.page + 1, filter)}>Next</button>
     </div>}
   </div>;
 }

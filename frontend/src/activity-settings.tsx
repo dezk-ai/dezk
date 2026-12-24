@@ -24,7 +24,7 @@ export function ActivityNoticeList({notice}: {notice: ActivityNotice}) {
       <p className="activity-notice-heading">Never shared</p>
       <ul className="activity-not-shared">{notice.not_shared.map(item => <li key={item}>{item}</li>)}</ul>
     </div>
-    <p className="muted small activity-notice-foot">Agent runs are kept for up to {days(notice.retention_days)}. No presence history is kept.</p>
+    <p className="muted small activity-notice-foot">The activity view shows agent runs from up to the last {days(notice.retention_days)}. No presence history is kept.</p>
   </div>;
 }
 

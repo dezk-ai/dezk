@@ -207,6 +207,7 @@ export function Account({data, csrf, open = true, page, setPage}: {data: Bootstr
       {pageFrame('announcements', () => member && account.announcements_url &&
         <AnnouncementManager apiUrl={`${account.announcements_url.replace(/\/?$/, '/')}api/`} csrf={csrf} open={open && activePage === 'announcements'}/>)}
       {pageFrame('help', () => <div className="settings-page-stack">
+        {member && help.filter(e => (e.order ?? 0) < HELP_AFTER_ABOUT).map(entry => <Fragment key={entry.id}>{entry.render?.({})}</Fragment>)}
         <div className="voice-card">
           <div className="voice-row">
             <span className="voice-row-title">App version</span>
@@ -221,8 +222,7 @@ export function Account({data, csrf, open = true, page, setPage}: {data: Bootstr
             <span className="voice-row-go" aria-hidden="true">›</span>
           </button>
         </div>
-        {member && [...help.filter(e => (e.order ?? 0) < HELP_AFTER_ABOUT), ...help.filter(e => (e.order ?? 0) >= HELP_AFTER_ABOUT)]
-          .map(entry => <Fragment key={entry.id}>{entry.render?.({})}</Fragment>)}
+        {member && help.filter(e => (e.order ?? 0) >= HELP_AFTER_ABOUT).map(entry => <Fragment key={entry.id}>{entry.render?.({})}</Fragment>)}
       </div>)}
     </div>
   </div>;

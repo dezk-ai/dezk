@@ -144,7 +144,7 @@ export function AppDrawers({
     </DrawerFrame>
     <section className="drawer account-modal" id="account" role="dialog" aria-modal="true" aria-label="Account" hidden={drawer !== 'account'}>
       <button className="icon close account-modal-close" type="button" data-close aria-label="Close" onClick={() => onClose(true)}>×</button>
-      {drawer === 'account' && <Account data={data} csrf={csrf} open page={accountPage} setPage={onSetAccountPage}/>}
+      <Account data={data} csrf={csrf} open={drawer === 'account'} page={accountPage} setPage={onSetAccountPage}/>
     </section>
     {/* The Shared page (owner, 2026-11-10): a card opens beside the chat, so the page closes first. */}
     {member && <DrawerFrame id="apps" title="Shared" label="Shared" page open={drawer === 'apps'} onClose={() => onClose(true)}>
