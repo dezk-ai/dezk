@@ -5200,6 +5200,9 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await page.clock.fastForward(61_000);
   await expect(card).not.toContainText('has no price');
   await expect(panel).not.toContainText('has no price');
+  jobModel = 'free';
+  await page.clock.fastForward(61_000);
+  await expect(card).toContainText(warning);
   const [said, start] = await Promise.all([panel.locator('.routine-line').last(), panel.getByRole('button', {name: 'Start goal'})]
     .map(part => part.boundingBox()));
   expect(start!.x).toBeGreaterThanOrEqual(said!.x - 1);
@@ -5222,12 +5225,14 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await expect(card).toContainText('Working on run 1');
   await expect(card.getByRole('button')).toHaveCount(0);
   await expect(panel).toContainText('1 of 10 runs · up to $5.00');
+  await expect(panel).not.toContainText('has no price');
   await expect(panel.getByRole('button', {name: /^Resume/})).toHaveCount(0);
   // A goal that used a limit resumes with a higher total; one at the host's highest limit can only be cleared.
   goal = {...goal!, state: 'limited', reason: 'run-limit', runs: 10, running: false, spent_micros: 1_250_000, last: 'Moved 9.'};
   await again();
   await expect(panel).toContainText('Stopped: all its runs are used');
   await expect(panel).toContainText('10 of 10 runs · $1.25 of $5.00');
+  await expect(panel).toContainText('so the budget will not stop it. It stops after 20 runs.');
   await expect(panel).toContainText('Moved 9.');
   // The last result stands under the goal's text, not over it.
   const [text, last] = await Promise.all(['.prompt', 'details.routine-line'].map(name => panel.locator(name).boundingBox()));
