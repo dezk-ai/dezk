@@ -768,13 +768,24 @@ class ArtifactSkillsTests(unittest.TestCase):
                               {'position': 'bl', 'label': 'Fill-ins', 'items': ['Clean old logs'], 'tone': 'neutral'},
                               {'position': 'br', 'label': 'Defer', 'items': ['Custom fork'], 'tone': 'amber'}]}
                 self.assertEqual(build(matrix, Path(folder) / 'matrix', slide=True)['problems'], [])
+                from pptx import Presentation
+                remapped_dark = build({**lanes, 'theme': 'clean', 'background': 'dark'}, Path(folder) / 'remap-dark')
+                self.assertIn('fill="#141413"', Path(remapped_dark['svg']).read_text())
+                remapped_light = build({**cycle, 'theme': 'slate-dark', 'background': 'light'}, Path(folder) / 'remap-light')
+                self.assertIn('fill="#FAF9F5"', Path(remapped_light['svg']).read_text())
+                cycle3 = {'kind': 'cycle', 'theme': 'slate-dark', 'steps': [
+                    {'label': 'Plan'}, {'label': 'Build'}, {'label': 'Ship'}]}
+                cycle3_out = build(cycle3, Path(folder) / 'cycle3', slide=True)
+                self.assertEqual(cycle3_out['problems'], [])
+                cycle3_xml = Presentation(cycle3_out['pptx']).slides[0]._element.xml
+                self.assertIn('tailEnd', cycle3_xml)
+                self.assertGreater(cycle3_xml.count('<a:lnTo>'), 6)
                 from PIL import Image
                 trans = build({**cycle, 'background': 'transparent'}, Path(folder) / 'cycle-trans')
                 self.assertEqual(trans['problems'], [])
                 with Image.open(trans['png']) as trans_im:
                     self.assertEqual(trans_im.mode, 'RGBA')
                 # Labels on a picture sit beside it in the order of their targets, so no leader crosses another.
-                from PIL import Image
                 Image.new('RGB', (400, 300), (230, 230, 240)).save(Path(folder) / 'picture.png')
                 labelled = {'kind': 'labelled', 'image': str(Path(folder) / 'picture.png'), 'labels': [
                     {'text': 'Top left', 'x': 0.1, 'y': 0.1}, {'text': 'Bottom left', 'x': 0.2, 'y': 0.9},
@@ -782,6 +793,15 @@ class ArtifactSkillsTests(unittest.TestCase):
                 made = build(labelled, Path(folder) / 'part', slide=True)
                 self.assertEqual(made['problems'], [])
                 self.assertIn('Bottom left', Path(made['svg']).read_text())
+                made_dark = build({**labelled, 'theme': 'slate-dark'}, Path(folder) / 'part-dark', slide=True)
+                self.assertIn('fill="#141413"', Path(made_dark['svg']).read_text())
+                with Image.open(made_dark['png']) as dark_im:
+                    self.assertEqual(dark_im.getpixel((0, 0)), (20, 20, 19))
+                self.assertIn('F3F1EA', Presentation(made_dark['pptx']).slides[0]._element.xml)
+                made_trans = build({**labelled, 'background': 'transparent'}, Path(folder) / 'part-trans')
+                self.assertNotIn('<rect width="100%"', Path(made_trans['svg']).read_text())
+                with Image.open(made_trans['png']) as trans_lbl_im:
+                    self.assertEqual((trans_lbl_im.mode, trans_lbl_im.getpixel((0, 0))[3]), ('RGBA', 0))
                 with self.assertRaises(ValueError):
                     build({**labelled, 'labels': [{'text': 'Off', 'x': 1.2, 'y': 0.5}]}, Path(folder) / 'off')
                 self.assertIn('Revise', Path(drawn['svg']).read_text())
