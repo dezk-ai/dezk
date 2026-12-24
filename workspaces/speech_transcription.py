@@ -51,7 +51,7 @@ def speech_dialect(endpoint):
         return 'deepgram'
     return 'openai-compatible'
 FAILURES = ('timeout', 'unreachable', 'tls-refused', 'key-refused', 'refused', 'provider-error', 'malformed',
-            'key-unavailable', 'busy')
+            'key-unavailable', 'busy', 'credit-exhausted', 'rate-limited')
 # The registry answers turns' model lookups on a small pool; clips use at most this many of its workers at once.
 CONCURRENT_CLIPS = 2
 ENDPOINT_FIELDS = {'provider', 'base_url', 'model', 'key'}
@@ -133,6 +133,17 @@ def form(model, clip, container, language, *, model_field='model', language_fiel
 
 def failure(kind):
     return {'outcome': 'failed', 'failure': kind}
+
+
+def _out_of_credit(status, data):
+    """Whether a refusal says that the account has no credit: a 402, or OpenAI's 429 with `insufficient_quota`."""
+    if status != 429:
+        return status == 402
+    try:
+        error = json.loads(data)['error']
+        return 'insufficient_quota' in (error.get('code'), error.get('type'))
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return False
 
 
 def _extract_deepgram_transcript(parsed):
@@ -247,6 +258,8 @@ def exchange(endpoint, suffix, body, kind, accept, credential, limit, *, deadlin
         del credential, header_value
     if response.status in (401, 403):
         return failure('key-refused')
+    if response.status in (402, 429):
+        return failure('credit-exhausted' if _out_of_credit(response.status, data) else 'rate-limited')
     if 400 <= response.status < 500:
         return failure('refused')
     if response.status != 200:

@@ -1022,6 +1022,10 @@ class RegistryTestActionTests(TestCase):
         # Each provider answer maps to one failure class; nothing else the provider said comes back.
         for status, data, kind in ((401, b'{"error": "bad key sk-speech-company"}', 'key-refused'),
                                    (400, b'{}', 'refused'), (503, b'busy', 'provider-error'),
+                                   (402, b'{"error": {"code": "insufficient_credit"}}', 'credit-exhausted'),
+                                   (429, b'{"error": {"code": "insufficient_quota"}}', 'credit-exhausted'),
+                                   (429, b'{"error": {"code": "rate_limit_exceeded"}}', 'rate-limited'),
+                                   (429, b'slow down', 'rate-limited'), (429, b'[]', 'rate-limited'),
                                    (200, b'not json', 'malformed'), (200, b'{"text": 7}', 'malformed')):
             Speech.answers.append((status, data))
             with self.subTest(status=status, data=data):
@@ -1422,6 +1426,7 @@ class RegistryTestActionTests(TestCase):
             self.assertEqual(json.loads(Speech.posts[-1][2]), {'text': 'Hello there.'})
         # A provider answer that is not MP3 audio, too large, or a refusal maps to one failure class.
         for status, data, kind in ((401, b'{}', 'key-refused'), (400, b'{}', 'refused'), (200, b'{"text": "x"}', 'malformed'),
+                                   (402, b'{}', 'credit-exhausted'), (429, b'{}', 'rate-limited'),
                                    (200, b'ID3' + bytes(MAX_AUDIO_BYTES), 'malformed')):
             Speech.answers.append((status, data))
             with self.subTest(status=status, size=len(data)):
