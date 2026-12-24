@@ -127,7 +127,8 @@ class AdminAnnouncementTests(_AnnouncementFixture, TestCase):
         # Verify in-modal JSON API (auth, validation, single-aggregate counts, can_end boundary, lifecycle).
         api_url = reverse('announcements-manage-api')
         self.assertEqual(self.client.get(api_url).status_code, 401)
-        for acct, expected in ((self.billing.user, 404), (self.user, 400)):
+        non_manager = self.member(User.objects.create_user(username='notice-reader', password='x'), self.company, 'member').user
+        for acct, expected in ((non_manager, 404), (self.user, 400)):
             self.client.force_login(acct)
             sess = self.client.session
             sess[AUTH_METHOD] = 'password_totp'
