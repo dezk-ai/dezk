@@ -1,5 +1,5 @@
 /* In-modal company announcements manager backed by /company/announcements/api/. */
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {notifyAnnouncementsChanged} from './announcements';
 import {InfoTip} from './info-tip';
 import {stamp} from './time';
@@ -35,6 +35,8 @@ type Payload = {
   has_previous: boolean;
   has_next: boolean;
   total: number;
+  filter?: FilterKey;
+  counts?: Record<FilterKey, number>;
   records: ManagedAnnouncement[];
 };
 type Draft = {
@@ -124,11 +126,17 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
   const [confirmAction, setConfirmAction] = useState<{id: string; revision: number; action: 'cancel' | 'end'; reason: string} | null>(null);
   const [confirmError, setConfirmError] = useState('');
 
-  const load = useCallback(async (pageNum?: number) => {
+  const attemptedRef = useRef(false);
+
+  const load = useCallback(async (pageNum?: number, nextFilter: FilterKey = 'all') => {
     setLoading(true);
     setLoadError('');
     try {
-      const target = pageNum && pageNum > 1 ? `${apiUrl}?page=${pageNum}` : apiUrl;
+      const params = new URLSearchParams();
+      if (nextFilter !== 'all') params.set('filter', nextFilter);
+      if (pageNum && pageNum > 1) params.set('page', String(pageNum));
+      const query = params.toString();
+      const target = query ? `${apiUrl}?${query}` : apiUrl;
       const response = await fetch(target, {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}});
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
@@ -144,8 +152,15 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
   }, [apiUrl]);
 
   useEffect(() => {
-    if (open && !data && !loading) void load();
-  }, [open, data, loading, load]);
+    if (!open) {
+      attemptedRef.current = false;
+      return;
+    }
+    if (!data && !loading && !loadError && !attemptedRef.current) {
+      attemptedRef.current = true;
+      void load(1, filter);
+    }
+  }, [open, data, loading, loadError, load, filter]);
 
   function openNew() {
     setDraft(emptyDraft());
@@ -176,7 +191,8 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
     if (!draft.reason.trim()) { setFormError('Enter a short reason for this change.'); return; }
     setBusy(true);
     try {
-      const response = await fetch(apiUrl, {
+      const target = filter !== 'all' ? `${apiUrl}?filter=${encodeURIComponent(filter)}` : apiUrl;
+      const response = await fetch(target, {
         method: 'POST',
         credentials: 'same-origin',
         headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf, Accept: 'application/json'},
@@ -220,7 +236,8 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
     }
     setBusy(true);
     try {
-      const response = await fetch(apiUrl, {
+      const target = filter !== 'all' ? `${apiUrl}?filter=${encodeURIComponent(filter)}` : apiUrl;
+      const response = await fetch(target, {
         method: 'POST',
         credentials: 'same-origin',
         headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf, Accept: 'application/json'},
@@ -259,14 +276,14 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
     {value: 168, label: 'Every seven days'},
   ];
   const records = data?.records ?? [];
-  const counts: Record<FilterKey, number> = {
-    all: records.length,
+  const counts: Record<FilterKey, number> = data?.counts ?? {
+    all: data?.total ?? records.length,
     active: records.filter(row => row.state === 'Active').length,
     upcoming: records.filter(row => row.state === 'Upcoming').length,
     draft: records.filter(row => row.state === 'Draft').length,
     ended: records.filter(row => row.state === 'Ended' || row.state === 'Cancelled').length,
   };
-  const filtered = records.filter(row => matchesFilter(row, filter));
+  const filtered = data?.counts ? records : records.filter(row => matchesFilter(row, filter));
   const selectedImportance = importanceChoices.find(choice => choice.value === draft?.importance)?.label ?? 'Information';
 
   return <div className="ann-manager">
@@ -281,7 +298,7 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
     {notice && <p className="ann-status" role="status">{notice}</p>}
     {loadError && <div className="ann-error" role="alert">
       <span>{loadError}</span>
-      <button type="button" className="secondary" onClick={() => void load()}>Retry</button>
+      <button type="button" className="secondary" onClick={() => void load(data?.page, filter)}>Retry</button>
     </div>}
 
     {draft && <form className="ann-editor" onSubmit={event => {
@@ -380,7 +397,7 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
         ['draft', 'Draft'],
         ['ended', 'Ended'],
       ] as const).map(([key, label]) => <button key={key} type="button" className="secondary ann-filter-btn"
-        aria-pressed={filter === key} onClick={() => setFilter(key)}>
+        aria-pressed={filter === key} onClick={() => { setFilter(key); void load(1, key); }}>
         {label} <span className="ann-filter-count">{counts[key]}</span>
       </button>)}
     </div>
@@ -443,10 +460,10 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
 
     {data && (data.has_previous || data.has_next) && <div className="ann-pager">
       <button type="button" className="secondary ann-compact-btn" disabled={!data.has_previous || loading}
-        onClick={() => void load(data.page - 1)}>Previous</button>
+        onClick={() => void load(data.page - 1, filter)}>Previous</button>
       <span className="muted small">Page {data.page}</span>
       <button type="button" className="secondary ann-compact-btn" disabled={!data.has_next || loading}
-        onClick={() => void load(data.page + 1)}>Next</button>
+        onClick={() => void load(data.page + 1, filter)}>Next</button>
     </div>}
   </div>;
 }

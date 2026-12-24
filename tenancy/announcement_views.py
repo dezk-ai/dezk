@@ -7,6 +7,7 @@ from uuid import UUID
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
+from django.db.models import Q
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -149,11 +150,26 @@ def _manage(request, page):
     return render(request, page.template, context, status=status)
 
 
-def _serialize_company_announcements(request, member, context_key, *, page_num=None):
-    rows = Announcement.objects.filter(organization_id=member.organization_id).order_by('-created_at')
-    total = rows.count()
-    listed = Paginator(rows, 25).get_page(page_num)
+ANNOUNCEMENT_FILTERS = ('all', 'active', 'upcoming', 'draft', 'ended')
+
+
+def _serialize_company_announcements(request, member, context_key, *, page_num=None, filter_key='all'):
+    base = Announcement.objects.filter(organization_id=member.organization_id).order_by('-created_at')
     now = timezone.now()
+    ended_q = Q(cancelled_at__isnull=False) | Q(published=True, ends_at__lte=now)
+    draft_q = Q(cancelled_at__isnull=True, published=False)
+    upcoming_q = Q(cancelled_at__isnull=True, published=True, ends_at__gt=now, starts_at__gt=now)
+    active_q = Q(cancelled_at__isnull=True, published=True, ends_at__gt=now, starts_at__lte=now)
+    counts = {
+        'all': base.count(),
+        'active': base.filter(active_q).count(),
+        'upcoming': base.filter(upcoming_q).count(),
+        'draft': base.filter(draft_q).count(),
+        'ended': base.filter(ended_q).count(),
+    }
+    predicates = {'active': active_q, 'upcoming': upcoming_q, 'draft': draft_q, 'ended': ended_q}
+    rows = base.filter(predicates[filter_key]) if filter_key in predicates else base
+    listed = Paginator(rows, 25).get_page(page_num)
     records = [{
         'id': str(row.pk),
         'title': row.title,
@@ -183,7 +199,9 @@ def _serialize_company_announcements(request, member, context_key, *, page_num=N
         'page': listed.number,
         'has_previous': listed.has_previous(),
         'has_next': listed.has_next(),
-        'total': total,
+        'total': counts['all'],
+        'filter': filter_key,
+        'counts': counts,
         'records': records,
     }
 
@@ -195,10 +213,15 @@ def company_manage_api(request):
         return JsonResponse({'error': 'signed-out'}, status=401)
     member = service.manager(selected(request))
     context_key = service.bound('member:' + str(member.pk))
+    filter_key = request.GET.get('filter', 'all')
+    if filter_key not in ANNOUNCEMENT_FILTERS:
+        return JsonResponse({'error': 'Unknown announcement filter.'}, status=400)
     if request.method == 'GET':
-        if set(request.GET) - {'page'}:
+        if set(request.GET) - {'page', 'filter'}:
             return JsonResponse({'error': 'Unknown announcement selectors.'}, status=400)
-        return JsonResponse(_serialize_company_announcements(request, member, context_key, page_num=request.GET.get('page')))
+        return JsonResponse(_serialize_company_announcements(
+            request, member, context_key, page_num=request.GET.get('page'), filter_key=filter_key,
+        ))
     try:
         data = json.loads(request.body)
     except (ValueError, UnicodeDecodeError):
@@ -216,7 +239,10 @@ def company_manage_api(request):
     raw_id = data.get('id')
     notice_id = _uuid(raw_id) if raw_id else None
     try:
-        expected_revision = int(data.get('revision', 0)) if notice_id is not None else 0
+        raw_revision = data.get('revision', 0) if notice_id is not None else 0
+        if isinstance(raw_revision, bool) or not isinstance(raw_revision, (int, str)):
+            return JsonResponse({'error': 'Invalid announcement revision.'}, status=400)
+        expected_revision = int(raw_revision)
         values = {name: data.get(name) for name in service.FIELDS}
         if 'popup' in data:
             values['popup'] = bool(data.get('popup'))
@@ -228,10 +254,14 @@ def company_manage_api(request):
             expected_revision=expected_revision,
             values=values,
         )
-    except (ValidationError, ValueError) as exc:
+    except (ValidationError, ValueError, TypeError) as exc:
         error = ' '.join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
         return JsonResponse({'error': error}, status=400)
-    return JsonResponse({'ok': True, 'saved_id': str(row.pk), **_serialize_company_announcements(request, member, context_key)})
+    return JsonResponse({
+        'ok': True,
+        'saved_id': str(row.pk),
+        **_serialize_company_announcements(request, member, context_key, filter_key=filter_key),
+    })
 
 
 @never_cache

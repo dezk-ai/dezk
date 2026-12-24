@@ -1734,7 +1734,6 @@ test('drawers follow the hash route and close with Escape without losing the con
   // The desktop app and What's new are on the Help and about page. docs/editions.md (amendment of 2026-11-26): the
   // desktop app is an extension's entry of the page's slot, which an extension's shell offers.
   await page.locator('#account-row-help').click();
-  await expect(page.locator('#account-page-help .account-action').first()).toHaveAttribute('href', '/updates/?client=standalone');
   await expect(page.locator('#account-page-help').getByRole('link', {name: /What's new/})).toHaveAttribute('href', '/updates/?client=standalone');
   await page.locator('#scrim').click({position: {x: 40, y: 300}});
   await expect(page.locator('#account')).toBeHidden();
@@ -12721,7 +12720,7 @@ test('Issue #218: the Account pane shows the identity block and five rows, and n
   await expect(accountRows(page).locator('.account-row-label')).toHaveText(ACCOUNT_ROWS);
 });
 
-test('Issue #218: each Account row opens its page, and back or Escape returns to the list', async ({page}) => {
+test('Issue #218: each Account row opens its page on desktop, and Escape closes the modal', async ({page}) => {
   await startAccount(page);
   await openAccount(page);
   for (const [index, id] of ACCOUNT_PAGE_IDS.entries()) {
@@ -12736,6 +12735,23 @@ test('Issue #218: each Account row opens its page, and back or Escape returns to
   // Escape closes the desktop modal directly.
   await page.keyboard.press('Escape');
   await expect(page.locator('#account')).toBeHidden();
+});
+
+test('Issue #218: on a phone, Back and Escape return from an Account page to the list', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await startAccount(page);
+  await openAccount(page);
+  await page.locator('#account-row-appearance').click();
+  await expect(page.locator('#account-page-appearance')).toBeVisible();
+  await expect(page.locator('#account .account-list')).toBeHidden();
+  await page.locator('#account-page-appearance .account-back').click();
+  await expect(page.locator('#account .account-list')).toBeVisible();
+  await expect(page.locator('#account-row-appearance')).toBeFocused();
+  await page.locator('#account-row-privacy').click();
+  await expect(page.locator('#account-page-privacy')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#account .account-list')).toBeVisible();
+  await expect(page.locator('#account-row-privacy')).toBeFocused();
 });
 
 test('Issue #218: a link to the People tab opens it', async ({page}) => {
