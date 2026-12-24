@@ -175,11 +175,15 @@ function PageFrame({src = FRAME, init, className = 'page-frame', sized = true, t
     };
     frame.addEventListener('load', loaded);
     window.addEventListener('message', message);
+    const themeObserver = src === FRAME ? new MutationObserver(() => {
+      if (sent && loads === 1) frame.contentWindow?.postMessage({type: 'page-theme', ...themeTokens()}, '*');
+    }) : null;
+    themeObserver?.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
     // A frame that loaded before this listener said ready to no one and waits;
     // it answers this ping with ready again. One that has not loaded drops it.
     frame.contentWindow?.postMessage({type: 'page-ping'}, '*');
-    return () => { window.clearTimeout(deadline); frame.removeEventListener('load', loaded); window.removeEventListener('message', message); };
-  }, [init, attempt]);
+    return () => { window.clearTimeout(deadline); themeObserver?.disconnect(); frame.removeEventListener('load', loaded); window.removeEventListener('message', message); };
+  }, [init, attempt, src]);
   return <>
     {startup === 'loading' && <p className="muted file-preview-note" role="status">Opening page…</p>}
     {startup === 'late' && <p className="muted file-preview-note" role="status">The page did not start. <button type="button" className="quiet small-button" onClick={() => setAttempt(value => value + 1)}>Try again to open {title}</button> Or open Source.</p>}

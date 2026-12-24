@@ -26,14 +26,23 @@ class Boundary extends Component<{children: ReactNode}, {failed: boolean}> {
   render() { return this.state.failed ? null : this.props.children; }
 }
 
+const applied = new Set<string>();
+
 function theme(tokens: unknown, scheme: unknown) {
+  const next = new Set<string>();
   if (tokens && typeof tokens === 'object') {
     for (const [name, value] of Object.entries(tokens as Record<string, unknown>)) {
       if (TOKENS.test(name) && typeof value === 'string' && value.length <= 200 && !/[;{}<>]/.test(value)) {
         document.documentElement.style.setProperty(name, value);
+        next.add(name);
       }
     }
   }
+  for (const name of applied) {
+    if (!next.has(name)) document.documentElement.style.removeProperty(name);
+  }
+  applied.clear();
+  for (const name of next) applied.add(name);
   document.documentElement.style.colorScheme = scheme === 'light' ? 'light' : 'dark';
 }
 
@@ -60,7 +69,11 @@ for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChan
 }
 
 window.addEventListener('message', event => {
-  if (started || event.source !== parent) return;
+  if (event.source !== parent) return;
+  if (started) {
+    if (event.data?.type === 'page-theme') theme(event.data.tokens, event.data.scheme);
+    return;
+  }
   // The chat asks again when its listener came after this frame's first ready.
   if (event.data?.type === 'page-ping') { parent.postMessage({type: 'page-ready'}, '*'); return; }
   if (event.data?.type !== 'page-init') return;

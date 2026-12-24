@@ -13360,8 +13360,9 @@ for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', '
     return {surface: hex('--surface'), text: hex('--text'), accent: hex('--accent')};
   });
   const svg = await drawing(image);
-  // Node fill, label colour and node border come from the scheme's tokens.
+  // Node fill, label colour, node border, and rounded node rules come from the scheme's tokens.
   for (const colour of [tokens.surface, tokens.text, tokens.accent]) expect(svg.styles.toLowerCase()).toContain(colour);
+  expect(svg.styles).toMatch(/rx:\s*8px/);
   if (theme === 'graphite') {
     // A scheme change draws again in the new colours.
     await page.evaluate(() => {document.documentElement.dataset.theme = 'daylight';});

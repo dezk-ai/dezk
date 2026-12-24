@@ -566,18 +566,43 @@ function palette(root: HTMLElement): Palette {
   const probe = element('span');
   probe.style.display = 'none';
   root.appendChild(probe);
+  const computedRoot = getComputedStyle(root);
   const read = (token: string, fallback: string) => {
-    probe.style.color = fallback; probe.style.color = `var(${token}, ${fallback})`;
-    const rgb = getComputedStyle(probe).color.match(/[\d.]+/g)?.slice(0, 3).map(Number) ?? [0, 0, 0];
-    return '#' + rgb.map(value => Math.round(value).toString(16).padStart(2, '0')).join('');
+    const raw = computedRoot.getPropertyValue(token).trim();
+    probe.style.color = raw ? `var(${token})` : fallback;
+    const color = getComputedStyle(probe).color;
+    const nums = color.match(/[\d.]+/g)?.slice(0, 3).map(Number) ?? [0, 0, 0];
+    const scaled = color.startsWith('color(srgb') ? nums.map(v => v * 255) : nums;
+    return '#' + scaled.map(value => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0')).join('');
   };
-  const value = {background: read('--panel', '#ffffff'), surface: read('--surface', '#f2f2f2'),
-    surfaceActive: read('--surface-active', '#e6e6e6'), text: read('--text', '#111111'), muted: read('--muted', '#666666'),
-    line: read('--line', '#cccccc'), accent: read('--accent', '#0b6bcb'), onAccent: read('--on-accent', '#ffffff'),
-    dark: getComputedStyle(document.documentElement).colorScheme.includes('dark')};
+  const surface = read('--surface', '#f2f2f2');
+  const surfaceActive = read('--surface-active', '#e6e6e6');
+  const value = {background: read('--panel', '#ffffff'), surface,
+    surfaceActive, text: read('--text', '#111111'), muted: read('--muted', '#666666'),
+    line: read('--line', '#cccccc'), lineSoft: read('--line-soft', '#e5e5e5'), accent: read('--accent', '#0b6bcb'),
+    accentBg: read('--appearance-accent-tint', surfaceActive),
+    onAccent: read('--on-accent', '#ffffff'),
+    series: [
+      read('--accent', '#0b6bcb'),
+      read('--stale', '#d97706'),
+      read('--bot-violet-fg', '#7c3aed'),
+      read('--bot-green-fg', '#15803d'),
+      read('--bot-rose-fg', '#be185d'),
+      read('--bot-olive-fg', '#65a30d'),
+    ],
+    seriesBg: [
+      read('--appearance-accent-tint', surfaceActive),
+      read('--appearance-warning-tint', surfaceActive),
+      read('--bot-violet-bg', '#efe9fa'),
+      read('--bot-green-bg', '#e4f4e8'),
+      read('--bot-rose-bg', '#fae6ef'),
+      read('--bot-olive-bg', '#edf2dc'),
+    ],
+    dark: documentElementDark()};
   probe.remove();
   return value;
 }
+const documentElementDark = () => getComputedStyle(document.documentElement).colorScheme.includes('dark');
 
 function picture(drawn: import('./mermaid-entry').Drawing, key: string) {
   const image = element('img', 'md-diagram-image');
