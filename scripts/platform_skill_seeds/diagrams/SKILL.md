@@ -1,7 +1,7 @@
 ---
 name: diagrams
 description: "Use when the member asks for a diagram, flowchart, process map, org chart, swimlane, timeline or labelled picture. Draws it in the chat, or as a checked image and an editable slide for documents and decks."
-version: 1.4.6
+version: 1.5.0
 author: Agent Platform
 license: MIT
 metadata:
@@ -34,7 +34,7 @@ A chat diagram cannot go into a Word file, a PDF or a deck. For those, use the h
 ## A diagram file
 
 Copy `diagrams.py` with `execute_code`; never retype it.
-Set `names = ["diagrams.py"]`, `target = "/run/workspace/home/diagrams"`, `save_as = {}`, and `tool = "attached_skills.view"` if read via that tool, then run this cell unchanged (if it prints `Stop:`, stop and do not substitute):
+Set `names = ["diagrams.py", "diagram_render.py"]`, `target = "/run/workspace/home/diagrams"`, `save_as = {}`, and `tool = "attached_skills.view"` if read via that tool, then run this cell unchanged (if it prints `Stop:`, stop and do not substitute):
 
 ```python
 from hermes_tools import copy_skill_files, host_read
@@ -47,8 +47,8 @@ except Exception as error:
 print(f"Stop: {result['error']}" if result.get("error") else result)
 ```
 
-If this fails, say that the helper could not be copied, and do not write a substitute.
-Do not read `diagrams.py` itself; this page says all you need to use it.
+If this fails, say that the helpers could not be copied, and do not write a substitute.
+Do not read `diagrams.py` or `diagram_render.py` themselves; this page says all you need to use them.
 Run `python3 /run/workspace/home/diagrams/diagrams.py setup`, and add `--pptx` when the member wants an editable slide. It installs only what is missing and changes no installed package. Do not run `pip install` yourself.
 
 Your instructions list your Diagrams folder, such as `/run/workspace/home/diagrams/contract-desk`.
@@ -56,13 +56,22 @@ Build the diagram at the top of the Diagrams folder with a readable name, such a
 Keep the spec, the grid, pictures and any rebuild in its `records/` folder.
 Write the spec as JSON with `write_file`, then run `python3 /run/workspace/home/diagrams/diagrams.py --input <Diagrams folder>/records/spec.json --output <Diagrams folder>/hiring-process`, and add `--pptx` for an editable PowerPoint slide.
 It writes `name.svg` and `name.png` (and `name.pptx`); it never overwrites a file.
-Every spec has `kind`, an optional `title` and an optional `theme`: `clean` (default), `classic`, `modern` or `warm`, the same themes as the documents skill.
-- `flowchart`: `nodes` and `edges`, and `direction` `TB` (top to bottom, default) or `LR`. A node is `{"id":"fit","label":"In scope?","shape":"diamond"}`; shapes are `box`, `round`, `diamond` for a decision, and `pill` for a start or end. An edge is `{"from":"fit","to":"quote","label":"Yes"}`. A line back to an earlier step is drawn round the side.
+Every spec has `kind`, an optional `title`, an optional `theme`: `clean` (default), `classic`, `modern`, `warm`, `editorial` or `slate-dark`, and an optional `background`: `light`, `dark` or `transparent`.
+- `flowchart`: `nodes` and `edges`, and `direction` `TB` (top to bottom, default) or `LR`. A node is `{"id":"fit","label":"In scope?","shape":"diamond","tone":"amber"}`; shapes are `box`, `round`, `diamond` for a decision, `pill` for a start or end, `database` for storage and `external` for a third-party service. Tones are `neutral`, `blue`, `teal`, `green`, `amber`, `coral` and `violet`. An edge is `{"from":"fit","to":"quote","label":"Yes","style":"solid"}` (`style` can be `dashed`). A line back to an earlier step is drawn round the side.
 - `swimlane`: as a flowchart, with `lanes` `[{"id":"ap","label":"Accounts payable"}]` and a `lane` on each node.
+- `architecture`: `zones` `[{"id":"api","label":"API Tier","tone":"blue"}]`, `nodes` (each with a `zone`), `edges`, and `direction` `TB` or `LR`.
+- `cycle`: `steps` `[{"label":"Observe","note":"Collect signals","tone":"blue"}]` (3 to 8 steps around a loop).
+- `matrix`: `x_axis` `{"left":"Low effort","right":"High effort","label":"Effort"}`, `y_axis` `{"bottom":"Low impact","top":"High impact","label":"Impact"}`, and 4 `quadrants` with `position` `tl`, `tr`, `bl`, `br`, `label`, optional `items` and `tone`.
 - `org`: one person at the top; each edge goes from a manager to one report. Put the role in a node's `note`.
 - `timeline`: `events` `[{"date":"30 Nov","label":"Lease approved","detail":"optional"}]`, in date order.
 A node can have a short `note` under its label. At most 80 nodes; split a larger diagram into two.
 - `labelled`: a picture with labels that point at its parts. See the next section.
+
+## Choosing the right diagram format
+
+- **Fenced `mermaid` in chat**: quick flowcharts, sequence diagrams, Gantt charts or timelines shown inline with zero build step.
+- **`diagrams.py` (SVG + PNG + optional `.pptx`)**: executive-ready architecture maps, cycles, 2x2 matrices, swimlanes, labelled schematics, or any figure going into Word, PDF or a slide deck.
+- **Interactive `.page.json` (`dashboard` skill)**: live filters, side-by-side comparisons, animated or clickable step-through visual explainers using custom React SVG with `page-kit` `--pk-*` theme tokens.
 
 ## A labelled picture
 

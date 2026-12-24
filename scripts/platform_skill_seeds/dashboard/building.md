@@ -37,6 +37,15 @@ These props are not the props of other chart or UI libraries:
 Use React state for what the member changes on the page, such as a tab, a filter or a calculator input.
 Add a chart only when the data has a time or a category to compare.
 
+## Interactive visual explainers and custom diagrams
+
+When the member asks for an interactive visual explainer, clickable system walk-through or animated concept diagram beside the chat, render inline React SVG inside `Page`/`Section` alongside `Tabs`, `Toggle` or step-selector buttons.
+Always style SVG fills, strokes and text using the host `page-kit` CSS variables so light and dark themes stay harmonious and high contrast:
+- Backgrounds and card borders: `var(--pk-bg)`, `var(--pk-surface)`, `var(--pk-surface-alt)`, `var(--pk-border)`
+- Text and hierarchy: `var(--pk-text)`, `var(--pk-muted)`, `var(--pk-accent)`, `var(--pk-accent-soft)`
+- Semantic series fill + border + accent triples: `var(--pk-s0)`..`var(--pk-s6)` with translucent backgrounds `var(--pk-s0-bg)`..`var(--pk-s6-bg)`
+Never hardcode `#FFFFFF`, `#000000` or raw hex palettes inside inline SVGs, and pair `stroke` with `var(--pk-s*)` and `fill` with `var(--pk-s*-bg)` when grouping related components.
+
 ## Build results
 
 `python3 pages/page.py build <Pages folder>/<slug>` checks the folder and writes `<Pages folder>/<slug>/<slug>.page.json`.
