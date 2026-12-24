@@ -330,6 +330,8 @@ class BootstrapTests(TestCase):
         from unittest import mock
         from workspaces.model_endpoint import OPENAI_API_BASE
         from .models import ModelAccessPolicy, ModelKey, ModelProviderKey
+        from workspaces.speech_transcription import FAILURES
+        from . import voice_settings
         from .voice_settings import dictation_endpoint
         admin = Membership.objects.get(pk=self.member.pk)
         settings_of = lambda **body: self.client.post(reverse('company-voice-settings'), json.dumps(body),
@@ -446,6 +448,10 @@ class BootstrapTests(TestCase):
             self.assertEqual(send().status_code, 424)
             self.assertEqual([(record['outcome'], record.get('failure')) for record in records],
                              [('reserved', None), ('failed', 'key-refused'), ('reserved', None), ('unknown', None)])
+            # Each failure class of the registry has its own sentence, for a clip and for the company voice.
+            for texts in (voice_settings.FAILURE_TEXT, voice_settings.SPEAK_FAILURE_TEXT):
+                self.assertEqual((set(texts), len(set(texts.values()))), (set(FAILURES), len(FAILURES)))
+                self.assertIn('out of credit', texts['credit-exhausted'])
             # Each record of a clip names the same fields, so an edition's composer reads one shape.
             self.assertEqual({frozenset(record) for record in records}, {frozenset(records[0])})
             self.assertIn('text_chars', records[0])

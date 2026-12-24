@@ -68,6 +68,8 @@ FAILURE_TEXT = {
     'provider-error': 'The speech service had a problem. Try again, or type your message.',
     'malformed': 'The speech service gave an answer that Dezk cannot read. Try again, or type your message.',
     'busy': 'Dictation is busy. Try again in a moment, or type your message.',
+    'credit-exhausted': 'The speech service account is out of credit. Ask your company administrator to add credit, or type your message.',
+    'rate-limited': 'The speech service has too many requests now. Wait a moment and try again, or type your message.',
 }
 # The status of a provider failure: a proxy in front of Dezk (such as Cloudflare) replaces the body of a 502 or 504
 # with its own page, and the member then sees no reason; a 424 keeps the plain sentence.
@@ -85,6 +87,8 @@ SPEAK_FAILURE_TEXT = {
     'provider-error': 'The company voice had a problem. Try again.',
     'malformed': 'The company voice gave audio that Dezk cannot play. Ask your company administrator to check the voice settings.',
     'busy': 'The company voice is busy. Try again in a moment.',
+    'credit-exhausted': 'The company voice account is out of credit. Ask your company administrator to add credit.',
+    'rate-limited': 'The company voice has too many requests now. Wait a moment and try again.',
 }
 # The registry's answer to `speak` comes within the provider deadline, as for a clip.
 SPEAK_WAIT = TRANSCRIBE_WAIT
