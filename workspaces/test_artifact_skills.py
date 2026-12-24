@@ -614,7 +614,15 @@ class ArtifactSkillsTests(unittest.TestCase):
                     {'kind': 'org', 'nodes': [{'id': 'a', 'label': 'A'}, {'id': 'b', 'label': 'B'}], 'edges': []},
                     {'kind': 'swimlane', 'lanes': [{'id': 'x', 'label': 'X'}, {'id': 'y', 'label': 'Y'}],
                      'nodes': [{'id': 'a', 'label': 'A', 'lane': 'z'}]},
-                    {'kind': 'timeline', 'events': [{'date': '1 May', 'label': 'Only one'}]}):
+                    {'kind': 'timeline', 'events': [{'date': '1 May', 'label': 'Only one'}]},
+                    {'kind': 'architecture', 'zones': [{'id': 'z', 'label': 'App'}],
+                     'nodes': [{'id': 'a', 'label': 'API', 'zone': 'missing'}], 'edges': []},
+                    {'kind': 'cycle', 'steps': [{'label': 'One'}, {'label': 'Two'}]},
+                    {'kind': 'matrix', 'x_axis': {'left': 'Low', 'right': 'High'},
+                     'y_axis': {'bottom': 'Slow', 'top': 'Fast'},
+                     'quadrants': [{'position': 'tl', 'label': 'A'}]},
+                    {'kind': 'flowchart', 'theme': 'editorial', 'background': 'sepia',
+                     'nodes': [{'id': 'a', 'label': 'A'}]}):
             with self.subTest(diagram=bad), self.assertRaises(ValueError):
                 diagram(bad)
         # Setup pins each installed package, so pip's target folder gets no newer copy of one.
@@ -733,6 +741,38 @@ class ArtifactSkillsTests(unittest.TestCase):
                 plain = {**lanes, 'kind': 'flowchart', 'nodes': [{k: v for k, v in n.items() if k != 'lane'} for n in lanes['nodes']]}
                 plain.pop('lanes')
                 self.assertEqual(build(plain, Path(folder) / 'invoice-flow')['problems'], [])
+                arch = {'kind': 'architecture', 'title': 'Service layout', 'theme': 'editorial',
+                        'zones': [{'id': 'edge', 'label': 'Ingress', 'tone': 'blue'},
+                                  {'id': 'core', 'label': 'Services', 'tone': 'teal'},
+                                  {'id': 'store', 'label': 'Storage', 'tone': 'neutral'}],
+                        'nodes': [{'id': 'ext', 'label': 'Partner API', 'zone': 'edge', 'shape': 'external', 'tone': 'amber'},
+                                  {'id': 'gw', 'label': 'API Gateway', 'zone': 'edge', 'shape': 'round', 'tone': 'blue'},
+                                  {'id': 'svc', 'label': 'Worker Core', 'zone': 'core', 'tone': 'teal', 'note': 'async'},
+                                  {'id': 'db', 'label': 'Ledger DB', 'zone': 'store', 'shape': 'database', 'tone': 'green'}],
+                        'edges': [{'from': 'ext', 'to': 'gw', 'label': 'TLS', 'style': 'dashed'},
+                                  {'from': 'gw', 'to': 'svc', 'label': 'gRPC'},
+                                  {'from': 'svc', 'to': 'db', 'label': 'SQL'}]}
+                arch_out = build(arch, Path(folder) / 'arch', slide=True)
+                self.assertEqual(arch_out['problems'], [])
+                self.assertIn('stroke-dasharray', Path(arch_out['svg']).read_text())
+                cycle = {'kind': 'cycle', 'title': 'Loop', 'theme': 'slate-dark', 'steps': [
+                    {'label': 'Observe', 'tone': 'blue'}, {'label': 'Plan', 'tone': 'teal'},
+                    {'label': 'Act', 'tone': 'green'}, {'label': 'Review', 'tone': 'violet'}]}
+                self.assertEqual(build(cycle, Path(folder) / 'cycle', slide=True)['problems'], [])
+                matrix = {'kind': 'matrix', 'title': 'Priorities', 'theme': 'editorial',
+                          'x_axis': {'left': 'Low effort', 'right': 'High effort', 'label': 'Effort'},
+                          'y_axis': {'bottom': 'Low impact', 'top': 'High impact', 'label': 'Impact'},
+                          'quadrants': [
+                              {'position': 'tl', 'label': 'Quick wins', 'items': ['Cache hot reads'], 'tone': 'green'},
+                              {'position': 'tr', 'label': 'Major bets', 'items': ['Multi-region failover'], 'tone': 'blue'},
+                              {'position': 'bl', 'label': 'Fill-ins', 'items': ['Clean old logs'], 'tone': 'neutral'},
+                              {'position': 'br', 'label': 'Defer', 'items': ['Custom fork'], 'tone': 'amber'}]}
+                self.assertEqual(build(matrix, Path(folder) / 'matrix', slide=True)['problems'], [])
+                from PIL import Image
+                trans = build({**cycle, 'background': 'transparent'}, Path(folder) / 'cycle-trans')
+                self.assertEqual(trans['problems'], [])
+                with Image.open(trans['png']) as trans_im:
+                    self.assertEqual(trans_im.mode, 'RGBA')
                 # Labels on a picture sit beside it in the order of their targets, so no leader crosses another.
                 from PIL import Image
                 Image.new('RGB', (400, 300), (230, 230, 240)).save(Path(folder) / 'picture.png')

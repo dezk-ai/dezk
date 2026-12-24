@@ -1,4 +1,4 @@
-"""Lay out a flowchart, swimlane, org chart or timeline, and write it as SVG, PNG and an editable slide.
+"""Lay out a flowchart, swimlane, org chart, timeline, architecture, cycle or matrix, and write SVG, PNG and PPTX.
 
 python3 diagrams.py setup [--pptx]
 python3 diagrams.py grid picture.png --output grid.png   (a numbered grid, to read where each part is)
@@ -6,146 +6,160 @@ python3 diagrams.py --input spec.json --output folder/name [--pptx]
 writes name.svg and name.png (and name.pptx), and prints what it wrote and any layout problems.
 """
 import argparse
+import importlib.util
 import json
+import math
 import os
 import re
 import sys
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 
-THEMES = {
-    'clean': {'accent': '1F4E79', 'soft': 'E8EEF5', 'text': '222222', 'muted': '5A6270', 'line': '8A94A3'},
-    'classic': {'accent': '7A1F2B', 'soft': 'F4ECEC', 'text': '1E1E1E', 'muted': '5F5A58', 'line': '9A8F8C'},
-    'modern': {'accent': '0F766E', 'soft': 'E6F4F2', 'text': '1F2933', 'muted': '52606D', 'line': '8696A0'},
-    'warm': {'accent': 'B45309', 'soft': 'FDF3E7', 'text': '292524', 'muted': '6B5E55', 'line': 'A1938A'},
-}
-SHAPES = ('box', 'round', 'diamond', 'pill')
-KINDS = ('flowchart', 'swimlane', 'org', 'timeline', 'labelled')
-HOME = Path('/run/workspace/home')
-PIC_W, PIC_H, COL_W, COL_GAP, MAX_CALLOUTS = 480.0, 600.0, 190.0, 40.0, 30
-FONT = 'Liberation Sans'
-FONT_FILES = ('/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
-              '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf',
-              '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
-SIZE, LINE, CHAR = 14, 18, 7.4      # font size, line height and average character width, in points
-NODE_W, NODE_H, GAP_X, GAP_Y, PAD = 168, 60, 44, 56, 24
-MAX_NODES, MAX_EDGES, MAX_LABEL = 80, 160, 120
+def _load_render():
+    spec = importlib.util.spec_from_file_location('diagram_render', Path(__file__).resolve().with_name('diagram_render.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def _text(value, limit, name, empty=False):
-    if type(value) is not str or len(value) > limit or not (empty or value.strip()):
-        raise ValueError(f'invalid {name}')
-    return value.strip()
+_R = _load_render()
+BACKGROUNDS, CHAR, DARK_ACCENTS, FONT, FONT_FILES = _R.BACKGROUNDS, _R.CHAR, _R.DARK_ACCENTS, _R.FONT, _R.FONT_FILES
+GAP_X, GAP_Y, HOME, KINDS, LINE = _R.GAP_X, _R.GAP_Y, _R.HOME, _R.KINDS, _R.LINE
+MAX_EDGES, MAX_LABEL, MAX_NODES, MAX_NODE_W, NODE_H, NODE_W, PAD = (
+    _R.MAX_EDGES, _R.MAX_LABEL, _R.MAX_NODES, _R.MAX_NODE_W, _R.NODE_H, _R.NODE_W, _R.PAD)
+SHAPES, SIZE, THEMES, TONES = _R.SHAPES, _R.SIZE, _R.THEMES, _R.TONES
+_label_segment, _labelled_files, _labelled_spec, _resolve_theme, _text, _tone_arg, _wrap = (
+    _R._label_segment, _R._labelled_files, _R._labelled_spec, _R._resolve_theme, _R._text, _R._tone_arg, _R._wrap)
+grid, png, pptx, svg = _R.grid, _R.png, _R.pptx, _R.svg
 
 
 def checked(value):
     if type(value) is not dict or value.get('kind') not in KINDS:
         raise ValueError('kind must be ' + ', '.join(KINDS))
-    allowed = {'kind', 'title', 'theme', 'direction', 'nodes', 'edges', 'lanes', 'events', 'image', 'labels'}
+    kind = value['kind']
+    extra_keys = {'flowchart': {'direction', 'nodes', 'edges'}, 'org': {'direction', 'nodes', 'edges'},
+                  'swimlane': {'direction', 'nodes', 'edges', 'lanes'}, 'architecture': {'direction', 'nodes', 'edges', 'zones'},
+                  'timeline': {'events'}, 'labelled': {'image', 'labels'}, 'cycle': {'steps'},
+                  'matrix': {'x_axis', 'y_axis', 'quadrants'}}
+    allowed = {'kind', 'title', 'theme', 'background'} | extra_keys[kind]
     if not set(value) <= allowed:
         raise ValueError('a diagram takes ' + ', '.join(sorted(allowed)))
-    theme = value.get('theme', 'clean')
+    theme, bg = value.get('theme', 'clean'), value.get('background')
     if theme not in THEMES:
         raise ValueError('theme must be ' + ', '.join(THEMES))
-    spec = {'kind': value['kind'], 'title': _text(value.get('title', ''), 200, 'title', empty=True),
-            'theme': THEMES[theme], 'direction': value.get('direction', 'TB')}
+    if bg is not None and bg not in BACKGROUNDS:
+        raise ValueError('background must be ' + ', '.join(BACKGROUNDS))
+    spec = {'kind': kind, 'title': _text(value.get('title', ''), 200, 'title', empty=True),
+            'theme': _resolve_theme(theme, bg), 'direction': value.get('direction', 'TB')}
     if spec['direction'] not in ('TB', 'LR'):
         raise ValueError('direction is TB (top to bottom) or LR (left to right)')
-    if spec['kind'] == 'labelled':
+    if kind == 'labelled':
         return _labelled_spec(value, spec)
-    if spec['kind'] == 'timeline':
+    if kind == 'timeline':
         events = value.get('events')
-        if type(events) is not list or not 2 <= len(events) <= 30:
-            raise ValueError('a timeline needs 2 to 30 events')
-        spec['events'] = []
-        for event in events:
-            if type(event) is not dict or not {'date', 'label'} <= set(event) <= {'date', 'label', 'detail'}:
-                raise ValueError('each event has a date, a label and an optional detail')
-            spec['events'].append({'date': _text(event['date'], 40, 'date'), 'label': _text(event['label'], MAX_LABEL, 'label'),
-                                   'detail': _text(event.get('detail', ''), 160, 'detail', empty=True)})
+        if type(events) is not list or not 2 <= len(events) <= 30 or any(
+                type(e) is not dict or not {'date', 'label'} <= set(e) <= {'date', 'label', 'detail'} for e in events):
+            raise ValueError('a timeline needs 2 to 30 events with date, label and optional detail')
+        spec['events'] = [{'date': _text(e['date'], 40, 'date'), 'label': _text(e['label'], MAX_LABEL, 'label'),
+                           'detail': _text(e.get('detail', ''), 160, 'detail', empty=True)} for e in events]
+        return spec
+    if kind == 'cycle':
+        steps = value.get('steps')
+        if type(steps) is not list or not 3 <= len(steps) <= 8 or any(
+                type(s) is not dict or not {'label'} <= set(s) <= {'label', 'note', 'tone'} for s in steps):
+            raise ValueError('a cycle needs 3 to 8 steps with label and optional note and tone')
+        spec['steps'] = [{'label': _text(s['label'], MAX_LABEL, 'step label'), 'note': _text(s.get('note', ''), 60, 'note', empty=True),
+                          'tone': _tone_arg(s)} for s in steps]
+        return spec
+    if kind == 'matrix':
+        axes = {}
+        for k, ends in (('x_axis', ('left', 'right')), ('y_axis', ('bottom', 'top'))):
+            ax = value.get(k)
+            if type(ax) is not dict or not set(ends) <= set(ax) <= set(ends) | {'label'}:
+                raise ValueError(f'{k} needs {" and ".join(ends)} and optional label')
+            axes[k] = {**{e: _text(ax[e], 40, f'{k} {e}') for e in ends}, 'label': _text(ax.get('label', ''), 50, f'{k} label', empty=True)}
+        quads, qmap = value.get('quadrants'), {}
+        if type(quads) is not list or len(quads) != 4:
+            raise ValueError('a matrix needs 4 quadrants (tl, tr, bl, br)')
+        for q in quads:
+            if type(q) is not dict or not {'position', 'label'} <= set(q) <= {'position', 'label', 'items', 'tone'}:
+                raise ValueError('each quadrant needs position, label and optional items and tone')
+            pos, items = q.get('position'), q.get('items', [])
+            if pos not in ('tl', 'tr', 'bl', 'br') or pos in qmap or type(items) is not list or len(items) > 6:
+                raise ValueError('quadrants need unique tl/tr/bl/br positions and at most 6 items')
+            qmap[pos] = {'position': pos, 'label': _text(q['label'], 60, 'quadrant label'),
+                         'items': [_text(it, 80, 'quadrant item') for it in items], 'tone': _tone_arg(q)}
+        spec.update(x_axis=axes['x_axis'], y_axis=axes['y_axis'], quadrants=[qmap[p] for p in ('tl', 'tr', 'bl', 'br')])
         return spec
     nodes, edges = value.get('nodes'), value.get('edges', [])
-    if type(nodes) is not list or not 1 <= len(nodes) <= MAX_NODES:
-        raise ValueError(f'a diagram needs 1 to {MAX_NODES} nodes')
-    if type(edges) is not list or len(edges) > MAX_EDGES:
-        raise ValueError(f'a diagram takes at most {MAX_EDGES} edges')
-    lanes = value.get('lanes', [])
-    if spec['kind'] == 'swimlane':
-        if type(lanes) is not list or not 2 <= len(lanes) <= 8 or any(
-                type(lane) is not dict or set(lane) != {'id', 'label'} for lane in lanes):
-            raise ValueError('a swimlane needs 2 to 8 lanes, each with an id and a label')
-        lanes = [{'id': _text(lane['id'], 40, 'lane id'), 'label': _text(lane['label'], 60, 'lane label')} for lane in lanes]
-    lane_ids = {lane['id'] for lane in lanes}
-    seen = {}
-    for node in nodes:
-        keys = {'id', 'label', 'shape', 'lane', 'note'}
-        if type(node) is not dict or not {'id', 'label'} <= set(node) <= keys:
-            raise ValueError('each node has an id and a label, and an optional shape, lane and note')
-        node_id = _text(node['id'], 40, 'node id')
-        if node_id in seen:
-            raise ValueError(f'node id {node_id!r} is used twice')
-        shape = node.get('shape', 'box')
-        if shape not in SHAPES:
-            raise ValueError('shape must be ' + ', '.join(SHAPES))
-        lane = node.get('lane')
-        if spec['kind'] == 'swimlane' and lane not in lane_ids:
-            raise ValueError(f'node {node_id!r} needs a lane from the lanes list')
-        seen[node_id] = {'id': node_id, 'label': _text(node['label'], MAX_LABEL, 'label'), 'shape': shape, 'lane': lane,
-                         'note': _text(node.get('note', ''), 60, 'note', empty=True)}
+    if type(nodes) is not list or not 1 <= len(nodes) <= MAX_NODES or type(edges) is not list or len(edges) > MAX_EDGES:
+        raise ValueError(f'a diagram needs 1 to {MAX_NODES} nodes and at most {MAX_EDGES} edges')
+    lanes, zones = value.get('lanes', []), value.get('zones', [])
+    if kind == 'swimlane':
+        if type(lanes) is not list or not 2 <= len(lanes) <= 8 or any(type(l) is not dict or set(l) != {'id', 'label'} for l in lanes):
+            raise ValueError('a swimlane needs 2 to 8 lanes with id and label')
+        lanes = [{'id': _text(l['id'], 40, 'lane id'), 'label': _text(l['label'], 60, 'lane label')} for l in lanes]
+    if kind == 'architecture':
+        if type(zones) is not list or not 1 <= len(zones) <= 8:
+            raise ValueError('an architecture diagram needs 1 to 8 zones')
+        zlist, zseen = [], set()
+        for z in zones:
+            if type(z) is not dict or not {'id', 'label'} <= set(z) <= {'id', 'label', 'tone'}:
+                raise ValueError('each zone needs id, label and optional tone')
+            zid = _text(z['id'], 40, 'zone id')
+            if zid in zseen:
+                raise ValueError(f'zone id {zid!r} is used twice')
+            zseen.add(zid)
+            zlist.append({'id': zid, 'label': _text(z['label'], 60, 'zone label'), 'tone': _tone_arg(z)})
+        zones = zlist
+    lane_ids, zone_ids, seen = {l['id'] for l in lanes}, {z['id'] for z in zones}, {}
+    for n in nodes:
+        if type(n) is not dict or not {'id', 'label'} <= set(n) <= {'id', 'label', 'shape', 'lane', 'zone', 'note', 'tone'}:
+            raise ValueError('each node needs id, label and optional shape, lane, zone, note and tone')
+        nid, shape, lane, zone = _text(n['id'], 40, 'node id'), n.get('shape', 'box'), n.get('lane'), n.get('zone')
+        if nid in seen or shape not in SHAPES:
+            raise ValueError(f'invalid or duplicate node {nid!r}')
+        if (kind == 'swimlane' and lane not in lane_ids) or (kind == 'architecture' and zone not in zone_ids):
+            raise ValueError(f'node {nid!r} needs a valid lane or zone')
+        seen[nid] = {'id': nid, 'label': _text(n['label'], MAX_LABEL, 'label'), 'shape': shape, 'lane': lane, 'zone': zone,
+                     'tone': _tone_arg(n), 'note': _text(n.get('note', ''), 60, 'note', empty=True)}
     links = []
-    for edge in edges:
-        if type(edge) is not dict or not {'from', 'to'} <= set(edge) <= {'from', 'to', 'label'}:
-            raise ValueError('each edge has from, to and an optional label')
-        if edge['from'] not in seen or edge['to'] not in seen or edge['from'] == edge['to']:
-            raise ValueError(f"edge {edge.get('from')!r} -> {edge.get('to')!r} must join two different nodes")
-        links.append({'from': edge['from'], 'to': edge['to'], 'label': _text(edge.get('label', ''), 40, 'edge label', empty=True)})
-    if spec['kind'] == 'org':
+    for e in edges:
+        if type(e) is not dict or not {'from', 'to'} <= set(e) <= {'from', 'to', 'label', 'style'}:
+            raise ValueError('each edge needs from, to and optional label and style')
+        if e['from'] not in seen or e['to'] not in seen or e['from'] == e['to'] or e.get('style', 'solid') not in ('solid', 'dashed'):
+            raise ValueError(f"invalid edge {e.get('from')!r} -> {e.get('to')!r}")
+        links.append({'from': e['from'], 'to': e['to'], 'style': e.get('style', 'solid'),
+                      'label': _text(e.get('label', ''), 40, 'edge label', empty=True)})
+    if kind == 'org':
         parents = {}
         for link in links:
             if link['to'] in parents:
                 raise ValueError(f"{link['to']!r} has two managers; an org chart is a tree")
             parents[link['to']] = link['from']
-        roots = [n for n in seen if n not in parents]
-        if len(roots) != 1:
+        if len([n for n in seen if n not in parents]) != 1:
             raise ValueError('an org chart needs exactly one person at the top')
-        node = None
-        for start in seen:  # Each chain upward reaches the top, so there is no loop.
+        for start in seen:
             node, steps = start, 0
             while node in parents and steps <= len(seen):
                 node, steps = parents[node], steps + 1
             if steps > len(seen):
                 raise ValueError('an org chart cannot have a loop')
-    spec.update(nodes=list(seen.values()), edges=links, lanes=lanes)
+    spec.update(nodes=list(seen.values()), edges=links, lanes=lanes, zones=zones)
     return spec
 
 
-def _wrap(text, width):
-    """Lines of at most `width` points at the average character width."""
-    per = max(4, int(width / CHAR))
-    lines, line = [], ''
-    for word in text.split():
-        while len(word) > per:
-            if line:
-                lines.append(line)
-                line = ''
-            lines.append(word[:per - 1] + '-')
-            word = word[per - 1:]
-        if line and len(line) + 1 + len(word) > per:
-            lines.append(line)
-            line = word
-        else:
-            line = (line + ' ' + word).strip()
-    if line:
-        lines.append(line)
-    return lines or ['']
-
-
 def _sizes(node):
-    inner = NODE_W - (36 if node['shape'] == 'diamond' else 20)
+    shape = node['shape']
+    note = node.get('note', '')
+    want_label = len(node['label']) * CHAR + (44 if shape == 'diamond' else 28)
+    want_note = (len(note) * 6.2 + 28) if note else 0
+    want = min(MAX_NODE_W, max(NODE_W, want_label, want_note))
+    inner = want - (36 if shape == 'diamond' else 22)
     lines = _wrap(node['label'], inner)
-    height = max(NODE_H, len(lines) * LINE + (28 if node['shape'] != 'diamond' else 44) + (14 if node['note'] else 0))
-    width = NODE_W if node['shape'] != 'diamond' else NODE_W + 24
+    extra = 44 if shape == 'diamond' else (36 if shape == 'database' else 28)
+    height = max(NODE_H, len(lines) * LINE + extra + (16 if note else 0))
+    width = want if shape != 'diamond' else min(MAX_NODE_W + 24, want + 24)
     return width, height, lines
 
 
@@ -249,21 +263,182 @@ def _routes(edges, where, layer, back, across, bands):
                 channel = edge_of + 6 + 14 * channels
             route = [(ca, a1), (ca, after), (channel, after), (channel, before), (target, before), (target, b0)]
         points = [point(c, m) for c, m in route]
-        out.append({'points': points, 'arrow': True, 'label': edge['label'], 'ends': (edge['from'], edge['to'])})
+        out.append({'points': points, 'arrow': True, 'label': edge['label'], 'ends': (edge['from'], edge['to']),
+                    'style': edge.get('style', 'solid')})
     return out
+
+
+def _point_in_box(x, y, box, margin=2):
+    return (box['x'] - margin <= x <= box['x'] + box['w'] + margin
+            and box['y'] - margin <= y <= box['y'] + box['h'] + margin)
+
+
+def _clip_segment_end(p_in, p_out, box, margin=2):
+    """Binary-search along segment [p_in -> p_out] to find point just outside `box` + `margin`."""
+    lo, hi = 0.0, 1.0
+    for _ in range(18):
+        mid = (lo + hi) / 2
+        mx = p_in[0] + (p_out[0] - p_in[0]) * mid
+        my = p_in[1] + (p_out[1] - p_in[1]) * mid
+        if _point_in_box(mx, my, box, margin):
+            lo = mid
+        else:
+            hi = mid
+    return (p_in[0] + (p_out[0] - p_in[0]) * hi, p_in[1] + (p_out[1] - p_in[1]) * hi)
+
+
+def _trim_arc(pts, start_box, end_box):
+    """Keep only the portion of sampled curve `pts` outside start_box and end_box."""
+    outside = [i for i, (x, y) in enumerate(pts)
+               if not _point_in_box(x, y, start_box, 2) and not _point_in_box(x, y, end_box, 2)]
+    if not outside:
+        return [pts[0], pts[-1]]
+    i0, i1 = outside[0], outside[-1]
+    out = []
+    if i0 > 0:
+        out.append(_clip_segment_end(pts[i0 - 1], pts[i0], start_box, 2))
+    out.extend(pts[i0:i1 + 1])
+    if i1 < len(pts) - 1:
+        out.append(_clip_segment_end(pts[i1 + 1], pts[i1], end_box, 2))
+    return out if len(out) >= 2 else [pts[0], pts[-1]]
+
+
+def _layout_cycle(spec, top, problems):
+    steps, n = spec['steps'], len(spec['steps'])
+    sizes = [_sizes({'label': s['label'], 'shape': 'round', 'note': s['note']}) for s in steps]
+    mw, mh = max(w for w, _, _ in sizes), max(h for _, h, _ in sizes)
+    sep = max(1.0, 2 * math.sin(math.pi / n))
+    rx, ry = max(160.0, (mw + 54) / sep, n * (mw + 40) / (2 * math.pi)), max(130.0, (mh + 48) / sep, n * (mh + 36) / (2 * math.pi))
+    ang = [-math.pi / 2 + 2 * math.pi * i / n for i in range(n)]
+    for _ in range(4):
+        cx0, cy0 = PAD + rx + mw / 2, top + ry + mh / 2
+        rects = [(cx0 + rx * math.cos(a) - sizes[i][0] / 2, cy0 + ry * math.sin(a) - sizes[i][1] / 2, sizes[i][0], sizes[i][1])
+                 for i, a in enumerate(ang)]
+        if not any(rects[i][0] - 24 < rects[j][0] + rects[j][2] and rects[j][0] - 24 < rects[i][0] + rects[i][2]
+                   and rects[i][1] - 24 < rects[j][1] + rects[j][3] and rects[j][1] - 24 < rects[i][1] + rects[i][3]
+                   for i in range(n) for j in range(i + 1, n)):
+            break
+        rx, ry = rx * 1.18, ry * 1.18
+    cx, cy = PAD + rx + mw / 2 + 12, top + ry + mh / 2 + 12
+    boxes, lines = [], []
+    for i, (step, (w, h, text), a) in enumerate(zip(steps, sizes, ang, strict=True)):
+        if len(text) > 4:
+            problems.append({'problem': 'a long label; shorten it', 'node': f'step_{i + 1}'})
+        boxes.append({'id': f'step_{i}', 'x': cx + rx * math.cos(a) - w / 2, 'y': cy + ry * math.sin(a) - h / 2,
+                      'w': w, 'h': h, 'lines': text, 'shape': 'round', 'note': step['note'], 'tone': step['tone'], 'kind': 'node'})
+    for i in range(n):
+        j, t0 = (i + 1) % n, ang[i]
+        t1 = t0 + 2 * math.pi / n
+        pts = _trim_arc([(cx + rx * math.cos(t0 + (t1 - t0) * k / 18), cy + ry * math.sin(t0 + (t1 - t0) * k / 18))
+                         for k in range(19)], boxes[i], boxes[j])
+        ma = (t0 + t1) / 2
+        lines.append({'points': pts, 'arrow': True, 'label': '', 'ends': (boxes[i]['id'], boxes[j]['id']),
+                      'style': 'solid', 'arc': (cx + rx * 1.06 * math.cos(ma), cy + ry * 1.06 * math.sin(ma))})
+    return {'width': max(b['x'] + b['w'] for b in boxes) + PAD + 12,
+            'height': max(b['y'] + b['h'] for b in boxes) + PAD + 12,
+            'boxes': boxes, 'lines': lines, 'bands': [], 'labels': [], 'problems': problems, 'top': top}
+
+
+def _layout_matrix(spec, top, problems):
+    xa, ya, col_w, gutter = spec['x_axis'], spec['y_axis'], 270, 16
+    wrapped = []
+    for q in spec['quadrants']:
+        tl = _wrap(q['label'], col_w - 36)
+        it = [('• ' if idx == 0 else '  ') + p for item in q['items'] for idx, p in enumerate(_wrap(item, col_w - 48))]
+        wrapped.append((q, tl, it))
+    row_h = max([156] + [38 + len(tl) * (LINE + 2) + len(it) * LINE for _, tl, it in wrapped])
+    y_col = max(110, int(max(len(ya['top']), len(ya['bottom']), len(ya['label'])) * 7.0) + 28)
+    gx, gy = PAD + y_col, top + 34
+    slots = {'tl': (gx, gy), 'tr': (gx + col_w + gutter, gy), 'bl': (gx, gy + row_h + gutter), 'br': (gx + col_w + gutter, gy + row_h + gutter)}
+    boxes = [{'id': q['position'], 'x': slots[q['position']][0], 'y': slots[q['position']][1], 'w': col_w, 'h': row_h,
+              'lines': tl, 'items': it, 'shape': 'round', 'tone': q['tone'], 'kind': 'quadrant'} for q, tl, it in wrapped]
+    vx, hy = gx + col_w + gutter / 2, gy + row_h + gutter / 2
+    lines = [{'points': [(gx - 8, hy), (gx + col_w * 2 + gutter + 8, hy)], 'arrow': True, 'label': '', 'ends': (), 'style': 'solid', 'axis': True},
+             {'points': [(vx, gy + row_h * 2 + gutter + 8), (vx, gy - 8)], 'arrow': True, 'label': '', 'ends': (), 'style': 'solid', 'axis': True}]
+    labels = [{'x': gx, 'y': gy + row_h * 2 + gutter + 28, 'text': xa['left'], 'anchor': 'start', 'muted': True},
+              {'x': gx + col_w * 2 + gutter, 'y': gy + row_h * 2 + gutter + 28, 'text': xa['right'], 'anchor': 'end', 'muted': True},
+              {'x': gx - 14, 'y': gy + 16, 'text': ya['top'], 'anchor': 'end', 'muted': True},
+              {'x': gx - 14, 'y': gy + row_h * 2 + gutter - 4, 'text': ya['bottom'], 'anchor': 'end', 'muted': True}]
+    if xa['label']:
+        labels.append({'x': vx, 'y': gy + row_h * 2 + gutter + 48, 'text': xa['label'], 'anchor': 'middle', 'muted': False})
+    if ya['label']:
+        labels.append({'x': gx - 14, 'y': hy + 4, 'text': ya['label'], 'anchor': 'end', 'muted': False})
+    return {'width': gx + col_w * 2 + gutter + PAD + 12,
+            'height': gy + row_h * 2 + gutter + (64 if xa['label'] else 44) + PAD,
+            'boxes': boxes, 'lines': lines, 'bands': [], 'labels': labels, 'problems': problems, 'top': top}
+
+
+def _layout_architecture(spec, nodes, edges, size, top, across):
+    zones = spec['zones']
+    by_zone = {z['id']: [n for n in nodes if n['zone'] == z['id']] for z in zones}
+    global_layer, layer_zone, next_idx = {}, {}, 0
+    for zone in zones:
+        znodes = by_zone[zone['id']]
+        if not znodes:
+            continue
+        zids = {n['id'] for n in znodes}
+        zlayer, _ = _layers(znodes, [e for e in edges if e['from'] in zids and e['to'] in zids])
+        for sub in sorted(set(zlayer.values())):
+            for nid in zlayer:
+                if zlayer[nid] == sub:
+                    global_layer[nid] = next_idx
+            layer_zone[next_idx] = zone['id']
+            next_idx += 1
+    ordered = _order(global_layer, edges, nodes)
+    zone_rows = {z['id']: [] for z in zones}
+    for k in sorted(ordered):
+        zone_rows[layer_zone[k]].append((k, ordered[k]))
+    _, back = _layers(nodes, edges)
+    position, bands, inner_pad, header_h = {}, [], 22, 34
+    # Main axis steps between zones; cross axis centres every sub-row across the zone span.
+    m_i, c_i = (0, 1) if across else (1, 0)
+    gap_m, gap_c = (GAP_X, GAP_Y) if across else (GAP_Y, GAP_X)
+    cross_max = max([sum(size[n][c_i] for n in row) + gap_c * (len(row) - 1)
+                     for z in zones for _, row in zone_rows[z['id']]] + [NODE_H if across else NODE_W])
+    cursor = PAD if across else (top + 8)
+    for zone in zones:
+        z0 = cursor
+        cursor += inner_pad if across else header_h
+        rows = zone_rows[zone['id']]
+        if not rows:
+            cursor += 80 if across else 40
+        else:
+            for ri, (_, row) in enumerate(rows):
+                thick = max(size[n][m_i] for n in row)
+                total = sum(size[n][c_i] for n in row) + gap_c * (len(row) - 1)
+                c_at = (top + header_h if across else PAD + inner_pad) + (cross_max - total) / 2
+                for n in row:
+                    w, h, _ = size[n]
+                    m_pos = cursor + (thick - (w if across else h)) / 2
+                    position[n] = (m_pos, c_at) if across else (c_at, m_pos)
+                    c_at += (h if across else w) + gap_c
+                cursor += thick + (gap_m if ri < len(rows) - 1 else inner_pad)
+        if across:
+            bands.append({'x': z0, 'y': top, 'w': cursor - z0, 'h': header_h + cross_max + inner_pad,
+                          'label': zone['label'], 'tone': zone['tone'], 'header': 'center', 'shade': True})
+            cursor += GAP_X + 14
+        else:
+            bands.append({'x': PAD, 'y': z0, 'w': cross_max + inner_pad * 2, 'h': cursor - z0,
+                          'label': zone['label'], 'tone': zone['tone'], 'header': 'left', 'shade': True})
+            cursor += GAP_Y + 12
+    return position, bands, global_layer, back
 
 
 def layout(spec):
     """Boxes, lines and labels in points, with the problems that the member would see."""
     problems = []
     boxes, lines, bands, labels = [], [], [], []
-    top = PAD + (34 if spec['title'] else 0) + (44 if spec['kind'] == 'swimlane' else 16 if spec['kind'] == 'flowchart' else 0)
+    top = PAD + (34 if spec['title'] else 0) + (44 if spec['kind'] == 'swimlane' else 16 if spec['kind'] in ('flowchart', 'architecture') else 0)
+    if spec['kind'] == 'cycle':
+        return _layout_cycle(spec, top, problems)
+    if spec['kind'] == 'matrix':
+        return _layout_matrix(spec, top, problems)
     if spec['kind'] == 'timeline':
         events = spec['events']
         step = 150
         width = PAD * 2 + step * (len(events) - 1) + 140
         axis = top + 150
-        lines.append({'points': [(PAD, axis), (width - PAD, axis)], 'arrow': True, 'label': ''})
+        lines.append({'points': [(PAD, axis), (width - PAD, axis)], 'arrow': True, 'label': '', 'style': 'solid'})
         for i, event in enumerate(events):
             x = PAD + 70 + i * step
             above = i % 2 == 0
@@ -273,7 +448,7 @@ def layout(spec):
             y = axis - 24 - h if above else axis + 24
             boxes.append({'x': x - 68, 'y': y, 'w': 136, 'h': h, 'lines': text, 'detail': detail, 'shape': 'round',
                           'title': event['date'], 'kind': 'event'})
-            lines.append({'points': [(x, axis), (x, y + (h if above else 0))], 'arrow': False, 'label': ''})
+            lines.append({'points': [(x, axis), (x, y + (h if above else 0))], 'arrow': False, 'label': '', 'style': 'solid'})
             if len(text) > 4:
                 problems.append({'problem': 'a long label', 'node': event['label'][:40]})
         height = axis + 170
@@ -290,23 +465,26 @@ def layout(spec):
         for edge in edges:
             children[edge['from']].append(edge['to'])
         root = next(n for n in children if all(n != e['to'] for e in edges))
-        depth, x_of, cursor = {}, {}, [0.0]
+        depth, cx_of, cursor = {}, {}, [0.0]
 
         def place(node, d):
             depth[node] = d
             kids = children[node]
             if not kids:
-                x_of[node] = cursor[0]
-                cursor[0] += NODE_W + GAP_X
+                w = size[node][0]
+                cx_of[node] = cursor[0] + w / 2
+                cursor[0] += w + GAP_X
                 return
             for kid in kids:
                 place(kid, d + 1)
-            x_of[node] = (x_of[kids[0]] + x_of[kids[-1]]) / 2
+            cx_of[node] = (cx_of[kids[0]] + cx_of[kids[-1]]) / 2
         place(root, 0)
         layer = depth
         row_h = max(size[n][1] for n in children) + GAP_Y
-        position = {n: (PAD + x_of[n], top + depth[n] * row_h) for n in children}
+        position = {n: (PAD + cx_of[n] - size[n][0] / 2, top + depth[n] * row_h) for n in children}
         back = set()
+    elif spec['kind'] == 'architecture':
+        position, bands, layer, back = _layout_architecture(spec, nodes, edges, size, top, across)
     else:
         layer, back = _layers(nodes, edges)
         rows = _order(layer, edges, nodes)
@@ -319,8 +497,9 @@ def layout(spec):
             for key, row in rows.items():
                 for n in row:
                     groups.setdefault((key, lane_index[lane_of[n]]), []).append(n)
-            width_of = {i: max([len(group) for (key, lane), group in groups.items() if lane == i] + [1])
-                        * (NODE_W + GAP_X) + 30 for i in lane_index.values()}
+            width_of = {i: max([sum(size[n][0] for n in group) + GAP_X * (len(group) - 1)
+                                for (key, lane), group in groups.items() if lane == i] + [NODE_W]) + 44
+                        for i in lane_index.values()}
             lane_x, at = {}, PAD
             for i in sorted(width_of):
                 lane_x[i] = at
@@ -340,7 +519,7 @@ def layout(spec):
             for lane in spec['lanes']:
                 i = lane_index[lane['id']]
                 bands.append({'x': lane_x[i], 'y': top - 40, 'w': width_of[i], 'h': span - top + 40,
-                              'label': lane['label'], 'shade': i % 2 == 0})
+                              'label': lane['label'], 'shade': i % 2 == 0, 'header': 'center'})
         else:
             thick = {key: max(size[n][0 if across else 1] for n in row) for key, row in rows.items()}
             offset, at = {}, 0.0
@@ -363,7 +542,7 @@ def layout(spec):
         x, y = position[node['id']]
         w, h, text = size[node['id']]
         boxes.append({'id': node['id'], 'x': x, 'y': y, 'w': w, 'h': h, 'lines': text, 'shape': node['shape'],
-                      'note': node['note'], 'kind': 'node'})
+                      'note': node['note'], 'tone': node.get('tone'), 'kind': 'node'})
     where = {box['id']: box for box in boxes}
     if spec['kind'] == 'org':
         for edge in edges:
@@ -371,7 +550,7 @@ def layout(spec):
             start, end = (a['x'] + a['w'] / 2, a['y'] + a['h']), (b['x'] + b['w'] / 2, b['y'])
             middle = start[1] + GAP_Y / 2
             lines.append({'points': [start, (start[0], middle), (end[0], middle), end], 'arrow': False,
-                          'label': edge['label'], 'ends': (edge['from'], edge['to'])})
+                          'label': edge['label'], 'ends': (edge['from'], edge['to']), 'style': edge.get('style', 'solid')})
     else:
         lines += _routes(edges, where, layer, back, across, bands)
     for i, one in enumerate(boxes):
@@ -398,430 +577,6 @@ def layout(spec):
         problems.append({'problem': 'the diagram is very large; split it into two, or use fewer steps'})
     return {'width': right, 'height': bottom, 'boxes': boxes, 'lines': lines, 'bands': bands, 'labels': labels,
             'problems': problems, 'top': top}
-
-
-def _label_segment(points):
-    """Where a line's label sits: the channel of a routed line, or the crossing of an elbow."""
-    return (points[2], points[3]) if len(points) == 6 else (points[1], points[2])
-
-
-def _diamond(box):
-    x, y, w, h = box['x'], box['y'], box['w'], box['h']
-    return [(x + w / 2, y), (x + w, y + h / 2), (x + w / 2, y + h), (x, y + h / 2)]
-
-
-def svg(spec, drawn):
-    theme = spec['theme']
-    c = lambda key: '#' + theme[key]
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{drawn["width"]:.0f}" height="{drawn["height"]:.0f}" '
-           f'viewBox="0 0 {drawn["width"]:.0f} {drawn["height"]:.0f}" font-family="{FONT}, Arial, sans-serif" font-size="{SIZE}">',
-           '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">'
-           f'<path d="M0,0 L10,5 L0,10 z" fill="{c("line")}"/></marker></defs>',
-           '<rect width="100%" height="100%" fill="#FFFFFF"/>']
-    if spec['title']:
-        out.append(f'<text x="{PAD}" y="{PAD + 16}" font-size="20" font-weight="bold" fill="{c("accent")}">{escape(spec["title"])}</text>')
-    for band in drawn['bands']:
-        fill = c('soft') if band['shade'] else '#FFFFFF'
-        out.append(f'<rect x="{band["x"]:.1f}" y="{band["y"]:.1f}" width="{band["w"]:.1f}" height="{band["h"]:.1f}" '
-                   f'fill="{fill}" stroke="{c("line")}" stroke-width="0.6"/>')
-        out.append(f'<text x="{band["x"] + band["w"] / 2:.1f}" y="{band["y"] + 24:.1f}" text-anchor="middle" font-weight="bold" '
-                   f'fill="{c("muted")}">{escape(band["label"])}</text>')
-    for line in drawn['lines']:
-        points = ' '.join(f'{x:.1f},{y:.1f}' for x, y in line['points'])
-        marker = ' marker-end="url(#arrow)"' if line['arrow'] else ''
-        out.append(f'<polyline points="{points}" fill="none" stroke="{c("line")}" stroke-width="1.6"{marker}/>')
-        if line['label']:
-            (x1, y1), (x2, y2) = _label_segment(line['points'])
-            mx, my = (x1 + x2) / 2, (y1 + y2) / 2
-            width = len(line['label']) * CHAR * 0.86 + 10
-            out.append(f'<rect x="{mx - width / 2:.1f}" y="{my - 10:.1f}" width="{width:.1f}" height="18" fill="#FFFFFF"/>')
-            out.append(f'<text x="{mx:.1f}" y="{my + 4:.1f}" text-anchor="middle" font-size="12" fill="{c("muted")}">{escape(line["label"])}</text>')
-    for box in drawn['boxes']:
-        x, y, w, h = box['x'], box['y'], box['w'], box['h']
-        fill, stroke, ink = (c('accent'), c('accent'), '#FFFFFF') if box['shape'] == 'pill' else (c('soft'), c('accent'), c('text'))
-        if box['shape'] == 'diamond':
-            points = ' '.join(f'{px:.1f},{py:.1f}' for px, py in _diamond(box))
-            out.append(f'<polygon points="{points}" fill="#FFFFFF" stroke="{stroke}" stroke-width="1.6"/>')
-        else:
-            radius = {'box': 4, 'round': 12, 'pill': h / 2}[box['shape']]
-            out.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{radius:.1f}" fill="{fill}" '
-                       f'stroke="{stroke}" stroke-width="1.4"/>')
-        text = ([box['title']] if box.get('title') else []) + box['lines'] + box.get('detail', [])
-        start = y + h / 2 - (len(text) - 1) * LINE / 2 + 5 - (7 if box.get('note') else 0)
-        for i, line in enumerate(text):
-            bold = ' font-weight="bold"' if box.get('title') and i == 0 else ''
-            colour = c('muted') if i >= len(text) - len(box.get('detail', [])) and box.get('detail') else ink
-            out.append(f'<text x="{x + w / 2:.1f}" y="{start + i * LINE:.1f}" text-anchor="middle" fill="{colour}"{bold}>{escape(line)}</text>')
-        if box.get('note'):
-            out.append(f'<text x="{x + w / 2:.1f}" y="{y + h - 9:.1f}" text-anchor="middle" font-size="11" fill="{c("muted")}">{escape(box["note"])}</text>')
-    for label in drawn['labels']:
-        out.append(f'<text x="{label["x"]:.1f}" y="{label["y"]:.1f}" text-anchor="middle" font-size="12" font-weight="bold" '
-                   f'fill="{c("accent")}">{escape(label["text"])}</text>')
-    out.append('</svg>')
-    return '\n'.join(out)
-
-
-def png(spec, drawn, path, scale=2):
-    """The same drawing as a PNG, drawn with Pillow, for Word, PDF and vision_analyze."""
-    from PIL import Image, ImageDraw, ImageFont
-    theme = spec['theme']
-    rgb = lambda key: tuple(int(theme[key][i:i + 2], 16) for i in (0, 2, 4))
-    font_file = next((f for f in FONT_FILES if os.path.exists(f)), None)
-    font = (lambda size, bold=False: ImageFont.truetype(font_file.replace('Regular', 'Bold') if bold and 'Liberation' in font_file
-                                                         else font_file, int(size * scale))) if font_file else (lambda *a, **k: ImageFont.load_default())
-    image = Image.new('RGB', (int(drawn['width'] * scale), int(drawn['height'] * scale)), (255, 255, 255))
-    draw = ImageDraw.Draw(image)
-    s = lambda v: v * scale
-    if spec['title']:
-        draw.text((s(PAD), s(PAD)), spec['title'], font=font(20, True), fill=rgb('accent'))
-    for band in drawn['bands']:
-        draw.rectangle([s(band['x']), s(band['y']), s(band['x'] + band['w']), s(band['y'] + band['h'])],
-                       fill=rgb('soft') if band['shade'] else (255, 255, 255), outline=rgb('line'), width=1)
-        draw.text((s(band['x'] + band['w'] / 2), s(band['y'] + 18)), band['label'], font=font(SIZE, True), fill=rgb('muted'), anchor='mm')
-    for line in drawn['lines']:
-        points = [(s(x), s(y)) for x, y in line['points']]
-        draw.line(points, fill=rgb('line'), width=int(1.6 * scale), joint='curve')
-        if line['arrow']:
-            (x1, y1), (x2, y2) = points[-2], points[-1]
-            dx, dy = x2 - x1, y2 - y1
-            length = max(1e-6, (dx * dx + dy * dy) ** 0.5)
-            ux, uy = dx / length, dy / length
-            a = s(8)
-            draw.polygon([(x2, y2), (x2 - a * ux + a * 0.5 * uy, y2 - a * uy - a * 0.5 * ux),
-                          (x2 - a * ux - a * 0.5 * uy, y2 - a * uy + a * 0.5 * ux)], fill=rgb('line'))
-        if line['label']:
-            (x1, y1), (x2, y2) = _label_segment(line['points'])
-            mx, my = (x1 + x2) / 2, (y1 + y2) / 2
-            box = draw.textbbox((s(mx), s(my)), line['label'], font=font(12), anchor='mm')
-            draw.rectangle([box[0] - s(4), box[1] - s(2), box[2] + s(4), box[3] + s(2)], fill=(255, 255, 255))
-            draw.text((s(mx), s(my)), line['label'], font=font(12), fill=rgb('muted'), anchor='mm')
-    for box in drawn['boxes']:
-        x, y, w, h = box['x'], box['y'], box['w'], box['h']
-        pill = box['shape'] == 'pill'
-        if box['shape'] == 'diamond':
-            draw.polygon([(s(px), s(py)) for px, py in _diamond(box)], fill=(255, 255, 255), outline=rgb('accent'), width=int(1.6 * scale))
-        else:
-            radius = {'box': 4, 'round': 12, 'pill': h / 2}[box['shape']]
-            draw.rounded_rectangle([s(x), s(y), s(x + w), s(y + h)], radius=s(radius), fill=rgb('accent') if pill else rgb('soft'),
-                                   outline=rgb('accent'), width=int(1.4 * scale))
-        text = ([box['title']] if box.get('title') else []) + box['lines'] + box.get('detail', [])
-        start = y + h / 2 - (len(text) - 1) * LINE / 2 - (7 if box.get('note') else 0)
-        for i, line in enumerate(text):
-            detail = box.get('detail') and i >= len(text) - len(box['detail'])
-            colour = (255, 255, 255) if pill else rgb('muted') if detail else rgb('text')
-            draw.text((s(x + w / 2), s(start + i * LINE)), line, font=font(SIZE, bool(box.get('title')) and i == 0),
-                      fill=colour, anchor='mm')
-            if draw.textlength(line, font=font(SIZE)) > s(w - 8) and box['shape'] != 'diamond':
-                drawn['problems'].append({'problem': 'a label is wider than its box', 'text': line[:40]})
-        if box.get('note'):
-            draw.text((s(x + w / 2), s(y + h - 12)), box['note'], font=font(11), fill=rgb('muted'), anchor='mm')
-    for label in drawn['labels']:
-        draw.text((s(label['x']), s(label['y'] - 4)), label['text'], font=font(12, True), fill=rgb('accent'), anchor='mm')
-    image.save(path, optimize=True)
-
-
-def pptx(spec, drawn, path):
-    """An editable slide: each box is a shape and each line a connector, so the member can change it."""
-    from pptx import Presentation
-    from pptx.dml.color import RGBColor
-    from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
-    from pptx.util import Emu, Pt
-    theme = spec['theme']
-    rgb = lambda key: RGBColor.from_string(theme[key])
-    deck = Presentation()
-    ratio = drawn['width'] / drawn['height']
-    deck.slide_width = Emu(12192000)
-    deck.slide_height = Emu(int(min(12192000 / ratio, 12192000)))
-    slide = deck.slides.add_slide(deck.slide_layouts[6])
-    k = min(deck.slide_width / drawn['width'], deck.slide_height / drawn['height'])
-    e = lambda v: Emu(int(v * k))
-    if spec['title']:
-        frame = slide.shapes.add_textbox(e(PAD), e(PAD - 6), e(drawn['width'] - 2 * PAD), e(30)).text_frame
-        run = frame.paragraphs[0].add_run()
-        run.text, run.font.size, run.font.bold, run.font.color.rgb, run.font.name = spec['title'], Pt(18), True, rgb('accent'), FONT
-    for band in drawn['bands']:
-        shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, e(band['x']), e(band['y']), e(band['w']), e(band['h']))
-        shape.fill.solid()
-        shape.fill.fore_color.rgb = rgb('soft') if band['shade'] else RGBColor(255, 255, 255)
-        shape.line.color.rgb = rgb('line')
-        frame = shape.text_frame
-        frame.vertical_anchor = 1  # top
-        run = frame.paragraphs[0].add_run()
-        run.text, run.font.size, run.font.bold, run.font.color.rgb, run.font.name = band['label'], Pt(12), True, rgb('muted'), FONT
-    kinds = {'box': MSO_SHAPE.RECTANGLE, 'round': MSO_SHAPE.ROUNDED_RECTANGLE, 'pill': MSO_SHAPE.ROUNDED_RECTANGLE,
-             'diamond': MSO_SHAPE.DIAMOND}
-    for line in drawn['lines']:
-        for (x1, y1), (x2, y2) in zip(line['points'], line['points'][1:], strict=False):
-            connector = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, e(x1), e(y1), e(x2), e(y2))
-            connector.line.color.rgb, connector.line.width = rgb('line'), Pt(1.25)
-        if line['arrow']:
-            tail = connector.line._get_or_add_ln()
-            from pptx.oxml.ns import qn
-            from lxml import etree
-            end = etree.SubElement(tail, qn('a:tailEnd'))
-            end.set('type', 'triangle')
-        if line['label']:
-            (x1, y1), (x2, y2) = _label_segment(line['points'])
-            frame = slide.shapes.add_textbox(e((x1 + x2) / 2 - 60), e((y1 + y2) / 2 - 10), e(120), e(20)).text_frame
-            run = frame.paragraphs[0].add_run()
-            run.text, run.font.size, run.font.color.rgb, run.font.name = line['label'], Pt(10), rgb('muted'), FONT
-            frame.paragraphs[0].alignment = 2  # centre
-    for box in drawn['boxes']:
-        shape = slide.shapes.add_shape(kinds[box['shape']], e(box['x']), e(box['y']), e(box['w']), e(box['h']))
-        shape.fill.solid()
-        shape.fill.fore_color.rgb = rgb('accent') if box['shape'] == 'pill' else (
-            RGBColor(255, 255, 255) if box['shape'] == 'diamond' else rgb('soft'))
-        shape.line.color.rgb = rgb('accent')
-        frame = shape.text_frame
-        frame.word_wrap = True
-        text = ([box['title']] if box.get('title') else []) + [' '.join(box['lines'])] + (
-            [' '.join(box['detail'])] if box.get('detail') else []) + ([box['note']] if box.get('note') else [])
-        for i, value in enumerate(text):
-            paragraph = frame.paragraphs[0] if i == 0 else frame.add_paragraph()
-            paragraph.alignment = 2
-            run = paragraph.add_run()
-            run.text, run.font.size, run.font.name = value, Pt(11 if i else 12), FONT
-            run.font.bold = bool(box.get('title')) and i == 0
-            run.font.color.rgb = RGBColor(255, 255, 255) if box['shape'] == 'pill' else rgb('text')
-    deck.save(path)
-    return len(deck.slides)
-
-
-def _labelled_spec(value, spec):
-    """A picture and the labels that point at its parts, each at a fraction of its width and height."""
-    found = Path(_text(value.get('image', ''), 500, 'image'))
-    if not found.is_absolute():
-        found = HOME / found
-    try:
-        found = found.resolve(strict=True)
-    except OSError:
-        raise ValueError(f"picture not found: {value.get('image')}") from None
-    if (HOME.exists() and HOME.resolve() not in found.parents) or not found.is_file() or found.stat().st_size > 10 * 1024 * 1024:
-        raise ValueError('the picture must be a file of at most 10 MiB in your workspace home')
-    if found.suffix.lower() not in ('.png', '.jpg', '.jpeg', '.svg'):
-        raise ValueError('the picture must be PNG, JPEG or SVG')
-    labels = value.get('labels')
-    if type(labels) is not list or not 1 <= len(labels) <= MAX_CALLOUTS:
-        raise ValueError(f'a labelled picture needs 1 to {MAX_CALLOUTS} labels')
-    spec['image'], spec['labels'] = str(found), []
-    # Haiku once drew a cell with its names written into the SVG, then moved each
-    # name by hand and spent the turn's four vision_analyze pictures on it. Words belong in labels.
-    spec['worded'] = found.suffix.lower() == '.svg' and re.search(rb'<text[\s>]', found.read_bytes()) is not None
-    for label in labels:
-        if type(label) is not dict or not {'text', 'x', 'y'} <= set(label) <= {'text', 'x', 'y', 'side'}:
-            raise ValueError('each label has text, x and y, and an optional side')
-        for axis in ('x', 'y'):
-            if type(label[axis]) not in (int, float) or not 0 <= label[axis] <= 1:
-                raise ValueError('x and y are fractions of the picture, from 0 (left or top) to 1 (right or bottom)')
-        if label.get('side', 'auto') not in ('auto', 'left', 'right'):
-            raise ValueError('side is left or right')
-        spec['labels'].append({'text': _text(label['text'], 60, 'label'), 'x': float(label['x']), 'y': float(label['y']),
-                               'side': label.get('side', 'auto')})
-    return spec
-
-
-def _picture(path):
-    """The picture as an RGB image; an SVG is printed by LibreOffice and rendered by pypdfium2."""
-    from PIL import Image
-    if not path.lower().endswith('.svg'):
-        image = Image.open(path)
-        image.load()
-        return image.convert('RGBA').convert('RGB') if image.mode in ('P', 'LA', 'RGBA') else image.convert('RGB')
-    import shutil
-    import subprocess
-    import tempfile
-    office = shutil.which('soffice') or shutil.which('libreoffice')
-    if office is None:
-        raise ValueError('an SVG picture needs LibreOffice (soffice); give a PNG instead')
-    import pypdfium2
-    with tempfile.TemporaryDirectory() as folder:
-        done = subprocess.run([office, f'-env:UserInstallation=file://{folder}/profile', '--headless', '--norestore',
-                               '--convert-to', 'pdf', '--outdir', folder, path], capture_output=True, text=True, timeout=120)
-        pdf = Path(folder) / (Path(path).stem + '.pdf')
-        if done.returncode != 0 or not pdf.is_file():
-            raise ValueError('LibreOffice could not render the SVG picture')
-        document = pypdfium2.PdfDocument(str(pdf))
-        page = document[0]
-        width, _ = page.get_size()
-        image = page.render(scale=1200 / max(width, 1)).to_pil().convert('RGB')
-        page.close()
-        document.close()
-    # LibreOffice prints the SVG on a page; keep only what was drawn.
-    from PIL import ImageChops
-    box = ImageChops.difference(image, Image.new('RGB', image.size, (255, 255, 255))).getbbox()
-    return image.crop(box) if box else image
-
-
-def _labelled_layout(spec, picture):
-    """Labels in a column on each side, in the order of their targets, with leader lines that do not cross."""
-    width, height = picture.size
-    scale = min(PIC_W / width, PIC_H / height)
-    pw, ph = width * scale, height * scale
-    top = PAD + (34 if spec['title'] else 0) + 10
-    px = PAD + COL_W + COL_GAP
-    problems, placed = [], []
-    if spec.get('worded'):
-        problems.append({'problem': 'the SVG picture has its own words; if you drew it, draw it again with no '
-                                    'text, and give every name as a label'})
-    sides = {'left': [], 'right': []}
-    for label in spec['labels']:
-        side = label['side'] if label['side'] != 'auto' else ('left' if label['x'] < 0.5 else 'right')
-        sides[side].append(label)
-    for side, items in sides.items():
-        items.sort(key=lambda item: item['y'])
-        boxes = []
-        for item in items:
-            lines = _wrap(item['text'], COL_W - 8)
-            h = len(lines) * LINE
-            want = top + item['y'] * ph - h / 2
-            y = max(want, boxes[-1]['y'] + boxes[-1]['h'] + 8) if boxes else want
-            boxes.append({'item': item, 'lines': lines, 'y': y, 'h': h})
-        floor = top + ph + 24
-        for i in range(len(boxes) - 1, -1, -1):  # Push back up a column that runs past the picture.
-            limit = floor if i == len(boxes) - 1 else boxes[i + 1]['y'] - 8
-            if boxes[i]['y'] + boxes[i]['h'] > limit:
-                boxes[i]['y'] = limit - boxes[i]['h']
-        if boxes and boxes[0]['y'] < top - 24:
-            problems.append({'problem': f'too many labels on the {side}; move some to the other side', 'side': side})
-        for box in boxes:
-            item = box['item']
-            tx, ty = px + item['x'] * pw, top + item['y'] * ph
-            middle = box['y'] + box['h'] / 2
-            if side == 'left':
-                edge, elbow = PAD + COL_W + 4, px - 6
-            else:
-                edge, elbow = px + pw + COL_GAP - 4, px + pw + 6
-            placed.append({'side': side, 'lines': box['lines'], 'x': PAD if side == 'left' else px + pw + COL_GAP,
-                           'y': box['y'], 'h': box['h'], 'points': [(edge, middle), (elbow, middle), (tx, ty)],
-                           'target': (tx, ty)})
-    for i, one in enumerate(placed):  # A leader that crosses another one points the reader at the wrong part.
-        for other in placed[i + 1:]:
-            if _crosses(one['points'][1:], other['points'][1:]):
-                problems.append({'problem': 'two leader lines cross; check the x and y of these labels',
-                                 'labels': [' '.join(one['lines']), ' '.join(other['lines'])]})
-    bottom = max([top + ph] + [item['y'] + item['h'] for item in placed]) + PAD
-    return {'width': px + pw + COL_GAP + COL_W + PAD, 'height': bottom, 'picture': (px, top, pw, ph),
-            'labels': placed, 'problems': problems}
-
-
-def _crosses(a, b):
-    def turn(p, q, r):
-        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
-    (p1, p2), (p3, p4) = a, b
-    d1, d2, d3, d4 = turn(p3, p4, p1), turn(p3, p4, p2), turn(p1, p2, p3), turn(p1, p2, p4)
-    return d1 * d2 < 0 and d3 * d4 < 0
-
-
-def _labelled_files(spec, targets, slide):
-    import base64
-    import io
-    picture = _picture(spec['image'])
-    drawn = _labelled_layout(spec, picture)
-    theme = spec['theme']
-    c = lambda key: '#' + theme[key]
-    px, py, pw, ph = drawn['picture']
-    embedded = picture.copy()
-    embedded.thumbnail((1000, 1000))
-    data = io.BytesIO()
-    embedded.save(data, 'PNG', optimize=True)
-    url = 'data:image/png;base64,' + base64.b64encode(data.getvalue()).decode()
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{drawn["width"]:.0f}" height="{drawn["height"]:.0f}" '
-           f'font-family="{FONT}, Arial, sans-serif" font-size="13"><rect width="100%" height="100%" fill="#FFFFFF"/>']
-    if spec['title']:
-        out.append(f'<text x="{PAD}" y="{PAD + 16}" font-size="20" font-weight="bold" fill="{c("accent")}">{escape(spec["title"])}</text>')
-    out.append(f'<image href="{url}" x="{px:.1f}" y="{py:.1f}" width="{pw:.1f}" height="{ph:.1f}"/>')
-    for label in drawn['labels']:
-        points = ' '.join(f'{x:.1f},{y:.1f}' for x, y in label['points'])
-        out.append(f'<polyline points="{points}" fill="none" stroke="{c("text")}" stroke-width="1"/>')
-        out.append(f'<circle cx="{label["target"][0]:.1f}" cy="{label["target"][1]:.1f}" r="3" fill="{c("accent")}"/>')
-        anchor, x = ('end', label['x'] + COL_W) if label['side'] == 'left' else ('start', label['x'])
-        for i, line in enumerate(label['lines']):
-            out.append(f'<text x="{x:.1f}" y="{label["y"] + 13 + i * LINE:.1f}" text-anchor="{anchor}" font-weight="bold" '
-                       f'fill="{c("text")}">{escape(line)}</text>')
-    out.append('</svg>')
-    targets[0].write_text('\n'.join(out), encoding='utf-8')
-    from PIL import Image, ImageDraw, ImageFont
-    scale = 2
-    s = lambda v: v * scale
-    rgb = lambda key: tuple(int(theme[key][i:i + 2], 16) for i in (0, 2, 4))
-    font_file = next((f for f in FONT_FILES if os.path.exists(f)), None)
-    bold = font_file.replace('Regular', 'Bold') if font_file and 'Liberation' in font_file else font_file
-    font = (lambda size, heavy=False: ImageFont.truetype(bold if heavy else font_file, int(size * scale))) if font_file \
-        else (lambda *a, **k: ImageFont.load_default())
-    image = Image.new('RGB', (int(s(drawn['width'])), int(s(drawn['height']))), (255, 255, 255))
-    image.paste(picture.resize((int(s(pw)), int(s(ph)))), (int(s(px)), int(s(py))))
-    draw = ImageDraw.Draw(image)
-    if spec['title']:
-        draw.text((s(PAD), s(PAD)), spec['title'], font=font(20, True), fill=rgb('accent'))
-    for label in drawn['labels']:
-        draw.line([(s(x), s(y)) for x, y in label['points']], fill=rgb('text'), width=scale)
-        tx, ty = label['target']
-        draw.ellipse([s(tx - 3), s(ty - 3), s(tx + 3), s(ty + 3)], fill=rgb('accent'))
-        for i, line in enumerate(label['lines']):
-            y = s(label['y'] + 7 + i * LINE)
-            if label['side'] == 'left':
-                draw.text((s(label['x'] + COL_W), y), line, font=font(13, True), fill=rgb('text'), anchor='rm')
-            else:
-                draw.text((s(label['x']), y), line, font=font(13, True), fill=rgb('text'), anchor='lm')
-    image.save(targets[1], optimize=True)
-    if slide:
-        from pptx import Presentation
-        from pptx.dml.color import RGBColor
-        from pptx.enum.shapes import MSO_CONNECTOR
-        from pptx.util import Emu, Pt
-        deck = Presentation()
-        deck.slide_width = Emu(12192000)
-        deck.slide_height = Emu(int(12192000 * drawn['height'] / drawn['width']))
-        sheet = deck.slides.add_slide(deck.slide_layouts[6])
-        k = deck.slide_width / drawn['width']
-        e = lambda v: Emu(int(v * k))
-        sheet.shapes.add_picture(io.BytesIO(data.getvalue()), e(px), e(py), e(pw), e(ph))
-        for label in drawn['labels']:
-            for (x1, y1), (x2, y2) in zip(label['points'], label['points'][1:], strict=False):
-                line = sheet.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, e(x1), e(y1), e(x2), e(y2))
-                line.line.color.rgb, line.line.width = RGBColor.from_string(theme['text']), Pt(0.75)
-            frame = sheet.shapes.add_textbox(e(label['x']), e(label['y'] - 4), e(COL_W), e(label['h'] + 8)).text_frame
-            frame.word_wrap = True
-            run = frame.paragraphs[0].add_run()
-            run.text, run.font.size, run.font.bold, run.font.name = ' '.join(label['lines']), Pt(10), True, FONT
-            frame.paragraphs[0].alignment = 3 if label['side'] == 'left' else 1
-        if spec['title']:
-            run = sheet.shapes.add_textbox(e(PAD), e(PAD - 6), e(drawn['width'] - 2 * PAD), e(30)).text_frame.paragraphs[0].add_run()
-            run.text, run.font.size, run.font.bold, run.font.name = spec['title'], Pt(18), True, FONT
-            run.font.color.rgb = RGBColor.from_string(theme['accent'])
-        deck.save(targets[2])
-    return drawn
-
-
-def grid(source, output):
-    """The picture with a numbered grid of tenths over it, so a model can read where each part is."""
-    from PIL import Image, ImageDraw, ImageFont
-    picture = _picture(str(source))
-    picture.thumbnail((960, 960))
-    margin = 30
-    image = Image.new('RGB', (picture.width + 2 * margin, picture.height + 2 * margin), (255, 255, 255))
-    image.paste(picture, (margin, margin))
-    draw = ImageDraw.Draw(image, 'RGBA')
-    font_file = next((f for f in FONT_FILES if os.path.exists(f)), None)
-    font = ImageFont.truetype(font_file, 13) if font_file else ImageFont.load_default()
-    for step in range(11):
-        x = margin + picture.width * step / 10
-        y = margin + picture.height * step / 10
-        draw.line([(x, margin), (x, margin + picture.height)], fill=(220, 30, 30, 110), width=1)
-        draw.line([(margin, y), (margin + picture.width, y)], fill=(220, 30, 30, 110), width=1)
-        draw.text((x, margin / 2), f'{step / 10:.1f}', font=font, fill=(200, 20, 20), anchor='mm')
-        draw.text((margin / 2, y), f'{step / 10:.1f}', font=font, fill=(200, 20, 20), anchor='mm')
-    output = Path(output)
-    if output.exists():
-        raise FileExistsError(f'{output} exists; choose a new name')
-    output.parent.mkdir(parents=True, exist_ok=True)  # The agent's Diagrams records folder
-    for colours in (None, 128, 64):
-        (image if colours is None else image.quantize(colours)).save(output, optimize=True)
-        if output.stat().st_size <= 250 * 1024:
-            break
-    return {'grid': str(output), 'next': ('Look at the grid once with vision_analyze. For each part, read x across the top '
-                                          'and y down the side, as fractions from 0 to 1, and use them as the label x and y '
-                                          'in a labelled spec. Do not write the names into the picture.')}
 
 
 def build(value, output, slide=False):
