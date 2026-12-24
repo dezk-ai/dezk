@@ -18,7 +18,7 @@ from .admin_command_service import MembershipPrincipal, confirm, execute
 from .admin_commands import AdminCommandError, Failure
 from .models import AdminConversation, AdminProposal, Announcement, AnnouncementChange, Membership, Organization, User
 from .role_authoring import replace_roles
-from .sign_in import AUTH_AT
+from .sign_in import AUTH_AT, AUTH_METHOD
 
 TOOL_NAMES = ('propose_announcement', 'propose_announcement_edit', 'propose_announcement_cancel',
               'propose_announcement_end')
@@ -382,3 +382,66 @@ class AdminAnnouncementTests(_AnnouncementFixture, TestCase):
         self.signed_in()
         self.client.post(reverse('admin-proposal-discard', args=[token]), HTTP_ACCEPT='application/json')
         self.assertEqual(view(conversation)['proposals'][0]['state'], 'discarded')
+
+
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class CompanyAnnouncementApiTests(_AnnouncementFixture, TestCase):
+    def _login(self, user):
+        self.client.force_login(user)
+        session = self.client.session
+        session[AUTH_METHOD] = 'password_totp'
+        session[AUTH_AT] = int(timezone.now().timestamp())
+        session.save()
+
+    def _post(self, payload, *, query=''):
+        return self.client.post(
+            reverse('announcements-manage-api') + query,
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+
+    def test_company_manage_api_validation_filters_and_lifecycle(self):
+        url = reverse('announcements-manage-api')
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self._login(self.billing.user)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self._login(self.user)
+        self.assertEqual(self.client.get(url + '?filter=bogus').status_code, 400)
+        self.assertEqual(self.client.get(url + '?extra=1').status_code, 400)
+
+        draft = self.notice(action='draft', title='Draft Notice')
+        now = timezone.now()
+        active = self.notice(title='Active Now', starts_at=now, ends_at=now + timedelta(hours=1))
+        upcoming = self.notice(title='Later', starts_at=now + timedelta(hours=2), ends_at=now + timedelta(hours=4))
+        with CaptureQueriesContext(connection) as ctx:
+            listed = self.client.get(url + '?filter=active')
+        self.assertEqual(listed.status_code, 200)
+        body = listed.json()
+        self.assertEqual(body['counts'], {'all': 3, 'active': 1, 'upcoming': 1, 'draft': 1, 'ended': 0})
+        self.assertEqual([r['title'] for r in body['records']], ['Active Now'])
+        self.assertTrue(body['records'][0]['can_end'])
+        count_queries = [q for q in ctx if 'COUNT(' in q['sql']]
+        self.assertEqual(len(count_queries), 1)
+        ctx_key = body['context']
+
+        self.assertEqual(self._post({'context': 'wrong', 'action': 'draft'}).status_code, 409)
+        self.assertEqual(self._post({'context': ctx_key, 'action': 'draft', 'bogus': 1}).status_code, 400)
+        for bad_rev in (None, True, [1]):
+            resp = self._post({'context': ctx_key, 'action': 'end', 'id': str(active.pk), 'revision': bad_rev, 'reason': 'x'})
+            self.assertEqual(resp.status_code, 400)
+
+        scheduled = self._post({
+            'context': ctx_key, 'action': 'schedule', 'title': 'UTC Z Notice', 'message': 'Check UTC.',
+            'importance': 10, 'starts_at': (now + timedelta(hours=5)).strftime('%Y-%m-%dT%H:%M:00Z'),
+            'ends_at': (now + timedelta(hours=6)).strftime('%Y-%m-%dT%H:%M:00Z'),
+            'popup': False, 'repeat_hours': 0, 'reason': 'Deploy',
+        })
+        self.assertEqual(scheduled.status_code, 200, scheduled.content)
+        self.assertEqual(scheduled.json()['counts']['upcoming'], 2)
+
+        ended = self._post({'context': ctx_key, 'action': 'end', 'id': str(active.pk), 'revision': active.revision, 'reason': 'Done'})
+        self.assertEqual(ended.status_code, 200, ended.content)
+        cancelled = self._post({'context': ctx_key, 'action': 'cancel', 'id': str(upcoming.pk), 'revision': upcoming.revision, 'reason': 'Cancelled'})
+        self.assertEqual(cancelled.status_code, 200, cancelled.content)
+        self.assertEqual(cancelled.json()['counts']['ended'], 2)
+        self.assertEqual(draft.published, False)

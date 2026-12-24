@@ -6,8 +6,7 @@ from uuid import UUID
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -151,6 +150,7 @@ def _manage(request, page):
 
 
 ANNOUNCEMENT_FILTERS = ('all', 'active', 'upcoming', 'draft', 'ended')
+API_PAGE_SIZE = 25
 
 
 def _serialize_company_announcements(request, member, context_key, *, page_num=None, filter_key='all'):
@@ -160,16 +160,23 @@ def _serialize_company_announcements(request, member, context_key, *, page_num=N
     draft_q = Q(cancelled_at__isnull=True, published=False)
     upcoming_q = Q(cancelled_at__isnull=True, published=True, ends_at__gt=now, starts_at__gt=now)
     active_q = Q(cancelled_at__isnull=True, published=True, ends_at__gt=now, starts_at__lte=now)
-    counts = {
-        'all': base.count(),
-        'active': base.filter(active_q).count(),
-        'upcoming': base.filter(upcoming_q).count(),
-        'draft': base.filter(draft_q).count(),
-        'ended': base.filter(ended_q).count(),
-    }
+    counts = base.aggregate(
+        all=Count('id'),
+        active=Count('id', filter=active_q),
+        upcoming=Count('id', filter=upcoming_q),
+        draft=Count('id', filter=draft_q),
+        ended=Count('id', filter=ended_q),
+    )
     predicates = {'active': active_q, 'upcoming': upcoming_q, 'draft': draft_q, 'ended': ended_q}
     rows = base.filter(predicates[filter_key]) if filter_key in predicates else base
-    listed = Paginator(rows, 25).get_page(page_num)
+    filtered_total = counts[filter_key]
+    max_page = max(1, (filtered_total + API_PAGE_SIZE - 1) // API_PAGE_SIZE)
+    try:
+        page = min(max(1, int(page_num or 1)), max_page)
+    except (TypeError, ValueError):
+        page = 1
+    offset = (page - 1) * API_PAGE_SIZE
+    listed = list(rows[offset:offset + API_PAGE_SIZE]) if filtered_total else []
     records = [{
         'id': str(row.pk),
         'title': row.title,
@@ -185,7 +192,7 @@ def _serialize_company_announcements(request, member, context_key, *, page_num=N
         'issuer': row.issuer,
         'state': service.state(row, now),
         'can_edit': row.cancelled_at is None and (not row.published or row.ends_at > now),
-        'can_end': bool(row.published and not row.cancelled_at and row.starts_at < now < row.ends_at),
+        'can_end': bool(row.published and not row.cancelled_at and row.starts_at <= now < row.ends_at),
     } for row in listed]
     return {
         'schema': 1,
@@ -196,9 +203,9 @@ def _serialize_company_announcements(request, member, context_key, *, page_num=N
         'context': context_key,
         'importance_choices': [{'value': k, 'label': v} for k, v in service.IMPORTANCE.items()],
         'repeat_choices': [{'value': k, 'label': v} for k, v in service.REPEATS],
-        'page': listed.number,
-        'has_previous': listed.has_previous(),
-        'has_next': listed.has_next(),
+        'page': page,
+        'has_previous': page > 1,
+        'has_next': page < max_page,
         'total': counts['all'],
         'filter': filter_key,
         'counts': counts,
@@ -213,12 +220,13 @@ def company_manage_api(request):
         return JsonResponse({'error': 'signed-out'}, status=401)
     member = service.manager(selected(request))
     context_key = service.bound('member:' + str(member.pk))
+    allowed_query = {'page', 'filter'} if request.method == 'GET' else {'filter'}
+    if set(request.GET) - allowed_query:
+        return JsonResponse({'error': 'Unknown announcement selectors.'}, status=400)
     filter_key = request.GET.get('filter', 'all')
     if filter_key not in ANNOUNCEMENT_FILTERS:
         return JsonResponse({'error': 'Unknown announcement filter.'}, status=400)
     if request.method == 'GET':
-        if set(request.GET) - {'page', 'filter'}:
-            return JsonResponse({'error': 'Unknown announcement selectors.'}, status=400)
         return JsonResponse(_serialize_company_announcements(
             request, member, context_key, page_num=request.GET.get('page'), filter_key=filter_key,
         ))

@@ -7076,8 +7076,9 @@ test('ADR 0178 #160: security administrators set activity presence; every member
   await expect(tab.locator('.activity-settings-switch')).toContainText('Off');
   await page.locator('#settings .page-back').click();
   await openAccount(page);
+  await page.locator('#account-row-privacy').click();
   const own = page.locator('#account-activity-notice');
-  await expect(own).toContainText('What activity viewers see about you');
+  await expect(own).toContainText('Activity visibility');
   await expect(own.locator('.activity-shared li')).toHaveText(notice.shared);
   await expect(own.locator('.activity-not-shared li')).toHaveText(notice.not_shared);
   await expect(own).not.toContainText('Vera');
