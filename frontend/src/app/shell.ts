@@ -53,15 +53,17 @@ export const accountPages = (): [AccountPage, string][] => [['appearance', 'Appe
   // ADR 0305: dictation and read-aloud choices; the page id stays read-aloud for old links.
   ['read-aloud', 'Voice'],
   ...extensionPages().map(page => [page.id, page.name] as [AccountPage, string]),
-  ['privacy', 'Privacy'], ['help', 'Help and about']];
+  ['privacy', 'Privacy'], ['announcements', 'Announcements'], ['help', 'Help and about']];
 
 // The old section names and element ids, each mapped to the page that holds its item now. An `account.help` entry
 // names the old sections of its part of the Help page (`sections`).
 export const accountSections = (): Record<string, AccountPage> => ({
   'appearance': 'appearance', 'preferences': 'appearance', 'timezone': 'appearance', 'account-timezone': 'appearance',
   'notifications': 'notifications', 'alerts': 'notifications', 'alerts-settings': 'notifications',
+  'read-aloud': 'read-aloud', 'voice': 'read-aloud',
   ...Object.fromEntries(extensionPages().flatMap(page => page.sections.map(section => [section, page.id]))),
   'privacy': 'privacy', 'activity': 'privacy', 'account-activity-notice': 'privacy',
+  'announcements': 'announcements', 'company-announcements': 'announcements',
   'help': 'help', 'about': 'help', 'account-about': 'help', 'updates': 'help', 'whats-new': 'help',
   ...Object.fromEntries(useSlot('account.help').flatMap(entry => ((entry.data as {sections?: string[]} | undefined)?.sections ?? [])
     .map(section => [section, 'help' as AccountPage])))});

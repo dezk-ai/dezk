@@ -149,6 +149,91 @@ def _manage(request, page):
     return render(request, page.template, context, status=status)
 
 
+def _serialize_company_announcements(request, member, context_key, *, page_num=None):
+    rows = Announcement.objects.filter(organization_id=member.organization_id).order_by('-created_at')
+    total = rows.count()
+    listed = Paginator(rows, 25).get_page(page_num)
+    now = timezone.now()
+    records = [{
+        'id': str(row.pk),
+        'title': row.title,
+        'message': row.message,
+        'importance': row.importance,
+        'importance_label': service.IMPORTANCE.get(row.importance, str(row.importance)),
+        'starts_at': row.starts_at.isoformat(),
+        'ends_at': row.ends_at.isoformat(),
+        'popup': bool(row.popup),
+        'repeat_hours': row.repeat_hours,
+        'published': bool(row.published),
+        'revision': row.revision,
+        'issuer': row.issuer,
+        'state': service.state(row, now),
+        'can_edit': row.cancelled_at is None and (not row.published or row.ends_at > now),
+        'can_end': bool(row.published and not row.cancelled_at and row.starts_at < now < row.ends_at),
+    } for row in listed]
+    return {
+        'schema': 1,
+        'audience': member.organization.name,
+        'scope_label': 'Company announcement',
+        'viewer_zone': timezone.get_current_timezone_name(),
+        'issuer': display_name(request.user),
+        'context': context_key,
+        'importance_choices': [{'value': k, 'label': v} for k, v in service.IMPORTANCE.items()],
+        'repeat_choices': [{'value': k, 'label': v} for k, v in service.REPEATS],
+        'page': listed.number,
+        'has_previous': listed.has_previous(),
+        'has_next': listed.has_next(),
+        'total': total,
+        'records': records,
+    }
+
+
+@never_cache
+@require_http_methods(['GET', 'POST'])
+def company_manage_api(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({'error': 'signed-out'}, status=401)
+    member = service.manager(selected(request))
+    context_key = service.bound('member:' + str(member.pk))
+    if request.method == 'GET':
+        if set(request.GET) - {'page'}:
+            return JsonResponse({'error': 'Unknown announcement selectors.'}, status=400)
+        return JsonResponse(_serialize_company_announcements(request, member, context_key, page_num=request.GET.get('page')))
+    try:
+        data = json.loads(request.body)
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
+    if type(data) is not dict:
+        return JsonResponse({'error': 'Invalid announcement payload.'}, status=400)
+    allowed = set(service.FIELDS) | {'action', 'id', 'revision', 'reason', 'context'}
+    if set(data) - allowed:
+        return JsonResponse({'error': 'Unknown announcement fields.'}, status=400)
+    if not _same_context(data.get('context', ''), context_key):
+        return JsonResponse({'error': 'Announcement context changed. Reload this view.'}, status=409)
+    action = data.get('action')
+    if type(action) is not str:
+        return JsonResponse({'error': 'Unknown announcement action.'}, status=400)
+    raw_id = data.get('id')
+    notice_id = _uuid(raw_id) if raw_id else None
+    try:
+        expected_revision = int(data.get('revision', 0)) if notice_id is not None else 0
+        values = {name: data.get(name) for name in service.FIELDS}
+        if 'popup' in data:
+            values['popup'] = bool(data.get('popup'))
+        row = service.change(
+            member=member,
+            action=action,
+            reason=data.get('reason'),
+            notice_id=notice_id,
+            expected_revision=expected_revision,
+            values=values,
+        )
+    except (ValidationError, ValueError) as exc:
+        error = ' '.join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+        return JsonResponse({'error': error}, status=400)
+    return JsonResponse({'ok': True, 'saved_id': str(row.pk), **_serialize_company_announcements(request, member, context_key)})
+
+
 @never_cache
 @login_required
 @require_http_methods(['GET', 'POST'])

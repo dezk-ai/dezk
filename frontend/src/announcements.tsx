@@ -8,6 +8,10 @@ import {slotText} from './slots';
 export type Announcement = {id: string; revision: number; title: string; message: string; scope: string;
   issuer: string; importance: string; starts_at: string; ends_at: string; popup_due: boolean};
 export type AnnouncementConfig = {feed_url: string; dismiss_url: string; context: string};
+export const ANNOUNCEMENTS_CHANGED_EVENT = 'platform:announcements-changed';
+export function notifyAnnouncementsChanged() {
+  window.dispatchEvent(new Event(ANNOUNCEMENTS_CHANGED_EVENT));
+}
 type Feed = {server_now: string; poll_after_seconds: number; announcements: Announcement[]};
 const key = (notice: Announcement) => `${notice.id}/${notice.revision}`;
 /* The open server sends only company announcements. An extension names another scope (`announcement.scope.<scope>`). */
@@ -62,7 +66,9 @@ export function Announcements({config, csrf}: {config: AnnouncementConfig; csrf:
     }, {intervalMs: () => delay, wakeOnFocus: false});
     refresh.current = () => {++epoch; poller.wake();};
     const off = onAccountChange('announcements', () => refresh.current());
-    return () => {poller.stop(); off();};
+    const onLocalChange = () => refresh.current();
+    window.addEventListener(ANNOUNCEMENTS_CHANGED_EVENT, onLocalChange);
+    return () => {poller.stop(); off(); window.removeEventListener(ANNOUNCEMENTS_CHANGED_EVENT, onLocalChange);};
   }, [config.feed_url, config.context]);
   const activeCount = snapshot?.feed.announcements.length ?? 0;
   useEffect(() => {

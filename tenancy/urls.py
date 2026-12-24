@@ -112,6 +112,7 @@ _COMPANY_ADMIN_URLS = [
     path('company/logo', company_logo.logo, name='company-logo'),
     path('company/groups', group_views.groups, name='company-groups'),
     path('company/announcements/', announcement_views.company_manage, name='announcements-manage'),
+    path('company/announcements/api/', announcement_views.company_manage_api, name='announcements-manage-api'),
     path('company/security/', security_views.security, name='security'),
     path('company/security/api/', security_views.security_api, name='security-api'),
     path('company/security/api/<slug:action>/', security_views.security_api_action, name='security-api-action'),

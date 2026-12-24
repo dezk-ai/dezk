@@ -16,7 +16,7 @@ export const offered: Record<string, string[]> = {};
 /** The server's labels of the Admin tabs; an extension's harness adds the labels of its own tabs. */
 export const TAB_LABELS: Record<string, string> = {overview: 'Overview', models: 'Models', voice: 'Voice', connectors: 'Connectors', skills: 'Skills and plugins',
   network: 'Network', people: 'People', groups: 'Groups', security: 'Security'};
-export const SPEC_ROUTES = new Set(['/company/members', '/account/apps/api/', '/account/model/api/', '/account/files-preferences', '/account/getting-started']);
+export const SPEC_ROUTES = new Set(['/company/members', '/company/announcements/api/', '/account/apps/api/', '/account/model/api/', '/account/files-preferences', '/account/getting-started']);
 /** The fields that an extension's server adds to the bootstrap account and shell, and to the Security page answer that
  * start() serves; the fields that its server adds to a model choice, by model key. The open specs add nothing. */
 export const BOOTSTRAP_FIELDS: {account: Record<string, unknown>; shell: Record<string, unknown>} = {account: {}, shell: {}};

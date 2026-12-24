@@ -4,6 +4,7 @@
  * to the member who was viewed (ADR 0065). */
 import {Fragment, useState} from 'react';
 import {createRoot} from 'react-dom/client';
+import {InfoTip} from './info-tip';
 // docs/editions.md: an extension can replace the notes of this page with slot text; the open edition shows its own text.
 import {slotText} from './slots';
 
@@ -14,20 +15,26 @@ const days = (value: number) => value === 1 ? '1 day' : `${value} days`;
 
 export function ActivityNoticeList({notice}: {notice: ActivityNotice}) {
   return <div className="activity-notice">
-    <p className="eyebrow">SHARED WITH ACTIVITY VIEWERS</p>
-    <ul className="activity-shared">{notice.shared.map(item => <li key={item}>{item}</li>)}</ul>
-    {!notice.presence && <p className="muted small">Presence is off for this company, so whether you are active is not shared.</p>}
-    <p className="eyebrow">NEVER SHARED</p>
-    <ul className="activity-not-shared">{notice.not_shared.map(item => <li key={item}>{item}</li>)}</ul>
-    <p className="muted small">The activity view shows agent runs from up to the last {days(notice.retention_days)}. No presence history is kept.</p>
+    <div className="activity-notice-col">
+      <p className="activity-notice-heading">Shared with activity viewers</p>
+      <ul className="activity-shared">{notice.shared.map(item => <li key={item}>{item}</li>)}</ul>
+      {!notice.presence && <p className="muted small activity-notice-note">Presence is off for this company.</p>}
+    </div>
+    <div className="activity-notice-col">
+      <p className="activity-notice-heading">Never shared</p>
+      <ul className="activity-not-shared">{notice.not_shared.map(item => <li key={item}>{item}</li>)}</ul>
+    </div>
+    <p className="muted small activity-notice-foot">Agent runs are kept for up to {days(notice.retention_days)}. No presence history is kept.</p>
   </div>;
 }
 
-/* The member's own view, in the Account drawer. */
+/* The member's own view, in the Account modal. */
 export function ActivityNoticeSection({notice}: {notice: ActivityNotice}) {
-  return <section className="account-section" id="account-activity-notice" aria-labelledby="account-activity-title">
-    <h3 id="account-activity-title">What activity viewers see about you</h3>
-    <p className="muted small">People your security administrator makes activity viewers see this about everyone in the company. You are not told who looked.</p>
+  return <section className="account-section settings-group" id="account-activity-notice" aria-labelledby="account-activity-title">
+    <div className="voice-row-label-line">
+      <h4 id="account-activity-title" className="voice-group-title">Activity visibility</h4>
+      <InfoTip text="People your security administrator makes activity viewers see this about everyone in the company. You are not told who looked."/>
+    </div>
     <ActivityNoticeList notice={notice}/>
   </section>;
 }

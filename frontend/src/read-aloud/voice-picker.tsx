@@ -227,25 +227,13 @@ export function SpeedSlider({value, onChange}: {value: number; onChange: (rate: 
     <div className="speed-slider-track-wrap">
       <div className="speed-slider-rail" aria-hidden="true">
         <span className="speed-slider-fill" style={{width: `${pct}%`}}/>
-        {RATES.map((rate, i) => (
-          <span key={rate} className={'speed-slider-dot' + (i <= idx ? ' is-active' : '')}
-            style={{left: `${(i / (RATES.length - 1)) * 100}%`}}/>
-        ))}
       </div>
       <input id="read-aloud-rate" className="speed-slider-input" type="range"
         min={0} max={RATES.length - 1} step={1} value={idx}
         aria-label="Speed" aria-valuetext={label}
         onChange={event => onChange(RATES[Number(event.target.value)] ?? 1)}/>
     </div>
-    <div className="speed-slider-ticks">
-      {RATES.map((rate, i) => (
-        <button key={rate} type="button" className={'speed-slider-tick num' + (i === idx ? ' is-current' : '')}
-          style={{left: `${(i / (RATES.length - 1)) * 100}%`}}
-          onClick={() => onChange(rate)}>
-          {rate === 1 ? 'Normal' : `${rate}×`}
-        </button>
-      ))}
-    </div>
+    <output className="speed-slider-readout" htmlFor="read-aloud-rate">{label}</output>
   </div>;
 }
 
