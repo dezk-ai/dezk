@@ -7384,6 +7384,16 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(oneClickForm.locator('input[name="enable_models"]')).toHaveValue('on');
   await expect(firstModel).toHaveCount(0);
   await expect(page.locator('#model-box-managed-ai [name="model"]')).toHaveCount(0);
+  // A save that did not connect Web search keeps the choices for the next try; a good save shows the saved ones.
+  const managedBox=page.locator('#model-box-managed-ai'),searchChoice=managedBox.getByLabel('Use for Web search');
+  await searchChoice.check();
+  for(const reply of [{ok:false,notice:'Web search was not updated: the key was refused.'},{ok:true,notice:'Saved Dezk Managed AI settings.'}]){
+    await page.evaluate(value=>{(window as any).postReply=value;},reply);
+    await managedBox.getByRole('button',{name:'Update Dezk Managed AI'}).click();
+    await expect(managedBox.getByRole(reply.ok?'status':'alert')).toHaveText(reply.notice);
+    await expect(searchChoice).toBeChecked({checked:!reply.ok});
+    await expect(managedBox.getByLabel('Use for Models')).toBeChecked({checked:!reply.ok});
+  }
 });
 
 test('Models Add has Cancel, and a new display name submits without asking',async({page})=>{

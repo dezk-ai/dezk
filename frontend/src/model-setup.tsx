@@ -912,14 +912,18 @@ function ManagedAiBox({managedAi, csrf, refreshed}: {managedAi: ManagedAiSetup; 
     managedAi.web_search.mode === 'managed' || (!managedAi.has_key && managedAi.web_search.mode === 'off')
   ));
   const [hasDraftKey, setHasDraftKey] = useState(false);
+  const notice = useContext(BoxNoticeContext);
+  const refused = Boolean(notice?.error && notice.box === 'model-box-managed-ai');
 
   useEffect(() => {
+    setHasDraftKey(false);
+    // A save that did not connect every service keeps the choices, so the next try does not skip one.
+    if (refused) return;
     setEnableModels(managedAi.models.enabled || !managedAi.has_key);
     setModel(managedAi.models.model);
     setEnableDictation(dictationManaged || (!managedAi.has_key && !managedAi.voice.dictation));
     setEnableReadAloud(readAloudManaged || (!managedAi.has_key && !managedAi.voice.read_aloud));
     setEnableSearch(managedAi.web_search.mode === 'managed' || (!managedAi.has_key && managedAi.web_search.mode === 'off'));
-    setHasDraftKey(false);
   }, [refreshed, managedAi.has_key, managedAi.models.enabled, managedAi.models.model, managedAi.voice.dictation, managedAi.voice.read_aloud, dictationManaged, readAloudManaged, managedAi.web_search.mode]);
 
   const modelChoices = presetModels.some(item => item.id === model)
