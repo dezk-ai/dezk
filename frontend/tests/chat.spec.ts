@@ -5068,6 +5068,10 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   const goalId = '40000000-0000-4000-8000-000000000001';
   let goal: Record<string, unknown> | null = null;
   const decisions: Record<string, unknown>[] = [];
+  let jobModel = 'free';
+  await page.route('https://chat.test/account/model/api/**', route => route.fulfill({json: {bot, current: 'paid', default: 'paid', choice: '',
+    choice_dropped: false, job_choice: jobModel, choices: [{key: 'paid', label: 'Ours', rates: {input: 2_000_000, output: 10_000_000}},
+      {key: 'free', label: 'Theirs', rates: null}]}}));
   await page.route('https://chat.test/chat/**', async route => {
     const action = route.request().url().split('/').at(-1), body = route.request().postDataJSON();
     let result: unknown = [];
@@ -5188,6 +5192,14 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   await expect(card).toContainText('Done when: No page uses old.css.');
   await expect(card.locator('summary')).toHaveText('Move <b>each</b> page');
   await expect(panel).toContainText('Waiting for you to start it');
+  // A budget cannot stop a goal on a model with no price, and the goal runs on the model of the background jobs.
+  const warning = 'so the budget will not stop it. It stops after 10 runs.';
+  await expect(card).toContainText(warning);
+  await expect(panel).toContainText(warning);
+  jobModel = 'paid';
+  await page.clock.fastForward(61_000);
+  await expect(card).not.toContainText('has no price');
+  await expect(panel).not.toContainText('has no price');
   const [said, start] = await Promise.all([panel.locator('.routine-line').last(), panel.getByRole('button', {name: 'Start goal'})]
     .map(part => part.boundingBox()));
   expect(start!.x).toBeGreaterThanOrEqual(said!.x - 1);

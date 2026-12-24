@@ -3,6 +3,7 @@
  * each decision; this page decides nothing. Every text of a goal is shown only as text. */
 import {useEffect, useRef, useState} from 'react';
 import {ConfirmButton} from './confirm';
+import {hasRates, useModelPicker} from './model-pill';
 import {plural} from './text';
 import {savedStamp} from './time';
 
@@ -89,6 +90,14 @@ const labelOf = (goal: Goal) => {
   return first.length > 80 ? first.slice(0, 79) + '…' : first;
 };
 
+/** Whether the open agent's background jobs, and so its goal's runs, use a model with no price. False while the page does
+ * not know the model. */
+function useNoPrice() {
+  const picker = useModelPicker(), key = picker?.job_choice || picker?.current;
+  const model = picker?.choices.find(choice => choice.key === key);
+  return !!model && !hasRates(model.rates);
+}
+
 function GoalActions({goal, decide}: {goal: Goal; decide: Decide}) {
   const [busy, setBusy] = useState(false), [note, setNote] = useState('');
   const act = async (decision: GoalDecision) => {
@@ -99,9 +108,13 @@ function GoalActions({goal, decide}: {goal: Goal; decide: Decide}) {
     } catch { setNote('That was not saved. Try again.'); }
     finally { setBusy(false); }
   };
-  const label = labelOf(goal), totals = resumeTotals(goal);
+  const label = labelOf(goal), totals = resumeTotals(goal), noPrice = useNoPrice();
   if (goal.state === 'complete') return null;
+  // The runs that a start or a resume allows, or 0 when the member can do neither.
+  const allowed = goal.state === 'proposed' ? goal.limits.runs : goal.state === 'active' ? 0 : totals?.runs ?? 0;
   return <>
+    {noPrice && allowed > 0 && <p className="routine-line">The model that runs this goal has no price, so the budget will not stop it.
+      It stops after {plural(allowed, 'run')}.</p>}
     {goal.state === 'proposed' ? <div className="desktop-actions">
       <button type="button" disabled={busy} onClick={() => void act({decision: 'start'})}>Start goal</button>
       <button type="button" className="secondary" disabled={busy} onClick={() => void act({decision: 'decline'})}>Decline</button>
