@@ -3,7 +3,8 @@ from collections.abc import Mapping
 from functools import partial
 
 # The node model settings field that carries each provider's current key.
-SETTINGS_KEY_FIELDS = {'key': 'anthropic', 'openai_key': 'openai', 'openai_api_key': 'openai-api'}
+SETTINGS_KEY_FIELDS = {'key': 'anthropic', 'openai_key': 'openai', 'openai_api_key': 'openai-api',
+                       'aws_bedrock_key': 'aws-bedrock'}
 # ADR 0199: the most named model keys one company publishes.
 MAX_MODEL_KEYS = 64
 # ADR 0083 amendment 2026-10-11: the most bot picks one subject publishes.
@@ -11,7 +12,7 @@ MAX_BOT_PICKS = 64
 
 
 # The optional entries of the document, and of each subject entry, that the core reads itself.
-OPEN_ENTRIES = frozenset({'openai_key', 'openai_api_key', 'model_keys', 'subjects', 'assistant', 'prices'})
+OPEN_ENTRIES = frozenset({*SETTINGS_KEY_FIELDS, 'model_keys', 'subjects', 'assistant', 'prices'} - {'key'})
 OPEN_SUBJECT_ENTRIES = frozenset({'review', 'review_model', 'bots', 'jobs'})
 # The prefix of a reader of a subject entry field (``policy.reading``).
 SUBJECT_READER = 'subjects.'

@@ -323,8 +323,10 @@ class BedrockProfileV2(BaseClaudeProfile):
         if self.prompt_cache:
             system.append(dict(_CACHE_POINT))
             remaining = 3
+            # Amazon Nova takes a cache point after a text only; it refuses a request with one after a tool result.
+            after_results = 'amazon.nova' not in self.model
             for message in reversed(messages):
-                if message['role'] != 'user' or remaining <= 1:
+                if message['role'] != 'user' or remaining <= 1 or not after_results:
                     continue
                 last_result = max((i for i, block in enumerate(message['content']) if 'toolResult' in block), default=-1)
                 if last_result >= 0:
