@@ -26,23 +26,31 @@ Put only what the page shows in the data file; never credentials, tokens, or ful
 ## page.tsx
 
 It imports only `react` and `page-kit`, and it reads its data with `usePageData()`.
-`page-kit` has Page, Section, Row, Stat, Badge, Freshness, Table (sort, search, paging), Select, Toggle, SearchBox, Tabs, BarChart, LineChart and formatNumber.
+`page-kit` provides:
+- Frame and layout: `Page`, `Section`, `Row`, `Grid`, `Card`, `Callout`, `Badge`, `Stat`, `Freshness`, `Link`, `formatNumber`.
+- Controls and feedback: `Table` (sort, search, paging), `Select`, `Toggle`, `SearchBox`, `Tabs`, `Progress`, `Slider`, `SegmentedControl`, `Button`.
+- Charts: `BarChart`, `LineChart`, `AreaChart` (`stacked` option), `DonutChart` (`items`, `centerLabel`, `centerValue`), `Sparkline` (`values`, `tone`, `label`).
+- Declarative interactive diagrams: `FlowDiagram` (`nodes`, `edges`, `groups`, `direction: 'LR' | 'TB'`, `selectedId`, `onSelectNode`).
+
 These props are not the props of other chart or UI libraries:
 
-- BarChart and LineChart: `labels`, one string for each bar or point, and `series`, a list of `{label, values}`. They do not take `data` or `datasets`.
-- Tabs: `value`, `onChange` and `tabs`, a list of `{value, label}`.
-- Select: `label`, `value`, `onChange` and `options`, a list of strings or `{value, label}`.
-- Table: `rows` and `columns`, a list of `{key, label, align, sortable, format}`; `align` is `start` or `end`, never `left` or `right`.
+- `BarChart`, `LineChart`, and `AreaChart`: `labels`, one string for each bar or point, and `series`, a list of `{label, values}`. They do not take `data` or `datasets`.
+- `DonutChart`: `items`, a list of `{label, value}`, plus optional `centerLabel` and `centerValue`.
+- `FlowDiagram`: `nodes` (`{id, label, subtitle?, tone?, group?, badge?}` where `tone` is `'neutral' | 'blue' | 'teal' | 'green' | 'amber' | 'coral' | 'violet'`), `edges` (`{from, to, label?, dashed?}`), `groups` (`{id, label, tone?}`), `direction` (`'LR' | 'TB'`), `selectedId`, and `onSelectNode`.
+- `Tabs`: `value`, `onChange` and `tabs`, a list of `{value, label}`.
+- `Select` and `SegmentedControl`: `label`, `value`, `onChange` and `options`, a list of strings or `{value, label}`.
+- `Slider`: `label`, `value`, `min`, `max`, `step`, `onChange`.
+- `Table`: `rows` and `columns`, a list of `{key, label, align, sortable, format}`; `align` is `start` or `end`, never `left` or `right`.
 
-Use React state for what the member changes on the page, such as a tab, a filter or a calculator input.
+Use React state for what the member changes on the page, such as a tab, a filter, a slider, or clicking a `FlowDiagram` node to drive a detail `Card`.
 Add a chart only when the data has a time or a category to compare.
 
 ## Interactive visual explainers and custom diagrams
 
-When the member asks for an interactive visual explainer, clickable system walk-through or animated concept diagram beside the chat, render inline React SVG inside `Page`/`Section` alongside `Tabs`, `Toggle` or step-selector buttons.
-Always style SVG fills, strokes and text using the host `page-kit` CSS variables so light and dark themes stay harmonious and high contrast:
-- Backgrounds and card borders: `var(--pk-bg)`, `var(--pk-surface)`, `var(--pk-surface-alt)`, `var(--pk-border)`
-- Text and hierarchy: `var(--pk-text)`, `var(--pk-muted)`, `var(--pk-accent)`, `var(--pk-accent-soft)`
+When the member asks for an interactive visual explainer, clickable system walk-through or animated concept diagram beside the chat, prefer `FlowDiagram` (with `selectedId` + `onSelectNode` driving a detail `Card` or `Callout` and `SegmentedControl`/`Slider`/`Tabs`) before hand-coding SVG geometry.
+When writing custom inline React SVG inside `Page`/`Section`, always style fills, strokes and text using the host `page-kit` CSS variables so light and dark themes stay harmonious and high contrast:
+- Backgrounds and borders: `var(--pk-bg)`, `var(--pk-panel)`, `var(--pk-surface)`, `var(--pk-line)`, `var(--pk-line-soft)`
+- Text and hierarchy: `var(--pk-text)`, `var(--pk-muted)`, `var(--pk-accent)`, `var(--pk-accent-bg)`
 - Semantic series fill + border + accent triples: `var(--pk-s0)`..`var(--pk-s6)` with translucent backgrounds `var(--pk-s0-bg)`..`var(--pk-s6-bg)`
 Never hardcode `#FFFFFF`, `#000000` or raw hex palettes inside inline SVGs, and pair `stroke` with `var(--pk-s*)` and `fill` with `var(--pk-s*-bg)` when grouping related components.
 

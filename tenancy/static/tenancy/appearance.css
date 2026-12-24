@@ -1559,10 +1559,11 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
 .computer-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .computer-chip.on { color: var(--success); }
 /* Owner, 2026-11-07: the shown agent's running apps, beside its computer chip; it opens them as a menu. */
-.agent-apps-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 0; padding: 2px 4px; border: 0; border-radius: 4px; background: transparent;
+.agent-apps-chip,.agent-artifacts-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 0; padding: 2px 4px; border: 0; border-radius: 4px; background: transparent;
   font-family: var(--mono); font-size: 0.75rem; font-weight: 400; line-height: inherit; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); white-space: nowrap; }
-.agent-apps-chip:hover, .agent-apps-chip[aria-expanded="true"] { background: var(--surface); filter: none; }
-.agent-apps-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agent-apps-chip:hover, .agent-apps-chip[aria-expanded="true"],
+.agent-artifacts-chip:hover, .agent-artifacts-chip[aria-expanded="true"] { background: var(--surface); filter: none; }
+.agent-apps-chip:focus-visible, .agent-artifacts-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .computer-chip.starting { color: var(--accent); }
 .computer-chip.off, .computer-chip.checking { color: var(--muted); }
 .computer-chip.unavailable { color: var(--danger); }
@@ -2825,6 +2826,10 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .bot-apps-menu-row [role="menuitem"] + [role="menuitem"] { flex: none; color: var(--muted); }
 .bot-apps-menu-row [role="menuitem"].danger { color: var(--danger); border-top: 0; }
 .bot-apps-menu .error { margin: 4px 10px; }
+.agent-artifacts-menu { width: min(20rem, calc(100vw - 16px)); }
+.artifact-menu-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: start; }
+.artifact-menu-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-menu-meta { color: var(--muted); }
 .pane-head-tools .pane-app-share { display: inline-flex; align-items: center; gap: 4px; overflow: visible; }
 .pane-head-tools .pane-app-share select { font: inherit; padding: 0 2px; }
 /* Who can open an own app, chosen in a dialog. */

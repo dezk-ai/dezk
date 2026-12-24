@@ -84,6 +84,7 @@ export const GETTING_STARTED_TOPICS: readonly (readonly [string, string])[] = [
   ['Approvals: what asks me first', 'Which actions need my approval, and how do I approve or deny them?'],
   ['Make my own agent', 'How do I create my own agent with its own instructions, model and skills?'],
   ['Skills and routines', 'What are skills and routines, and how do I set one up?'],
+  ['Artifacts, diagrams & pages', 'How do artifacts, diagrams, and interactive pages work, and how can I share them?'],
   ['Rooms with colleagues', 'How do I use a room to work with colleagues and their agents?'],
 ];
 /** The agent that the Getting Started template made: its name and icon, as the member has not changed them. */

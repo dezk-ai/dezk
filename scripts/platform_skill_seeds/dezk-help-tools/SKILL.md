@@ -3,7 +3,7 @@ name: dezk-help-tools
 description: "Agent tools in Dezk: what each tool does, which tools run and which ask for approval, Approve and Deny, saved approvals, connecting accounts and tool servers (MCP), and the Steps of a reply. Use for any question about what an agent can use or do."
 license: MIT
 metadata:
-  version: "1.32.1"
+  version: "1.32.2"
   author: Dezk
   dezk:
     edition: open
@@ -26,8 +26,8 @@ Do not promise a tool that the agent does not have in this conversation.
 - A plan: its moving bar fills as the plan is done, and under it you see Plan 2 of 5 done and the plan's steps.
 - Background jobs: ask the agent to do a long task in the background, and you can keep chatting. The agent can also decide this itself for a long task; say that you want to wait for the answer if you do not want a job. The job reports in the same chat when it ends, and runs for at most 30 minutes. When a job nears its spend limit, it stops its work and reports what it did and what remains; a model with no price has no such limit. In Edit agent, Background jobs selects another model for them. Spend limit for each background job, in the same place, sets the estimated model cost of one job: 1 US dollar unless you choose another, and at most 20. It applies from the next job. For an agent that somebody shares with you, the limit is always 1 US dollar. The Routines tab beside the chat shows its state, and Stop ends it; steps it already took stay.
 - Goals: ask the agent to keep working until something is done. It shows a card with the objective, the check, the most runs and the budget, and nothing runs before you choose Start goal. A budget cannot stop a goal on a model with no price; the card says so, and the run limit stops the goal. Each run is a background job. The Routines tab shows the goal's state, runs, cost and last result; Resume continues a goal that stopped, and Clear ends it and stops its run. An agent has one goal at a time.
-- Diagrams: a flowchart, timeline or other diagram in its reply, and diagram images and editable slides with the diagrams skill.
-- Work it shows you: a document, page or diagram opens beside the chat the first time; a change you ask for shows there as a new version, and the pane lets you step back to an earlier one. Share under it gives others a link that follows it; a link for anyone waits for you to publish each new version in Shared, and Manage pauses updates. Each agent keeps its own documents and apps beside the chat: they hide when you switch agents and show again when you switch back.
+- Diagrams: a flowchart, timeline or other diagram in its reply (with Zoom, Copy, SVG download and Open beside controls), and diagram images and editable slides with the diagrams skill.
+- Artifacts it shows you: a document, interactive artifact (`.page.json`) or diagram opens beside the chat the first time; use the conversation Artifacts menu or Open beside on a card to revisit any artifact, and step back to earlier versions in the pane. Share under an artifact gives others a link that follows it; a link for anyone waits for you to publish each new version in Shared, and Manage pauses updates. Each agent keeps its own artifacts and apps beside the chat: they hide when you switch agents and show again when you switch back.
 - Routines, messages to your other agents, shared pages and apps; `dezk-help` says more.
 
 Your personal agents share one computer and its files.

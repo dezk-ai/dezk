@@ -6,6 +6,10 @@
  * destinations, without an opener. Images are never loaded; their alternative text
  * shows instead. Deep nesting and very long paragraphs stay plain text. */
 
+import {startDownload} from './download-feedback';
+import {paneRoom} from './pane-spec';
+import {openBeside} from './pane-state';
+
 const MAX_DEPTH = 12;
 const MAX_INLINE = 20000;
 // Mermaid diagrams (owner, 2026-10-20): at most this many per document, each at most this long.
@@ -604,30 +608,201 @@ function palette(root: HTMLElement): Palette {
 }
 const documentElementDark = () => getComputedStyle(document.documentElement).colorScheme.includes('dark');
 
+export type StoredDiagram = {id: string; url: string; alt: string; source: string; width: number; height: number};
+const MAX_STORED_DIAGRAMS = 32;
+const storedDiagrams = new Map<string, StoredDiagram>();
+const diagramListeners = new Set<() => void>();
+const boxDiagrams = new WeakMap<HTMLElement, Omit<StoredDiagram, 'id'>>();
+let nextDiagramSerial = 0;
+
+export function getDiagram(id: string): StoredDiagram | null {
+  return storedDiagrams.get(id) ?? null;
+}
+export function subscribeDiagram(listener: () => void): () => void {
+  diagramListeners.add(listener);
+  return () => { diagramListeners.delete(listener); };
+}
+function saveDiagram(box: HTMLElement, entry: Omit<StoredDiagram, 'id'>): string {
+  const id = box.dataset.diagramId || `d${++nextDiagramSerial}`;
+  box.dataset.diagramId = id;
+  storedDiagrams.delete(id);
+  storedDiagrams.set(id, {id, ...entry});
+  while (storedDiagrams.size > MAX_STORED_DIAGRAMS) storedDiagrams.delete(storedDiagrams.keys().next().value!);
+  diagramListeners.forEach(listener => listener());
+  return id;
+}
+
+export function downloadDiagramSvg(dataUrl: string, filename = 'diagram.svg'): boolean {
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0 || !dataUrl.startsWith('data:image/svg+xml')) return false;
+  try {
+    const header = dataUrl.slice(0, comma), payload = dataUrl.slice(comma + 1);
+    let markup: string;
+    if (header.includes(';base64')) {
+      const bin = atob(payload);
+      const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+      markup = new TextDecoder().decode(bytes);
+    } else {
+      markup = decodeURIComponent(payload);
+    }
+    const blobUrl = URL.createObjectURL(new Blob([markup], {type: 'image/svg+xml'}));
+    try {
+      startDownload(blobUrl, filename, status => { if (!status.busy) URL.revokeObjectURL(blobUrl); });
+    } catch (_) {
+      URL.revokeObjectURL(blobUrl);
+      return false;
+    }
+    return true;
+  } catch (_) { return false; }
+}
+
+function openDiagramDialog(entry: Omit<StoredDiagram, 'id'>) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'file-preview-pdf-dialog md-diagram-dialog';
+  dialog.setAttribute('aria-label', entry.alt || 'Diagram');
+  const head = document.createElement('header');
+  const heading = document.createElement('strong');
+  heading.textContent = entry.alt || 'Diagram';
+  const close = document.createElement('button');
+  close.type = 'button'; close.className = 'secondary'; close.textContent = 'Close';
+  close.addEventListener('click', () => dialog.close());
+  head.append(heading, close);
+  const body = document.createElement('div');
+  body.className = 'md-diagram-dialog-body';
+  const img = document.createElement('img');
+  img.src = entry.url; img.alt = entry.alt; img.width = entry.width; img.height = entry.height;
+  img.className = 'md-diagram-image'; img.draggable = false;
+  body.append(img);
+  dialog.append(head, body);
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function syncToolbar(box: HTMLElement) {
+  if (box.querySelector('.md-diagram-tools')) return;
+  const bar = element('div', 'md-diagram-tools');
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'Diagram tools');
+  const zoomBtn = element('button', 'md-diagram-tool');
+  zoomBtn.type = 'button';
+  zoomBtn.textContent = 'Zoom';
+  zoomBtn.setAttribute('aria-pressed', 'false');
+  zoomBtn.addEventListener('click', () => {
+    const img = box.querySelector<HTMLImageElement>('.md-diagram-image');
+    const zoomed = box.dataset.zoom === 'in';
+    const next = !zoomed;
+    if (next) box.dataset.zoom = 'in'; else delete box.dataset.zoom;
+    zoomBtn.setAttribute('aria-pressed', String(next));
+    zoomBtn.textContent = next ? 'Fit' : 'Zoom';
+    if (img) {
+      const w = Number(img.dataset.naturalWidth || img.width || 0);
+      if (next && w > 0) {
+        img.style.minWidth = `${Math.round(w * 1.35)}px`;
+        img.style.maxWidth = 'none';
+      } else {
+        img.style.minWidth = w > 0 ? `${Math.round(w * 0.75)}px` : '';
+        img.style.maxWidth = '';
+      }
+    }
+  });
+
+  const copyBtn = element('button', 'md-diagram-tool');
+  copyBtn.type = 'button';
+  copyBtn.textContent = 'Copy';
+  copyBtn.setAttribute('aria-label', 'Copy Mermaid source');
+  copyBtn.title = 'Copy Mermaid source';
+  let timer = 0;
+  copyBtn.addEventListener('click', async () => {
+    const source = box.querySelector('pre > code')?.textContent || '';
+    window.clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(source);
+      copyBtn.textContent = 'Copied';
+    } catch (_) {
+      copyBtn.textContent = 'Copy failed';
+    }
+    timer = window.setTimeout(() => { copyBtn.textContent = 'Copy'; }, 2000);
+  });
+
+  const svgBtn = element('button', 'md-diagram-tool');
+  svgBtn.type = 'button';
+  svgBtn.textContent = 'SVG';
+  svgBtn.setAttribute('aria-label', 'Download SVG');
+  svgBtn.title = 'Download SVG';
+  svgBtn.addEventListener('click', () => {
+    const entry = boxDiagrams.get(box);
+    const src = entry?.url || box.querySelector<HTMLImageElement>('.md-diagram-image')?.src || '';
+    if (src) downloadDiagramSvg(src);
+  });
+
+  const besideBtn = element('button', 'md-diagram-tool');
+  besideBtn.type = 'button';
+  besideBtn.textContent = 'Open beside';
+  besideBtn.setAttribute('aria-label', 'Open diagram beside');
+  besideBtn.title = 'Open diagram beside';
+  besideBtn.addEventListener('click', () => {
+    const img = box.querySelector<HTMLImageElement>('.md-diagram-image');
+    const source = box.querySelector('pre > code')?.textContent || '';
+    const entry = boxDiagrams.get(box) ?? (img ? {
+      url: img.src, alt: img.alt || 'Diagram', source,
+      width: Number(img.dataset.naturalWidth || img.width || 600),
+      height: Number(img.dataset.naturalHeight || img.height || 400),
+    } : null);
+    if (!entry) return;
+    if (paneRoom(window.innerWidth) > 0) {
+      const id = saveDiagram(box, entry);
+      openBeside({kind: 'diagram', id});
+    } else {
+      openDiagramDialog(entry);
+    }
+  });
+
+  bar.append(zoomBtn, copyBtn, svgBtn, besideBtn);
+  const view = box.querySelector('.md-diagram-view');
+  if (view) view.after(bar); else box.prepend(bar);
+}
+
 function picture(drawn: import('./mermaid-entry').Drawing, key: string) {
   const image = element('img', 'md-diagram-image');
   image.src = drawn.url; image.alt = drawn.alt; image.width = drawn.width; image.height = drawn.height;
   image.draggable = false; image.dataset.key = key;
+  image.dataset.naturalWidth = String(drawn.width);
+  image.dataset.naturalHeight = String(drawn.height);
   // The image fits the pane, but never below three quarters of its own size, so labels stay
   // readable on a phone; a wider diagram scrolls inside its box.
   image.style.minWidth = `${Math.round(drawn.width * 0.75)}px`;
   return image;
 }
 
-function show(box: HTMLElement, image: HTMLImageElement | null) {
+function show(box: HTMLElement, image: HTMLImageElement | null, entry?: Omit<StoredDiagram, 'id'>) {
   box.querySelector('.md-diagram-note')?.remove();
   if (!image) {
     box.querySelector('.md-diagram-view')?.remove();
+    box.querySelector('.md-diagram-tools')?.remove();
+    delete box.dataset.zoom;
     box.dataset.state = 'failed';
     const note = element('p', 'md-diagram-note');
     note.textContent = FAILED;
     box.appendChild(note);
     return;
   }
+  if (entry) {
+    boxDiagrams.set(box, entry);
+    if (box.dataset.diagramId) saveDiagram(box, entry);
+  }
+  if (box.dataset.zoom === 'in') {
+    const w = Number(image.dataset.naturalWidth || image.width || 0);
+    if (w > 0) {
+      image.style.minWidth = `${Math.round(w * 1.35)}px`;
+      image.style.maxWidth = 'none';
+    }
+  }
   let view = box.querySelector<HTMLElement>('.md-diagram-view');
   if (!view) {view = element('div', 'md-diagram-view'); box.prepend(view);}
   if (image.parentNode !== view) view.replaceChildren(image);
   box.dataset.state = 'drawn';
+  syncToolbar(box);
 }
 
 async function paint(root: HTMLElement, boxes: HTMLElement[], previous: HTMLElement[], live: () => boolean) {
@@ -644,7 +819,8 @@ async function paint(root: HTMLElement, boxes: HTMLElement[], previous: HTMLElem
     if (known) {
       // The same drawing already on screen moves over, so the image does not flash.
       const same = earlier.find(image => free(image) && image.dataset.key === key);
-      show(box, 'failed' in known ? null : same ?? picture(known, key));
+      if ('failed' in known) show(box, null);
+      else show(box, same ?? picture(known, key), {...known, source});
       return;
     }
     // Until the new drawing is ready, a diagram keeps the image it showed before.
@@ -669,7 +845,7 @@ async function paint(root: HTMLElement, boxes: HTMLElement[], previous: HTMLElem
     if ('failed' in drawn) {show(box, null); continue;}
     const image = picture(drawn, key);
     try {await image.decode();} catch (_) { /* It shows when it loads. */ }
-    if (live() && box.dataset.key === key) show(box, image);
+    if (live() && box.dataset.key === key) show(box, image, {...drawn, source});
   }
 }
 

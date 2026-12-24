@@ -53,8 +53,9 @@ const LABELS: Record<string, string> = {
   'audio/mpeg': 'MP3 audio', 'audio/mp4': 'MPEG-4 audio', 'audio/aac': 'AAC audio', 'audio/wav': 'WAV audio',
   'audio/flac': 'FLAC audio', 'audio/ogg': 'Ogg audio', 'audio/webm': 'WebM audio',
   // ADR 0224: a checked page package, run only in the page frame.
-  [PAGE]: 'Page',
+  [PAGE]: 'Interactive artifact',
 };
+export const fileTypeLabel = (type: string) => LABELS[type] || (type ? 'File' : '');
 // A page the bot wrote loads nothing from the network and runs nothing.
 const FRAME_POLICY = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; font-src data:">';
 
@@ -135,6 +136,19 @@ function Markdown({text}: {text: string}) {
     return () => { stopDrawing?.(); stopCode(); };
   }, [text]);
   return <div ref={ref} className="file-preview-text md-doc"/>;
+}
+
+function ImagePreview({url, title}: {url: string; title: string}) {
+  const [canvas, setCanvas] = useState<'light' | 'dark'>('light');
+  return <div className="file-preview-image-wrap" data-canvas={canvas}>
+    <div className="file-preview-image-bar">
+      <span className="file-view-switch" role="group" aria-label="Image canvas">
+        <button type="button" className="quiet small-button" aria-pressed={canvas === 'light'} onClick={() => setCanvas('light')}>Light</button>
+        <button type="button" className="quiet small-button" aria-pressed={canvas === 'dark'} onClick={() => setCanvas('dark')}>Dark</button>
+      </span>
+    </div>
+    <img className="file-preview-image" src={url} alt={title}/>
+  </div>;
 }
 
 function PdfPreview({url, title}: {url: string; title: string}) {
@@ -264,7 +278,7 @@ export function Preview({loaded, title, truncated, marked, sourceWhileMarked = f
   if (type === PDF) return <PdfPreview url={url} title={title}/>;
   if (officeKind(type)) return <OfficePreview blob={loaded.blob} type={type} title={title}/>;
   const note = truncated && TEXTS.includes(type) ? <p className="muted file-preview-note">Showing the first {sizeLabel(TEXT_LIMIT)}. Download the file for the rest.</p> : null;
-  if (IMAGES.includes(type)) return <img className="file-preview-image" src={url} alt={title}/>;
+  if (IMAGES.includes(type)) return <ImagePreview url={url} title={title}/>;
   // No autoplay: the member starts playback. A format the browser cannot play keeps Download.
   if (VIDEOS.includes(type)) return <video className="file-preview-video" src={url} controls preload="metadata" aria-label={title}/>;
   if (AUDIOS.includes(type)) return <audio className="file-preview-audio" src={url} controls preload="metadata" aria-label={title}/>;
@@ -302,7 +316,7 @@ export function Preview({loaded, title, truncated, marked, sourceWhileMarked = f
 }
 
 /** One file with its preview and a download control; a preview that fails falls back to download. */
-export function FileCard({source, name, title, type, size, autoOpen = false, compact = false, version = '', shareable = false, shared = false, follow, beside, pane = 0, reader, note, publishRequested = false, slides, runs = false, bare = false, initial}: {source: FileSource; name: string; title?: string; type?: string; size: number; autoOpen?: boolean; compact?: boolean; version?: string; shareable?: boolean; shared?: boolean; follow?: Follow; beside?: () => void; pane?: number; reader?: Reader; note?: string; publishRequested?: boolean;
+export function FileCard({source, name, title, type, size, autoOpen = false, compact = false, artifact = false, version = '', shareable = false, shared = false, follow, beside, pane = 0, reader, note, publishRequested = false, slides, runs = false, bare = false, initial}: {source: FileSource; name: string; title?: string; type?: string; size: number; autoOpen?: boolean; compact?: boolean; artifact?: boolean; version?: string; shareable?: boolean; shared?: boolean; follow?: Follow; beside?: () => void; pane?: number; reader?: Reader; note?: string; publishRequested?: boolean;
   slides?: FileSource; runs?: boolean;
   /** Owner 2026-11-16: a file that fills a pane, whose head already names it. One tools row holds the view
    * switch, the type and size, and Download; there is no card frame, file name, Hide or Open beside. */
@@ -374,7 +388,7 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
     if (value) window.open(value.url, '_blank', 'noopener,noreferrer');
   };
   const meta = [LABELS[kind] || (kind ? 'File' : ''), sizeLabel(size), version].filter(Boolean).join(' · ');
-  return <section className={'file-card' + (bare ? ' bare' : '')} aria-label={`File ${caption}`}>
+  return <section className={'file-card' + (bare ? ' bare' : '') + (artifact && !bare ? ' file-card-artifact' : '')} aria-label={`File ${caption}`}>
     {bare ? <header className="file-card-head pane-tools">
       <span className="pane-views" ref={setViewSlot}/>
       <small className="muted num">{meta}</small>

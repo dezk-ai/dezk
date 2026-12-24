@@ -7,7 +7,9 @@
  * of their own. */
 import {ControlIcon} from './control-icons';
 import {SourcesPane, type SourceDetail} from './source-card';
-import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
+import {collectArtifacts, type ConversationArtifact} from './conversation-artifacts';
+import {downloadDiagramSvg, getDiagram, subscribeDiagram} from './markdown-document';
 import type {Turn} from './history';
 import {DECKS, Preview, previewable, read, SharedFile, sizeLabel, TEXT_LIMIT, TEXTS, type Loaded, type ShownFile} from './file-preview';
 import {formatRoute, parseRoute} from './route';
@@ -68,6 +70,8 @@ function usePaneRoom() {
   return room;
 }
 
+const persistablePanes = (list: PaneSpec[]) => list.filter(pane => pane.kind !== 'diagram').map(formatPane);
+
 /** The panes of this page and the route that carries them. */
 export function usePanes() {
   const [panes, setPanesState] = useState<PaneSpec[]>(() => parseRoute(location.hash).panes.map(parsePane)
@@ -78,7 +82,7 @@ export function usePanes() {
   const setPanes = (next: PaneSpec[]) => {
     setPanesState(next);
     const route = parseRoute(location.hash);
-    const value = formatRoute({...route, panes: next.map(formatPane)});
+    const value = formatRoute({...route, panes: persistablePanes(next)});
     if (value !== location.hash.replace(/^#/, '')) history.replaceState(null, '', value ? '#' + value : location.pathname + location.search);
   };
   useEffect(() => {
@@ -127,7 +131,7 @@ export function usePanes() {
         }
         next[index] = pane; look(index);
         const route = parseRoute(location.hash);
-        const value = formatRoute({...route, panes: next.map(formatPane)});
+        const value = formatRoute({...route, panes: persistablePanes(next)});
         if (value !== location.hash.replace(/^#/, '')) history.replaceState(null, '', '#' + value);
         return next;
       });
@@ -503,15 +507,49 @@ export function readActivity(action: string, values: unknown, signal?: AbortSign
 function streamActivity(onData: (value: unknown) => void, signal: AbortSignal) {
   return subscribe('activity', {activity: true}, onData, signal);
 }
+function DiagramPane({id}: {id: string}) {
+  const item = useSyncExternalStore(subscribeDiagram, () => getDiagram(id));
+  const [zoomed, setZoomed] = useState(false);
+  const [canvas, setCanvas] = useState<'auto' | 'light' | 'dark'>('auto');
+  const [copied, setCopied] = useState('');
+  if (!item) return <div className="pane-body"><p className="muted">This diagram is no longer available in this session.</p></div>;
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(item.source); setCopied('Copied'); }
+    catch { setCopied('Copy failed'); }
+    window.setTimeout(() => setCopied(''), 2000);
+  };
+  return <>
+    <div className="pane-tools">
+      <button type="button" className="secondary small-button" aria-pressed={zoomed} onClick={() => setZoomed(value => !value)}>{zoomed ? 'Fit' : 'Zoom'}</button>
+      <span className="file-view-switch" role="group" aria-label="Diagram canvas">
+        {(['auto', 'light', 'dark'] as const).map(mode => <button key={mode} type="button" className="quiet small-button"
+          aria-pressed={canvas === mode} onClick={() => setCanvas(mode)}>{mode === 'auto' ? 'Theme' : mode === 'light' ? 'Light' : 'Dark'}</button>)}
+      </span>
+      <button type="button" className="secondary small-button" onClick={() => void copy()}>{copied || 'Copy source'}</button>
+      <button type="button" className="secondary small-button" onClick={() => downloadDiagramSvg(item.url)}>Download SVG</button>
+    </div>
+    <div className="pane-body">
+      <div className="md-diagram-pane-canvas" data-canvas={canvas} data-zoom={zoomed ? 'in' : 'fit'}>
+        <img className="md-diagram-image" src={item.url} alt={item.alt} width={item.width} height={item.height} draggable={false}
+          style={zoomed ? {minWidth: `${Math.round(item.width * 1.4)}px`, maxWidth: 'none'} : undefined}/>
+      </div>
+    </div>
+  </>;
+}
 function ActivityPane() {
   return <div className="pane-body pane-activity"><ActivityView read={readActivity} stream={streamActivity}/></div>;
 }
 
 export type PaneChoices = {rooms: {id: string; name: string}[]; activity: boolean; desktop?: boolean; files?: boolean};
 
-function Chooser({choices, choose}: {choices: PaneChoices; choose: (pane: PaneSpec) => void}) {
+function Chooser({choices, choose, artifacts}: {choices: PaneChoices; choose: (pane: PaneSpec) => void; artifacts: ConversationArtifact[]}) {
   return <div className="pane-body">
-    <p className="muted">Choose Open beside on a file or a step in the chat to show it here.</p>
+    <p className="muted">Choose Open beside on an artifact, file, or step in the chat to show it here.</p>
+    {artifacts.length > 0 && <div className="pane-artifact-list" role="group" aria-label="Artifacts in this chat">
+      {artifacts.map(item => <button key={item.key} type="button" className="secondary small-button"
+        onClick={() => choose(item.path ? {kind: 'file', path: item.path} : {kind: 'version', message: item.message, file: item.fileId})}>
+        {item.title}{item.versions > 1 ? ` (v${item.versions})` : ''}</button>)}
+    </div>}
     {(choices.activity || choices.desktop || choices.files || choices.rooms.length > 0) && <div className="pane-choices" role="group" aria-label="Show in this pane">
       {choices.activity && <button type="button" className="secondary small-button" onClick={() => choose({kind: 'activity'})}>Activity</button>}
       {choices.files && <button type="button" className="secondary small-button" onClick={() => choose({kind: 'files'})}>Files</button>}
@@ -532,6 +570,7 @@ function title(pane: PaneSpec, turns: Turn[], choices?: PaneChoices) {
   if (pane.kind === 'desktop') return 'Cloud computer';
   if (pane.kind === 'notes') return 'Notes';
   if (pane.kind === 'skill') return skillPaneTitle(pane.name);
+  if (pane.kind === 'diagram') return 'Diagram';
   if (pane.kind === 'file') return pane.path;
   if (pane.kind === 'steps') return 'Tool Calls';
   if (pane.kind === 'sources') return 'Sources';
@@ -633,8 +672,8 @@ export function printPane(pane: HTMLElement) {
 
 /* The owner (2026-11-17): each conversation keeps its own documents and apps. Switching agents hides them,
  * and switching back shows them again; Files, rooms, activity, the computer and notes stay in view. */
-const TURN_PANES = new Set<PaneSpec['kind']>(['file', 'version', 'attachment', 'steps', 'sources']);
-const OWNED: PaneSpec['kind'][] = ['file', 'version', 'attachment', 'steps', 'sources', 'app', 'page'];
+const TURN_PANES = new Set<PaneSpec['kind']>(['file', 'version', 'attachment', 'steps', 'sources', 'empty']);
+const OWNED: PaneSpec['kind'][] = ['file', 'version', 'attachment', 'steps', 'sources', 'app', 'page', 'diagram'];
 const parked = new Map<string, PaneSpec[]>();
 export function Panes({state, csrf, choices = {rooms: [], activity: false}}: {state: ReturnType<typeof usePanes>; csrf: string; choices?: PaneChoices}) {
   const conversation = useConversationId();
@@ -748,7 +787,7 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
         {['file', 'version', 'attachment', 'page', 'app'].includes(pane.kind) && <button type="button" className="pane-icon-button pane-print"
           aria-label="Print or save as PDF" title="Print or save as PDF" onClick={event => printPane(event.currentTarget.closest('article')!)}><ControlIcon name="print"/></button>}
         {pane.kind === 'roomfile' && <CopyLink pane={pane}/>}
-        {state.room > 0 && !state.popout && !['desktop', 'empty', 'skill'].includes(pane.kind)
+        {state.room > 0 && !state.popout && !['desktop', 'empty', 'skill', 'diagram'].includes(pane.kind)
           && <button type="button" className="pane-icon-button" aria-label="Pop out" title="Pop out" onClick={() => state.popOut(index)}><ControlIcon name="popout"/></button>}
         {state.popout ? <button type="button" className="secondary small-button" onClick={() => window.close()}>Return to the page</button>
           : state.room > 0 && <button type="button" className="icon" aria-label={`Close the pane ${title(pane, turns, choices)}`} onClick={() => state.close(index)}>×</button>}
@@ -763,11 +802,12 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
         : pane.kind === 'activity' ? <ActivityPane/>
         : pane.kind === 'desktop' ? <DesktopPane/>
         : pane.kind === 'skill' ? <SkillPane key={formatPane(pane)} scope={pane.scope} name={pane.name} onClose={() => state.close(index)}/>
+        : pane.kind === 'diagram' ? <DiagramPane id={pane.id}/>
         : pane.kind === 'notes' ? <div className="pane-body"><NotesView bot={pane.bot}/></div>
         : pane.kind === 'page' ? <PagePane id={pane.page} file={file => <SharedFile file={file}/>}/>
         : pane.kind === 'app' ? <AppPane app={pane.app} tools={`pane-tools-${index}`} onReplace={next => state.replace(index, {kind: 'app', app: next})}/>
         : pane.kind === 'files' ? choices.files ? <WorkspaceFilesPane csrf={csrf} tree={state.popout || !state.room} headTabs={split}/> : <div className="pane-body">Files are unavailable.</div>
-        : <Chooser choices={choices} choose={next => state.replace(index, next)}/>}
+        : <Chooser choices={choices} artifacts={collectArtifacts(turns)} choose={next => state.replace(index, next)}/>}
     </article>; })}
   </section>;
 }

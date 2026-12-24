@@ -6,7 +6,7 @@ export type PaneSpec = {kind: 'file'; path: string; pinned?: string} | {kind: 'v
   | {kind: 'attachment'; message: string; attachment: string}
   | {kind: 'steps'; message?: string} | {kind: 'sources'; message: string; focusSource?: {index: number}}
   | {kind: 'room'; room: string} | {kind: 'roomfile'; room: string; name: string} | {kind: 'activity'} | {kind: 'desktop'} | {kind: 'files'} | {kind: 'app'; app: string} | {kind: 'page'; page: string} | {kind: 'notes'; bot: string}
-  | {kind: 'skill'; scope: 'platform' | 'company' | 'personal'; name: string} | {kind: 'empty'};
+  | {kind: 'skill'; scope: 'platform' | 'company' | 'personal'; name: string} | {kind: 'diagram'; id: string} | {kind: 'empty'};
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PATH = /^[^\u0000-\u001f\u007f]{1,512}$/;
 // A room folder file name is one flat name of at most 120 printable characters (room_store.file_name).
@@ -76,6 +76,7 @@ export function formatPane(pane: PaneSpec): string {
   if (pane.kind === 'files') return 'files';
   if (pane.kind === 'desktop') return 'desktop';
   if (pane.kind === 'notes') return pane.bot ? 'notes:' + pane.bot : 'notes';
+  if (pane.kind === 'diagram') return 'diagram:' + pane.id;
   return 'empty';
 }
 

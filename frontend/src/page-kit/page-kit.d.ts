@@ -81,4 +81,45 @@ declare module 'page-kit' {
 
   /** A number in the member's locale. */
   export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string;
+
+  /** Layout and feedback primitives (additive runtime v1). */
+  export function Card(props: {title?: string; subtitle?: string; tone?: Tone; action?: ReactNode; children?: ReactNode}): ReactNode;
+  export function Callout(props: {title?: string; tone?: Tone; children?: ReactNode}): ReactNode;
+  export function Grid(props: {columns?: number; minWidth?: number; gap?: number; children?: ReactNode}): ReactNode;
+  export function Progress(props: {value: number; max?: number; label?: string; showValue?: boolean; tone?: Tone}): ReactNode;
+  export function Slider(props: {
+    label: string; value: number; min: number; max: number; step?: number;
+    format?: (value: number) => string; onChange: (value: number) => void;
+  }): ReactNode;
+  export function SegmentedControl<V extends string>(props: {
+    label?: string; value: V; options: readonly Option<V>[]; onChange: (value: V) => void;
+  }): ReactNode;
+  export function Button(props: {
+    variant?: 'primary' | 'secondary' | 'ghost'; size?: 'sm' | 'md'; disabled?: boolean;
+    onClick: () => void; children?: ReactNode;
+  }): ReactNode;
+
+  /** Additional 2D and compact charts (additive runtime v1). */
+  export function AreaChart(props: {
+    labels: readonly string[]; series: readonly Series[]; title?: string; stacked?: boolean;
+    format?: (value: number) => string;
+  }): ReactNode;
+  export function DonutChart(props: {
+    items: readonly {label: string; value: number}[]; title?: string; centerLabel?: string;
+    centerValue?: ReactNode; format?: (value: number) => string;
+  }): ReactNode;
+  export function Sparkline(props: {
+    values: readonly number[]; tone?: Tone; label?: string; height?: number;
+    format?: (value: number) => string;
+  }): ReactNode;
+
+  /** Declarative interactive node-and-edge flow diagram (additive runtime v1). */
+  export type DiagramTone = 'neutral' | 'blue' | 'teal' | 'green' | 'amber' | 'coral' | 'violet';
+  export type FlowNode = {id: string; label: string; subtitle?: string; tone?: DiagramTone; group?: string; badge?: string};
+  export type FlowEdge = {from: string; to: string; label?: string; dashed?: boolean};
+  export type FlowGroup = {id: string; label: string; tone?: DiagramTone};
+  export function FlowDiagram(props: {
+    nodes: readonly FlowNode[]; edges: readonly FlowEdge[]; groups?: readonly FlowGroup[];
+    direction?: 'LR' | 'TB'; title?: string; selectedId?: string | null; onSelectNode?: (id: string) => void;
+  }): ReactNode;
 }

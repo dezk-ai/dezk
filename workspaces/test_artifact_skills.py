@@ -510,6 +510,50 @@ class ArtifactSkillsTests(unittest.TestCase):
         data, refusal = prepare(package)
         self.assertIsNone(refusal)
         self.assertEqual(kept(data)['title'], 'Vendors')
+        # Track 3 additive page-kit v1 components compile cleanly under the staged runtime=1 declarations.
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / 'explainer'
+            folder.mkdir()
+            (folder / 'page.tsx').write_text(
+                "import {useState} from 'react';\n"
+                "import {AreaChart, Badge, Button, Callout, Card, DonutChart, FlowDiagram, Freshness, Grid, "
+                "Page, Progress, SegmentedControl, Slider, Sparkline, usePageData} from 'page-kit';\n"
+                "export default function Explainer() {\n"
+                "  const data = usePageData<{title: string; asOf: string}>();\n"
+                "  const [sel, setSel] = useState('a');\n"
+                "  const [pct, setPct] = useState(40);\n"
+                "  const [tab, setTab] = useState<'lr' | 'tb'>('lr');\n"
+                "  return <Page title={data.title}>\n"
+                "    <Freshness asOf={data.asOf}/>\n"
+                "    <Callout tone='good' title='Ready'><Badge tone='good'>v1</Badge></Callout>\n"
+                "    <Grid columns={2}>\n"
+                "      <Card title={sel} action={<Button size='sm' onClick={() => setPct(80)}>Boost</Button>}>\n"
+                "        <Progress value={pct} showValue/><Sparkline values={[1, 3, 2, 5]} tone='good'/>\n"
+                "      </Card>\n"
+                "      <Card title='Tune'>\n"
+                "        <SegmentedControl label='Dir' value={tab} options={['lr', 'tb']} onChange={setTab}/>\n"
+                "        <Slider label='Pct' value={pct} min={0} max={100} onChange={setPct}/>\n"
+                "      </Card>\n"
+                "    </Grid>\n"
+                "    <FlowDiagram direction={tab === 'lr' ? 'LR' : 'TB'} selectedId={sel} onSelectNode={setSel}\n"
+                "      groups={[{id: 'g', label: 'Core', tone: 'blue'}]}\n"
+                "      nodes={[{id: 'a', label: 'One', tone: 'blue', group: 'g'}, {id: 'b', label: 'Two', tone: 'teal'}]}\n"
+                "      edges={[{from: 'a', to: 'b', label: 'next'}]}/>\n"
+                "    <AreaChart labels={['Q1', 'Q2']} series={[{label: 'A', values: [1, 2]}]} stacked/>\n"
+                "    <DonutChart centerLabel='All' items={[{label: 'A', value: 2}, {label: 'B', value: 3}]}/>\n"
+                "  </Page>;\n"
+                "}\n"
+            )
+            (folder / 'data.json').write_text(json.dumps({'title': 'Explainer', 'asOf': page_data['asOf'], 'items': []}))
+            built = subprocess.run([sys.executable, '-I', str(script), 'build', str(folder)], capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            pkg = (folder / 'explainer.page.json').read_bytes()
+        data_v1, refusal_v1 = prepare(pkg)
+        self.assertIsNone(refusal_v1)
+        self.assertEqual(kept(data_v1)['title'], 'Explainer')
+        for component in ('FlowDiagram', 'DonutChart', 'AreaChart', 'Sparkline', 'SegmentedControl'):
+            self.assertIn(component, (ROOT / 'dashboard' / 'building.md').read_text())
+        self.assertIn('FlowDiagram', (ROOT / 'interactive-charts' / 'SKILL.md').read_text())
         # Live run, 2026-11-21: models built planned pages from typed values with empty or pending source files.
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root) / 'clouds'

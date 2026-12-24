@@ -517,8 +517,9 @@ export default function Sources() {
 }`;
 test('an interactive page runs in its frame on its data, filters and sorts, and reads no cookie or network', async ({page}) => {
   await page.clock.install();
-  const {card, outside} = await chatFiles(page, [{name: 'revenue.page.json', type: PAGE, text: pagePackage(REVENUE)}], {pages: true, silentFirstPage: true});
+  const {card, outside, more} = await chatFiles(page, [{name: 'revenue.page.json', type: PAGE, text: pagePackage(REVENUE)}], {pages: true, silentFirstPage: true});
   const shown = card('revenue.page.json');
+  await expect(shown).toContainText('Interactive artifact');
   const frame = shown.frameLocator('iframe.page-frame');
   await expect(shown.getByRole('status')).toHaveText('Opening page…');
   await page.clock.runFor(10_100);
@@ -545,6 +546,26 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   await expect(frame.locator('circle.pk-point')).toHaveCount(3 + 3);
   await expect(frame.locator('rect.pk-cell')).toHaveCount(4);
   await expect(frame.locator('rect.pk-missing title')).toHaveText('b · a: No value');
+  // Additive page-kit v1 components: interactive FlowDiagram node selection, Card, Callout, AreaChart, DonutChart, Sparkline, Button, SegmentedControl.
+  await expect(frame.getByRole('note')).toContainText('Artifact check');
+  await expect(frame.getByRole('img', {name: /Growth: area chart/})).toBeVisible();
+  await expect(frame.getByRole('img', {name: /Mix: donut chart/})).toBeVisible();
+  // Toggling to one remaining slice draws a visible series-colored ring rather than the panel background stroke.
+  await frame.getByRole('button', {name: /EMEA/}).click();
+  await expect(frame.locator('circle.pk-donut-slice')).toHaveCount(1);
+  const [ringStroke, panelBg] = await frame.locator('circle.pk-donut-slice').evaluate(el => [
+    getComputedStyle(el).stroke, getComputedStyle(document.documentElement).getPropertyValue('--pk-panel').trim()]);
+  expect(ringStroke).toBeTruthy();
+  expect(ringStroke).not.toBe(panelBg);
+  await frame.getByRole('button', {name: /EMEA/}).click();
+  await expect(frame.getByRole('img', {name: /Trend: latest 24/})).toBeVisible();
+  await expect(frame.getByRole('heading', {name: 'Node: ingest'})).toBeVisible();
+  await frame.getByRole('button', {name: /Model, Scoring/}).click();
+  await expect(frame.getByRole('heading', {name: 'Node: model'})).toBeVisible();
+  await frame.getByRole('button', {name: 'Step'}).click();
+  await expect(frame.getByText(/Threshold 50% · clicks 1/)).toBeVisible();
+  await frame.getByRole('button', {name: 'Detail'}).click();
+  await expect(frame.getByRole('button', {name: 'Detail'})).toHaveAttribute('aria-pressed', 'true');
   // Rich tokens arrive and a parent theme change updates the already-running frame without reloading it.
   expect(await frame.locator(':root').evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pk-surface').trim())).toBeTruthy();
   expect(await frame.locator(':root').evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pk-s2-bg').trim())).toBeTruthy();
@@ -614,6 +635,12 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   await expect(request.getByRole('status').filter({hasText: 'Shared · Anyone with the link'})).toBeVisible();
   expect(sent).toHaveLength(3);
   expect(JSON.parse(sent[2]).visibility).toBe('public');
+  // Image previews offer Light/Dark canvas toggles for legible SVGs in dark themes.
+  await more([{name: 'diagram.svg', type: 'image/svg+xml', text: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="none"/></svg>'}]);
+  const svgCard = card('diagram.svg');
+  await expect(svgCard.locator('.file-preview-image-wrap')).toHaveAttribute('data-canvas', 'light');
+  await svgCard.getByRole('button', {name: 'Dark', exact: true}).click();
+  await expect(svgCard.locator('.file-preview-image-wrap')).toHaveAttribute('data-canvas', 'dark');
   expect(outside).toEqual([]);
 });
 
