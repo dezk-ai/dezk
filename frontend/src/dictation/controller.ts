@@ -106,7 +106,13 @@ class VoiceController {
 
   rearm() {
     const snap = getVoiceSnapshot();
-    if (snap.mode !== 'handsfree' || !this.available() || document.hidden) return;
+    if (!this.available() || document.hidden) return;
+    if (snap.mode === 'standby') {
+      if (snap.ui.phase === 'notice' && snap.ui.error) setUiPhase({phase: 'idle'});
+      this.reconcile();
+      return;
+    }
+    if (snap.mode !== 'handsfree') return;
     if (snap.ui.phase === 'notice' && snap.ui.error) setUiPhase({phase: 'idle'});
     this.armed = true;
     this.reconcile();

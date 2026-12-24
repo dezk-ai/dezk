@@ -61,6 +61,7 @@ export function DictationStatusBar({snapshot, voiceRead, interrupt, turnRunning,
   const enrolling = mode === 'enrolling';
   const handsFree = mode === 'handsfree' || mode === 'standby';
   const capturing = ui.phase === 'recording';
+  const errorNotice = ui.phase === 'notice' && ui.error;
   const showLiveMeter = !enrolling && (ui.phase === 'recording'
     || (handsFree && ui.phase === 'idle' && (
       (mode === 'standby' && !wake.loading && !wake.suspended)
@@ -77,13 +78,13 @@ export function DictationStatusBar({snapshot, voiceRead, interrupt, turnRunning,
   const showReadAloudBar = Boolean(!enrolling && !handsFree && voiceRead.auto && voiceRead.offered && ui.phase === 'idle' && !status);
   const node = <>
     <p id="dictation-status"
-      className={'chat-command-notice composer-dictation' + (ui.phase === 'notice' && ui.error ? ' refused' : '')
-        + (capturing ? ' is-recording' : handsFree ? ' is-live' : '')}
+      className={'chat-command-notice composer-dictation' + (errorNotice ? ' refused' : '')
+        + (capturing ? ' is-recording' : handsFree && !errorNotice ? ' is-live' : '')}
       role="status" aria-live="polite" hidden={!status}>
       <span className="composer-dictation-text">
         {showLiveMeter
           ? <span ref={meterRef} className="voice-live-meter" data-audio="quiet" aria-hidden="true"><span/><span/><span/><span/></span>
-          : (capturing || handsFree || enrolling) && <span className={'composer-dictation-dot' + (capturing ? ' recording' : '')} aria-hidden="true"/>}
+          : (capturing || (handsFree && !errorNotice) || enrolling) && <span className={'composer-dictation-dot' + (capturing ? ' recording' : '')} aria-hidden="true"/>}
         {status}
       </span>
       <span className="composer-dictation-actions">
@@ -97,6 +98,9 @@ export function DictationStatusBar({snapshot, voiceRead, interrupt, turnRunning,
           {voiceRead.auto ? 'Read-back: On' : 'Read-back: Off'}</button>}
         {!enrolling && handsFree && voiceRead.speaking && ui.phase === 'idle' && <button type="button" id="voice-stop-reading"
           className="secondary small-button" onClick={() => stopReading(true)}>Stop audio</button>}
+        {onResume && !enrolling && mode === 'standby' && errorNotice && !turnRunning && !voiceRead.speaking
+          && <button type="button" id="voice-wake-retry" className="secondary small-button"
+            onClick={onResume}>Try again</button>}
         {onResume && !enrolling && mode === 'handsfree' && !turnRunning && !voiceRead.speaking
           && (ui.phase === 'idle' || ui.phase === 'notice')
           && <button type="button" id="voice-listen-now" className="secondary small-button"

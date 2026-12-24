@@ -207,7 +207,9 @@ export function voiceMode() { return snapshot.mode === 'handsfree' || snapshot.m
 export function useVoiceMode() { const s = useVoiceSnapshot(); return s.mode === 'handsfree' || s.mode === 'standby'; }
 export function useVoiceListening() {
   const s = useVoiceSnapshot();
-  return s.ui.phase === 'recording' || (s.mode === 'standby' && !s.wake.loading && !s.wake.suspended);
+  const standbyListening = s.mode === 'standby' && !s.wake.loading && !s.wake.suspended
+    && (s.ui.phase === 'idle' || (s.ui.phase === 'notice' && !s.ui.error));
+  return s.ui.phase === 'recording' || standbyListening;
 }
 export function wakeStandby() { return snapshot.mode === 'standby'; }
 export function handsFreeActive() { return snapshot.mode === 'handsfree'; }

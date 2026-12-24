@@ -8,7 +8,6 @@ import {ConnectionNotice} from '../chat-notices';
 import {NewChatButton} from '../composer';
 import {ComposerLine} from '../composer-line';
 import {ConversationTitle} from '../conversation-title';
-import {ModelPill} from '../model-pill';
 import {NavIcon} from '../nav-icons';
 import {PastConversations} from '../past-conversations';
 import {RunStrip} from '../run-strip';
@@ -70,8 +69,8 @@ export function ChatStage({
       {/* ADR 0202 amendment of 2026-10-21: the conversation's title and its Rename control. */}
       {/* The owner (2026-11-03): on a wide screen the conversation title rides in the agent's float. */}
       {shell.chat && phone && <ConversationTitle/>}
-      {/* Console v2: on a phone the run strip and the model sit under the bot's name. */}
-      <span className="chat-head-sub">{shell.chat && headerControls && <RunStrip/>}{phone && member && <span className="chat-head-model"><ModelPill/></span>}</span></div>
+      {/* Console v2: on a phone the run strip sits under the bot's name. */}
+      <span className="chat-head-sub">{shell.chat && headerControls && <RunStrip/>}</span></div>
       <div className="chat-meta">{organization && <span className="pill" id="tenant-pill">{organization}</span>}
         <span id="chat-status" role="status">{shell.chat ? 'Connecting to your conversations…' : 'Chat unavailable'}</span>
         {/* Where the header is the control (a room, the split layout), it holds the computer chip too. */}
