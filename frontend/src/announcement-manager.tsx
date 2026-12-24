@@ -84,8 +84,8 @@ export function AnnouncementManager({apiUrl, csrf, open}: {apiUrl: string; csrf:
 
   useEffect(() => {
     if (!open) { attemptedRef.current = false; abortRef.current?.abort(); return; }
-    if (!data && !loading && !loadError && !attemptedRef.current) { attemptedRef.current = true; void load(1, filter); }
-  }, [open, data, loading, loadError, load, filter]);
+    if (!attemptedRef.current) { attemptedRef.current = true; void load(1, filterRef.current); }
+  }, [open, load]);
   useEffect(() => () => abortRef.current?.abort(), []);
 
   async function postMutation(body: Record<string, unknown>, onError: (msg: string) => void, successMsg: string, onDone: () => void) {

@@ -83,8 +83,8 @@ test('a member with no administrator role opens About and sees the server values
   await openAccount(page);
   await page.locator('#account-row-privacy').click();
   const privacy = page.locator('#account-page-privacy');
-  await expect(privacy.getByRole('link', {name: 'Read the privacy policy'})).toHaveAttribute('href', '/privacy/');
-  await expect(privacy).toContainText('contact your company administrator');
+  await expect(privacy.getByRole('link', {name: 'Privacy policy'})).toHaveAttribute('href', '/privacy/');
+  await expect(privacy).toContainText('Contact your company administrator');
   await start(page, values);
   const dialog = await openFromAccount(page);
   await expect(dialog.locator('#about-version')).toHaveText('0.1.0');

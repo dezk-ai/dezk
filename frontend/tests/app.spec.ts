@@ -8698,6 +8698,7 @@ test('the rail dot shows a running turn and the panel shows what activity viewer
   await expect(page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Computer'})).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.panel-top .cap:visible')).toHaveCount(0);
   await openAccount(page);
+  await page.locator('#account-row-privacy').click();
   await expect(page.locator('#account-activity-notice')).toContainText('Whether you are active');
 });
 
