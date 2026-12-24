@@ -535,12 +535,24 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   await frame.getByRole('button', {name: 'revenue'}).click();
   await expect(frame.getByRole('columnheader', {name: 'revenue'})).toHaveAttribute('aria-sort', 'ascending');
   await expect(frame.getByRole('cell').nth(1)).toHaveText('75');
-  // Scatter, heatmap and 3D charts draw in the frame from the page's own values; a missing cell is not zero.
+  // Scatter, bar, heatmap and 3D charts draw in the frame from the page's own values; a missing cell is not zero.
   await expect(frame.getByRole('img', {name: 'Spend: scatter chart of EU, US, 5 points'})).toBeVisible();
+  await frame.locator('circle.pk-point').first().hover();
+  await expect(frame.locator('.pk-tooltip')).toContainText('EU:');
+  await frame.getByRole('button', {name: 'Target'}).click();
+  await expect(frame.getByRole('button', {name: 'Target'})).toHaveAttribute('aria-pressed', 'false');
   await frame.getByRole('button', {name: 'US'}).click();
   await expect(frame.locator('circle.pk-point')).toHaveCount(3 + 3);
   await expect(frame.locator('rect.pk-cell')).toHaveCount(4);
   await expect(frame.locator('rect.pk-missing title')).toHaveText('b · a: No value');
+  // Rich tokens arrive and a parent theme change updates the already-running frame without reloading it.
+  expect(await frame.locator(':root').evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pk-surface').trim())).toBeTruthy();
+  expect(await frame.locator(':root').evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pk-s2-bg').trim())).toBeTruthy();
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'paper'; });
+  await expect.poll(() => frame.locator(':root').evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pk-bg').trim())).toBe('#ece6da');
+  expect(await frame.locator(':root').evaluate(() => document.documentElement.style.colorScheme)).toBe('light');
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'graphite'; });
+  await expect.poll(() => frame.locator(':root').evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pk-bg').trim())).toBe('#0e1013');
   const plane = frame.getByRole('img', {name: /^Plane: 3D surface over a 4 by 4 grid, z from 1 to 10\. Drag/});
   await expect(plane.locator('polygon.pk-face')).toHaveCount(9);
   const before = await plane.locator('polygon.pk-face').first().getAttribute('points');

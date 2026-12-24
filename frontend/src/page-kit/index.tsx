@@ -175,7 +175,8 @@ export function Tabs<V extends string>({value, tabs, onChange}: {value: V; tabs:
 }
 
 export type Series = {label: string; values: readonly number[]};
-const SERIES = 6;
+type TipState = {x: number; y: number; text: string} | null;
+const SERIES = 7;
 const HEIGHT = 240, LEFT = 52, BOTTOM = 28, TOP = 12, RIGHT = 12;
 
 function useWidth() {
@@ -189,6 +190,13 @@ function useWidth() {
     return () => observer.disconnect();
   }, []);
   return [ref, width] as const;
+}
+
+function ChartTooltip({tip, width}: {tip: TipState; width: number}) {
+  if (!tip) return null;
+  const clamped = Math.max(48, Math.min(width - 48, tip.x));
+  const top = Math.max(28, tip.y);
+  return <div className="pk-tooltip" role="status" style={{left: `${clamped}px`, top: `${top}px`}}>{tip.text}</div>;
 }
 
 /** Four or five round ticks that cover the data, with zero included. */
@@ -206,9 +214,13 @@ function Chart({labels, series, title, format = value => formatNumber(value), ki
   labels: readonly string[]; series: readonly Series[]; title?: string; format?: (value: number) => string; kind: 'bar' | 'line'; stacked?: boolean;
 }) {
   const [ref, width] = useWidth();
+  const [hidden, toggle] = useHidden();
+  const [tip, setTip] = useState<TipState>(null);
+  const areaId = useId().replace(/:/g, '');
+  const visible = series.map((item, at) => ({item, at})).filter(({at}) => !hidden.has(at));
   const count = labels.length;
-  const totals = labels.map((_, index) => series.reduce((sum, item) => sum + (item.values[index] ?? 0), 0));
-  const all = stacked && kind === 'bar' ? totals : series.flatMap(item => item.values.filter(Number.isFinite));
+  const totals = labels.map((_, index) => visible.reduce((sum, {item}) => sum + (item.values[index] ?? 0), 0));
+  const all = stacked && kind === 'bar' ? totals : visible.flatMap(({item}) => item.values.filter(Number.isFinite));
   const marks = ticks(all.reduce((low, value) => Math.min(low, value), 0), all.reduce((high, value) => Math.max(high, value), 0));
   const low = marks[0], high = marks[marks.length - 1];
   const plot = width - LEFT - RIGHT, band = count ? plot / count : plot;
@@ -216,9 +228,16 @@ function Chart({labels, series, title, format = value => formatNumber(value), ki
   const x = (index: number) => LEFT + band * index + band / 2;
   const every = Math.max(1, Math.ceil(count / Math.max(1, Math.floor(plot / 72))));
   const summary = `${title ? title + ': ' : ''}${kind === 'bar' ? 'bar' : 'line'} chart of ${series.map(item => item.label).join(', ')} over ${count} ${count === 1 ? 'value' : 'values'}`;
-  return <figure className="pk-chart" ref={ref}>
+  const singleArea = kind === 'line' && visible.length === 1;
+  return <figure className="pk-chart">
     {title && <figcaption>{title}</figcaption>}
-    <svg width={width} height={HEIGHT} role="img" aria-label={summary}>
+    <div className="pk-chart-canvas" ref={ref}>
+      <ChartTooltip tip={tip} width={width}/>
+      <svg width={width} height={HEIGHT} role="img" aria-label={summary} onPointerLeave={() => setTip(null)}>
+      {singleArea && <defs><linearGradient id={`area-${areaId}`} x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0%" stopColor={`var(--pk-s${visible[0].at % SERIES})`} stopOpacity="0.22"/>
+        <stop offset="100%" stopColor={`var(--pk-s${visible[0].at % SERIES})`} stopOpacity="0"/>
+      </linearGradient></defs>}
       {marks.map(mark => <g key={mark}>
         <line x1={LEFT} x2={width - RIGHT} y1={y(mark)} y2={y(mark)} className={mark === 0 ? 'pk-axis' : 'pk-grid'}/>
         <text x={LEFT - 6} y={y(mark)} dy="0.32em" textAnchor="end" className="pk-tick">{format(mark)}</text>
@@ -227,23 +246,37 @@ function Chart({labels, series, title, format = value => formatNumber(value), ki
         {label.length > 14 ? label.slice(0, 13) + '…' : label}</text>)}
       {kind === 'bar' ? labels.map((label, index) => {
         let base = 0;
-        const inner = Math.max(2, band * 0.72), each = stacked ? inner : inner / Math.max(1, series.length);
-        return <g key={index}>{series.map((item, at) => {
+        const inner = Math.max(2, band * 0.72), each = stacked ? inner : inner / Math.max(1, visible.length);
+        return <g key={index}>{visible.map(({item, at}, slot) => {
           const value = item.values[index] ?? 0;
           const from = stacked ? base : 0, to = stacked ? base + value : value;
           base = to;
-          const left = x(index) - inner / 2 + (stacked ? 0 : each * at);
-          return <rect key={at} x={left} width={Math.max(1, each - 1)} y={Math.min(y(from), y(to))} height={Math.abs(y(to) - y(from))}
-            className={`pk-s${at % SERIES}`}><title>{`${label} · ${item.label}: ${format(value)}`}</title></rect>;
+          const left = x(index) - inner / 2 + (stacked ? 0 : each * slot);
+          const barW = Math.max(1, each - 1), barY = Math.min(y(from), y(to)), barH = Math.abs(y(to) - y(from));
+          const tipText = `${label} · ${item.label}: ${format(value)}`;
+          return <rect key={at} x={left} width={barW} y={barY} height={barH} rx={Math.min(3, barW / 2, barH / 2)}
+            className={`pk-s${at % SERIES}`}
+            onPointerEnter={() => setTip({x: left + barW / 2, y: barY, text: tipText})}
+            onPointerLeave={() => setTip(null)}><title>{tipText}</title></rect>;
         })}</g>;
-      }) : series.map((item, at) => <g key={at} className={`pk-line pk-s${at % SERIES}`}>
-        <polyline fill="none" points={item.values.map((value, index) => Number.isFinite(value) ? `${x(index)},${y(value)}` : '').join(' ')}/>
-        {item.values.map((value, index) => Number.isFinite(value) && <circle key={index} cx={x(index)} cy={y(value)} r={count > 40 ? 1.5 : 3}>
-          <title>{`${labels[index]} · ${item.label}: ${format(value)}`}</title></circle>)}
-      </g>)}
+      }) : visible.map(({item, at}) => {
+        const pts = item.values.map((value, index) => Number.isFinite(value) ? [x(index), y(value), value, labels[index]] as const : null).filter(Boolean) as readonly (readonly [number, number, number, string])[];
+        const baseline = y(Math.max(low, Math.min(high, 0)));
+        const areaPoints = singleArea && pts.length > 1 ? `${pts[0][0]},${baseline} ${pts.map(p => `${p[0]},${p[1]}`).join(' ')} ${pts.at(-1)![0]},${baseline}` : '';
+        return <g key={at} className={`pk-line pk-s${at % SERIES}`}>
+          {areaPoints && <polygon points={areaPoints} fill={`url(#area-${areaId})`} stroke="none"/>}
+          <polyline fill="none" points={pts.map(([px, py]) => `${px},${py}`).join(' ')}/>
+          {pts.map(([px, py, value, label], index) => {
+            const tipText = `${label} · ${item.label}: ${format(value)}`;
+            return <circle key={index} cx={px} cy={py} r={count > 40 ? 1.5 : 3.5}
+              onPointerEnter={() => setTip({x: px, y: py, text: tipText})}
+              onPointerLeave={() => setTip(null)}><title>{tipText}</title></circle>;
+          })}
+        </g>;
+      })}
     </svg>
-    {series.length > 1 && <ul className="pk-legend">{series.map((item, at) =>
-      <li key={at}><span className={`pk-swatch pk-s${at % SERIES}`} aria-hidden="true"/>{item.label}</li>)}</ul>}
+    </div>
+    <Legend series={series} hidden={hidden} toggle={toggle}/>
   </figure>;
 }
 
@@ -312,6 +345,7 @@ export function ScatterChart({series, title, xLabel, yLabel, format = value => f
 }) {
   const [ref, width] = useWidth();
   const [hidden, toggle] = useHidden();
+  const [tip, setTip] = useState<TipState>(null);
   const shown = series.map(item => {
     const count = Math.min(item.x.length, item.y.length);
     const points: [number, number][] = [];
@@ -328,19 +362,25 @@ export function ScatterChart({series, title, xLabel, yLabel, format = value => f
   const y = (value: number) => TOP + (HEIGHT - TOP - bottom) * (1 - (value - yFrom) / (yTo - yFrom));
   const cut = series.some((item, at) => shown[at].length < Math.min(item.x.length, item.y.length));
   const summary = `${title ? title + ': ' : ''}scatter chart of ${series.map(item => item.label).join(', ')}, ${total} points`;
-  return <figure className="pk-chart" ref={ref}>
+  return <figure className="pk-chart">
     {title && <figcaption>{title}</figcaption>}
-    <svg width={width} height={HEIGHT} role="img" aria-label={summary}>
+    <div className="pk-chart-canvas" ref={ref}>
+      <ChartTooltip tip={tip} width={width}/>
+      <svg width={width} height={HEIGHT} role="img" aria-label={summary} onPointerLeave={() => setTip(null)}>
       {yMarks.map(mark => <g key={'y' + mark}><line x1={left} x2={width - RIGHT} y1={y(mark)} y2={y(mark)} className="pk-grid"/>
         <text x={left - 6} y={y(mark)} dy="0.32em" textAnchor="end" className="pk-tick">{format(mark)}</text></g>)}
       {xMarks.map(mark => <g key={'x' + mark}><line y1={TOP} y2={HEIGHT - bottom} x1={x(mark)} x2={x(mark)} className="pk-grid"/>
         <text x={x(mark)} y={HEIGHT - bottom + 14} textAnchor="middle" className="pk-tick">{format(mark)}</text></g>)}
       {xLabel && <text x={(left + width - RIGHT) / 2} y={HEIGHT - 4} textAnchor="middle" className="pk-tick">{xLabel}</text>}
       {yLabel && <text transform={`translate(12 ${(TOP + HEIGHT - bottom) / 2}) rotate(-90)`} textAnchor="middle" className="pk-tick">{yLabel}</text>}
-      {shown.map((points, at) => !hidden.has(at) && <g key={at} className={`pk-s${at % SERIES}`}>{points.map(([px, py], index) =>
-        <circle key={index} cx={x(px)} cy={y(py)} r={total > 400 ? 2 : 3.5} className="pk-point">
-          <title>{`${series[at].label}: ${xLabel || 'x'} ${format(px)}, ${yLabel || 'y'} ${format(py)}`}</title></circle>)}</g>)}
+      {shown.map((points, at) => !hidden.has(at) && <g key={at} className={`pk-s${at % SERIES}`}>{points.map(([px, py], index) => {
+        const cx = x(px), cy = y(py), tipText = `${series[at].label}: ${xLabel || 'x'} ${format(px)}, ${yLabel || 'y'} ${format(py)}`;
+        return <circle key={index} cx={cx} cy={cy} r={total > 400 ? 2 : 3.5} className="pk-point"
+          onPointerEnter={() => setTip({x: cx, y: cy, text: tipText})}
+          onPointerLeave={() => setTip(null)}><title>{tipText}</title></circle>;
+      })}</g>)}
     </svg>
+    </div>
     <Legend series={series} hidden={hidden} toggle={toggle}/>
     {cut && <p className="pk-muted pk-small">Showing the first {POINT_LIMIT} points of each series.</p>}
   </figure>;
@@ -352,6 +392,7 @@ export function Heatmap({rows, columns, values, title, scale = 'sequential', min
   scale?: 'sequential' | 'diverging'; min?: number; max?: number; format?: (value: number) => string; missingLabel?: string; annotate?: boolean;
 }) {
   const [ref, width] = useWidth();
+  const [tip, setTip] = useState<TipState>(null);
   const rowCount = Math.min(rows.length, GRID_LIMIT), columnCount = Math.min(columns.length, GRID_LIMIT);
   const cells = values.slice(0, rowCount).flatMap(row => row.slice(0, columnCount)).filter(finite);
   const reach = Math.max(...cells.map(Math.abs), 0) || 1;
@@ -367,9 +408,11 @@ export function Heatmap({rows, columns, values, title, scale = 'sequential', min
     : shade((value - low) / ((high - low) || 1));
   const missing = values.slice(0, rowCount).some(row => row.slice(0, columnCount).some(value => !finite(value)));
   const summary = `${title ? title + ': ' : ''}heatmap of ${rowCount} rows by ${columnCount} columns`;
-  return <figure className="pk-chart" ref={ref}>
+  return <figure className="pk-chart">
     {title && <figcaption>{title}</figcaption>}
-    <svg width={width} height={height} role="img" aria-label={summary}>
+    <div className="pk-chart-canvas" ref={ref}>
+      <ChartTooltip tip={tip} width={width}/>
+      <svg width={width} height={height} role="img" aria-label={summary} onPointerLeave={() => setTip(null)}>
       {columns.slice(0, columnCount).map((label, index) => <text key={index} className="pk-tick" textAnchor={level ? 'middle' : 'start'}
         transform={`translate(${labelWidth + size * index + size / 2} ${top - 6})${level ? '' : ' rotate(-60)'}`}>{label.length > 18 ? label.slice(0, 17) + '…' : label}</text>)}
       {rows.slice(0, rowCount).map((label, row) => <g key={row}>
@@ -377,16 +420,20 @@ export function Heatmap({rows, columns, values, title, scale = 'sequential', min
         {columns.slice(0, columnCount).map((column, index) => {
           const value = values[row]?.[index];
           const known = finite(value);
+          const rx = labelWidth + size * index, ry = top + size * row, tipText = `${label} · ${column}: ${known ? format(value) : missingLabel}`;
           return <g key={index}>
-            <rect x={labelWidth + size * index} y={top + size * row} width={size - 1} height={size - 1}
-              className={known ? 'pk-cell' : 'pk-cell pk-missing'} style={known ? {fill: fill(value)} : undefined}>
-              <title>{`${label} · ${column}: ${known ? format(value) : missingLabel}`}</title></rect>
-            {writeValues && <text x={labelWidth + size * index + size / 2} y={top + size * row + size / 2} dy="0.32em" textAnchor="middle"
+            <rect x={rx} y={ry} width={size - 1} height={size - 1}
+              className={known ? 'pk-cell' : 'pk-cell pk-missing'} style={known ? {fill: fill(value)} : undefined}
+              onPointerEnter={() => setTip({x: rx + size / 2, y: ry, text: tipText})}
+              onPointerLeave={() => setTip(null)}>
+              <title>{tipText}</title></rect>
+            {writeValues && <text x={rx + size / 2} y={ry + size / 2} dy="0.32em" textAnchor="middle"
               className="pk-cell-value">{known ? format(value) : '–'}</text>}
           </g>;
         })}
       </g>)}
     </svg>
+    </div>
     <div className="pk-scale-row"><ScaleBar low={low} high={high} format={format} diverging={scale === 'diverging'}/>
       {missing && <span className="pk-scale-missing"><span className="pk-swatch pk-missing" aria-hidden="true"/>{missingLabel}</span>}</div>
     {(rows.length > rowCount || columns.length > columnCount) && <p className="pk-muted pk-small">Showing the first {GRID_LIMIT} rows and columns.</p>}
@@ -471,18 +518,20 @@ function Frame3D({axes, aspect, format, title, summary, cut, children, legend}: 
     const {low, high, mid} = edges.reduce((best, edge) => edge.reach > best.reach ? edge : best);
     return {at, low: beyond(low, high, 12), high: beyond(high, low, 12), name: beyond(mid, middle, 22)};
   });
-  return <figure className="pk-chart pk-chart-3d" ref={ref}>
+  return <figure className="pk-chart pk-chart-3d">
     {title && <figcaption>{title}</figcaption>}
-    <svg width={width} height={HEIGHT_3D} role="img" aria-label={`${summary}. Drag or use the arrow keys to turn it; Home resets the view.`} {...handlers}>
-      {edges.map(([from, to], index) => { const a = place(corner(from)), b = place(corner(to));
-        return <line key={index} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="pk-grid"/>; })}
-      {children(place)}
-      {labels.map(({at, low, high, name}) => <g key={at} className="pk-tick">
-        <text x={low.x} y={low.y} dy="0.32em" textAnchor="middle">{format(axes[at].low)}</text>
-        <text x={high.x} y={high.y} dy="0.32em" textAnchor="middle">{format(axes[at].high)}</text>
-        <text x={name.x} y={name.y} dy="0.32em" textAnchor="middle" className="pk-axis-label">{axes[at].label || ['x', 'y', 'z'][at]}</text>
-      </g>)}
-    </svg>
+    <div className="pk-chart-canvas" ref={ref}>
+      <svg width={width} height={HEIGHT_3D} role="img" aria-label={`${summary}. Drag or use the arrow keys to turn it; Home resets the view.`} {...handlers}>
+        {edges.map(([from, to], index) => { const a = place(corner(from)), b = place(corner(to));
+          return <line key={index} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="pk-grid"/>; })}
+        {children(place)}
+        {labels.map(({at, low, high, name}) => <g key={at} className="pk-tick">
+          <text x={low.x} y={low.y} dy="0.32em" textAnchor="middle">{format(axes[at].low)}</text>
+          <text x={high.x} y={high.y} dy="0.32em" textAnchor="middle">{format(axes[at].high)}</text>
+          <text x={name.x} y={name.y} dy="0.32em" textAnchor="middle" className="pk-axis-label">{axes[at].label || ['x', 'y', 'z'][at]}</text>
+        </g>)}
+      </svg>
+    </div>
     {legend}
     <p className="pk-muted pk-small">{aspect === 'data' ? 'Axes share one scale.' : 'Each axis is scaled to fill the box.'} Drag or use the arrow keys to turn the chart.</p>
     {cut && <p className="pk-muted pk-small">{cut}</p>}

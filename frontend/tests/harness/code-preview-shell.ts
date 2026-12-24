@@ -124,7 +124,7 @@ export function pageFrame() {
 export const PAGE = 'application/vnd.agent-platform.page+json';
 export const REVENUE = `import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useEffect, useState } from 'react';
-import { Heatmap, Page, Scatter3D, ScatterChart, Select, Surface3D, Table, usePageData } from 'page-kit';
+import { BarChart, Heatmap, Page, Scatter3D, ScatterChart, Select, Surface3D, Table, usePageData } from 'page-kit';
 export default function Revenue() {
     const { rows } = usePageData();
     const [region, setRegion] = useState('All');
@@ -136,6 +136,7 @@ export default function Revenue() {
     return _jsxs(Page, { title: "Revenue", children: [_jsx("p", { children: \`cookie \${cookie} · network \${network} · webrtc \${webrtc}\` }),
         _jsx(Select, { label: "Region", value: region, options: ['All', 'EU', 'US'], onChange: setRegion }),
         _jsx(Table, { rows: region === 'All' ? rows : rows.filter(r => r.region === region), columns: [{ key: 'region' }, { key: 'revenue' }] }),
+        _jsx(BarChart, { title: "Quarter", labels: ['Q1', 'Q2'], series: [{ label: 'Actual', values: [120, 195] }, { label: 'Target', values: [100, 180] }] }),
         _jsx(ScatterChart, { title: "Spend", xLabel: "month", series: [{ label: 'EU', x: [1, 2, 3], y: [5, 7, 6] }, { label: 'US', x: [1, 2], y: [9, 8] }] }),
         _jsx(Heatmap, { title: "Correlation", rows: ['a', 'b'], columns: ['a', 'b'], scale: 'diverging', values: [[1, -0.5], [null, 1]] }),
         _jsx(Surface3D, { title: "Plane", x: [0, 1, 2, 3], y: [0, 1, 2, 3], z: [0, 1, 2, 3].map(y => [0, 1, 2, 3].map(x => 1 + x + 2 * y)), zLabel: "z" }),

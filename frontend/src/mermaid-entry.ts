@@ -10,7 +10,8 @@ import mermaid from 'mermaid';
 
 export type Palette = {
   background: string; surface: string; surfaceActive: string; text: string; muted: string;
-  line: string; accent: string; onAccent: string; dark: boolean;
+  line: string; lineSoft?: string; accent: string; accentBg?: string; onAccent: string; dark: boolean;
+  series?: string[]; seriesBg?: string[];
 };
 export type Drawing = {url: string; width: number; height: number; alt: string};
 
@@ -26,27 +27,41 @@ const SECURE = ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdg
 
 function configure(palette: Palette) {
   const p = palette;
+  const s = p.series?.length === 6 ? p.series : [p.accent, p.muted, p.line, p.accent, p.muted, p.line];
+  const bg = p.seriesBg?.length === 6 ? p.seriesBg : [p.surface, p.surfaceActive, p.surface, p.surfaceActive, p.surface, p.surfaceActive];
   mermaid.initialize({
-    startOnLoad: false, securityLevel: 'strict', htmlLabels: false, flowchart: {htmlLabels: false},
+    startOnLoad: false, securityLevel: 'strict', htmlLabels: false,
+    flowchart: {htmlLabels: false, curve: 'basis', nodeSpacing: 44, rankSpacing: 52, padding: 14},
+    sequence: {actorMargin: 48, boxMargin: 10, messageMargin: 36, mirrorActors: false},
     suppressErrorRendering: true, maxTextSize: MAX_SOURCE, maxEdges: 500, secure: SECURE,
     // Mermaid 12 lays out with ELK by default, a 1.4 MB chunk; dagre draws the same diagrams from a smaller one.
     layout: 'dagre', theme: 'base', darkMode: p.dark, fontFamily: FONT,
+    themeCSS: [
+      '.node rect, .node polygon, .actor { stroke-width: 1.4px; }',
+      '.node rect { rx: 8px; ry: 8px; }',
+      '.cluster rect { rx: 10px; ry: 10px; stroke-dasharray: 4 3; }',
+      '.edgePath .path { stroke-width: 1.5px; }',
+    ].join(' '),
     themeVariables: {
       darkMode: p.dark, fontFamily: FONT, fontSize: '14px', background: p.background,
       primaryColor: p.surface, primaryTextColor: p.text, primaryBorderColor: p.accent,
-      secondaryColor: p.surfaceActive, secondaryTextColor: p.text, secondaryBorderColor: p.line,
-      tertiaryColor: p.background, tertiaryTextColor: p.text, tertiaryBorderColor: p.line,
+      secondaryColor: bg[1], secondaryTextColor: p.text, secondaryBorderColor: s[1],
+      tertiaryColor: bg[2], tertiaryTextColor: p.text, tertiaryBorderColor: s[2],
       mainBkg: p.surface, nodeBorder: p.accent, nodeTextColor: p.text, textColor: p.text, titleColor: p.text,
       lineColor: p.muted, defaultLinkColor: p.muted, edgeLabelBackground: p.background,
-      clusterBkg: p.background, clusterBorder: p.line,
+      clusterBkg: p.accentBg || p.surfaceActive, clusterBorder: p.line,
       actorBkg: p.surface, actorBorder: p.accent, actorTextColor: p.text, actorLineColor: p.muted,
       signalColor: p.text, signalTextColor: p.text, labelBoxBkgColor: p.surface, labelBoxBorderColor: p.line,
-      labelTextColor: p.text, loopTextColor: p.text, noteBkgColor: p.surfaceActive, noteTextColor: p.text,
-      noteBorderColor: p.line, activationBkgColor: p.surfaceActive, activationBorderColor: p.accent,
+      labelTextColor: p.text, loopTextColor: p.text, noteBkgColor: bg[1], noteTextColor: p.text,
+      noteBorderColor: s[1], activationBkgColor: p.surfaceActive, activationBorderColor: p.accent,
       sequenceNumberColor: p.onAccent, errorBkgColor: p.surface, errorTextColor: p.text,
-      // Pie slices alternate the accent with quieter tokens, so neighbours differ in every scheme.
-      pie1: p.accent, pie2: p.muted, pie3: p.surfaceActive, pie4: p.line, pieStrokeColor: p.background, pieOuterStrokeColor: p.line,
+      cScale0: bg[0], cScale1: bg[1], cScale2: bg[2], cScale3: bg[3], cScale4: bg[4], cScale5: bg[5],
+      cScalePeer0: s[0], cScalePeer1: s[1], cScalePeer2: s[2], cScalePeer3: s[3], cScalePeer4: s[4], cScalePeer5: s[5],
+      cScaleLabel0: p.text, cScaleLabel1: p.text, cScaleLabel2: p.text, cScaleLabel3: p.text, cScaleLabel4: p.text, cScaleLabel5: p.text,
+      pie1: s[0], pie2: s[1], pie3: s[2], pie4: s[3], pie5: s[4], pie6: s[5],
+      pieStrokeColor: p.background, pieOuterStrokeColor: p.line,
       pieTitleTextColor: p.text, pieSectionTextColor: p.text, pieLegendTextColor: p.text,
+      git0: s[0], git1: s[1], git2: s[2], git3: s[3], git4: s[4], git5: s[5],
     },
   });
 }
