@@ -14,6 +14,17 @@ function clip(text: string, limit: number) {
   return text.length > limit ? text.slice(0, limit - 1) + '…' : text;
 }
 
+function uniqueNodes(nodes: readonly FlowNode[]): FlowNode[] {
+  const seen = new Set<string>();
+  const out: FlowNode[] = [];
+  for (const node of nodes) {
+    if (seen.has(node.id)) continue;
+    seen.add(node.id);
+    out.push(node);
+  }
+  return out;
+}
+
 /** Assign non-negative layer ranks to nodes while safely breaking cycles. */
 function computeRanks(nodes: readonly FlowNode[], edges: readonly FlowEdge[]) {
   const rank = new Map<string, number>();
@@ -31,7 +42,7 @@ function computeRanks(nodes: readonly FlowNode[], edges: readonly FlowEdge[]) {
   }
   const queue = nodes.filter(node => (indegree.get(node.id) ?? 0) === 0).map(node => node.id);
   const visited = new Set<string>();
-  const remaining = [...nodes.map(n => n.id)];
+  const remaining = nodes.map(n => n.id);
   while (visited.size < nodes.length) {
     while (queue.length) {
       const id = queue.shift()!;
@@ -46,7 +57,8 @@ function computeRanks(nodes: readonly FlowNode[], edges: readonly FlowEdge[]) {
       }
     }
     const fallback = remaining.find(id => !visited.has(id));
-    if (fallback) queue.push(fallback);
+    if (!fallback) break;
+    queue.push(fallback);
   }
   return rank;
 }
@@ -54,11 +66,12 @@ function computeRanks(nodes: readonly FlowNode[], edges: readonly FlowEdge[]) {
 type PlacedNode = FlowNode & {x: number; y: number; w: number; h: number; rank: number};
 
 function layoutDiagram(
-  nodes: readonly FlowNode[],
+  rawNodes: readonly FlowNode[],
   edges: readonly FlowEdge[],
   groups: readonly FlowGroup[],
   direction: 'LR' | 'TB',
 ) {
+  const nodes = uniqueNodes(rawNodes);
   const rankMap = computeRanks(nodes, edges);
   const groupOrder = new Map(groups.map((group, idx) => [group.id, idx]));
   const layers = new Map<number, FlowNode[]>();

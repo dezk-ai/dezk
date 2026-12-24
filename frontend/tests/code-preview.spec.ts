@@ -550,6 +550,14 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   await expect(frame.getByRole('note')).toContainText('Artifact check');
   await expect(frame.getByRole('img', {name: /Growth: area chart/})).toBeVisible();
   await expect(frame.getByRole('img', {name: /Mix: donut chart/})).toBeVisible();
+  // Toggling to one remaining slice draws a visible series-colored ring rather than the panel background stroke.
+  await frame.getByRole('button', {name: /EMEA/}).click();
+  await expect(frame.locator('circle.pk-donut-slice')).toHaveCount(1);
+  const [ringStroke, panelBg] = await frame.locator('circle.pk-donut-slice').evaluate(el => [
+    getComputedStyle(el).stroke, getComputedStyle(document.documentElement).getPropertyValue('--pk-panel').trim()]);
+  expect(ringStroke).toBeTruthy();
+  expect(ringStroke).not.toBe(panelBg);
+  await frame.getByRole('button', {name: /EMEA/}).click();
   await expect(frame.getByRole('img', {name: /Trend: latest 24/})).toBeVisible();
   await expect(frame.getByRole('heading', {name: 'Node: ingest'})).toBeVisible();
   await frame.getByRole('button', {name: /Model, Scoring/}).click();

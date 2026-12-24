@@ -295,7 +295,7 @@ function Chart({labels, series, title, format = value => formatNumber(value), ki
   const [hidden, toggle] = useHidden();
   const [tip, setTip] = useState<TipState>(null);
   const areaId = useId().replace(/:/g, '');
-  const visible = series.map((item, at) => ({item, at})).filter(({at}) => !hidden.has(at));
+  const visible = useMemo(() => series.map((item, at) => ({item, at})).filter(({at}) => !hidden.has(at)), [series, hidden]);
   const count = labels.length;
   const totals = labels.map((_, index) => visible.reduce((sum, {item}) => sum + (item.values[index] ?? 0), 0));
   const all = stacked && (kind === 'bar' || kind === 'area') ? totals : visible.flatMap(({item}) => item.values.filter(Number.isFinite));
@@ -430,8 +430,9 @@ export function DonutChart({items, title, centerLabel, centerValue, format = val
           {slices.length === 0
             ? <circle cx={cx} cy={cy} r={(outer + inner) / 2} fill="none" stroke="var(--pk-line)" strokeWidth={outer - inner}/>
             : slices.map(slice => slice.full
-              ? <circle key={slice.at} cx={cx} cy={cy} r={(outer + inner) / 2} fill="none" stroke={`var(--pk-s${slice.at % SERIES})`}
-                  strokeWidth={outer - inner} className="pk-donut-slice"
+              ? <circle key={slice.at} cx={cx} cy={cy} r={(outer + inner) / 2}
+                  className={`pk-donut-slice pk-s${slice.at % SERIES}`}
+                  style={{fill: 'none', stroke: `var(--pk-s${slice.at % SERIES})`, strokeWidth: outer - inner}}
                   onPointerEnter={() => setTip({x: cx, y: cy - outer + 12, text: slice.tipText})}
                   onPointerLeave={() => setTip(null)}><title>{slice.tipText}</title></circle>
               : <path key={slice.at} d={donutArcPath(cx, cy, outer, inner, slice.start, slice.end)}

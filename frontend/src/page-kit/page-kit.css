@@ -139,7 +139,8 @@ rect.pk-missing{fill:var(--pk-line);fill-opacity:.6}
 .pk-donut-canvas{position:relative;width:210px;height:210px;flex:none}
 .pk-donut-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;pointer-events:none;padding:24px}
 .pk-donut-center strong{font-size:1.2rem;line-height:1.2}
-.pk-donut-slice{stroke:var(--pk-panel);stroke-width:2;cursor:pointer}
+.pk-donut-slice{cursor:pointer}
+path.pk-donut-slice{stroke:var(--pk-panel);stroke-width:2}
 circle.pk-donut-slice{fill:none;stroke-width:32}
 .pk-donut-slice:hover{opacity:.85}
 .pk-donut-legend{flex:1 1 180px;flex-direction:column;gap:8px;margin:0}
