@@ -8,7 +8,7 @@ import {useServiceUnavailable} from './service-health';
 import type {StartNote} from './typing-start';
 import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
-import {MicButton, clearDictationNotice, playVoiceSendCue, useVoiceListening, voiceMode} from './dictation';
+import {MicButton, clearDictationNotice, focusAfterDictation, playVoiceSendCue, useVoiceListening, voiceMode} from './dictation';
 import {hasModelLogo} from './model-logo';
 import {Badge, badgeText, CostTier, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, useCurrentModelPicker} from './model-pill';
 import {extensionText} from './slots';
@@ -349,15 +349,16 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   submitRef.current = submit;
   const onMicInterrupt = useCallback(() => { void micHandlersRef.current.stopTurn(); }, []);
   const onMicWarmup = useCallback(() => { if (acceptingRef.current) micHandlersRef.current.actions.warmup?.(); }, []);
-  const onMicText = useCallback((spoken: string) => {
+  const onMicText = useCallback((spoken: string, options?: {autoSend?: boolean}) => {
     const before = draft.current.trimEnd();
     dictated.current = true;
     micHandlersRef.current.change(before ? before + ' ' + spoken : spoken);
-    input.current?.focus();
+    focusAfterDictation(input.current, options);
   }, []);
   const onMicSend = useCallback(() => {
     const value = draft.current;
     if (commandRunning.current || !value.trim()) return;
+    if (document.activeElement === input.current) input.current?.blur();
     primeSpeech(); setNotice(null); recall.current = null;
     void micHandlersRef.current.submit(value, value, dictated.current).then(sent => { if (sent) micHandlersRef.current.rememberSent(value); });
   }, []);
@@ -401,7 +402,12 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     if (startNote?.refused) setStartNote(null);
     recall.current = null;
     const parsed = parseCommand(value);
-    if (parsed.kind === 'text') { setNotice(null); void submit(parsed.text, value, dictated.current).then(sent => { if (sent) rememberSent(value); }); return; }
+    if (parsed.kind === 'text') {
+      setNotice(null);
+      if (voiceMode() && document.activeElement === input.current) input.current?.blur();
+      void submit(parsed.text, value, dictated.current).then(sent => { if (sent) rememberSent(value); });
+      return;
+    }
     // A skill command sends one ordinary message with fixed wording; the turn shows that wording.
     if (parsed.kind === 'skill') {
       setNotice(null);
@@ -450,7 +456,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     input.current?.focus();
   }
   // Attached files belong to the draft, so an emptied draft does not carry them to the next conversation.
-  useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) setFiles([]);}, show: (value, spoken = false) => { setNotice(null); dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => setFiles([]), focus: () => input.current?.focus(), submit: value => {if (value !== undefined) change(value); return submit(value);},
+  useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) setFiles([]);}, show: (value, spoken = false) => { setNotice(null); dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => setFiles([]), focus: () => { if (!voiceMode()) input.current?.focus(); }, submit: value => {if (value !== undefined) change(value); return submit(value);},
     start: setStartNote}));
   const canSend = !disabled && !busy && !offline && !!text.trim();
   const currentModelName = modelPicker?.current ? (modelPicker.current_label || modelLabel(modelPicker, modelPicker.current)) : '';
