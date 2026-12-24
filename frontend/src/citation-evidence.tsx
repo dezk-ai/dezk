@@ -46,6 +46,16 @@ export const sourceLabel = (source: string, index: number) => {
   return `${Object.hasOwn(labels, service) ? labels[service] : 'Connector'} source ${index + 1}`;
 };
 
+/** Decode a percent-encoded connector route citation for readable display while rejecting non-route characters. */
+export function readableCitation(citation: string): string {
+  const match = /^([a-z][a-z0-9-]*):(%2F.+)$/.exec(citation);
+  if (!match) return citation;
+  try {
+    const decoded = decodeURIComponent(match[2]);
+    return /^\/[A-Za-z0-9._~/:?=&@+-]+$/.test(decoded) ? `${match[1]}:${decoded}` : citation;
+  } catch { return citation; }
+}
+
 // The host supplies UTF-16 spans and canonical current-turn sources. The client
 // formats them; it never decides whether an identifier or version was read.
 export function citationMarkup(text: string, details: CitationDetails | undefined, sources: string[], message: string, offset = 0) {
@@ -57,12 +67,26 @@ export function citationMarkup(text: string, details: CitationDetails | undefine
   for (const item of details.references) {
     let start = item.start - offset, end = item.end - offset;
     const index = item.source === null ? -1 : sources.indexOf(item.source);
-    if (item.reason !== null || index < 0 || !Number.isInteger(start) || !Number.isInteger(end)
+    if (!Number.isInteger(start) || !Number.isInteger(end)
         || start < previous || end <= start || end > text.length || text.slice(start, end) !== item.citation) continue;
+    const wrapper = 'cite';
+    const hasWrapper = start >= wrapper.length && text.slice(start - wrapper.length, start) === wrapper && text[end] === '';
+    if (item.reason !== null || index < 0) {
+      // Strip raw model wrapper bytes and decode percent-encoded connector URIs for unverified references without linking them.
+      if (hasWrapper) {
+        start -= wrapper.length;
+        end++;
+      }
+      if (start < previous || (text[end] === ')' && /\[[^\[\]\n]+\]\($/.test(text.slice(previous, start)))) continue;
+      const display = readableCitation(item.citation);
+      if (!hasWrapper && display === item.citation) continue;
+      rendered += text.slice(previous, start) + display;
+      previous = end;
+      continue;
+    }
     let words = '';
     // Remove a complete model wrapper only around this host-verified span.
-    const wrapper = 'cite';
-    if (start >= wrapper.length && text.slice(start - wrapper.length, start) === wrapper && text[end] === '') {
+    if (hasWrapper) {
       start -= wrapper.length; end++;
     }
     // Remove a surrounding inline-code marker or link. The words of a link are part of the answer, so they stay.
@@ -102,9 +126,12 @@ export function CitationWarnings({details}: {details?: CitationDetails}): ReactN
   if (!items.length && !details.omitted) return null;
   return <details className="chat-citation-warnings warning" open={items.length > 0}>
     <summary>{items.length ? `${items.length} citation${items.length === 1 ? '' : 's'} could not be verified` : 'More citation details'}</summary>
-    <ul>{items.map(item => <li key={item.citation}><code>{item.citation}</code> · {item.reason === 'version-mismatch'
-      ? 'This version does not match the version read during this reply.'
-      : 'No matching source was read during this reply. A listing or an earlier reply does not verify this item.'}</li>)}</ul>
+    <ul>{items.map(item => {
+      const label = readableCitation(item.citation);
+      return <li key={item.citation}><code title={label !== item.citation ? item.citation : undefined}>{label}</code> · {item.reason === 'version-mismatch'
+        ? 'This version does not match the version read during this reply.'
+        : 'No matching source was read during this reply. A listing or an earlier reply does not verify this item.'}</li>;
+    })}</ul>
     {details.omitted > 0 && <p>{details.omitted} more citation references are not shown. Every reference was checked.</p>}
   </details>;
 }

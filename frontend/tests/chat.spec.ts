@@ -3530,6 +3530,24 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(input).toHaveValue('Can you check my calendar and email today?');
   expect(posts).toHaveLength(postsBeforePreview + 1);
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  // A speech service error in wake standby drops listening state, hides the live dot, and offers Try again.
+  await input.fill('');
+  await expect(input).toHaveAttribute('placeholder', 'listening...');
+  answers.push({status: 503, body: {error: 'The speech service had a problem. Try again, or type your message.'}});
+  await page.evaluate(() => {
+    const w = window as any; w.wakeNextText = 'Hey, desk, check my inbox'; w.previewNextText = '';
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('The speech service had a problem. Try again, or type your message.');
+  await expect(status).toHaveClass(/refused/);
+  await expect(status).not.toHaveClass(/is-live/);
+  await expect(status.locator('.composer-dictation-dot')).toHaveCount(0);
+  await expect(input).toHaveAttribute('placeholder', 'Message your agent');
+  await page.locator('#voice-wake-retry').click();
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(input).toHaveAttribute('placeholder', 'listening...');
   // 3d) Plain /voice mode lazy-loads Moonshine even when wake standby is turned off, shows live preview WHILE
   // still speaking (before any pause), holds on an unpunctuated mid-thought pause, and finishes early once punctuated.
   await input.fill('/voice wake off'); await input.press('Enter');
@@ -8366,19 +8384,29 @@ test('model citation wrappers become clean Calendar and mail source links', asyn
 
 test('citation wrappers do not verify unread, mismatched, or forged references', async ({page}) => {
   await island(page, 1);
-  const named = ['calendar:event/previous@updated/2026-10-15T10:00:00Z', 'mail:message/m1@history/99'];
-  const text = named.map(citation => `cite${citation}`).join(' ') + ' citeturn0search0';
+  const named = [
+    'calendar:event/previous@updated/2026-10-15T10:00:00Z',
+    'mail:message/m1@history/99',
+    'connector:%2Fmail%2Fv1%2Fmessages%2F1a2a75cbbe7c3525%3Fformat%3Dfull',
+    'connector:%2Fmail%2F%5Bclick%5D(https%3A%2F%2Fevil.test)',
+    'connector:%2Fmail%2Fv1%2Fmessages%2Fm1',
+  ];
+  const text = named.slice(0, 4).map(citation => `cite${citation}`).join(' ')
+    + ` [Mail](cite${named[4]}) citeturn0search0`;
   await page.evaluate(({text, named}) => {
     const w = window as any;
     w.turns[0] = {...w.turns[0], outcome: 'unverified', chunks: [text],
       sources: ['mail:message/m1@history/9'], citations: [], verification: {code: 'unread-citations', checks: []},
       citation_details: {omitted: 0, references: named.map((citation, i) => ({start: text.indexOf(citation),
-        end: text.indexOf(citation) + citation.length, citation, source: null, reason: i ? 'version-mismatch' : 'unread'}))}};
+        end: text.indexOf(citation) + citation.length, citation, source: null, reason: i === 1 ? 'version-mismatch' : 'unread'}))}};
     w.view.update('one', [...w.turns], false);
   }, {text, named});
-  await expect(page.locator('.chat-answer')).toHaveText(text);
+  await expect(page.locator('.chat-answer')).toHaveText(
+    `calendar:event/previous@updated/2026-10-15T10:00:00Z mail:message/m1@history/99 connector:/mail/v1/messages/1a2a75cbbe7c3525?format=full connector:%2Fmail%2F%5Bclick%5D(https%3A%2F%2Fevil.test) [Mail](cite${named[4]}) citeturn0search0`);
   await expect(page.locator('.chat-answer a')).toHaveCount(0);
-  await expect(page.locator('.chat-citation-warnings li')).toHaveCount(2);
+  await expect(page.locator('.chat-citation-warnings li')).toHaveCount(5);
+  await expect(page.locator('.chat-citation-warnings')).toContainText('connector:/mail/v1/messages/1a2a75cbbe7c3525?format=full');
+  await expect(page.locator('.chat-citation-warnings')).toContainText('connector:%2Fmail%2F%5Bclick%5D(https%3A%2F%2Fevil.test)');
   await expect(page.locator('.chat-citation-warnings')).toContainText('A listing or an earlier reply does not verify this item.');
   await expect(page.locator('.chat-citation-warnings')).toContainText('This version does not match the version read during this reply.');
 });

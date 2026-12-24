@@ -8639,7 +8639,7 @@ test('a phone chat uses its height: no reserved start row, little space under th
   await input.blur();
 });
 
-test('ADR 0178 test 23 on a phone: the composer line is one line, and the model is in the header', async ({page}) => {
+test('ADR 0178 test 23 on a phone: the composer holds the model picker and the header controls align', async ({page}) => {
   await page.setViewportSize(PHONE);
   await botModels(page, {});
   const data = bootstrap() as any;
@@ -8647,15 +8647,25 @@ test('ADR 0178 test 23 on a phone: the composer line is one line, and the model 
     {id: 'example', name: 'Example', kind: 'example', enabled: true, origin: '', operations: [], personal: true, connect: null,
       grants: [{id: 'g1', label: 'work', name: 'work', account: 'a@example.com', status: 'active', offered: true,
         rename: '', revoke: ''}]}]};
-  await start(page, {data, hash: '#conversation=' + conversation, chat: action => {
-    return undefined;
-  }});
-  const model = page.locator('.chat-head .status-pill.model');
-  await expect(model).toHaveText(`◆ Sonnet`);
+  await start(page, {data, hash: '#conversation=' + conversation, chat: action => action === 'history_page' ? {json: {turns: [
+    {message: '00000000-0000-4000-8000-0000000000b2', cursor: 1, run: '10000000-0000-4000-8000-0000000000b2', text: 'Check',
+      chunks: ['Draft reply'], state: 'unverified', outcome: 'unverified', actions: [], started_at: 1_800_000_000, finished_at: 1_800_000_036}], next_before: null}} : undefined});
+  await expect(page.locator('.chat-head .status-pill.model')).toHaveCount(0);
   await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveCount(0);
-  await tall(model);
+  const runStrip = page.locator('.chat-head .run-strip');
+  await expect(runStrip).toBeVisible();
+  const reset = page.locator('.chat-head #reset-bot-context');
+  const panelBtn = page.locator('.chat-head #show-panel');
+  await tall(reset);
+  await tall(panelBtn);
+  const layout = await Promise.all([runStrip.boundingBox(), reset.boundingBox(), panelBtn.boundingBox()]);
+  expect(layout[0]!.height).toBeLessThan(40);
+  expect(Math.abs(layout[1]!.y - layout[2]!.y)).toBeLessThanOrEqual(4);
+  expect(layout[1]!.x + layout[1]!.width).toBeLessThanOrEqual(layout[2]!.x + 1);
+  const model = page.locator('.promptbar-model-btn');
+  await expect(model).toHaveText('Sonnet');
   await model.click();
-  await expect(page.getByRole('dialog', {name: 'Choose a model'})).toBeInViewport();
+  await expect(page.getByRole('listbox', {name: 'Choose a model'})).toBeInViewport();
   await noSidewaysScroll(page);
 });
 
