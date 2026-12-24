@@ -557,7 +557,7 @@ class RuntimeDatabaseGrantTests(TransactionTestCase):
                                                             operator='grant-operator', reason=f'Former {step}.')
                     self.assertNotIn('revoked', report)
                     self.assertEqual(inspect_grants(connection, self.role), [])
-                self.assertEqual(privileges('INSERT'), (moved, 4))
+                self.assertEqual(privileges('INSERT'), (moved, 3))
                 with self.assertRaisesMessage(ValueError, 'excessive table privileges'):
                     inspect_grants(connection, self.role)
                 if step == 'install':

@@ -368,7 +368,9 @@ class BillingInvoice(ImmutableBillingRecord):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     account = models.ForeignKey(BillingAccount, on_delete=models.PROTECT, related_name='invoices')
-    cycle = models.OneToOneField(BillingCycle, on_delete=models.PROTECT, related_name='invoice')
+    cycle = models.ForeignKey(BillingCycle, on_delete=models.PROTECT, related_name='invoices')
+    # Zero is the first invoice of the cycle; each invoice that replaces a void one has the next number.
+    replacement = models.PositiveSmallIntegerField(default=0, db_default=0)
     source = models.CharField(max_length=100)
     external_id = models.CharField(max_length=200)
     number = models.CharField(max_length=100)
@@ -386,6 +388,7 @@ class BillingInvoice(ImmutableBillingRecord):
     class Meta:
         indexes = [models.Index(fields=['account', 'due_on'], name='billing_invoice_due_idx')]
         constraints = [models.UniqueConstraint(fields=['account', 'source', 'external_id'], name='one_external_billing_invoice'),
+                       models.UniqueConstraint(fields=['cycle', 'replacement'], name='one_billing_invoice_per_replacement'),
                        models.CheckConstraint(condition=models.Q(total__gte=0), name='billing_invoice_nonnegative')]
 
 
@@ -407,55 +410,6 @@ class BillingInvoiceEntry(ImmutableBillingRecord):
     class Meta:
         indexes = [models.Index(fields=['invoice', 'created_at'], name='billing_entry_time_idx')]
         constraints = [models.CheckConstraint(condition=models.Q(amount__gte=0), name='billing_entry_nonnegative')]
-
-
-class BillingTestCustomer(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    account = models.OneToOneField(BillingAccount, primary_key=True, on_delete=models.PROTECT)
-    stripe_account = models.CharField(max_length=100)
-    customer = models.CharField(max_length=100)
-    owner = models.ForeignKey(User, on_delete=models.PROTECT, related_name='billing_test_customers')
-    reason = models.CharField(max_length=500)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=['stripe_account', 'customer'], name='one_billing_test_customer')]
-
-
-class BillingTestExport(models.Model):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    cycle = models.OneToOneField(BillingCycle, on_delete=models.PROTECT)
-    mapping = models.ForeignKey(BillingTestCustomer, on_delete=models.PROTECT)
-    request = models.JSONField()
-    invoice = models.CharField(max_length=100, blank=True)
-    state = models.CharField(max_length=16, default='pending')
-    blocker = models.CharField(max_length=200, blank=True)
-    lease = models.UUIDField(null=True, blank=True)
-    lease_until = models.DateTimeField(null=True, blank=True)
-    started_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=['mapping', 'invoice'], condition=~models.Q(invoice=''), name='one_billing_test_invoice')]
-
-
-class BillingTestObservation(ImmutableBillingRecord):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    export = models.ForeignKey(BillingTestExport, on_delete=models.PROTECT, related_name='observations')
-    body = models.JSONField()
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class BillingTestReceipt(ImmutableBillingRecord):
-    """Shared schema (docs/editions.md decision 1): the open edition keeps this table empty."""
-    event = models.CharField(primary_key=True, max_length=100)
-    export = models.ForeignKey(BillingTestExport, on_delete=models.PROTECT, related_name='receipts')
-    event_type = models.CharField(max_length=100)
-    digest = models.CharField(max_length=64)
-    created_at = models.DateTimeField(auto_now_add=True)
 
 
 class AuditPolicy(models.Model):
