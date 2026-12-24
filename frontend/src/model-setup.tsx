@@ -66,7 +66,7 @@ export type ManagedAiSetup = {
   key_managed?: boolean;
   has_key: boolean;
   rates?: Record<string, ModelRates>;
-  models: {enabled: boolean; model: string};
+  models: {enabled: boolean; model: string; exists?: boolean};
   voice: {mode: 'managed' | 'partial' | 'byok' | 'off'; dictation: boolean; read_aloud: boolean; dictation_managed?: boolean; read_aloud_managed?: boolean};
   web_search: {available: boolean; mode: 'managed' | 'byok' | 'off'; has_key: boolean; provider_label: string};
 };
@@ -929,6 +929,8 @@ function ManagedAiBox({managedAi, csrf, refreshed}: {managedAi: ManagedAiSetup; 
   const portalExternal = managedAi.portal_url.startsWith('http');
   const oneClickAvailable = Boolean(managedAi.connect_start_action && portalExternal);
   const modelsActive = managedAi.models.enabled;
+  // A saved managed model changes in the model list, so the connection then sends no model and the server keeps it.
+  const choosesFirstModel = enableModels && !(managedAi.models.exists ?? managedAi.models.enabled);
   const searchActive = managedAi.web_search.mode === 'managed';
   const capabilityPills = <div className="managed-ai-capability-pills" aria-label="Managed service status">
     <span className="managed-ai-capability-pill" data-active={modelsActive ? 'true' : 'false'}>Models</span>
@@ -962,7 +964,7 @@ function ManagedAiBox({managedAi, csrf, refreshed}: {managedAi: ManagedAiSetup; 
 
   const serviceChoiceInputs = <>
     {enableModels && <input type="hidden" name="enable_models" value="on"/>}
-    {enableModels && <input type="hidden" name="model" value={model}/>}
+    {choosesFirstModel && <input type="hidden" name="model" value={model}/>}
     <input type="hidden" name="voice_controls" value="split"/>
     {enableDictation && <input type="hidden" name="enable_dictation" value="on"/>}
     {enableReadAloud && <input type="hidden" name="enable_read_aloud" value="on"/>}
@@ -972,8 +974,8 @@ function ManagedAiBox({managedAi, csrf, refreshed}: {managedAi: ManagedAiSetup; 
   const serviceControls = <>
     <label className="check"><input type="checkbox" name="enable_models" checked={enableModels}
       onChange={event => setEnableModels(event.target.checked)}/> Use for Models</label>
-    {enableModels && <>
-      <label htmlFor="managed-ai-model">Default managed model</label>
+    {choosesFirstModel && <>
+      <label htmlFor="managed-ai-model">First model to add</label>
       <select id="managed-ai-model" name="model" value={model} onChange={event => setModel(event.target.value)}>
         {modelChoices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
       </select>

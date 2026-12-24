@@ -1190,7 +1190,7 @@ class ModelEndpointTests(TestCase):
         )
         off_partial = self.client.post(
             connect_url,
-            {'enable_models': 'on', 'model': 'anthropic/claude-opus-5.5', 'voice_controls': 'split'},
+            {'enable_models': 'on', 'voice_controls': 'split'},
             headers={'Accept': 'application/json'},
         )
         self.assertTrue(off_partial.json()['ok'])
@@ -1199,6 +1199,11 @@ class ModelEndpointTests(TestCase):
         self.assertTrue(speech.provider_voice)
         self.assertEqual((speech.voice_key_id, speech.voice_base_url, speech.voice_model, speech.voice_name),
                          (byok_voice_key.pk, 'https://api.openai.com', 'tts-1', 'shimmer'))
+        # The form sends no model once a managed model exists: turning Models off and on keeps the saved one.
+        for posted, enabled in (({}, False), ({'enable_models': 'on'}, True)):
+            self.client.post(connect_url, {**posted, 'voice_controls': 'split'}, headers={'Accept': 'application/json'})
+            self.assertEqual(self.boot().json()['snapshots']['model_setup']['managed_ai']['models'],
+                             {'enabled': enabled, 'exists': True, 'model': 'anthropic/claude-opus-5.5'})
         boot_snap = self.boot().json()['snapshots']
         self.assertTrue(next(k for k in boot_snap['model_setup']['model_keys'] if k['name'] == 'Dezk Managed AI')['managed'])
         self.assertTrue(next(k for k in boot_snap['voice']['keys'] if k['name'] == 'Dezk Managed AI')['managed'])
