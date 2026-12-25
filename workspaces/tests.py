@@ -68,14 +68,17 @@ class WorkspaceServiceTests(TestCase):
                 workspace.refresh_from_db()
 
         # DELETED is strictly terminal on both desired_state and observed_state.
+        stale = Workspace.objects.get(pk=workspace.pk)
         workspace.transition_desired(Workspace.State.DELETED)
         workspace.transition_observed(Workspace.State.DELETED)
         with self.assertRaises(ValidationError):
             workspace.transition_desired(Workspace.State.AWAKE)
         with self.assertRaises(ValidationError):
             workspace.transition_observed(Workspace.State.STOPPED)
-        # Same-state save stays allowed.
+        # Same-state save stays allowed, and stale non-state update_fields must not fail transition guards.
         workspace.save(update_fields=("last_error", "updated_at"))
+        stale.last_error = "transient"
+        stale.save(update_fields=("last_error", "updated_at"))
 
     def test_database_allows_only_one_active_dispatch(self):
         Dispatch.objects.create(
@@ -212,6 +215,10 @@ class FirecrackerStateMachineTests(SimpleTestCase):
             _validate_repair_state("stopped", {"phase": "ready"})
         with self.assertRaises(ProviderDenied):
             _validate_repair_state("repairing", {"phase": "candidate_fenced", "terminal": "unknown"})
+
+        # Clearing a finished terminal repair record outside 'repairing' is allowed.
+        _validate_state({"state": "stopped"}, previous={"state": "stopped", "repair": {"phase": "completed", "terminal": "completed"}})
+        _validate_state({"state": "stopped"}, previous={"state": "stopped", "repair": {"phase": "failed", "terminal": "disk-error"}})
 
         # Metadata-only records without 'state' stay valid (unless 'repair' is present).
         _validate_state({"owner": {}, "image": "rev-1"})

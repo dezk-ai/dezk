@@ -73,15 +73,19 @@ class Workspace(models.Model):
                 {field: f"Cannot transition {field} from {previous!r} to {current!r}."}
             )
 
-    def _validate_states(self, *, previous=None):
-        if self.desired_state not in self.State.values:
+    def _validate_states(self, *, previous=None, update_fields=None):
+        check_desired = update_fields is None or "desired_state" in update_fields
+        check_observed = update_fields is None or "observed_state" in update_fields
+        if check_desired and self.desired_state not in self.State.values:
             raise ValidationError({"desired_state": f"Unsupported workspace state {self.desired_state!r}."})
-        if self.observed_state not in self.State.values:
+        if check_observed and self.observed_state not in self.State.values:
             raise ValidationError({"observed_state": f"Unsupported workspace state {self.observed_state!r}."})
         if previous is not None:
             prev_desired, prev_observed = previous
-            self._validate_transition("desired_state", prev_desired, self.desired_state, self.DESIRED_TRANSITIONS)
-            self._validate_transition("observed_state", prev_observed, self.observed_state, self.OBSERVED_TRANSITIONS)
+            if check_desired:
+                self._validate_transition("desired_state", prev_desired, self.desired_state, self.DESIRED_TRANSITIONS)
+            if check_observed:
+                self._validate_transition("observed_state", prev_observed, self.observed_state, self.OBSERVED_TRANSITIONS)
 
     def clean(self):
         super().clean()
@@ -121,7 +125,7 @@ class Workspace(models.Model):
                 if original_subject_id != self.subject_id:
                     raise ValidationError({"subject": "Workspace ownership is immutable."})
                 previous = (prev_desired, prev_observed)
-        self._validate_states(previous=previous)
+        self._validate_states(previous=previous, update_fields=kwargs.get("update_fields"))
         return super().save(*args, **kwargs)
 
 

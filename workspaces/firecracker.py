@@ -370,7 +370,8 @@ def _validate_state(state, previous=None):
                 f"Cannot leave repairing state in non-terminal phase {new_phase!r}."
             )
     elif prev_outer != "repairing" and outer != "repairing":
-        if new_phase != prev_phase:
+        clearing_terminal = new_phase is None and prev_phase in REPAIR_TERMINAL_PHASES
+        if new_phase != prev_phase and not clearing_terminal:
             raise ProviderDenied(
                 f"Repair phase changed outside repairing state: {prev_phase!r} -> {new_phase!r}."
             )
