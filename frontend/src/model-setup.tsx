@@ -1,5 +1,5 @@
 import {createRoot} from 'react-dom/client';
-import {createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode} from 'react';
+import {createContext, useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type FormEvent, type ReactNode} from 'react';
 import {ConnectorRow, type Status} from './connector-row';
 import {ModelLogo} from './model-logo';
 import {ModelPicker, type Snapshot as ModelsSnapshot} from './models';
@@ -8,77 +8,45 @@ import {MODEL_PROVIDERS, providerOf} from './model-templates';
 import {Slot, slotText, useSlot} from './slots';
 import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
 import {loadSetup} from './setup-todos';
+import {
+  apiAddress,
+  endpointState,
+  isOpenAIAPI,
+  keyProvider,
+  type BoxNoticeValue,
+  type Endpoint,
+  type ManagedAiSetup,
+  type ModelProviderSlotProps,
+  type ModelRates,
+  type NamedKey,
+  type Provider,
+  type SetupSnapshot,
+  type TuningRecommendation,
+  type TuningReport,
+} from './model-setup/types';
+import {
+  createInitialManagedAiState,
+  createInitialModelsPageState,
+  createInitialRegistrationState,
+  endpointCardReducer,
+  initialEndpointCardState,
+  initialNamedKeyState,
+  managedAiReducer,
+  modelsPageReducer,
+  namedKeyReducer,
+  registrationReducer,
+} from './model-setup/model';
 
-type TuningProbe = {id:string; label:string; status:'passed'|'failed'|'skipped'; elapsed_ms:number; detail:string};
-type TuningRecommendation = {field:string; label:string; current:string|boolean|number; recommended:string|boolean|number; changed:boolean; reason:string};
-type TuningReport = {status:'completed'|'partial'|'failed'|'not-run'; message:string; rounds_run:number; elapsed_ms:number;
-  probes:TuningProbe[]; recommendations:TuningRecommendation[]; advisories:string[]; suite_version?:number; config_fingerprint?:string};
-type TuningState = {status:'tuned'|'recommendations'|'untuned'|'stale'|'unsupported'; needs_tuning:boolean; summary:string; pending_count:number; suite_version:number};
-type PromptResult = {status:'passed'|'failed'|'not-run';response?:string;message?:string;code?:string;connection_error?:string;shortened?:boolean;tuning?:TuningReport};
-type ModelRates = {input: number; output: number; cache_read?: number; cache_write?: number};
-type Endpoint = {id: string; label: string; registration_label?:string; kind: string; kind_label: string; base_url: string; model: string;
-  test_ok?:boolean|null; generation?:PromptResult|null; tuning?:{report:TuningReport; tested:string}|null; tuning_state?:TuningState;
-  context_tokens: number; max_output_tokens: number; use_key: boolean; enabled: boolean; revision: number;
-  effort?: string; efforts?: string[]; prompt_cache?: boolean; family?: string; families?: [string, string][]; reads_images?: boolean; round_limit?: number; run_seconds?: number; sampling?: Record<string,number>; sampling_offered?: boolean; strict_tool_rules?: boolean; skill_list?: string; compact_at?: number; cache_warmup?: boolean; check_ending?: boolean; x_search?: boolean; x_search_offered?: boolean; correction_limit?: number; rates?: ModelRates | null;
-  selectable: boolean; reason: string; selected: boolean; digest: string; test_text: string; tested: string;
-  key: null|{id:string;version:number;state:string;named_key?:string;name?:string}; registered: string;
-  // An extension may add entries of the endpoint and show them with a model badge (Badge, badgeText).
-  actions:{select:string;test:string;tune?:string;apply_tune?:string;enable:string;remove?:string}};
-type Credential = null|{id:string;workspace:string;version:number;state:string;registered:string};
-// ADR 0199: one named company key; versions rotate inside it.
-export type NamedKey = {id:string;name:string;provider:Provider;provider_label:string;default:boolean;deletable?:boolean;managed?:boolean;state:'active'|'retired';
-  version:number|null;key_id:string|null;workspace:string|null;registered:string;models:string[];stale_models:string[]};
-type Provider = 'anthropic'|'openai'|'openai-api'|'aws-bedrock';
-// The OpenAI API origin (workspaces/model_endpoint.py OPENAI_API_BASE). The
-// server decides the key by the stored base URL; this only labels the form.
-const OPENAI_API_HOST='api.openai.com';
-export function isOpenAIAPI(value: string): boolean {
-  let url: URL;
-  try { url=new URL(value.trim()); } catch { return false; }
-  return url.protocol==='https:' && url.hostname===OPENAI_API_HOST && (url.port===''||url.port==='443')
-    && !url.username && !url.password && !url.search && !url.hash && ['','/','/v1','/v1/'].includes(url.pathname);
-}
-/** The API address as an admin types it and as calls use it. The server stores an OpenAI-compatible model's
- * origin and adds /v1 to each call, so showing the origin read as if a saved /v1 had not been kept (owner, 2026-11-13). */
-export function apiAddress(kind: string, baseUrl: string): string {
-  if (kind !== 'openai' || !baseUrl) return baseUrl;
-  try {
-    const parsed = new URL(baseUrl);
-    if (parsed.pathname && parsed.pathname !== '/') return baseUrl.replace(/\/+$/, '');
-  } catch { /* fall through */ }
-  return baseUrl.replace(/\/+$/, '') + '/v1';
-}
-export function keyProvider(kind: string, baseUrl: string): Provider|null {
-  if (kind==='anthropic') return 'anthropic';
-  if (kind==='bedrock') return 'aws-bedrock';
-  if (kind==='openai') return isOpenAIAPI(baseUrl) ? 'openai-api' : 'openai';
-  return null;
-}
-type DiscoveredModel = {id:string; label:string; context_tokens:number|null; max_output_tokens:number|null};
-export type ManagedAiSetup = {
-  action: string;
-  connect_start_action?: string;
-  origin: string;
-  portal_url: string;
-  portal_label?: string;
-  portal_tab?: string;
-  portal_tab_label?: string;
-  key_managed?: boolean;
-  has_key: boolean;
-  rates?: Record<string, ModelRates>;
-  models: {enabled: boolean; model: string; exists?: boolean};
-  voice: {mode: 'managed' | 'partial' | 'byok' | 'off'; dictation: boolean; read_aloud: boolean; dictation_managed?: boolean; read_aloud_managed?: boolean};
-  web_search: {available: boolean; mode: 'managed' | 'byok' | 'off'; has_key: boolean; provider_label: string};
+export {
+  apiAddress,
+  endpointState,
+  isOpenAIAPI,
+  keyProvider,
+  type ManagedAiSetup,
+  type ModelProviderSlotProps,
+  type NamedKey,
+  type SetupSnapshot,
 };
-export type SetupSnapshot = {action: string; discover_action?: string; kinds: {value: string; label: string; description: string}[];
-  draft?: {values:Record<string,string>;error:string}|null;
-  bounds: {context: [number,number]; output: [number,number]; known_output?: Record<string,number>; rounds?: [number,number]; run_seconds?: [number,number]}; task: string;
-  keys: Record<Provider,boolean>; can_register_keys: boolean; endpoints: Endpoint[]; provider_urls?: Record<string,string>;
-  // null when this deployment offers no Dezk Managed AI.
-  managed_ai?: ManagedAiSetup|null;
-  model_rates?: Record<string, ModelRates>;
-  credentials:Record<Provider,Credential>;model_keys?:NamedKey[];credential_actions:{register:string;disable:string;rebind?:string;rename?:string;default?:string;delete?:string};
-  tests_offered:boolean};
 function normalizeEndpointUrl(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) return '';
@@ -90,13 +58,6 @@ function normalizeEndpointUrl(value: string): string {
     return '';
   }
 }
-export type ModelProviderSlotProps = {
-  provider: string;
-  managedAi?: ManagedAiSetup;
-  csrf: string;
-  refreshed: number;
-  openManage: () => void;
-};
 const providerNames:Record<Provider,string>={anthropic:'Anthropic API key',openai:'OpenAI-compatible bearer key','openai-api':'OpenAI API key','aws-bedrock':'AWS Bedrock key'};
 function formatUsdPerM(micro: number): string {
   const value = micro / 1e6;
@@ -111,131 +72,66 @@ function formatRateOption(rates: ModelRates): string {
 // Menus name the provider, not the wire protocol.
 const providerTypes:Record<Provider,string>={anthropic:'Anthropic (Claude)',openai:'Other service or your own server','openai-api':'OpenAI (GPT)','aws-bedrock':'AWS Bedrock (IAM / Access Key)'};
 function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data: SetupSnapshot; csrf: string; editing?: Endpoint;draft?:SetupSnapshot["draft"];initialProviderId?:string;cancel:()=>void}) {
-  // GUI sweep: a display name already in use replaces that model, so it asks first.
-  const [replacing,setReplacing]=useState('');
   // A confirmation covers one submission of the name it confirmed.
   const confirmed=useRef('');
   const values=draft?.values;
   const errorRef=useRef<HTMLParagraphElement>(null);
   useEffect(()=>{if(draft?.error){errorRef.current?.focus();errorRef.current?.scrollIntoView({block:'nearest'});}},[draft]);
   const offered=new Set(data.kinds.map(item=>item.value));
-  const providerUrl=(id:string,fallback:string)=>data.provider_urls?.[id] || fallback;
   // Owner, 2026-11-12: a provider first, then a popular model, which fills the connection.
   const savedKind=values?.kind || editing?.kind || '', savedUrl=values?.base_url ?? (editing ? apiAddress(editing.kind,editing.base_url) : '');
   const savedProvider=savedKind ? providerOf(savedKind,savedUrl,data.provider_urls) : '';
   // The preset sends a person to get a Dezk Managed AI key, so a deployment that does not offer the service hides it.
   const presetOffered=(id:string)=>id!=='dezk-managed-ai'||data.managed_ai!==null||savedProvider===id;
   const providers=MODEL_PROVIDERS.filter(item=>presetOffered(item.id)&&(offered.has(item.kind)||item.servers?.some(server=>offered.has(server.kind))));
-  const presetProviderId=initialProviderId && providers.some(item=>item.id===initialProviderId) ? initialProviderId : undefined;
-  const [providerId,setProviderId]=useState(savedProvider || presetProviderId || providers[0]?.id || 'own');
+  const [reg,dispatchReg]=useReducer(registrationReducer,{data,editing,draft,initialProviderId},createInitialRegistrationState);
+  const {providerId,kind,url,model,label,contextTokens,outputTokens,details,suggested,keyChoice,discovery,replaceConfirm}=reg;
   const provider=MODEL_PROVIDERS.find(item=>item.id===providerId) || MODEL_PROVIDERS[MODEL_PROVIDERS.length-1];
-  const [kind,setKind]=useState(savedKind || provider.kind);
-  const [url,setUrl]=useState(savedKind ? savedUrl : providerUrl(provider.id,provider.url));
-  const [model,setModel]=useState(values?.model ?? editing?.model ?? '');
-  const [label,setLabel]=useState(values?.label ?? editing?.label ?? '');
-  const named=useRef(Boolean(values?.label || editing));
-  const [contextTokens,setContextTokens]=useState(values?.context_tokens ?? String(editing?.context_tokens ?? ''));
-  const [outputTokens,setOutputTokens]=useState(values?.max_output_tokens ?? String(editing?.max_output_tokens ?? ''));
   const template=provider.models.find(item=>item.id===model);
-  const [details,setDetails]=useState(Boolean(editing || draft?.error));
-  // A known model's published output limit fills the field until the administrator types in it.
-  const typed=useRef(Boolean(values?.max_output_tokens || editing));
-  const [suggested,setSuggested]=useState(0);
-  const clamp=(value:number,[low,high]:[number,number])=>Math.max(low,Math.min(high,value));
-  function suggest(name:string,context:string){
-    const id=name.toLowerCase().replaceAll('.','-');
-    const known=Object.keys(data.bounds.known_output||{}).filter(key=>id.includes(key)).sort((a,b)=>b.length-a.length)[0];
-    if(typed.current||!known)return;
-    const room=/^\d+$/.test(context)?Number(context)-1:Infinity;
-    const value=Math.max(data.bounds.output[0],Math.min(data.bounds.known_output![known],data.bounds.output[1],room));
-    setOutputTokens(String(value));setSuggested(value);
-  }
-  function chooseProvider(id:string){
-    const next=MODEL_PROVIDERS.find(item=>item.id===id)!;
-    setProviderId(id);setKind(next.servers?.[0]?.kind ?? next.kind);setUrl(providerUrl(next.id,next.url));
-    discoverSeq.current++;setDiscovered(null);setDiscoverNote(null);setDiscoverFilter('');setDiscovering(false);
-    chooseModel(next.models[0]?.id ?? '',next);
-    if(!next.models.length)setDetails(true);
-  }
-  function chooseModel(id:string,owner=provider){
-    const picked=owner.models.find(item=>item.id===id);
-    setModel(id);
-    if(!picked){
-      if(!named.current)setLabel('');
-      setContextTokens('');setOutputTokens('');typed.current=false;setSuggested(0);
-      setDetails(true);return;
-    }
-    if(!named.current)setLabel(picked.label);
-    const context=clamp(picked.context,data.bounds.context);
-    setContextTokens(String(context));
-    const output=Math.min(clamp(picked.output ?? data.bounds.output[1],data.bounds.output),context-1);
-    setOutputTokens(String(output));typed.current=false;setSuggested(picked.output?output:0);
-  }
+  const replacing=replaceConfirm.kind==='confirming'?replaceConfirm.name:'';
+  const discoverSeq=useRef(0);
+  if(discovery.seq>discoverSeq.current)discoverSeq.current=discovery.seq;
+  const discovering=discovery.kind==='loading';
+  const discovered=discovery.kind==='loaded'||discovery.kind==='loading'?discovery.models:null;
+  const discoverNote=discovery.kind==='loaded'||discovery.kind==='failed'?discovery.note:null;
+  const discoverFilter=discovery.kind==='loaded'||discovery.kind==='loading'?discovery.filter:'';
   const validLimits=/^\d+$/.test(contextTokens) && /^\d+$/.test(outputTokens)
     && Number(contextTokens)>=data.bounds.context[0] && Number(contextTokens)<=data.bounds.context[1]
     && Number(outputTokens)>=data.bounds.output[0] && Number(outputTokens)<=data.bounds.output[1]
     && Number(outputTokens)<Number(contextTokens);
   const keyed=keyProvider(kind,url);
   const requiredKey=kind==='anthropic' || kind==='bedrock';
-  const [keyChoice,setKeyChoice]=useState('');
-  const [discovered,setDiscovered]=useState<DiscoveredModel[]|null>(null);
-  const [discovering,setDiscovering]=useState(false);
-  const [discoverNote,setDiscoverNote]=useState<{text:string;error:boolean}|null>(null);
-  const [discoverFilter,setDiscoverFilter]=useState('');
-  const discoverSeq=useRef(0);
-  useEffect(()=>{
-    discoverSeq.current++;
-    setDiscovered(null);setDiscoverNote(null);setDiscoverFilter('');setDiscovering(false);
-  },[kind,url,keyChoice]);
   const query=discoverFilter.trim().toLowerCase();
   const filteredModels=(discovered||[]).filter(item=>!query||item.id.toLowerCase().includes(query)||item.label.toLowerCase().includes(query));
   async function loadModels(){
     if(!data.discover_action||discovering)return;
     const seq=++discoverSeq.current;
-    setDiscovering(true);setDiscoverNote(null);
+    dispatchReg({type:'DISCOVERY_START',seq});
     const body=new FormData();
     body.set('csrfmiddlewaretoken',csrf);body.set('kind',kind);body.set('base_url',url);
     if(keyChoice && keyChoice!=='new')body.set('model_key',keyChoice);
     try{
       const response=await fetch(data.discover_action,{method:'POST',body,credentials:'same-origin',headers:{Accept:'application/json'}});
       const reply=await response.json();
-      if(seq!==discoverSeq.current)return;
       if(reply?.outcome==='ok'&&Array.isArray(reply.models)){
-        setDiscovered(reply.models);setDiscoverFilter('');
-        setDiscoverNote({text:reply.models.length
-          ? `Loaded ${reply.models.length} ${reply.models.length===1?'model':'models'} from the server.`
-          : 'The server returned no models.',error:false});
+        dispatchReg({
+          type:'DISCOVERY_LOADED',
+          seq,
+          models:reply.models,
+          note:{text:reply.models.length
+            ? `Loaded ${reply.models.length} ${reply.models.length===1?'model':'models'} from the server.`
+            : 'The server returned no models.',error:false},
+        });
       }else{
-        setDiscovered(null);
-        setDiscoverNote({text:String(reply?.message||'Could not load models from that server.'),error:reply?.outcome!=='unsupported'});
+        dispatchReg({
+          type:'DISCOVERY_FAILED',
+          seq,
+          note:{text:String(reply?.message||'Could not load models from that server.'),error:reply?.outcome!=='unsupported'},
+        });
       }
     }catch{
-      if(seq!==discoverSeq.current)return;
-      setDiscovered(null);
-      setDiscoverNote({text:'Could not load models from that server.',error:true});
-    }finally{
-      if(seq===discoverSeq.current)setDiscovering(false);
+      dispatchReg({type:'DISCOVERY_FAILED',seq,note:{text:'Could not load models from that server.',error:true}});
     }
-  }
-  function pickDiscovered(id:string){
-    const picked=discovered?.find(item=>item.id===id);
-    if(!picked)return;
-    const preset=provider.models.find(item=>item.id===id);
-    setModel(picked.id);
-    if(!named.current)setLabel(picked.label||preset?.label||picked.id);
-    let nextContext=contextTokens;
-    const rawContext=picked.context_tokens ?? preset?.context;
-    if(rawContext){
-      const ctx=clamp(rawContext,data.bounds.context);
-      nextContext=String(ctx);setContextTokens(nextContext);
-    }
-    const rawOutput=picked.max_output_tokens ?? preset?.output;
-    if(rawOutput){
-      const room=/^\d+$/.test(nextContext)?Number(nextContext)-1:data.bounds.output[1];
-      const out=Math.min(clamp(rawOutput,data.bounds.output),room);
-      setOutputTokens(String(out));typed.current=false;setSuggested(out);
-    }else suggest(picked.id,nextContext);
-    setDetails(true);
   }
   const server=provider.servers;
   const extraDiscovered=(discovered||[]).filter(item=>!provider.models.some(preset=>preset.id===item.id));
@@ -244,31 +140,30 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
   const managedAuto=isManagedProvider && Boolean(data.managed_ai?.key_managed);
   const rateTable=isManagedProvider ? data.managed_ai?.rates : data.model_rates;
   const selectedRate=rateTable && model ? rateTable[model] : undefined;
-  useEffect(()=>{if(!savedKind)chooseModel(provider.models[0]?.id ?? '');else if(!provider.models.length)setDetails(true);},[]);
   return <section className="model-add">{!editing && <p className="muted small">Choose a provider and a model. Adding a model keeps the company default and group choices unchanged.</p>}
     {draft?.error && <p ref={errorRef} tabIndex={-1} role="alert" className="model-choice-warning is-failed">Changes were not saved. {draft.error}</p>}
     <form method="post" action={data.action} id="model-endpoint-form" autoComplete="off" onSubmit={event=>{
-      if(!validLimits){event.preventDefault();setDetails(true);return;}
+      if(!validLimits){event.preventDefault();dispatchReg({type:'SET_DETAILS',open:true});return;}
       if(editing)return;
       const name=String(new FormData(event.currentTarget).get('label')||'').trim();
       const approved=confirmed.current===name;confirmed.current='';
-      if(!approved&&data.endpoints.some(item=>item.label===name || item.registration_label===name)){event.preventDefault();setReplacing(name);}
+      if(!approved&&data.endpoints.some(item=>item.label===name || item.registration_label===name)){event.preventDefault();dispatchReg({type:'REPLACE_ASK',name});}
     }}>
       <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
       {(values?.endpoint || editing) && <input type="hidden" name="endpoint" value={values?.endpoint || editing!.id}/>}
       <input type="hidden" name="kind" value={kind}/>
       <label htmlFor="model-endpoint-provider">Provider</label>
-      <select id="model-endpoint-provider" value={providerId} onChange={event=>chooseProvider(event.target.value)}>
+      <select id="model-endpoint-provider" value={providerId} onChange={event=>dispatchReg({type:'CHOOSE_PROVIDER',id:event.target.value,providerUrls:data.provider_urls,bounds:data.bounds})}>
         {providers.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
       </select><p className="muted small">{managedAuto
         ? 'Uses your company’s Dezk Managed AI credit balance automatically. Pick a model from the list or load models from the server.'
         : provider.help}</p>
       {server ? <><label htmlFor="model-endpoint-server">Server software</label>
-        <select id="model-endpoint-server" value={kind} onChange={event=>{setKind(event.target.value);setUrl('');}}>
+        <select id="model-endpoint-server" value={kind} onChange={event=>dispatchReg({type:'SET_SERVER_KIND',kind:event.target.value})}>
           {server.filter(item=>offered.has(item.kind)).map(item=><option key={item.kind} value={item.kind}>{item.label}</option>)}
         </select></>
       : provider.models.length>0 && <><label htmlFor="model-endpoint-template">Model</label>
-        <select id="model-endpoint-template" value={modelSelectValue} onChange={event=>{const id=event.target.value;if(!id || provider.models.some(item=>item.id===id))chooseModel(id);else pickDiscovered(id);}}>
+        <select id="model-endpoint-template" value={modelSelectValue} onChange={event=>{const id=event.target.value;if(!id || provider.models.some(item=>item.id===id))dispatchReg({type:'CHOOSE_MODEL',id,bounds:data.bounds});else dispatchReg({type:'PICK_DISCOVERED',id,bounds:data.bounds});}}>
           {provider.models.map(item=><option key={item.id} value={item.id}>{item.label}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
           {extraDiscovered.length>0 && <optgroup label="Loaded from server">
             {extraDiscovered.map(item=><option key={item.id} value={item.id}>{item.label && item.label!==item.id ? `${item.label} (${item.id})` : item.id}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
@@ -282,35 +177,35 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
         {discoverNote && <p role={discoverNote.error ? 'alert' : 'status'} className={discoverNote.error ? 'model-choice-warning is-failed' : 'muted small'}>{discoverNote.text}</p>}
         {discovered && discovered.length>0 && <>
           <label htmlFor="model-endpoint-discover-filter">Filter loaded models</label>
-          <input id="model-endpoint-discover-filter" type="search" value={discoverFilter} onChange={event=>setDiscoverFilter(event.target.value)}
+          <input id="model-endpoint-discover-filter" type="search" value={discoverFilter} onChange={event=>dispatchReg({type:'DISCOVERY_FILTER',filter:event.target.value})}
             placeholder={`Search ${discovered.length} models by name or ID…`}/>
           <label htmlFor="model-endpoint-discover-pick">Loaded models ({filteredModels.length})</label>
           <select id="model-endpoint-discover-pick" value={filteredModels.some(item=>item.id===model) ? model : ''}
-            onChange={event=>pickDiscovered(event.target.value)}>
+            onChange={event=>dispatchReg({type:'PICK_DISCOVERED',id:event.target.value,bounds:data.bounds})}>
             <option value="">Choose a loaded model…</option>
             {filteredModels.map(item=><option key={item.id} value={item.id}>{item.label && item.label!==item.id ? `${item.label} (${item.id})` : item.id}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
           </select>
         </>}
       </div>}
       <label htmlFor="model-endpoint-label">Name shown to members</label><input id="model-endpoint-label" name="label" required maxLength={64}
-        placeholder="Team assistant model" value={label} onChange={event=>{named.current=true;setLabel(event.target.value);}}/>
-      <details className="model-connection" open={details} onToggle={event=>setDetails((event.target as HTMLDetailsElement).open)}>
+        placeholder="Team assistant model" value={label} onChange={event=>dispatchReg({type:'SET_LABEL',label:event.target.value})}/>
+      <details className="model-connection" open={details} onToggle={event=>dispatchReg({type:'SET_DETAILS',open:(event.target as HTMLDetailsElement).open})}>
         <summary>Connection details{template && !details ? ` · ${model}` : ''}</summary>
         <label htmlFor="model-endpoint-url">API address</label><input id="model-endpoint-url" name="base_url" type="url" required maxLength={253}
-          value={url} onChange={event=>setUrl(event.target.value)} placeholder={kind==='openai' ? 'https://models.example.com/v1' : kind==='bedrock' ? 'https://bedrock-runtime.us-east-1.amazonaws.com' : 'https://models.example.com'}/>
+          value={url} onChange={event=>dispatchReg({type:'SET_URL',url:event.target.value})} placeholder={kind==='openai' ? 'https://models.example.com/v1' : kind==='bedrock' ? 'https://bedrock-runtime.us-east-1.amazonaws.com' : 'https://models.example.com'}/>
         {kind==='openai' && <p className="muted small">An origin or a URL ending in /v1. Plain HTTP is available only for private IP addresses.</p>}
         {kind==='bedrock' && <p className="muted small">Regional AWS Bedrock runtime endpoint (for example, https://bedrock-runtime.us-east-1.amazonaws.com or bedrock-runtime-fips).</p>}
         <label htmlFor="model-endpoint-model">{kind==='llama-server' ? 'Model path' : 'Model ID'}</label>
         <input id="model-endpoint-model" name="model" required maxLength={512} value={model}
-          onChange={event=>{setModel(event.target.value);suggest(event.target.value,contextTokens);}}
+          onChange={event=>dispatchReg({type:'SET_MODEL',model:event.target.value,bounds:data.bounds})}
           placeholder={kind==='ollama' ? 'gemma4:26b' : kind==='openai' ? 'qwen3.8-flash-next' : kind==='bedrock' ? 'us.anthropic.claude-sonnet-4-5-20250929-v1:0' : ''}/>
       </details>
       {/* Owner, 2026-11-12: the limits stay in view; they are not connection details. */}
       <section className="model-limits" aria-labelledby="model-limits-heading">
         <h4 id="model-limits-heading">Token limits</h4>
-        <label htmlFor="model-endpoint-context">Context window (tokens)</label><input id="model-endpoint-context" name="context_tokens" type="number" required min={data.bounds.context[0]} max={data.bounds.context[1]} value={contextTokens} onChange={event=>{setContextTokens(event.target.value);suggest(model,event.target.value);}} aria-describedby="model-context-help"/>
+        <label htmlFor="model-endpoint-context">Context window (tokens)</label><input id="model-endpoint-context" name="context_tokens" type="number" required min={data.bounds.context[0]} max={data.bounds.context[1]} value={contextTokens} onChange={event=>dispatchReg({type:'SET_CONTEXT',contextTokens:event.target.value,bounds:data.bounds})} aria-describedby="model-context-help"/>
         <p id="model-context-help" className="muted small">Space for instructions, conversation history, tool results, and the response. Accepted range: {data.bounds.context[0].toLocaleString('en-US')}–{data.bounds.context[1].toLocaleString('en-US')} tokens.</p>
-        <label htmlFor="model-endpoint-output">Maximum response (tokens)</label><input id="model-endpoint-output" name="max_output_tokens" type="number" required min={data.bounds.output[0]} max={Math.min(data.bounds.output[1],Number(contextTokens)-1)} value={outputTokens} onChange={event=>{typed.current=true;setSuggested(0);setOutputTokens(event.target.value);}} aria-describedby="model-output-help"/>
+        <label htmlFor="model-endpoint-output">Maximum response (tokens)</label><input id="model-endpoint-output" name="max_output_tokens" type="number" required min={data.bounds.output[0]} max={Math.min(data.bounds.output[1],Number(contextTokens)-1)} value={outputTokens} onChange={event=>dispatchReg({type:'SET_OUTPUT',outputTokens:event.target.value})} aria-describedby="model-output-help"/>
         {suggested>0 && String(suggested)===outputTokens && <p className="muted small" role="status">Suggested from the model’s published output limit. You can change it.</p>}
         <p id="model-output-help" className="muted small">Maximum tokens the model may generate in one step. This must be smaller than the context window. Accepted range: {data.bounds.output[0].toLocaleString('en-US')}–{data.bounds.output[1].toLocaleString('en-US')} tokens.</p>
         {/* The limits are checked as they are typed; no separate button. */}
@@ -321,7 +216,7 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
       </section>
       {keyed && <KeyChoice key={editing ? keyed : `${keyed}:${providerId}`} data={data} provider={keyed} required={requiredKey}
         managedAuto={managedAuto} url={url} providerLabel={provider.label} editing={editing?.kind===kind ? editing : undefined}
-        drafted={values?.kind===kind ? values : undefined} onChange={setKeyChoice}/>}
+        drafted={values?.kind===kind ? values : undefined} onChange={value=>dispatchReg({type:'SET_KEY_CHOICE',keyChoice:value})}/>}
       {editing && editing.kind===kind && <Effort endpoint={editing} drafted={values?.effort}/>}
       {kind==='anthropic' || kind==='bedrock' ? <PromptCache editing={editing?.kind===kind ? editing : undefined} drafted={values?.prompt_cache} kind={kind}/>
         : <p className="muted small" id="model-prompt-cache-note">Prompt caching: OpenAI reuses the unchanged start of each request by itself, and a server you run does so when its software is set to. Dezk keeps that start the same from step to step, so there is nothing to switch here.</p>}
@@ -339,10 +234,10 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
       {editing && editing.kind===kind && <CorrectionLimit endpoint={editing} drafted={values?.correction_limit}/>}
       <label className="check"><input type="checkbox" name="enabled" defaultChecked={values ? values.enabled==='on' : editing?.enabled ?? true}/> Available for selection</label>
       {!editing && data.tests_offered && <label className="check"><input type="checkbox" name="auto_tune" defaultChecked={values ? values.auto_tune==='on' : true}/> Tune settings automatically (runs up to 8 short prompts, max $1.00, and applies recommended behavior settings)</label>}
-      {replacing ? <span className="room-confirm" role="group" aria-label="Confirm replacing a model" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setReplacing('');}}}>
+      {replacing ? <span className="room-confirm" role="group" aria-label="Confirm replacing a model" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();dispatchReg({type:'REPLACE_CLEAR'});}}}>
         <span className="small">A model named “{replacing}” is already registered. Adding this replaces its registration; agents using it switch to the new settings on their next turn.</span>
-        <button type="button" className="secondary small-button danger" autoFocus onClick={event=>{confirmed.current=replacing;const form=event.currentTarget.form;setReplacing('');form?.requestSubmit();}}>Replace {replacing}</button>
-        <button type="button" className="quiet small-button" onClick={()=>setReplacing('')}>Keep the existing model</button></span>
+        <button type="button" className="secondary small-button danger" autoFocus onClick={event=>{confirmed.current=replacing;const form=event.currentTarget.form;dispatchReg({type:'REPLACE_CLEAR'});form?.requestSubmit();}}>Replace {replacing}</button>
+        <button type="button" className="quiet small-button" onClick={()=>dispatchReg({type:'REPLACE_CLEAR'})}>Keep the existing model</button></span>
       : <div className="model-form-actions"><button type="submit" disabled={(requiredKey || managedAuto) && !keyChoice}>{editing ? 'Save changes' : 'Add model'}</button>
         <button type="button" className="secondary" onClick={cancel}>Cancel</button></div>}
       <p className="muted small">{editing ? 'The existing revision remains in history.' : 'Using an existing name replaces its registration, after you confirm. Other models are kept.'}</p>
@@ -646,10 +541,11 @@ const keyStatus=(named:NamedKey):Status=>{
     :{text:facts,tone:named.state==='active'?'ok':'off'};
 };
 function NamedKeyRow({named,data,csrf,list,reopen}: {named:NamedKey;data:SetupSnapshot;csrf:string;list:string;reopen:string}) {
-  const [rotating,setRotating]=useState(false);
-  const [renaming,setRenaming]=useState(false);
-  const [deleting,setDeleting]=useState(false);
-  useEffect(()=>{setRotating(false);setRenaming(false);setDeleting(false);},[named.version,named.name,named.state]);
+  const [keyState,dispatchKey]=useReducer(namedKeyReducer,initialNamedKeyState);
+  const rotating=keyState.kind==='rotating';
+  const renaming=keyState.kind==='renaming';
+  const deleting=keyState.kind==='confirming-delete';
+  useEffect(()=>{dispatchKey({type:'RESET'});},[named.version,named.name,named.state]);
   const id=`model-key-${named.id}`;
   return <ConnectorRow id={id} list={list} name={named.name} glyph={named.name.trim().charAt(0).toUpperCase()} label={named.name} status={keyStatus(named)} open={named.stale_models.length>0||reopen===id}>
     <BoxNotice box={id}/>
@@ -664,8 +560,8 @@ function NamedKeyRow({named,data,csrf,list,reopen}: {named:NamedKey;data:SetupSn
         <p className="model-choice-warning">{named.stale_models.join(', ')} still {named.stale_models.length===1?'uses':'use'} an earlier version and {named.stale_models.length===1?'is':'are'} unavailable.</p>
         <button type="submit">Save {named.stale_models.length===1?'this model':`these ${named.stale_models.length} models`} with the new version</button></form>}
     <div className="model-card-actions">
-      <button type="button" className="secondary" aria-expanded={rotating} onClick={()=>setRotating(value=>!value)}>Rotate key</button>
-      {data.credential_actions.rename&&<button type="button" className="secondary" aria-expanded={renaming} onClick={()=>setRenaming(value=>!value)}>Rename</button>}
+      <button type="button" className="secondary" aria-expanded={rotating} onClick={()=>dispatchKey({type:'TOGGLE_ROTATE'})}>Rotate key</button>
+      {data.credential_actions.rename&&<button type="button" className="secondary" aria-expanded={renaming} onClick={()=>dispatchKey({type:'TOGGLE_RENAME'})}>Rename</button>}
       {!named.default&&named.state==='active'&&data.credential_actions.default&&<form method="post" action={data.credential_actions.default}>
         <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="model_key" value={named.id}/>
         <button className="secondary" type="submit" aria-label={`Make ${named.name} the default ${named.provider_label} key`}>Make default</button></form>}
@@ -673,14 +569,14 @@ function NamedKeyRow({named,data,csrf,list,reopen}: {named:NamedKey;data:SetupSn
         <input type="hidden" name="model_key" value={named.id}/><button className="secondary danger" type="submit" aria-label={`Retire ${named.name}`}>Retire key</button></form>}
       {/* Delete for a key that no model uses and that is not the default; the row keeps its history. */}
       {named.deletable&&data.credential_actions.delete&&!deleting&&<button type="button" className="secondary danger"
-        aria-label={`Delete ${named.name}`} onClick={()=>setDeleting(true)}>Delete key</button>}
+        aria-label={`Delete ${named.name}`} onClick={()=>dispatchKey({type:'ASK_DELETE'})}>Delete key</button>}
     </div>
     {deleting&&data.credential_actions.delete&&<form method="post" action={data.credential_actions.delete} className="room-confirm"
       role="group" aria-label={`Confirm deleting ${named.name}`}>
       <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="model_key" value={named.id}/>
       <span className="small">Delete {named.name}? Its secret is retired and it leaves the key list. Its name can be used again. Past model history still shows it as a deleted key.</span>
       <button type="submit" className="secondary small-button danger">Delete {named.name}</button>
-      <button type="button" className="quiet small-button" onClick={()=>setDeleting(false)}>Keep the key</button></form>}
+      <button type="button" className="quiet small-button" onClick={()=>dispatchKey({type:'RESET'})}>Keep the key</button></form>}
     {!named.deletable&&data.credential_actions.delete&&<p className="muted small">{named.default
       ? 'To delete this key, make another key the default first.'
       : `To delete this key, choose another key for ${named.models.join(', ')} first.`}</p>}
@@ -701,10 +597,6 @@ function NamedKeyRow({named,data,csrf,list,reopen}: {named:NamedKey;data:SetupSn
   </ConnectorRow>;
 }
 
-/* GUI sweep: the badge says what the body says; "Enabled" over a retired key read as usable. */
-export function endpointState(endpoint: Pick<Endpoint,'selected'|'enabled'|'selectable'>) {
-  return endpoint.selected ? 'Company default' : !endpoint.enabled ? 'Disabled' : !endpoint.selectable ? 'Unavailable' : 'Enabled';
-}
 function tuningStatusLabel(endpoint: Endpoint): string {
   const state = endpoint.tuning_state;
   if (!state || state.status === 'unsupported') return '';
@@ -790,9 +682,10 @@ function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDra
   editing?:boolean; editSeq?:number; editDraft?:SetupSnapshot['draft']|null; cancelEdit:()=>void;
   refreshed:number; busy?:boolean;
 }) {
-  const [removing,setRemoving]=useState(false);
-  const [testing,setTesting]=useState<''|'connection'|'model'|'tune'|'apply'>('');
-  useEffect(()=>setTesting(''),[refreshed]);
+  const [card,dispatchCard]=useReducer(endpointCardReducer,initialEndpointCardState);
+  useEffect(()=>dispatchCard({type:'CLEAR_TESTING'}),[refreshed]);
+  const removing=card.removing;
+  const testing=card.testing;
   const provider=keyProvider(endpoint.kind,endpoint.base_url);
   const locked=!!testing||busy;
   return <article className="model-endpoint" id={`model-endpoint-${endpoint.id}`}><BoxNotice box={'model-box-endpoint-'+endpoint.id}/>
@@ -820,9 +713,9 @@ function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDra
           <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
           <p>Remove {endpoint.label} from the catalog? Company, group and review defaults that use it become unavailable. Agents with a saved choice of this model follow their permitted default. History and company API keys are kept.</p>
           <button type="submit" className="danger">Remove model</button>
-          <button type="button" className="secondary" onClick={()=>setRemoving(false)}>Keep model</button>
+          <button type="button" className="secondary" onClick={()=>dispatchCard({type:'CANCEL_REMOVE'})}>Keep model</button>
         </form>
-      : <button type="button" className="secondary danger" onClick={()=>setRemoving(true)}>Remove</button>}</div>}
+      : <button type="button" className="secondary danger" onClick={()=>dispatchCard({type:'ASK_REMOVE'})}>Remove</button>}</div>}
     <section className="model-test-result" aria-label={`Test results for ${endpoint.label}`} aria-busy={locked}>
       {testing&&<p role="status">{testing==='tune'?'Running model tuning probes (up to 8 short prompts)…':testing==='apply'?'Applying recommended settings…':testing==='model'?'Testing connectivity and a short model response…':'Testing connectivity…'}</p>}
       <p className={endpoint.test_ok===false?'field-error':'muted small'} role={endpoint.test_ok===false?'alert':undefined}>
@@ -843,18 +736,18 @@ function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDra
       {(endpoint.tuning?.report ?? endpoint.generation?.tuning) && <TuningPanel
         endpoint={endpoint} report={(endpoint.tuning?.report ?? endpoint.generation?.tuning)!}
         tested={endpoint.tuning?.tested ?? endpoint.tested} csrf={csrf}
-        applying={testing==='apply'} onApplyStart={()=>setTesting('apply')}/>}
+        applying={testing==='apply'} onApplyStart={()=>dispatchCard({type:'START_TEST',test:'apply'})}/>}
     </section>
     <div className="model-card-tests">
-      <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(locked)event.preventDefault();else setTesting('model');}}>
+      <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(locked)event.preventDefault();else dispatchCard({type:'START_TEST',test:'model'});}}>
         <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/>
         <input type="hidden" name="prompt" value="1"/><button className="small" type="submit" disabled={!data.tests_offered||!endpoint.enabled||locked}>Test model</button>
       </form>
-      {endpoint.actions.tune&&<form method="post" action={endpoint.actions.tune} onSubmit={event=>{if(locked)event.preventDefault();else setTesting('tune');}}>
+      {endpoint.actions.tune&&<form method="post" action={endpoint.actions.tune} onSubmit={event=>{if(locked)event.preventDefault();else dispatchCard({type:'START_TEST',test:'tune'});}}>
         <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/>
         <button className="secondary small" type="submit" disabled={!data.tests_offered||!endpoint.enabled||locked}>Tune settings</button>
       </form>}
-      <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(locked)event.preventDefault();else setTesting('connection');}}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/><button className="secondary small" type="submit" disabled={!data.tests_offered||locked}>Test connection</button></form>
+      <form method="post" action={endpoint.actions.test} onSubmit={event=>{if(locked)event.preventDefault();else dispatchCard({type:'START_TEST',test:'connection'});}}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="endpoint" value={endpoint.id}/><button className="secondary small" type="submit" disabled={!data.tests_offered||locked}>Test connection</button></form>
       <form className="model-card-toggle" method="post" action={endpoint.actions.enable}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>{!endpoint.enabled&&<input type="hidden" name="enabled" value="on"/>}<button className="secondary small" type="submit" disabled={locked}>{endpoint.enabled?'Disable':'Enable'}</button></form>
     </div>
     <p className="muted small">Test model sends “Reply with the single word OK.” after connecting, with up to 1,024 response tokens. Tune settings runs up to 8 short synthetic probes (capped at $1.00) to recommend tool, ending-check, skill-list, effort, and image-support settings without changing anything until you apply them. Checks may use provider credits. Neither verifies full context or response capacity.</p>
@@ -863,7 +756,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDra
 }
 
 // A form posts in place; its result shows in the box it came from, not after a reload.
-const BoxNoticeContext=createContext<{text:string;box:string;error:boolean}|null>(null);
+const BoxNoticeContext=createContext<BoxNoticeValue|null>(null);
 function BoxNotice({box}:{box:string}){
   const notice=useContext(BoxNoticeContext);
   return notice&&notice.box===box&&notice.text?<p className={notice.error?'model-choice-warning is-failed':'security-message ok'} role={notice.error?'alert':'status'}>{notice.text}</p>:null;
@@ -904,30 +797,13 @@ function ManagedAiBox({managedAi, csrf, refreshed}: {managedAi: ManagedAiSetup; 
   const presetModels = modelPreset?.models ?? [{id: managedAi.models.model, label: managedAi.models.model}];
   const dictationManaged = Boolean(managedAi.voice.dictation_managed ?? (managedAi.voice.mode === 'managed'));
   const readAloudManaged = Boolean(managedAi.voice.read_aloud_managed ?? (managedAi.voice.mode === 'managed'));
-  const [enableModels, setEnableModels] = useState(() => managedAi.models.enabled || !managedAi.has_key);
-  const [model, setModel] = useState(() => managedAi.models.model);
-  const [enableDictation, setEnableDictation] = useState(() => (
-    dictationManaged || (!managedAi.has_key && !managedAi.voice.dictation)
-  ));
-  const [enableReadAloud, setEnableReadAloud] = useState(() => (
-    readAloudManaged || (!managedAi.has_key && !managedAi.voice.read_aloud)
-  ));
-  const [enableSearch, setEnableSearch] = useState(() => (
-    managedAi.web_search.mode === 'managed' || (!managedAi.has_key && managedAi.web_search.mode === 'off')
-  ));
-  const [hasDraftKey, setHasDraftKey] = useState(false);
+  const [managed, dispatchManaged] = useReducer(managedAiReducer, managedAi, createInitialManagedAiState);
+  const {enableModels, model, enableDictation, enableReadAloud, enableSearch, hasDraftKey} = managed;
   const notice = useContext(BoxNoticeContext);
   const refused = Boolean(notice?.error && notice.box === 'model-box-managed-ai');
 
   useEffect(() => {
-    setHasDraftKey(false);
-    // A save that did not connect every service keeps the choices, so the next try does not skip one.
-    if (refused) return;
-    setEnableModels(managedAi.models.enabled || !managedAi.has_key);
-    setModel(managedAi.models.model);
-    setEnableDictation(dictationManaged || (!managedAi.has_key && !managedAi.voice.dictation));
-    setEnableReadAloud(readAloudManaged || (!managedAi.has_key && !managedAi.voice.read_aloud));
-    setEnableSearch(managedAi.web_search.mode === 'managed' || (!managedAi.has_key && managedAi.web_search.mode === 'off'));
+    dispatchManaged({type: 'SYNC_SERVER', managedAi, refused});
   }, [refreshed, managedAi.has_key, managedAi.models.enabled, managedAi.models.model, managedAi.voice.dictation, managedAi.voice.read_aloud, dictationManaged, readAloudManaged, managedAi.web_search.mode]);
 
   const modelChoices = presetModels.some(item => item.id === model)
@@ -981,23 +857,23 @@ function ManagedAiBox({managedAi, csrf, refreshed}: {managedAi: ManagedAiSetup; 
 
   const serviceControls = <>
     <label className="check"><input type="checkbox" name="enable_models" checked={enableModels}
-      onChange={event => setEnableModels(event.target.checked)}/> Use for Models</label>
+      onChange={event => dispatchManaged({type: 'SET_ENABLE_MODELS', value: event.target.checked})}/> Use for Models</label>
     {choosesFirstModel && <>
       <label htmlFor="managed-ai-model">First model to add</label>
-      <select id="managed-ai-model" name="model" value={model} onChange={event => setModel(event.target.value)}>
+      <select id="managed-ai-model" name="model" value={model} onChange={event => dispatchManaged({type: 'SET_MODEL', value: event.target.value})}>
         {modelChoices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
       </select>
     </>}
     <input type="hidden" name="voice_controls" value="split"/>
     <label className="check"><input type="checkbox" name="enable_dictation" checked={enableDictation}
-      onChange={event => setEnableDictation(event.target.checked)}/> Use for Voice dictation</label>
+      onChange={event => dispatchManaged({type: 'SET_ENABLE_DICTATION', value: event.target.checked})}/> Use for Voice dictation</label>
     {managedAi.voice.dictation && !dictationManaged && !enableDictation && <p className="muted small">Existing voice dictation is active and will be preserved unless you check this box.</p>}
     <label className="check"><input type="checkbox" name="enable_read_aloud" checked={enableReadAloud}
-      onChange={event => setEnableReadAloud(event.target.checked)}/> Use for Voice read-aloud</label>
+      onChange={event => dispatchManaged({type: 'SET_ENABLE_READ_ALOUD', value: event.target.checked})}/> Use for Voice read-aloud</label>
     {managedAi.voice.read_aloud && !readAloudManaged && !enableReadAloud && <p className="muted small">Existing voice read-aloud is active and will be preserved unless you check this box.</p>}
     {managedAi.web_search.available && <>
       <label className="check"><input type="checkbox" name="enable_search" checked={enableSearch}
-        onChange={event => setEnableSearch(event.target.checked)}/> Use for Web search</label>
+        onChange={event => dispatchManaged({type: 'SET_ENABLE_SEARCH', value: event.target.checked})}/> Use for Web search</label>
       {managedAi.web_search.mode === 'byok' && !enableSearch && <p className="muted small">
         {managedAi.web_search.provider_label || 'Another'} web search is active and will be preserved unless you check this box.</p>}
       {enableSearch && !managedAi.web_search.has_key && !hasDraftKey && managedAi.has_key && <p className="muted small">
@@ -1036,7 +912,7 @@ function ManagedAiBox({managedAi, csrf, refreshed}: {managedAi: ManagedAiSetup; 
         <form method="post" action={managedAi.action} autoComplete="off"
           onSubmit={event => {
             const form = event.currentTarget;
-            const resetDraft = () => setHasDraftKey(false);
+            const resetDraft = () => dispatchManaged({type: 'SET_HAS_DRAFT_KEY', value: false});
             form.addEventListener('platform:clear-secrets', resetDraft, {once: true});
           }}>
           <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
@@ -1045,7 +921,7 @@ function ManagedAiBox({managedAi, csrf, refreshed}: {managedAi: ManagedAiSetup; 
             <label htmlFor="managed-ai-api-key">Dezk Managed AI API key</label>
             <input id="managed-ai-api-key" name="api_key" type="password" autoComplete="new-password" spellCheck={false} maxLength={512}
               placeholder={managedAi.has_key ? 'Saved (paste to replace or rotate)' : 'dezk_gw_…'}
-              onChange={event => setHasDraftKey(event.currentTarget.value.trim().length > 0)}/>
+              onChange={event => dispatchManaged({type: 'SET_HAS_DRAFT_KEY', value: event.currentTarget.value.trim().length > 0})}/>
             <p className="muted small">{managedAi.has_key
               ? 'A Dezk Managed AI key is saved. Leave blank to keep it while updating services above.'
               : 'Paste a Dezk Managed AI API key (starting with dezk_gw_).'}</p>
@@ -1067,14 +943,13 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
   const [models,setModels]=useState(initialModels);
   const [setup,setSetup]=useState(initialSetup);
   const [currentStatus,setCurrentStatus]=useState(savedStatus);
-  const [externalRefresh,setExternalRefresh]=useState(0);
-  const [notice,setNotice]=useState<{text:string;box:string;error:boolean}|null>(null);
-  const [refreshed,setRefreshed]=useState(0);
   const [reopen]=useState(reopened);
-  const [autoTuningId,setAutoTuningId]=useState('');
-  const [bulkAutoApply,setBulkAutoApply]=useState(true);
-  const [bulkProgress,setBulkProgress]=useState<{index:number;total:number;label:string}|null>(null);
-  const [bulkNotice,setBulkNotice]=useState<{text:string;error:boolean}|null>(null);
+  const [page,dispatchPage]=useReducer(modelsPageReducer,initialSetup,createInitialModelsPageState);
+  const {endpointForm,keyForm,autoTuningId,bulkTuning,bulkAutoApply,bulkNotice,notice,refreshed,externalRefresh}=page;
+  const bulkProgress=bulkTuning.kind==='running'?bulkTuning:null;
+  const addOpen=endpointForm.kind==='add';
+  const editState=endpointForm.kind==='edit'?endpointForm:null;
+  const keyAddOpen=keyForm.kind==='open';
   const bulkStopRef=useRef(false);
   useEffect(()=>()=>{bulkStopRef.current=true;},[]);
   const untunedEndpoints=(setup?.endpoints??[]).filter(item=>item.enabled&&item.test_ok!==false&&item.tuning_state?.needs_tuning&&item.actions.tune);
@@ -1101,9 +976,9 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
     return{next,text,failed,targetId:target.id};
   }
   async function runBulkTune(){
-    if(!setup||bulkProgress||autoTuningId||!untunedEndpoints.length)return;
+    if(!setup||bulkTuning.kind!=='idle'||autoTuningId||!untunedEndpoints.length)return;
     bulkStopRef.current=false;
-    setBulkNotice(null);
+    dispatchPage({type:'SET_BULK_NOTICE',notice:null});
     const queue=[...untunedEndpoints];
     let currentEndpoints=setup.endpoints;
     let done=0,appliedCount=0,failedCount=0;
@@ -1111,7 +986,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
       for(let i=0;i<queue.length;i++){
         if(bulkStopRef.current)break;
         const item=queue[i];
-        setBulkProgress({index:i+1,total:queue.length,label:item.label});
+        dispatchPage({type:'BULK_TUNE_PROGRESS',index:i+1,total:queue.length,label:item.label});
         try{
           const res=await runTuneCall(item,bulkAutoApply,currentEndpoints);
           if(res.next)currentEndpoints=res.next.endpoints;
@@ -1128,63 +1003,45 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
       if(appliedCount)parts.push(`${appliedCount} updated`);
       if(failedCount)parts.push(`${failedCount} had errors`);
       const prefix=stopped?`Stopped after ${done} of ${queue.length} models. `:'';
-      setBulkNotice({text:`${prefix}${parts.join(' · ')}.`,error:failedCount>0});
+      dispatchPage({type:'BULK_TUNE_FINISH',notice:{text:`${prefix}${parts.join(' · ')}.`,error:failedCount>0}});
     }finally{
-      setBulkProgress(null);
-      setRefreshed(value=>value+1);
+      dispatchPage({type:'BULK_TUNE_FINISH'});
+      dispatchPage({type:'REFRESHED'});
     }
   }
   // The box of a saved model opens after the render that adds it. An animation frame could run first,
   // find no box, and leave the new model closed with its notice hidden.
   const openAfterRender=useRef('');
   useLayoutEffect(()=>{if(openAfterRender.current){openBox(openAfterRender.current);openAfterRender.current='';}});
-  const initialEditEndpoint=setup?.draft?.values.endpoint ? setup.endpoints.find(item=>item.id===setup.draft?.values.endpoint) : undefined;
-  const [addState,setAddState]=useState<{open:boolean;seq:number;providerId?:string;draft:SetupSnapshot['draft']|null}>({
-    open:Boolean((setup?.task==='add'||setup?.draft)&&!initialEditEndpoint),
-    seq:0,
-    providerId:undefined,
-    draft:initialEditEndpoint ? null : (setup?.draft ?? null),
-  });
-  const [editState,setEditState]=useState<{id:string;seq:number;draft:SetupSnapshot['draft']|null}|null>(
-    initialEditEndpoint ? {id:initialEditEndpoint.id,seq:0,draft:setup?.draft ?? null} : null,
-  );
-  const [keyAddState,setKeyAddState]=useState<{open:boolean;seq:number;groupId:string;provider:Provider}>({
-    open:false,
-    seq:0,
-    groupId:'',
-    provider:'openai',
-  });
   const openAdd=(providerId?:string)=>{
-    if(editState)setEditState(null);
-    if(addState.open&&!providerId&&!addState.providerId&&!editState){
+    if(endpointForm.kind==='add'&&!providerId&&!endpointForm.providerId){
       openBox('model-box-add');
       return;
     }
     openAfterRender.current='model-box-add';
-    setAddState(value=>({open:true,seq:value.seq+1,providerId,draft:null}));
+    dispatchPage({type:'OPEN_ADD',providerId});
   };
   const openAddKey=(groupId='',provider:Provider='openai')=>{
-    if(keyAddState.open&&keyAddState.groupId===groupId&&keyAddState.provider===provider){
+    if(keyForm.kind==='open'&&keyForm.groupId===groupId&&keyForm.provider===provider){
       openBox('model-key-add-section');
       return;
     }
     openAfterRender.current='model-key-add-section';
-    setKeyAddState(value=>({open:true,seq:value.seq+1,groupId,provider}));
+    dispatchPage({type:'OPEN_ADD_KEY',groupId,provider});
   };
   const edit=(id:string)=>{
-    setAddState(value=>value.open?{...value,open:false,draft:null}:value);
-    setEditState(value=>({id,seq:(value?.seq??0)+1,draft:null}));
+    dispatchPage({type:'OPEN_EDIT',id});
     openBox('model-box-endpoint-'+id);
   };
   const cancelAdd=()=>{
-    setAddState(value=>({open:false,seq:value.seq+1,providerId:undefined,draft:null}));
+    dispatchPage({type:'CLOSE_ENDPOINT_FORM'});
   };
   const cancelAddKey=()=>{
-    setKeyAddState(value=>({open:false,seq:value.seq+1,groupId:'',provider:'openai'}));
+    dispatchPage({type:'CLOSE_ADD_KEY'});
   };
   const cancelEdit=()=>{
     const targetId=editState?.id;
-    setEditState(null);
+    dispatchPage({type:'CLOSE_ENDPOINT_FORM'});
     if(targetId)openAfterRender.current='model-box-endpoint-'+targetId;
   };
   const providerSlotEntries=useSlot('model.provider');
@@ -1218,8 +1075,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
       .then(fresh=>{
         if(cancelled||!fresh?.snapshots)return;
         applyBootstrapSnapshots(fresh);
-        setExternalRefresh(value=>value+1);
-        setRefreshed(value=>value+1);
+        dispatchPage({type:'REFRESHED',external:true});
       })
       .catch(()=>{});
     window.addEventListener('platform:models-changed',reloadModels);
@@ -1278,12 +1134,10 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
         // The open form shows the error with the values it sent; a typed secret is not kept.
         const restoredDraft=wantsAutoTune?{...next.draft,values:{...next.draft.values,auto_tune:'on'}}:next.draft;
         if(editingEndpointId){
-          setEditState(value=>({id:editingEndpointId,seq:(value?.seq??0)+1,draft:restoredDraft}));
-          setNotice(null);
+          dispatchPage({type:'OPEN_EDIT',id:editingEndpointId,draft:restoredDraft});
           openAfterRender.current='model-box-endpoint-'+editingEndpointId;
         }else{
-          setAddState(value=>({open:true,seq:value.seq+1,providerId:value.providerId,draft:restoredDraft}));
-          setNotice(null);
+          dispatchPage({type:'OPEN_ADD_DRAFT',draft:restoredDraft});
           openAfterRender.current='model-box-add';
         }
       }else{
@@ -1303,54 +1157,54 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
         const revised=!isEndpointForm&&boxEndpoint&&!failed
           ?next?.endpoints.find(item=>!before.has(item.id)&&item.registration_label===boxEndpoint.registration_label):undefined;
         if(isEndpointForm&&!failed){
-          if(editingEndpointId)setEditState(null);
-          else setAddState(value=>({open:!saved,seq:value.seq+1,providerId:undefined,draft:null}));
+          if(editingEndpointId||saved)dispatchPage({type:'CLOSE_ENDPOINT_FORM'});
+          else dispatchPage({type:'RESET_ADD_DRAFT'});
         }
         if(savedKey){
           target.reset();
-          setKeyAddState(value=>({open:false,seq:value.seq+1,groupId:'',provider:'openai'}));
+          dispatchPage({type:'CLOSE_ADD_KEY'});
         }
         if(saved){
           const shouldAutoTune=!editingEndpointId&&wantsAutoTune&&saved.enabled&&!!saved.actions.tune&&!!next?.tests_offered&&saved.tuning_state?.status!=='unsupported';
           if(shouldAutoTune){
-            setAutoTuningId(saved.id);
-            setNotice({text:`Model ${saved.label} added. Running automatic tuning probes (up to 8 short prompts)…`,box:'model-box-endpoint-'+saved.id,error:false});
+            dispatchPage({type:'AUTO_TUNE_START',endpointId:saved.id});
+            dispatchPage({type:'SET_NOTICE',notice:{text:`Model ${saved.label} added. Running automatic tuning probes (up to 8 short prompts)…`,box:'model-box-endpoint-'+saved.id,error:false}});
             openAfterRender.current='model-box-endpoint-'+saved.id;
             try{
               const tuneRes=await runTuneCall(saved,true,next?.endpoints??[]);
-              setNotice({text:tuneRes.text||`Model ${saved.label} added and tuned.`,box:'model-box-endpoint-'+tuneRes.targetId,error:tuneRes.failed});
+              dispatchPage({type:'SET_NOTICE',notice:{text:tuneRes.text||`Model ${saved.label} added and tuned.`,box:'model-box-endpoint-'+tuneRes.targetId,error:tuneRes.failed}});
               openAfterRender.current='model-box-endpoint-'+tuneRes.targetId;
             }catch{
-              setNotice({text:`Model ${saved.label} was added, but automatic tuning could not be confirmed. Reload or run Tune settings.`,box:'model-box-endpoint-'+saved.id,error:true});
+              dispatchPage({type:'SET_NOTICE',notice:{text:`Model ${saved.label} was added, but automatic tuning could not be confirmed. Reload or run Tune settings.`,box:'model-box-endpoint-'+saved.id,error:true}});
             }finally{
-              setAutoTuningId('');
+              dispatchPage({type:'AUTO_TUNE_END'});
             }
           }else{
-            setNotice({text:`Model ${saved.label} ${editingEndpointId?'saved':'added'}.`,box:'model-box-endpoint-'+saved.id,error:false});
+            dispatchPage({type:'SET_NOTICE',notice:{text:`Model ${saved.label} ${editingEndpointId?'saved':'added'}.`,box:'model-box-endpoint-'+saved.id,error:false}});
             openAfterRender.current='model-box-endpoint-'+saved.id;
           }
         }else if(revised){
-          setNotice({text,box:'model-box-endpoint-'+revised.id,error:false});
+          dispatchPage({type:'SET_NOTICE',notice:{text,box:'model-box-endpoint-'+revised.id,error:false}});
           openAfterRender.current='model-box-endpoint-'+revised.id;
         }else if(savedKey){
-          setNotice({text:text||`Key ${savedKey.name} added.`,box:'model-key-'+savedKey.id,error:false});
+          dispatchPage({type:'SET_NOTICE',notice:{text:text||`Key ${savedKey.name} added.`,box:'model-key-'+savedKey.id,error:false}});
           openAfterRender.current='model-key-'+savedKey.id;
         }else if(box==='model-key-add-section'){
-          setNotice({text:text||'The key was not saved. Check the form and try again.',box,error:true});
+          dispatchPage({type:'SET_NOTICE',notice:{text:text||'The key was not saved. Check the form and try again.',box,error:true}});
         }else if(isManagedAi){
           const managedAiError=answer?!answer.ok:failed;
-          setNotice({text:text||'Dezk Managed AI could not be connected.',box:'model-box-managed-ai',error:managedAiError});
+          dispatchPage({type:'SET_NOTICE',notice:{text:text||'Dezk Managed AI could not be connected.',box:'model-box-managed-ai',error:managedAiError}});
           openAfterRender.current='model-box-managed-ai';
           if(!managedAiError){
             window.dispatchEvent(new Event('platform:connector-changed'));
             window.dispatchEvent(new Event('platform:voice-changed'));
           }
-        }else setNotice({text,box,error:failed});
+        }else dispatchPage({type:'SET_NOTICE',notice:{text,box,error:failed}});
       }
     }catch{
-      setNotice({text:'The change could not be confirmed. Reload the page to see the current state.',box,error:true});
+      dispatchPage({type:'SET_NOTICE',notice:{text:'The change could not be confirmed. Reload the page to see the current state.',box,error:true}});
     }finally{
-      setRefreshed(value=>value+1);
+      dispatchPage({type:'REFRESHED'});
     }
   }
   const providerGroups=(()=>{
@@ -1432,7 +1286,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
         :{text:`${group.keys.length} ${group.keys.length===1?'key':'keys'} saved · 0 models`,tone:'warn'};
     // key_managed hides "+ Add model" only before Dezk Managed AI has a saved key.
     const showManagedAdd=!isManaged||!setup?.managed_ai?.key_managed||!!setup.managed_ai?.has_key;
-    const showInlineKeyForm=!isManaged&&Boolean(setup?.can_register_keys)&&keyAddState.open&&keyAddState.groupId===group.id;
+    const showInlineKeyForm=!isManaged&&Boolean(setup?.can_register_keys)&&keyForm.kind==='open'&&keyForm.groupId===group.id;
     return <section key={group.id} className="model-provider-card" data-provider={group.id} aria-label={group.label}>
       <header className="model-provider-head">
         <div className="model-provider-title">
@@ -1473,7 +1327,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
         </div>
       </>}
       {!isManaged&&<div className="model-provider-keys-section">
-        {showInlineKeyForm&&<AddKeyRow key={`new-key-${keyAddState.seq}-${keyAddState.provider}`} data={setup!} csrf={csrf} list={list} initialProvider={keyAddState.provider} open cancel={cancelAddKey}/>}
+        {showInlineKeyForm&&keyForm.kind==='open'&&<AddKeyRow key={`new-key-${keyForm.seq}-${keyForm.provider}`} data={setup!} csrf={csrf} list={list} initialProvider={keyForm.provider} open cancel={cancelAddKey}/>}
         {group.keys.length>0&&<><p className="model-provider-subhead">Keys</p>
           {group.keys.map(key=><NamedKeyRow key={key.id} named={key} data={setup!} csrf={csrf} list={list} reopen={reopen}/>)}</>}
         {group.keys.length===0&&!showInlineKeyForm&&<p className="muted small model-provider-nokey">{setup?.can_register_keys?'No company key saved for this provider yet.':'Saving API keys isn\'t set up for your company. Ask whoever runs Dezk for your company.'}</p>}
@@ -1491,8 +1345,8 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
       <div className="model-page-toolbar">
         <p className="muted small">Connect a provider or add models for your company. Each provider keeps its models and company keys together.</p>
         <div className="model-page-toolbar-actions">
-          {setup.can_register_keys&&<button type="button" className="secondary small-button" aria-expanded={keyAddState.open&&!keyAddState.groupId} onClick={()=>openAddKey()}>+ Add a key</button>}
-          <button type="button" className="model-add-primary" aria-expanded={addState.open} onClick={()=>openAdd()}>+ Add a model</button>
+          {setup.can_register_keys&&<button type="button" className="secondary small-button" aria-expanded={keyAddOpen&&keyForm.groupId===''} onClick={()=>openAddKey()}>+ Add a key</button>}
+          <button type="button" className="model-add-primary" aria-expanded={addOpen} onClick={()=>openAdd()}>+ Add a model</button>
         </div>
       </div>
       {setup.tests_offered && (untunedEndpoints.length > 0 || untunedFailedEndpoints.length > 0 || bulkProgress || bulkNotice) && <div className="model-bulk-tune" role="region" aria-label="Untuned models">
@@ -1502,7 +1356,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
         </div> : untunedEndpoints.length > 0 && <div className="model-bulk-tune-row">
           <div className="model-bulk-tune-copy">
             <p className="small"><strong>{untunedEndpoints.length === 1 ? '1 enabled model needs tuning' : `${untunedEndpoints.length} enabled models need tuning`}</strong>: {untunedEndpoints.map(item => item.label).join(', ')} <span className="muted">(skips already-tuned models; up to 8 short prompts and $1.00 max per model).</span></p>
-            <label className="check small"><input type="checkbox" checked={bulkAutoApply} onChange={e=>setBulkAutoApply(e.target.checked)}/> Apply recommended settings automatically <span className="muted">(tool rules, reasoning effort, response limits, and image support; uncheck to review first)</span></label>
+            <label className="check small"><input type="checkbox" checked={bulkAutoApply} onChange={e=>dispatchPage({type:'SET_BULK_AUTO_APPLY',value:e.target.checked})}/> Apply recommended settings automatically <span className="muted">(tool rules, reasoning effort, response limits, and image support; uncheck to review first)</span></label>
           </div>
           <button type="button" className="small" disabled={!!autoTuningId} onClick={()=>void runBulkTune()}>
             {untunedEndpoints.length === 1 ? 'Tune untuned model' : `Tune ${untunedEndpoints.length} untuned models`}
@@ -1513,14 +1367,14 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
         </p>}
         {bulkNotice && !bulkProgress && <p className={bulkNotice.error?'model-choice-warning is-failed':'security-message ok'} role={bulkNotice.error?'alert':'status'}>{bulkNotice.text}</p>}
       </div>}
-      {addState.open&&<ConnectorRow id="model-box-add" list={list} name="Add a model" glyph="+" open={!editState}
+      {endpointForm.kind==='add'&&<ConnectorRow id="model-box-add" list={list} name="Add a model" glyph="+" open
         status={{text:setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
         <BoxNotice box="model-box-add"/>
-        <Registration key={`new-${addState.seq}-${addState.providerId||''}`} data={setup} csrf={csrf} draft={addState.draft} initialProviderId={addState.providerId} cancel={cancelAdd}/>
+        <Registration key={`new-${endpointForm.seq}-${endpointForm.providerId||''}`} data={setup} csrf={csrf} draft={endpointForm.draft} initialProviderId={endpointForm.providerId} cancel={cancelAdd}/>
       </ConnectorRow>}
       {managedGroups.map(renderProviderCard)}
       <div id="model-keys-section" className="model-provider-groups">
-        {setup.can_register_keys&&keyAddState.open&&!keyAddState.groupId&&<AddKeyRow key={`new-key-${keyAddState.seq}-${keyAddState.provider}`} data={setup} csrf={csrf} list={list} initialProvider={keyAddState.provider} open cancel={cancelAddKey}/>}
+        {setup.can_register_keys&&keyForm.kind==='open'&&!keyForm.groupId&&<AddKeyRow key={`new-key-${keyForm.seq}-${keyForm.provider}`} data={setup} csrf={csrf} list={list} initialProvider={keyForm.provider} open cancel={cancelAddKey}/>}
         {otherGroups.map(renderProviderCard)}
         {!setup.can_register_keys&&otherGroups.length===0&&<p className="muted">Saving API keys isn't set up for your company. Ask whoever runs Dezk for your company.</p>}
       </div></>}
