@@ -2,7 +2,7 @@
  * The standalone application and the test harness share
  * this wiring: it moves the rendered rail into the dialog and back. */
 import {FINE_HOVER_QUERY, PHONE_QUERY} from './media-queries';
-function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact: () => boolean) {
+function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact: () => boolean, topBar: HTMLElement | null) {
   const tooltip = document.createElement('div');
   tooltip.className = 'rail-tooltip';
   tooltip.setAttribute('role', 'tooltip');
@@ -11,9 +11,10 @@ function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact:
   let active: HTMLElement | null = null;
   function hide() { active = null; tooltip.hidden = true; }
   function show(target: HTMLElement) {
+    if (target.getAttribute('aria-expanded') === 'true' && target.getAttribute('aria-haspopup') === 'menu') { hide(); return; }
     // A menu link whose label is not rendered (the icon menu) shows its name here; so does a bot
     // title or a menu label cut short by its ellipsis.
-    const title = target.querySelector<HTMLElement>('.bot-title, .rail-label');
+    const title = target.querySelector<HTMLElement>('.bot-title, .rail-label, .account-details, .go-to-label, .console-product-name');
     // A bot or room in the folded strip hides its title too, so it names itself the same way.
     const iconOnly = !!title && title.getClientRects().length === 0;
     const truncated = !!title && !iconOnly && title.scrollWidth > title.clientWidth;
@@ -22,12 +23,13 @@ function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact:
     const stripButton = target.matches('.rail-strip-button');
     const named = truncated || iconOnly || toggle || stripButton;
     const inDialog = rail.parentElement === dialog;
+    const inTopBar = !!topBar && topBar.contains(target);
     if (!(compact() || named) || (inDialog && !named) || !target.dataset.railTooltip) { hide(); return; }
     const host = inDialog ? dialog : document.body;
     const bounds = target.getBoundingClientRect();
     // The owner (2026-11-02): an icon in the icon menu has neighbours around it, so its name shows outside the rail.
     // An icon in the strip names itself just right of the strip; one in the wide rail, right of the rail.
-    const right = iconOnly && !inDialog && bounds.left > 56 ? rail.getBoundingClientRect().right : bounds.right;
+    const right = iconOnly && !inDialog && !inTopBar && bounds.left > 56 ? rail.getBoundingClientRect().right : bounds.right;
     if (tooltip.parentElement !== host) host.append(tooltip);
     active = target;
     tooltip.textContent = target.dataset.railTooltip;
@@ -38,22 +40,25 @@ function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact:
       innerHeight - tip.height - 8)) + 'px';
   }
   const trigger = (event: Event) => (event.target as Element).closest<HTMLElement>('[data-rail-tooltip]');
-  rail.addEventListener('pointerover', event => {
-    if (event.pointerType === 'touch') return;
-    const target = trigger(event);
-    if (target && !target.contains(event.relatedTarget as Node | null)) show(target);
-  });
-  rail.addEventListener('pointerout', event => {
-    if (active && !active.contains(event.relatedTarget as Node | null)) hide();
-  });
-  rail.addEventListener('focusin', event => {
-    const target = trigger(event);
-    if (target && !target.hasAttribute('data-quiet-tooltip')) show(target);
-  });
-  rail.addEventListener('focusout', event => {
-    if (active && !active.contains(event.relatedTarget as Node | null)) hide();
-  });
-  rail.addEventListener('click', hide, true);
+  for (const host of [rail, topBar]) {
+    if (!host) continue;
+    host.addEventListener('pointerover', event => {
+      if (event.pointerType === 'touch') return;
+      const target = trigger(event);
+      if (target && !target.contains(event.relatedTarget as Node | null)) show(target);
+    });
+    host.addEventListener('pointerout', event => {
+      if (active && !active.contains(event.relatedTarget as Node | null)) hide();
+    });
+    host.addEventListener('focusin', event => {
+      const target = trigger(event);
+      if (target && !target.hasAttribute('data-quiet-tooltip')) show(target);
+    });
+    host.addEventListener('focusout', event => {
+      if (active && !active.contains(event.relatedTarget as Node | null)) hide();
+    });
+    host.addEventListener('click', hide, true);
+  }
   window.addEventListener('scroll', hide, true);
   window.addEventListener('resize', hide);
   dialog.addEventListener('close', hide);
@@ -72,7 +77,7 @@ export function wireMobileNavigation() {
   // The owner (2026-11-07): where a fine pointer can hover for names, the icon strip stays beside the panes.
   const strip = matchMedia(FINE_HOVER_QUERY);
   const compact = () => mobile.matches || !strip.matches && !document.querySelector('#app.files-view') && !!document.querySelector('#app.split:not(.popout)');
-  const hideTooltip = wireRailTooltips(rail, dialog, compact);
+  const hideTooltip = wireRailTooltips(rail, dialog, compact, document.getElementById('console-top'));
   const home = document.createComment('navigation rail');
   rail.before(home);
   function restore() {
