@@ -1,5 +1,6 @@
 /* Read-aloud shared state, per-member browser preferences, voice selection, and React hooks. */
 import {useSyncExternalStore} from 'react';
+import {showToast} from '../toast';
 import {WAKE_PHRASE, isValidWakePhrase, normalizeWakePhrase} from '../wake-match';
 import type {Reply, StreamReply} from './text';
 
@@ -33,7 +34,7 @@ export const readAloudState = {
   provider: false,
   companyVoiceName: '',
   companyVoiceChoices: [] as string[],
-  // The plain sentence of the last provider reading that failed, shown beside its Listen control.
+  // The plain sentence of the last reading that failed, shown beside its Listen control (and as a toast for provider TTS errors).
   problem: null as {key: string; text: string} | null,
   // The automatic replies of the open conversation, in the order they completed, and the one that is spoken now.
   queue: [] as Reply[],
@@ -59,6 +60,12 @@ export const readAloudState = {
 
 let version = 0;
 const listeners = new Set<() => void>();
+
+export function reportReadAloudProblem(key: string, text: string, provider = false) {
+  readAloudState.problem = {key, text};
+  if (provider) showToast(text, {tone: 'error', dedupeKey: 'tts'});
+  changed();
+}
 let cachedPrefsKey = '';
 let cachedPrefsRaw: string | null = null;
 let cachedPrefs: Preferences | null = null;

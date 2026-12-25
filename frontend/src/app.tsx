@@ -24,6 +24,7 @@ import {classifyDrawer, resolveBackTarget} from './sidebar/model';
 import {dispatchSidebar, useSidebarView} from './sidebar/store';
 import {type RailView} from './sidebar/model';
 import {parseRoute} from './route';
+import {ToastStack} from './toast-stack';
 import {requestServiceProbe, subscribeServiceHealth} from './service-health';
 // docs/editions.md (amendment of 2026-11-26): an extension adds its pages, tabs, rows and text through the slots.
 import {offerSlots, useSlot} from './slots';
@@ -364,6 +365,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
       activity={Boolean(shell.activity)} onActivity={handleActivity}
       account={phoneAccount}/>
     <AboutDialog about={data.about}/>
+    <ToastStack/>
     <div id="session-recovery-view"></div>
     <div id="session-warning-view"></div>
   </>;

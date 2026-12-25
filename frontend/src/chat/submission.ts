@@ -6,6 +6,7 @@ import {replyText, resumeSteeredReply} from '../read-aloud';
 import {RUN_STRIP_EVENT, type RunStripDetail} from '../run-strip';
 import {withoutSilentMarker} from '../silent-run';
 import {useSlot} from '../slots';
+import {showToast} from '../toast';
 import {ACTIVITY_EVENT, turnActivity} from '../status-pills';
 import {running, turnState, type ChatTurn} from '../turn';
 import {setTurnActive} from '../turn-activity';
@@ -64,6 +65,7 @@ async function uploadAttachments(
     if (error.signedOut) { ctx.ops.signedOut(); return {ok: false}; }
     if (error.status === 403) { await ctx.transport.authorize(); }
     failure(error.message);
+    showToast(error.message, {tone: 'error', dedupeKey: 'chat-submission', announce: false});
     return {ok: false};
   }
 }
@@ -120,7 +122,7 @@ export function createSubmissionController(ctx: ChatContext) {
         ctx.transport.request('cancel', {run})
           .then(() => ctx.ops.readHistory(owner))
           .then(refreshed => { if (!state.machine.stopped && state.conversation === owner) render(refreshed); })
-          .catch(exc => { closing.delete(run); failure(exc.message); });
+          .catch(exc => { closing.delete(run); failure(exc.message); showToast(exc.message, {tone: 'error', dedupeKey: 'chat-submission', announce: false}); });
       }
     }
     ctx.views.view.update(state.conversation!, turns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name);

@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
+import {showToast} from './toast';
 
 export interface CopyButtonProps {
   text: string;
@@ -34,6 +35,7 @@ export function CopyButton({
       setState('copied');
     } catch {
       setState('failed');
+      showToast('Could not copy to clipboard.', {tone: 'error', dedupeKey: 'clipboard'});
     }
     timer.current = window.setTimeout(() => setState('idle'), 1800);
   }, [text]);

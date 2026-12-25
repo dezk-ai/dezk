@@ -1,5 +1,5 @@
 /* Browser Web Speech synthesis playback (completed replies and streaming turns). */
-import {autoRead, changed, chosenVoice, preferences, readAloudState, synth} from './store';
+import {autoRead, changed, chosenVoice, preferences, readAloudState, reportReadAloudProblem, synth} from './store';
 import {speechParts, speechText, streamParts, type Reply, type StreamReply} from './text';
 
 const BROWSER_PLAY_ERROR = 'Your browser could not play this voice. Choose another voice in Account › Read aloud, or ask an admin to turn on Company voice.';
@@ -60,7 +60,7 @@ export function playBrowserStream(
       if (readAloudState.generation !== mine) return;
       const code = event?.error;
       if (code && code !== 'canceled' && code !== 'interrupted') {
-        readAloudState.problem = {key: entry.key, text: BROWSER_PLAY_ERROR};
+        reportReadAloudProblem(entry.key, BROWSER_PLAY_ERROR, false);
         finish();
         return;
       }
@@ -82,8 +82,7 @@ export function playBrowserReply(
   const voice = chosenVoice(), parts = speechParts(speechText(reply.text)), speech = synth;
   if (!speech || !voice || !parts.length) {
     if (!auto && (!speech || !voice)) {
-      readAloudState.problem = {key: reply.key, text: NO_VOICE_ERROR};
-      changed();
+      reportReadAloudProblem(reply.key, NO_VOICE_ERROR, false);
     }
     if (auto || readAloudState.voiceOn) onDone(auto);
     return;
@@ -98,7 +97,7 @@ export function playBrowserReply(
     if (finished || readAloudState.generation !== mine) return;
     finished = true;
     if (cancelFirst) speech.cancel();
-    if (failure) readAloudState.problem = {key: reply.key, text: failure};
+    if (failure) reportReadAloudProblem(reply.key, failure, false);
     readAloudState.speaking = null; readAloudState.automatic = null; changed();
     // The end of any reading, the member's Listen too, lets the next automatic reply start.
     onDone(auto);

@@ -3,6 +3,7 @@ import {setAgentLookup} from '../agent-directory';
 import {GETTING_STARTED} from '../bot-presets';
 import {mountBots, type Bot} from '../bots';
 import {retry, sleep, type ClientError} from '../client';
+import {showToast} from '../toast';
 import {setConversationTitle} from '../conversation-title';
 import {PageHistory, type Page} from '../history';
 import {forgetBotModel} from '../model-pill';
@@ -317,6 +318,7 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
         ctx.cache.deleteBotConversation(id);
       }
       failure('The remembered conversation with this agent is no longer available; a new one was started.');
+      showToast('The remembered conversation with this agent is no longer available; a new one was started.', {tone: 'info', dedupeKey: 'conv-reset', announce: false});
       try {
         const created = await ctx.transport.request<string>('create', {bot: id});
         if (!isChoiceActive(state.machine, attempt)) return;
@@ -372,6 +374,7 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
     ctx.cache.deleteConversation(saved);
     ctx.cache.deleteBotConversation(id);
     failure('The remembered conversation with this agent is no longer available; a new one was started.');
+    showToast('The remembered conversation with this agent is no longer available; a new one was started.', {tone: 'info', dedupeKey: 'conv-reset', announce: false});
     try {
       const created = await ctx.transport.request<string>('create', {bot: id});
       if (uuid(created)) ctx.cache.setBotConversation(id, created);
