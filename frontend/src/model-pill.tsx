@@ -536,6 +536,10 @@ export function ModelSelect({
   }, [open]);
 
   useEffect(() => {
+    setOpen(false);
+  }, [picker.bot]);
+
+  useEffect(() => {
     if (!open) return;
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node | null;
@@ -544,16 +548,22 @@ export function ModelSelect({
     };
     const onKey = (event: KeyboardEvent) => {
       const {ranked: list, activeIndex: currentIdx, selectedRankedIndex: selIdx, onChange: commit} = navRef.current;
-      if (event.key === 'Escape') { event.preventDefault(); setOpen(false); triggerRef.current?.focus(); }
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); triggerRef.current?.focus(); }
+      else if (event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); setOpen(false); triggerRef.current?.focus(); }
       else if (event.key === 'ArrowDown' && list.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selIdx >= 0 ? selIdx : -1)) + 1) % list.length); }
       else if (event.key === 'ArrowUp' && list.length) { event.preventDefault(); setHovered(prev => ((prev ?? (selIdx >= 0 ? selIdx : 0)) - 1 + list.length) % list.length); }
       else if (event.key === 'Enter' && list[currentIdx]) { event.preventDefault(); commit(list[currentIdx].item.key); setOpen(false); triggerRef.current?.focus(); }
     };
+    const onClosed = () => {
+      if (triggerRef.current?.closest('#agent-settings')) setOpen(false);
+    };
     document.addEventListener('pointerdown', onPointer);
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('platform:agent-settings-closed', onClosed);
     return () => {
       document.removeEventListener('pointerdown', onPointer);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('platform:agent-settings-closed', onClosed);
     };
   }, [open]);
 

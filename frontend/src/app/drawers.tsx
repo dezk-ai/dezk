@@ -1,5 +1,5 @@
 /* Application drawers and full pages: Connections, Account, Shared, Alerts, Add an agent, Activity, Admin/People. */
-import {useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {AlertCenter} from '../alert-center';
 import type {AccountPage, Bootstrap, PeoplePanelProps, SettingsTabProps} from '../app-types';
 import {SharedGallery} from '../inbound-apps';
@@ -8,7 +8,8 @@ import type {Drawer, Tab} from '../route';
 import {SetupBadge} from '../setup-todos';
 import {Slot, useSlot} from '../slots';
 import {Account} from './account';
-import {extensionPages, type ResolvedDrawer, type ResolvedRailTab} from './shell';
+import {AgentModal} from './agent-modal';
+import {extensionPages, type AgentSection, type ResolvedDrawer, type ResolvedRailTab} from './shell';
 
 function DrawerFrame({id, title, open, wide, page, onClose, label, crumbs, children}: {id: Drawer; title: ReactNode; open: boolean; wide?: boolean;
     page?: boolean; onClose: () => void; label?: string; crumbs?: {group: string; tab?: string}; children: ReactNode}) {
@@ -106,6 +107,9 @@ export type AppDrawersProps = {
   drawer: Drawer | null;
   tab: Tab;
   accountPage: AccountPage | null;
+  agentSection: AgentSection;
+  assistantBot: boolean;
+  skillUpdates: number;
   peopleTabs: Tab[];
   peoplePage: boolean;
   shownTabs: Tab[];
@@ -116,13 +120,14 @@ export type AppDrawersProps = {
   onSetDrawer: (drawer: Drawer | null) => void;
   onSetTab: (tab: Tab) => void;
   onSetAccountPage: (page: AccountPage | null) => void;
+  onSetAgentSection: (section: AgentSection) => void;
   onClose: (restoreFocus?: boolean) => void;
   onUnreadChange: (count: number) => void;
 };
 
 export function AppDrawers({
-  data, csrf, drawer, tab, accountPage, peopleTabs, peoplePage, shownTabs, railTabs, drawers,
-  approvalRoutes, settingsNotices, onSetDrawer, onSetTab, onSetAccountPage, onClose, onUnreadChange,
+  data, csrf, drawer, tab, accountPage, agentSection, assistantBot, skillUpdates, peopleTabs, peoplePage, shownTabs, railTabs, drawers,
+  approvalRoutes, settingsNotices, onSetDrawer, onSetTab, onSetAccountPage, onSetAgentSection, onClose, onUnreadChange,
 }: AppDrawersProps) {
   const {shell, member, notices} = data;
   const organization = member?.organization;
@@ -130,6 +135,43 @@ export function AppDrawers({
   const [connectorsTab, setConnectorsTab] = useState<string>('connections');
   const tabPage = extensionPages().find(page => page.tab && member && page.shown(shell));
 
+  const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+  useEffect(() => {
+    if (drawer !== 'agent-settings') return;
+    const trapTab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || event.defaultPrevented) return;
+      const container = document.getElementById('agent-settings');
+      if (!container || container.hidden) return;
+      // Leave Tab alone when a separate modal dialog (e.g. GoTo, AboutDialog, ConfirmButton modal) is open on top.
+      const nestedModal = [...document.querySelectorAll<HTMLElement>('dialog[open], [role="dialog"][aria-modal="true"]:not(.drawer)')]
+        .some(el => !el.hidden && el.getClientRects().length > 0);
+      if (nestedModal) return;
+      const active = document.activeElement;
+      // Let portaled dialogs or listboxes (e.g. ConfirmButton modal, ModelSelect menu) handle their own Tab order.
+      if (active && active !== document.body && !container.contains(active)) return;
+      const inClosedDetails = (el: HTMLElement) => {
+        let details = el.parentElement?.closest('details');
+        while (details && container.contains(details)) {
+          if (!details.open && !(el.tagName === 'SUMMARY' && el.parentElement === details)) return true;
+          details = details.parentElement?.closest('details');
+        }
+        return false;
+      };
+      const focusable = [...container.querySelectorAll<HTMLElement>(FOCUSABLE)]
+        .filter(el => !el.closest('[hidden]') && !inClosedDetails(el) && el.getClientRects().length > 0 && el.tabIndex >= 0);
+      if (!focusable.length) return;
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (event.shiftKey && (active === first || active === container || active === document.body)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || active === document.body)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', trapTab);
+    return () => document.removeEventListener('keydown', trapTab);
+  }, [drawer]);
   return <div id="drawers">
     <DrawerFrame id="connectors" title="Connections" open={drawer === 'connectors'} onClose={() => onClose(true)}>
       {tabPage?.tab?.({tab: connectorsTab, setTab: setConnectorsTab})}
@@ -146,6 +188,12 @@ export function AppDrawers({
       <button className="icon close account-modal-close" type="button" data-close aria-label="Close" onClick={() => onClose(true)}>×</button>
       <Account data={data} csrf={csrf} open={drawer === 'account'} page={accountPage} setPage={onSetAccountPage}/>
     </section>
+    {shell.chat && <section className="drawer agent-modal" id="agent-settings" role="dialog" aria-modal="true" aria-labelledby="agent-modal-title" hidden={drawer !== 'agent-settings'}>
+      <button className="icon close agent-modal-close" type="button" data-close aria-label="Close" onClick={() => onClose(true)}>×</button>
+      <AgentModal open={drawer === 'agent-settings'} section={agentSection} onSetSection={onSetAgentSection}
+        assistantBot={assistantBot} assistantBotsEnabled={Boolean(shell.assistant_bots)} skillUpdates={skillUpdates}
+        onManageComputer={member ? () => { onClose(); window.dispatchEvent(new CustomEvent('platform:manage-computer')); } : undefined}/>
+    </section>}
     {/* The Shared page (owner, 2026-11-10): a card opens beside the chat, so the page closes first. */}
     {member && <DrawerFrame id="apps" title="Shared" label="Shared" page open={drawer === 'apps'} onClose={() => onClose(true)}>
       <SharedGallery csrf={csrf} open={drawer === 'apps'} onOpen={pane => { onClose(); openBeside(pane); }}/>

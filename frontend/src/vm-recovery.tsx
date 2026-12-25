@@ -1,5 +1,5 @@
 /* Member VM restart, repair and reset (ADR 0113). The standalone application renders
- * it under Manage computer in the panel's Computer tab; the template page mounts the same controls into
+ * it under Manage computer in the Computer panel; the template page mounts the same controls into
  * its server-rendered section. The command identity is retry state only; the
  * server authorizes the member and the workspace.
  *

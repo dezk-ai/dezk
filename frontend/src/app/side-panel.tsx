@@ -1,11 +1,12 @@
-/* Right side panel: resizable splitter, tab indicator, cloud computer screen, room/assistant/agent panes. */
+/* Right side panel: resizable splitter, tab indicator, cloud computer screen, room and assistant panes. */
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {Bootstrap} from '../app-types';
 import type {PanelView} from '../assistant-about';
 import {CloudComputer, LOCKED_DESKTOP} from '../computers';
 import {useDesktopInPane} from '../desktop';
+import {NavIcon} from '../nav-icons';
 import {slotText} from '../slots';
-import type {PanelViewKey} from './shell';
+import {skillUpdatePhrase, type AgentSection} from './shell';
 
 const COMPUTER_PULSE_MS = 1050;
 
@@ -138,8 +139,6 @@ function PanelSplitter({width, onResize}: {width: number | null; onResize: (next
 export type SidePanelProps = {
   data: Bootstrap;
   csrf: string;
-  simplePanel: PanelViewKey | null;
-  shownPanelView: PanelViewKey;
   panelWidth: number | null;
   onResizePanel: (next: number | null) => void;
   expanded: boolean;
@@ -151,64 +150,47 @@ export type SidePanelProps = {
   assistantOpen: boolean;
   assistantView: PanelView;
   onSetAssistantView: (view: PanelView) => void;
-  assistantBot: boolean;
   roomOpen: boolean;
+  extensionAssistantOpen?: boolean;
   skillUpdates: number;
-  onShowPanelView: (view: PanelViewKey) => void;
+  onOpenAgentSettings: (section?: AgentSection, nextOpener?: Element | null) => void;
   onHidePanel: () => void;
 };
 
 export function SidePanel({
-  data, csrf, simplePanel, shownPanelView, panelWidth, onResizePanel, expanded, onSetExpanded, computerPulse,
+  data, csrf, panelWidth, onResizePanel, expanded, onSetExpanded, computerPulse,
   manageOpen, onSetManageOpen, assistantsOn, assistantOpen, assistantView, onSetAssistantView,
-  assistantBot, roomOpen, skillUpdates, onShowPanelView, onHidePanel,
+  roomOpen, extensionAssistantOpen = false, skillUpdates, onOpenAgentSettings, onHidePanel,
 }: SidePanelProps) {
   const {shell, member} = data;
   const desktop = shell.desktop;
   const desktopInPane = useDesktopInPane();
   const hidePanel = <button id="collapse-panel" className="panel-hide" type="button" title="Hide panel" aria-label="Hide panel" onClick={onHidePanel}>Hide <span aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg></span></button>;
 
-  return <aside className="panel" id="panel" data-simple-panel={simplePanel} data-panel-view={assistantOpen ? undefined : shownPanelView} aria-label="Cloud computer, routines, skills, and settings">
+  const nonBotPanel = roomOpen || assistantOpen || extensionAssistantOpen;
+  const panelLabel = roomOpen ? 'Room' : (assistantOpen || extensionAssistantOpen) ? 'Assistant' : 'Cloud computer';
+  const settingsLabel = `Settings: agent settings${skillUpdatePhrase(skillUpdates)}`;
+  return <aside className="panel" id="panel" aria-label={panelLabel}>
     <PanelSplitter width={panelWidth} onResize={onResizePanel}/>
-    {/* Console v2: the panel top is the Computer pane's caption row. */}
-    <div className="panel-top"><span className="cap panel-cap-computer">Computer</span><span className="cap panel-cap-room">Room</span><button id="expand-screen" className="icon" type="button" title="Expand the screen" aria-label="Expand the screen" onClick={() => onSetExpanded(true)}>⤢</button>
-      <button id="open-settings" className="icon" type="button" title="Agent settings" aria-label="Agent settings" onClick={() => {
-        window.dispatchEvent(new CustomEvent('platform:bot-edit'));
-        // Already open, the panel still answers: it scrolls into view and takes focus (GUI sweep).
-        requestAnimationFrame(() => {
-          const pane = document.getElementById('chat-bot-edit');
-          pane?.scrollIntoView({block: 'start'});
-          pane?.querySelector<HTMLElement>('input:not([type=hidden]), select, textarea, button')?.focus();
-        });
-      }}>⚙</button>
-      {/* The owner (2026-10-28): a plain, labelled Hide button that stays in view while the panel scrolls.
-        * A room has no agent tab row, so its panel top holds Hide too (owner, 2026-11-07). */}
-      {(!shell.chat && !assistantOpen || roomOpen) && hidePanel}</div>
-    {(shell.chat || assistantOpen) && (assistantOpen
-      ? <div id="panel-view-switch" className="panel-view-switch assistant-views" role="group" aria-label="Assistant panel views">
-        <button type="button" aria-pressed={assistantView === 'about'} aria-controls="assistant-panel-about"
-          onClick={() => onSetAssistantView('about')}>About</button>
-        <button type="button" aria-pressed={assistantView === 'routines'} aria-controls="assistant-panel-routines"
-          onClick={() => onSetAssistantView('routines')}>Routines</button>
-        <button type="button" aria-pressed={assistantView === 'skills'} aria-controls="assistant-panel-skills"
-          onClick={() => onSetAssistantView('skills')}>Skills</button>
-        {hidePanel}
-        <PanelTabIndicator active={assistantView}/>
-      </div>
-      : <div id="panel-view-switch" className="panel-view-switch agent-views" role="group" aria-label="Agent panel views">
-        <button type="button" aria-pressed={shownPanelView === 'computer'} aria-controls="computer"
-          onClick={() => onShowPanelView('computer')}>Computer</button>
-        <button type="button" aria-pressed={shownPanelView === 'routines'} aria-controls="chat-schedules"
-          onClick={() => onShowPanelView('routines')}>Routines</button>
-        <button type="button" aria-pressed={shownPanelView === 'skills'} aria-controls="chat-bot-skills"
-          aria-label={skillUpdates ? `Skills, ${skillUpdates === 1 ? '1 skill has' : `${skillUpdates} skills have`} an update` : undefined}
-          onClick={() => onShowPanelView('skills')}>Skills{!!skillUpdates && <span className="setup-badge num" aria-hidden="true">{skillUpdates}</span>}</button>
-        <button id="edit-bot-tab" type="button" aria-pressed={shownPanelView === 'edit'} aria-controls="chat-bot-edit"
-          onClick={() => window.dispatchEvent(new CustomEvent('platform:bot-edit'))}>Edit agent</button>
-        {/* The owner (2026-11-02): Hide is the tab row's last item, so no tab name can run under it. */}
-        {hidePanel}
-        <PanelTabIndicator active={shownPanelView}/>
-      </div>)}
+    {!assistantOpen && <div className="panel-top">
+      <span className="cap panel-cap-computer">Computer</span>
+      <span className="cap panel-cap-room">Room</span>
+      {shell.chat && !nonBotPanel && <button id="open-settings" className="panel-settings-btn" type="button" title="Agent settings" aria-label={settingsLabel} onClick={event => onOpenAgentSettings('edit', event.currentTarget)}>
+        <NavIcon name="settings"/><span>Settings</span>{!!skillUpdates && <span className="setup-badge num" aria-hidden="true">{skillUpdates}</span>}
+      </button>}
+      <button id="expand-screen" className="icon" type="button" title="Expand the screen" aria-label="Expand the screen" onClick={() => onSetExpanded(true)}>⤢</button>
+      {hidePanel}
+    </div>}
+    {assistantOpen && <div id="panel-view-switch" className="panel-view-switch assistant-views" role="group" aria-label="Assistant panel views">
+      <button type="button" aria-pressed={assistantView === 'about'} aria-controls="assistant-panel-about"
+        onClick={() => onSetAssistantView('about')}>About</button>
+      <button type="button" aria-pressed={assistantView === 'routines'} aria-controls="assistant-panel-routines"
+        onClick={() => onSetAssistantView('routines')}>Routines</button>
+      <button type="button" aria-pressed={assistantView === 'skills'} aria-controls="assistant-panel-skills"
+        onClick={() => onSetAssistantView('skills')}>Skills</button>
+      {hidePanel}
+      <PanelTabIndicator active={assistantView}/>
+    </div>}
     <section id="computer" className="screen-card"><h2 className="visually-hidden">Your own cloud desktop.</h2>
       <div className={'screen' + (expanded ? ' expanded' : '')} id="screen" onClick={event => {
         if ((event.target as Element).closest('button')) return;
@@ -226,7 +208,7 @@ export function SidePanel({
         <div className="desktop-placeholder" id="desktop-placeholder"><span className="monitor" aria-hidden="true">▤</span>
           <p>{desktop.locked_down ? slotText('desktop.locked-placeholder', LOCKED_DESKTOP) : !desktop.configured ? 'The desktop isn\'t set up for your company yet. Ask whoever runs Dezk for your company.' : 'No desktop is connected in this browser.'}</p></div>
         <iframe id="desktop-frame" title="Your virtual computer desktop" sandbox="allow-scripts" hidden></iframe>
-        <ScreenPulse pulse={computerPulse} visible={(!assistantOpen && shownPanelView === 'computer') || desktopInPane}/></div>
+        <ScreenPulse pulse={computerPulse} visible={!assistantOpen || desktopInPane}/></div>
       <div id="desktop-clipboard" className="desktop-actions" role="group" aria-label="Computer clipboard" hidden>
         <button id="copy-from-desktop" className="secondary" type="button" disabled>Copy from computer</button>
         <button id="paste-to-desktop" className="secondary" type="button">Paste to computer</button>
@@ -249,14 +231,6 @@ export function SidePanel({
         hidden={!assistantOpen || assistantView !== 'routines'}></section>
       <section id="assistant-panel-skills" className="bot-skills-panel assistant-panel-skills" aria-label="Skills"
         hidden={!assistantOpen || assistantView !== 'skills'}></section>
-    </>}
-    {shell.chat && <>
-      <section id="chat-bot-edit" className="bot-edit-panel" aria-label="Edit agent" hidden={shownPanelView !== 'edit'}></section>
-      <section id="chat-bot-skills" className="bot-skills-panel" aria-label="Agent skills" hidden={shownPanelView !== 'skills'}><div id="chat-skills-root"></div></section>
-      <section id="chat-schedules" className="routines" aria-label="Routines" hidden={shownPanelView !== 'routines'}>
-        <div id="chat-job-root" hidden={assistantBot}></div>
-        <div id="chat-schedule-root" hidden={assistantBot}></div>
-        {shell.assistant_bots && <div id="assistant-bot-routines" hidden={!assistantBot}></div>}</section>
     </>}
   </aside>;
 }

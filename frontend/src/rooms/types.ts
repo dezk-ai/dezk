@@ -70,7 +70,7 @@ const ASK_KEY = 'room-ask:';
 // ADR 0178: up to four bots a post asks, each in a turn of its own.
 export const ASKED_PER_POST = 4;
 export const BOT_MAIN = ['bots', 'chat-composer'];
-export const BOT_PANEL = ['panel-view-switch', 'chat-bot-edit', 'chat-schedules', 'chat-bot-skills', 'computer'];
+export const BOT_PANEL = ['panel-view-switch', 'computer'];
 
 export const failed = (exc: unknown) => (exc as Error).message;
 

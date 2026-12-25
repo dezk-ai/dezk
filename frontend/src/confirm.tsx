@@ -45,11 +45,47 @@ export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConf
   const [pending, setPending] = useState(false);
   const yes = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef(false);
   useEffect(() => {
     if (asking) yes.current?.focus();
     else if (returnFocus.current) {returnFocus.current = false; trigger.current?.focus();}
   }, [asking]);
+  useEffect(() => {
+    if (!asking) return;
+    const onClosed = () => {
+      if (trigger.current?.closest('#agent-settings')) {
+        returnFocus.current = false;
+        setAsking(false);
+      }
+    };
+    window.addEventListener('platform:agent-settings-closed', onClosed);
+    return () => window.removeEventListener('platform:agent-settings-closed', onClosed);
+  }, [asking]);
+  useEffect(() => {
+    if (!asking || !modal) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!pending) { returnFocus.current = true; setAsking(false); }
+        return;
+      }
+      if (event.key !== 'Tab' || !modalRef.current) return;
+      if (pending) { event.preventDefault(); return; }
+      const buttons = [...modalRef.current.querySelectorAll<HTMLElement>('button:not([disabled])')];
+      if (!buttons.length) { event.preventDefault(); return; }
+      const first = buttons[0], last = buttons[buttons.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !modalRef.current.contains(active))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (active === last || !modalRef.current.contains(active))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [asking, modal, pending]);
   const triggerButton = <button ref={trigger} id={id} type="button" className={className} title={title} aria-label={ariaLabel}
     disabled={disabled} onClick={() => setAsking(true)}>{label}</button>;
   if (!asking) return triggerButton;
@@ -79,9 +115,8 @@ export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConf
     };
     return <>
       {triggerButton}
-      {createPortal(<div className="confirm-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) keep(); }}
-        onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); keep(); } }}>
-        <div className="room-confirm confirm-modal" role="dialog" aria-modal="true" aria-label={heading || groupLabel}>
+      {createPortal(<div className="confirm-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) keep(); }}>
+        <div ref={modalRef} className="room-confirm confirm-modal" role="dialog" aria-modal="true" aria-label={heading || groupLabel}>
           {heading && <h3 className="confirm-modal-title">{heading}</h3>}
           <p className="confirm-modal-question">{question}</p>
           <div className="confirm-modal-actions">

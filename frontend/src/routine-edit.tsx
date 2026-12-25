@@ -182,7 +182,13 @@ export function RoutineEditor({title, initial, kinds, window: hasWindow = false,
   const oneDay = form.kind === 'weekly';
   return <form ref={formRef} className="routine-edit routine-form" aria-label={title}
     onSubmit={event => { event.preventDefault(); void submitForm(); }}
-    onKeyDown={event => { if (event.key === 'Escape' && !saving) { event.stopPropagation(); close(false); } }}>
+    onKeyDown={event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!saving) close(false);
+      }
+    }}>
     <label htmlFor={`${id}-name`}>Name{!nameRequired && <> <span className="muted">(optional)</span></>}</label>
     <input id={`${id}-name`} name="name" type="text" value={form.name} maxLength={nameLimit} required={nameRequired} autoComplete="off"
       placeholder="For example, Morning inbox summary" onChange={event => set({name: event.target.value})}

@@ -17,7 +17,7 @@ export type SkillActions = {
   /* Whether a message can bring in a Company or Platform skill that is off for this agent. Off by default. */
   catalogSkillsOf?: (bot: string) => boolean;
   setCatalogSkills?: (bot: string, on: boolean) => Promise<void>;
-  /* The list's own copy of what the Skills tab did: a newer revision, and the member's own skills. */
+  /* The list's own copy of what the Agent settings Skills tab did: a newer revision, and the member's own skills. */
   updateSkill?: (bot: string, name: string) => Promise<void>;
   /* Every Update at once; the names whose update was refused. */
   updateAllSkills?: (bot: string) => Promise<string[]>;
@@ -297,7 +297,14 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
   return <section className="agent-skills" aria-label="Skills for this agent">
     <div className="agent-skills-tools">
       <input type="search" aria-label="Search skills" placeholder="Search skills" value={query} maxLength={100}
-        onChange={event => setQuery(event.currentTarget.value)}/>
+        onChange={event => setQuery(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && query) {
+            event.preventDefault();
+            event.stopPropagation();
+            setQuery('');
+          }
+        }}/>
       <div className="agent-skills-filter" role="group" aria-label="Show">
         {([['on', 'On', 'On for this agent'], ['all', 'All', 'All'], ['platform', 'Platform', 'Platform'],
           ...actions.publicSkills ? [['public', 'Public', 'Public']] : []] as [View, string, string][]).map(([value, label, name]) =>
@@ -307,7 +314,7 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
     {view === 'public' ? <PublicSkills bot={bot} query={query} actions={actions}/> : <>
     {/* A Company skill stays at its selected revision until the member updates it, so say so. */}
     {!!outdated.length && <p className="agent-skill-updates" role="status">
-      This agent uses an older revision of {outdated.length === 1 ? '1 skill' : `${outdated.length} skills`}: {outdated.join(', ')}.{' '}
+      <span className="agent-skill-updates-text">This agent uses an older revision of {outdated.length === 1 ? '1 skill' : `${outdated.length} skills`}: {outdated.join(', ')}.</span>
       {actions.updateAllSkills && <button type="button" className="secondary small" disabled={!!control.busy}
         aria-busy={control.busy === 'update-all'} onClick={() => void control.run('update-all', async () => {
           const refused = await actions.updateAllSkills!(bot);
@@ -378,7 +385,7 @@ export function mountSkills(container: HTMLElement, actions: SkillActions) {
   };
 }
 
-/* Opens "Your skills" in the Skills tab: the section scrolls into view and takes focus once the tab shows it. */
+/* Opens "Your skills" in the Agent settings Skills tab: the section scrolls into view and takes focus once shown. */
 export function revealPersonalSkills(tries = 40) {
   const section = document.querySelector<HTMLElement>('#chat-bot-skills:not([hidden]) .personal-skills');
   if (!section || !section.offsetParent) {

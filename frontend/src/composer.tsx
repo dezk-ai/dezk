@@ -39,7 +39,7 @@ function replaced(before: string, after: string) {
     && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
   return start + end < Math.min(3, before.length);
 }
-type Handle = {draft: (text: string) => void; show: (text: string, spoken?: boolean) => void; clearFiles: () => void; focus: () => void; submit: (text?: string) => Promise<boolean>; start: (note: StartNote) => void};
+type Handle = {draft: (text: string) => void; show: (text: string, spoken?: boolean) => void; clearFiles: () => void; focus: () => void; submit: (text?: string) => Promise<boolean>; start: (note: StartNote) => void; notice: (text: string) => void};
 /* Owner request 2026-10-23: a command's outcome is plain to see. A finished change
  * shows a check in the success colour, a refusal a cross in the danger colour; a neutral answer
  * stays muted. The marks are decoration; the role=status line says the same words. */
@@ -457,7 +457,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   }
   // Attached files belong to the draft, so an emptied draft does not carry them to the next conversation.
   useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) setFiles([]);}, show: (value, spoken = false) => { setNotice(null); dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => setFiles([]), focus: () => { if (!voiceMode()) input.current?.focus(); }, submit: value => {if (value !== undefined) change(value); return submit(value);},
-    start: setStartNote}));
+    start: setStartNote, notice: (text: string) => setNotice({text, tone: 'info'})}));
   const canSend = !disabled && !busy && !offline && !!text.trim();
   const currentModelName = modelPicker?.current ? (modelPicker.current_label || modelLabel(modelPicker, modelPicker.current)) : '';
   const currentModelId = modelPicker?.current ? (modelPicker.choices.find(c => c.key === modelPicker.current)?.model || modelPicker.current_model || '') : '';
@@ -682,5 +682,6 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
     focus() {ref.current!.focus();},
     submit(text?: string): Promise<boolean> {return ref.current!.submit(text);},
     showStart(note: StartNote) {ref.current?.start(note);},
+    showNotice(text: string) {ref.current?.notice(text);},
   };
 }

@@ -1,4 +1,5 @@
 import {usePhone} from './media-queries';
+import {isNonBotView} from './app/shell';
 import {useRailView} from './rail-sections';
 import {useSimpleMode} from './interface-mode';
 import {createRoot} from 'react-dom/client';
@@ -17,6 +18,7 @@ import {BotModelField, ModelDetails, type ModelDraft, modelDraftChanged, ModelSe
 import {PAST_EVENT} from './past-conversations';
 import {stopApp, useRunningApps, useSharedApps} from './app-pane';
 import {openBeside} from './panes';
+import {parseRoute} from './route';
 import {NavIcon, type NavIconName} from './nav-icons';
 import {slotText, extensionText, useSlot} from './slots';
 import {checkQuery, clearSearch, ConversationSearchResults, searchConversations, useConversationSearch} from './conversation-search';
@@ -96,14 +98,25 @@ function IconMenu({bot, icon, change, disabled}: {bot: Bot; icon: string; change
   useEffect(() => {
     if (!open) return;
     const close = (event: Event) => {
-      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !holder.current?.contains(event.target as Node)) {
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
         setOpen(false);
-        if (event instanceof KeyboardEvent) button.current?.focus();
+        button.current?.focus();
+        return;
       }
+      if (!holder.current?.contains(event.target as Node)) setOpen(false);
     };
+    const onClosed = () => setOpen(false);
     document.addEventListener('pointerdown', close, true);
-    document.addEventListener('keydown', close);
-    return () => {document.removeEventListener('pointerdown', close, true); document.removeEventListener('keydown', close);};
+    document.addEventListener('keydown', close, true);
+    window.addEventListener('platform:agent-settings-closed', onClosed);
+    return () => {
+      document.removeEventListener('pointerdown', close, true);
+      document.removeEventListener('keydown', close, true);
+      window.removeEventListener('platform:agent-settings-closed', onClosed);
+    };
   }, [open]);
   return <div className="bot-icon-menu" ref={holder}>
     <button ref={button} type="button" className="quiet bot-icon-button" aria-label={'Icon for ' + bot.name} aria-haspopup="true" aria-expanded={open}
@@ -312,7 +325,7 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
     close();
     // The existing editor owns the confirmation and effect; the menu only opens it.
     if (trigger.current?.closest('dialog[open]')) document.getElementById('close-navigation')?.click();
-    window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: bot.id, action: entries[index].action}}));
+    window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: bot.id, action: entries[index].action, opener: trigger.current}}));
   };
   return <li className="bot-rail-row" data-current={current} data-accent={accentOf(bot.id)} {...reorder?.row}>
     <button type="button" className={'bot-item' + (current ? ' active' : '')} data-bot={bot.id} data-rail-tooltip={bot.name + (mark ? ' · ' + mark.note : '') + (apps.length ? ` · ${apps.length} app${apps.length === 1 ? '' : 's'}` : '')}
@@ -408,8 +421,10 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
   };
   if (bot.kind) return <li className="chat-bot"><div className="bot-details-heading"><Avatar bot={bot}/><div><h3>{bot.name}</h3>
     <span className="muted small">Built-in assistant</span></div></div>
-    <span className="instructions">{assistant(bot.kind, 'about')}</span>
-    <p className="muted small">The platform sets its name, instructions, and tools. It uses the company model. It has no browser, no web access, and no terminal. You cannot rename, share, or delete it.</p>
+    <section className="bot-edit-section" aria-label="About this assistant">
+      <p className="instructions">{assistant(bot.kind, 'about')}</p>
+      <p className="muted small">The platform sets its name, instructions, and tools. It uses the company model. It has no browser, no web access, and no terminal. You cannot rename, share, or delete it.</p>
+    </section>
     <ConfirmButton key={intent?.action === 'reset' ? intent.sequence : 'reset'} initiallyOpen={intent?.action === 'reset'} label="New conversation" confirm="Start new conversation" cancel="Keep conversation" disabled={busy || !!bot.suspended}
       question={`Start a new conversation with ${bot.name}? The current one is kept for your records.`}
       onConfirm={() => void mutation.run(() => actions.reset(bot.id))}/>
@@ -562,16 +577,37 @@ export function mountBots(actions: BotActions) {
     const roomSearch = roomsView && !phone;
     const expandedSearch = !simple || roomSearch || searchOpen || !!filter;
     useLayoutEffect(() => { if (search) search.dataset.searchOpen = String(expandedSearch); }, [expandedSearch]);
+    const prevCurrentRef = useRef<string | null>(state.current);
     useEffect(() => {
       const edit = (event: Event) => {
+        if (isNonBotView()) return;
         const {bot: id, action} = (event as CustomEvent)?.detail || {};
         setEditId(typeof id === 'string' ? id : null);
         setIntent(action === 'reset' || action === 'delete' ? {action, sequence: ++sequence.current} : null);
       };
+      const resetEdit = () => { setEditId(null); setIntent(null); };
+      const onHash = () => {
+        const route = parseRoute(location.hash);
+        if (route.drawer === 'agent-settings' && (route.section === 'routines' || route.section === 'skills')) {
+          resetEdit();
+        }
+      };
       window.addEventListener('platform:bot-edit', edit);
-      return () => window.removeEventListener('platform:bot-edit', edit);
+      window.addEventListener('platform:agent-settings-closed', resetEdit);
+      window.addEventListener('platform:bot-skills', resetEdit);
+      window.addEventListener('hashchange', onHash);
+      return () => {
+        window.removeEventListener('platform:bot-edit', edit);
+        window.removeEventListener('platform:agent-settings-closed', resetEdit);
+        window.removeEventListener('platform:bot-skills', resetEdit);
+        window.removeEventListener('hashchange', onHash);
+      };
     }, []);
-    useEffect(() => {setEditId(null); setIntent(null);}, [state.current]);
+    useEffect(() => {
+      const prev = prevCurrentRef.current;
+      prevCurrentRef.current = state.current;
+      if (prev !== null && prev !== state.current) { setEditId(null); setIntent(null); }
+    }, [state.current]);
     // ADR 0083 amendment 2026-10-11: the status row's model pill names the shown bot's model.
     useEffect(() => setCurrentBot(state.current), [state.current]);
     // Accents follow the member's bot list; the header icon repeats the shown bot's accent.

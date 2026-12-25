@@ -1,9 +1,10 @@
-/* The owner (2026-11-02): Simple mode names the current agent in a pill over the chat, and the pill
- * opens the agent's panel on its Computer tab. It mirrors the chat header's agent name and icon, which the
- * bot list keeps current; the stylesheet shows it only while Simple mode hides that header. */
+/* The owner (2026-11-02): the floating pill names the current agent over the chat, and toggles the
+ * agent settings modal (Edit agent, Routines, Skills). It mirrors the chat header's agent name and icon,
+ * which the bot list keeps current. */
 import {useEffect, useRef, useState, type ReactNode} from 'react';
+import {skillUpdatePhrase} from './app/shell';
 
-export function AgentPill({open, onOpen, computer, children}: {open: boolean; onOpen: () => void; computer?: ReactNode; children?: ReactNode}) {
+export function AgentPill({open, skillUpdates = 0, onOpen, computer, children}: {open: boolean; skillUpdates?: number; onOpen: (opener?: Element | null) => void; computer?: ReactNode; children?: ReactNode}) {
   const [name, setName] = useState('');
   const icon = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -25,10 +26,11 @@ export function AgentPill({open, onOpen, computer, children}: {open: boolean; on
     sync();
     return () => observer.disconnect();
   }, []);
+  const suffix = skillUpdatePhrase(skillUpdates);
   // The owner (2026-11-02): the computer's on/off icon rides in the same float, without its word.
   return <span className="agent-float" hidden={!name}>
-    <button id="agent-pill" className="agent-pill" type="button" title={open ? 'Hide this agent\'s panel' : 'Open this agent: computer, routines, skills and settings'}
-      aria-label={`${name}: open this agent`} aria-expanded={open} aria-controls="panel" onClick={onOpen}>
-      <span ref={icon} className="avatar small" aria-hidden="true"></span><span className="agent-pill-name">{name}</span></button>
+    <button id="agent-pill" className="agent-pill" type="button" title={open ? 'Close agent settings' : 'Agent settings: edit, routines and skills'}
+      aria-label={`${name}: ${open ? 'close agent settings' : 'agent settings'}${suffix}`} aria-expanded={open} aria-controls="agent-settings" onClick={event => onOpen(event.currentTarget)}>
+      <span ref={icon} className="avatar small" aria-hidden="true"></span><span className="agent-pill-name">{name}</span>{!!skillUpdates && <span className="setup-badge num" aria-hidden="true">{skillUpdates}</span>}</button>
     {children}{computer}</span>;
 }

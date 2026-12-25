@@ -62,8 +62,9 @@ export const skillBeside = () => paneRoom(window.innerWidth) > 1;
 /* The Your skills form and this pane meet here. `editing` names the open draft: a skill name, '' for a new
  * skill, or null. `slot` is the element of the pane that shows that draft. `edit` asks the form to open a
  * skill. `saved` counts saves, so a read view reads the text again. Nothing here is stored or grants anything. */
-type Bridge = {editing: string | null; slot: HTMLElement | null; saved: number; edit: ((name: string) => void) | null};
-let bridge: Bridge = {editing: null, slot: null, saved: 0, edit: null};
+export type SkillNote = {name: string; text: string; error: boolean};
+type Bridge = {editing: string | null; slot: HTMLElement | null; saved: number; note: SkillNote | null; edit: ((name: string) => void) | null};
+let bridge: Bridge = {editing: null, slot: null, saved: 0, note: null, edit: null};
 const listeners = new Set<() => void>();
 function change(next: Partial<Bridge>) {
   bridge = {...bridge, ...next};
@@ -74,6 +75,7 @@ export const useSkillBridge = () => useSyncExternalStore(subscribe, () => bridge
 export const skillBridge = {
   editing(name: string | null) { if (bridge.editing !== name) change({editing: name}); },
   saved() { change({saved: bridge.saved + 1}); },
+  note(note: SkillNote | null) { change({note}); },
   editor(edit: ((name: string) => void) | null) { change({edit}); },
 };
 
@@ -92,9 +94,12 @@ function download(name: string, text: string) {
 }
 
 export function SkillPane({scope, name, onClose}: {scope: SkillScope; name: string; onClose: () => void}) {
-  const {editing, saved, edit} = useSkillBridge();
+  const {editing, saved, note, edit} = useSkillBridge();
   const drafting = scope === 'personal' && editing === name;
   const [reading, setReading] = useState<{text: string | null; error: string}>({text: null, error: ''});
+  useEffect(() => () => {
+    if (scope === 'personal' && bridge.note?.name === name) skillBridge.note(null);
+  }, [scope, name]);
   useEffect(() => {
     // A new skill pane holds only its draft: when the draft closes, the pane closes too.
     if (scope === 'personal' && !name && editing !== '') onClose();
@@ -110,15 +115,17 @@ export function SkillPane({scope, name, onClose}: {scope: SkillScope; name: stri
   }, [scope, name, drafting, saved]);
   if (drafting) return <div className="pane-body pane-skill-edit" ref={holdSlot}/>;
   const {text, error} = reading;
+  const shownNote = scope === 'personal' && note?.name === name ? note : null;
   return <div className="pane-body pane-skill-read">
     <div className="pane-skill-tools">
       <span className="muted small">{SCOPE_LABELS[scope]}{text !== null ? ` · ${new TextEncoder().encode(text).length.toLocaleString('en-US')} bytes` : ''}</span>
       {scope === 'personal' && edit && <button type="button" className="secondary small-button" disabled={editing !== null}
         title={editing !== null ? 'Save or cancel the skill you are editing first.' : undefined}
-        aria-label={`Edit ${name}`} onClick={() => edit(name)}>Edit</button>}
+        aria-label={`Edit ${name}`} onClick={() => { skillBridge.note(null); edit(name); }}>Edit</button>}
       {text !== null && <button type="button" className="secondary small-button" aria-label={`Download ${name}`}
         onClick={() => download(name, text)}>Download</button>}
     </div>
+    {shownNote && <p className={'skill-note' + (shownNote.error ? ' error' : '')} role={shownNote.error ? 'alert' : 'status'}>{shownNote.text}</p>}
     <p className="muted small">Skill text does not change your company's rules.</p>
     {error ? <p role="status">{error}</p>
       : text === null ? <p className="muted" role="status">Loading…</p>

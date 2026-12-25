@@ -27,6 +27,8 @@ export function PersonalSkills({bot, botOwned, actions, knownSelection}: {
     bot: string; botOwned: boolean; actions: PersonalActions;
     knownSelection?: {bot: string; items: PersonalSelection[] | null; failed: boolean}}) {
   const [status, setStatus] = useState<Status | null>(null);
+  const statusRef = useRef<Status | null>(null);
+  statusRef.current = status;
   const [listing, setListing] = useState<Listing | null>(null);
   const [selected, setSelected] = useState<PersonalSelection[] | null>(null);
   const [draft, setDraftState] = useState<Draft | null>(null);
@@ -36,11 +38,23 @@ export function PersonalSkills({bot, botOwned, actions, knownSelection}: {
   const openDraft = (value: Draft | null) => {
     setDraftState(value);
     const key = value ? value.fixed ? value.name : '' : null;
+    if (key !== null) skillBridge.note(null);
     skillBridge.editing(key);
+    if (key !== null && !statusRef.current) void refresh();
     if (key !== null && skillBeside()) openBeside({kind: 'skill', scope: 'personal', name: key});
   };
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState<{text: string; error: boolean} | null>(null);
+  const [modalOpen, setModalOpen] = useState(() => typeof document !== 'undefined' && !document.getElementById('agent-settings')?.hidden);
+  useEffect(() => {
+    const modal = document.getElementById('agent-settings');
+    if (!modal || typeof MutationObserver === 'undefined') return;
+    const sync = () => setModalOpen(!modal.hidden);
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(modal, {attributes: true, attributeFilter: ['hidden']});
+    return () => observer.disconnect();
+  }, []);
   const epoch = useRef(0), currentBot = useRef(bot);
   currentBot.current = bot;
   const heading = useId();
@@ -121,19 +135,25 @@ export function PersonalSkills({bot, botOwned, actions, knownSelection}: {
         open => open.kind === 'skill' && open.scope === 'personal' && !open.name);
       openDraft(null);
       skillBridge.saved();
+      const beside = skillBeside();
+      if (beside && current.source === 'panel') window.dispatchEvent(new CustomEvent('platform:bot-skills'));
       await refresh();
-      if (!(current.use && !current.digest && botOwned && bot)) return `Saved ${current.name}.`;
-      // A failed or refused selection keeps the save and says that the bot does not use it.
-      const target = bot, label = actions.botName?.(target) || 'this agent';
-      let refused = '';
-      try {
-        const result = await actions.select(target, current.name, frontDescription(current.text));
-        refused = result?.refused || '';
-      } catch {
-        refused = 'Choose Use with this agent to try again.';
+      let message = `Saved ${current.name}.`;
+      if (current.use && !current.digest && botOwned && bot) {
+        // A failed or refused selection keeps the save and says that the bot does not use it.
+        const target = bot, label = actions.botName?.(target) || 'this agent';
+        let refused = '';
+        try {
+          const result = await actions.select(target, current.name, frontDescription(current.text));
+          refused = result?.refused || '';
+        } catch {
+          refused = 'Choose Use with this agent to try again.';
+        }
+        await refreshSelection();
+        message = refused ? `Saved ${current.name}. It was not added to ${label}. ${refused}` : `Saved and added to ${label}.`;
       }
-      await refreshSelection();
-      return refused ? `Saved ${current.name}. It was not added to ${label}. ${refused}` : `Saved and added to ${label}.`;
+      if (beside && current.source === 'learn') skillBridge.note({name: current.name, text: message, error: false});
+      return message;
     });
   }
   async function remove(skill: PersonalSkill) {
@@ -159,14 +179,25 @@ export function PersonalSkills({bot, botOwned, actions, knownSelection}: {
     });
   }
 
-  if (status && status.state === 'awake' && !status.skills) return null;
-  const chosen = new Set((selected || []).map(item => item.name));
-  const present = new Set((listing?.skills || []).map(item => item.name));
-  const missing = (selected || []).filter(item => listing && !present.has(item.name));
   const inPane = !!draft && !!slot;
   const form = draft && <SkillForm draft={draft} busy={busy === 'save'} offerUse={botOwned && !!bot} onChange={setDraftState} onSave={save}
     onCancel={() => {openDraft(null); setNote(null);}}/>;
   const noteLine = note?.text && <p className={'skill-note' + (note.error ? ' error' : '')} role={note.error ? 'alert' : 'status'}>{note.text}</p>;
+  if (status && status.state === 'awake' && !status.skills) {
+    if (!inPane) return null;
+    return createPortal(<><p className="muted small" role="status">Personal skills need a computer restart.</p>{noteLine}<div className="personal-skill-form-actions"><button type="button" className="secondary" onClick={() => {openDraft(null); setNote(null);}}>Close</button></div></>, slot);
+  }
+  const chosen = new Set((selected || []).map(item => item.name));
+  const present = new Set((listing?.skills || []).map(item => item.name));
+  const missing = (selected || []).filter(item => listing && !present.has(item.name));
+  const unavailableNotice = status && status.state !== 'awake' && (
+    status.state === 'asleep'
+      ? <p className="muted small">Your own skills not used here show when your computer is on.</p>
+      : <div className="personal-skills-off">
+          <p className="muted small">Your skills are not available right now.</p>
+          <button type="button" className="secondary" disabled={!!busy} onClick={() => void refresh()}>Refresh</button>
+        </div>
+  );
   return <section ref={sectionRef} className="personal-skills" aria-labelledby={heading} tabIndex={-1}>
     <div className="section-row">
       <p className="eyebrow" id={heading}>YOUR SKILLS</p>
@@ -229,8 +260,8 @@ export function PersonalSkills({bot, botOwned, actions, knownSelection}: {
         {listing && listing.count > listing.skills.length && <p className="muted small">The panel shows the first {listing.skills.length} skills by name.</p>}
         {!botOwned && bot && <p className="muted small">Only the agent's creator chooses which skills it uses.</p>}
       </>}
-    {!inPane && noteLine}
-    {inPane && createPortal(<>{form}{noteLine}</>, slot)}
+    {(!inPane || modalOpen) && noteLine}
+    {inPane && createPortal(<>{unavailableNotice}{form}{noteLine}</>, slot)}
   </section>;
 }
 
@@ -248,7 +279,13 @@ function SkillForm({draft, busy, offerUse, onChange, onSave, onCancel}: {draft: 
   };
   return <form className="personal-skill-form" aria-label={draft.digest ? `Edit ${draft.name}` : 'New skill'}
     onSubmit={event => {event.preventDefault(); onSave(draft);}}
-    onKeyDown={event => {if (event.key === 'Escape' && !busy) onCancel();}}>
+    onKeyDown={event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!busy) onCancel();
+      }
+    }}>
     <label htmlFor={nameId}>Name</label>
     <input id={nameId} ref={nameInput} value={draft.name} readOnly={draft.fixed}
       autoComplete="off" spellCheck={false} maxLength={64} aria-describedby={hintId}

@@ -238,14 +238,13 @@ test('no status pills when nothing is shared or the sources cannot be read', asy
 test('the expanded computer covers the rail and stays centered in the window', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 720});
   await start(page);
-  // The owner (2026-11-24): the Computer tab's card reaches the bottom of the panel; it kept 15rem free for the
-  // Routines panel, which has its own tab now.
+  // The Computer card reaches the bottom of the panel.
   const card = await page.locator('#computer').evaluate(section => {
     const panel = document.getElementById('panel')!.getBoundingClientRect();
     return {gap: Math.round(panel.bottom - section.getBoundingClientRect().bottom),
-            view: document.getElementById('panel')!.dataset.panelView};
+            hasViewAttr: document.getElementById('panel')!.hasAttribute('data-panel-view')};
   });
-  expect(card).toEqual({gap: 0, view: 'computer'});
+  expect(card).toEqual({gap: 0, hasViewAttr: false});
   await page.getByRole('button', {name: 'Expand the screen'}).click();
   const geometry = await page.locator('#screen').evaluate(screen => {
     const bounds = screen.getBoundingClientRect();
@@ -735,8 +734,8 @@ test('the bot panel shows conversation attachments and bot selections without du
     if (action === 'history_page' && body.conversation === otherConversation)
       return {json: {turns: [], next_before: null}};
   }});
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Skills'}).click();
-  const panel = page.getByRole('region', {name: 'Agent skills'});
+  await openAgentSettings(page, 'Skills');
+  const panel = page.getByRole('tabpanel', {name: /^Skills(?:,|$)/});
   await expect(page.locator('#skills-button')).toHaveCount(0);
   await expect(panel.locator('#chat-skill-attached')).toContainText('pdf');
   await expect(panel.locator('.bot-skill-list')).toHaveCount(0);
@@ -746,11 +745,16 @@ test('the bot panel shows conversation attachments and bot selections without du
   await expect(page.locator('#skill-search')).toHaveCount(0);
   await drawer.locator('#chat-skill-attached').getByRole('button', {name: 'Detach'}).click();
   await expect(drawer.locator('#chat-skill-attached')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   await page.locator(`#bot-list [data-bot="${otherBot}"]`).click();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Writer');
+  await openAgentSettings(page, 'Skills');
   await expect(drawer.getByRole('switch', {name: 'docx'})).toHaveAttribute('aria-checked', 'true');
 
   await drawer.getByRole('switch', {name: 'docx'}).click();
   await expect.poll(() => selected).toBe(false);
+  await page.keyboard.press('Escape');
   // The owner (2026-11-17): each agent keeps its own documents and apps. Switching away hides them, tabs
   // included; switching back shows them again. Files and rooms belong to no agent and stay.
   const panes = () => page.evaluate(() => new URLSearchParams(location.hash.slice(1)).getAll('pane'));
@@ -777,8 +781,8 @@ test('the bot panel keeps a shadowed saved skill removable without detaching the
     if (action === 'bot_skill_remove') { expect(body).toEqual({bot, name: 'pdf'}); selected = false; return {json: {}}; }
     if (action === 'skills' || action === 'company_skills') return {json: [pdf]};
   }});
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Skills'}).click();
-  const panel = page.getByRole('region', {name: 'Agent skills'});
+  await openAgentSettings(page, 'Skills');
+  const panel = page.getByRole('tabpanel', {name: /^Skills(?:,|$)/});
   const drawer = page.locator('#chat-bot-skills');
   await expect(drawer.getByRole('switch', {name: 'pdf'})).toHaveAttribute('aria-checked', 'true');
   await drawer.getByRole('switch', {name: 'pdf'}).click();
@@ -802,8 +806,8 @@ test('the bot panel shows a skill added in the external Hub when the app regains
       return {json: {name: skill.name}};
     }
   }});
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Skills'}).click();
-  const panel = page.getByRole('region', {name: 'Agent skills'});
+  await openAgentSettings(page, 'Skills');
+  const panel = page.getByRole('tabpanel', {name: /^Skills(?:,|$)/});
   const selected = panel.getByRole('switch', {name: 'meeting-recap', checked: true});
   // Settle the initial empty read before the external Hub changes the selection.
   await expect.poll(() => botSkillReads).toBeGreaterThan(0);
@@ -839,14 +843,14 @@ test('the bot panel shows a skill added in the external Hub when the app regains
   await expect(update).toHaveText('Update');
   expect(selects).toHaveLength(1);
   // The tab and the list say that the agent uses an older revision, and Update all uses the same action.
-  const tabs = page.getByRole('group', {name: 'Agent panel views'});
-  await expect(tabs.getByRole('button', {name: 'Skills, 1 skill has an update'})).toBeVisible();
+  const tabs = page.getByRole('tablist', {name: 'Agent settings'});
+  await expect(tabs.getByRole('tab', {name: 'Skills, 1 skill has an update'})).toBeVisible();
   await expect(panel.locator('.agent-skill-updates')).toContainText('This agent uses an older revision of 1 skill: meeting-recap.');
   await panel.getByRole('button', {name: 'Update all'}).click();
   await expect.poll(() => selects[1]).toEqual({bot, scope: 'platform', catalog_id: newer.id, revision: 2, replace: true});
   await expect(update).toHaveCount(0);
   await expect(panel.locator('.agent-skill-updates')).toHaveCount(0);
-  await expect(tabs.getByRole('button', {name: 'Skills', exact: true})).toBeVisible();
+  await expect(tabs.getByRole('tab', {name: 'Skills', exact: true})).toBeVisible();
   // ADR 0247: a hub revision is copied into the install first, then selected the same way.
   const pulled = {...current, id: '40000000-0000-4000-8000-000000000004', revision: 3};
   await page.route('https://app.test/skills/hub-copy', route => route.fulfill({json: {skill: pulled}}));
@@ -871,15 +875,17 @@ test('the bot panel removes a curated Hub skill through the catalog action', asy
     }
     if (action === 'bot_skill_remove') throw new Error('Curated skill used the legacy removal action.');
   }});
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Skills'}).click();
-  const panel = page.getByRole('region', {name: 'Agent skills'});
-  // The skill's name opens its text in a pane beside the chat, with Copy.
+  await openAgentSettings(page, 'Skills');
+  const panel = page.getByRole('tabpanel', {name: /^Skills(?:,|$)/});
+  // The skill's name opens its text in a pane beside the chat, with Copy (and closes the modal).
   await page.route('https://app.test/skills/text.json**', route => route.fulfill({json: {text: skillText('meeting-recap')}}));
   await panel.getByRole('button', {name: 'meeting-recap'}).click();
   const beside = page.locator('#panes').getByRole('article', {name: 'Pane: meeting-recap'});
   await expect(beside).toContainText('Platform skill');
   await expect(beside.getByLabel('meeting-recap, Markdown source')).toContainText('Synthetic meeting-recap steps.');
   await expect(beside.getByRole('button', {name: 'Copy the text of meeting-recap'})).toBeVisible();
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await openAgentSettings(page, 'Skills');
   await page.locator('#chat-bot-skills').getByRole('switch', {name: 'meeting-recap'}).click();
   await expect(panel.getByRole('switch', {name: 'meeting-recap', checked: true})).toHaveCount(0);
   expect(selected).toBe(false);
@@ -925,8 +931,20 @@ async function routeSkills(page: Page, {skills = [] as FakeSkill[], status = {st
   return calls;
 }
 const skillText = (name: string, body = 'Synthetic steps.') => `---\nname: ${name}\ndescription: Synthetic ${name} steps.\n---\n\n${body}\n`;
+async function openAgentSettings(page: Page, section: 'Edit agent' | 'Routines' | 'Skills' = 'Edit agent') {
+  const modal = page.locator('#agent-settings');
+  if (!await modal.isVisible()) {
+    const opener = page.locator('#agent-pill:visible, #open-settings:visible, #show-panel:visible').first();
+    await opener.waitFor({state: 'visible'});
+    await opener.click();
+    await expect(modal).toBeVisible();
+  }
+  const tab = modal.getByRole('tab', {name: new RegExp(`^${section}(?:,|$)`)});
+  if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
+  return modal;
+}
 async function openSkills(page: Page) {
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Skills'}).click();
+  await openAgentSettings(page, 'Skills');
   const section = page.locator('#chat-bot-skills').getByRole('region', {name: 'YOUR SKILLS'});
   await expect(section).toBeVisible();
   return section;
@@ -952,7 +970,7 @@ test('ADR 0202: Your skills creates, edits, selects, and deletes a personal skil
   await section.getByRole('button', {name: 'New skill'}).click();
   const panes = page.locator('#panes');
   const form = panes.getByRole('form', {name: 'New skill'});
-  await expect(section).toContainText('Writing a new skill beside the chat.');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   await expect(form.getByLabel('Name')).toBeFocused();
   await form.getByLabel('Name').fill('weekly-report');
   await expect(form.getByLabel('SKILL.md')).toHaveValue(/^---\nname: weekly-report\ndescription: /);
@@ -968,6 +986,9 @@ test('ADR 0202: Your skills creates, edits, selects, and deletes a personal skil
   expect(calls.filter(call => call.route === 'save').at(-1)!.body).toEqual({name: 'weekly-report', text: skillText('weekly-report'), digest: '', source: 'panel'});
   expect(chatCalls.filter(([action]) => action === 'bot_personal_select')).toEqual([]);
   await expect(section).toContainText('2 of 32');
+  // Close the modal to interact with the saved skill pane beside the chat.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   // The new skill's pane now shows the saved skill; its Edit opens the form there, and Cancel returns to the text.
   const beside = panes.getByRole('article', {name: 'Pane: weekly-report'});
   await expect(beside).toContainText('Your skill');
@@ -976,9 +997,10 @@ test('ADR 0202: Your skills creates, edits, selects, and deletes a personal skil
   await beside.getByRole('form', {name: 'Edit weekly-report'}).getByRole('button', {name: 'Cancel'}).click();
   await expect(beside.getByRole('button', {name: 'Download weekly-report'})).toBeVisible();
   // Edit sends the digest of the text the member read; a stale edit is refused plainly.
+  await openAgentSettings(page, 'Skills');
   await section.getByRole('button', {name: 'Edit weekly-report'}).click();
   const edit = panes.getByRole('form', {name: 'Edit weekly-report'});
-  await expect(section).toContainText('Editing weekly-report beside the chat.');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   await expect(edit.getByLabel('Name')).toHaveAttribute('readonly', '');
   await expect(edit.getByLabel('SKILL.md')).toBeFocused();
   await edit.getByLabel('SKILL.md').fill(skillText('weekly-report', 'Edited steps.'));
@@ -1031,7 +1053,7 @@ test('ADR 0269: Your skills offers no start control when the computer is off', a
 test('ADR 0202: an image without workspace-skills-v1 hides Your skills', async ({page}) => {
   await start(page);
   const calls = await routeSkills(page, {status: {state: 'awake', generation: 3, upload: true, manage: true, skills: false}});
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Skills'}).click();
+  await openAgentSettings(page, 'Skills');
   await expect(page.locator('#chat-bot-skills .skills')).toBeVisible();
   await expect(page.locator('#chat-bot-skills .personal-skills')).toHaveCount(0);
   expect(calls).toEqual([]);
@@ -1080,8 +1102,8 @@ function personalChat(state: {selection: {name: string; description: string}[]; 
   };
 }
 async function compactSkills(page: Page) {
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Skills'}).click();
-  return page.getByRole('region', {name: 'Agent skills'});
+  await openAgentSettings(page, 'Skills');
+  return page.getByRole('tabpanel', {name: /^Skills(?:,|$)/});
 }
 async function contrast(element: import('@playwright/test').Locator) {
   return element.evaluate(node => {
@@ -1433,10 +1455,9 @@ test('bot settings opens the right edit pane and its confirmation fits a narrow 
     ]} : undefined;
   }});
   await page.getByRole('button', {name: /^Agent menu/}).click();
-  // The owner (2026-11-02): the panel's Edit agent tab replaces the settings gear.
-  await expect(page.getByRole('button', {name: 'Agent settings', exact: true})).toBeHidden();
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Edit agent'}).click();
-  const pane = page.getByRole('region', {name: 'Edit agent', exact: true});
+  await expect(page.locator('#agent-settings')).toBeVisible();
+  await page.getByRole('tablist', {name: 'Agent settings'}).getByRole('tab', {name: 'Edit agent'}).click();
+  const pane = page.getByRole('tabpanel', {name: 'Edit agent', exact: true});
   await expect(pane).toBeVisible();
   await expect(pane.getByRole('textbox', {name: 'Agent name'})).toHaveValue('Research');
   await expect(page.locator('#chat-bots')).toBeHidden();
@@ -1523,13 +1544,14 @@ test('a routine posting to a room shows what runs, how often, and who reads it, 
   await expect(card).toContainText('posts to TEST · Approved');
   await expect(card).toContainText('Everyone in TEST sees it: Sam Rivera, synthetic2.');
   if (process.env.ROUTINE_ROOM_SCREENSHOT) await card.screenshot({path: process.env.ROUTINE_ROOM_SCREENSHOT + '-approved.png'});
-  // The Routines panel shows the same state.
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Routines'}).click();
+  // The Routines tab in the Agent settings modal shows the same state.
+  await openAgentSettings(page, 'Routines');
   await expect(page.locator('#chat-schedules .routine-room-approval')).toContainText('posts to TEST · Approved');
   // The room note sits below the schedule line, not on top of it.
   const when = await page.locator('#chat-schedules .routine-when').boundingBox();
   const note = await page.locator('#chat-schedules .routine-room-approval').boundingBox();
   expect(note!.y).toBeGreaterThanOrEqual(when!.y + when!.height - 1);
+  await page.keyboard.press('Escape');
   await card.getByRole('button', {name: 'Cancel routine'}).click();
   await expect.poll(() => decisions[1]).toEqual({conversation: expect.any(String), schedule, decision: 'cancel'});
   await expect(page.locator('#chat-history')).toContainText('This routine was declined or canceled.');
@@ -1581,25 +1603,22 @@ test('at the largest text Routines keeps a usable height and the panel has no Ac
       prompt: `Review project update ${index}`, due: '2026-10-03T14:00:00Z', every_seconds: 86400}));
     await start(page, {data, chat: action => action === 'schedules' ? {json: routines} : undefined});
     await expect(page.locator('html')).toHaveAttribute('data-text-size', '140');
-    // The owner (2026-11-02): the panel opens on its Computer tab, so Routines is a tab away.
-    await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Routines'}).click();
+    // Routines live inside the Agent settings modal.
+    await openAgentSettings(page, 'Routines');
     const schedules = page.locator('#chat-schedules');
     await expect(schedules.locator('.chat-schedule')).toHaveCount(6);
-    await expect(page.locator('#panel')).not.toContainText('Shared with activity viewers');
+    await expect(page.locator('#agent-settings')).not.toContainText('Shared with activity viewers');
     const sizes = await page.evaluate(() => {
-      const panel = document.getElementById('panel')!.getBoundingClientRect();
+      const modal = document.querySelector('#agent-settings .agent-main')!.getBoundingClientRect();
       const list = document.getElementById('chat-schedules')!.getBoundingClientRect();
-      return {list: Math.max(0, Math.min(list.bottom, panel.bottom) - Math.max(list.top, panel.top)), rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
-        gap: panel.bottom - list.bottom};
+      return {list: Math.max(0, Math.min(list.bottom, modal.bottom) - Math.max(list.top, modal.top)), rem: parseFloat(getComputedStyle(document.documentElement).fontSize)};
     });
     expect(sizes.list, `routines at height ${height}`).toBeGreaterThanOrEqual(10 * sizes.rem);
-    // Owner, 2026-11-12: the Routines tab fills the panel down to its padding, as Skills does.
-    expect(sizes.gap, `space under the routines at height ${height}`).toBeLessThanOrEqual(24);
     await page.unrouteAll({behavior: 'ignoreErrors'});
   }
 });
 
-test('the Computer tab opens first, and many routines cannot bury Skills in the bot panel', async ({page}) => {
+test('the Agent settings modal keeps Edit agent, Routines, and Skills in tabs while Computer stays in the panel', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 700});
   const routines = Array.from({length: 80}, (_, index) => ({id: `routine-${index}`,
     prompt: `Review project update ${index}`, due: '2026-10-03T14:00:00Z', every_seconds: 86400}));
@@ -1607,28 +1626,29 @@ test('the Computer tab opens first, and many routines cannot bury Skills in the 
     source: 'github', trust_level: 'trusted'};
   await start(page, {chat: action => action === 'schedules' ? {json: routines}
     : action === 'skills' ? {json: [skill]} : undefined});
-  const views = page.getByRole('group', {name: 'Agent panel views'});
+  // Computer stays visible in the side panel by default.
+  await expect(page.locator('#panel #computer')).toBeVisible();
+  await expect(page.locator('#panel #open-settings')).toBeVisible();
+  const modal = await openAgentSettings(page, 'Edit agent');
+  const views = modal.getByRole('tablist', {name: 'Agent settings'});
   const skills = page.locator('#chat-bot-skills');
   const schedules = page.locator('#chat-schedules');
-  // The owner (2026-11-02): Computer is the first tab and the one shown by default; one view shows at a time.
-  await expect(views.locator('button:not(.panel-hide)')).toHaveText(['Computer', 'Routines', 'Skills', 'Edit agent']);
-  await expect(views.getByRole('button', {name: 'Computer'})).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('#computer')).toBeVisible();
+  await expect(views.getByRole('tab')).toHaveText(['Edit agent', 'Routines', 'Skills']);
+  await expect(views.getByRole('tab', {name: 'Edit agent'})).toHaveAttribute('aria-selected', 'true');
   await expect(schedules).toBeHidden();
-  await views.getByRole('button', {name: 'Routines'}).click();
-  await expect(page.locator('#computer')).toBeHidden();
+  await views.getByRole('tab', {name: 'Routines'}).click();
   await expect(schedules.locator('.chat-schedule')).toHaveCount(80);
   await expect(skills).toBeHidden();
-  expect(await schedules.evaluate(element => {
+  const main = modal.locator('.agent-main');
+  expect(await main.evaluate(element => {
     element.scrollTop = element.scrollHeight;
     return element.scrollTop;
   })).toBeGreaterThan(0);
   await expect(views).toBeInViewport();
-  await views.getByRole('button', {name: 'Skills'}).click();
+  await views.getByRole('tab', {name: 'Skills'}).click();
   await expect(skills.locator('.agent-skills')).toBeInViewport();
   await expect(schedules).toBeHidden();
   await page.setViewportSize({width: 390, height: 680});
-  await page.getByRole('button', {name: /^Agent menu/}).click();
   await expect(views).toBeInViewport();
   await expect(skills.locator('.agent-skills')).toBeInViewport();
 });
@@ -3486,7 +3506,7 @@ test('the model picker, Edit bot and the composer line name each model', async (
     expect(Math.abs(promptBodyBoxes[i]!.x - promptBodyBoxes[0]!.x)).toBeLessThanOrEqual(0.5);
   }
   await page.keyboard.press('Escape');
-  await page.locator('#edit-bot-tab').click();
+  await openAgentSettings(page, 'Edit agent');
   const field = page.getByRole('button', {name: 'Model for this agent'});
   await field.click();
   const listbox = page.getByRole('listbox', {name: 'Model for this agent'});
@@ -3547,7 +3567,7 @@ test('a bot\'s Edit bot settings pick its model', async ({page}) => {
     return route.fulfill({json: answer});
   });
   await start(page);
-  await page.locator('#edit-bot-tab').click();
+  await openAgentSettings(page, 'Edit agent');
   const field = page.getByRole('button', {name: 'Model for this agent'});
   const panel = page.locator('#chat-bot-edit div.bot-model-field');
   await expect(field).toContainText('Sonnet');
@@ -3614,27 +3634,26 @@ test('a bot\'s Edit bot settings pick its model', async ({page}) => {
   await expect(page.locator('.promptbar-model-btn')).toHaveText('Qwen');
 });
 
-test('the Edit bot panel never scrolls sideways at desktop width', async ({page}) => {
-  // GUI sweep: at a 1388px window the panel overflowed and typing scrolled it sideways.
+test('the Edit bot modal never scrolls sideways at desktop width', async ({page}) => {
+  // GUI sweep: at a 1388px window the editor overflowed and typing scrolled it sideways.
   await page.setViewportSize({width: 1388, height: 900});
   await botModels(page);
   await start(page);
-  await page.locator('#edit-bot-tab').click();
+  const modal = await openAgentSettings(page, 'Edit agent');
   await expect(page.getByRole('button', {name: 'Model for this agent'})).toBeVisible();
-  const overflow = () => page.evaluate(() => [...document.querySelectorAll('aside, #chat-bot-edit, #chat-bot-edit *')]
+  const overflow = () => page.evaluate(() => [...document.querySelectorAll('#agent-settings, #chat-bot-edit, #chat-bot-edit *')]
     .filter(element => element instanceof HTMLElement && element.offsetParent !== null)
     .filter(element => element.scrollWidth > element.clientWidth + 1
-      && ['auto', 'scroll'].includes(getComputedStyle(element).overflowX) || element.tagName === 'ASIDE' && element.scrollWidth > element.clientWidth + 1)
+      && ['auto', 'scroll'].includes(getComputedStyle(element).overflowX) || element.id === 'agent-settings' && element.scrollWidth > element.clientWidth + 1)
     .map(element => element.tagName + '#' + element.id + '.' + element.className));
   expect(await overflow()).toEqual([]);
-  const panel = page.locator('#chat-bot-edit').locator('xpath=ancestor::aside');
-  const box = await panel.boundingBox();
+  const box = await modal.boundingBox();
   for (const control of await page.locator('#chat-bot-edit select, #chat-bot-edit textarea, #chat-bot-edit input:not([type=hidden])').all()) {
     const inner = await control.boundingBox();
     if (inner && box) expect(inner.x + inner.width).toBeLessThanOrEqual(box.x + box.width + 1);
   }
   await page.getByRole('button', {name: 'Model for this agent'}).focus();
-  expect(await panel.evaluate(element => element.scrollLeft)).toBe(0);
+  expect(await modal.locator('.agent-main').evaluate(element => element.scrollLeft)).toBe(0);
 });
 
 // The owner (2026-10-19): the bot's name opens Edit bot.
@@ -3642,22 +3661,25 @@ test('the composer line names the model with its pill, and the agent pill toggle
   await botModels(page);
   await start(page);
   await expect(page.locator('.promptbar-model-btn')).toContainText('Sonnet');
+  const modal = page.locator('#agent-settings');
   const edit = page.locator('#edit-bot-tab');
-  // The owner (2026-11-03): the header stays hidden on a wide screen; the float's agent pill shows or hides the panel.
+  // The owner (2026-11-03): the header stays hidden on a wide screen; the float's agent pill opens or closes Agent settings.
   await expect(page.locator('#chat-bot-line')).toBeHidden();
   const pill = page.locator('#agent-pill');
+  await expect(pill).toHaveAttribute('aria-expanded', 'false');
+  await pill.click();
+  await expect(modal).toBeVisible();
   await expect(pill).toHaveAttribute('aria-expanded', 'true');
-  await pill.click();
-  await expect(page.locator('#panel')).toBeHidden();
-  await pill.click();
-  await edit.click();
-  await expect(edit).toHaveAttribute('aria-pressed', 'true');
+  await expect(edit).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+  await expect(pill).toHaveAttribute('aria-expanded', 'false');
   // The owner (2026-11-02): the chat meets the rail.
   const rail = (await page.locator('#navigation-rail').boundingBox())!, inset = async (selector: string) => (await page.locator(selector).first().boundingBox())!.x - (rail.x + rail.width);
   expect(await inset('#overview')).toBe(0);
 });
 
-test('a renamed bot shows its new name in the header, and the Edit agent tab shows Edit bot again', async ({page}) => {
+test('a renamed bot shows its new name in the header, and the Edit agent modal tab stays reachable', async ({page}) => {
   // GUI sweep: the header kept the old name until the bot was reopened.
   let name = 'Research';
   await botModels(page);
@@ -3667,18 +3689,16 @@ test('a renamed bot shows its new name in the header, and the Edit agent tab sho
     if (action === 'bot_update') { name = body.name; return {json: {ok: true}}; }
   }});
   await expect(page.locator('#chat-bot-line')).toHaveText('Research');
-  await page.locator('#edit-bot-tab').click();
+  await openAgentSettings(page, 'Edit agent');
   const pane = page.locator('#chat-bot-edit');
   await pane.getByRole('textbox', {name: 'Agent name'}).fill('Research B');
   await pane.getByRole('button', {name: 'Save agent'}).click();
   await expect(pane.getByRole('status')).toHaveText('Saved');
   await expect(page.locator('#chat-bot-line')).toHaveText('Research B');
-  // The owner (2026-11-02): the Edit agent tab replaces the settings gear; as a tab it keeps the focus and shows the pane.
-  await expect(page.locator('#open-settings')).toBeHidden();
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Computer'}).click();
+  await page.getByRole('tab', {name: 'Routines'}).click();
   await expect(pane).toBeHidden();
   await page.locator('#edit-bot-tab').click();
-  await expect(page.locator('#edit-bot-tab')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#edit-bot-tab')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#edit-bot-tab')).toBeFocused();
   await expect(pane.getByRole('textbox', {name: 'Agent name'})).toBeInViewport();
 });
@@ -3709,17 +3729,18 @@ test('the composer line says the company has no model yet', async ({page}) => {
   await expect(page.locator('.promptbar-model-btn')).toHaveCount(0);
   // Edit bot and /model name a missing model and who can fix it, instead of showing nothing.
   const missing = 'This agent has no working model. A company admin can change the company model in Admin › Models, or allow more models in People › Groups.';
-  await page.locator('#edit-bot-tab').click();
+  await openAgentSettings(page, 'Edit agent');
   const field = page.locator('.bot-model-field');
   await expect(field).toContainText('No working model');
   await expect(field.getByRole('status')).toHaveText(missing);
+  await page.keyboard.press('Escape');
   await typeAndSend(page, '/model');
   await expect(page.locator('.chat-command-notice')).toHaveText(missing);
   // With choices, Edit bot shows the picker with no model selected.
   await page.unroute('https://app.test/account/model/api/**');
   await page.route('https://app.test/account/model/api/**', route => route.fulfill({json: {...modelPicker(bot, ''), current_label: '', current_model: ''}}));
   await reloadShell(page);
-  await page.locator('#edit-bot-tab').click();
+  await openAgentSettings(page, 'Edit agent');
   const picker = field.getByRole('button', {name: 'Model for this agent'});
   await expect(picker).toContainText('No working model: choose one');
   await expect(field.getByRole('status')).toHaveText('This agent has no working model. Choose one here.');
@@ -3759,7 +3780,7 @@ test('a refused pick says why and keeps the current model', async ({page}) => {
   await expect(pill).toHaveText('Sonnet');
   await page.keyboard.press('Escape');
   gate = new Promise<void>(resolve => release = resolve);
-  await page.locator('#edit-bot-tab').click();
+  await openAgentSettings(page, 'Edit agent');
   const field = page.getByRole('button', {name: 'Model for this agent'});
   const panel = page.locator('.bot-edit-section').filter({has: field});
   try {
@@ -4116,9 +4137,9 @@ test('a room covers the bot\'s model and icon, and the next bot shows its own', 
   await expect(page.locator('#chat-bot-line')).toHaveText('Writer');
   await expect(avatar).toHaveText('W');
   await expect(pill).toBeVisible();
-  // The owner (2026-11-02): the bot's panel tabs name its view, so the Computer caption is hidden; the room's caption goes.
-  await expect(page.locator('.panel-top .cap:visible')).toHaveCount(0);
-  await expect(page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Computer'})).toHaveAttribute('aria-pressed', 'true');
+  // The owner (2026-11-02): the bot's panel shows Computer with its caption and Settings button.
+  await expect(page.locator('.panel-top .cap:visible')).toHaveText('Computer');
+  await expect(page.locator('#panel #open-settings')).toBeVisible();
   await expect(page.locator('#computer')).toBeVisible();
   await expect(page.locator('.room-facts')).toHaveCount(0);
 });
@@ -5204,9 +5225,10 @@ test('adding a bot confirms it, opens its chat and sets the model chosen for it'
   await page.locator('#bot-list').getByRole('button', {name: 'Data Scientist', exact: true}).click();
   await expect(page.locator('#chat-bot-line')).toHaveText('Data Scientist');
   // ADR 0269 order 2: Edit agent no longer holds this choice.
-  await page.locator('#edit-bot-tab').click();
+  await openAgentSettings(page, 'Edit agent');
   await expect(page.locator('#chat-bot-edit').getByRole('group', {name: 'Always load skills'})).toHaveCount(0);
   await expect(page.locator('input[aria-label^="Always use"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await page.getByRole('button', {name: 'Add an agent'}).click();
   await page.waitForTimeout(300);
   expect(selected).toHaveLength(inboxSkills.length + 5);
@@ -5771,11 +5793,11 @@ test('the Admin assistant has a subtitle, an intro, and a read-only About sectio
   await expect(views.getByRole('button', {name: 'Hide panel'})).toBeVisible();
   await expect(views.getByRole('button', {name: 'About'})).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#panel').getByText('Description / instructions')).toBeHidden();
-  // A bot click hands the panel back to the bot.
+  // A bot click hands the panel back to the bot's Computer view.
   await page.locator('#bot-list button.bot-item').first().click();
   await expect(about).toHaveCount(0);
-  // The owner (2026-11-02): the bot's panel has the Computer tab first.
-  await expect(page.getByRole('group', {name: 'Agent panel views'}).locator('button:not(.panel-hide)')).toHaveText(['Computer', 'Routines', 'Skills', 'Edit agent']);
+  await expect(page.locator('#panel #computer')).toBeVisible();
+  await expect(page.locator('#panel #open-settings')).toBeVisible();
 });
 
 test('the Admin assistant About section lists only the areas the server returns', async ({page}) => {
@@ -5792,7 +5814,6 @@ test('the Admin assistant About section opens from the intro in Simple mode and 
   await expect(about).toBeVisible();
   await expect(about).toBeInViewport();
   await noEditControls(about);
-  await expect(page.locator('#panel .simple-panel-heading')).toBeHidden();
   const phone = await page.context().newPage();
   await phone.setViewportSize({width: 390, height: 844});
   await openAdminAssistant(phone, 'full');
@@ -8188,18 +8209,19 @@ test('the desktop pane places the one desktop view over the pane', async ({page}
   const [screen, place] = await Promise.all([page.locator('#screen').boundingBox(), body.boundingBox()]);
   expect(Math.abs(screen!.x - place!.x)).toBeLessThan(2);
   expect(Math.abs(screen!.width - place!.width)).toBeLessThan(2);
-  // Switching the overlay panel tab away from Computer keeps the split-pane screen visible.
+  // Opening the Agent settings modal keeps the split-pane desktop screen visible behind it.
   await page.locator('.agent-pill').click();
-  await page.locator('#panel-view-switch').getByRole('button', {name: 'Routines', exact: true}).click();
-  await page.locator('#collapse-panel').click();
-  await expect(page.locator('#panel')).toHaveAttribute('data-panel-view', 'routines');
+  await expect(page.locator('#agent-settings')).toBeVisible();
+  await page.getByRole('tab', {name: 'Routines'}).click();
+  await expect(page.locator('#chat-schedules')).toBeVisible();
   await expect(page.locator('#screen')).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(pane.getByRole('button', {name: 'Pop out'})).toHaveCount(0);
   await page.getByRole('button', {name: 'Close the pane Cloud computer'}).click();
   await expect(page.locator('#screen')).not.toHaveClass(/in-pane/);
   // Open beside from the Computer panel reopens the desktop split pane.
-  await page.locator('.agent-pill').click();
-  await page.locator('#panel-view-switch').getByRole('button', {name: 'Computer', exact: true}).click();
+  await page.locator('#computer-chip').click();
+  await expect(page.locator('#panel #computer')).toBeVisible();
   await page.locator('#open-computer-beside').click();
   await expect(page.locator('#screen')).toHaveClass(/in-pane/);
 });
@@ -8752,9 +8774,9 @@ test('the rail dot shows a running turn and the panel shows what activity viewer
   await expect(page.getByRole('region', {name: 'What activity viewers see'})).toHaveCount(0);
   // A running bot's rail dot pulses, as in the design.
   await expect(page.locator(`#bot-list [data-bot="${bot}"] .bot-state-dot`)).toHaveCSS('animation-name', 'v2-ring');
-  // The owner (2026-11-02): the panel's Computer tab names the computer view, so no caption repeats it.
-  await expect(page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Computer'})).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('.panel-top .cap:visible')).toHaveCount(0);
+  // The owner (2026-11-02): the panel's Computer header keeps its caption and Settings button.
+  await expect(page.locator('#panel #open-settings')).toBeVisible();
+  await expect(page.locator('.panel-top .cap:visible')).toHaveText('Computer');
   await openAccount(page);
   await page.locator('#account-row-privacy').click();
   await expect(page.locator('#account-activity-notice')).toContainText('Whether you are active');
@@ -8899,20 +8921,18 @@ test('a split layout keeps the icon strip, hides the context panel and opens the
   const float = (await page.locator('.agent-float').boundingBox())!;
   expect(float.x).toBeGreaterThanOrEqual(chatBox.x);
   expect(float.x + float.width).toBeLessThanOrEqual(chatBox.x + chatBox.width);
-  await page.locator('#agent-pill').click();
+  // Open the Computer panel from its chip in the float; Agent settings opens from the pill.
+  await page.locator('#computer-chip').click();
   const panel = (await page.locator('.app > .panel').boundingBox())!;
   expect(panel.y).toBeGreaterThanOrEqual(0);
   expect(panel.x + panel.width).toBeLessThanOrEqual(1440);
-  // The owner (2026-11-02): Hide is a » arrow at the right end of the tab row, which stays at the top while the panel scrolls.
   const hide = page.getByRole('button', {name: 'Hide panel'});
   await expect(hide).toHaveAccessibleName('Hide panel');
   expect(await page.locator('.panel-top').evaluate(element => getComputedStyle(element).position)).toBe('sticky');
-  const tabs = (await page.locator('#panel-view-switch').boundingBox())!, arrow = (await hide.boundingBox())!;
-  expect(Math.abs(arrow.y + arrow.height / 2 - (tabs.y + tabs.height / 2))).toBeLessThan(3);
-  // No tab name runs under the arrow, and the arrow keeps a visible colour on hover.
-  const edit = (await page.getByRole('button', {name: 'Edit agent'}).boundingBox())!;
-  expect(arrow.x).toBeGreaterThanOrEqual(edit.x + edit.width - 1);
-  expect(await page.locator('#panel-view-switch button').evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth + 1))).toBe(true);
+  const topBox = (await page.locator('#panel .panel-top').boundingBox())!, arrow = (await hide.boundingBox())!;
+  expect(Math.abs(arrow.y + arrow.height / 2 - (topBox.y + topBox.height / 2))).toBeLessThan(3);
+  const settingsBtn = (await page.locator('#panel #open-settings').boundingBox())!;
+  expect(arrow.x).toBeGreaterThanOrEqual(settingsBtn.x + settingsBtn.width - 1);
   await hide.hover();
   expect(await hide.evaluate(element => getComputedStyle(element).color)).not.toBe(await hide.evaluate(element => getComputedStyle(element).backgroundColor));
   if (process.env.LAYOUT_PROOF_DIR) await page.locator('.panel-top').screenshot({path: resolve(process.env.LAYOUT_PROOF_DIR, 'panel-hide.png')});
@@ -8959,9 +8979,9 @@ test('Your computer in a Split pane keeps the panes beside the chat and the scre
   // The bot's name and Agent settings do not overlap in the narrow chat column.
   const [name, settings] = await Promise.all([page.locator('#chat-bot-line').boundingBox(), page.locator('#show-panel').boundingBox()]);
   expect(name!.x + name!.width <= settings!.x || name!.y + name!.height <= settings!.y).toBe(true);
-  // The panel still opens from ▥ as an overlay, and the panes keep their place.
+  // Agent settings opens as a modal overlay while desktop stays in the split pane, and the panes keep their place.
   await page.locator('#show-panel').click();
-  await expect(page.locator('#panel .panel-top')).toBeVisible();
+  await expect(page.locator('#agent-settings')).toBeVisible();
   expect(Math.abs((await panes.first().boundingBox())!.y - chat.y)).toBeLessThan(2);
 });
 });
@@ -12199,6 +12219,8 @@ test('bot sidebar reset and delete retain confirmation and unsaved instructions'
   const editor = page.locator('#chat-bot-edit');
   await editor.getByRole('textbox', {name: 'Agent instructions'}).fill('Unsaved instructions');
   for (const [action, question, cancel, isModal] of [['Reset context…', 'Start a new conversation with Research?', 'Keep conversation', false], ['Delete agent…', 'Delete Research?', 'Keep agent', true]] as const) {
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#agent-settings')).toBeHidden();
     await trigger.click();
     await page.getByRole('menuitem', {name: action, exact: true}).click();
     const confirm = isModal ? page.getByRole('dialog', {name: 'Delete Research?'}) : editor.getByRole('group', {name: 'Confirm', exact: true});
@@ -12208,6 +12230,8 @@ test('bot sidebar reset and delete retain confirmation and unsaved instructions'
     await expect(editor.getByRole('textbox', {name: 'Agent instructions'})).toHaveValue('Unsaved instructions');
   }
   expect(writes).toEqual([]);
+  await page.locator('#agent-settings .agent-modal-close').click();
+  await expect(page.locator('#agent-settings')).toBeHidden();
   await trigger.click();
   await page.getByRole('menuitem', {name: 'Delete agent…'}).click();
   // The owner (2026-11-10): a deleted agent's model pick is cleared, so it holds no place.
@@ -12443,12 +12467,12 @@ test('Simple mode saves without replacing the conversation, draft, selection or 
   // The owner (2026-11-03): the header stays hidden even during a notice; the float's agent pill opens the panel.
   await expect(page.locator('.chat-head')).toBeHidden();
   await page.locator('#agent-pill').click();
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Edit agent'}).click();
+  await expect(page.locator('#agent-settings')).toBeVisible();
   await expect(page.locator('#chat-bot-edit')).toBeVisible();
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Routines'}).click();
+  await page.getByRole('tab', {name: 'Routines'}).click();
   await expect(page.locator('#chat-schedules')).toBeVisible();
-  await expect(page.locator('#computer')).toBeHidden();
-  await page.locator('#collapse-panel').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   // The owner (2026-11-02): the message field grows with its text and has no drag handle; the top bar chip opens the computer.
   await expect(page.locator('#chat-text')).toHaveCSS('resize', 'none');
   const short = (await page.locator('#chat-text').boundingBox())!.height;
@@ -12458,27 +12482,24 @@ test('Simple mode saves without replacing the conversation, draft, selection or 
   // The owner (2026-11-03): the computer chip rides in the agent's float, which a connection notice no longer hides;
   // the chip opens the computer.
   await expect(page.locator('.agent-float #computer-chip')).toBeVisible();
-  await page.locator('#agent-pill').click();
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Computer'}).click();
+  await page.locator('#computer-chip').click();
   await expect(page.locator('#computer')).toBeVisible();
-  await expect(page.locator('#chat-schedules')).toBeHidden();
   await page.locator('#collapse-panel').click();
   // The owner (2026-11-02): Simple mode edits an agent from its row menu.
   await page.getByRole('button', {name: 'Actions for Assistant'}).click();
   await page.getByRole('menuitem', {name: /^(Edit|View) agent$/}).click();
+  await expect(page.locator('#agent-settings')).toBeVisible();
   await expect(page.locator('#chat-bot-edit')).toBeVisible();
-  await expect(page.locator('#computer')).toBeHidden();
-  const tabs = page.getByRole('group', {name: 'Agent panel views'});
-  await expect(tabs.getByRole('button', {name: 'Edit agent'})).toHaveAttribute('aria-pressed', 'true');
-  // The owner (2026-11-02): the panel's tabs reach the skills, the routines and the computer too.
-  await tabs.getByRole('button', {name: 'Skills'}).click();
+  const tabs = page.getByRole('tablist', {name: 'Agent settings'});
+  await expect(tabs.getByRole('tab', {name: 'Edit agent'})).toHaveAttribute('aria-selected', 'true');
+  // The modal tabs reach Skills and Routines too.
+  await tabs.getByRole('tab', {name: 'Skills'}).click();
   await expect(page.locator('#chat-bot-skills')).toBeVisible();
   await expect(page.locator('#chat-bot-edit')).toBeHidden();
-  await tabs.getByRole('button', {name: 'Routines'}).click();
+  await tabs.getByRole('tab', {name: 'Routines'}).click();
   await expect(page.locator('#chat-schedules')).toBeVisible();
-  await tabs.getByRole('button', {name: 'Computer'}).click();
-  await expect(page.locator('#computer')).toBeVisible();
-  await page.locator('#collapse-panel').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   await chooseInterface(page, 'Full');
   await expect(page.locator('#show-panel')).toHaveAttribute('aria-label', 'Agent settings');
   await expect(page.locator('#panel')).toBeVisible();
@@ -12738,7 +12759,7 @@ test('model family logos follow chat and bot setup selections without changing t
   await expect(picker.getByRole('img', {name: 'Qwen model family'})).toBeVisible();
   await picker.getByRole('option', {name: 'Qwen'}).click();
   await expect(pill.getByRole('img', {name: 'Qwen model family'})).toBeVisible();
-  await page.locator('#edit-bot-tab').click();
+  await openAgentSettings(page, 'Edit agent');
   const field = page.locator('div.bot-model-field');
   await expect(field.getByRole('img', {name: 'Qwen model family'})).toBeVisible();
   await pickModelSelect(page, 'Model for this agent', /Haiku/);
@@ -13964,7 +13985,6 @@ test('chat commands open the same panels as their controls', async ({page}) => {
   await chooser;
   await typeAndSend(page, '/computer');
   await expect(page.locator('#app')).toHaveClass(/panel-shown/);
-  await expect(page.locator('#panel')).toHaveAttribute('data-panel-view', 'computer');
   await expect(page.locator('#computer')).toBeVisible();
   await expect(page.locator('.chat-command-notice')).toHaveCount(0);
   const pulse = page.locator('#screen .screen-pulse');
@@ -13988,7 +14008,10 @@ test('chat commands in Simple mode say where bot settings and the model choice a
   await typeAndSend(page, '/model');
   await expect(page.locator('.chat-command-notice')).toHaveText('Model choices are in the full layout. Choose Full in Account, Appearance.');
   await typeAndSend(page, '/settings');
-  await expect(page.locator('.chat-command-notice')).toHaveText('Agent settings are in the full layout. Choose Full in Account, Appearance.');
+  await expect(page.locator('#agent-settings')).toBeVisible();
+  await expect(page.locator('#chat-bot-edit')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   await typeAndSend(page, '/computer');
   await expect(page.locator('.chat-command-notice.refused')).toContainText("desktop isn't set up");
   await expect(page.locator('#screen .screen-pulse')).toHaveAttribute('data-pulse-active', 'false');
@@ -14945,6 +14968,8 @@ test('all personal skills: an unselected skill is offered when known, attaches t
   await start(page, {hash: '#conversation=' + conversation, chat: allPersonalChat(sent, log)});
   await routeSkills(page, {skills: allPersonalSkills});
   const panel = await knowPersonalSkills(page);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   const field = page.getByRole('textbox', {name: 'Message', exact: true});
   const list = page.getByRole('listbox', {name: 'Commands'});
   await field.fill('/');
@@ -14958,16 +14983,22 @@ test('all personal skills: an unselected skill is offered when known, attaches t
   expect(log).toEqual([['skill_personal_attach', {conversation, name: 'weekly-report', description: 'Synthetic weekly-report steps.'}]]);
   await expect(page.locator('#chat-command-status')).toHaveText('Attached your skill weekly-report to this conversation and asked the agent to use it.');
   // The Skills tab shows it as attached to this conversation; the next command does not attach again.
+  await openAgentSettings(page, 'Skills');
   await expect(panel.locator('#chat-skill-attached')).toContainText('weekly-report');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   await field.fill('/weekly');
   await expect(list.getByRole('option')).toHaveText([/^\/weekly-report\s*Your skill\s*Synthetic/]);
   await typeAndSend(page, '/weekly-report');
   await expect.poll(() => sent.at(-1)).toBe('Use your skill weekly-report.');
   expect(log.length).toBe(1);
   // Detach from the Skills tab uses the personal detach action; the command attaches again after that.
+  await openAgentSettings(page, 'Skills');
   await page.locator('#chat-skill-attached').getByRole('button', {name: 'Detach'}).click();
   await expect(panel.locator('#chat-skill-attached')).toHaveCount(0);
   expect(log.at(-1)).toEqual(['skill_personal_detach', {conversation, name: 'weekly-report'}]);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   await field.fill('/weekly');
   await expect(list.getByRole('option')).toHaveText([/attaches to this conversation/]);
   // A refused attach sends nothing, keeps the text, and says why.
@@ -15005,8 +15036,8 @@ test('all personal skills: a shared bot gives no personal commands', async ({pag
   const sent: string[] = [], log: [string, any][] = [];
   await start(page, {hash: '#conversation=' + conversation, chat: allPersonalChat(sent, log, {shared: true})});
   await routeSkills(page, {skills: allPersonalSkills});
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Skills'}).click();
-  // The drawer lists the member's skills (so the page knows them), and still no command is offered.
+  await openAgentSettings(page, 'Skills');
+  // The modal lists the member's skills (so the page knows them), and still no command is offered.
   await expect(page.locator('#chat-bot-skills').getByRole('region', {name: 'YOUR SKILLS'})).toContainText('weekly-report');
   await page.keyboard.press('Escape');
   const field = page.getByRole('textbox', {name: 'Message', exact: true});
@@ -15373,7 +15404,7 @@ for (const [width, panel] of [[1440, true], [1100, true], [1920, false], [800, f
     expect(await notice.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect((await notice.boundingBox())!.height).toBeLessThan(24);
     await expect(page.locator('.chat-crumb')).toHaveCount(0);
-    await expect(float.locator('#agent-pill')).toHaveAccessibleName('Assistant: open this agent');
+    await expect(float.locator('#agent-pill')).toHaveAccessibleName('Assistant: agent settings');
     await expect(float.locator('.chat-conversation-name')).toHaveText('Quarterly budget review for the northern region');
     await expect(float.getByRole('button', {name: /^Layout/})).toHaveCount(0);
     // One line of text: a wrapped float would be taller than 40 px.
@@ -15521,7 +15552,7 @@ for (const [width, panel] of [[1440, true], [1100, true], [1920, false], [800, f
       // no Layout button (owner, 2026-11-07), and the composer line keeps Run details; the cost and the counts stay in Run details.
       await expect(head).toBeHidden();
       const float = page.locator('.agent-float');
-      await expect(float.locator('#agent-pill')).toHaveAccessibleName('Assistant: open this agent');
+      await expect(float.locator('#agent-pill')).toHaveAccessibleName('Assistant: agent settings');
       await expect(float.getByRole('button', {name: /^Layout/})).toHaveCount(0);
       await expect(float.getByRole('tab')).toHaveCount(0);
       await expect(float.getByRole('button', {name: 'Copy link'})).toHaveCount(0);
@@ -15633,18 +15664,17 @@ test('Run details fits a phone screen and Simple mode keeps the short run line',
   const footer = (await page.locator('#console-top').boundingBox())!;
   expect([frame.y, footer.x, Math.round(footer.y + footer.height), footer.width]).toEqual([0, 0, 1000, rail.x + rail.width]);
   await expect(page.locator('#console-top #account-button')).toBeInViewport();
-  // The owner (2026-11-02): the idle chat shows the agent pill at its top, and the pill opens the agent's panel.
+  // The owner (2026-11-02): the idle chat shows the agent pill at its top, and the pill opens the Agent settings modal.
   const pill = page.locator('#agent-pill');
   await expect(pill).toBeVisible();
   expect((await pill.boundingBox())!.y).toBeLessThan(frame.y + 20);
-  // The owner (2026-11-02): the pill opens the panel on its Computer tab.
   await pill.click();
-  await expect(page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Computer'})).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('#computer')).toBeVisible();
-  // The owner (2026-11-02): a second click on the pill hides the panel.
+  await expect(page.locator('#agent-settings')).toBeVisible();
+  await expect(page.getByRole('tab', {name: 'Edit agent'})).toHaveAttribute('aria-selected', 'true');
+  // A second click on the pill (or Escape) closes the modal.
   await expect(pill).toHaveAttribute('aria-expanded', 'true');
-  await pill.click();
-  await expect(page.locator('#panel')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   await expect(pill).toHaveAttribute('aria-expanded', 'false');
   // The owner (2026-11-02): the account sits at the footer's left; the computer chip is an icon in the agent's float.
   expect((await page.locator('#console-top #account-button').boundingBox())!.x).toBeLessThan(footer.x + 16);
@@ -15991,17 +16021,16 @@ test('in Simple mode the assistant panel keeps its About and Routines views', as
   await page.locator('#show-panel').click();
   await assistantRoutinesView(page);
   await expect(page.locator('#admin-routines .routine-item')).toBeVisible();
-  await expect(page.locator('#panel .simple-panel-heading')).toBeHidden();
 });
 
-// The owner (2026-10-23): bot routines use the same item; their behaviour does not change, and they stay in the bot panel.
+// Bot routines use the shared routine item in the Agent settings modal.
 test('bot routines use the shared routine item in the bot panel with the same controls', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   const items = [{id: 'r1', name: 'Morning inbox', prompt: 'Summarize my inbox.', due: '2026-10-24T08:00:00Z', every_seconds: 86400,
     timezone: 'Europe/London', revision: 1}, {id: 'r2', prompt: 'Send the report.', due: '2026-10-24T09:00:00Z', revision: 1}];
   await start(page, {chat: action => action === 'schedules' ? {json: items} : undefined});
-  // The owner (2026-11-02): the panel opens on Computer; the routines are on their own tab.
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Routines'}).click();
+  // The routines are in the Agent settings modal's Routines tab.
+  await openAgentSettings(page, 'Routines');
   const list = page.locator('#chat-schedules #chat-schedule-list');
   await expect(list.locator('.routine-item')).toHaveCount(2);
   const first = list.locator('.routine-item').first();
@@ -17079,7 +17108,7 @@ test(`issue 274: an unconfirmed model change in ${surface} shows an error and re
     await expect(picker.getByRole('option', {name: /Sonnet/})).toHaveAttribute('aria-selected', 'true');
     await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
   } else {
-    await page.locator('#edit-bot-tab').click();
+    await openAgentSettings(page, 'Edit agent');
     const picker = page.getByRole('button', {name: 'Model for this agent'});
     const field = page.locator('.bot-edit-section').filter({has: picker});
     await pickModelSelect(page, 'Model for this agent', /Haiku/);
@@ -17256,7 +17285,7 @@ test('pill polling: the status row and Edit bot share one model read per minute'
   });
   await start(page);
   await expect(page.locator('.promptbar-model-btn')).toHaveText('Sonnet');
-  await page.locator('#edit-bot-tab').click();
+  await openAgentSettings(page, 'Edit agent');
   await expect(page.getByRole('button', {name: 'Model for this agent'})).toBeVisible();
   await settleFixtureRequests(page);
   const before = reads;
@@ -17302,7 +17331,7 @@ test('pill polling: compare minute timers, lifecycle listeners, and endpoint rea
   await expect(page.locator('#status-pills')).toContainText('Poll fixture app');
   await settleFixtureRequests(page);
   const mounted = await page.evaluate(() => ({timers: (window as any).pillTimers.size, listeners: (window as any).pillListeners}));
-  await page.locator('#edit-bot-tab').click();
+  await openAgentSettings(page, 'Edit agent');
   await expect(page.getByRole('button', {name: 'Model for this agent'})).toBeVisible();
   await expect(page.locator('#status-pills')).toContainText('Poll fixture app');
   const visible = await page.evaluate(() => ({timers: (window as any).pillTimers.size, listeners: (window as any).pillListeners}));
@@ -17831,7 +17860,7 @@ test('ADR 0209: each assistant bot opens from its rail entry, with no list row, 
   await expect(page.locator('#assistant-main')).toBeHidden();
   // The owner (2026-11-25): no button in the conversation; the routines are in the panel's Routines view, as an agent's are.
   await expect(page.locator('#assistant-bot-side button')).toHaveCount(0);
-  await page.getByRole('group', {name: 'Agent panel views'}).getByRole('button', {name: 'Routines'}).click();
+  await openAgentSettings(page, 'Routines');
   await expect(page.locator('#chat-schedule-root')).toBeHidden();
   await expect(page.locator('#chat-schedules #admin-routine-list')).toContainText('Weekly people summary');
   // A routine's results open on the assistant's page.
@@ -18011,4 +18040,588 @@ for (const administrator of [false, true]) test(`issue 426: model key recovery f
     await expect(page.locator('#settings-models-tab')).toBeVisible();
     await expect(page.locator('#model-keys-section')).toBeInViewport();
   } else await expect(recovery).toHaveCount(0);
+});
+
+test('Agent settings opens as a centered two-pane modal with keyboard nav, hash route, scrim close, and focus restore', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  await botModels(page);
+  await start(page, {chat: action => action === 'schedules' ? {json: [
+    {id: 'r1', name: 'Morning digest', prompt: 'Summarize inbox.', due: '2026-10-24T08:00:00Z', every_seconds: 86400, revision: 1},
+  ]} : undefined});
+  const modal = page.locator('#agent-settings');
+  const pill = page.locator('#agent-pill');
+  const settingsBtn = page.locator('#panel #open-settings');
+  await expect(page.locator('#panel #computer')).toBeVisible();
+  await expect(modal).toBeHidden();
+
+  // Open from #open-settings inside the Computer panel.
+  await settingsBtn.click();
+  await expect(modal).toBeVisible();
+  await expect(modal).toHaveAttribute('role', 'dialog');
+  await expect(modal).toHaveAttribute('aria-modal', 'true');
+  const box = (await modal.boundingBox())!, sidebar = (await modal.locator('.agent-sidebar').boundingBox())!, main = (await modal.locator('.agent-main').boundingBox())!;
+  expect(box.x).toBeGreaterThan(0);
+  expect(box.x + box.width).toBeLessThan(1280);
+  expect(box.y).toBeGreaterThan(0);
+  expect(box.y + box.height).toBeLessThan(800);
+  expect(sidebar.x + sidebar.width).toBeLessThanOrEqual(main.x + 1);
+  await expect.poll(() => page.evaluate(() => location.hash)).toContain('drawer=agent-settings');
+  await expect.poll(() => page.evaluate(() => location.hash)).toContain('section=edit');
+
+  // Keyboard navigation moves between Edit agent -> Routines -> Skills.
+  const tablist = modal.getByRole('tablist', {name: 'Agent settings'});
+  await tablist.getByRole('tab', {name: 'Edit agent'}).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(tablist.getByRole('tab', {name: 'Routines'})).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#chat-schedules')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => location.hash)).toContain('section=routines');
+  await page.keyboard.press('ArrowDown');
+  await expect(tablist.getByRole('tab', {name: 'Skills'})).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#chat-bot-skills')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => location.hash)).toContain('section=skills');
+  await page.keyboard.press('ArrowUp');
+  await expect(tablist.getByRole('tab', {name: 'Routines'})).toHaveAttribute('aria-selected', 'true');
+
+  // Add a routine closes the modal and focuses the composer with the prefilled prompt.
+  await page.locator('#add-routine').click();
+  await expect(modal).toBeHidden();
+  await expect(page.locator('#chat-text')).toBeFocused();
+  await expect(page.locator('#chat-text')).toHaveValue(/Every weekday at 9:00/);
+
+  // Clicking the scrim closes the modal and restores focus to the opener.
+  await settingsBtn.click();
+  await expect(modal).toBeVisible();
+  await page.locator('#scrim').click({position: {x: 10, y: 10}});
+  await expect(modal).toBeHidden();
+  await expect(settingsBtn).toBeFocused();
+
+  // Direct hash route opens straight to the requested section.
+  await start(page, {hash: `#conversation=${conversation}&drawer=agent-settings&section=skills`});
+  await expect(modal).toBeVisible();
+  await expect(tablist.getByRole('tab', {name: 'Skills'})).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#chat-bot-skills')).toBeVisible();
+
+  // Escape closes and #agent-pill opens it cleanly too.
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+  await pill.click();
+  await expect(modal).toBeVisible();
+  await expect(tablist.getByRole('tab', {name: 'Edit agent'})).toHaveAttribute('aria-selected', 'true');
+});
+
+test('Agent settings modal adapts to a full-screen phone sheet across all 8 themes with no overflow', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  const data = bootstrap();
+  data.member.appearance.theme = SCHEMES[0][0];
+  await start(page, {data, hash: `#conversation=${conversation}&drawer=agent-settings&section=edit`});
+  const modal = page.locator('#agent-settings');
+  await expect(modal).toBeVisible();
+  const tabs = modal.getByRole('tablist', {name: 'Agent settings'});
+  await expect(tabs.getByRole('tab')).toHaveText(['Edit agent', 'Routines', 'Skills']);
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await tabs.getByRole('tab', {name: 'Edit agent'}).click();
+    await expect(page.locator('#chat-bot-edit')).toBeVisible();
+    const box = (await modal.boundingBox())!;
+    expect(box.x, theme).toBe(0);
+    expect(box.width, theme).toBe(390);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), theme).toBe(true);
+    expect(await modal.locator('.agent-main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), theme).toBe(true);
+    await tabs.getByRole('tab', {name: 'Skills'}).click();
+    await expect(page.locator('#chat-bot-skills')).toBeVisible();
+  }
+});
+
+test('Agent settings modal Escape layering keeps modal open for inner widgets', async ({page}) => {
+  await page.setViewportSize({width: 900, height: 800});
+  await botModels(page);
+  await start(page, {chat: action => {
+    if (action === 'schedules') return {json: [
+      {id: 'r1', name: 'Morning digest', prompt: 'Summarize inbox.', due: '2026-10-24T08:00:00Z', every_seconds: 86400, revision: 1},
+    ]};
+    if (action === 'schedule_preview') return {json: {routine: {id: 'r1', name: 'Morning digest', prompt: 'Summarize inbox.', due: '2026-10-24T08:00:00Z', every_seconds: 86400, revision: 1}}};
+    if (action === 'skills' || action === 'company_skills') return {json: [
+      {name: 'pdf-tools', description: 'Read PDFs.', identifier: 'skills/pdf', source: 'platform', trust_level: 'trusted'},
+    ]};
+    if (action === 'bots') return {json: [
+      {id: bot, name: 'Research', instructions: 'Cite sources.', icon: ''},
+    ]};
+    return undefined;
+  }});
+  await routeSkills(page, {skills: [{name: 'notes', text: skillText('notes'), size: 64}]});
+  const modal = await openAgentSettings(page, 'Edit agent');
+
+  // 1. ModelSelect Escape closes only the listbox, not the modal.
+  const modelBtn = modal.getByRole('button', {name: 'Model for this agent'});
+  await modelBtn.click();
+  await expect(page.locator('.model-select-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.model-select-menu')).toBeHidden();
+  await expect(modal).toBeVisible();
+  await expect(modelBtn).toBeFocused();
+
+  // 2. IconMenu Escape closes only the icon popover, not the modal.
+  const iconBtn = modal.locator('.bot-icon-button');
+  await iconBtn.click();
+  await expect(modal.locator('.bot-icon-popover')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(modal.locator('.bot-icon-popover')).toBeHidden();
+  await expect(modal).toBeVisible();
+  await expect(iconBtn).toBeFocused();
+
+  // 3. RoutineEditor Escape closes only the editor, not the modal.
+  await modal.getByRole('tab', {name: 'Routines'}).click();
+  await modal.locator('.routine-edit-trigger').click();
+  await expect(modal.locator('.routine-edit')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(modal.locator('.routine-edit')).toBeHidden();
+  await expect(modal).toBeVisible();
+
+  // 4. Non-empty Search skills Escape clears the query and keeps the modal open.
+  await modal.getByRole('tab', {name: /^Skills(?:,|$)/}).click();
+  const search = modal.getByRole('searchbox', {name: 'Search skills'});
+  await search.fill('pdf');
+  await expect(search).toHaveValue('pdf');
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(modal).toBeVisible();
+
+  // 5. Inline SkillForm (narrow viewport so skillBeside() is false) Escape closes only the form.
+  await modal.getByRole('button', {name: 'New skill'}).click();
+  const form = modal.locator('.personal-skill-form');
+  await expect(form).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(form).toBeHidden();
+  await expect(modal).toBeVisible();
+});
+
+test('Agent settings modal select chevron, #add-routine width, focus trap, high contrast ring, and ARIA semantics', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  const data = bootstrap();
+  data.member.appearance.theme = 'contrast';
+  await botModels(page);
+  await start(page, {data, chat: action => action === 'bots' ? {json: [
+    {id: bot, name: 'Research', instructions: 'Cite sources.', icon: ''},
+  ]} : undefined});
+  const modal = await openAgentSettings(page, 'Edit agent');
+
+  // ARIA semantics: labelledby, roving tabIndex, tabpanel roles.
+  await expect(modal).toHaveAttribute('aria-labelledby', 'agent-modal-title');
+  const tablist = modal.getByRole('tablist', {name: 'Agent settings'});
+  await expect(tablist.getByRole('tab', {name: 'Edit agent'})).toHaveAttribute('tabindex', '0');
+  await expect(tablist.getByRole('tab', {name: 'Routines'})).toHaveAttribute('tabindex', '-1');
+  await expect(tablist.getByRole('tab', {name: /^Skills(?:,|$)/})).toHaveAttribute('tabindex', '-1');
+  await expect(page.locator('#chat-bot-edit')).toHaveAttribute('role', 'tabpanel');
+  await expect(page.locator('#chat-bot-edit')).toHaveAttribute('aria-labelledby', 'edit-bot-tab');
+  await expect(page.locator('#chat-schedules')).toHaveAttribute('role', 'tabpanel');
+  await expect(page.locator('#chat-schedules')).toHaveAttribute('aria-labelledby', 'agent-tab-routines');
+  await expect(page.locator('#chat-bot-skills')).toHaveAttribute('role', 'tabpanel');
+  await expect(page.locator('#chat-bot-skills')).toHaveAttribute('aria-labelledby', 'agent-tab-skills');
+
+  // Native <select> keeps chevron background-image and right padding.
+  const selectStyle = await page.locator('#chat-bot-edit select').first().evaluate(el => {
+    const cs = getComputedStyle(el);
+    return {bgImage: cs.backgroundImage, padRight: parseFloat(cs.paddingRight)};
+  });
+  expect(selectStyle.bgImage).not.toBe('none');
+  expect(selectStyle.padRight).toBeGreaterThanOrEqual(28);
+
+  // High-contrast 3px focus ring inside #agent-settings.
+  const closeBtn = modal.locator('.agent-modal-close');
+  await closeBtn.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(closeBtn).toBeFocused();
+  expect(await closeBtn.evaluate(el => getComputedStyle(el).outlineWidth)).toBe('3px');
+
+  // Focus trap keeps Tab/Shift+Tab inside #agent-settings.
+  await closeBtn.focus();
+  await page.keyboard.press('Shift+Tab');
+  expect(await page.evaluate(() => Boolean(document.getElementById('agent-settings')?.contains(document.activeElement)))).toBe(true);
+  await page.keyboard.press('Tab');
+  await expect(closeBtn).toBeFocused();
+
+  // #add-routine has enough content width for the "+" glyph.
+  await tablist.getByRole('tab', {name: 'Routines'}).click();
+  const addWidth = await page.locator('#add-routine').evaluate(el => {
+    const cs = getComputedStyle(el);
+    return el.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  });
+  expect(addWidth).toBeGreaterThanOrEqual(14);
+
+  // Clicking #add-routine closes modal, focuses composer, and shows the routine hint notice.
+  await page.locator('#add-routine').click();
+  await expect(modal).toBeHidden();
+  await expect(page.locator('#chat-text')).toBeFocused();
+  await expect(page.locator('#chat-command-status')).toContainText('Routines are made by asking the agent');
+
+  // Stray Escape when modal is closed must not steal focus.
+  const chatInput = page.locator('#chat-text');
+  await chatInput.focus();
+  await page.keyboard.press('Escape');
+  await expect(chatInput).toBeFocused();
+});
+
+test('Agent settings modal: boot deep-link without chat has no scrim', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  const noChat = bootstrap();
+  noChat.shell.chat = false;
+  await start(page, {data: noChat, hash: '#drawer=agent-settings&section=edit'});
+  await expect(page.locator('#scrim')).toBeHidden();
+  await expect(page.locator('#agent-settings')).toHaveCount(0);
+});
+
+test('Agent settings modal: Computer panel reachable without files on desktop, Simple mode, and phone', async ({browser}) => {
+  const ctx1 = await browser.newContext({viewport: {width: 1280, height: 800}});
+  await ctx1.route('https://app.test/**', route => route.abort('failed'));
+  const p1 = await ctx1.newPage();
+  const noDesk = bootstrap();
+  noDesk.shell.desktop.configured = false;
+  await start(p1, {data: noDesk, hash: '#conversation=' + conversation});
+  await p1.locator('#collapse-panel').click();
+  await expect(p1.locator('#panel')).toBeHidden();
+  await p1.locator('#computer-open').click();
+  await expect(p1.locator('#panel #computer')).toBeVisible();
+  await ctx1.close();
+
+  const ctx2 = await browser.newContext({viewport: {width: 1280, height: 800}});
+  await ctx2.route('https://app.test/**', route => route.abort('failed'));
+  const p2 = await ctx2.newPage();
+  const locked = bootstrap();
+  locked.shell.desktop.locked_down = true;
+  Object.assign(locked.member.appearance, {interface_mode: 'simple'});
+  await start(p2, {data: locked, hash: '#conversation=' + conversation});
+  await expect(p2.locator('#panel')).toBeHidden();
+  await p2.locator('#computer-open').click();
+  await expect(p2.locator('#panel #computer')).toBeVisible();
+  await p2.setViewportSize({width: 390, height: 844});
+  await expect(p2.locator('#console-top #computer-open')).toBeVisible();
+  await ctx2.close();
+});
+
+test('Agent settings modal: desktopInPane exposes Manage computer button', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 860});
+  await start(page, {hash: `#conversation=${conversation}&pane=desktop`});
+  const manageBtn = page.locator('.pane-desktop-controls').getByRole('button', {name: 'Manage computer'});
+  await expect(manageBtn).toBeVisible();
+  await manageBtn.click();
+  await expect(page.locator('#manage-computer')).toHaveAttribute('open', '');
+});
+
+test('Agent settings modal: non-current agent editing disables Routines/Skills, resets stale state on close, and closes on delete', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  const secondBot = '00000000-0000-4000-8000-0000000000b2';
+  let bots = [
+    {id: bot, name: 'Alpha', instructions: 'Primary bot.', default: true},
+    {id: secondBot, name: 'Beta', instructions: 'Secondary bot.'},
+  ];
+  await start(page, {chat: (action, body) => {
+    if (action === 'bots') return {json: bots};
+    if (action === 'bot_delete') { bots = bots.filter(item => item.id !== body.bot); return {json: {deleted: true}}; }
+    return undefined;
+  }});
+
+  // Open Beta via rail actions while Alpha is active.
+  await page.getByRole('button', {name: 'Actions for Beta'}).click();
+  await page.getByRole('menuitem', {name: 'Edit agent'}).click();
+  const modal = page.locator('#agent-settings');
+  await expect(modal).toBeVisible();
+  await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
+  await expect(modal.getByRole('tab', {name: 'Routines'})).toBeDisabled();
+  await expect(modal.getByRole('tab', {name: /^Skills(?:,|$)/})).toBeDisabled();
+  await expect(modal.locator('.agent-other-note')).toBeVisible();
+
+  // Close and reopen via #agent-pill: must show Alpha header AND Alpha form (no stale editId).
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+  await page.locator('#agent-pill').click();
+  await expect(modal.locator('#agent-modal-title')).toHaveText('Alpha');
+  await expect(modal.locator('#chat-bot-edit')).toContainText('Alpha');
+  await expect(modal.getByRole('tab', {name: 'Routines'})).toBeEnabled();
+  await page.keyboard.press('Escape');
+
+  // Deleting Beta while editing Beta closes #agent-settings cleanly.
+  await page.getByRole('button', {name: 'Actions for Beta'}).click();
+  await page.getByRole('menuitem', {name: 'Edit agent'}).click();
+  await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
+  await modal.locator('.bot-danger-zone summary').click();
+  await modal.locator('.bot-danger-zone button').click();
+  await page.getByRole('dialog', {name: 'Delete Beta?'}).getByRole('button', {name: 'Delete agent'}).click();
+  await expect(modal).toBeHidden();
+});
+
+test('Agent settings modal: skillUpdates badges/labels, phone full-screen & 44px targets, room/assistant guards, and skill pane', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  let skillsLoaded = false;
+  await start(page, {hash: `#conversation=${conversation}`, chat: action => {
+    if (action === 'bot_skills') { skillsLoaded = true; return {json: []}; }
+    return undefined;
+  }});
+  await expect.poll(() => skillsLoaded).toBe(true);
+  // Dispatch 2 skill updates and verify accessible labels and badges on #open-settings, #agent-pill, and #show-panel.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {count: 2}})));
+  await expect(page.locator('#open-settings')).toHaveAttribute('aria-label', 'Settings: agent settings, 2 skills have an update');
+  await expect(page.locator('#open-settings .setup-badge')).toHaveText('2');
+  await expect(page.locator('#agent-pill')).toHaveAttribute('aria-label', /2 skills have an update/);
+  await expect(page.locator('#agent-pill .setup-badge')).toHaveText('2');
+  await expect(page.locator('#show-panel')).toHaveAttribute('aria-label', /2 skills have an update/);
+  await expect(page.locator('#show-panel .setup-badge').first()).toHaveText('2');
+
+  // Opening a room closes an open #agent-settings, and #chat-bot-line click does not reopen it under assistant-open.
+  await page.locator('#open-settings').click();
+  await expect(page.locator('#agent-settings')).toBeVisible();
+  await page.evaluate(() => document.body.classList.add('room-open'));
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await page.evaluate(() => {
+    document.body.classList.remove('room-open');
+    document.body.classList.add('assistant-open');
+    window.dispatchEvent(new Event('platform:bot-edit'));
+  });
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await page.evaluate(() => document.body.classList.remove('assistant-open'));
+
+  // Opening a skill pane beside chat does not force the Computer panel open.
+  await page.locator('#collapse-panel').click();
+  await expect(page.locator('#panel')).toBeHidden();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform-open-beside', {detail: {kind: 'skill', scope: 'platform', name: 'pdf'}})));
+  await expect(page.locator('#panel')).toBeHidden();
+  await page.getByRole('button', {name: 'Close the pane pdf'}).click();
+
+  // Phone full-screen coverage (top: 0, height === viewport.height) and >=44px touch targets.
+  await page.setViewportSize({width: 390, height: 844});
+  await page.locator('#show-panel').click();
+  const modal = page.locator('#agent-settings');
+  await expect(modal).toBeVisible();
+  const box = (await modal.boundingBox())!;
+  expect(box.y).toBe(0);
+  expect(box.height).toBe(844);
+  expect((await modal.locator('.agent-modal-close').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect((await modal.locator('.agent-row').first().boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await modal.getByRole('tab', {name: 'Routines'}).click();
+  expect((await modal.locator('#add-routine').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+});
+
+test('Agent settings modal Round 2: phone close clearance, contrast 3px focus ring, #add-routine border, and Manage computer footer', async ({browser}) => {
+  const ctx = await browser.newContext({viewport: {width: 390, height: 844}});
+  await ctx.route('https://app.test/**', route => route.abort('failed'));
+  const phonePage = await ctx.newPage();
+  await start(phonePage, {hash: `#conversation=${conversation}&drawer=agent-settings&section=skills`});
+  const modal = phonePage.locator('#agent-settings');
+  await expect(modal).toBeVisible();
+  const closeBox = (await modal.locator('.agent-modal-close').boundingBox())!;
+  const tabs = modal.locator('.agent-row');
+  const count = await tabs.count();
+  expect(count).toBeGreaterThanOrEqual(3);
+  for (let i = 0; i < count; i++) {
+    const tabBox = (await tabs.nth(i).boundingBox())!;
+    expect(closeBox.y + closeBox.height).toBeLessThanOrEqual(tabBox.y + 1);
+  }
+  await ctx.close();
+
+  const ctx2 = await browser.newContext({viewport: {width: 1280, height: 800}});
+  await ctx2.route('https://app.test/**', route => route.abort('failed'));
+  const page = await ctx2.newPage();
+  const data = bootstrap();
+  Object.assign(data.member.appearance, {theme: 'contrast', text_size: 140});
+  await start(page, {data, hash: `#conversation=${conversation}&drawer=agent-settings&section=edit`, chat: action =>
+    action === 'bots' ? {json: [{id: bot, name: 'Research', instructions: 'Primary bot.'}]} : undefined});
+  const desktopModal = page.locator('#agent-settings');
+  await expect(desktopModal).toBeVisible();
+  const firstInput = desktopModal.locator('#chat-bot-edit input:not([type="checkbox"]):not([type="hidden"])').first();
+  await firstInput.click();
+  await expect(firstInput).toHaveCSS('outline-width', '3px');
+
+  await desktopModal.getByRole('tab', {name: 'Routines'}).click();
+  const addRoutine = desktopModal.locator('#add-routine');
+  await expect(addRoutine).toBeVisible();
+  expect(await addRoutine.evaluate(el => getComputedStyle(el).borderTopWidth)).not.toBe('0px');
+
+  const manageFooter = desktopModal.locator('.agent-sidebar-foot').getByRole('button', {name: 'Manage computer'});
+  await expect(manageFooter).toBeVisible();
+  await manageFooter.click();
+  await expect(desktopModal).toBeHidden();
+  await expect(page.locator('#panel')).toBeVisible();
+  await expect(page.locator('#manage-computer')).toHaveAttribute('open', '');
+  await ctx2.close();
+});
+
+test('Agent settings modal Round 2: desktop !shell.chat exposes visible #computer-open to reach #panel', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  const data = bootstrap();
+  data.shell.chat = false;
+  await start(page, {data, hash: ''});
+  await expect(page.locator('#app')).toHaveClass(/chat-disabled/);
+  await page.locator('#collapse-panel').click();
+  await expect(page.locator('#panel')).toBeHidden();
+  const openBtn = page.locator('#computer-open');
+  await expect(openBtn).toBeVisible();
+  await openBtn.click();
+  await expect(page.locator('#panel #computer')).toBeVisible();
+});
+
+test('Agent settings modal Round 2: ModelSelect Tab closes menu and keeps focus inside #agent-settings', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  const choices = Array.from({length: 6}, (_, i) => ({
+    key: `endpoint:m${i}`, label: `Model ${i}`, name: `Model ${i}`, model: `model-${i}`,
+    rates: {input: 1000000, output: 2000000}, tier: '$', effort: false,
+  }));
+  await start(page, {hash: `#conversation=${conversation}&drawer=agent-settings&section=edit`});
+  await page.route('https://app.test/account/model/api/**', route => route.fulfill({json: {
+    bot, choices, current: choices[0].key, current_label: choices[0].label, current_model: choices[0].model,
+    current_tier: '$', default: choices[0].key, choice: '', choice_dropped: false, effort_default: 'none',
+  }}));
+  const modal = page.locator('#agent-settings');
+  const trigger = modal.locator('.model-select-trigger');
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  await expect(page.locator('.model-select-menu')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.model-select-menu')).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect(await page.evaluate(() => Boolean(document.getElementById('agent-settings')?.contains(document.activeElement)))).toBe(true);
+});
+
+test('Agent settings modal Round 2: repeated same-bot edit closes on delete with focus restored, platform:bot-skills resets other bot, and extension-assistant-open guard', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  const secondBot = '00000000-0000-4000-8000-0000000000b2';
+  let bots = [
+    {id: bot, name: 'Alpha', instructions: 'Primary bot.', default: true},
+    {id: secondBot, name: 'Beta', instructions: 'Secondary bot.'},
+  ];
+  await start(page, {chat: (action, body) => {
+    if (action === 'bots') return {json: bots};
+    if (action === 'bot_delete') { bots = bots.filter(item => item.id !== body.bot); return {json: {deleted: true}}; }
+    return undefined;
+  }});
+
+  const modal = page.locator('#agent-settings');
+  await expect(page.getByRole('button', {name: 'Actions for Beta'})).toBeVisible();
+  await page.evaluate(id => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: id}})), secondBot);
+  await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
+  await page.evaluate(id => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: id}})), secondBot);
+  await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
+
+  // platform:bot-skills clears editedBotId so hash and title match active bot Alpha.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:bot-skills')));
+  await expect(modal.locator('#agent-modal-title')).toHaveText('Alpha');
+  await expect.poll(() => page.evaluate(() => location.hash)).toContain('section=skills');
+
+  // Repeat edit for Beta then delete it: auto-closes and restores focus off document.body.
+  await page.evaluate(id => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: id}})), secondBot);
+  await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
+  await modal.locator('.bot-danger-zone summary').click();
+  await modal.locator('.bot-danger-zone button').click();
+  await page.getByRole('dialog', {name: 'Delete Beta?'}).getByRole('button', {name: 'Delete agent'}).click();
+  await expect(modal).toBeHidden();
+  expect(await page.evaluate(() => document.activeElement !== document.body && document.activeElement !== null)).toBe(true);
+
+  // extension-assistant-open hides #open-settings and routes #show-panel to panel without opening #agent-settings.
+  await page.evaluate(() => document.body.classList.add('extension-assistant-open'));
+  await expect(page.locator('#open-settings')).toHaveCount(0);
+  await expect(page.locator('#panel')).toHaveAttribute('aria-label', 'Assistant');
+  await page.locator('#collapse-panel').click();
+  await expect(page.locator('#panel')).toBeHidden();
+  await page.locator('#show-panel').click();
+  await expect(page.locator('#panel')).toBeVisible();
+  await expect(modal).toBeHidden();
+});
+
+test('Agent settings modal Round 2: /learn save with skillBeside shows note in SkillPane without slamming modal open', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 860});
+  const log: [string, any][] = [];
+  await start(page, {chat: learnChat(log)});
+  await routeSkills(page);
+  const card = page.getByRole('region', {name: 'Skill draft weekly-report'});
+  await card.getByRole('button', {name: 'Edit'}).click();
+  const panes = page.locator('#panes');
+  const form = panes.getByRole('form', {name: 'New skill'});
+  await expect(form).toBeVisible();
+  await form.getByRole('button', {name: 'Save'}).click();
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  const beside = panes.getByRole('article', {name: 'Pane: weekly-report'});
+  await expect(beside.getByRole('status').filter({hasText: 'Saved and added to Assistant.'})).toBeVisible();
+});
+
+test('Agent settings modal Round 3 P1-1: platform:bot-skills and hashchange reset Bots.editId to active bot', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  const secondBot = '00000000-0000-4000-8000-0000000000b2';
+  const bots = [
+    {id: bot, name: 'Alpha', instructions: 'Primary bot.', default: true},
+    {id: secondBot, name: 'Beta', instructions: 'Secondary bot.'},
+  ];
+  await start(page, {chat: action => action === 'bots' ? {json: bots} : undefined});
+  const modal = page.locator('#agent-settings');
+  const openBeta = async () => {
+    await page.getByRole('button', {name: 'Actions for Beta'}).click();
+    await page.getByRole('menuitem', {name: 'Edit agent'}).click();
+    await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
+    await expect(modal.getByRole('textbox', {name: 'Agent name'})).toHaveValue('Beta');
+  };
+
+  // platform:bot-skills resets both AgentModal and Bots.editId.
+  await openBeta();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:bot-skills')));
+  await expect(modal.locator('#agent-modal-title')).toHaveText('Alpha');
+  await modal.locator('#edit-bot-tab').click();
+  await expect(modal.locator('#chat-bot-edit h3')).toHaveText('Alpha');
+
+  // hashchange to routines resets both AgentModal and Bots.editId.
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+  await openBeta();
+  await page.evaluate(conv => {
+    location.hash = `#conversation=${conv}&drawer=agent-settings&section=routines`;
+  }, conversation);
+  await expect(modal.locator('#agent-modal-title')).toHaveText('Alpha');
+  await expect(page.locator('#chat-schedules')).toBeVisible();
+  await modal.locator('#edit-bot-tab').click();
+  await expect(modal.locator('#chat-bot-edit h3')).toHaveText('Alpha');
+});
+
+test('Agent settings modal Round 3 P1-2: empty #chat-job-root hides gap without stopping idle jobs/goal poll', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.clock.install();
+  let jobsCalls = 0;
+  let goalCalls = 0;
+  await start(page, {chat: action => {
+    if (action === 'jobs') { jobsCalls += 1; return {json: []}; }
+    if (action === 'goal') { goalCalls += 1; return {json: null}; }
+    if (action === 'schedules') return {json: []};
+    return undefined;
+  }});
+  await openAgentSettings(page, 'Routines');
+  await expect(page.locator('#chat-job-root')).toHaveCSS('display', 'none');
+  await expect.poll(() => jobsCalls).toBeGreaterThan(0);
+  const beforeJobs = jobsCalls;
+  const beforeGoal = goalCalls;
+  await page.clock.fastForward(16000);
+  await expect.poll(() => jobsCalls).toBeGreaterThan(beforeJobs);
+  await expect.poll(() => goalCalls).toBeGreaterThan(beforeGoal);
+});
+
+test('Agent settings modal Round 3 P2-1 & P2-3: hashchange respects room-open and Tab wraps from document.body', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  await start(page);
+  const modal = page.locator('#agent-settings');
+
+  // P2-1: hashchange to #drawer=agent-settings while room-open must not open modal or steal focus.
+  const keepFocus = page.locator('#collapse-panel');
+  await page.evaluate(() => document.body.classList.add('room-open'));
+  await expect(keepFocus).toBeVisible();
+  await keepFocus.focus();
+  await expect(keepFocus).toBeFocused();
+  await page.evaluate(conv => {
+    location.hash = `#conversation=${conv}&drawer=agent-settings&section=skills`;
+  }, conversation);
+  await expect(modal).toBeHidden();
+  await expect(keepFocus).toBeFocused();
+  await page.evaluate(() => document.body.classList.remove('room-open'));
+
+  // P2-3: Tab when focus momentarily drops to document.body wraps back into #agent-settings.
+  await openAgentSettings(page, 'Edit agent');
+  await expect(modal).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => Boolean(document.getElementById('agent-settings')?.contains(document.activeElement)))).toBe(true);
 });

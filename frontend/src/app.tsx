@@ -33,7 +33,7 @@ import {ChatStage} from './app/chat-stage';
 import {useActivityView, useChatCommands, useMountControllers} from './app/controllers';
 import {AppDrawers} from './app/drawers';
 import {NavigationRail} from './app/rail';
-import {extensionPages, PEOPLE_TABS, resolveShellCaps, useBodyClass, useIsAssistantBot, type Options, type PanelState, type PanelViewKey} from './app/shell';
+import {extensionPages, isNonBotView, PEOPLE_TABS, resolveShellCaps, useBodyClass, useIsAssistantBot, type AgentSection, type Options, type PanelState} from './app/shell';
 import {readSavedPanelWidth, SidePanel} from './app/side-panel';
 import {buildCompanyPages, useAssistantPanel, useDrawerNavigation, usePanelEvents, useShellPolicies} from './app/use-shell-sync';
 
@@ -57,17 +57,14 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const {commandPages, drawers, rails, approvalRoutes, settingsNotices, companyTabs, companyTab, railTabs, peopleTabs} = caps;
   const [panel, setPanel] = useState<PanelState>('');
   const [panelWidth, setPanelWidth] = useState<number | null>(() => readSavedPanelWidth());
-  const [simplePanel, setSimplePanel] = useState<PanelViewKey | null>(null);
-  const [panelView, setPanelView] = useState<PanelViewKey>('computer');
-  // The owner (2026-11-02): one tabbed agent panel in both modes: Computer, Routines, Skills and Edit agent.
-  const shownPanelView = simple ? simplePanel || 'computer' : panelView;
-  const showPanelView = (view: PanelViewKey) => simple ? setSimplePanel(view) : setPanelView(view);
+  const [simplePanelOpen, setSimplePanelOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [alertUnread, setAlertUnread] = useState(0);
   const [serviceUnavailable, setServiceUnavailable] = useState(false);
   // Manage computer (status, network, maintenance) is a closed section under the panel's screen.
   const [manageOpen, setManageOpen] = useState(false);
   const opener = useRef<Element | null>(null);
+  const pendingBotActionRef = useRef<string | null>(null);
   const desktop = shell.desktop;
   const canOpenDesktop = desktop.provisioned && desktop.configured && !desktop.locked_down;
   const filesAvailable = Boolean(member && shell.chat && desktop.configured && !desktop.locked_down);
@@ -77,8 +74,8 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const chosenView = useRailView();
   useEffect(() => subscribeServiceHealth(setServiceUnavailable), []);
 
-  const nav = useDrawerNavigation({data, initial, caps, opener, setExpanded});
-  const {drawer, setDrawer, accountPage, setAccountPage, tab, setTab, extensionDrawer, open, close, toggleDrawer, crumbList} = nav;
+  const nav = useDrawerNavigation({data, initial, caps, opener, pendingBotActionRef, setExpanded});
+  const {drawer, drawerRef, setDrawer, accountPage, setAccountPage, agentSection, setAgentSection, tab, setTab, extensionDrawer, open, close, toggleDrawer, crumbList} = nav;
   useActivityView(drawer);
   useMountControllers({data, options, canOpenDesktop, drawers, rails, drawer, tab, onSetTab: setTab, onOpen: open, onSetExpanded: setExpanded});
 
@@ -107,7 +104,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const shownName = member?.display_name && member.display_name.trim().toLowerCase() !== data.account.email.trim().toLowerCase()
     ? member.display_name : emailName;
   const assistantsOn = Boolean(shell.admin_assistant || rails.length);
-  const {assistantOpen, assistantView, setAssistantView} = useAssistantPanel(simple, phone, setSimplePanel, setPanel);
+  const {assistantOpen, assistantView, setAssistantView} = useAssistantPanel(simple, phone, setSimplePanelOpen, setPanel);
   const assistantBot = useIsAssistantBot(Boolean(shell.assistant_bots));
   const [computerPulse, setComputerPulse] = useState(0);
   const desktopInPane = Boolean(shell.chat && !panes.popout && panes.shown.some(pane => pane.kind === 'desktop'));
@@ -116,7 +113,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     const entered = desktopInPane && !wasDesktopInPane.current;
     wasDesktopInPane.current = desktopInPane;
     if (entered) {
-      if (simple) setSimplePanel(null);
+      if (simple) setSimplePanelOpen(false);
       else setPanel(prev => (prev === 'panel-shown' ? '' : prev));
     }
   }, [desktopInPane, simple]);
@@ -124,33 +121,64 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const openComputer = (pulse = false) => {
     setDrawer(null);
     if (!desktopInPane || !pulse) {
-      if (simple) setSimplePanel('computer');
-      else { setPanelView('computer'); setPanel('panel-shown'); }
+      if (simple) setSimplePanelOpen(true);
+      else setPanel('panel-shown');
     }
     if (pulse) setComputerPulse(count => count + 1);
     requestAnimationFrame(() => document.getElementById(desktopInPane && pulse ? 'screen' : 'computer')?.scrollIntoView({block: 'nearest'}));
   };
-  const skillUpdates = usePanelEvents({simple, setSimplePanel, setPanelView, setPanel, setDrawer, setManageOpen, showPanelView, openComputer});
+  const openAgentSettings = (section: AgentSection = 'edit', nextOpener?: Element | null) => {
+    if (!shell.chat) {
+      if (simple) setSimplePanelOpen(true);
+      else setPanel('panel-shown');
+      return;
+    }
+    if (isNonBotView()) return;
+    const cur = nextOpener ?? document.activeElement;
+    if (cur && cur !== document.body && !document.getElementById('agent-settings')?.contains(cur)) opener.current = cur;
+    setAgentSection(section);
+    setDrawer('agent-settings');
+  };
+  const toggleAgentSettings = (nextOpener?: Element | null) => {
+    if (drawer === 'agent-settings') { close(true); return; }
+    openAgentSettings('edit', nextOpener);
+  };
+  const skillUpdates = usePanelEvents({chatEnabled: shell.chat, drawerRef, opener, pendingBotActionRef, setAgentSection, setDrawer, setManageOpen, openComputer});
   useChatCommands({shell, member, simple, phone, menuFolds, filesAvailable, commandPages, opener, openFiles, openComputer, crumbList, setAccountPage, setDrawer});
 
   // The company pages have no bot in view, so the chip hides there; rooms and assistants hide it in the chip.
   const companyPage = drawer === 'settings' || extensionDrawer(drawer) || drawer === 'activity';
-  const computerChip = <ComputerChip csrf={csrf} hidden={companyPage} onOpen={() => openComputer(canOpenDesktop)}/>;
+  const roomOpen = useBodyClass('room-open');
+  const extensionAssistantOpen = useBodyClass('extension-assistant-open');
+  useEffect(() => {
+    if ((roomOpen || assistantOpen || extensionAssistantOpen) && drawer === 'agent-settings') {
+      setDrawer(null);
+    }
+  }, [roomOpen, assistantOpen, extensionAssistantOpen, drawer]);
+  const showComputerFallback = Boolean(member && !filesAvailable && !companyPage && !roomOpen && !assistantOpen && !extensionAssistantOpen);
+  const showComputer = filesAvailable || showComputerFallback;
+  const fallbackComputerTitle = desktop.locked_down ? 'Cloud computer unavailable'
+    : !desktop.configured ? 'Cloud computer not set up' : 'Cloud computer';
+  const computerChip = filesAvailable
+    ? <ComputerChip csrf={csrf} hidden={companyPage} onOpen={() => openComputer(canOpenDesktop)}/>
+    : showComputerFallback
+      ? <span className="computer-chip-place">
+          <button type="button" id="computer-open" className="computer-chip computer-chip-open"
+            title={fallbackComputerTitle} aria-label="Show cloud computer" onClick={() => openComputer(false)}>
+            <span className="computer-chip-icon" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" focusable="false">
+                <rect x="1.25" y="2.25" width="13.5" height="9" rx="1.5"/><path d="M8 11.25v2.5M5 14h6"/></svg>
+            </span>
+            <span className="computer-chip-text" aria-hidden="true">Computer</span>
+          </button>
+        </span>
+      : null;
   // Owner, 2026-11-14: with a mouse the strip stays beside split panes, so split panes keep
   // the float and drop the top bar too; a touch screen, whose rail is a sheet, and a popped-out pane keep both.
-  const roomOpen = useBodyClass('room-open');
   const fineHover = useMediaQuery(FINE_HOVER_QUERY);
   const splitTopBar = !!(panes.shown.length && shell.chat) && (!!panes.popout || !fineHover);
   const headerControls = phone || roomOpen || assistantOpen || splitTopBar;
   const statusPills = <StatusPills onOpen={kind => { if (kind === 'app') open('apps'); else { open('account'); setAccountPage(reachPage(kind)); } }}/>;
-  const togglePanel = () => simple ? (simplePanel ? setSimplePanel(null) : openComputer())
-    : setPanel(prev => {
-      if (prev === 'panel-hidden') return 'panel-shown';
-      if (prev === 'panel-shown') return 'panel-hidden';
-      const el = document.getElementById('panel');
-      const openNow = !!el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden';
-      return openNow ? 'panel-hidden' : 'panel-shown';
-    });
 
   const companyPages = useMemo(() => buildCompanyPages(shell, companyTabs, railTabs, setTab, open), [shell, companyTabs, railTabs, setTab, open]);
   return <>
@@ -162,12 +190,12 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     {member && data.announcements && <Announcements key={data.announcements.context} config={data.announcements} csrf={options.csrf}/>}
     <UpdateNotices/>
     <TopBar onAbout={member ? () => { opener.current = document.activeElement; setAccountPage('help'); setDrawer('account'); } : undefined} organization={organization} logoUrl={member?.logo_url} lost={serviceUnavailable} rooms={Boolean(shell.rooms)}
-      computer={filesAvailable && phone ? computerChip : undefined}
+      computer={showComputer && (phone || !shell.chat) ? computerChip : undefined}
       companyPages={companyPages}
       account={<AccountMenu name={shownName} email={data.account.email} logoutUrl={data.account.logout_url} privacyUrl={data.account.privacy_url} csrf={csrf}
         pages={extensionPages().filter(page => page.menu).map(page => ({id: page.id, name: page.name}))}
         onOpen={page => { if (!page) { open('account'); return; } opener.current = document.getElementById('account-button'); setAccountPage(page); setDrawer('account'); }}/>}/>
-    <div className={'app' + (simple ? simplePanel ? ' panel-shown' : ' panel-hidden' : panel ? ' ' + panel : '') + (drawer ? ' drawer-open' : '') + (panes.shown.length && shell.chat ? ' split' : '') + (desktopInPane ? ' desktop-in-pane' : '') + (panes.shown.some(pane => pane.kind === 'skill') ? ' skill-beside' : '') + (splitTopBar ? ' split-top-bar' : '') + (panes.popout && shell.chat ? ' popout' : '') + (filesRail ? ' files-view' : '')} id="app"
+    <div className={'app' + (simple ? simplePanelOpen ? ' panel-shown' : ' panel-hidden' : panel ? ' ' + panel : '') + (drawer ? ' drawer-open' : '') + (!shell.chat ? ' chat-disabled' : '') + (panes.shown.length && shell.chat ? ' split' : '') + (desktopInPane ? ' desktop-in-pane' : '') + (splitTopBar ? ' split-top-bar' : '') + (panes.popout && shell.chat ? ' popout' : '') + (filesRail ? ' files-view' : '')} id="app"
       style={(panes.shown.length && shell.chat) || panelWidth ? {
         ...(panes.shown.length && shell.chat ? {['--pane-columns' as string]: panes.paneColumns} : {}),
         ...(panelWidth ? {['--panel-w' as string]: `${panelWidth}px`} : {}),
@@ -179,23 +207,27 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         railTabs={railTabs} drawers={drawers} rails={rails} alertUnread={alertUnread}
         onOpen={open} onToggleDrawer={toggleDrawer} onClose={close} onSetTab={setTab} onOpenFiles={openFiles}/>
       <ChatStage shell={shell} member={member} organization={organization} phone={phone} simple={simple}
-        simplePanel={simplePanel} panel={panel} roomOpen={roomOpen} assistantOpen={assistantOpen}
-        headerControls={headerControls} filesAvailable={filesAvailable} computerChip={computerChip}
+        agentSettingsOpen={drawer === 'agent-settings'} roomOpen={roomOpen} assistantOpen={assistantOpen}
+        extensionAssistantOpen={extensionAssistantOpen}
+        headerControls={headerControls} showComputer={showComputer} computerChip={computerChip}
+        skillUpdates={skillUpdates}
         statusPills={statusPills} approvalRoutes={approvalRoutes} rails={rails}
-        onShowPanel={() => simple ? setSimplePanel('computer') : setPanel('panel-shown')} onTogglePanel={togglePanel}/>
-      {shell.chat && <Panes state={panes} csrf={csrf} choices={{activity: Boolean(shell.activity), files: filesAvailable, desktop: Boolean(member && desktop.configured && !desktop.locked_down),
+        onShowPanel={() => simple ? setSimplePanelOpen(true) : setPanel('panel-shown')}
+        onOpenAgentSettings={openAgentSettings} onToggleAgentSettings={toggleAgentSettings}/>
+      {shell.chat && <Panes state={panes} csrf={csrf} choices={{activity: Boolean(shell.activity), files: filesAvailable, desktop: Boolean(member && desktop.configured && !desktop.locked_down), member: Boolean(member),
         rooms: ((snapshots.rooms as {rooms?: {id: string; name: string; joined?: boolean}[]} | undefined)?.rooms || []).filter(room => room.joined).map(room => ({id: room.id, name: room.name}))}}/>}
-      <SidePanel data={data} csrf={csrf} simplePanel={simplePanel} shownPanelView={shownPanelView}
+      <SidePanel data={data} csrf={csrf}
         panelWidth={panelWidth} onResizePanel={setPanelWidth} expanded={expanded} onSetExpanded={setExpanded}
         computerPulse={computerPulse}
         manageOpen={manageOpen} onSetManageOpen={setManageOpen} assistantsOn={assistantsOn}
         assistantOpen={assistantOpen} assistantView={assistantView} onSetAssistantView={setAssistantView}
-        assistantBot={assistantBot} roomOpen={roomOpen} skillUpdates={skillUpdates}
-        onShowPanelView={showPanelView} onHidePanel={() => simple ? setSimplePanel(null) : setPanel('panel-hidden')}/>
+        roomOpen={roomOpen} extensionAssistantOpen={extensionAssistantOpen} skillUpdates={skillUpdates}
+        onOpenAgentSettings={openAgentSettings} onHidePanel={() => simple ? setSimplePanelOpen(false) : setPanel('panel-hidden')}/>
       <AppDrawers data={data} csrf={csrf} drawer={drawer} tab={tab} accountPage={accountPage}
+        agentSection={agentSection} assistantBot={assistantBot} skillUpdates={skillUpdates}
         peopleTabs={peopleTabs} peoplePage={peoplePage} shownTabs={shownTabs} railTabs={railTabs}
         drawers={drawers} approvalRoutes={approvalRoutes} settingsNotices={settingsNotices}
-        onSetDrawer={setDrawer} onSetTab={setTab} onSetAccountPage={setAccountPage}
+        onSetDrawer={setDrawer} onSetTab={setTab} onSetAccountPage={setAccountPage} onSetAgentSection={setAgentSection}
         onClose={close} onUnreadChange={setAlertUnread}/>
       <dialog id="mobile-navigation" aria-label="Navigation"></dialog>
     </div>

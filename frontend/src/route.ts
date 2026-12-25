@@ -10,7 +10,7 @@ import {registeredEntries} from './slots';
 /* docs/editions.md: the open drawers and Admin tabs. An extension adds a Company page (slot `shell.drawer`) or an Admin
  * tab (slot `settings.tab`) under the identifier of its entry, and an Account page (slot `account.page`) may name the old
  * drawers that open it; the open edition has no such name. */
-export const DRAWERS = ['connectors', 'account', 'apps', 'alerts', 'chat-bots', 'settings', 'activity'] as const;
+export const DRAWERS = ['connectors', 'account', 'agent-settings', 'apps', 'alerts', 'chat-bots', 'settings', 'activity'] as const;
 export const TABS = ['overview', 'models', 'voice', 'connectors', 'skills', 'network', 'people', 'groups', 'activity', 'security'] as const;
 export type Drawer = typeof DRAWERS[number] | (string & {});
 export type Tab = typeof TABS[number] | (string & {});

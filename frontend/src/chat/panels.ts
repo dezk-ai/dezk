@@ -91,7 +91,14 @@ export function mountChatPanels(ctx: ChatContext) {
 
   const schedules = page.schedules || null;
   const routinesView = schedules && mountRoutines(schedules, {
-    add: () => { composer.setDraft('Every weekday at 9:00, wake up and '); composer.focus(); },
+    add: () => {
+      composer.setDraft('Every weekday at 9:00, wake up and ');
+      window.dispatchEvent(new CustomEvent('platform:close-drawer'));
+      requestAnimationFrame(() => {
+        composer.showNotice('Routines are made by asking the agent. Finish the request in the message box and send it.');
+        composer.focus();
+      });
+    },
     cancel: async (owner, id) => {
       if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
       const attempt = state.epoch;
@@ -184,21 +191,32 @@ export function mountChatPanels(ctx: ChatContext) {
     jobsShown = {owner, items: Array.isArray(items) ? items as Job[] : jobsShown.items, goal: isGoal(goal) ? goal : null};
     jobsView.update(owner, jobsShown.items, jobsShown.goal);
     publishGoal(owner, jobsShown.goal);
+    const jobsShownEl = () => Boolean(jobsRoot && !jobsRoot.hidden && jobsRoot.style.display !== 'none');
     const wait = jobsShown.items.some(unended) ? JOBS_READ_MS : JOBS_IDLE_READ_MS;
     const again = () => {
       // A hidden section is read again when it comes into view.
-      if (attempt !== state.epoch || state.stopped || serial !== jobRead || !jobsVisible) return;
+      if (attempt !== state.epoch || state.stopped || serial !== jobRead || !jobsVisible || !jobsShownEl()) return;
       if (document.hidden) jobTimer = window.setTimeout(again, wait);
       else void refreshJobs(attempt);
     };
     jobTimer = window.setTimeout(again, wait);
   }
-  if (jobsRoot) new IntersectionObserver((entries, observer) => {
-    if (state.stopped) return observer.disconnect();
-    const shown = entries[entries.length - 1].isIntersecting;
-    if (shown && !jobsVisible) void refreshJobs(state.epoch);
-    jobsVisible = shown;
-  }).observe(jobsRoot);
+  if (jobsRoot) {
+    const parent = jobsRoot.parentElement;
+    let parentVisible = false, rootVisible = false;
+    const observer = new IntersectionObserver(entries => {
+      if (state.stopped) return observer.disconnect();
+      for (const entry of entries) {
+        if (entry.target === jobsRoot) rootVisible = entry.isIntersecting;
+        else if (entry.target === parent) parentVisible = entry.isIntersecting;
+      }
+      const shown = (parentVisible || rootVisible) && !jobsRoot.hidden && jobsRoot.style.display !== 'none';
+      if (shown && !jobsVisible) void refreshJobs(state.epoch);
+      jobsVisible = shown;
+    });
+    observer.observe(jobsRoot);
+    if (parent && parent !== jobsRoot) observer.observe(parent);
+  }
 
   async function refreshSchedules(attempt: number) {
     void refreshJobs(attempt);
