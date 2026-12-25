@@ -782,7 +782,9 @@ class OpenAIAPIPresentationTests(TestCase):
         self.assertEqual(responses_wire['input'][0]['content'],
                          [{'type': 'input_image', 'image_url': url}, {'type': 'input_text', 'text': 'What is this?'}])
         self.assertEqual(image_count(responses_wire), 1)
-        self.assertTrue(encode_context(responses_wire))
+        responses_encoded = encode_context(responses_wire)
+        self.assertIn(b'data:image/png;sha256:', responses_encoded)
+        self.assertNotIn(url.encode(), responses_encoded)
         # A tool result's images follow every result of its round, in a user message that names the call.
         first, second = str(uuid4()), str(uuid4())
         looked = {'instructions': 'Host.', 'tools': [TOOL], 'messages': [
