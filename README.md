@@ -15,7 +15,7 @@ The agent loop runs on the host, outside the member's computer, so an agent keep
 Dezk Community Edition is the open edition of Dezk, under the Apache License 2.0.
 A commercial edition adds plugins for compliance, scale and integration with company systems on the same core.
 
-![Dezk Community workspace with agents, tool calls, and a member microVM computer](docs/assets/dezk-workspace.png)
+![A conversation with an agent about vendor renewals, beside the live desktop of the member's own computer](docs/assets/dezk-workspace.png)
 
 <a id="install"></a>
 <a id="requirements"></a>
