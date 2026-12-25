@@ -73,7 +73,7 @@ function usePaneRoom() {
 /** The panes of this page and the route that carries them. */
 export function usePanes() {
   const [panes, setPanesState] = useState<PaneSpec[]>(() => parseRoute(location.hash).panes.map(parsePane)
-    .filter((pane): pane is PaneSpec => pane !== null));
+    .filter((pane): pane is PaneSpec => pane !== null && pane.kind !== 'diagram'));
   const looked = useRef<number[]>([]);
   const [popped, setPopped] = useState<string[]>([]);
   const room = usePaneRoom();

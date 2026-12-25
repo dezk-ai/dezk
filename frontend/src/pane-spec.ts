@@ -13,7 +13,7 @@ const PATH = /^[^\u0000-\u001f\u007f]{1,512}$/;
 const ROOM_FILE = /^[^\u0000-\u001f\u007f/\\]{1,120}$/;
 // A skill name of the install catalog or of the member's computer; an empty personal name is a new skill.
 const SKILL = /^(platform|company|personal):([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
-const DIAGRAM = /^d\d+$/;
+const DIAGRAM = /^d\d{1,6}$/;
 export const MARK_SECONDS = 10;
 
 /** `file:<path>`, `file:<path>@<message>:<file>` (held on one version), `version:<message>:<file>`,

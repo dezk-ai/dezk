@@ -28,7 +28,7 @@ export type Route = {conversation: string | null; drawer: Drawer | null; tab: Ta
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SECTION = /^[a-z][a-z-]{0,31}$/;
-const PANE = /^(empty|activity|desktop|files|diagram:d\d+|(room|app|page):[0-9a-f-]{36}|steps(:[0-9a-f-]{36})?|(version|attachment):[0-9a-f-]{36}:[0-9a-f-]{36}|file:[^\u0000-\u001f\u007f]{1,600}|roomfile:[0-9a-f-]{36}:[^\u0000-\u001f\u007f/\\]{1,120})$/;
+const PANE = /^(empty|activity|desktop|files|diagram:d\d{1,6}|(room|app|page):[0-9a-f-]{36}|steps(:[0-9a-f-]{36})?|(version|attachment):[0-9a-f-]{36}:[0-9a-f-]{36}|file:[^\u0000-\u001f\u007f]{1,600}|roomfile:[0-9a-f-]{36}:[^\u0000-\u001f\u007f/\\]{1,120})$/;
 // A moment is Unix seconds with at most three decimals, from 2001 to 2286.
 const AT = /^[1-9][0-9]{8,9}(\.[0-9]{1,3})?$/;
 const momentOf = (value: string | null) => value && AT.test(value) ? Number(value) : null;
