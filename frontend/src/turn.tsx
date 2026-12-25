@@ -142,7 +142,7 @@ function ActionButton({children, action, offline}: {children: ReactNode; action:
     try { await action(); } catch {
       const msg = 'We couldn\u2019t confirm that. Refresh the page to see whether it worked before trying again.';
       setError(msg);
-      showToast(msg, {tone: 'error', dedupeKey: 'turn-action'});
+      showToast(msg, {tone: 'error', dedupeKey: 'turn-action', announce: false});
     }
     finally { pending.current = false; setBusy(false); }
   }}>{children}</button>{error && <p role="alert">{error}</p>}</>;

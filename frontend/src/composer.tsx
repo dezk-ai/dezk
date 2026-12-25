@@ -88,7 +88,7 @@ export function NewChatButton() {
 const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCreate: boolean; running?: RunningTurn}>(({actions, disabled, canCreate, running = null}, ref) => {
   const offline = useServiceUnavailable();
   const {value: modelPicker, busy: modelBusy, error: modelError, pick: pickModel, pending: modelPending} = useCurrentModelPicker();
-  useEffect(() => { if (modelError) showToast(modelError, {tone: 'error', dedupeKey: 'model-picker'}); }, [modelError]);
+  useEffect(() => { if (modelError) showToast(modelError, {tone: 'error', dedupeKey: 'model-picker', announce: false}); }, [modelError]);
   const [text, setText] = useState(''), [busy, setBusy] = useState(false), [creating, setCreating] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);

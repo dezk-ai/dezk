@@ -35,7 +35,7 @@ export const readAloudState = {
   companyVoiceName: '',
   companyVoiceChoices: [] as string[],
   // The plain sentence of the last reading that failed, shown beside its Listen control (and as a toast for provider TTS errors).
-  problem: null as {key: string; text: string; id: number; provider?: boolean} | null,
+  problem: null as {key: string; text: string} | null,
   // The automatic replies of the open conversation, in the order they completed, and the one that is spoken now.
   queue: [] as Reply[],
   automatic: null as Reply | null,
@@ -59,18 +59,11 @@ export const readAloudState = {
 };
 
 let version = 0;
-let problemSeq = 0;
 const listeners = new Set<() => void>();
 
 export function reportReadAloudProblem(key: string, text: string, provider = false) {
-  readAloudState.problem = {key, text, id: ++problemSeq, provider};
+  readAloudState.problem = {key, text};
   if (provider) showToast(text, {tone: 'error', dedupeKey: 'tts'});
-  changed();
-}
-
-export function clearReadAloudProblem() {
-  if (!readAloudState.problem) return;
-  readAloudState.problem = null;
   changed();
 }
 let cachedPrefsKey = '';

@@ -2,14 +2,12 @@ import {dismissToast, useToasts} from './toast';
 
 export function ToastStack() {
   const toasts = useToasts();
-  if (!toasts.length) return null;
-  return <div id="app-toast-stack" className="app-toast-stack" aria-live="polite">
+  return <div id="app-toast-stack" className="app-toast-stack">
     {toasts.map(item => (
       <div
         key={item.id}
         className={'app-toast app-toast-' + item.tone}
-        role="status"
-        aria-live={item.tone === 'error' ? 'assertive' : 'polite'}
+        role={item.announce ? (item.tone === 'error' ? 'alert' : 'status') : undefined}
       >
         <span className="app-toast-dot" aria-hidden="true"/>
         <span className="app-toast-text">{item.text}</span>

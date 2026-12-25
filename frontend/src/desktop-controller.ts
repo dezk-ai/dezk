@@ -195,7 +195,7 @@ export function startDesktop(page: DesktopPage) {
     announce(message, phase) { ctx.dispatch({type: 'ANNOUNCE', status: message, ...(phase ? {phase} : {})}); },
     failure(message) {
       ctx.dispatch({type: 'FAILURE', error: message});
-      showToast(message, {tone: 'error', dedupeKey: 'desktop'});
+      showToast(message, {tone: 'error', dedupeKey: 'desktop', announce: false});
     },
     note(message) { ctx.dispatch({type: 'NOTE', note: message}); },
     clearFailure() { ctx.dispatch({type: 'CLEAR_FAILURE'}); },

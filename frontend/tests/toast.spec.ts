@@ -8,12 +8,12 @@ test('toast store handles tones, dedupeKey, identical text, max-3 cap, and dismi
 
   const id1 = showToast('TTS failed', {tone: 'error', durationMs: 0, dedupeKey: 'tts'});
   expect(getToasts()).toHaveLength(1);
-  expect(getToasts()[0]).toMatchObject({id: id1, text: 'TTS failed', tone: 'error', dedupeKey: 'tts'});
+  expect(getToasts()[0]).toMatchObject({id: id1, text: 'TTS failed', tone: 'error', dedupeKey: 'tts', announce: true});
 
   // Same dedupeKey replaces in-place instead of duplicating.
-  const id2 = showToast('TTS returned 503', {tone: 'error', durationMs: 0, dedupeKey: 'tts'});
+  const id2 = showToast('TTS returned 503', {tone: 'error', durationMs: 0, dedupeKey: 'tts', announce: false});
   expect(getToasts()).toHaveLength(1);
-  expect(getToasts()[0]).toMatchObject({id: id2, text: 'TTS returned 503', tone: 'error'});
+  expect(getToasts()[0]).toMatchObject({id: id2, text: 'TTS returned 503', tone: 'error', announce: false});
 
   // Identical tone + text deduplicates without a dedupeKey.
   showToast('Network blip', {tone: 'warn', durationMs: 0});

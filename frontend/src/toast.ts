@@ -9,12 +9,14 @@ export type ToastItem = {
   tone: ToastTone;
   durationMs: number;
   dedupeKey?: string;
+  announce: boolean;
 };
 
 export type ToastOptions = {
   tone?: ToastTone;
   durationMs?: number;
   dedupeKey?: string;
+  announce?: boolean;
 };
 
 const MAX_TOASTS = 3;
@@ -65,8 +67,9 @@ export function showToast(rawText: string, options: ToastOptions = {}): number {
   const tone: ToastTone = options.tone ?? 'error';
   const durationMs = options.durationMs ?? (tone === 'error' ? 6000 : 4500);
   const dedupeKey = options.dedupeKey;
+  const announce = options.announce !== false;
   const id = ++seq;
-  const entry: ToastItem = {id, text, tone, durationMs, ...(dedupeKey !== undefined ? {dedupeKey} : {})};
+  const entry: ToastItem = {id, text, tone, durationMs, announce, ...(dedupeKey !== undefined ? {dedupeKey} : {})};
 
   const matchIndex = items.findIndex(existing =>
     dedupeKey !== undefined ? existing.dedupeKey === dedupeKey : existing.tone === tone && existing.text === text);
