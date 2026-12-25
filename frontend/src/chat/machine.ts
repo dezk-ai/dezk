@@ -33,10 +33,11 @@ export type StreamState = {
   resubscribing: boolean;
 };
 
-export type SubmissionPhase = 'idle' | 'uploading' | 'admitting' | 'stopping';
+export type SubmissionPhase = 'idle' | 'uploading' | 'admitting';
 
 export type SubmissionState = {
   phase: SubmissionPhase;
+  stopping: boolean;
   activeRequest: string | null;
   admittingRequests: ReadonlySet<string>;
 };
@@ -93,7 +94,7 @@ export function createChatMachineState(): ChatMachineState {
     startup: 'idle',
     bot: {status: 'loading', hintBotId: null},
     stream: {phase: 'idle', epoch: 0, failures: 0, reconciling: false, resubscribing: false},
-    submission: {phase: 'idle', activeRequest: null, admittingRequests: new Set()},
+    submission: {phase: 'idle', stopping: false, activeRequest: null, admittingRequests: new Set()},
     choice: 0,
     followed: 0,
     selectingBot: null,
@@ -235,18 +236,13 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
     case 'STREAM_RECONCILE_START': {
       if (event.epoch !== state.epoch) return state;
       const canResubscribe = event.stalled && state.stream.phase !== 'stopped';
-      const nextPhase = state.stream.phase === 'stopped'
-        ? 'stopped'
-        : canResubscribe || state.stream.resubscribing
-          ? 'resubscribing'
-          : 'reconciling';
       return {
         ...state,
         stream: {
           ...state.stream,
           reconciling: true,
           resubscribing: state.stream.resubscribing || canResubscribe,
-          phase: nextPhase,
+          phase: canResubscribe ? 'resubscribing' : state.stream.phase,
         },
       };
     }
@@ -257,7 +253,6 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
         stream: {
           ...state.stream,
           reconciling: false,
-          phase: state.stream.phase === 'reconciling' ? 'streaming' : state.stream.phase,
         },
       };
     case 'STREAM_BACKOFF':
@@ -300,6 +295,7 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
       return {
         ...state,
         submission: {
+          ...state.submission,
           phase: 'admitting',
           activeRequest: event.request,
           admittingRequests: next,
@@ -326,6 +322,7 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
       return {
         ...state,
         submission: {
+          ...state.submission,
           phase: clearActive && state.submission.phase === 'admitting' ? 'idle' : state.submission.phase,
           activeRequest: clearActive ? null : state.submission.activeRequest,
           admittingRequests: next,
@@ -335,13 +332,13 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
     case 'STOP_RUN_START':
       return {
         ...state,
-        submission: {...state.submission, phase: 'stopping'},
+        submission: {...state.submission, stopping: true},
       };
     case 'STOP_RUN_END':
-      if (state.submission.phase !== 'stopping') return state;
+      if (!state.submission.stopping) return state;
       return {
         ...state,
-        submission: {...state.submission, phase: 'idle'},
+        submission: {...state.submission, stopping: false},
       };
     case 'SHUTDOWN': {
       if (state.stopped) return state;
@@ -352,7 +349,7 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
         epoch,
         startup: state.startup === 'ready' ? 'ready' : 'unavailable',
         stream: {phase: 'stopped', epoch, failures: 0, reconciling: false, resubscribing: false},
-        submission: {phase: 'idle', activeRequest: null, admittingRequests: new Set()},
+        submission: {phase: 'idle', stopping: false, activeRequest: null, admittingRequests: new Set()},
         selectingBot: null,
       };
     }

@@ -214,7 +214,6 @@ export function createStreamController(ctx: ChatContext) {
           ctx.cache.deleteConversation(owner);
           if (isConversationEpochActive(state.machine, attempt, state.conversation, owner) && storage.missingLongEnough(owner)) {
             state.resumeToken = '';
-            state.dispatch({type: 'STREAM_STOPPED', epoch: attempt});
             status('Unavailable');
             failure('This conversation is no longer available. Choose another conversation or start a new one.');
           }

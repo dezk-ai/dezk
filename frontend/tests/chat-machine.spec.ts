@@ -104,13 +104,13 @@ test('stream phase transitions are strictly epoch-guarded across conversation sw
   s = chatMachineReducer(s, {type: 'STREAM_RESUBSCRIBE_CONSUMED', epoch: epoch1});
   expect(s.stream.phase).toBe('connecting');
 
-  // Reconcile (non-stalled vs stalled).
+  // Reconcile (non-stalled vs stalled). Non-stalled preserves the underlying stream phase.
   s = chatMachineReducer(s, {type: 'STREAM_RECONCILE_START', epoch: epoch1, stalled: false});
   expect(isStreamReconciling(s)).toBe(true);
-  expect(s.stream.phase).toBe('reconciling');
+  expect(s.stream.phase).toBe('connecting');
   s = chatMachineReducer(s, {type: 'STREAM_RECONCILE_END', epoch: epoch1});
   expect(isStreamReconciling(s)).toBe(false);
-  expect(s.stream.phase).toBe('streaming');
+  expect(s.stream.phase).toBe('connecting');
 
   s = chatMachineReducer(s, {type: 'STREAM_RECONCILE_START', epoch: epoch1, stalled: true});
   expect(isStreamReconciling(s)).toBe(true);
@@ -177,10 +177,14 @@ test('submission tracks foreground phase while preserving background admittingRe
   s = chatMachineReducer(s, {type: 'ADMISSION_FINISH', request: 'req-2'});
   expect(isAdmittingRequest(s, 'req-2')).toBe(false);
 
+  // STOP_RUN_START / STOP_RUN_END toggle stopping without clobbering active admission phase.
+  s = chatMachineReducer(s, {type: 'ADMISSION_START', request: 'req-stop'});
   s = chatMachineReducer(s, {type: 'STOP_RUN_START'});
-  expect(s.submission.phase).toBe('stopping');
+  expect(s.submission).toMatchObject({phase: 'admitting', stopping: true, activeRequest: 'req-stop'});
   s = chatMachineReducer(s, {type: 'STOP_RUN_END'});
-  expect(s.submission.phase).toBe('idle');
+  expect(s.submission).toMatchObject({phase: 'admitting', stopping: false, activeRequest: 'req-stop'});
+  s = chatMachineReducer(s, {type: 'ADMISSION_FINISH', request: 'req-stop'});
+  expect(s.submission).toMatchObject({phase: 'idle', stopping: false, activeRequest: null});
 });
 
 test('choice and followed guards plus irreversible SHUTDOWN', () => {
