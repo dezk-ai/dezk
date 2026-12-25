@@ -220,7 +220,7 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             self.assertEqual(self.client.session[AUTH_METHOD], 'password_totp')
             self.assertNotIn(SETUP, self.client.session)
             check_account_and_signout(confirmed)
-            self.assertContains(confirmed, 'action="/"')
+            self.assertContains(confirmed, 'href="/"')
             # The first administrator of a new company goes on to the setup to-do list, once.
             operator = User.objects.create_user(username='install-operator', is_staff=True)
             _, _, secret = provision(Organization.objects.create(name='New', slug='new'),
@@ -229,7 +229,7 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             first.post(reverse('password-invitation'), {'invitation': secret, 'password': PASSWORD, 'confirm': PASSWORD})
             token = first.get(reverse('second-factor')).context['setup_token']
             enrolled = first.post(reverse('second-factor'), {'code': current_code(), 'setup': token})
-            self.assertContains(enrolled, 'action="/#drawer=settings&amp;tab=overview"')
+            self.assertContains(enrolled, 'href="/#drawer=settings&amp;tab=overview"')
             self.assertNotIn(NEXT, first.session)
             creates.pop()
 
