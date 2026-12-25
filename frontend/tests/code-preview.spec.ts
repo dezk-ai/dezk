@@ -646,7 +646,7 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     const host = document.createElement('div');
     host.appendChild(sanitizePageSnapshot(
       '<article class="pk-page"><h1>Report</h1><script>window.__xss=1</script>'
-      + '<div class="styled-box" style="border: 1px solid rgb(1, 2, 3); border-radius: 8px; grid-column: span 2; background: image-set(&quot;https://evil.test/x&quot; 1x); background-color: rgb(255, 255, 255);"></div>'
+      + '<div class="styled-box" style="border: 1px solid rgb(1, 2, 3); border-radius: 8px; grid-column: span 2; --pk-bar: 42%; background: image-set(&quot;https://evil.test/x&quot; 1x); background-color: rgb(255, 255, 255);"></div>'
       + '<a href="javascript:alert(1)" onclick="evil()">bad</a><a href="https://example.com">ok</a>'
       + '<img src="https://evil.test/track.png" alt="ext"><img src="data:image/png;base64,AA==" alt="ok">'
       + '<svg viewBox="0 0 120 40"><defs><marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0 L6 3 L0 6 z"/></marker></defs>'
@@ -668,6 +668,7 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
       borderTopWidth: styled.style.borderTopWidth,
       borderTopLeftRadius: styled.style.borderTopLeftRadius,
       gridColumnStart: styled.style.gridColumnStart,
+      pkBar: styled.style.getPropertyValue('--pk-bar').trim(),
       bgColor: styled.style.backgroundColor,
       bgImage: styled.style.backgroundImage,
     };
@@ -675,23 +676,30 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   expect(sanitizedChecks).toEqual({
     scripts: 0, foreign: 0, onclicks: 0, badLinks: 0, goodLinks: 1, imgs: [null, 'data:image/png;base64,AA=='],
     viewBox: '0 0 120 40', markerWidth: '6', markerEnd: 'url(#pkp-arr)',
-    borderTopWidth: '1px', borderTopLeftRadius: '8px', gridColumnStart: 'span 2', bgColor: 'rgb(255, 255, 255)', bgImage: '',
+    borderTopWidth: '1px', borderTopLeftRadius: '8px', gridColumnStart: 'span 2', pkBar: '42%', bgColor: 'rgb(255, 255, 255)', bgImage: '',
   });
   await frame.locator('#page').evaluate(() => {
     const s = document.createElement('style');
-    s.textContent = '.mex-probe { border: 1px solid var(--pk-line); border-bottom: none; display: grid; }';
+    s.id = '__probe-style';
+    s.textContent = 'html body .mex-probe { color: rgb(1, 2, 3); } .mex-probe { border: 1px solid var(--pk-line); border-bottom: none; display: grid; }';
     document.head.appendChild(s);
+    const probe = document.createElement('div');
+    probe.className = 'mex-probe';
+    probe.textContent = 'probe';
+    document.getElementById('page')!.appendChild(probe);
   });
   await page.evaluate(() => {
     window.print = () => {
       const root = document.getElementById('dezk-page-print-root');
       const shadowPage = root?.shadowRoot?.querySelector('#page');
+      const probe = root?.shadowRoot?.querySelector('.mex-probe') as HTMLElement | null;
       const shadowStyleText = [...(root?.shadowRoot?.querySelectorAll('style') || [])].map(el => el.textContent || '').join('\n');
       Object.assign(window, {__pagePrintState: {
         printing: document.documentElement.classList.contains('printing-page'),
         rootPresent: Boolean(shadowPage),
         title: document.title,
         bg: shadowPage ? getComputedStyle(shadowPage).getPropertyValue('--pk-bg').trim() : '',
+        probeColor: probe ? getComputedStyle(probe).color : '',
         keptCustomRule: shadowStyleText.includes('.mex-probe') && shadowStyleText.includes('border: 1px solid var(--pk-line);') && shadowStyleText.includes('border-bottom: none;'),
         leakedToHost: [...document.head.querySelectorAll('style')].some(el => (el.textContent || '').includes('.mex-probe')),
       }});
@@ -704,10 +712,14 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   });
   expect(printedOk).toBe('ok');
   expect(await page.evaluate(() => (window as any).__pagePrintState)).toMatchObject({
-    printing: true, rootPresent: true, title: 'Revenue', keptCustomRule: true, leakedToHost: false,
+    printing: true, rootPresent: true, title: 'Revenue', probeColor: 'rgb(1, 2, 3)', keptCustomRule: true, leakedToHost: false,
+  });
+  await frame.locator('#page').evaluate(() => {
+    document.getElementById('__probe-style')?.remove();
+    document.querySelector('#page .mex-probe')?.remove();
   });
   await expect(page.locator('#dezk-page-print-root, html.printing-page')).toHaveCount(0);
-  // Custom artifact CSS is sanitized fail-closed while preserving diagram grids, CSS vars, and print rules.
+  // Custom artifact CSS is sanitized fail-closed while preserving diagram grids, CSS vars, document hierarchy, and print rules.
   const cssSanitizeChecks = await page.evaluate(() => {
     const {sanitizePageCssResult} = (window as any).PlatformChatView;
     const sample = [
@@ -715,6 +727,7 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
       "@font-face { font-family: Bad; src: url('https://evil.test/f.woff2'); }",
       "@media (prefers-color-scheme: dark) { :root { --pk-bg: #000; } }",
       ':root, body, .mex-body { --pk-bg: #000; --custom-gap: 8px; color: var(--pk-text); }',
+      'html body .report, html > body > #page, body > main { color: rgb(2, 4, 6); }',
       "#sec { position: fixed; border: 1px solid rgb(1, 2, 3) !important; background-image: url('https://evil.test/p.png'); }",
       ".mex-map { display: grid; grid-template-areas: 'a b' 'c d'; background: var(--pk-surface); }",
       '.mex-branch span { border: 1px solid var(--pk-line); border-bottom: none; }',
@@ -732,7 +745,8 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     };
   });
   expect(cssSanitizeChecks.clean.truncated).toBe(false);
-  expect(cssSanitizeChecks.clean.css).toContain('#page, #page, .mex-body');
+  expect(cssSanitizeChecks.clean.css).toContain('#dezk-snap-html, #dezk-snap-body, .mex-body');
+  expect(cssSanitizeChecks.clean.css).toContain('#dezk-snap-html #dezk-snap-body .report, #dezk-snap-html > #dezk-snap-body > #page, #dezk-snap-body > main');
   expect(cssSanitizeChecks.clean.css).toContain('--custom-gap: 8px;');
   expect(cssSanitizeChecks.clean.css).not.toContain('--pk-bg');
   expect(cssSanitizeChecks.clean.css).toContain('#pkp-sec { border: 1px solid rgb(1, 2, 3); }');

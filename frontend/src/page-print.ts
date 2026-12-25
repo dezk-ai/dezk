@@ -17,6 +17,7 @@ const ID_PATTERN = /^[A-Za-z0-9_.:«»-]{1,128}$/;
 const DATA_IMAGE = /^data:image\/(png|jpeg|gif|webp|avif);base64,[A-Za-z0-9+/=]+$/;
 const LOCAL_URL = /^url\(\s*#([A-Za-z0-9_.:«»-]{1,128})\s*\)$/;
 const SAFE_CUSTOM_PROP = /^--(?:pk-flow-[a-z0-9-]{1,32}|(?!pk-)[a-z0-9-]{1,48})$/;
+const SAFE_INLINE_CUSTOM_PROP = /^--[a-z0-9-]{1,48}$/;
 const SAFE_MEDIA_QUERY = /^[a-z0-9\s(),.:/-]{1,256}$/i;
 const SAFE_POSITION_VALUE = /^(?:static|relative|absolute|inherit|initial|unset)$/i;
 const SAFE_CONTENT_VALUE = /^(?:none|normal|"[^"'\\<>]{0,32}"|'[^"'\\<>]{0,32}')$/;
@@ -140,7 +141,7 @@ const PRINT_HOST_CSS = `
 `;
 
 const PRINT_SHADOW_TOKENS_CSS = `
-:host, #page {
+:host, #dezk-snap-html, #dezk-snap-body, #page {
   color-scheme: light !important;
   --pk-bg: #ffffff;
   --pk-panel: #ffffff;
@@ -183,7 +184,7 @@ const PRINT_SHADOW_TOKENS_CSS = `
   -webkit-print-color-adjust: exact !important;
   print-color-adjust: exact !important;
 }
-#page {
+#dezk-snap-html, #dezk-snap-body, #page {
   max-width: none;
   margin: 0;
   padding: 0;
@@ -308,7 +309,8 @@ function parseSafeDeclarations(raw: string, allowContent: boolean): [string, str
     const rawProp = part.slice(0, colon).trim();
     const prop = rawProp.startsWith('--') ? rawProp : rawProp.toLowerCase();
     if (prop === 'content' && !allowContent) continue;
-    if (!SAFE_CSS_PROPS.has(prop) && !SAFE_CUSTOM_PROP.test(prop)) continue;
+    const customRe = allowContent ? SAFE_CUSTOM_PROP : SAFE_INLINE_CUSTOM_PROP;
+    if (!SAFE_CSS_PROPS.has(prop) && !customRe.test(prop)) continue;
     const val = part.slice(colon + 1).replace(/\s*!\s*important\s*$/i, '').trim();
     if (!isSafeCssDeclValue(prop, val)) continue;
     decls.push([prop, val]);
@@ -356,7 +358,7 @@ function sanitizeSelectorList(raw: string): string | null {
         const prev = i > 0 ? selector[i - 1] : '';
         const next = selector[i + 5] || '';
         if ((!prev || !/[A-Za-z0-9_-]/.test(prev)) && (!next || !/[A-Za-z0-9_-]/.test(next))) {
-          out += '#page';
+          out += '#dezk-snap-html';
           i += 5;
           continue;
         }
@@ -375,7 +377,7 @@ function sanitizeSelectorList(raw: string): string | null {
         const prev = i > 0 ? selector[i - 1] : '';
         const next = selector[i + 4] || '';
         if ((!prev || !/[A-Za-z0-9_.:#-]/.test(prev)) && (!next || !/[A-Za-z0-9_-]/.test(next))) {
-          out += '#page';
+          out += lower4 === 'html' ? '#dezk-snap-html' : '#dezk-snap-body';
           i += 4;
           continue;
         }
@@ -684,11 +686,17 @@ export async function printPageFrame(frame: HTMLIFrameElement, fallbackTitle = '
   const shadow = root.attachShadow({mode: 'open'});
   const shadowStyle = document.createElement('style');
   shadowStyle.textContent = [pageKitCss, PRINT_SHADOW_TOKENS_CSS, safeCss, PRINT_SHADOW_OVERRIDES_CSS].filter(Boolean).join('\n');
+  const snapHtml = document.createElement('div');
+  snapHtml.id = 'dezk-snap-html';
+  const snapBody = document.createElement('div');
+  snapBody.id = 'dezk-snap-body';
   const page = document.createElement('main');
   page.id = 'page';
   page.appendChild(fragment);
+  snapBody.appendChild(page);
+  snapHtml.appendChild(snapBody);
   shadow.appendChild(shadowStyle);
-  shadow.appendChild(page);
+  shadow.appendChild(snapHtml);
 
   document.head.appendChild(hostStyle);
   document.body.appendChild(root);
