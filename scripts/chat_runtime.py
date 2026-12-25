@@ -1068,7 +1068,7 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
     renewal = None
     if experiment.args.web_renewable:
         from published_chat_renewal import NodeChatRenewal
-        renewal = NodeChatRenewal(experiment, owner, backend, model, publication, owners=owners)
+        renewal = NodeChatRenewal(experiment, owner, backend, model, publication, owners=owners, store=store)
     # One public hostname in front of the edge (a Cloudflare tunnel, say): the
     # browser's Origin and Django's Host both carry it, so both checks admit it.
     public = experiment.args.public_origin

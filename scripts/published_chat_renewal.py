@@ -19,8 +19,9 @@ _RENEWAL_FILE_LOCK = threading.Lock()
 
 class NodeChatRenewal:
     """Browser renewal observations of the node desktop; no desktop publisher or consumer database."""
-    def __init__(self, experiment, owner, backend, model, publication, owners=None):
+    def __init__(self, experiment, owner, backend, model, publication, owners=None, *, store):
         self.experiment, self.owner, self.backend, self.model = experiment, owner, backend, model
+        self.store = store
         self.owners = list(owners) if owners else [owner]
         self.node_sessions = model.node_sessions
 
@@ -44,7 +45,9 @@ class NodeChatRenewal:
                                 server_uid=self.node_sessions['server_uid'], tenant=str(owner.tenant),
                                 refusal='Node desktop owner requires the assigned tenant.')
         path = self.backend.root / 'renewal-config.json'
-        with _RENEWAL_FILE_LOCK:
+        # The provider lock covers the write: a check of the whole provider root holds that lock and refuses a
+        # ``.pending`` file, so an unlocked write here could stop a start that was otherwise good.
+        with self.store.workspace_locked(owner), _RENEWAL_FILE_LOCK:
             placement = json.loads(path.read_text())
             placement['supervisor_ids'].setdefault(str(owner.workspace), str(uuid4()))
             durable_json(path, placement)
