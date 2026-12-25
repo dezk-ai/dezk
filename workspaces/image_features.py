@@ -89,6 +89,8 @@ COMMUNITY_ROOTS = {
     'ebed6850bb883397': ('8252c9b252b9f57b', ()),
     # Chromium 156.0.8078.159 without the setuid chromium-sandbox, and the 2026-12-23 snapshot, from a full build.
     '4ba69b432e5696c4': ('ebed6850bb883397', ()),
+    # The browser relay, desktop and Hermes guest files of 2026-12-23 that load an optional overlay. Same packages.
+    '435b31a6969e7013': ('4ba69b432e5696c4', ()),
 }
 
 

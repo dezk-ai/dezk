@@ -204,7 +204,7 @@ class DesktopBackend(BrowserBackend):
     # docs/editions.md: the root image of the open edition. scripts/build_desktop_image_2604.sh builds it from a dezk
     # export, so it has no guest overlay. An extension gives the root image of its own edition, with the history of
     # its pins (the providers part image_roots); edition_root selects the root of the process's edition.
-    COMMUNITY_ROOT_SHA = '4ba69b432e5696c4b84245d89b7ee1e3a0d649d8bdcaccd91cde4bc59572b60b'
+    COMMUNITY_ROOT_SHA = '435b31a6969e7013bbcf1c0e5ce6ae6e0856c1abbf16f7ec3b62f249b9e0d0c6'
     # ADR 0231: the computer image runs Ubuntu 26.04 with Python 3.14 and Hermes 0.22.5.
     # A stopped 24.04 workspace moves through Repair system before its next cold boot.
     BASE_SERIES = 'ubuntu-26.04'
