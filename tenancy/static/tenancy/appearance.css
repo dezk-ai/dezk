@@ -2914,7 +2914,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .agent-artifacts-menu { width: min(20rem, calc(100vw - 16px)); }
 .artifact-menu-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: start; }
 .artifact-menu-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.artifact-menu-meta { color: var(--muted); }
+.artifact-menu-meta { display: flex; align-items: center; gap: 10px; color: var(--muted); }
 .pane-head-tools .pane-app-share { display: inline-flex; align-items: center; gap: 4px; overflow: visible; }
 .pane-head-tools .pane-app-share select { font: inherit; padding: 0 2px; }
 /* Who can open an own app, chosen in a dialog. */

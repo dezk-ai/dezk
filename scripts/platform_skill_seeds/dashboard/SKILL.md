@@ -1,7 +1,7 @@
 ---
 name: dashboard
 description: "Use when the member asks to build a dashboard, tracker, status page or other interactive page in the chat, such as a report, comparison, calculator or checklist. Builds it from numbers or live sources and keeps it current with a routine."
-version: 2.8.8
+version: 2.8.9
 author: Agent Platform, adapted in part from Hermes Agent live-dashboard by Teknium
 license: MIT
 metadata:
@@ -35,6 +35,8 @@ Each step does one unit of work, writes its result to the page folder, and marks
 Do not keep values in your memory between steps: the files hold them.
 If a turn ends before the page is done, the next turn reads `data/progress.csv` and continues with the pending units; it does not start again.
 Do not stop to ask the member whether to continue.
+
+Look and layout rules: keep every page flat and scannable with clean typography, tabular numbers, restrained semantic colour, zero nested borders or decorative box-shadows, no redundant KPI count tiles or generic status badges on default states, and separate metadata items with layout spacing rather than middle dots.
 
 `data/progress.csv` has the columns `unit,status,note`; `status` is `pending`, `done` or `gap`.
 The values that you read go into one CSV file for each table, such as `data/providers.csv`, with one header row, one row for each item, and the columns `source` (the URL or source name) and `as_of` (the ISO time you read it) beside the values.

@@ -3,7 +3,7 @@ name: clean-ui
 description: >-
   Remove visual clutter, redundant text, and decorative noise when designing, building, or
   reviewing UI in interactive pages, apps, HTML views, and documents.
-version: 1.0.0
+version: 1.0.1
 author: Dezk
 license: MIT
 metadata:
@@ -33,7 +33,7 @@ If the member gives a specific visual requirement, follow the member's requireme
 - Keep each view calm with one clear focal area (a primary table, chart, or workspace) and one filled primary button.
 - Use the fewest container borders needed for grouping, and never nest bordered cards inside bordered cards unless hierarchy truly demands it.
 - Reserve colour for meaning (status, alert, selection, series identity); build hierarchy with type scale, weight, and spacing first.
-- Never add glowing shadows, multi-stop decorative gradients, pulsing status dots, sparkle icons, or tinted left accent stripes on cards.
+- Never add glowing shadows, multi-stop decorative gradients, pulsing status dots, sparkle icons, or tinted left accent bars on cards.
 - Show status badges only when an item differs from the normal default state (such as `Expired`, `Pending`, or `Error`).
 
 ## Layout and alignment
