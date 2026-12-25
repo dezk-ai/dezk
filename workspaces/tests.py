@@ -152,7 +152,6 @@ class FirecrackerStateMachineTests(SimpleTestCase):
             REPAIR_PHASE_TRANSITIONS,
             REPAIR_TERMINAL_PHASES,
             REPAIR_UNCERTAIN_PHASES,
-            VM_STATES,
             VM_TRANSITIONS,
             _transition_repair_phase,
             _transition_state,
@@ -160,7 +159,6 @@ class FirecrackerStateMachineTests(SimpleTestCase):
             _validate_state,
         )
 
-        self.assertEqual(set(VM_TRANSITIONS), VM_STATES)
         self.assertEqual(VM_TRANSITIONS["deleted"], frozenset())
         self.assertEqual(REPAIR_ACTIVE_PHASES | REPAIR_TERMINAL_PHASES, set(REPAIR_PHASE_TRANSITIONS))
         self.assertTrue(REPAIR_UNCERTAIN_PHASES <= REPAIR_ACTIVE_PHASES)
@@ -220,14 +218,22 @@ class FirecrackerStateMachineTests(SimpleTestCase):
         with self.assertRaises(ProviderDenied):
             _validate_state({"repair": {"phase": "completed", "terminal": "completed"}})
 
-        # Damaged journal files return None from _read_raw_state so _save can overwrite them.
+        # Damaged journal files return None from _read_raw_state so _save can overwrite them,
+        # and real _save() round-trips enforce repair self-loops and reject illegal transitions.
         with TemporaryDirectory() as tmp:
             store = LocalWorkspaceStore.__new__(LocalWorkspaceStore)
             store.root = Path(tmp)
+            store.key = b"test-key"
             owner = SimpleNamespace(fields=lambda: {"workspace": "ws-1"})
             path = store._path(owner)
             path.write_text("{not valid json")
             self.assertIsNone(store._read_raw_state(owner))
             path.write_text('{"state": "not-a-dict"}')
             self.assertIsNone(store._read_raw_state(owner))
+
+            store._save(owner, {"state": "repairing", "repair": {"phase": "ready"}})
+            # Re-saving same active phase (e.g. intermediate metadata or hook save) succeeds.
+            store._save(owner, {"state": "repairing", "repair": {"phase": "ready"}})
+            with self.assertRaises(ProviderDenied):
+                store._save(owner, {"state": "stopped", "repair": {"phase": "completed", "terminal": "completed"}})
 

@@ -148,18 +148,14 @@ def journal_states(kind):
 
 
 # Explicit outer VM state machine and nested 15-phase repair state machine.
-VM_STATES = frozenset({
-    "provisioning", "stopped", "starting", "running", "stopping",
-    "repairing", "resetting", "deleting", "deleted",
-})
 VM_TRANSITIONS = {
-    "provisioning": frozenset({"stopped", "deleting"}),
+    "provisioning": frozenset({"stopped", "stopping", "resetting", "deleting"}),
     "stopped": frozenset({"stopped", "starting", "stopping", "repairing", "resetting", "deleting"}),
-    "starting": frozenset({"starting", "running", "stopping"}),
+    "starting": frozenset({"starting", "running", "stopping", "stopped", "deleting"}),
     "running": frozenset({"running", "stopping"}),
     "stopping": frozenset({"stopping", "stopped"}),
     "repairing": frozenset({"repairing", "stopped"}),
-    "resetting": frozenset({"stopped"}),
+    "resetting": frozenset({"resetting", "stopped", "deleting"}),
     "deleting": frozenset({"deleted"}),
     "deleted": frozenset(),
 }
@@ -187,16 +183,16 @@ REPAIR_UNCERTAIN_PHASES = frozenset({
 })
 REPAIR_PHASE_TRANSITIONS = {
     "audit_reserved": frozenset({
-        "candidate_staged", "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
+        "audit_reserved", "candidate_staged", "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
     }),
     "candidate_staged": frozenset({
-        "start_attempted", "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
+        "candidate_staged", "start_attempted", "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
     }),
     "start_attempted": frozenset({
-        "ready", "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
+        "start_attempted", "ready", "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
     }),
     "ready": frozenset({
-        "candidate_fence_uncertain", "candidate_fenced",
+        "ready", "candidate_fence_uncertain", "candidate_fenced",
         "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
     }),
     "candidate_fence_uncertain": frozenset({
@@ -212,7 +208,7 @@ REPAIR_PHASE_TRANSITIONS = {
     "predecessor_retire_uncertain": frozenset({
         "committed", "predecessor_retire_uncertain", "predecessor_retired",
     }),
-    "predecessor_retired": frozenset({"completed"}),
+    "predecessor_retired": frozenset({"predecessor_retired", "completed"}),
     "completed": frozenset(),
     "candidate_cleanup_uncertain": frozenset({
         "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
@@ -223,7 +219,7 @@ REPAIR_PHASE_TRANSITIONS = {
     "candidate_retire_uncertain": frozenset({
         "candidate_retire_uncertain", "candidate_retired",
     }),
-    "candidate_retired": frozenset({"failed"}),
+    "candidate_retired": frozenset({"candidate_retired", "failed"}),
     "failed": frozenset(),
 }
 
