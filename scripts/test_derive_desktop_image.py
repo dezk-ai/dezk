@@ -13,7 +13,8 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from scripts import build_desktop_hermes_runtime_image
-from scripts.derive_desktop_image import DerivationError, derive, locate, replace_browser
+from scripts.check_guest_image_pins import outdated
+from scripts.derive_desktop_image import DerivationError, derive, guest_files, locate, replace_browser
 
 HERMES_ROOT = 'opt/agent-platform/guest/hermes'
 
@@ -220,6 +221,14 @@ class DeriveDesktopImageTests(SimpleTestCase):
             self.derive(['guest/hermes/bridge.py'])
         _manifest, changed = self.derive(['guest/hermes/bridge.py'], allow_drift=True)
         self.assertEqual(list(changed), [f'{HERMES_ROOT}/bridge.py'])
+        # The pin check of CI names each file that was changed or added since the image build.
+        with patch('scripts.derive_desktop_image.family_sources', lambda family, _repository: [
+                f'guest/hermes/{name}' for name in ('added.py', 'bridge.py', 'protocol.py', 'start.sh') if family == 'hermes']):
+            (self.repository / 'guest/hermes/added.py').write_text('added\n')
+            held = guest_files(self.repository, self.manifest)
+            self.assertEqual(outdated(held, guest_files(self.repository)),
+                             ['guest/hermes/added.py', 'guest/hermes/bridge.py', 'guest/hermes/protocol.py'])
+            self.assertEqual(outdated(held, held), [])
 
     def test_a_base_file_that_conflicts_with_its_manifest_is_refused(self):
         self.write_repository({'bridge.py': 'bridge v2\n'})

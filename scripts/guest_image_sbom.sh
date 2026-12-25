@@ -45,8 +45,10 @@ browser_record='{}'
 if ! python3 -I -c 'import json, sys; sys.exit("chromium" not in json.load(open(sys.argv[1])))' "$manifest"; then
  browser_record=$(cd "$project" && python3 -I scripts/package_guest_overlays.py --repository "$project" sbom-record "$manifest")
 fi
-python3 -I - "$image" "$manifest" "$output/desktop.json" "$browser_record" <<'PY'
+python3 -I -B - "$image" "$manifest" "$output/desktop.json" "$browser_record" "$project" <<'PY'
 import hashlib, json, sys
+sys.path.insert(0, sys.argv[5])
+from scripts.derive_desktop_image import guest_files
 with open(sys.argv[1], 'rb') as stream:
     root = hashlib.file_digest(stream, 'sha256').hexdigest()
 manifest = json.load(open(sys.argv[2]))
@@ -60,5 +62,7 @@ record.update({'chromium_version': manifest['chromium']['version']} if 'chromium
 # #1138: the kernel file keeps its historical name vmlinux-6.18.44; the manifest names a newer version.
 if 'kernel_version' in manifest:
     record.update(kernel_version=manifest['kernel_version'], kernel_sha256=manifest['kernel_sha256'])
+# scripts/check_guest_image_pins.py compares these files of the image with the tree.
+record['guest_files'] = guest_files(manifest=manifest)
 open(sys.argv[3], 'w').write(json.dumps(record, indent=1, sort_keys=True) + '\n')
 PY

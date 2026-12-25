@@ -169,6 +169,18 @@ def check_drift(slots, manifest, repository=REPOSITORY):
                 raise DerivationError('Unnamed guest file differs from the base image: ' + source)
 
 
+def guest_files(repository=REPOSITORY, manifest=None):
+    """{repository path: SHA-256} of each guest file that the image installs: the bytes of the tree, or with
+    ``manifest`` the bytes that this image holds. A file that the image does not hold is left out."""
+    sources = [source for family in ('browser', 'desktop', 'hermes', 'workspace-files')
+               for source in family_sources(family, repository)]
+    if manifest is None:
+        return {source: hashlib.sha256(data).hexdigest() for source, data in edition_bytes(repository, sources).items()}
+    slots = [locate(source, repository) for source in sources]
+    return {slot.source: manifest[slot.section][slot.key] for slot in slots
+            if slot.key in manifest.get(slot.section, {})}
+
+
 def _inside(root, path):
     return path.parent.resolve().is_relative_to(root.resolve()) and not path.is_symlink()
 
