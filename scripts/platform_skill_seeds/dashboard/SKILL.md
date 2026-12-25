@@ -1,7 +1,7 @@
 ---
 name: dashboard
 description: "Use when the member asks to build a dashboard, tracker, status page or other interactive page in the chat, such as a report, comparison, calculator or checklist. Builds it from numbers or live sources and keeps it current with a routine."
-version: 2.8.9
+version: 2.8.10
 author: Agent Platform, adapted in part from Hermes Agent live-dashboard by Teknium
 license: MIT
 metadata:

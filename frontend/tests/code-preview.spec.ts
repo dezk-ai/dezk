@@ -565,6 +565,12 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   await frame.getByRole('button', {name: 'Step'}).click();
   await expect(frame.getByText(/Threshold 50% · clicks 1/)).toBeVisible();
   await expect(frame.getByRole('img', {name: 'Pipeline: flow diagram with 2 nodes and 1 connections'})).toBeVisible();
+  const flowCards = frame.locator('rect.pk-flow-card');
+  const ingestBox = (await flowCards.nth(0).boundingBox())!;
+  const modelBox = (await flowCards.nth(1).boundingBox())!;
+  const pillBox = (await frame.locator('rect.pk-flow-edge-pill').first().boundingBox())!;
+  expect(pillBox.x).toBeGreaterThanOrEqual(ingestBox.x + ingestBox.width);
+  expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(modelBox.x);
   expect(await frame.locator('.pk-card-body').first().evaluate(el => getComputedStyle(el).flexDirection)).toBe('column');
   await frame.getByRole('button', {name: 'Detail'}).click();
   await expect(frame.getByRole('button', {name: 'Detail'})).toHaveAttribute('aria-pressed', 'true');
@@ -589,6 +595,14 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   await expect(plane).toHaveCSS('user-select', 'none');
   await plane.press('ArrowRight');
   await expect(plane.locator('polygon.pk-face').first()).not.toHaveAttribute('points', before!);
+  // Errors injected by browser extensions inside the frame must not raise a page-failed banner.
+  await frame.locator('#page').evaluate(() => {
+    const err = new Error('Failed to connect to MetaMask');
+    err.stack = 'Error: Failed to connect to MetaMask\n    at chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn/inpage.js:1:1';
+    window.dispatchEvent(new PromiseRejectionEvent('unhandledrejection', {promise: Promise.resolve(), reason: err}));
+    window.dispatchEvent(new ErrorEvent('error', {message: 'Script error.', filename: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn/inpage.js'}));
+  });
+  await expect(shown.getByText(/The page stopped with an error/)).toHaveCount(0);
   await shown.getByRole('button', {name: 'Source'}).click();
   await expect(shown.locator('pre.code-body')).toContainText('usePageData');
   // Where the company allows it, the member publishes the page after a confirmation that names the reach.

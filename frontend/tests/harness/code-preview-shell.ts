@@ -152,7 +152,7 @@ export default function Revenue() {
             nodes: [{id: 'ingest', label: 'Ingest', subtitle: 'CSV + API', tone: 'blue', group: 'core'},
                 {id: 'ingest', label: 'Ingest Duplicate', subtitle: 'Ignored', tone: 'neutral', group: 'core'},
                 {id: 'model', label: 'Model', subtitle: 'Scoring', tone: 'green', group: 'core', badge: 'live'}],
-            edges: [{from: 'ingest', to: 'model', label: 'validated'}] }),
+            edges: [{from: 'ingest', to: 'model', label: 'Street settlement'}] }),
         _jsx(Select, { label: "Region", value: region, options: ['All', 'EU', 'US'], onChange: setRegion }),
         _jsx(Table, { rows: region === 'All' ? rows : rows.filter(r => r.region === region), columns: [{ key: 'region' }, { key: 'revenue' }] }),
         _jsx(BarChart, { title: "Quarter", labels: ['Q1', 'Q2'], series: [{ label: 'Actual', values: [120, 195] }, { label: 'Target', values: [100, 180] }] }),

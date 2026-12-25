@@ -158,7 +158,9 @@ circle.pk-donut-slice{fill:none;stroke-width:32}
 .pk-flow-edge-path{stroke:var(--pk-line);stroke-width:1.75}
 .pk-flow-edge-active .pk-flow-edge-path{stroke:var(--pk-accent);stroke-width:2.25}
 .pk-flow-arrowhead{fill:var(--pk-muted)}
-.pk-flow-edge-pill{fill:var(--pk-panel);stroke:var(--pk-line);stroke-width:1}
+.pk-flow-edge-pill-group{pointer-events:none}
+.pk-flow-edge-pill{fill:var(--pk-bg);stroke:var(--pk-line);stroke-width:1}
+.pk-flow-edge-active .pk-flow-edge-pill{stroke:var(--pk-accent)}
 .pk-flow-edge-label{fill:var(--pk-muted);font-size:11px;font-weight:500}
 .pk-flow-card{fill:var(--pk-flow-bg,var(--pk-surface));stroke:var(--pk-flow-stroke,var(--pk-line));stroke-width:1.5}
 .pk-flow-node.pk-clickable{cursor:pointer}

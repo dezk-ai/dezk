@@ -16,6 +16,7 @@
  * page reads it from the server, which checks the reader's membership, and runs it here. */
 import {conversationAgent} from './share-agent';
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {createPortal} from 'react-dom';
 import {CopyLink} from './app-pane';
 import {ConfirmButton} from './confirm';
 import {pageCsrf} from './client';
@@ -356,7 +357,7 @@ export function RunningHtml({html, title, onClosed}: {html: string; title: strin
   return <PageFrame src={HTML_FRAME} init={init} className="file-preview-frame" sized={false} title={title} onClosed={onClosed}/>;
 }
 
-export function PagePreview({text, title, room = false, publishRequested = false, follow, hideShare = false}: {text: string; title: string; room?: boolean; publishRequested?: boolean; follow?: Follow; hideShare?: boolean}) {
+export function PagePreview({text, title, room = false, publishRequested = false, follow, hideShare = false, viewSlot, reading = false}: {text: string; title: string; room?: boolean; publishRequested?: boolean; follow?: Follow; hideShare?: boolean; viewSlot?: HTMLElement | null; reading?: boolean}) {
   const page = useMemo(() => parse(text), [text]);
   const init = useMemo(() => pageInit(page), [page]);
   const permitted = usePagesAllowed();
@@ -367,11 +368,12 @@ export function PagePreview({text, title, room = false, publishRequested = false
   const reason = room ? 'Pages run only in your own chats. This is the page\'s source.'
     : closed ? 'This page tried to open another address, so it was closed. This is its source.'
     : !permitted ? 'Pages are off for your company. This is the page\'s source.' : '';
+  const viewSwitch = !reason && !reading ? <div className="file-view-switch" role="group" aria-label="View">
+    <button type="button" className="quiet small-button" aria-pressed={!source} onClick={() => setSource(false)}>Page</button>
+    <button type="button" className="quiet small-button" aria-pressed={source} onClick={() => setSource(true)}>Source</button>
+  </div> : null;
   return <>
-    {!reason && <div className="file-view-switch" role="group" aria-label="View">
-      <button type="button" className="quiet small-button" aria-pressed={!source} onClick={() => setSource(false)}>Page</button>
-      <button type="button" className="quiet small-button" aria-pressed={source} onClick={() => setSource(true)}>Source</button>
-    </div>}
+    {viewSwitch && (viewSlot ? createPortal(viewSwitch, viewSlot) : viewSwitch)}
     {reason && <p className="muted file-preview-note" role="status">{reason}</p>}
     {reason || source ? <CodeView text={page.source} language={languageOf('page.tsx')} title={title}/>
       : <PageFrame init={init} title={title} onClosed={() => setClosed(true)}/>}
