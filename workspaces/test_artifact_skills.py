@@ -517,13 +517,14 @@ class ArtifactSkillsTests(unittest.TestCase):
             (folder / 'page.tsx').write_text(
                 "import {useState} from 'react';\n"
                 "import {AreaChart, Badge, Button, Callout, Card, DonutChart, FlowDiagram, Freshness, Grid, "
-                "Page, Progress, SegmentedControl, Slider, Sparkline, usePageData} from 'page-kit';\n"
+                "JumpNav, Page, Progress, Section, SegmentedControl, Slider, Sparkline, Table, usePageData} from 'page-kit';\n"
                 "export default function Explainer() {\n"
-                "  const data = usePageData<{title: string; asOf: string}>();\n"
+                "  const data = usePageData<{title: string; asOf: string; items: {name: string; amount: number}[]}>();\n"
                 "  const [sel, setSel] = useState('a');\n"
                 "  const [pct, setPct] = useState(40);\n"
                 "  const [tab, setTab] = useState<'lr' | 'tb'>('lr');\n"
                 "  return <Page title={data.title}>\n"
+                "    <JumpNav items={[{id: 'flow', label: 'Flow'}]}/>\n"
                 "    <Freshness asOf={data.asOf}/>\n"
                 "    <Callout tone='good' title='Ready'><Badge tone='good'>v1</Badge></Callout>\n"
                 "    <Grid columns={2}>\n"
@@ -535,23 +536,26 @@ class ArtifactSkillsTests(unittest.TestCase):
                 "        <Slider label='Pct' value={pct} min={0} max={100} onChange={setPct}/>\n"
                 "      </Card>\n"
                 "    </Grid>\n"
-                "    <FlowDiagram direction={tab === 'lr' ? 'LR' : 'TB'} selectedId={sel} onSelectNode={setSel}\n"
-                "      groups={[{id: 'g', label: 'Core', tone: 'blue'}]}\n"
-                "      nodes={[{id: 'a', label: 'One', tone: 'blue', group: 'g'}, {id: 'b', label: 'Two', tone: 'teal'}]}\n"
-                "      edges={[{from: 'a', to: 'b', label: 'next'}]}/>\n"
+                "    <Section id='flow' title='Flow'>\n"
+                "      <FlowDiagram direction={tab === 'lr' ? 'LR' : 'TB'} selectedId={sel} onSelectNode={setSel}\n"
+                "        groups={[{id: 'g', label: 'Core', tone: 'blue'}]}\n"
+                "        nodes={[{id: 'a', label: 'One', tone: 'ink', group: 'g'}, {id: 'b', label: 'Two', tone: 'teal'}]}\n"
+                "        edges={[{from: 'a', to: 'b', label: 'next'}]}/>\n"
+                "    </Section>\n"
+                "    <Table rows={data.items} columns={[{key: 'name', label: 'Name'}, {key: 'amount', label: 'Amount', align: 'end'}]} wrap rowTone={r => r.name === 'Total' ? 'total' : undefined}/>\n"
                 "    <AreaChart labels={['Q1', 'Q2']} series={[{label: 'A', values: [1, 2]}]} stacked/>\n"
                 "    <DonutChart centerLabel='All' items={[{label: 'A', value: 2}, {label: 'B', value: 3}]}/>\n"
                 "  </Page>;\n"
                 "}\n"
             )
-            (folder / 'data.json').write_text(json.dumps({'title': 'Explainer', 'asOf': page_data['asOf'], 'items': []}))
+            (folder / 'data.json').write_text(json.dumps({'title': 'Explainer', 'asOf': page_data['asOf'], 'items': [{'name': 'Total', 'amount': 10}]}))
             built = subprocess.run([sys.executable, '-I', str(script), 'build', str(folder)], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             pkg = (folder / 'explainer.page.json').read_bytes()
         data_v1, refusal_v1 = prepare(pkg)
         self.assertIsNone(refusal_v1)
         self.assertEqual(kept(data_v1)['title'], 'Explainer')
-        for component in ('FlowDiagram', 'DonutChart', 'AreaChart', 'Sparkline', 'SegmentedControl'):
+        for component in ('FlowDiagram', 'DonutChart', 'AreaChart', 'Sparkline', 'SegmentedControl', 'JumpNav', 'rowTone'):
             self.assertIn(component, (ROOT / 'dashboard' / 'building.md').read_text())
         self.assertIn('FlowDiagram', (ROOT / 'interactive-charts' / 'SKILL.md').read_text())
         # Live run, 2026-11-21: models built planned pages from typed values with empty or pending source files.

@@ -1,7 +1,7 @@
 /* ADR 0224: declarative layered FlowDiagram component for interactive visual explainers in page-kit. */
 import {useId, useMemo, type KeyboardEvent} from 'react';
 
-export type DiagramTone = 'neutral' | 'blue' | 'teal' | 'green' | 'amber' | 'coral' | 'violet';
+export type DiagramTone = 'neutral' | 'ink' | 'blue' | 'teal' | 'green' | 'amber' | 'coral' | 'violet';
 export type FlowNode = {id: string; label: string; subtitle?: string; tone?: DiagramTone; group?: string; badge?: string};
 export type FlowEdge = {from: string; to: string; label?: string; dashed?: boolean};
 export type FlowGroup = {id: string; label: string; tone?: DiagramTone};

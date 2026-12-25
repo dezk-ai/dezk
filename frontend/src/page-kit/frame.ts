@@ -87,7 +87,7 @@ const EXTENSION_ORIGIN = /(?:chrome|moz|safari|safari-web|edge)-extension:\/\//i
 function topStackFrame(stack: string): string {
   for (const line of stack.split('\n')) {
     const trimmed = line.trim();
-    if (trimmed.startsWith('at ') || trimmed.includes('@')) return trimmed;
+    if (trimmed.startsWith('at ') || /@.*:\d+:\d+$/.test(trimmed)) return trimmed;
   }
   return '';
 }

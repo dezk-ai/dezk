@@ -12,8 +12,10 @@ declare module 'page-kit' {
 
   /** The page frame: a title, an optional description, and the content. */
   export function Page(props: {title?: string; description?: string; children?: ReactNode}): ReactNode;
-  /** A titled block of content. */
-  export function Section(props: {title?: string; description?: string; children?: ReactNode}): ReactNode;
+  /** A titled block of content, optionally targeted by JumpNav via `id`. */
+  export function Section(props: {id?: string; title?: string; description?: string; children?: ReactNode}): ReactNode;
+  /** Smooth-scroll section navigation bar for long editorial documents. */
+  export function JumpNav(props: {items: readonly {id: string; label: string}[]}): ReactNode;
   /** Items side by side that wrap on a narrow screen. */
   export function Row(props: {children?: ReactNode}): ReactNode;
 
@@ -32,9 +34,10 @@ declare module 'page-kit' {
     sortable?: boolean;
     format?: (value: R[keyof R], row: R) => ReactNode;
   };
-  /** A table that sorts by a column, searches its text, and shows `pageSize` rows at a time. */
+  /** A table that sorts by a column, searches its text, wraps prose cells when `wrap` is set, and shows `pageSize` rows at a time. */
   export function Table<R extends Record<string, unknown>>(props: {
     rows: readonly R[]; columns: readonly Column<R>[]; search?: boolean; pageSize?: number; empty?: string;
+    wrap?: boolean; rowTone?: (row: R) => 'total' | 'good' | 'warning' | 'bad' | undefined;
   }): ReactNode;
 
   export type Option<V extends string> = V | {value: V; label: string};
@@ -114,7 +117,7 @@ declare module 'page-kit' {
   }): ReactNode;
 
   /** Declarative interactive node-and-edge flow diagram (additive runtime v1). */
-  export type DiagramTone = 'neutral' | 'blue' | 'teal' | 'green' | 'amber' | 'coral' | 'violet';
+  export type DiagramTone = 'neutral' | 'ink' | 'blue' | 'teal' | 'green' | 'amber' | 'coral' | 'violet';
   export type FlowNode = {id: string; label: string; subtitle?: string; tone?: DiagramTone; group?: string; badge?: string};
   export type FlowEdge = {from: string; to: string; label?: string; dashed?: boolean};
   export type FlowGroup = {id: string; label: string; tone?: DiagramTone};
