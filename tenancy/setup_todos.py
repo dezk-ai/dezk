@@ -130,6 +130,8 @@ def _done(organization):
         'skills': (m.TenantSkillRevision.objects.filter(organization=org, state__in=('published', 'retired')).exists()
                    or m.CompanyPlugin.objects.filter(organization=org).exists()),
     }
+    if not managed_host:
+        done.pop('managed_ai')  # This install turned the service off, so the Models page has no place to set it up.
     found = _added_setup()
     if found is not None:
         done.update(found.done(org, members))

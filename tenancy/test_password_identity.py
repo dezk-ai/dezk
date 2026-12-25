@@ -101,7 +101,7 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
         from .models import SignInFactor, SignInFailure, SignInRecoveryCode
         from .sign_in import AUTH_METHOD, CODE_FAILURES
         from .sign_in_factor import RECOVERY_LIFETIME
-        from .sign_in_step import SETUP
+        from .sign_in_step import NEXT, SETUP
 
         # The page offers recovery only where the install can send a recovery link.
         with override_settings(EMAIL_HOST=''):
@@ -220,6 +220,18 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             self.assertEqual(self.client.session[AUTH_METHOD], 'password_totp')
             self.assertNotIn(SETUP, self.client.session)
             check_account_and_signout(confirmed)
+            self.assertContains(confirmed, 'href="/"')
+            # The first administrator of a new company goes on to the setup to-do list, once.
+            operator = User.objects.create_user(username='install-operator', is_staff=True)
+            _, _, secret = provision(Organization.objects.create(name='New', slug='new'),
+                                     email='first@new.example', operator=operator)
+            first = self.client_class()
+            first.post(reverse('password-invitation'), {'invitation': secret, 'password': PASSWORD, 'confirm': PASSWORD})
+            token = first.get(reverse('second-factor')).context['setup_token']
+            enrolled = first.post(reverse('second-factor'), {'code': current_code(), 'setup': token})
+            self.assertContains(enrolled, 'href="/#drawer=settings&amp;tab=overview"')
+            self.assertNotIn(NEXT, first.session)
+            creates.pop()
 
             # Confirmed user: code mode shows account + sign-out, and rescan cannot replace an active factor.
             self.client.post(reverse('logout'))

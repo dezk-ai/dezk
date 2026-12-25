@@ -88,6 +88,9 @@ class CompanyDrawerTests(TestCase):
                                    DEZK_MANAGED_AI_PORTAL_URL=portal):
                 other = next(row for row in self.client.get(setup_url).json()['steps'] if row['key'] == 'managed_ai')
                 self.assertEqual((other['external_href'], other['external_label']), link)
+        # An install that turned the service off has no such step.
+        with override_settings(DEZK_MANAGED_AI_GATEWAY_URL='off'):
+            self.assertNotIn('managed_ai', [row['key'] for row in self.client.get(setup_url).json()['steps']])
         # Saving only the Dezk Managed AI key puts managed_ai into partial state without marking completed.
         managed_key = ModelKey.objects.create(
             organization=self.company, provider=ModelProviderKey.Provider.OPENAI, name='Dezk Managed AI',

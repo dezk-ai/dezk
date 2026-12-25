@@ -30,6 +30,8 @@ from .sign_in import AUTH_AT, AUTH_SEEN, _now, address_throttled, client_address
 METHOD = 'password_totp'
 # The page to return to after the code step: a local path that the sign-in page validated.
 NEXT = 'second_factor_next'
+# The first administrator of a company starts at the setup to-do list of the Admin Overview.
+SETUP_LIST = '#drawer=settings&tab=overview'
 # CASA 1.3.1: the time of the authenticator code after which this session may make new recovery codes once.
 RENEW = 'second_factor_renew'
 RENEW_SECONDS = 600
@@ -132,7 +134,7 @@ def _renew(request):
         return _page(request, 'unavailable', status=503)
     if codes is None:
         return redirect('home')
-    return _page(request, 'recovery', codes=codes, expires=factor.recovery_expiry(request.user))
+    return _page(request, 'recovery', codes=codes, expires=factor.recovery_expiry(request.user), next=_next(request))
 
 
 @never_cache
@@ -188,7 +190,7 @@ def second_factor(request):
             # The app keeps the first seed, so the member tries again without a second scan.
             return _page(request, 'retry', error='That code was not accepted.', setup_token=current_token)
         _finish(request)
-        return _page(request, 'recovery', codes=codes, expires=factor.recovery_expiry(user))
+        return _page(request, 'recovery', codes=codes, expires=factor.recovery_expiry(user), next=_next(request))
     except (factor.FactorUnavailable, AuditUnavailable):
         return _page(request, 'unavailable', status=503)
 
@@ -241,6 +243,8 @@ def password_invitation(request):
                 login(request, enrollment.user, backend='django.contrib.auth.backends.ModelBackend')
                 set_method(request, 'password')
                 request.session['company_membership'] = str(enrollment.membership.pk)
+                if CohortInvitation.objects.filter(accepted_by=enrollment.user, owner_setup=True).exists():
+                    keep_next(request, reverse('home') + SETUP_LIST)
                 return redirect('second-factor')
     # same-origin: the form posts here, and the secret never leaves the origin.
     response = render(request, 'tenancy/password_invitation.html', {'invitation': secret, 'error': error},
