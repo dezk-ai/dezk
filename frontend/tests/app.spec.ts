@@ -741,6 +741,8 @@ test('interactive controls keep smooth hover transitions, flat buttons avoid fil
   await expect(closeRail).toBeVisible();
   await closeRail.click();
   await expect(page.locator('#account-button .account-details')).toBeHidden();
+  // The rail folds in steps, and the button would move away from the pointer.
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(item => item instanceof CSSTransition).map(item => item.finished)));
   await page.locator('#account-button').hover();
   await expect(tooltip).toHaveText('Account · Alice Admin');
   await expect(tooltip).toBeVisible();
@@ -3708,6 +3710,12 @@ test('each bot has its own model, picked from the model pill and back to the def
   await expect(pill).toHaveText('Qwen');
 });
 
+/** The boxes of all elements at one moment. A menu moves while it opens, so boxes read one by one can differ. */
+const boxesOf = (elements: import('@playwright/test').Locator) => elements.evaluateAll(nodes => nodes.map(node => {
+  const {x, y, height} = node.getBoundingClientRect();
+  return {x, y, height};
+}));
+
 // The picker, Edit bot and the composer line name each model.
 test('the model picker, Edit bot and the composer line name each model', async ({page}) => {
   await page.route('https://app.test/account/model/api/**', route => {
@@ -3732,9 +3740,9 @@ test('the model picker, Edit bot and the composer line name each model', async (
   const promptBodies = picker.locator('.promptbar-model-row-body');
   const promptCount = await promptBodies.count();
   expect(promptCount).toBe(4);
-  const promptBodyBoxes = await Promise.all(Array.from({length: promptCount}, (_, i) => promptBodies.nth(i).boundingBox()));
+  const promptBodyBoxes = await boxesOf(promptBodies);
   for (let i = 1; i < promptBodyBoxes.length; i++) {
-    expect(Math.abs(promptBodyBoxes[i]!.x - promptBodyBoxes[0]!.x)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(promptBodyBoxes[i].x - promptBodyBoxes[0].x)).toBeLessThanOrEqual(0.5);
   }
   await page.keyboard.press('Escape');
   await openAgentSettings(page, 'Edit agent');
@@ -3751,9 +3759,9 @@ test('the model picker, Edit bot and the composer line name each model', async (
   const options = listbox.getByRole('option');
   const count = await options.count();
   expect(count).toBe(4);
-  const optBoxes = await Promise.all(Array.from({length: count}, (_, i) => options.nth(i).boundingBox()));
+  const optBoxes = await boxesOf(options);
   for (let i = 1; i < optBoxes.length; i++) {
-    expect(optBoxes[i]!.y).toBeGreaterThanOrEqual(optBoxes[i - 1]!.y + optBoxes[i - 1]!.height - 0.5);
+    expect(optBoxes[i].y).toBeGreaterThanOrEqual(optBoxes[i - 1].y + optBoxes[i - 1].height - 0.5);
   }
   const metas = listbox.locator('.model-select-option-meta:visible');
   const metaCount = await metas.count();
@@ -3763,9 +3771,9 @@ test('the model picker, Edit bot and the composer line name each model', async (
     expect(metaBox!.height).toBeLessThanOrEqual(24);
   }
   const bodies = listbox.locator('.model-select-option-body');
-  const bodyBoxes = await Promise.all(Array.from({length: count}, (_, i) => bodies.nth(i).boundingBox()));
+  const bodyBoxes = await boxesOf(bodies);
   for (let i = 1; i < bodyBoxes.length; i++) {
-    expect(Math.abs(bodyBoxes[i]!.x - bodyBoxes[0]!.x)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(bodyBoxes[i].x - bodyBoxes[0].x)).toBeLessThanOrEqual(0.5);
   }
 });
 
@@ -9003,6 +9011,8 @@ test('ADR 0178 test 23 on a phone: the composer holds the model picker and the h
   await page.evaluate(() => document.dispatchEvent(new CustomEvent('platform:run-strip', {
     detail: {run: '10000000-0000-4000-8000-0000000000b2', state: 'done', started_at: 1_800_000_000, finished_at: 1_800_000_036, calls: 0},
   })));
+  // The idle strip drops the time of the run, which changes the header.
+  await expect(runStrip).not.toContainText('0:36');
   const [headBox, botBox, idleStripBox, navBox] = await Promise.all([
     page.locator('.chat-head').boundingBox(),
     page.locator('#chat-bot-line').boundingBox(),
@@ -14555,6 +14565,8 @@ test(`command outcomes and inline confirmation buttons are readable and look lik
   expect(await contrast(yes), `${theme} Start new conversation text`).toBeGreaterThanOrEqual(4.5);
   expect(await contrast(keep), `${theme} Keep conversation text`).toBeGreaterThanOrEqual(4.5);
   // Visible focus: the cancelling button takes an outline from the keyboard.
+  // The page also focuses the confirming button in the frame after the settings open, so let that frame pass.
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(done)));
   await page.keyboard.press('Tab');
   await expect(keep).toBeFocused();
   expect(await keep.evaluate(node => getComputedStyle(node).outlineStyle)).not.toBe('none');
@@ -18704,12 +18716,18 @@ test('Agent settings modal: non-current agent editing disables Routines/Skills, 
 
 test('Agent settings modal: skillUpdates badges/labels, phone full-screen & 44px targets, room/assistant guards, and skill pane', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
-  let skillsLoaded = false;
-  await start(page, {hash: `#conversation=${conversation}`, chat: action => {
-    if (action === 'bot_skills') { skillsLoaded = true; return {json: []}; }
+  // The page announces its own count after it reads the skills, so the test sends its count after that.
+  await page.addInitScript(() => {
+    (window as any).skillCounts = 0;
+    window.addEventListener('platform:skill-updates', () => { (window as any).skillCounts++; });
+  });
+  const counts = () => page.evaluate(() => (window as any).skillCounts as number);
+  let before = Infinity;
+  await start(page, {hash: `#conversation=${conversation}`, chat: async action => {
+    if (action === 'bot_skills') { before = await counts(); return {json: []}; }
     return undefined;
   }});
-  await expect.poll(() => skillsLoaded).toBe(true);
+  await expect.poll(async () => await counts() > before).toBe(true);
   // Dispatch 2 skill updates and verify accessible labels and badges on #agent-pill and #show-panel (#open-settings removed).
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {count: 2}})));
   await expect(page.locator('#open-settings')).toHaveCount(0);
@@ -19159,7 +19177,7 @@ test('bot sidebar menu opens Routines and Skills directly and Agent settings sta
     ]};
     if (action === 'ensure' && body?.bot) openedBot = body.bot;
     if (action === 'conversation_bot') return {json: {bot: openedBot, bot_version: openedBot, name: openedBot === bot ? 'General Assistant' : 'Research'}};
-    if (action === 'create') { resets.push(String((body as {bot?: string})?.bot || '')); return {json: {conversation}}; }
+    if (action === 'create') { resets.push(String((body as {bot?: string})?.bot || '')); return {json: conversation}; }
     return undefined;
   }});
   await expect(page.locator(`#bot-list [data-bot="${bot}"]`)).toHaveAttribute('aria-pressed', 'true');
