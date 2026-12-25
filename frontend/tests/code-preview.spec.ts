@@ -692,9 +692,40 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     const iframe = document.querySelector<HTMLIFrameElement>('iframe.page-frame[src="/pages/frame/"]')!;
     return (window as any).PlatformChatView.printPageFrame(iframe, 'Fallback');
   });
-  expect(printedOk).toBe(true);
+  expect(printedOk).toBe('ok');
   expect(await page.evaluate(() => (window as any).__pagePrintState)).toMatchObject({printing: true, rootPresent: true, title: 'Revenue'});
   await expect(page.locator('#dezk-page-print-root, html.printing-page')).toHaveCount(0);
+  // Overly deep or high-node-count snapshots report truncation and refuse incomplete PDF output instead of printing a partial page.
+  const limitChecks = await page.evaluate(() => {
+    const {sanitizePageSnapshotResult} = (window as any).PlatformChatView;
+    const okRes = sanitizePageSnapshotResult('<div><p>ok</p><script>bad()</script></div>');
+    const deepRes = sanitizePageSnapshotResult('<div>'.repeat(52) + 'x' + '</div>'.repeat(52));
+    const wideRes = sanitizePageSnapshotResult('<span></span>'.repeat(25_005));
+    return {okTruncated: okRes.truncated, deepTruncated: deepRes.truncated, wideTruncated: wideRes.truncated};
+  });
+  expect(limitChecks).toEqual({okTruncated: false, deepTruncated: true, wideTruncated: true});
+  await frame.locator('#page').evaluate(() => {
+    let node = document.getElementById('page')!;
+    for (let i = 0; i < 52; i++) {
+      const div = document.createElement('div');
+      node.appendChild(div);
+      node = div;
+    }
+    node.textContent = 'too deep';
+  });
+  const deepFramePrint = await page.evaluate(async () => {
+    let printCalls = 0;
+    const prevPrint = window.print;
+    window.print = () => { printCalls++; };
+    try {
+      const iframe = document.querySelector<HTMLIFrameElement>('iframe.page-frame[src="/pages/frame/"]')!;
+      const result = await (window as any).PlatformChatView.printPageFrame(iframe, 'Revenue');
+      return {result, printCalls};
+    } finally {
+      window.print = prevPrint;
+    }
+  });
+  expect(deepFramePrint).toEqual({result: 'too-large', printCalls: 0});
   await expect(shown.locator('iframe.page-frame')).toHaveAttribute('sandbox', 'allow-scripts');
   await shown.getByRole('button', {name: 'Source'}).click();
   await expect(shown.locator('pre.code-body')).toContainText('usePageData');

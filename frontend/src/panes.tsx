@@ -26,7 +26,7 @@ import {useModelDisplayNames} from './model-pill';
 import {ActivityView} from './activity-view';
 import {AppPane, appTitle, useApps} from './app-pane';
 import {PAGE, PagePane, pageTitle, PublishPage, ShareFile, useExistingShare, useFileSharing, usePagePublishing, usePagesAllowed, usePageTitles, validPageText} from './page-preview';
-import {printPageFrame} from './page-print';
+import {printPageFrame, type PagePrintResult} from './page-print';
 import {changedLines, comparisonLines, formatPane, MARK_SECONDS, paneRoom, parsePane, type PaneSpec} from './pane-spec';
 import {stepsAt, turnsAt, turnTimes, useMoment} from './moment';
 import {timeOfDay} from './time';
@@ -285,6 +285,7 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
   const [sharing, setSharing] = useState(false);
   const [shareView, setShareView] = useState(0);
   const [downloading, setDownloading] = useState(false);
+  const [exportStatus, setExportStatus] = useState('');
   const [viewSlot, setViewSlot] = useState<HTMLElement | null>(null);
   const [marks, setMarks] = useState<{id: string; lines: Set<number>; until: number} | null>(null);
   // The code preview marks these lines, within its own line limit.
@@ -292,6 +293,7 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
   const shownBefore = useRef<string | null>(null);
   const momentBefore = useRef(moment);
   useEffect(() => { setSharing(false); }, [current?.id]);
+  useEffect(() => { setExportStatus(''); }, [pane, current?.id]);
   useEffect(() => {
     if (!current || loaded[current.id]) return;
     let stop = false;
@@ -388,13 +390,17 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
         title={pinned ? 'Show the newest version and follow each new one' : 'Hold this version while the agent writes new ones'}>{pinned ? 'Follow' : 'Pause'}</button>}
       {previous && text && <button type="button" className="secondary small-button" aria-pressed={compare} onClick={() => setCompare(!compare)}>Changes</button>}
       {value && <button type="button" className="secondary small-button" disabled={downloading} onClick={saveFile}>{downloading ? 'Downloading…' : 'Download'}</button>}
-      {value && kind === PAGE && <button type="button" className="secondary small-button" title="Export or print as PDF" onClick={event => {
+      {value && kind === PAGE && <button type="button" className="secondary small-button" title="Export or print as PDF" onClick={async event => {
+        setExportStatus('');
         const article = event.currentTarget.closest('article');
-        if (article) void printPane(article);
+        if (!article) return;
+        const result = await printPane(article);
+        if (result === 'too-large') setExportStatus('This page is too large to export as a complete PDF.');
       }}>Export PDF</button>}
       {canShare && <button type="button" className="secondary small-button" aria-expanded={sharing}
         onClick={() => { setSharing(true); setShareView(count => count + 1); }}>{existingShare ? 'Shared' : 'Share'}</button>}
     </div>
+    {exportStatus && <p className="muted file-preview-note" role="status">{exportStatus}</p>}
     {pinned && path && newest && newest.id !== current.id && <p className="pane-newer" role="status">
       <span>v{versions.length} written{newest.created ? ' at ' + written(newest.created) : ''}. You are on v{index + 1}.</span>
       <button type="button" className="secondary small-button" onClick={follow}>Show v{versions.length} and follow</button></p>}
@@ -730,15 +736,17 @@ function printShellPane(pane: HTMLElement) {
   window.print();
 }
 
-export async function printPane(pane: HTMLElement) {
+export async function printPane(pane: HTMLElement): Promise<PagePrintResult | 'shell'> {
   const pageFrame = pane.querySelector<HTMLIFrameElement>('iframe.page-frame[src="/pages/frame/"]');
   if (pageFrame) {
     const fallbackTitle = pane.querySelector('.pane-title')?.textContent?.trim() || '';
     try {
-      if (await printPageFrame(pageFrame, fallbackTitle)) return;
+      const result = await printPageFrame(pageFrame, fallbackTitle);
+      if (result === 'ok' || result === 'too-large') return result;
     } catch { /* fall back to printShellPane */ }
   }
   printShellPane(pane);
+  return 'shell';
 }
 
 /* The owner (2026-11-17): each conversation keeps its own documents and apps. Switching agents hides them,
@@ -832,6 +840,7 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
   const split = state.room > 0 && !state.popout;
   const tracks = visible.map((_, i) => split ? state.weights[i + 1] ?? 1 : 1);
   const total = tracks.reduce((sum, value) => sum + value, 0);
+  const [tooLargePane, setTooLargePane] = useState<number | null>(null);
   return <section ref={container} id="panes" className={'pane-columns' + (state.popout ? ' pane-popout' : state.room ? '' : ' pane-phone')}
     role={overlay ? 'dialog' : undefined} aria-modal={overlay || undefined} aria-label={overlay ? title(visible[0], turns, choices) : 'Panes'}
     onKeyDown={overlay ? event => {
@@ -856,13 +865,19 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
           : <strong className="pane-title" title={name}>{name}</strong>}
         {pane.kind === 'app' && <span className="pane-head-tools" id={`pane-tools-${index}`}/>}
         {['file', 'version', 'attachment', 'page', 'app'].includes(pane.kind) && <button type="button" className="pane-icon-button pane-print"
-          aria-label="Print or save as PDF" title="Print or save as PDF" onClick={event => printPane(event.currentTarget.closest('article')!)}><ControlIcon name="print"/></button>}
+          aria-label="Print or save as PDF" title="Print or save as PDF" onClick={async event => {
+            setTooLargePane(null);
+            const article = event.currentTarget.closest('article');
+            if (!article) return;
+            if (await printPane(article) === 'too-large') setTooLargePane(index);
+          }}><ControlIcon name="print"/></button>}
         {pane.kind === 'roomfile' && <CopyLink pane={pane}/>}
         {state.room > 0 && !state.popout && !['desktop', 'empty', 'skill', 'diagram'].includes(pane.kind)
           && <button type="button" className="pane-icon-button" aria-label="Pop out" title="Pop out" onClick={() => state.popOut(index)}><ControlIcon name="popout"/></button>}
         {state.popout ? <button type="button" className="secondary small-button" onClick={() => window.close()}>Return to the page</button>
           : state.room > 0 && <button type="button" className="icon" aria-label={`Close the pane ${title(pane, turns, choices)}`} onClick={() => state.close(index)}>×</button>}
       </header>
+      {tooLargePane === index && <p className="muted file-preview-note" role="status">This page is too large to export as a complete PDF.</p>}
       {pane.kind === 'file' || pane.kind === 'version' || pane.kind === 'attachment'
         ? <FilePane key={formatPane(pane).split('@')[0]} pane={pane} conversation={conversation} turns={turns} onPin={next => state.replace(index, next)}/>
         : pane.kind === 'steps' ? <StepsPane pane={pane} turns={turns}/>

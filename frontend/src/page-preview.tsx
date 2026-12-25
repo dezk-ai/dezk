@@ -550,7 +550,9 @@ export function PagePane({id, file, bare = false}: {id: string; file?: (value: S
         const frame = bodyRef.current?.querySelector<HTMLIFrameElement>('iframe.page-frame[src="/pages/frame/"]');
         if (!frame) { setExportStatus('Finish loading the page before exporting a PDF.'); return; }
         try {
-          if (!await printPageFrame(frame, shown.title)) setExportStatus('Finish loading the page before exporting a PDF.');
+          const result = await printPageFrame(frame, shown.title);
+          if (result === 'too-large') setExportStatus('This page is too large to export as a complete PDF.');
+          else if (result !== 'ok') setExportStatus('Finish loading the page before exporting a PDF.');
         } catch {
           setExportStatus('Could not open the print dialog.');
         }
