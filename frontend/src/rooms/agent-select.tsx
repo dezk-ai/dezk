@@ -92,7 +92,7 @@ export function AgentSelect({
     };
     const onKey = (event: KeyboardEvent) => {
       const {ranked: list, activeIndex: currentIdx, selectedRankedIndex: selIdx, onChange: commit} = navRef.current;
-      if (event.key === 'Escape') { event.preventDefault(); setOpen(false); triggerRef.current?.focus(); }
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); triggerRef.current?.focus(); }
       else if (event.key === 'ArrowDown' && list.length) {
         event.preventDefault();
         setHovered(prev => {

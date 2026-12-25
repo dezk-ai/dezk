@@ -173,7 +173,7 @@ export const RoomTimeline = memo(function RoomTimeline({
   return <section id="room-history" className="thread room-thread" aria-label={`Room ${room.name}`}>
     {solo && !thread?.posts.length && !thread?.pending.length ? <div className="room-empty room-solo-empty">
       <h3>This room is empty</h3>
-      <button type="button" className="secondary" onClick={() => assistantPanel({show: true})}>Add agents or people</button>
+      <button type="button" className="secondary" onClick={event => window.dispatchEvent(new CustomEvent('platform:room-settings', {detail: {opener: event.currentTarget}}))}>Add agents or people</button>
     </div> : thread && !thread.posts.length && !thread.pending.length && <div className="room-empty"><Intro/>
       {!bots.length && <p className="muted small">No agents here yet. Invite one from the room panel to ask it questions.</p>}</div>}
     {groupedPosts.map(({post: item, replies}) => { const answered = replies.filter(reply => reply.author_kind === 'bot');

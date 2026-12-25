@@ -1,18 +1,105 @@
 /* Right panel for a room: header facts, instructions, agents, members, folder, routines, and leave/delete controls. */
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {ACCENTS, homeAccent, useAccents} from '../bot-accents';
 import {BotIcon} from '../bot-icon';
 import {ATTACHMENT_ACCEPT, clientVersion, post} from '../client';
 import {plural} from '../text';
 import {AgentSelect} from './agent-select';
 import {act, useOwnBots} from './api';
+import {RoomAvatar} from './avatar';
 import {InvitationCard, Routines} from './cards';
 import {FolderEntry, FolderRecords, Views} from './files';
 import {Pane, PaneIcon} from './pane';
 import {bytes, failed, headerParts, initials, roomSkills, viewsIn, type Done, type OnError, type Room, type RoomBot, type RoomsSnapshot, type Run, type Shared, type Thread} from './types';
 
-export function Panel({room, data, csrf, names, shared, onDone, onError, onLeft, onStatus}: {room: Room; data: RoomsSnapshot; csrf: string; names: Record<string, string>;
-    shared: Shared; onDone: Done; onError: OnError; onLeft: () => void; onStatus: (text: string) => void}) {
+const CloseIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" focusable="false">
+    <path d="M18 6 6 18M6 6l12 12"/>
+  </svg>
+);
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+export function RoomSettingsModal({room, data, csrf, names, shared, onDone, onError, onLeft, onStatus, onClose}: {
+  room: Room; data: RoomsSnapshot; csrf: string; names: Record<string, string>;
+  shared: Shared; onDone: Done; onError: OnError; onLeft: () => void; onStatus: (text: string) => void;
+  onClose: (restoreFocus?: boolean) => void;
+}) {
+  const modalRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    closeRef.current?.focus({preventScroll: true});
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (document.querySelector('dialog[open], .confirm-backdrop, #account-menu')) return;
+      if ([...document.querySelectorAll<HTMLElement>('[role="listbox"]')].some(el => !el.closest('[hidden]') && el.getClientRects().length > 0)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current(true);
+        return;
+      }
+      if (event.key !== 'Tab' || !modalRef.current) return;
+      const container = modalRef.current;
+      const active = document.activeElement;
+      if (active && active !== document.body && !container.contains(active)) return;
+      const inClosedDetails = (el: HTMLElement) => {
+        let details = el.parentElement?.closest('details');
+        while (details && container.contains(details)) {
+          if (!details.open && !(el.tagName === 'SUMMARY' && el.parentElement === details)) return true;
+          details = details.parentElement?.closest('details');
+        }
+        return false;
+      };
+      const focusable = [...container.querySelectorAll<HTMLElement>(FOCUSABLE)]
+        .filter(el => !el.closest('[hidden]') && !inClosedDetails(el) && el.getClientRects().length > 0 && el.tabIndex >= 0);
+      if (!focusable.length) return;
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (event.shiftKey && (active === first || active === container || active === document.body)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || active === document.body)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  return <div className="room-settings-backdrop" onMouseDown={event => {
+    if (event.target === event.currentTarget) {
+      event.preventDefault();
+      onClose(true);
+    }
+  }}>
+    <section id="room-settings-modal" ref={modalRef} className="room-settings-modal" role="dialog" aria-modal="true"
+      aria-labelledby="room-settings-title">
+      <button ref={closeRef} className="icon close room-settings-close" type="button" aria-label="Close"
+        onClick={() => onClose(true)}><CloseIcon/></button>
+      <div className="room-settings-head">
+        <RoomAvatar room={room} thread={shared.thread} size="large"/>
+        <div className="room-settings-heading">
+          <h2 id="room-settings-title">{room.name}</h2>
+          <p className="muted small room-settings-sub">{room.visibility === 'company' ? 'Open to the company' : 'Invitation only'} · by {room.created_by}</p>
+        </div>
+      </div>
+      <div className="room-settings-body">
+        <Panel room={room} data={data} csrf={csrf} names={names} shared={shared}
+          onDone={onDone} onError={onError} onLeft={onLeft} onStatus={onStatus}
+          onReviewClick={() => onClose(false)}/>
+      </div>
+    </section>
+  </div>;
+}
+
+export function Panel({room, data, csrf, names, shared, onDone, onError, onLeft, onStatus, onReviewClick}: {room: Room; data: RoomsSnapshot; csrf: string; names: Record<string, string>;
+    shared: Shared; onDone: Done; onError: OnError; onLeft: () => void; onStatus: (text: string) => void; onReviewClick?: () => void}) {
   const members = new Set(room.members.map(person => person.handle));
   const outside = data.colleagues.filter(person => !members.has(person.handle));
   const [person, setPerson] = useState(''), [owner, setOwner] = useState(''), [own, setOwn] = useState(''), [text, setText] = useState(room.instructions), [edit, setEdit] = useState(room.members_edit_instructions);
@@ -48,7 +135,10 @@ export function Panel({room, data, csrf, names, shared, onDone, onError, onLeft,
     {mine.length > 0 && <section className="room-panel-section room-pane room-reviews" aria-label="Your reviews in this room" data-tone="rose">
       <h4 className="room-pane-head"><PaneIcon name="reviews"/>Your reviews <span className="room-pane-meta muted num">{mine.length} waiting</span></h4>
       <ul>{mine.map(item => <li key={item.turn}><span className="small">{item.bot_name}'s answer · {plural((item.audience || []).length, 'person', 'people')} would see it</span>
-        <button type="button" className="secondary small-button" onClick={() => document.querySelector<HTMLElement>(`[data-review="${item.turn}"]`)?.scrollIntoView({block: 'center'})}>Read text</button></li>)}</ul>
+        <button type="button" className="secondary small-button" onClick={() => {
+          onReviewClick?.();
+          requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-review="${item.turn}"]`)?.scrollIntoView({block: 'center'}));
+        }}>Read text</button></li>)}</ul>
     </section>}
 
     <Pane label="Room instructions" title="Instructions" icon="instructions" meta={room.instructions_version ? `version ${room.instructions_version}` : undefined} open={!!room.instructions}>

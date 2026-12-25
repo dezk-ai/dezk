@@ -17,22 +17,25 @@ function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact:
     // A bot or room in the folded strip hides its title too, so it names itself the same way.
     const iconOnly = !!title && title.getClientRects().length === 0;
     const truncated = !!title && !iconOnly && title.scrollWidth > title.clientWidth;
-    // The Menu toggle shows only a chevron, so it always names what it does.
+    // The Menu toggle shows only a chevron, so it always names what it does; strip buttons always show their icon-only label.
     const toggle = target.matches('.rail-menu-toggle');
-    const named = truncated || iconOnly || toggle;
+    const stripButton = target.matches('.rail-strip-button');
+    const named = truncated || iconOnly || toggle || stripButton;
     const inDialog = rail.parentElement === dialog;
     if (!(compact() || named) || (inDialog && !named) || !target.dataset.railTooltip) { hide(); return; }
-    (inDialog ? dialog : document.body).append(tooltip);
-    active = target;
-    tooltip.textContent = target.dataset.railTooltip;
-    tooltip.hidden = false;
+    const host = inDialog ? dialog : document.body;
     const bounds = target.getBoundingClientRect();
     // The owner (2026-11-02): an icon in the icon menu has neighbours around it, so its name shows outside the rail.
     // An icon in the strip names itself just right of the strip; one in the wide rail, right of the rail.
     const right = iconOnly && !inDialog && bounds.left > 56 ? rail.getBoundingClientRect().right : bounds.right;
-    tooltip.style.left = Math.max(8, Math.min(right + 8, innerWidth - tooltip.offsetWidth - 8)) + 'px';
-    tooltip.style.top = Math.max(8, Math.min(bounds.top + bounds.height / 2 - tooltip.offsetHeight / 2,
-      innerHeight - tooltip.offsetHeight - 8)) + 'px';
+    if (tooltip.parentElement !== host) host.append(tooltip);
+    active = target;
+    tooltip.textContent = target.dataset.railTooltip;
+    tooltip.hidden = false;
+    const tip = tooltip.getBoundingClientRect();
+    tooltip.style.left = Math.max(8, Math.min(right + 8, innerWidth - tip.width - 8)) + 'px';
+    tooltip.style.top = Math.max(8, Math.min(bounds.top + bounds.height / 2 - tip.height / 2,
+      innerHeight - tip.height - 8)) + 'px';
   }
   const trigger = (event: Event) => (event.target as Element).closest<HTMLElement>('[data-rail-tooltip]');
   rail.addEventListener('pointerover', event => {
@@ -43,7 +46,10 @@ function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact:
   rail.addEventListener('pointerout', event => {
     if (active && !active.contains(event.relatedTarget as Node | null)) hide();
   });
-  rail.addEventListener('focusin', event => { const target = trigger(event); if (target) show(target); });
+  rail.addEventListener('focusin', event => {
+    const target = trigger(event);
+    if (target && !target.hasAttribute('data-quiet-tooltip')) show(target);
+  });
   rail.addEventListener('focusout', event => {
     if (active && !active.contains(event.relatedTarget as Node | null)) hide();
   });
@@ -109,7 +115,7 @@ export function wireMobileNavigation() {
   });
   // Close before the existing bot/drawer handler runs, without replacing it.
   rail.addEventListener('click', event => {
-    if ((event.target as Element).closest('.bot-item:not(:disabled), .recent-item:not(:disabled), .rail-link, #new-bot')) close(false);
+    if ((event.target as Element).closest('.bot-item:not(:disabled), .recent-item:not(:disabled), .rail-link, #new-bot, #new-room, .room-rail-empty button, .rail-rooms-head button[aria-label="New room"]')) close(false);
   }, true);
   mobile.addEventListener('change', () => { if (!mobile.matches) close(false); });
 }
