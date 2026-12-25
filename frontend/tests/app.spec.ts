@@ -674,6 +674,81 @@ test('the strip icons show tooltips outside the scrolling rail, and a phone leav
   await expect(tooltip).toBeHidden();
 });
 
+test('interactive controls keep smooth hover transitions, flat buttons avoid filter leaks, and strip top-bar icons show tooltips', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 760});
+  await start(page);
+  const tooltip = page.locator('.rail-tooltip');
+  await expect(page.locator('#bot-list .bot-item').first()).toBeVisible();
+
+  // Transitions must include background-color rather than being clobbered to transform-only.
+  for (const selector of [
+    '#new-bot',
+    '#agent-pill',
+    '#chat-agent-settings',
+    '.rail-strip-button',
+    '#go-to',
+    '#account-button',
+  ]) {
+    const loc = page.locator(selector).first();
+    await expect(loc).toBeVisible();
+    const transitionProp = await loc.evaluate(el => getComputedStyle(el).transitionProperty);
+    expect(transitionProp, `${selector} transition-property`).toMatch(/background-color|all/);
+  }
+  const modelBtn = page.locator('.promptbar-model-btn').first();
+  if (await modelBtn.count() && await modelBtn.isVisible()) {
+    expect(await modelBtn.evaluate(el => getComputedStyle(el).transitionProperty)).toMatch(/background-color|all/);
+  }
+
+  // Flat/icon buttons do not leak home.css button:hover filter: brightness(1.08).
+  for (const selector of [
+    '.rail-strip-button',
+    '#go-to',
+    '.console-product',
+    '#new-bot',
+    '#chat-agent-settings',
+    '#account-button',
+  ]) {
+    const loc = page.locator(selector).first();
+    await expect(loc).toBeVisible();
+    await loc.hover();
+    await expect(loc).toHaveCSS('filter', 'none');
+  }
+
+  // Top-bar icon-strip controls show .rail-tooltip positioned to the right of the strip.
+  const strip = (await page.locator('.rail-strip').boundingBox())!;
+  await page.locator('.console-product').hover();
+  await expect(tooltip).toHaveText('About Dezk');
+  await expect(tooltip).toBeVisible();
+  expect((await tooltip.boundingBox())!.x).toBeGreaterThanOrEqual(strip.x + strip.width);
+
+  await page.locator('#go-to').hover();
+  await expect(tooltip).toHaveText('Go to (Ctrl K)');
+  await expect(tooltip).toBeVisible();
+  expect((await tooltip.boundingBox())!.x).toBeGreaterThanOrEqual(strip.x + strip.width);
+
+  // Account menu children keep smooth background-color transitions and visible hover background.
+  await page.locator('#account-button').click();
+  await expect(page.locator('#account-menu')).toBeVisible();
+  await expect(tooltip).toBeHidden();
+  const helpItem = page.locator('#account-menu-help');
+  expect(await helpItem.evaluate(el => getComputedStyle(el).transitionProperty)).toMatch(/background-color|all/);
+  await helpItem.hover();
+  await expect(helpItem).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.keyboard.press('Escape');
+
+  // When the rail is folded, #account-button becomes icon-only and shows its tooltip on hover, hiding when its menu opens.
+  const closeRail = page.locator('#rail-close-button');
+  await expect(closeRail).toBeVisible();
+  await closeRail.click();
+  await expect(page.locator('#account-button .account-details')).toBeHidden();
+  await page.locator('#account-button').hover();
+  await expect(tooltip).toHaveText('Account · Alice Admin');
+  await expect(tooltip).toBeVisible();
+  await page.locator('#account-button').click();
+  await expect(page.locator('#account-menu')).toBeVisible();
+  await expect(tooltip).toBeHidden();
+});
+
 // Console v2: a rail row is one compact line: a state dot, the name and a muted tag; the preview stays out of it.
 test('long bot names stay inside one compact rail row with an avatar', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 700});

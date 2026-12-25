@@ -120,7 +120,7 @@ export function GoTo({companyPages = []}: {companyPages?: CompanyDestination[]})
   });
   return <>
     {/* A wide Full layout shows only the ⌕ in the icon strip, so the button names itself. */}
-    <button id="go-to" className="go-to" type="button" aria-label="Go to" title="Go to (Ctrl K)" aria-haspopup="dialog" aria-keyshortcuts="Control+K" onClick={show}>
+    <button id="go-to" className="go-to" type="button" aria-label="Go to" data-rail-tooltip="Go to (Ctrl K)" aria-haspopup="dialog" aria-keyshortcuts="Control+K" onClick={show}>
       <NavIcon name="search"/><span className="go-to-label">Go to</span><kbd className="num">Ctrl K</kbd></button>
     <dialog ref={dialog} id="go-to-dialog" className="go-to-dialog" aria-label="Go to" onClick={event => {
       if (event.target !== event.currentTarget) return;
@@ -255,7 +255,7 @@ export const TopBar = memo(function TopBar({organization, logoUrl, lost, account
   useRailWidth();
   return <header ref={header} id="console-top" className="console-top" data-over-modal={overModal ? '' : undefined}>
     {/* The owner (2026-11-02): the mark opens About. */}
-    <button type="button" className="console-product" aria-label="About Dezk" title="About Dezk" onClick={onAbout} disabled={!onAbout}>
+    <button type="button" className="console-product" aria-label="About Dezk" data-rail-tooltip="About Dezk" onClick={onAbout} disabled={!onAbout}>
       {logoUrl ? <img className="brand company-logo" src={logoUrl} alt="" height={20}/> : <DezkMark className="brand"/>}<span className="console-product-name">Dezk</span></button>
     {organization && <span className="console-company" id="console-company" title={organization}>{organization}</span>}
     {menuFolds && <button type="button" id="rail-close-button" className="icon rail-close-button" aria-label="Minimize sidebar" title="Minimize sidebar" onClick={closeRailList}>

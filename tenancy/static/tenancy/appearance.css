@@ -21,6 +21,13 @@
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
+@keyframes rail-tooltip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.rail-tooltip:not([hidden]) {
+  animation: rail-tooltip-in 110ms ease-out both;
+}
 
 /* Side drawers scroll normally without a permanent thumb crossing their content. */
 .drawer:not(.page) { scrollbar-width: thin; scrollbar-color: transparent transparent; }
@@ -1689,8 +1696,8 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
   .rail .rail-strip, #mobile-navigation .rail .rail-strip, .app > .rail[data-view="files"] .rail-strip {
     display: flex; flex-direction: column; align-items: center; gap: 4px; position: absolute; left: 0; top: 0; bottom: 0; width: 48px;
     padding: 6px 0; box-sizing: border-box; background: var(--bg); border-right: 1px solid var(--line); }
-  .rail-strip-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; color: var(--muted); }
-  .rail-strip-button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); filter: none; }
+  .rail-strip-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; color: var(--muted); transition: background-color 140ms ease, color 140ms ease; }
+  .rail-strip-button:hover:not(:disabled) { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); filter: none; }
   .rail-strip-button[aria-pressed="true"],
   .rail-strip-button[aria-current="page"] { color: var(--text); box-shadow: inset 2px 0 0 var(--run); }
   .rail-strip-spacer { flex: 1; }
@@ -2146,7 +2153,7 @@ html[data-theme="contrast"] .rail .bot-rail-row .bot-item:focus-visible, html[da
 .rail .bot-rail-row .bot-state-dot { display: none; }
 .rail .bot-rail-row .bot-state-dot.running { display: block; position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px; border: 1px solid var(--panel); border-radius: 50%; background: var(--run); }
 .rail .bot-rail-row .bot-attention-dot { min-width: 14px; height: 14px; right: -4px; top: -4px; padding: 0 2px; background: var(--stale); color: var(--bg); border-color: var(--panel); }
-.rail .bot-row-actions { flex: none; width: 28px; min-height: 32px; padding: 0; margin-right: 4px; border: 0; background: transparent; color: var(--muted); font-size: 1rem; opacity: 0; }
+.rail .bot-row-actions { flex: none; width: 28px; min-height: 32px; padding: 0; margin-right: 4px; border: 0; background: transparent; color: var(--muted); font-size: 1rem; opacity: 0; transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease; }
 .rail .bot-rail-row:is(:hover, :focus-within, [data-current="true"]) .bot-row-actions, .rail .bot-row-actions[aria-expanded="true"] { opacity: 1; }
 .bot-row-menu { position: fixed; z-index: 85; display: flex; flex-direction: column; width: min(12rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 0; background: var(--panel); box-shadow: 0 6px 20px #0004; }
 .bot-row-menu [role="menuitem"] { flex: none; min-height: 40px; text-align: left; overflow-wrap: anywhere; padding: 8px 10px; border: 0; background: transparent; color: var(--text); font-size: 0.8125rem; }
@@ -2459,6 +2466,7 @@ html[data-theme="sage"] { --code-bg: #f8faf7; --code-text: #1e2924; --code-faint
   html:not([data-split-top-bar]) .console-top:has(#account-menu:not([hidden])) { z-index: 50; }
   /* The mark, the company name and Go to sit below any banner, as the rail does. */
   html:not([data-split-top-bar]) .console-top .console-product { position: fixed; top: var(--banner-h, 0px); left: 0; width: 48px; height: 48px; justify-content: center; }
+  html:not([data-split-top-bar]) .console-top button.console-product:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); filter: none; }
   html:not([data-split-top-bar]) .console-top .console-product-name { display: none; }
   html:not([data-split-top-bar]) .console-top .console-company { position: fixed; top: var(--banner-h, 0px); left: 48px; width: calc(var(--rail-w, 312px) - 48px); height: 48px;
     display: flex; align-items: center; padding: 0 14px; border: 0; font-weight: 600; overflow: hidden; white-space: nowrap; }
@@ -2603,7 +2611,7 @@ button.console-product:disabled { cursor: default; opacity: 1; }
     content: ""; position: absolute; left: 0; width: 100%; height: 1px; background: var(--line); pointer-events: none; }
   html:not([data-interface-mode="simple"]):not([data-split-top-bar]) .console-top .go-to::before { top: 0; }
   html:not([data-interface-mode="simple"]):not([data-split-top-bar]) .console-top .go-to::after { bottom: 0; }
-  html:not([data-interface-mode="simple"]):not([data-split-top-bar]) .console-top .go-to:hover { color: var(--text); background: transparent; }
+  html:not([data-interface-mode="simple"]):not([data-split-top-bar]) .console-top .go-to:hover:not(:disabled) { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); filter: none; }
   html:not([data-interface-mode="simple"]):not([data-split-top-bar]) .console-top .go-to :is(.go-to-label, kbd) { display: none; }
   html:not([data-interface-mode="simple"]):not([data-split-top-bar]) .app > .rail > .rail-strip { padding-top: 100px; }
   html:not([data-interface-mode="simple"]) .app > .rail > #rail-menu:not([data-phone]) { max-height: calc(100% - 372px); }
@@ -2848,7 +2856,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   }
   html:not([data-split-top-bar]) .console-top :is(.console-company, .rail-close-button) {
     opacity: 1; visibility: visible;
-    transition: opacity 180ms ease 50ms, visibility 0s;
+    transition: opacity 180ms ease 50ms, visibility 0s, color 140ms ease, border-color 140ms ease, background-color 140ms ease;
   }
   /* Narrower windows name the rail column in pixels, so each panel state is set here again. */
   html[data-rail-list="collapsed"] #app:not(.split):not(.popout) { --rail-col: 40px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--panel-w, 300px); }
@@ -4150,10 +4158,23 @@ h1, h2, h3, h4 { text-wrap: balance; }
 button:not(:disabled, .rail-strip-button, .rail-link, .bot-item, .tab, .speed-slider-tick, .model-select-option, .voice-select-choose):active {
   transform: scale(0.97);
 }
-button:not(.rail-strip-button, .rail-link, .bot-item, .tab, .speed-slider-tick, .model-select-option, .voice-select-choose) {
+:where(button:not(.rail-strip-button, .rail-link, .bot-item, .tab, .speed-slider-tick, .model-select-option, .voice-select-choose)) {
   transition-property: transform;
   transition-duration: var(--t-dur-quick);
   transition-timing-function: var(--t-ease-smooth-out);
+}
+:where(button.rail-link, .rail :is(.rail-bots-head, .rail-rooms-head) .icon, .agent-float > .agent-pill, .new-chat-float > .new-chat-button, .console-top .go-to, .console-top button.console-product, .promptbar-model-btn) {
+  transition: background-color 140ms ease, color 140ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
+}
+button.icon:hover:not(:disabled),
+button.rail-link:hover:not(:disabled),
+button.console-product:hover:not(:disabled),
+button.promptbar-model-btn:hover:not(:disabled),
+button.promptbar-btn:hover:not(:disabled),
+body:not(.room-open) #panel > .panel-top > #expand-screen:hover:not(:disabled),
+#panel > .panel-top > .panel-hide:hover:not(:disabled),
+.new-chat-float > .new-chat-button:hover:not(:disabled) {
+  filter: none;
 }
 
 /* 2. Modal open (scale 0.96 + blur 2px + backdrop fade) */
@@ -6840,7 +6861,9 @@ html[data-theme="contrast"] #room-settings-modal :is(.room-settings-close, selec
   .error[role="alert"],
   .security-message.error[role="alert"],
   .setup-badge,
+  .rail-tooltip:not([hidden]),
   .app .composer.promptbar .composer-wake[data-wake-hit="1"] { animation: none !important; }
+  :where(button.rail-link, .rail-strip-button, .bot-row-actions, .rail :is(.rail-bots-head, .rail-rooms-head) .icon, .agent-float > .agent-pill, .new-chat-float > .new-chat-button, .console-top .go-to, .console-top button.console-product, .promptbar-model-btn) { transition: none !important; }
   .voice-live-meter span,
   .promptbar-eq[data-audio] span { transition: none !important; transform: scaleY(0.55) !important; }
   .voice-live-meter[data-audio="quiet"] span { transform: scaleY(0.22) !important; }
