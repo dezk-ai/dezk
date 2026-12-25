@@ -30,6 +30,7 @@ export type StreamState = {
   epoch: number;
   failures: number;
   reconciling: boolean;
+  resubscribing: boolean;
 };
 
 export type SubmissionPhase = 'idle' | 'uploading' | 'admitting' | 'stopping';
@@ -91,7 +92,7 @@ export function createChatMachineState(): ChatMachineState {
     epoch: 0,
     startup: 'idle',
     bot: {status: 'loading', hintBotId: null},
-    stream: {phase: 'idle', epoch: 0, failures: 0, reconciling: false},
+    stream: {phase: 'idle', epoch: 0, failures: 0, reconciling: false, resubscribing: false},
     submission: {phase: 'idle', activeRequest: null, admittingRequests: new Set()},
     choice: 0,
     followed: 0,
@@ -141,7 +142,7 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
       return {
         ...state,
         epoch,
-        stream: {phase: 'idle', epoch, failures: 0, reconciling: false},
+        stream: {phase: 'idle', epoch, failures: 0, reconciling: false, resubscribing: false},
         // Foreground admission wait ends on conversation switch; admittingRequests keeps
         // in-flight request IDs so returning shows them as still sending.
         submission: {
@@ -176,7 +177,6 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
         ...state,
         startup: supersedeStartup(state.startup),
         choice: state.choice + 1,
-        selectingBot: event.botId,
       };
     case 'BOT_SELECT_START':
       return state.selectingBot === event.botId ? state : {...state, selectingBot: event.botId};
@@ -218,28 +218,38 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
           ...state.stream,
           phase: 'resubscribing',
           epoch: state.epoch,
+          resubscribing: true,
         },
       };
     }
     case 'STREAM_RESUBSCRIBE_CONSUMED':
-      if (event.epoch !== state.epoch || state.stream.phase !== 'resubscribing') return state;
+      if (event.epoch !== state.epoch || !state.stream.resubscribing) return state;
       return {
         ...state,
         stream: {
           ...state.stream,
-          phase: 'connecting',
+          resubscribing: false,
+          phase: state.stream.phase === 'resubscribing' ? 'connecting' : state.stream.phase,
         },
       };
-    case 'STREAM_RECONCILE_START':
-      if (event.epoch !== state.epoch || state.stream.phase === 'stopped') return state;
+    case 'STREAM_RECONCILE_START': {
+      if (event.epoch !== state.epoch) return state;
+      const canResubscribe = event.stalled && state.stream.phase !== 'stopped';
+      const nextPhase = state.stream.phase === 'stopped'
+        ? 'stopped'
+        : canResubscribe || state.stream.resubscribing
+          ? 'resubscribing'
+          : 'reconciling';
       return {
         ...state,
         stream: {
           ...state.stream,
           reconciling: true,
-          phase: event.stalled ? 'resubscribing' : 'reconciling',
+          resubscribing: state.stream.resubscribing || canResubscribe,
+          phase: nextPhase,
         },
       };
+    }
     case 'STREAM_RECONCILE_END':
       if (event.epoch !== state.epoch) return state;
       return {
@@ -269,6 +279,7 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
           ...state.stream,
           phase: 'stopped',
           reconciling: false,
+          resubscribing: false,
         },
       };
     }
@@ -340,7 +351,7 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
         stopped: true,
         epoch,
         startup: state.startup === 'ready' ? 'ready' : 'unavailable',
-        stream: {phase: 'stopped', epoch, failures: 0, reconciling: false},
+        stream: {phase: 'stopped', epoch, failures: 0, reconciling: false, resubscribing: false},
         submission: {phase: 'idle', activeRequest: null, admittingRequests: new Set()},
         selectingBot: null,
       };
@@ -386,7 +397,7 @@ export const isStartupSuperseded = (state: ChatMachineState): boolean =>
   state.startup === 'superseded';
 
 export const isStreamResubscribing = (state: ChatMachineState): boolean =>
-  state.stream.phase === 'resubscribing';
+  state.stream.resubscribing;
 
 export const isStreamReconciling = (state: ChatMachineState): boolean =>
   state.stream.reconciling;

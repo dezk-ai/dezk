@@ -322,12 +322,13 @@ export function createStreamController(ctx: ChatContext) {
     const owner = state.conversation;
     const attempt = state.machine.epoch;
     const stalled = !force && now - state.lastStreamByteAt >= 12_000;
-    state.dispatch({type: 'STREAM_RECONCILE_START', epoch: attempt, stalled});
+    const willAbort = stalled && Boolean(state.stream && !state.stream.signal.aborted);
+    state.dispatch({type: 'STREAM_RECONCILE_START', epoch: attempt, stalled: willAbort});
     // The 45-second history refresh does not mean the live stream stalled.
     // Replace only a stream that stopped sending bytes; its planned restart is silent.
     if (stalled) {
       state.lastStreamByteAt = now;
-      if (state.stream && !state.stream.signal.aborted) { state.stream.abort(); }
+      if (willAbort) { state.stream!.abort(); }
     }
     try {
       const turns = await ctx.ops.readHistory(owner);

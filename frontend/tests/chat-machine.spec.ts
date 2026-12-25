@@ -116,11 +116,28 @@ test('stream phase transitions are strictly epoch-guarded across conversation sw
   expect(isStreamReconciling(s)).toBe(true);
   expect(isStreamResubscribing(s)).toBe(true);
 
+  // A non-stalled reconcile while resubscribing must keep the resubscribe marker intact.
+  s = chatMachineReducer(s, {type: 'STREAM_RECONCILE_START', epoch: epoch1, stalled: false});
+  expect(isStreamReconciling(s)).toBe(true);
+  expect(isStreamResubscribing(s)).toBe(true);
+  s = chatMachineReducer(s, {type: 'STREAM_RECONCILE_END', epoch: epoch1});
+  expect(isStreamReconciling(s)).toBe(false);
+  expect(isStreamResubscribing(s)).toBe(true);
+  expect(s.stream.phase).toBe('resubscribing');
+
+  // Reconciling guard still engages even when stream phase is stopped.
+  s = chatMachineReducer(s, {type: 'STREAM_STOPPED', epoch: epoch1});
+  expect(isStreamResubscribing(s)).toBe(false);
+  s = chatMachineReducer(s, {type: 'STREAM_RECONCILE_START', epoch: epoch1, stalled: false});
+  expect(isStreamReconciling(s)).toBe(true);
+  expect(isStreamResubscribing(s)).toBe(false);
+  expect(s.stream.phase).toBe('stopped');
+
   // Opening a new conversation bumps epoch and ignores stale events from epoch1.
   s = chatMachineReducer(s, {type: 'CONVERSATION_OPEN_START'});
   expect(s.epoch).toBe(2);
   expect(isEpochActive(s, epoch1)).toBe(false);
-  expect(s.stream).toEqual({phase: 'idle', epoch: 2, failures: 0, reconciling: false});
+  expect(s.stream).toEqual({phase: 'idle', epoch: 2, failures: 0, reconciling: false, resubscribing: false});
 
   expect(chatMachineReducer(s, {type: 'STREAM_STREAMING', epoch: epoch1})).toBe(s);
   expect(chatMachineReducer(s, {type: 'STREAM_BACKOFF', epoch: epoch1, failures: 5})).toBe(s);
@@ -170,9 +187,12 @@ test('choice and followed guards plus irreversible SHUTDOWN', () => {
   let s = createChatMachineState();
   s = chatMachineReducer(s, {type: 'BOT_CHOICE_START', botId: 'bot-a'});
   expect(isChoiceActive(s, 1)).toBe(true);
-  expect(s.selectingBot).toBe('bot-a');
+  expect(s.selectingBot).toBeNull();
   expect(isStartupSuperseded(s)).toBe(true);
 
+  // Only BOT_SELECT_START / BOT_SELECT_END own selectingBot.
+  s = chatMachineReducer(s, {type: 'BOT_SELECT_START', botId: 'bot-a'});
+  expect(s.selectingBot).toBe('bot-a');
   // Mismatched BOT_SELECT_END keeps selectingBot; matching clears it.
   s = chatMachineReducer(s, {type: 'BOT_SELECT_END', botId: 'bot-b'});
   expect(s.selectingBot).toBe('bot-a');
