@@ -370,7 +370,7 @@ function AssistantShell({targets}: {targets: Targets}) {
     return () => { document.removeEventListener('click', close, true); window.removeEventListener(VIEW_OPENED, opened); };
   }, []);
   return <>
-    {createPortal(<ul className="bot-list assistant-rail-list" aria-label={NAME}><li className="bot-rail-row">
+    {createPortal(<ul className="bot-list assistant-rail-list" aria-label={NAME}><li className="bot-rail-row" data-current={(open || bot.current) ? 'true' : undefined}>
       <button id="admin-assistant-entry" className={'bot-item' + (open || bot.current ? ' active' : '')} type="button" aria-pressed={open || bot.current}
         data-rail-tooltip={NAME} onClick={() => { setOpen(!bot.id); if (bot.id) chooseAssistantBot(bot.id); }}>
         <span className="bot-avatar-shell"><span className="avatar small assistant-avatar" aria-hidden="true"><NavIcon name="settings"/></span></span>

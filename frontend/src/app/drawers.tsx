@@ -1,5 +1,5 @@
 /* Application drawers and full pages: Connections, Account, Shared, Alerts, Add an agent, Activity, Admin/People. */
-import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {AlertCenter} from '../alert-center';
 import type {AccountPage, Bootstrap, PeoplePanelProps, SettingsTabProps} from '../app-types';
 import {SharedGallery} from '../inbound-apps';
@@ -40,7 +40,7 @@ type SettingsDrawerProps = {
   onClose: () => void;
 };
 
-function SettingsDrawer({
+const SettingsDrawer = memo(function SettingsDrawer({
   data, csrf, open, tab, peopleTabs, peoplePage, shownTabs, railTabs, drawers, settingsNotices, onSetTab, onClose,
 }: SettingsDrawerProps) {
   const {shell, notices} = data;
@@ -99,7 +99,7 @@ function SettingsDrawer({
     {shell.company_tabs.includes('activity') && <section id="settings-activity-tab" className="tab-panel" hidden={tab !== 'activity'}><div id="activity-settings-view"></div></section>}
     {shell.company_tabs.includes('security') && <section id="settings-security-tab" className="tab-panel" hidden={tab !== 'security'}><div id="company-security-view"></div></section>}
   </DrawerFrame>;
-}
+});
 
 export type AppDrawersProps = {
   data: Bootstrap;
@@ -125,12 +125,19 @@ export type AppDrawersProps = {
   onUnreadChange: (count: number) => void;
 };
 
-export function AppDrawers({
+export const AppDrawers = memo(function AppDrawers({
   data, csrf, drawer, tab, accountPage, agentSection, assistantBot, skillUpdates, peopleTabs, peoplePage, shownTabs, railTabs, drawers,
   approvalRoutes, settingsNotices, onSetDrawer, onSetTab, onSetAccountPage, onSetAgentSection, onClose, onUnreadChange,
 }: AppDrawersProps) {
   const {shell, member, notices} = data;
   const organization = member?.organization;
+  const handleClose = useCallback(() => onClose(true), [onClose]);
+  const handleManageComputer = useCallback(() => {
+    onClose();
+    window.dispatchEvent(new CustomEvent('platform:manage-computer'));
+  }, [onClose]);
+  const modalScrim = drawer === 'account' || drawer === 'agent-settings';
+  const pageScrim = drawer === 'settings' || drawer === 'apps' || drawer === 'activity' || drawers.some(item => item.id === drawer);
   // An extension's page may be a tab of Connections; the Account row stays.
   const [connectorsTab, setConnectorsTab] = useState<string>('connections');
   const tabPage = extensionPages().find(page => page.tab && member && page.shown(shell));
@@ -173,7 +180,7 @@ export function AppDrawers({
     return () => document.removeEventListener('keydown', trapTab);
   }, [drawer]);
   return <div id="drawers">
-    <DrawerFrame id="connectors" title="Connections" open={drawer === 'connectors'} onClose={() => onClose(true)}>
+    <DrawerFrame id="connectors" title="Connections" open={drawer === 'connectors'} onClose={handleClose}>
       {tabPage?.tab?.({tab: connectorsTab, setTab: setConnectorsTab})}
       {/* The connections view stays mounted: its controller finds it by id and keeps open forms. */}
       <div id="connectors-connections" hidden={tabPage !== undefined && connectorsTab === tabPage.id}>
@@ -185,38 +192,38 @@ export function AppDrawers({
         && <section id={`connectors-${tabPage.id}`} aria-label={tabPage.name}>{tabPage.render?.({csrf})}</section>}
     </DrawerFrame>
     <section className="drawer account-modal" id="account" role="dialog" aria-modal="true" aria-label="Account" hidden={drawer !== 'account'}>
-      <button className="icon close account-modal-close" type="button" data-close aria-label="Close" onClick={() => onClose(true)}>×</button>
+      <button className="icon close account-modal-close" type="button" data-close aria-label="Close" onClick={handleClose}>×</button>
       <Account data={data} csrf={csrf} open={drawer === 'account'} page={accountPage} setPage={onSetAccountPage}/>
     </section>
-    {shell.chat && <section className="drawer agent-modal" id="agent-settings" role="dialog" aria-modal="true" aria-labelledby="agent-modal-title" hidden={drawer !== 'agent-settings'}>
-      <button className="icon close agent-modal-close" type="button" data-close aria-label="Close" onClick={() => onClose(true)}>×</button>
+    {shell.chat && <section className="drawer agent-modal" id="agent-settings" role="dialog" aria-modal="true" aria-labelledby="agent-modal-title" hidden={drawer !== 'agent-settings'} aria-hidden={drawer !== 'agent-settings' || undefined}>
+      <button className="icon close agent-modal-close" type="button" data-close aria-label="Close" onClick={handleClose}>×</button>
       <AgentModal open={drawer === 'agent-settings'} section={agentSection} onSetSection={onSetAgentSection}
         assistantBot={assistantBot} assistantBotsEnabled={Boolean(shell.assistant_bots)} skillUpdates={skillUpdates}
-        onManageComputer={member ? () => { onClose(); window.dispatchEvent(new CustomEvent('platform:manage-computer')); } : undefined}/>
+        onManageComputer={member ? handleManageComputer : undefined}/>
     </section>}
     {/* The Shared page (owner, 2026-11-10): a card opens beside the chat, so the page closes first. */}
-    {member && <DrawerFrame id="apps" title="Shared" label="Shared" page open={drawer === 'apps'} onClose={() => onClose(true)}>
+    {member && <DrawerFrame id="apps" title="Shared" label="Shared" page open={drawer === 'apps'} onClose={handleClose}>
       <SharedGallery csrf={csrf} open={drawer === 'apps'} onOpen={pane => { onClose(); openBeside(pane); }}/>
     </DrawerFrame>}
-    {shell.alerts && member && <DrawerFrame id="alerts" title="Alerts" open={drawer === 'alerts'} onClose={() => onClose(true)}>
+    {shell.alerts && member && <DrawerFrame id="alerts" title="Alerts" open={drawer === 'alerts'} onClose={handleClose}>
       <AlertCenter csrf={csrf} open={drawer === 'alerts'} onUnreadChange={onUnreadChange} onOpenConnections={() => onSetDrawer('connectors')}/>
     </DrawerFrame>}
     {shell.chat && <>
-      <DrawerFrame id="chat-bots" title="Add an agent" label="Add an agent" open={drawer === 'chat-bots'} onClose={() => onClose(true)}>
+      <DrawerFrame id="chat-bots" title="Add an agent" label="Add an agent" open={drawer === 'chat-bots'} onClose={handleClose}>
         <p className="muted">Each agent has its own instructions, conversations, files and routines. Your agents share your cloud computer and its browser, so a site you or any agent is signed into is available to your other agents; give each agent only the connections it needs. An agent shared with you runs on your computer with your accounts; only its owner can change it.</p>
         <div id="bot-editor"></div>
       </DrawerFrame>
     </>}
-    {shell.activity && <DrawerFrame id="activity" title="Activity" label="Activity" page crumbs={{group: 'Company'}} open={drawer === 'activity'} onClose={() => onClose(true)}>
+    {shell.activity && <DrawerFrame id="activity" title="Activity" label="Activity" page crumbs={{group: 'Company'}} open={drawer === 'activity'} onClose={handleClose}>
       <div id="activity-view"></div>
     </DrawerFrame>}
-    {drawers.map(item => <DrawerFrame key={item.id} id={item.id} title={item.title} label={item.title} page crumbs={{group: 'Company'}} open={drawer === item.id} onClose={() => onClose(true)}>
+    {drawers.map(item => <DrawerFrame key={item.id} id={item.id} title={item.title} label={item.title} page crumbs={{group: 'Company'}} open={drawer === item.id} onClose={handleClose}>
       <p className="muted">{item.intro(organization ?? '')}</p>
       <div id={`${item.id}-view`}></div>
     </DrawerFrame>)}
     {shell.settings && <SettingsDrawer data={data} csrf={csrf} open={drawer === 'settings'} tab={tab}
       peopleTabs={peopleTabs} peoplePage={peoplePage} shownTabs={shownTabs} railTabs={railTabs} drawers={drawers}
-      settingsNotices={settingsNotices} onSetTab={onSetTab} onClose={() => onClose(true)}/>}
-    <div className="scrim" id="scrim" hidden={!drawer} onClick={() => onClose(true)}></div>
+      settingsNotices={settingsNotices} onSetTab={onSetTab} onClose={handleClose}/>}
+    <div className={'scrim' + (modalScrim ? ' modal-scrim' : '') + (pageScrim ? ' page-scrim' : '')} id="scrim" hidden={!drawer} onClick={handleClose}></div>
   </div>;
-}
+});

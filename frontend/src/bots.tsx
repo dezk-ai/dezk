@@ -19,7 +19,7 @@ import {PAST_EVENT} from './past-conversations';
 import {stopApp, useRunningApps, useSharedApps} from './app-pane';
 import {openBeside} from './panes';
 import {parseRoute} from './route';
-import {NavIcon, type NavIconName} from './nav-icons';
+import {isNavIconName, NavIcon} from './nav-icons';
 import {slotText, extensionText, useSlot} from './slots';
 import {checkQuery, clearSearch, ConversationSearchResults, searchConversations, useConversationSearch} from './conversation-search';
 export type Bot = {id: string; name: string; bot_version?: string; instructions?: string; icon?: string; default?: boolean; shared?: boolean; suspended?: boolean; owner?: string; shares?: string[];
@@ -47,7 +47,10 @@ export type BotActions = {computerSetup?: {size: string; setup_url: string | nul
 type State = {bots: Bot[]; current: string | null; previews: Record<string, string>; disabled: boolean; running?: string[]};
 function Avatar({bot}: {bot: Pick<Bot, 'id' | 'name' | 'icon' | 'kind'>}) {
   const accent = useAccents();
-  if (bot.kind) return <span className="avatar assistant-avatar" aria-hidden="true"><NavIcon name={assistant(bot.kind, 'glyph') as NavIconName}/></span>;
+  if (bot.kind) {
+    const glyph = assistant(bot.kind, 'glyph');
+    if (isNavIconName(glyph)) return <span className="avatar assistant-avatar" aria-hidden="true"><NavIcon name={glyph}/></span>;
+  }
   return <span className="avatar" data-accent={accent(bot.id)}><Icon icon={bot.icon} name={bot.name}/></span>;
 }
 function IconPicker({value, change, label, disabled}: {value: string; change: (icon: string) => void; label: string; disabled: boolean}) {
@@ -120,7 +123,7 @@ function IconMenu({bot, icon, change, disabled}: {bot: Bot; icon: string; change
   }, [open]);
   return <div className="bot-icon-menu" ref={holder}>
     <button ref={button} type="button" className="quiet bot-icon-button" aria-label={'Icon for ' + bot.name} aria-haspopup="true" aria-expanded={open}
-      disabled={disabled} onClick={() => setOpen(!open)}><Avatar bot={{...bot, icon}}/><span aria-hidden="true">▾</span></button>
+      disabled={disabled} onClick={() => setOpen(!open)}><Avatar bot={{...bot, icon}}/><svg className={'bot-icon-chev' + (open ? ' is-open' : '')} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>
     <div className="bot-icon-popover" hidden={!open}><IconPicker value={icon} label={'Icon for ' + bot.name} disabled={disabled}
       change={next => {change(next); setOpen(false); button.current?.focus();}}/></div>
   </div>;
@@ -487,7 +490,7 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
     {mutation.error && <p role="alert">{mutation.error}</p>}
     {saveError && <p role="alert">{saveError}</p>}
     {(dirty || saved || saving) && <div className="bot-save-bar" role="group" aria-label="Unsaved changes">
-      {saving ? <span className="muted small" role="status">Saving…</span> : dirty ? <><span className="muted small">Unsaved changes</span>
+      {saving ? <span className="muted small" role="status">Saving…</span> : dirty ? <><span className="muted small"><span className="bot-save-dot" aria-hidden="true"/>Unsaved changes</span>
         <button className="secondary" type="button" disabled={busy} onClick={() => {setSaved(false); discard();}}>Discard</button>
         <button type="button" disabled={busy || (editable && !draftName.trim())} onClick={() => void save()}>Save agent</button></>
         : <span className="muted small" role="status">Saved</span>}

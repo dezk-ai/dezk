@@ -3,7 +3,7 @@
  * person, company, and roles from this session. The page computes none of them;
  * a value the server did not record reads "Not recorded". The box opens from the
  * Account drawer, the phone More page, and Go to, through one window event. */
-import {useEffect, useRef, useState} from 'react';
+import {memo, useEffect, useRef, useState} from 'react';
 import {Slot, useSlot} from './slots';
 
 export const NOT_RECORDED = 'Not recorded';
@@ -46,7 +46,7 @@ export function aboutDetails(about: About | null | undefined, at: Date, facts: A
   ].join('\n');
 }
 
-export function AboutDialog({about}: AboutProps) {
+export const AboutDialog = memo(function AboutDialog({about}: AboutProps) {
   const facts = useSlot('about.facts').flatMap(entry => entry.data ? [entry.data as AboutFacts] : []);
   const dialog = useRef<HTMLDialogElement>(null);
   const fallback = useRef<HTMLTextAreaElement>(null);
@@ -112,4 +112,4 @@ export function AboutDialog({about}: AboutProps) {
       <span role="status" className="muted small" id="about-copy-status">{copied === 'copied' ? 'Copied. Paste it into your support request.' : ''}</span>
     </div>
   </dialog>;
-}
+});

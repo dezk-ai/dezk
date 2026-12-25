@@ -1,5 +1,5 @@
 import {createRoot} from 'react-dom/client';
-import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {ConfirmButton} from './confirm';
 import {openBeside} from './panes';
 import {skillBeside, type SkillScope} from './skill-pane';
@@ -73,7 +73,7 @@ function Row({skill, attached, selected, company, conversation, bot, botOwned, a
       })}>
       <span className="skill-name">{skill.name}<span className="skill-tag">{attached ? (skill.source === 'personal' ? 'your skill · attached · click to remind' : 'attached · click to remind') : selected ? 'selected for this agent' : company ? 'from your company · click to remind' : skill.trust_level}</span></span>
       <span className="skill-description">{skill.description || 'No description.'}</span>
-      <span className="skill-source muted">{skill.source}{skill.scan_verdict ? ' · scan ' + skill.scan_verdict : ''}</span>
+      <span className="skill-source muted">{SOURCE_LABELS[skill.source] || skill.source}{skill.scan_verdict ? ' · scan ' + skill.scan_verdict : ''}</span>
     </button>
     {(attached || selected) && <div className="skill-actions">{attached && <button type="button" className="secondary" disabled={!!control.busy}
       onClick={() => void control.run(key + ':detach', async () => { await actions.detach(conversation, skill.name, skill.source); return `Detached ${skill.name}.`; })}>Detach</button>}
@@ -239,26 +239,29 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
     return () => { current = false; clearTimeout(wait); };
   }, [actions, query, needCatalog]);
   const lowered = query.trim().toLowerCase();
-  const outdated = updates.filter(name => (selected || []).some(skill => skill.name === name));
-  const listed = (selected || []).filter(skill => !lowered || skill.name.toLowerCase().includes(lowered)
-    || skill.description.toLowerCase().includes(lowered));
-  const matches = (name: string, description = '') => !lowered || name.toLowerCase().includes(lowered) || description.toLowerCase().includes(lowered);
-  const yours = personal.filter(item => matches(item.name, item.description));
-  const on = new Set([...(selected || []).map(skill => skill.name), ...personal.map(item => item.name)]);
-  const every: {name: string; description: string; source: string; on: boolean; hub?: boolean; catalog?: CatalogRow}[] = [
-    ...yours.map(item => ({name: item.name, description: item.description, source: 'personal', on: true})),
-    ...listed.map(skill => ({name: skill.name, description: skill.description, source: skill.source, on: true})),
-    ...(onOnly ? [] : [...mine.filter(item => !on.has(item.name) && matches(item.name, item.description)).map(item => (
-        {name: item.name, description: item.description, source: 'personal', on: false})),
-      ...(catalog || []).filter(row => !on.has(row.name)).map(row => (
-        {name: row.name, description: row.description, source: row.scope || 'platform', on: false, hub: row.hub, catalog: row}))])];
+  const {outdated, every, rows} = useMemo(() => {
+    const outdated = updates.filter(name => (selected || []).some(skill => skill.name === name));
+    const listed = (selected || []).filter(skill => !lowered || skill.name.toLowerCase().includes(lowered)
+      || skill.description.toLowerCase().includes(lowered));
+    const matches = (name: string, description = '') => !lowered || name.toLowerCase().includes(lowered) || description.toLowerCase().includes(lowered);
+    const yours = personal.filter(item => matches(item.name, item.description));
+    const on = new Set([...(selected || []).map(skill => skill.name), ...personal.map(item => item.name)]);
+    const every: {name: string; description: string; source: string; on: boolean; hub?: boolean; catalog?: CatalogRow}[] = [
+      ...yours.map(item => ({name: item.name, description: item.description, source: 'personal', on: true})),
+      ...listed.map(skill => ({name: skill.name, description: skill.description, source: skill.source, on: true})),
+      ...(onOnly ? [] : [...mine.filter(item => !on.has(item.name) && matches(item.name, item.description)).map(item => (
+          {name: item.name, description: item.description, source: 'personal', on: false})),
+        ...(catalog || []).filter(row => !on.has(row.name)).map(row => (
+          {name: row.name, description: row.description, source: row.scope || 'platform', on: false, hub: row.hub, catalog: row}))])];
+    // The Platform filter keeps the rows that the list labels Platform, on or off.
+    const rows = view === 'platform' ? every.filter(row => row.source === 'platform') : every;
+    return {outdated, every, rows};
+  }, [updates, selected, lowered, personal, onOnly, mine, catalog, view]);
   // docs/editions.md: a `skill.control` entry may show its own words in place of the switch of a catalog row that it
   // marks, from the fields of the row that the server sent; the open list shows the switch on each row.
   const rowControls = useSlot('skill.control');
   const markedControl = (row: typeof every[number]): ReactNode =>
     row.catalog ? rowControls.map(entry => entry.render?.(row.catalog)).find(node => node != null && node !== false) : undefined;
-  // The Platform filter keeps the rows that the list labels Platform, on or off.
-  const rows = view === 'platform' ? every.filter(row => row.source === 'platform') : every;
   const [reading, setReading] = useState<{key: string; text: string | null; failed?: boolean} | null>(null);
   useEffect(() => {
     setQuery('');
@@ -296,7 +299,7 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
   });
   return <section className="agent-skills" aria-label="Skills for this agent">
     <div className="agent-skills-tools">
-      <input type="search" aria-label="Search skills" placeholder="Search skills" value={query} maxLength={100}
+      <input type="search" aria-label="Search skills" placeholder={view === 'public' ? 'Search public skills' : 'Search skills'} value={query} maxLength={100}
         onChange={event => setQuery(event.currentTarget.value)}
         onKeyDown={event => {
           if (event.key === 'Escape' && query) {

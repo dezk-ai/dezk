@@ -1,5 +1,5 @@
 /* Agent settings modal (desktop two-pane dialog; phone top-strip sheet): Edit agent, Routines, and Skills. */
-import {useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
+import {memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
 import {useAccents} from '../bot-accents';
 import {BotIcon} from '../bot-icon';
 import {usePhone} from '../media-queries';
@@ -43,7 +43,7 @@ export type AgentModalProps = {
   onManageComputer?: () => void;
 };
 
-export function AgentModal({
+export const AgentModal = memo(function AgentModal({
   open, section, onSetSection, assistantBot, assistantBotsEnabled, skillUpdates, onManageComputer,
 }: AgentModalProps) {
   const listed = useListedBots();
@@ -56,6 +56,7 @@ export function AgentModal({
   const navScrollRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const prevCurrentRef = useRef<string | null>(listed.current);
+  const mainScrolledRef = useRef(false);
 
   useEffect(() => {
     const onEdit = (event: Event) => {
@@ -125,12 +126,19 @@ export function AgentModal({
 
   useLayoutEffect(() => {
     if (!open) return;
-    if (mainRef.current) mainRef.current.scrollTop = 0;
-    const strip = navScrollRef.current, active = strip?.querySelector<HTMLElement>('.agent-row.active');
-    if (!strip || !active || !phone) return;
-    const stripBox = strip.getBoundingClientRect(), activeBox = active.getBoundingClientRect();
-    if (activeBox.left < stripBox.left) strip.scrollLeft -= stripBox.left - activeBox.left;
-    else if (activeBox.right > stripBox.right) strip.scrollLeft += activeBox.right - stripBox.right;
+    if (mainScrolledRef.current && mainRef.current) {
+      mainRef.current.scrollTop = 0;
+      mainScrolledRef.current = false;
+    }
+    if (!phone) return;
+    const frame = requestAnimationFrame(() => {
+      const strip = navScrollRef.current, active = strip?.querySelector<HTMLElement>('.agent-row.active');
+      if (!strip || !active) return;
+      const stripBox = strip.getBoundingClientRect(), activeBox = active.getBoundingClientRect();
+      if (activeBox.left < stripBox.left) strip.scrollLeft -= stripBox.left - activeBox.left;
+      else if (activeBox.right > stripBox.right) strip.scrollLeft += activeBox.right - stripBox.right;
+    });
+    return () => cancelAnimationFrame(frame);
   }, [open, effectiveSection, phone]);
 
   const enabledTabs = isOtherBot ? TABS.filter(tab => tab.key === 'edit') : TABS;
@@ -205,20 +213,20 @@ export function AgentModal({
         </button>
       </div>}
     </div>
-    <div className="agent-main" ref={mainRef}>
+    <div className="agent-main" ref={mainRef} onScroll={() => { mainScrolledRef.current = (mainRef.current?.scrollTop ?? 0) > 0; }}>
       <div className="agent-page-head">
         <h2 id="agent-page-title">{SECTION_LABELS[effectiveSection]}</h2>
       </div>
       {/* Keep all three mount hosts unconditionally mounted so imperative controllers keep their DOM references. */}
-      <section id="chat-bot-edit" className="bot-edit-panel" role="tabpanel" aria-labelledby="edit-bot-tab" hidden={!open || effectiveSection !== 'edit'}></section>
-      <section id="chat-schedules" className="routines" role="tabpanel" aria-labelledby="agent-tab-routines" hidden={!open || effectiveSection !== 'routines'}>
+      <section id="chat-bot-edit" className="bot-edit-panel" role="tabpanel" aria-labelledby="edit-bot-tab" hidden={!open || effectiveSection !== 'edit'} aria-hidden={!open || effectiveSection !== 'edit' || undefined}></section>
+      <section id="chat-schedules" className="routines" role="tabpanel" aria-labelledby="agent-tab-routines" hidden={!open || effectiveSection !== 'routines'} aria-hidden={!open || effectiveSection !== 'routines' || undefined}>
         <div id="chat-job-root" hidden={assistantBot}></div>
         <div id="chat-schedule-root" hidden={assistantBot}></div>
         {assistantBotsEnabled && <div id="assistant-bot-routines" hidden={!assistantBot}></div>}
       </section>
-      <section id="chat-bot-skills" className="bot-skills-panel" role="tabpanel" aria-labelledby="agent-tab-skills" hidden={!open || effectiveSection !== 'skills'}>
+      <section id="chat-bot-skills" className="bot-skills-panel" role="tabpanel" aria-labelledby="agent-tab-skills" hidden={!open || effectiveSection !== 'skills'} aria-hidden={!open || effectiveSection !== 'skills' || undefined}>
         <div id="chat-skills-root"></div>
       </section>
     </div>
   </div>;
-}
+});

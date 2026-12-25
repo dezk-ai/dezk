@@ -7,7 +7,7 @@
  * of their own. */
 import {ControlIcon} from './control-icons';
 import {SourcesPane, type SourceDetail} from './source-card';
-import {useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
+import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {collectArtifacts, type ConversationArtifact} from './conversation-artifacts';
 import {downloadDiagramSvg, getDiagram, subscribeDiagram} from './markdown-document';
 import type {Turn} from './history';
@@ -675,7 +675,7 @@ export function printPane(pane: HTMLElement) {
 const TURN_PANES = new Set<PaneSpec['kind']>(['file', 'version', 'attachment', 'steps', 'sources', 'empty']);
 const OWNED: PaneSpec['kind'][] = ['file', 'version', 'attachment', 'steps', 'sources', 'app', 'page', 'diagram'];
 const parked = new Map<string, PaneSpec[]>();
-export function Panes({state, csrf, choices = {rooms: [], activity: false}}: {state: ReturnType<typeof usePanes>; csrf: string; choices?: PaneChoices}) {
+export const Panes = memo(function Panes({state, csrf, choices = {rooms: [], activity: false}}: {state: ReturnType<typeof usePanes>; csrf: string; choices?: PaneChoices}) {
   const conversation = useConversationId();
   const left = useRef(conversation);
   useEffect(() => {
@@ -743,7 +743,7 @@ export function Panes({state, csrf, choices = {rooms: [], activity: false}}: {st
   const turns = useTurnsWhen(visible.some(pane => TURN_PANES.has(pane.kind)));
   if (!visible.length) return null;
   return <PanesGrid state={state} csrf={csrf} choices={choices} conversation={conversation} visible={visible} overlay={overlay} container={container} numbers={numbers} turns={turns}/>;
-}
+});
 
 type PanesGridProps = {
   state: ReturnType<typeof usePanes>;
