@@ -17,6 +17,7 @@ import {
   offClick, retryComputerSession, startComputerFromChip, useComputerSnapshot, useFilesSession,
   type ComputerSnapshot,
 } from './workspace-files/session';
+import {sessionError} from './workspace-files/model';
 import {useFiles} from './workspace-files/store';
 import {closeTab, openFile, renderShownDeck, useShownDeckReady} from './workspace-files/tabs';
 import {nameOf, nameProblem, parentOf} from './workspace-files/types';
@@ -66,8 +67,9 @@ export function WorkspaceFilesPane({csrf, tree, headTabs = false}: {csrf: string
     return <div className={'pane-body workspace-files files-standalone' + (offClick(s, c) ? ' files-off' : '')} onClick={offClick(s, c)}><Explorer onOpen={path => {openFile(path); setFile(path);}}/></div>;
   }
   const active = s.tabs.find(tab => tab.path === s.active);
+  const error = sessionError(s);
   if (!s.tabs.length) return <div className={'pane-body workspace-files' + (offClick(s, c) ? ' files-off' : '')} onClick={offClick(s, c)}>
-    {s.error && <p className="error" role="alert">{s.error}</p>}
+    {error && <p className="error" role="alert">{error}</p>}
     <p className="muted">Choose a file in the Files tree to open it here. Each file opens in its own tab.</p>
     {view !== 'files' && <button type="button" className="secondary" onClick={() => setRailView('files')}>Show the file tree</button>}
   </div>;

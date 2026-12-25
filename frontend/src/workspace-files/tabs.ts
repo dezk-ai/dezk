@@ -7,8 +7,10 @@ import {DECKS, previewBytes, type Loaded} from '../file-preview';
 import {onScreen} from '../polling';
 // docs/editions.md (amendment of 2026-11-26): an extension may give the refusal text of a file opening, by its reason (a text slot).
 import {extensionText} from '../slots';
+import {sessionCsrf, sessionStatus} from './model';
 import {
-  clearDownload, entryOf, getEpoch, getState, hasInflightOrQueued, patchTab, run, set, setStopDownload, streams, useFiles,
+  clearDownload, dispatch, entryOf, getEpoch, getState, hasInflightOrQueued, patchTab, run, setStopDownload, streams,
+  useFiles,
 } from './store';
 import {idle, LIMIT, MAX_TABS, parentOf, release, type LiveLoaded, type Tab} from './types';
 
@@ -48,7 +50,7 @@ async function bytes(path: string, generation: number, signal: AbortSignal, csrf
  * leaves the ordinary read, which keeps its 20 MiB bound. */
 export async function streamTab(path: string, retried = false) {
   const state = getState();
-  const tab = state.tabs.find(item => item.path === path), csrf = state.csrf, mine = getEpoch();
+  const tab = state.tabs.find(item => item.path === path), csrf = sessionCsrf(state), mine = getEpoch();
   if (!tab || !csrf || tab.busy) return;
   patchTab(path, {busy: true, error: '', stream: undefined});
   try {
@@ -77,14 +79,16 @@ export function streamFailed(tab: Tab) {
 
 export async function readTab(path: string, save = false, automatic = false) {
   const state = getState();
-  const tab = state.tabs.find(item => item.path === path), csrf = state.csrf;
+  const tab = state.tabs.find(item => item.path === path), csrf = sessionCsrf(state);
   if (!tab || !csrf || tab.busy || automatic && tab.paused) return;
   // A streamed file downloads whole from its stream's address, beyond the 20 MiB read.
   if (tab.stream) {
     if (!save) return;
     clearDownload();
     const id = getEpoch();
-    setStopDownload(startDownload(tab.stream.url, path.split('/').at(-1)!, status => { if (id === getEpoch()) set({download: status}); }));
+    setStopDownload(startDownload(tab.stream.url, path.split('/').at(-1)!, status => {
+      if (id === getEpoch()) dispatch({type: 'SET_DOWNLOAD', download: status});
+    }));
     return;
   }
   const folder = state.folders[parentOf(path)]?.folder, entry = entryOf(path);
@@ -96,14 +100,14 @@ export async function readTab(path: string, save = false, automatic = false) {
   if (!automatic && (entry?.size ?? tab.size) > LIMIT) {patchTab(path, {error: 'Files can be read up to 20 MiB.'}); return;}
   const expected = automatic ? tab.generation : folder!.generation, mine = getEpoch();
   patchTab(path, {busy: true, error: '', ...(!automatic && entry ? {size: entry.size, modified_ns: entry.modified_ns} : {}), generation: expected});
-  if (save) {clearDownload(); set({download: idle});}
+  if (save) {clearDownload(); dispatch({type: 'SET_DOWNLOAD', download: idle});}
   let value: LiveLoaded | null = null;
   try {
     value = await run(signal => bytes(path, expected, signal, csrf));
-    const nowState = getState();
+    const nowState = getState(), status = sessionStatus(nowState);
     const current = nowState.tabs.find(item => item.path === path);
     if (mine !== getEpoch() || !current || current.id !== tab.id || automatic && (current.paused || current.revision !== tab.revision || nowState.active !== path)
-        || nowState.status?.state !== 'awake' || nowState.status.generation !== expected) {
+        || status?.state !== 'awake' || status.generation !== expected) {
       if (mine === getEpoch() && current?.id === tab.id) patchTab(path, {busy: false});
       URL.revokeObjectURL(value.url); return;
     }
@@ -124,7 +128,7 @@ export async function readTab(path: string, save = false, automatic = false) {
     if (save) {
       const url = URL.createObjectURL(value.blob), id = getEpoch();
       const stop = startDownload(url, value.name, status => {
-        if (id === getEpoch()) set({download: status});
+        if (id === getEpoch()) dispatch({type: 'SET_DOWNLOAD', download: status});
         if (!status.busy) URL.revokeObjectURL(url);
       });
       setStopDownload(() => {stop(); URL.revokeObjectURL(url);});
@@ -151,7 +155,7 @@ export async function readTab(path: string, save = false, automatic = false) {
 }
 
 async function renderSlides(path: string, digest: string, generation: number) {
-  const csrf = getState().csrf, mine = getEpoch();
+  const csrf = sessionCsrf(getState()), mine = getEpoch();
   const update = (slides: Loaded | 'busy' | 'none') => {
     const current = getState().tabs.find(item => item.path === path);
     if (mine !== getEpoch() || !current?.loaded || current.loaded.digest !== digest) {
@@ -175,7 +179,8 @@ async function renderSlides(path: string, digest: string, generation: number) {
  * restart the session, which clears both while the computer stays on (2026-11-12). */
 export function useShownDeckReady() {
   const files = useFiles();
-  return Boolean(files.csrf) && files.status?.state === 'awake' && typeof files.status.generation === 'number';
+  const status = sessionStatus(files);
+  return Boolean(sessionCsrf(files)) && status?.state === 'awake' && typeof status.generation === 'number';
 }
 
 /* The pane's effect can run again while a rendering is still in flight, when the computer's status
@@ -183,8 +188,8 @@ export function useShownDeckReady() {
  * caller shares the first rendering, and each caller gets its own object URL to revoke. */
 const shownRenders = new Map<string, Promise<Loaded | 'changed'>>();
 export async function renderShownDeck(path: string, digest: string): Promise<Loaded | 'off' | 'changed'> {
-  const state = getState();
-  const csrf = state.csrf, generation = state.status?.state === 'awake' ? state.status.generation : null;
+  const state = getState(), status = sessionStatus(state);
+  const csrf = sessionCsrf(state), generation = status?.state === 'awake' ? status.generation : null;
   if (!csrf || typeof generation !== 'number') return 'off';
   const key = [path, digest, generation].join('\0');
   let shared = shownRenders.get(key);
@@ -211,16 +216,16 @@ export async function renderShownDeck(path: string, digest: string): Promise<Loa
 // One digest check per visible window. Status drives the cadence, without another timer.
 let observing = false, observedAt = -Infinity;
 export async function observeActive() {
-  const state = getState();
+  const state = getState(), csrf = sessionCsrf(state), status = sessionStatus(state);
   const tab = state.tabs.find(item => item.path === state.active);
-  if (observing || hasInflightOrQueued() || state.upload.busy || !state.csrf || !tab?.loaded || tab.busy || tab.paused
-      || state.status?.state !== 'awake' || document.hidden || !onScreen('.files-preview')
+  if (observing || hasInflightOrQueued() || state.upload.kind === 'uploading' || !csrf || !tab?.loaded || tab.busy || tab.paused
+      || status?.state !== 'awake' || document.hidden || !onScreen('.files-preview')
       || Date.now() - observedAt < 5000) return;
   const mine = getEpoch();
   observing = true; observedAt = Date.now();
   try {
     const value = await run(signal => post<{generation: number; size: number; sha256: string}>(
-      '/workspace/files/observe', state.csrf, {signal, body: {path: tab.path, generation: tab.generation}}));
+      '/workspace/files/observe', csrf, {signal, body: {path: tab.path, generation: tab.generation}}));
     const nowState = getState();
     const current = nowState.tabs.find(item => item.id === tab.id);
     if (mine !== getEpoch() || !current || current.paused || current.revision !== tab.revision || nowState.active !== tab.path) return;
@@ -262,13 +267,13 @@ export function openFile(path: string) {
       tabs = tabs.filter(tab => tab !== oldest);
     }
   }
-  set({tabs, active: path, selected: path});
+  dispatch({type: 'SET_TABS', tabs, active: path, selected: path});
   const tab = tabs.find(item => item.path === path)!;
   if (!tab.loaded && !tab.stream) void (streams(path, tab.size) ? streamTab(path) : readTab(path));
 }
 
 export function showTab(path: string) {
-  set({active: path, selected: path});
+  dispatch({type: 'SET_TABS', tabs: getState().tabs, active: path, selected: path});
   const tab = getState().tabs.find(item => item.path === path);
   if (tab && !tab.loaded && !tab.stream && !tab.busy) void (streams(path, tab.size) ? streamTab(path) : readTab(path));
   else void observeActive();
@@ -281,8 +286,8 @@ export function closeTab(path: string) {
   const tab = state.tabs[index];
   release(tab.loaded);
   const tabs = state.tabs.filter(item => item !== tab);
-  if (state.active !== path) {set({tabs}); return;}
+  if (state.active !== path) {dispatch({type: 'SET_TABS', tabs}); return;}
   const next = tabs[Math.min(index, tabs.length - 1)]?.path ?? null;
-  set({tabs, active: next});
+  dispatch({type: 'SET_TABS', tabs, active: next});
   if (next) showTab(next);
 }

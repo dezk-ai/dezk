@@ -1,11 +1,12 @@
 /* WAI-ARIA file tree with inline creation/rename, multi-select, drag-and-drop, and row menu. */
-import {memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode} from 'react';
+import {memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent} from 'react';
 import {sizeLabel} from '../file-preview';
 import {useUtc} from '../time';
 import {Mark, useConversationFiles} from './conversation';
 import {list, toggle} from './listing';
 import {canManage, changePicked, createFolder, movePath, requestTrash, startEdit} from './manage';
-import {entryOf, getDragging, getState, set, setDragging, streams, useFiles} from './store';
+import {overlayEditing, overlayMenu} from './model';
+import {dispatch, entryOf, getDragging, getState, setDragging, streams, useFiles} from './store';
 import {
   effectivePaths, INTERNAL, join, LIMIT, manageIdle, modified, moveTarget, nameOf, nameProblem, parentOf, PICK_LIMIT,
   place, treeRows, type Row,
@@ -44,23 +45,29 @@ function NameInput({initial, label, onDone}: {initial: string; label: string; on
 /* ADR 0188: the row actions, as a WAI-ARIA menu from the row button, the context menu, or Shift+F10. */
 function RowMenu({onClose}: {onClose: (path: string) => void}) {
   const s = useFiles(), view = useContext(ViewContext), box = useRef<HTMLDivElement>(null);
-  const menu = s.menu?.view === view ? s.menu : null, entry = menu ? entryOf(menu.path) : undefined;
+  const activeMenu = overlayMenu(s);
+  const menu = activeMenu?.view === view ? activeMenu : null, entry = menu ? entryOf(menu.path) : undefined;
   useEffect(() => {
     if (!menu) return;
     box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    const outside = (event: PointerEvent) => {if (!box.current?.contains(event.target as globalThis.Node)) set({menu: null});};
+    const outside = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as globalThis.Node) && overlayMenu(getState())) dispatch({type: 'OVERLAY_CLOSE'});
+    };
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
   }, [menu?.path, menu?.x, menu?.y]);
   if (!menu || !entry) return null;
-  const path = menu.path, close = (focus = true) => {set({menu: null}); if (focus) onClose(path);};
+  const path = menu.path, close = (focus = true) => {
+    if (overlayMenu(getState())) dispatch({type: 'OVERLAY_CLOSE'});
+    if (focus) onClose(path);
+  };
   const paths = s.picked.includes(path) && s.picked.length > 1 ? s.picked : [path];
   const actions: [string, () => void][] = paths.length > 1 ? [
-    [`Move ${paths.length} items to…`, () => set({moving: {view, paths: [...paths]}, menu: null})],
+    [`Move ${paths.length} items to…`, () => dispatch({type: 'MOVE_OPEN', view, paths: [...paths]})],
     [`Move ${paths.length} items to Trash`, () => {close(false); requestTrash(view, paths, true, null);}],
   ] : [
     ['Rename', () => startEdit(view, 'rename', path)],
-    ['Move to…', () => set({moving: {view, paths: [path]}, menu: null})],
+    ['Move to…', () => dispatch({type: 'MOVE_OPEN', view, paths: [path]})],
     ...(entry.kind === 'directory' ? [['New folder here', () => startEdit(view, 'create', path)] as [string, () => void]] : []),
     ['Move to Trash', () => {close(false); requestTrash(view, [path], false, null);}],
   ];
@@ -79,7 +86,7 @@ function RowMenu({onClose}: {onClose: (path: string) => void}) {
   const left = Math.max(8, Math.min(menu.x, innerWidth - 208)), top = Math.max(8, Math.min(menu.y, innerHeight - 48 * actions.length - 16));
   return <div ref={box} role="menu" aria-label={`Actions for ${entry.name}`} className="files-menu" style={{left, top}} onKeyDown={key}>
     {actions.map(([label, action]) => <button key={label} type="button" role="menuitem" tabIndex={-1}
-      onClick={() => {set({menu: null}); action();}}>{label}</button>)}</div>;
+      onClick={() => {if (overlayMenu(getState())) dispatch({type: 'OVERLAY_CLOSE'}); action();}}>{label}</button>)}</div>;
 }
 
 type ItemRow = Extract<Row, {type: 'item'}>;
@@ -119,7 +126,7 @@ const TreeItemRow = memo(function TreeItemRow({
       event.dataTransfer.effectAllowed = 'move';
     } : undefined}
     onDragEnd={() => {setDragging(null); setDrop(null);}}
-    onFocus={event => {if (event.target === event.currentTarget && getState().selected !== path) set({selected: path});}}
+    onFocus={event => {if (event.target === event.currentTarget && getState().selected !== path) dispatch({type: 'SET_SELECTED', selected: path});}}
     onContextMenu={manageable ? event => {event.preventDefault(); menuAt(path, event.currentTarget, event.clientX, event.clientY);} : undefined}
     aria-selected={manageable ? isPicked : isSelected} aria-disabled={!manageable && large || undefined} tabIndex={focused ? 0 : -1}
     className={'files-row ' + (directory ? 'folder' : 'file') + ((hasPicked ? isPicked : isSelected) ? ' selected' : '') + (isOpen ? ' open-tab' : '') + (isDropTarget ? ' drop-target' : '')}
@@ -154,16 +161,18 @@ export function FileTree({onOpen}: {onOpen: (path: string) => void}) {
   const s = useFiles();
   const view = useContext(ViewContext);
   const [utc] = useUtc();
-  const create = s.editing?.view === view && s.editing.kind === 'create' ? s.editing.path : null;
-  const renaming = s.editing?.view === view && s.editing.kind === 'rename' ? s.editing.path : null;
+  const editing = overlayEditing(s);
+  const create = editing?.view === view && editing.kind === 'create' ? editing.path : null;
+  const renaming = editing?.view === view && editing.kind === 'rename' ? editing.path : null;
   const manageable = canManage();
   const deferredFilter = useDeferredValue(s.filter);
   const rows = useMemo(() => treeRows(s.folders, s.expanded, deferredFilter, s.sort, create), [s.folders, s.expanded, deferredFilter, s.sort, create]);
   const items = useMemo(() => rows.filter((row): row is ItemRow => row.type === 'item'), [rows]);
   const pickedSet = useMemo(() => new Set(s.picked), [s.picked]);
   const hasPicked = s.picked.length > 0;
-  const rowBusy = s.manage.busy || s.upload.busy;
-  const openMenuPath = s.menu?.view === view ? s.menu.path : null;
+  const rowBusy = s.manage.busy || s.upload.kind === 'uploading';
+  const menu = overlayMenu(s);
+  const openMenuPath = menu?.view === view ? menu.path : null;
   const tree = useRef<HTMLUListElement>(null);
   // The folder that files dragged from the device would go to; null when none is over the tree.
   const [drop, setDrop] = useState<string | null>(null);
@@ -202,47 +211,61 @@ export function FileTree({onOpen}: {onOpen: (path: string) => void}) {
   const focusRow = useCallback((path: string) => requestAnimationFrame(() => tree.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus()), []);
   const menuAt = useCallback((path: string, element: Element | null, x?: number, y?: number) => {
     const state = getState();
-    if (!canManage() || state.manage.busy || state.upload.busy) return;
+    if (!canManage() || state.manage.busy || state.upload.kind === 'uploading') return;
     const box = element?.getBoundingClientRect();
-    set({picked: state.picked.includes(path) ? state.picked : [], selected: path, menu: {view, path, x: x ?? (box ? box.left + 24 : 0), y: y ?? (box ? box.bottom : 0)}});
+    dispatch({
+      type: 'MENU_OPEN',
+      picked: state.picked.includes(path) ? state.picked : [],
+      selected: path,
+      menu: {view, path, x: x ?? (box ? box.left + 24 : 0), y: y ?? (box ? box.bottom : 0)},
+    });
   }, [view]);
   const focus = items.some(item => item.path === s.selected) ? s.selected : items[0]?.path;
   const go = (path: string | undefined) => {
     if (!path) return;
-    set({selected: path});
+    dispatch({type: 'SET_SELECTED', selected: path});
     requestAnimationFrame(() => tree.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus());
   };
   const pick = useCallback((path: string, range = false) => {
     const state = getState();
-    if (!manageable || state.manage.busy || state.upload.busy) return;
+    if (!manageable || state.manage.busy || state.upload.kind === 'uploading') return;
     const currentRows = treeRows(state.folders, state.expanded, state.filter, state.sort, null);
     const visible = currentRows.filter((row): row is ItemRow => row.type === 'item').map(item => item.path);
     const anchor = state.anchor ?? path;
     const a = visible.indexOf(anchor), b = visible.indexOf(path);
     const paths = range && a >= 0 && b >= 0 ? visible.slice(Math.min(a, b), Math.max(a, b) + 1)
       : state.picked.includes(path) ? state.picked.filter(item => item !== path) : [...state.picked, path];
-    set({picked: paths.slice(0, PICK_LIMIT), selected: path, anchor: range ? anchor : path,
-      ...(paths.length > PICK_LIMIT ? {manage: {...manageIdle(), message: 'Select up to 100 items at a time.', error: true}} : {})});
+    dispatch({
+      type: 'SET_SELECTION',
+      picked: paths.slice(0, PICK_LIMIT),
+      selected: path,
+      anchor: range ? anchor : path,
+      ...(paths.length > PICK_LIMIT ? {manage: {...manageIdle(), message: 'Select up to 100 items at a time.', error: true}} : {}),
+    });
   }, [manageable]);
   const activate = useCallback((item: ItemRow) => {
     if (getState().manage.busy) return;
-    set({picked: [], anchor: null});
+    dispatch({type: 'CLEAR_SELECTION'});
     if (item.entry.kind === 'directory') toggle(item.path);
     else if (item.entry.size <= LIMIT || streams(item.path, item.entry.size)) onOpen(item.path);
-    else set({selected: item.path});
+    else dispatch({type: 'SET_SELECTED', selected: item.path});
   }, [onOpen]);
   const key = (event: KeyboardEvent<HTMLUListElement>) => {
     if ((event.target as Element).closest('button, input:not([type=checkbox])')) return;
     const index = items.findIndex(item => item.path === focus), item = items[index];
     const state = getState();
-    if (!item || state.manage.busy || state.upload.busy || state.asking) return;
+    if (!item || state.manage.busy || state.upload.kind === 'uploading' || state.overlay.kind === 'asking') return;
     const directory = item.entry.kind === 'directory';
     // ADR 0188: F2 renames, Delete moves to Trash, and Shift+F10 or the menu key opens the actions.
     if (manageable && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
-      set({picked: items.slice(0, PICK_LIMIT).map(entry => entry.path), anchor: item.path,
-        ...(items.length > PICK_LIMIT ? {manage: {...manageIdle(), message: 'Selected the first 100 visible items.'}} : {})});
+      dispatch({
+        type: 'SET_SELECTION',
+        picked: items.slice(0, PICK_LIMIT).map(entry => entry.path),
+        anchor: item.path,
+        ...(items.length > PICK_LIMIT ? {manage: {...manageIdle(), message: 'Selected the first 100 visible items.'}} : {}),
+      });
     } else if (manageable && event.key === ' ') pick(item.path, event.shiftKey);
-    else if (event.key === 'Escape' && s.picked.length) set({picked: [], anchor: null});
+    else if (event.key === 'Escape' && s.picked.length) dispatch({type: 'CLEAR_SELECTION'});
     else if (manageable && event.key === 'F2' && s.picked.length <= 1) startEdit(view, 'rename', item.path);
     else if (manageable && event.key === 'Delete') {
       if (s.picked.length) requestTrash(view, s.picked, true); else requestTrash(view, [item.path], false);
@@ -267,7 +290,7 @@ export function FileTree({onOpen}: {onOpen: (path: string) => void}) {
   const {files} = useConversationFiles();
   const marks = useMemo(() => new Map(files.map(file => [file.path, file.op])), [files]);
   const endEdit = useCallback((path: string | null) => {
-    set({editing: null});
+    if (overlayEditing(getState())) dispatch({type: 'OVERLAY_CLOSE'});
     if (path) focusRow(path);
   }, [focusRow]);
   return <><ul ref={tree} role="tree" aria-label="Home folder" aria-multiselectable={manageable || undefined}

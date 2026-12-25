@@ -2,12 +2,13 @@
 import {post} from '../client';
 import {checkComputer, computerState, FILES_VIEWS, startComputer, subscribeComputer} from '../computer-state';
 import {onScreen} from '../polling';
+import {sessionCsrf, sessionStatus} from './model';
 import {
-  again, drop, entryOf, getEpoch, getState, hasQueued, isSlotsFull, readStatus, reset, run, set, setFolder, setWantHome,
-  treeEditing,
+  again, dispatch, drop, entryOf, getEpoch, getState, hasQueued, isSlotsFull, readStatus, reset, run, setFolder,
+  setWantHome, treeEditing,
 } from './store';
 import {readTab} from './tabs';
-import {idle, manageQuiet, release, shown, treeRows, uploadIdle, type Folder, type Status} from './types';
+import {release, shown, treeRows, type Folder, type Status} from './types';
 
 /* The owner (2026-10-21, ADR 0190 note): a transient failure of the home listing retries
  * itself after 1, 3 and 8 seconds. Each retry reads the status first, so a changed generation
@@ -51,9 +52,8 @@ export function stopHomeRetry() {
 
 /* Clear the rows of a lost generation and close its tabs; keep the open folders for the next listing. */
 export function clearGeneration(notice: string) {
-  const expanded = getState().expanded;
-  reset();
-  set({expanded, notice});
+  drop(false);
+  dispatch({type: 'CLEAR_GENERATION', notice});
 }
 
 /* `rows` says that listed rows of the current generation stay, marked out of date. `keep` says
@@ -65,14 +65,14 @@ function retryHome(reason: Reason, rows: boolean, keep = rows) {
     console.warn(`Files: the home listing failed (${reason}) after ${homeAttempt} automatic retries.`);
     const kept = rows && homeKeep && Boolean(getState().folders['']?.folder);
     stopHomeRetry();
-    if (kept) set({notice: ''});
-    else {clearGeneration(''); set({error: FAILED[reason], errorRetry: true});}
+    if (kept) dispatch({type: 'SET_NOTICE', notice: ''});
+    else {clearGeneration(''); dispatch({type: 'SET_ERROR', error: FAILED[reason], errorRetry: true});}
     return;
   }
   console.info(`Files: the home listing failed (${reason}); automatic retry ${homeAttempt + 1} of ${RETRY_DELAYS.length}.`);
   if (homeTimer !== null) clearTimeout(homeTimer);
   const serial = ++homeSerial, delay = RETRY_DELAYS[homeAttempt++];
-  set({error: '', errorRetry: false, notice: rows ? '' : reason === 'restarted' ? RESTARTED : RECONNECTING});
+  dispatch({type: 'SET_ERROR', error: '', errorRetry: false, notice: rows ? '' : reason === 'restarted' ? RESTARTED : RECONNECTING});
   homePending = true;
   homeTimer = setTimeout(() => {homeTimer = null; void retryNow(serial);}, delay);
 }
@@ -82,9 +82,9 @@ async function retryNow(serial: number) {
   await readStatus();
   if (serial !== homeSerial) return;
   homePending = false;
-  const state = getState();
-  if (!state.csrf || document.hidden || state.status?.state !== 'awake') return;
-  if (state.folders['']?.folder && state.generation === state.status.generation) void list('', false, false, true);
+  const state = getState(), status = sessionStatus(state);
+  if (!sessionCsrf(state) || document.hidden || status?.state !== 'awake') return;
+  if (state.folders['']?.folder && state.generation === status.generation) void list('', false, false, true);
   else void refresh();
 }
 
@@ -98,7 +98,7 @@ function generationLost() {
 /* Refresh and Retry start a new series of automatic retries. */
 export function userRefresh() {
   stopHomeRetry();
-  set({notice: '', errorRetry: false});
+  dispatch({type: 'SET_NOTICE', notice: '', errorRetry: false});
   void refresh();
 }
 
@@ -107,7 +107,7 @@ export function userRefresh() {
  * awake status and lists the home folder once. A list or a read never wakes the computer. */
 export function startFromFiles() {
   const computer = computerState(), state = getState();
-  if (!state.csrf || computer.starting || computer.maintenance || state.status?.state !== 'asleep') return;
+  if (!sessionCsrf(state) || computer.starting || computer.maintenance || sessionStatus(state)?.state !== 'asleep') return;
   setWantHome(true);
   void startComputer().catch(() => undefined);
 }
@@ -122,7 +122,7 @@ subscribeComputer(() => {
 
 export async function list(path: string, more = false, isRefresh = false, retain = false) {
   const state = getState();
-  const {csrf} = state, node = state.folders[path];
+  const csrf = sessionCsrf(state), node = state.folders[path];
   if (!csrf) return;
   if (node?.loading) {if (retain) again.add(path); return;}
   const previous = more || retain ? node?.folder ?? null : null;
@@ -134,8 +134,8 @@ export async function list(path: string, more = false, isRefresh = false, retain
 }
 
 async function listing(path: string, previous: Folder | null, mine: number, more: boolean, isRefresh: boolean, retain: boolean) {
-  const {csrf} = getState();
-  if (!path && !more) set({error: ''});
+  const csrf = sessionCsrf(getState());
+  if (!path && !more) dispatch({type: 'SET_ERROR', error: ''});
   try {
     const deadline = performance.now() + 15000;
     const page = (after: string, revision: string | null) => run(async signal => {
@@ -163,17 +163,16 @@ async function listing(path: string, previous: Folder | null, mine: number, more
       if (value.entries.length > 4096) throw new Error('Folder refresh limit.');
     }
     if (mine !== getEpoch()) return;
-    const state = getState(), status = state.status;
+    const state = getState(), status = sessionStatus(state);
     if (status && (status.state !== 'awake' || status.generation !== value.generation)
         || state.generation !== null && state.generation !== value.generation) {generationLost(); return;}
     if (!path && !more) stopHomeRetry();
-    set({
+    dispatch({
+      type: 'FOLDER_LOADED',
+      path,
       generation: value.generation,
-      ...(!path && !more ? {listedAt: Date.now(), notice: '', errorRetry: false} : {}),
-      folders: {
-        ...state.folders,
-        [path]: {loading: false, error: '', folder: {...value, entries: more && previous ? [...previous.entries, ...value.entries] : value.entries}},
-      },
+      ...( !path && !more ? {listedAt: Date.now()} : {} ),
+      folder: {...value, entries: more && previous ? [...previous.entries, ...value.entries] : value.entries},
     });
   } catch (exc) {
     if (mine !== getEpoch()) return;
@@ -213,7 +212,11 @@ export async function relist(...folders: string[]) {
 export function toggle(path: string) {
   const state = getState();
   const open = state.expanded.includes(path);
-  set({expanded: open ? state.expanded.filter(item => item !== path) : [...state.expanded, path], selected: path});
+  dispatch({
+    type: 'SET_EXPANDED',
+    expanded: open ? state.expanded.filter(item => item !== path) : [...state.expanded, path],
+    selected: path,
+  });
   if (!open && !state.folders[path]?.folder) void list(path);
 }
 
@@ -256,9 +259,15 @@ function publishFolder(path: string, folder: Folder | null, error = '') {
   });
   const oldActive = state.active;
   const active = tabs.some(tab => tab.path === oldActive) ? oldActive : tabs[0]?.path ?? null;
-  set({
+  dispatch({
+    type: 'PUBLISH_FOLDER',
+    path,
+    folder,
+    error,
+    folders,
+    tabs,
+    active,
     picked: state.picked.filter(name => !invalid(name, entryOf(name)?.kind === 'directory' ? 'directory' : 'file')),
-    folders: {...folders, [path]: {folder, loading: false, error}}, tabs, active,
     expanded: state.expanded.filter(name => !invalid(name, 'directory')),
     selected: state.selected && invalid(state.selected) ? null : state.selected,
     ...(!path ? {listedAt: Date.now()} : {}),
@@ -269,17 +278,18 @@ function publishFolder(path: string, folder: Folder | null, error = '') {
 
 export async function checkTree() {
   const state = getState();
-  if (treeChecking || homePending || isSlotsFull() || hasQueued() || state.upload.busy || treeEditing() || !state.csrf
-      || state.status?.state !== 'awake' || state.generation === null || document.hidden
+  const csrf = sessionCsrf(state), status = sessionStatus(state);
+  if (treeChecking || homePending || isSlotsFull() || hasQueued() || state.upload.kind === 'uploading' || treeEditing() || !csrf
+      || status?.state !== 'awake' || state.generation === null || document.hidden
       || !onScreen('.files-tree') || performance.now() - treeCheckedAt < 5000) return;
   const candidates = visibleFolders();
   if (!candidates.length) return;
   const path = candidates[(candidates.indexOf(lastTreeFolder ?? '\0') + 1) % candidates.length];
-  const previous = state.folders[path].folder!, mine = getEpoch(), csrf = state.csrf, management = state.manage;
+  const previous = state.folders[path].folder!, mine = getEpoch(), management = state.manage;
   const valid = () => {
     const s = getState();
-    return mine === getEpoch() && s.status?.state === 'awake' && s.generation === previous.generation
-      && !document.hidden && onScreen('.files-tree') && !s.upload.busy && !treeEditing() && s.manage === management
+    return mine === getEpoch() && sessionStatus(s)?.state === 'awake' && s.generation === previous.generation
+      && !document.hidden && onScreen('.files-tree') && s.upload.kind !== 'uploading' && !treeEditing() && s.manage === management
       && !s.folders[path]?.loading && s.folders[path]?.folder === previous && visibleFolders().includes(path);
   };
   treeChecking = true; treeCheckedAt = performance.now(); lastTreeFolder = path;
@@ -341,14 +351,14 @@ export async function refresh() {
   // just after a hidden tab is shown. Awake then lists as below, and off is the explicit start.
   // A hidden tab, a closed Files view, a later Refresh, another state, no status within six
   // seconds, or the end of the Files session ends it with no list.
-  if (getState().status?.state !== 'awake') {
+  if (sessionStatus(getState())?.state !== 'awake') {
     const mine = ++refreshSerial;
     refreshWaiting = true;
     await readStatus();
     if (mine !== refreshSerial) return;
     refreshWaiting = false;
     // The read changed the status after the check above.
-    const read = (getState().status as Status | null)?.state;
+    const read = (sessionStatus(getState()) as Status | null)?.state;
     // A hidden tab is not on screen, and hiding it publishes an unknown status first.
     if (!onScreen(FILES_VIEWS)) return;
     if (read === 'asleep') {startFromFiles(); return;}
@@ -357,7 +367,7 @@ export async function refresh() {
     setWantHome(false);
   }
   const tabs = drop(true), expanded = getState().expanded;
-  set({generation: null, listedAt: null, folders: {}, error: '', tabs, download: idle, upload: uploadIdle(), ...manageQuiet()});
+  dispatch({type: 'RESET_FOR_REFRESH', tabs});
   const mine = getEpoch();
   await list('', false, true);
   const levels = [...new Set(expanded.map(path => path.split('/').length))].sort((a, b) => a - b);
@@ -368,6 +378,6 @@ export async function refresh() {
   }
   if (mine !== getEpoch()) return;
   const state = getState();
-  set({expanded: state.expanded.filter(path => state.folders[path]?.folder)});
+  dispatch({type: 'SET_EXPANDED', expanded: state.expanded.filter(path => state.folders[path]?.folder)});
   if (state.active) void readTab(state.active);
 }

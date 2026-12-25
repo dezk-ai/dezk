@@ -7,7 +7,8 @@ import {pageReader} from '../page-reader';
 import {timeOfDay, useUtc} from '../time';
 import {useTurns} from '../turns-store';
 import {list} from './listing';
-import {getEpoch, getState, set, settled, streams} from './store';
+import {sessionStatus} from './model';
+import {dispatch, getEpoch, getState, settled, streams} from './store';
 import {join, LIMIT, nameOf, shown} from './types';
 
 export type ConversationFile = {path: string; op: 'read' | 'write'; at: number | null};
@@ -114,7 +115,7 @@ async function reveal(path: string, onOpen: (path: string) => void) {
   setConversation({note: null, opening: path});
   try {
     const state = getState();
-    if (state.status?.state !== 'awake' || !state.folders['']?.folder) {
+    if (sessionStatus(state)?.state !== 'awake' || !state.folders['']?.folder) {
       say('Choose the file again when your computer’s files are listed.'); return;
     }
     const mine = getEpoch(), parts = path.split('/');
@@ -126,12 +127,12 @@ async function reveal(path: string, onOpen: (path: string) => void) {
         say('This file is no longer on your computer.', true); return;
       }
       if (last) {
-        if (entry.size > LIMIT && !streams(path, entry.size)) {set({selected: path}); say('Files can be read up to 20 MiB.', true); return;}
+        if (entry.size > LIMIT && !streams(path, entry.size)) {dispatch({type: 'SET_SELECTED', selected: path}); say('Files can be read up to 20 MiB.', true); return;}
         onOpen(path); return;
       }
       folder = join(folder, name);
       const expanded = getState().expanded;
-      if (!expanded.includes(folder)) set({expanded: [...expanded, folder]});
+      if (!expanded.includes(folder)) dispatch({type: 'SET_EXPANDED', expanded: [...expanded, folder]});
       await settled(folder, mine);
       if (mine === getEpoch() && !getState().folders[folder]?.folder) await list(folder);
       if (mine !== getEpoch()) {say('Your computer changed. Choose the file again.'); return;}

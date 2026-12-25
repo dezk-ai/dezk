@@ -2,7 +2,8 @@
 import {checkComputer} from '../computer-state';
 import {askBeforeTrash} from '../files-preferences';
 import {relist, toggle} from './listing';
-import {entryOf, getEpoch, getState, run, set} from './store';
+import {overlayTrash, sessionCsrf, sessionStatus} from './model';
+import {dispatch, entryOf, getEpoch, getState, run} from './store';
 import {closeTab} from './tabs';
 import {
   effectivePaths, itemsLabel, join, manageIdle, moveTarget, nameOf, parentOf, PICK_LIMIT, place, under,
@@ -13,8 +14,8 @@ import {
  * changed nothing; any other failure is not confirmed, so the page asks for Refresh and
  * never sends the change again by itself. Bots share the computer and can change files too. */
 export const canManage = () => {
-  const state = getState();
-  return state.status?.state === 'awake' && state.status.manage === true
+  const state = getState(), status = sessionStatus(state);
+  return status?.state === 'awake' && status.manage === true
     && state.generation !== null && Boolean(state.folders['']?.folder);
 };
 
@@ -29,7 +30,7 @@ const REFUSED: Record<string, string> = {
 
 async function change<T extends {generation: number}>(route: string, body: Record<string, unknown>): Promise<T> {
   const state = getState();
-  const csrf = state.csrf, generation = state.generation;
+  const csrf = sessionCsrf(state), generation = state.generation;
   if (!csrf || generation === null) throw new Error(UNCONFIRMED);
   return run(async signal => {
     let response: Response;
@@ -53,7 +54,8 @@ async function change<T extends {generation: number}>(route: string, body: Recor
 function forget(from: string, to: string | null) {
   for (const tab of getState().tabs.filter(item => under(item.path, from))) closeTab(tab.path);
   const state = getState();
-  set({
+  dispatch({
+    type: 'FORGET_PATH',
     picked: state.picked.filter(path => !under(path, from)),
     folders: Object.fromEntries(Object.entries(state.folders).filter(([path]) => !path || !under(path, from))),
     expanded: state.expanded.filter(path => !under(path, from)),
@@ -64,27 +66,28 @@ function forget(from: string, to: string | null) {
 async function act<T extends {generation: number}>(working: string, route: string, body: Record<string, unknown>,
                                                    done: (value: T) => Promise<void> | void) {
   const state = getState();
-  if (!canManage() || state.manage.busy || state.upload.busy) return false;
+  if (!canManage() || state.manage.busy || state.upload.kind === 'uploading') return false;
   const mine = getEpoch();
-  set({manage: {...manageIdle(), busy: true, message: working}, menu: null});
+  dispatch({type: 'MANAGE_SET', manage: {...manageIdle(), busy: true, message: working}, closeMenu: true});
   try {
     const value = await change<T>(route, body);
     if (mine !== getEpoch()) return false;
     await done(value);
     return true;
   } catch (error) {
-    if (mine === getEpoch()) set({manage: {...manageIdle(), error: true, message: (error as Error).message || UNCONFIRMED}});
+    if (mine === getEpoch()) dispatch({type: 'MANAGE_SET', manage: {...manageIdle(), error: true, message: (error as Error).message || UNCONFIRMED}});
     return false;
   }
 }
 
-const finished = (message: string, undo: Manage['undo'] = null) => set({manage: {...manageIdle(), message, undo}});
+const finished = (message: string, undo: Manage['undo'] = null) =>
+  dispatch({type: 'MANAGE_SET', manage: {...manageIdle(), message, undo}});
 
 export function startEdit(view: string, kind: Editing['kind'], path: string) {
   const state = getState();
-  if (!canManage() || state.manage.busy || state.upload.busy) return;
+  if (!canManage() || state.manage.busy || state.upload.kind === 'uploading') return;
   if (kind === 'create' && path && !state.expanded.includes(path)) toggle(path);
-  set({editing: {view, kind, path}, menu: null, selected: kind === 'rename' ? path : getState().selected});
+  dispatch({type: 'EDIT_OPEN', editing: {view, kind, path}, selected: kind === 'rename' ? path : getState().selected});
 }
 
 export async function createFolder(folder: string, name: string) {
@@ -92,9 +95,9 @@ export async function createFolder(folder: string, name: string) {
   await act('Creating folder…', 'mkdir', {path}, async () => {
     finished(`Created ${place(path)}.`);
     const expanded = getState().expanded;
-    if (folder && !expanded.includes(folder)) set({expanded: [...expanded, folder]});
+    if (folder && !expanded.includes(folder)) dispatch({type: 'SET_EXPANDED', expanded: [...expanded, folder]});
     await relist(folder);
-    set({selected: path});
+    dispatch({type: 'SET_SELECTED', selected: path});
   });
 }
 
@@ -104,7 +107,7 @@ export async function movePath(path: string, destination: string, renamed = fals
     forget(path, destination);
     finished(renamed ? `Renamed ${nameOf(path)} to ${nameOf(destination)}.` : `Moved ${nameOf(path)} to ${place(parentOf(destination))}.`);
     const target = parentOf(destination), expanded = getState().expanded;
-    if (target && !expanded.includes(target)) set({expanded: [...expanded, target]});
+    if (target && !expanded.includes(target)) dispatch({type: 'SET_EXPANDED', expanded: [...expanded, target]});
     await relist(parentOf(path), target);
   });
 }
@@ -116,8 +119,7 @@ export async function trashPath(path: string) {
     forget(path, null);
     finished(`Moved ${nameOf(path)}${entry.kind === 'directory' ? ` and ${itemsLabel(value.items)} in it` : ''} to Trash.`,
       [{id: value.id, name: nameOf(path)}]);
-    const trash = getState().trash;
-    if (trash.loaded) set({trash: {...trash, loaded: false}});
+    dispatch({type: 'TRASH_INVALIDATE'});
     await relist(parentOf(path));
   });
 }
@@ -125,26 +127,28 @@ export async function trashPath(path: string) {
 export async function restoreEntry(id: string, name: string) {
   await act('Restoring…', 'restore', {id}, async (value: {generation: number; path: string}) => {
     finished(`Restored ${name} to ${place(parentOf(value.path))}.`);
-    const state = getState();
-    set({trash: {...state.trash, entries: state.trash.entries.filter(entry => entry.id !== id), confirm: null}, selected: value.path});
+    dispatch({type: 'TRASH_FILTER_ENTRY', id, confirm: null});
+    dispatch({type: 'SET_SELECTED', selected: value.path});
     const folder = parentOf(value.path), now = getState();
-    if (folder && now.folders[folder]?.folder && !now.expanded.includes(folder)) set({expanded: [...now.expanded, folder]});
+    if (folder && now.folders[folder]?.folder && !now.expanded.includes(folder)) {
+      dispatch({type: 'SET_EXPANDED', expanded: [...now.expanded, folder]});
+    }
     await relist(folder);
   });
 }
 
 export async function loadTrash() {
-  const state = getState();
-  if (!canManage() || state.trash.loading) return;
+  const trash = overlayTrash(getState());
+  if (!canManage() || !trash || trash.loading) return;
   const mine = getEpoch();
-  set({trash: {...state.trash, loading: true, error: ''}});
+  dispatch({type: 'TRASH_PATCH', patch: {loading: true, error: ''}});
   try {
     const value = await change<{generation: number; entries: TrashEntry[]; more: boolean}>('trash-list', {});
     if (mine !== getEpoch()) return;
-    set({trash: {...getState().trash, loading: false, loaded: true, entries: value.entries, more: value.more}});
+    dispatch({type: 'TRASH_PATCH', patch: {loading: false, loaded: true, entries: value.entries, more: value.more}});
   } catch (error) {
-    if (mine === getEpoch()) set({trash: {
-      ...getState().trash, loading: false,
+    if (mine === getEpoch()) dispatch({type: 'TRASH_PATCH', patch: {
+      loading: false,
       error: (error as Error).message === UNCONFIRMED ? 'Trash could not be read. Refresh and try again.' : (error as Error).message,
     }});
   }
@@ -152,17 +156,22 @@ export async function loadTrash() {
 
 export async function purgeEntry(entry: TrashEntry) {
   await act('Deleting for ever…', 'purge', {id: entry.id}, (value: {generation: number; removed: number; remaining: number}) => {
-    const trash = getState().trash;
-    set({trash: {...trash, confirm: null, entries: value.removed ? trash.entries.filter(item => item.id !== entry.id) : trash.entries}});
+    const trash = overlayTrash(getState());
+    if (trash) {
+      dispatch({
+        type: 'TRASH_SET_ENTRIES',
+        confirm: null,
+        entries: value.removed ? trash.entries.filter(item => item.id !== entry.id) : trash.entries,
+      });
+    }
     finished(value.removed ? `Deleted ${nameOf(entry.path)} for ever.` : `Part of ${nameOf(entry.path)} remains in Trash. Delete it for ever again to continue.`);
   });
 }
 
 export async function emptyTrash() {
   await act('Emptying Trash…', 'empty', {}, async (value: {generation: number; removed: number; remaining: number}) => {
-    set({trash: {...getState().trash, confirm: null}});
+    dispatch({type: 'TRASH_PATCH', patch: {confirm: null}});
     finished(value.remaining ? `Some items remain in Trash. Empty trash again to continue.` : 'Trash is empty.');
-    set({manage: {...getState().manage, busy: false}});
     await loadTrash();
   });
 }
@@ -171,9 +180,9 @@ export async function emptyTrash() {
  * Stop on the first failed/unknown reply. Epoch loss sends no further writes. */
 export async function changePicked(kind: 'move' | 'trash', selected: string[], folder = '') {
   const state = getState();
-  if (!canManage() || state.manage.busy || state.upload.busy) return;
+  if (!canManage() || state.manage.busy || state.upload.kind === 'uploading') return;
   const paths = effectivePaths(selected);
-  const refuse = (message: string) => set({manage: {...manageIdle(), error: true, message}});
+  const refuse = (message: string) => dispatch({type: 'MANAGE_SET', manage: {...manageIdle(), error: true, message}});
   if (!paths.length || paths.length > PICK_LIMIT || paths.some(path => !['file', 'directory'].includes(entryOf(path)?.kind ?? ''))) {
     refuse('The selection is no longer listed. Refresh and select the items again.'); return;
   }
@@ -188,10 +197,11 @@ export async function changePicked(kind: 'move' | 'trash', selected: string[], f
   const current = () => mine === getEpoch() && getState().generation === generation && canManage();
   const undo: NonNullable<Manage['undo']> = [];
   let done = 0, failure = '';
-  set({picked: [], anchor: null, menu: null, moving: null, editing: null, manage: {...manageIdle(), busy: true}});
+  dispatch({type: 'OVERLAY_CLOSE'});
+  dispatch({type: 'SET_SELECTION', picked: [], anchor: null, manage: {...manageIdle(), busy: true}});
   for (const path of paths) {
     if (!current()) return;
-    set({manage: {...getState().manage, message: `${kind === 'move' ? 'Moving' : 'Moving to Trash'} ${done + 1} of ${paths.length} · ${nameOf(path)}…`}});
+    dispatch({type: 'MANAGE_SET', manage: {...getState().manage, message: `${kind === 'move' ? 'Moving' : 'Moving to Trash'} ${done + 1} of ${paths.length} · ${nameOf(path)}…`}});
     try {
       if (kind === 'move') {
         const destination = join(folder, nameOf(path));
@@ -203,7 +213,7 @@ export async function changePicked(kind: 'move' | 'trash', selected: string[], f
         if (!current()) return;
         forget(path, null);
         undo.unshift({id: value.id, name: nameOf(path)});
-        set({trash: {...getState().trash, loaded: false}});
+        dispatch({type: 'TRASH_INVALIDATE'});
       }
       done++;
     } catch (error) {
@@ -216,31 +226,34 @@ export async function changePicked(kind: 'move' | 'trash', selected: string[], f
   if (kind === 'move') {
     touched.add(folder);
     const expanded = getState().expanded;
-    if (folder && !expanded.includes(folder)) set({expanded: [...expanded, folder]});
+    if (folder && !expanded.includes(folder)) dispatch({type: 'SET_EXPANDED', expanded: [...expanded, folder]});
   }
-  set({manage: {
-    ...manageIdle(), error: Boolean(failure), undo: undo.length ? undo : null,
-    message: `${done} of ${paths.length} ${paths.length === 1 ? 'item' : 'items'} moved ${kind === 'trash' ? 'to Trash' : 'to ' + place(folder)}.${failure ? ' ' + failure : ''}`,
-  }});
+  dispatch({
+    type: 'MANAGE_SET',
+    manage: {
+      ...manageIdle(), error: Boolean(failure), undo: undo.length ? undo : null,
+      message: `${done} of ${paths.length} ${paths.length === 1 ? 'item' : 'items'} moved ${kind === 'trash' ? 'to Trash' : 'to ' + place(folder)}.${failure ? ' ' + failure : ''}`,
+    },
+  });
   await relist(...touched);
 }
 
 export async function undoPicked(entries: NonNullable<Manage['undo']>) {
   const state = getState();
-  if (!canManage() || state.manage.busy || state.upload.busy) return;
+  if (!canManage() || state.manage.busy || state.upload.kind === 'uploading') return;
   const mine = getEpoch(), generation = state.generation, touched = new Set<string>();
   const current = () => mine === getEpoch() && generation === getState().generation && canManage();
   let done = 0, failure = '';
-  set({manage: {...manageIdle(), busy: true}, picked: [], anchor: null});
+  dispatch({type: 'SET_SELECTION', picked: [], anchor: null, manage: {...manageIdle(), busy: true}});
   for (const entry of entries) {
     if (!current()) return;
-    set({manage: {...getState().manage, message: `Restoring ${done + 1} of ${entries.length} · ${entry.name}…`}});
+    dispatch({type: 'MANAGE_SET', manage: {...getState().manage, message: `Restoring ${done + 1} of ${entries.length} · ${entry.name}…`}});
     try {
       const value = await change<{generation: number; path: string}>('restore', {id: entry.id});
       if (!current()) return;
       touched.add(parentOf(value.path));
-      const trash = getState().trash;
-      set({trash: {...trash, entries: trash.entries.filter(item => item.id !== entry.id), loaded: false}});
+      dispatch({type: 'TRASH_FILTER_ENTRY', id: entry.id, confirm: overlayTrash(getState())?.confirm ?? null});
+      dispatch({type: 'TRASH_INVALIDATE'});
       done++;
     } catch (error) {
       if (!current()) return;
@@ -249,7 +262,10 @@ export async function undoPicked(entries: NonNullable<Manage['undo']>) {
     }
   }
   if (!current()) return;
-  set({manage: {...manageIdle(), error: Boolean(failure), message: `${done} of ${entries.length} items restored.${failure ? ' ' + failure : ''}`}});
+  dispatch({
+    type: 'MANAGE_SET',
+    manage: {...manageIdle(), error: Boolean(failure), message: `${done} of ${entries.length} items restored.${failure ? ' ' + failure : ''}`},
+  });
   await relist(...touched);
 }
 
@@ -265,8 +281,8 @@ export function takeAskOrigin(): HTMLElement | null {
 
 export function requestTrash(view: string, paths: string[], multi: boolean, origin: HTMLElement | null = document.activeElement as HTMLElement | null) {
   const state = getState();
-  if (!canManage() || state.manage.busy || state.upload.busy || !paths.length) return;
+  if (!canManage() || state.manage.busy || state.upload.kind === 'uploading' || !paths.length) return;
   if (!askBeforeTrash()) {void (multi ? changePicked('trash', paths) : trashPath(paths[0])); return;}
   askOrigin = origin;
-  set({asking: {view, paths: [...paths], multi}, menu: null, moving: null, editing: null});
+  dispatch({type: 'ASK_OPEN', asking: {view, paths: [...paths], multi}});
 }

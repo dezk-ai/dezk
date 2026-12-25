@@ -10,9 +10,13 @@ import {
   checkTree, clearGeneration, endRefreshWait, isHomePending, isRefreshWaiting, list, refresh, RESTARTED,
   startFromFiles, stopHomeRetry,
 } from './listing';
-import {getState, getWantHome, reset, resolveStatusWaiters, set, setWantHome, useFiles} from './store';
+import {
+  isAuthorizing, isSignInRequired, isWaitingSignIn, sessionCsrf, sessionError, sessionStatus,
+  type FilesStoreState,
+} from './model';
+import {dispatch, getState, getWantHome, reset, resolveStatusWaiters, setWantHome, useFiles} from './store';
 import {observeActive} from './tabs';
-import {fresh, type State, type Status} from './types';
+import {type Status} from './types';
 
 const unavailable = UNAVAILABLE;
 
@@ -22,8 +26,8 @@ let reauthorize: (() => void) | null = null;
 /* The status poll is the one poll of computer-state.ts. It sends the session's current
  * CSRF token, so a new authorization applies at once, and it pauses while the session is authorized again. */
 setComputerSession({
-  csrf: () => getState().csrf,
-  paused: () => getState().authorizing || getState().signIn,
+  csrf: () => sessionCsrf(getState()),
+  paused: () => isAuthorizing(getState()) || isSignInRequired(getState()),
   reauthorize: () => {if (!reauthorize) return false; reauthorize(); return true;},
 });
 
@@ -39,7 +43,7 @@ function onStatus(value: Status) {
   const state = getState();
   const listed = state.generation, first = viewFirst && filesShown, recovering = Boolean(state.notice) || isHomePending();
   if (first) viewFirst = false;
-  set({status: value});
+  dispatch({type: 'SESSION_STATUS_RECEIVED', status: value});
   if (value.state !== 'awake') {
     // The owner (2026-10-21): a visible tree that lost the computer, for example while the
     // service restarts or stops, lists the home folder again once the computer is awake.
@@ -62,7 +66,7 @@ function onStatus(value: Status) {
   // After a hidden tab, Files still waits for Refresh (ADR 0185); refresh() waits for its own status read.
   if (value.state === 'awake') {void observeActive(); void checkTree();}
   const nowState = getState();
-  if (value.state === 'awake' && getWantHome() && !isRefreshWaiting() && nowState.csrf && filesShown && nowState.generation === null && !nowState.folders['']) {
+  if (value.state === 'awake' && getWantHome() && !isRefreshWaiting() && sessionCsrf(nowState) && filesShown && nowState.generation === null && !nowState.folders['']) {
     setWantHome(false);
     void list('', false, true);
   }
@@ -124,13 +128,13 @@ function visibleWait(ms: number, signal: {stop?: () => void}) {
 function startSession(pageToken: string) {
   const request = new AbortController(), waiting: {stop?: () => void} = {};
   let live = true, unsubscribe: (() => void) | null = null, serial = 0;
-  set(fresh());
+  dispatch({type: 'SESSION_RESET'});
   const timeout = setTimeout(() => request.abort(), 15000);
   const again = async (error = '') => {
     const mine = ++serial, current = () => live && mine === serial;
     waiting.stop?.();
     let attempt = 0, deadline = performance.now() + AUTHORIZE_WAIT;
-    set({authorizing: true, waitingSignIn: false, signIn: false, error});
+    dispatch({type: 'SESSION_AUTHORIZING_START', error});
     if (unsubscribe) markComputerUnavailable(); else onStatus(unavailable);
     for (;;) {
       let pending = false, signIn = false, down = false;
@@ -139,11 +143,11 @@ function startSession(pageToken: string) {
         if (!current()) return;
         if (!authorized(value)) throw new Error();
         pending = value.eligibility_pending === true;
-        set({csrf: value.csrf});
+        dispatch({type: 'SESSION_CSRF_SET', csrf: value.csrf});
         await post<Status>('/workspace/files/status', value.csrf, {signal: AbortSignal.timeout(5000)});
         if (!current()) return;
         console.info('Files: the session was authorized again.');
-        set({authorizing: false, waitingSignIn: false, error: ''});
+        dispatch({type: 'SESSION_AUTH_SUCCEEDED'});
         if (unsubscribe) checkComputer(); else {setWantHome(true); unsubscribe = watchComputer(onStatus);}
         return;
       } catch (exc) {
@@ -152,13 +156,18 @@ function startSession(pageToken: string) {
         down = !signIn && hostDown(exc);
       }
       // A down host is no refusal: it gets no deadline, and the page says why it waits.
-      if (down) set({error: COMPUTER_DOWN});
+      if (down) dispatch({type: 'SESSION_HOST_DOWN', error: COMPUTER_DOWN});
       else if (performance.now() >= deadline) {
         console.warn(`Files: the session could not be authorized again (${signIn ? 'sign-in' : 'unavailable'}).`);
-        set({authorizing: false, waitingSignIn: false, signIn, error: signIn ? '' : AUTHORIZED_FAILED});
+        dispatch({
+          type: 'SESSION_AUTH_FAILED',
+          signIn,
+          status: sessionStatus(getState()),
+          error: signIn ? '' : AUTHORIZED_FAILED,
+        });
         return;
       }
-      if (signIn && !getState().waitingSignIn) set({waitingSignIn: true});
+      if (signIn && !isWaitingSignIn(getState())) dispatch({type: 'SESSION_WAITING_SIGN_IN'});
       deadline += await visibleWait(AUTHORIZE_DELAYS[attempt++] ?? SLOW_DELAY, waiting);
       if (!current()) return;
     }
@@ -168,14 +177,14 @@ function startSession(pageToken: string) {
   void post<Authorization>('/desktop/authorize', pageToken, {signal: request.signal}).then(value => {
     if (!live) return;
     if (!authorized(value)) throw new Error();
-    set({csrf: value.csrf});
+    dispatch({type: 'SESSION_CSRF_SET', csrf: value.csrf});
     setWantHome(true);
     unsubscribe = watchComputer(onStatus);
   }).catch(exc => {
     if (!live) return;
-    if (refusedSignIn(exc)) set({status: unavailable, signIn: true});
+    if (refusedSignIn(exc)) dispatch({type: 'SESSION_AUTH_FAILED', signIn: true, status: unavailable, error: ''});
     else if (hostDown(exc)) void again(COMPUTER_DOWN);
-    else set({status: unavailable, error: AUTHORIZED_FAILED});
+    else dispatch({type: 'SESSION_AUTH_FAILED', signIn: false, status: unavailable, error: AUTHORIZED_FAILED});
   }).finally(() => {clearTimeout(timeout); if (live) firstAuthorizing = false;});
   return () => {
     firstAuthorizing = false;
@@ -183,7 +192,7 @@ function startSession(pageToken: string) {
     endRefreshWait();
     resolveStatusWaiters();
     live = false; setWantHome(false); reauthorize = null; waiting.stop?.(); stopHomeRetry(); request.abort(); clearTimeout(timeout);
-    unsubscribe?.(); reset(); set(fresh());
+    unsubscribe?.(); reset(); dispatch({type: 'SESSION_RESET'});
   };
 }
 
@@ -200,7 +209,7 @@ export function useFilesSession(pageToken: string, view = true) {
     if (!users++) stopSession = startSession(pageToken);
     else if (view && views === 1) {
       const state = getState();
-      if (!state.csrf && !state.authorizing && !firstAuthorizing) {stopSession?.(); stopSession = startSession(pageToken);}
+      if (!sessionCsrf(state) && !isAuthorizing(state) && !firstAuthorizing) {stopSession?.(); stopSession = startSession(pageToken);}
       else {setWantHome(true); checkComputer();}
     }
     return () => {
@@ -212,11 +221,17 @@ export function useFilesSession(pageToken: string, view = true) {
 
 /* The top bar computer chip (owner, 2026-10-23): it joins the Files session, so the one status
  * poll runs and a refused sign-in is authorized again, and it starts the computer as Files does. */
-export type ComputerSnapshot = ComputerState & Pick<State, 'authorizing' | 'signIn' | 'error' | 'csrf'>;
+export type ComputerSnapshot = ComputerState & {authorizing: boolean; signIn: boolean; error: string; csrf: string};
 export function useComputerSnapshot(pageToken: string): ComputerSnapshot {
   useFilesSession(pageToken, false);
   const computer = useComputer(), files = useFiles();
-  return useMemo(() => ({...computer, authorizing: files.authorizing, signIn: files.signIn, error: files.error, csrf: files.csrf}), [computer, files]);
+  return useMemo(() => ({
+    ...computer,
+    authorizing: isAuthorizing(files),
+    signIn: isSignInRequired(files),
+    error: sessionError(files),
+    csrf: sessionCsrf(files),
+  }), [computer, files]);
 }
 
 export const startComputerFromChip = startFromFiles;
@@ -224,8 +239,9 @@ export const startComputerFromChip = startFromFiles;
 /* A session whose first authorization failed asks again when the member selects the chip. */
 export function retryComputerSession() {
   const state = getState();
-  if (!users || state.csrf || state.authorizing || firstAuthorizing || !sessionToken) return;
+  if (!users || sessionCsrf(state) || isAuthorizing(state) || firstAuthorizing || !sessionToken) return;
   stopSession?.(); stopSession = startSession(sessionToken);
 }
 
-export const offClick = (s: State, c: ComputerState) => s.status?.state === 'asleep' && !c.starting && !c.maintenance ? startFromFiles : undefined;
+export const offClick = (s: FilesStoreState, c: ComputerState) =>
+  sessionStatus(s)?.state === 'asleep' && !c.starting && !c.maintenance ? startFromFiles : undefined;
