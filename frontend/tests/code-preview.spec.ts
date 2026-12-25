@@ -646,7 +646,7 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     const host = document.createElement('div');
     host.appendChild(sanitizePageSnapshot(
       '<article class="pk-page"><h1>Report</h1><script>window.__xss=1</script>'
-      + '<div class="styled-box" style="border: 1px solid rgb(1, 2, 3); border-radius: 8px; grid-column: span 2; background-image: url(https://evil.test/x)"></div>'
+      + '<div class="styled-box" style="border: 1px solid rgb(1, 2, 3); border-radius: 8px; grid-column: span 2; background: image-set(&quot;https://evil.test/x&quot; 1x); background-color: rgb(255, 255, 255);"></div>'
       + '<a href="javascript:alert(1)" onclick="evil()">bad</a><a href="https://example.com">ok</a>'
       + '<img src="https://evil.test/track.png" alt="ext"><img src="data:image/png;base64,AA==" alt="ok">'
       + '<svg viewBox="0 0 120 40"><defs><marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0 L6 3 L0 6 z"/></marker></defs>'
@@ -668,13 +668,14 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
       borderTopWidth: styled.style.borderTopWidth,
       borderTopLeftRadius: styled.style.borderTopLeftRadius,
       gridColumnStart: styled.style.gridColumnStart,
+      bgColor: styled.style.backgroundColor,
       bgImage: styled.style.backgroundImage,
     };
   });
   expect(sanitizedChecks).toEqual({
     scripts: 0, foreign: 0, onclicks: 0, badLinks: 0, goodLinks: 1, imgs: [null, 'data:image/png;base64,AA=='],
     viewBox: '0 0 120 40', markerWidth: '6', markerEnd: 'url(#pkp-arr)',
-    borderTopWidth: '1px', borderTopLeftRadius: '8px', gridColumnStart: 'span 2', bgImage: '',
+    borderTopWidth: '1px', borderTopLeftRadius: '8px', gridColumnStart: 'span 2', bgColor: 'rgb(255, 255, 255)', bgImage: '',
   });
   await page.evaluate(() => {
     window.print = () => {
