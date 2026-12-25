@@ -286,6 +286,7 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
   const [shareView, setShareView] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [exportStatus, setExportStatus] = useState('');
+  const exportReqRef = useRef(0);
   const [viewSlot, setViewSlot] = useState<HTMLElement | null>(null);
   const [marks, setMarks] = useState<{id: string; lines: Set<number>; until: number} | null>(null);
   // The code preview marks these lines, within its own line limit.
@@ -293,7 +294,7 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
   const shownBefore = useRef<string | null>(null);
   const momentBefore = useRef(moment);
   useEffect(() => { setSharing(false); }, [current?.id]);
-  useEffect(() => { setExportStatus(''); }, [pane, current?.id]);
+  useEffect(() => { exportReqRef.current++; setExportStatus(''); return () => { exportReqRef.current++; }; }, [pane, current?.id]);
   useEffect(() => {
     if (!current || loaded[current.id]) return;
     let stop = false;
@@ -391,11 +392,12 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
       {previous && text && <button type="button" className="secondary small-button" aria-pressed={compare} onClick={() => setCompare(!compare)}>Changes</button>}
       {value && <button type="button" className="secondary small-button" disabled={downloading} onClick={saveFile}>{downloading ? 'Downloading…' : 'Download'}</button>}
       {value && kind === PAGE && <button type="button" className="secondary small-button" title="Export or print as PDF" onClick={async event => {
+        const req = ++exportReqRef.current;
         setExportStatus('');
         const article = event.currentTarget.closest('article');
         if (!article) return;
         const result = await printPane(article);
-        if (result === 'too-large') setExportStatus('This page is too large to export as a complete PDF.');
+        if (exportReqRef.current === req && result === 'too-large') setExportStatus('This page is too large to export as a complete PDF.');
       }}>Export PDF</button>}
       {canShare && <button type="button" className="secondary small-button" aria-expanded={sharing}
         onClick={() => { setSharing(true); setShareView(count => count + 1); }}>{existingShare ? 'Shared' : 'Share'}</button>}
@@ -743,7 +745,7 @@ export async function printPane(pane: HTMLElement): Promise<PagePrintResult | 's
     try {
       const result = await printPageFrame(pageFrame, fallbackTitle);
       if (result === 'ok' || result === 'too-large') return result;
-    } catch { /* fall back to printShellPane */ }
+    } catch { /* Pane-header printing falls back to the shell view when no live page snapshot is ready; PagePane reports a loading notice instead. */ }
   }
   printShellPane(pane);
   return 'shell';
@@ -840,7 +842,14 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
   const split = state.room > 0 && !state.popout;
   const tracks = visible.map((_, i) => split ? state.weights[i + 1] ?? 1 : 1);
   const total = tracks.reduce((sum, value) => sum + value, 0);
-  const [tooLargePane, setTooLargePane] = useState<number | null>(null);
+  const [tooLargePane, setTooLargePane] = useState<string | null>(null);
+  const printReqRef = useRef(0);
+  const visibleKeys = visible.map(formatPane).join('\0');
+  useEffect(() => {
+    printReqRef.current++;
+    setTooLargePane(prev => prev && visible.some(item => formatPane(item) === prev) ? prev : null);
+    return () => { printReqRef.current++; };
+  }, [visibleKeys]);
   return <section ref={container} id="panes" className={'pane-columns' + (state.popout ? ' pane-popout' : state.room ? '' : ' pane-phone')}
     role={overlay ? 'dialog' : undefined} aria-modal={overlay || undefined} aria-label={overlay ? title(visible[0], turns, choices) : 'Panes'}
     onKeyDown={overlay ? event => {
@@ -854,7 +863,7 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
       }
     } : undefined}
     style={{gridTemplateColumns: tracks.map(value => `minmax(0, ${value / total * tracks.length}fr)`).join(' ')}}>
-    {visible.map((pane, column) => { const index = state.panes.indexOf(pane); const name = title(pane, turns, choices);
+    {visible.map((pane, column) => { const index = state.panes.indexOf(pane); const name = title(pane, turns, choices); const paneKey = formatPane(pane);
       return <article key={index} className={'pane pane-' + pane.kind} aria-label={`Pane: ${name}`}
       onPointerDown={() => state.look(index)} onFocusCapture={() => state.look(index)}>
       {split && <Splitter state={state} column={column + 1} visibleCount={visible.length} label={`Resize ${column ? title(visible[column - 1], turns, choices) : 'the chat'} and ${name}`}/>}
@@ -866,10 +875,11 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
         {pane.kind === 'app' && <span className="pane-head-tools" id={`pane-tools-${index}`}/>}
         {['file', 'version', 'attachment', 'page', 'app'].includes(pane.kind) && <button type="button" className="pane-icon-button pane-print"
           aria-label="Print or save as PDF" title="Print or save as PDF" onClick={async event => {
+            const req = ++printReqRef.current;
             setTooLargePane(null);
             const article = event.currentTarget.closest('article');
             if (!article) return;
-            if (await printPane(article) === 'too-large') setTooLargePane(index);
+            if (await printPane(article) === 'too-large' && printReqRef.current === req) setTooLargePane(paneKey);
           }}><ControlIcon name="print"/></button>}
         {pane.kind === 'roomfile' && <CopyLink pane={pane}/>}
         {state.room > 0 && !state.popout && !['desktop', 'empty', 'skill', 'diagram'].includes(pane.kind)
@@ -877,7 +887,7 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
         {state.popout ? <button type="button" className="secondary small-button" onClick={() => window.close()}>Return to the page</button>
           : state.room > 0 && <button type="button" className="icon" aria-label={`Close the pane ${title(pane, turns, choices)}`} onClick={() => state.close(index)}>×</button>}
       </header>
-      {tooLargePane === index && <p className="muted file-preview-note" role="status">This page is too large to export as a complete PDF.</p>}
+      {tooLargePane === paneKey && <p className="muted file-preview-note" role="status">This page is too large to export as a complete PDF.</p>}
       {pane.kind === 'file' || pane.kind === 'version' || pane.kind === 'attachment'
         ? <FilePane key={formatPane(pane).split('@')[0]} pane={pane} conversation={conversation} turns={turns} onPin={next => state.replace(index, next)}/>
         : pane.kind === 'steps' ? <StepsPane pane={pane} turns={turns}/>

@@ -641,17 +641,32 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   }));
   expect(snap.title).toBe('Revenue');
   expect(snap.html).toContain('pk-flow-node');
-  const sanitizedChecks = await page.evaluate(() => {
+  const SHARED_HTML_VECTOR = '<article class="pk-page"><h1>Report</h1><script>window.__xss=1</script>'
+    + '<div class="styled-box" style="border: 1px solid rgb(1, 2, 3); border-radius: 8px; grid-column: span 2; --pk-bar: 42%; background: image-set(&quot;https://evil.test/x&quot; 1x); background-color: rgb(255, 255, 255);"></div>'
+    + '<p class="plain-inherit">body inherited text</p>'
+    + '<a href="javascript:alert(1)" onclick="evil()">bad</a><a href="https://example.com">ok</a>'
+    + '<img src="https://evil.test/track.png" alt="ext"><img src="data:image/png;base64,AA==" alt="ok">'
+    + '<svg viewBox="0 0 120 40"><defs><marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0 L6 3 L0 6 z"/></marker></defs>'
+    + '<foreignObject width="10" height="10"><script>bad()</script></foreignObject>'
+    + '<path d="M0 20 L100 20" marker-end="url(#arr)"/></svg></article>';
+  const SHARED_CSS_VECTOR = [
+    "@import url('https://evil.test/x.css');",
+    "@font-face { font-family: Bad; src: url('https://evil.test/f.woff2'); }",
+    "@media (prefers-color-scheme: dark) { :root { --pk-bg: #000; } }",
+    ':root, body, .mex-body { --pk-bg: #000; --custom-gap: 8px; color: var(--pk-text); }',
+    'body { color: rgb(220, 38, 38); font-size: 20px; }',
+    'html body .report, html > body > #page, body > main { color: rgb(2, 4, 6); }',
+    "#sec { position: fixed; border: 1px solid rgb(1, 2, 3) !important; background-image: url('https://evil.test/p.png'); }",
+    ".mex-map { display: grid; grid-template-areas: 'a b' 'c d'; background: var(--pk-surface); }",
+    '.mex-branch span { border: 1px solid var(--pk-line); border-bottom: none; }',
+    ".mex-wire:before { content: ''; transform: rotate(45deg); }",
+    '.bad-escape { background: \\75 rl(https://evil.test/e); }',
+    '@media print { .mex-body > h3 { break-after: avoid; } }',
+  ].join('\n');
+  const sanitizedChecks = await page.evaluate(html => {
     const {sanitizePageSnapshot} = (window as any).PlatformChatView;
     const host = document.createElement('div');
-    host.appendChild(sanitizePageSnapshot(
-      '<article class="pk-page"><h1>Report</h1><script>window.__xss=1</script>'
-      + '<div class="styled-box" style="border: 1px solid rgb(1, 2, 3); border-radius: 8px; grid-column: span 2; --pk-bar: 42%; background: image-set(&quot;https://evil.test/x&quot; 1x); background-color: rgb(255, 255, 255);"></div>'
-      + '<a href="javascript:alert(1)" onclick="evil()">bad</a><a href="https://example.com">ok</a>'
-      + '<img src="https://evil.test/track.png" alt="ext"><img src="data:image/png;base64,AA==" alt="ok">'
-      + '<svg viewBox="0 0 120 40"><defs><marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0 L6 3 L0 6 z"/></marker></defs>'
-      + '<foreignObject width="10" height="10"><script>bad()</script></foreignObject>'
-      + '<path d="M0 20 L100 20" marker-end="url(#arr)"/></svg></article>'));
+    host.appendChild(sanitizePageSnapshot(html));
     const svgs = host.querySelectorAll('svg');
     const paths = host.querySelectorAll('path');
     const styled = host.querySelector<HTMLElement>('.styled-box')!;
@@ -672,7 +687,7 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
       bgColor: styled.style.backgroundColor,
       bgImage: styled.style.backgroundImage,
     };
-  });
+  }, SHARED_HTML_VECTOR);
   expect(sanitizedChecks).toEqual({
     scripts: 0, foreign: 0, onclicks: 0, badLinks: 0, goodLinks: 1, imgs: [null, 'data:image/png;base64,AA=='],
     viewBox: '0 0 120 40', markerWidth: '6', markerEnd: 'url(#pkp-arr)',
@@ -731,21 +746,8 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   });
   await expect(page.locator('#dezk-page-print-root, html.printing-page')).toHaveCount(0);
   // Custom artifact CSS is sanitized fail-closed while preserving diagram grids, CSS vars, document hierarchy, and print rules.
-  const cssSanitizeChecks = await page.evaluate(() => {
+  const cssSanitizeChecks = await page.evaluate(sample => {
     const {sanitizePageCssResult} = (window as any).PlatformChatView;
-    const sample = [
-      "@import url('https://evil.test/x.css');",
-      "@font-face { font-family: Bad; src: url('https://evil.test/f.woff2'); }",
-      "@media (prefers-color-scheme: dark) { :root { --pk-bg: #000; } }",
-      ':root, body, .mex-body { --pk-bg: #000; --custom-gap: 8px; color: var(--pk-text); }',
-      'html body .report, html > body > #page, body > main { color: rgb(2, 4, 6); }',
-      "#sec { position: fixed; border: 1px solid rgb(1, 2, 3) !important; background-image: url('https://evil.test/p.png'); }",
-      ".mex-map { display: grid; grid-template-areas: 'a b' 'c d'; background: var(--pk-surface); }",
-      '.mex-branch span { border: 1px solid var(--pk-line); border-bottom: none; }',
-      ".mex-wire:before { content: ''; transform: rotate(45deg); }",
-      '.bad-escape { background: \\75 rl(https://evil.test/e); }',
-      '@media print { .mex-body > h3 { break-after: avoid; } }',
-    ].join('\n');
     const clean = sanitizePageCssResult(sample);
     const overBytes = sanitizePageCssResult('.a{color:red}'.repeat(50_000));
     const overRules = sanitizePageCssResult('.a{color:red}'.repeat(2_005));
@@ -754,7 +756,7 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
       overBytesTruncated: overBytes.truncated,
       overRulesTruncated: overRules.truncated,
     };
-  });
+  }, SHARED_CSS_VECTOR);
   expect(cssSanitizeChecks.clean.truncated).toBe(false);
   expect(cssSanitizeChecks.clean.css).toContain('#dezk-snap-html, #dezk-snap-body, .mex-body');
   expect(cssSanitizeChecks.clean.css).toContain('#dezk-snap-html #dezk-snap-body .report, #dezk-snap-html > #dezk-snap-body > #page, #dezk-snap-body > main');
@@ -810,6 +812,136 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   });
   expect(deepFramePrint).toEqual({result: 'too-large', printCalls: 0});
   await frame.locator('#page').evaluate(() => document.getElementById('__deep-test-subtree')?.remove());
+  // Published /p/<id>/ export shares the same sanitizer guarantees, clears prior errors on retry, and waits on async <link> fallback.
+  const pub = await page.context().newPage();
+  try {
+    const publishedScript = readFileSync('../tenancy/static/tenancy/published-page.js', 'utf8');
+    let cssRequestCount = 0;
+    const cssReleasers: (() => void)[] = [];
+    await pub.route('https://chat.test/**', async route => {
+      const url = route.request().url();
+      if (url === 'https://chat.test/p/test-pub/') {
+        return route.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: '<!doctype html><html><head><title>Published Report</title>'
+            + '<link id="published-page-kit-css" rel="stylesheet" href="https://chat.test/static/page-kit.css" media="print"></head>'
+            + '<body><main><h1>Published Report</h1><button id="published-print" type="button">Export PDF</button>'
+            + '<p id="published-page-status" role="status"></p><div id="published-page"></div>'
+            + '<script id="published-page-data" type="application/json">{"module":"","data":{},"runtime":1}</script>'
+            + '<script src="https://chat.test/static/published-page.js"></script></main></body></html>',
+        });
+      }
+      if (url === 'https://chat.test/static/published-page.js') {
+        return route.fulfill({contentType: 'application/javascript', body: publishedScript});
+      }
+      if (url.startsWith('https://chat.test/static/page-kit.css')) {
+        cssRequestCount++;
+        if (cssRequestCount === 1) return route.fulfill({contentType: 'text/css', body: '.pk-page { margin: 0; }'});
+        await new Promise<void>(resolve => cssReleasers.push(resolve));
+        return route.fulfill({contentType: 'text/css', body: '.pk-page { margin: 0; }'});
+      }
+      if (url === 'https://chat.test/pages/frame/') {
+        return route.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: '<!doctype html><script>'
+            + 'window.__snap = {html: "", css: "", title: "", truncated: false};'
+            + 'window.addEventListener("message", function (e) {'
+            + '  var d = e.data || {};'
+            + '  if (d.type === "set-snapshot") { window.__snap = d; return; }'
+            + '  if (d.type === "page-ping" || d.type === "page-init") { parent.postMessage({type: "page-ready"}, "*"); return; }'
+            + '  if (d.type === "page-print-request") {'
+            + '    parent.postMessage({type: "page-print-snapshot", id: d.id, html: window.__snap.html, css: window.__snap.css, title: window.__snap.title, truncated: !!window.__snap.truncated}, "*");'
+            + '  }'
+            + '});'
+            + 'parent.postMessage({type: "page-ready"}, "*");'
+            + '</script>',
+        });
+      }
+      return route.abort();
+    });
+    await pub.goto('https://chat.test/p/test-pub/');
+    await expect(pub.locator('#published-page-status')).toHaveText('');
+    await pub.evaluate(({html, css}) => {
+      const iframe = document.querySelector('#published-page iframe') as HTMLIFrameElement;
+      iframe.contentWindow!.postMessage({type: 'set-snapshot', html, css, title: 'Shared Vector Title', truncated: false}, '*');
+      (window as any).__pubPrints = [];
+      window.print = () => {
+        const root = document.getElementById('dezk-page-print-root');
+        const shadow = root?.shadowRoot;
+        const pageEl = shadow?.querySelector('#page');
+        const styleText = [...(shadow?.querySelectorAll('style') || [])].map(s => s.textContent || '').join('\n');
+        const plain = shadow?.querySelector('.plain-inherit') as HTMLElement | null;
+        const box = shadow?.querySelector('.styled-box') as HTMLElement | null;
+        (window as any).__pubPrints.push({
+          hasWrap: Boolean(shadow?.querySelector('#dezk-snap-html > #dezk-snap-body > #page')),
+          scripts: shadow?.querySelectorAll('script').length || 0,
+          foreign: shadow?.querySelectorAll('foreignObject, foreignobject').length || 0,
+          badLinks: shadow?.querySelectorAll('a[href^="javascript:"]').length || 0,
+          goodLinks: shadow?.querySelectorAll('a[href="https://example.com/"]').length || 0,
+          imgs: [...(shadow?.querySelectorAll('img') || [])].map(img => img.getAttribute('src')),
+          markerEnd: shadow?.querySelectorAll('path')[1]?.getAttribute('marker-end') || null,
+          pkBar: box?.style.getPropertyValue('--pk-bar').trim() || '',
+          bgImage: box?.style.backgroundImage || '',
+          inheritColor: plain ? getComputedStyle(plain).color : '',
+          inheritSize: plain ? getComputedStyle(plain).fontSize : '',
+          styleText,
+          hasLinkClone: Boolean(shadow?.querySelector('link[rel="stylesheet"]')),
+          title: document.title,
+        });
+        window.dispatchEvent(new Event('afterprint'));
+      };
+    }, {html: SHARED_HTML_VECTOR, css: SHARED_CSS_VECTOR});
+    await pub.locator('#published-print').click();
+    await expect.poll(() => pub.evaluate(() => (window as any).__pubPrints.length)).toBe(1);
+    const pubState = await pub.evaluate(() => (window as any).__pubPrints[0]);
+    expect(pubState).toMatchObject({
+      hasWrap: true, scripts: 0, foreign: 0, badLinks: 0, goodLinks: 1,
+      imgs: [null, 'data:image/png;base64,AA=='], markerEnd: 'url(#pkp-arr)',
+      pkBar: '42%', bgImage: '', inheritColor: 'rgb(2, 4, 6)', inheritSize: '20px',
+      title: 'Shared Vector Title',
+    });
+    expect(pubState.styleText).toContain('#dezk-snap-html, #dezk-snap-body, .mex-body { --custom-gap: 8px; color: var(--pk-text); }');
+    expect(pubState.styleText).toContain('#dezk-snap-html #dezk-snap-body .report, #dezk-snap-html > #dezk-snap-body > #page, #dezk-snap-body > main');
+    expect(pubState.styleText).not.toContain('--pk-bg: #000');
+    expect(pubState.styleText).not.toContain('position: fixed');
+    expect(pubState.styleText).toContain('#pkp-sec { border: 1px solid rgb(1, 2, 3); }');
+    expect(pubState.styleText).not.toContain('https://evil.test');
+    expect(pubState.styleText).toContain('border: 1px solid var(--pk-line); border-bottom: none;');
+    expect(pubState.styleText).toContain("content: '';");
+    // Truncated export refuses to print and displays an error, then a successful export clears it.
+    await pub.evaluate(() => {
+      const iframe = document.querySelector('#published-page iframe') as HTMLIFrameElement;
+      iframe.contentWindow!.postMessage({type: 'set-snapshot', html: '', css: '', title: 'Big', truncated: true}, '*');
+    });
+    await pub.locator('#published-print').click();
+    await expect(pub.locator('#published-page-status')).toHaveText('This page is too large to export as a complete PDF.');
+    expect(await pub.evaluate(() => (window as any).__pubPrints.length)).toBe(1);
+    // Simulate unreadable sheet.cssRules so fallback <link> waits asynchronously and supersedes cleanly.
+    await pub.evaluate(({html, css}) => {
+      const iframe = document.querySelector('#published-page iframe') as HTMLIFrameElement;
+      iframe.contentWindow!.postMessage({type: 'set-snapshot', html, css, title: 'Retry Title', truncated: false}, '*');
+      const linkEl = document.getElementById('published-page-kit-css')!;
+      linkEl.setAttribute('href', 'https://chat.test/static/page-kit.css?v=1');
+      Object.defineProperty(linkEl, 'sheet', {get: () => null, configurable: true});
+    }, {html: SHARED_HTML_VECTOR, css: ''});
+    await pub.locator('#published-print').click();
+    await expect(pub.locator('#published-page-status')).toHaveText('');
+    await expect.poll(() => cssReleasers.length).toBe(1);
+    expect(await pub.evaluate(() => (window as any).__pubPrints.length)).toBe(1);
+    await pub.evaluate(() => {
+      document.getElementById('published-page-kit-css')!.setAttribute('href', 'https://chat.test/static/page-kit.css?v=2');
+    });
+    await pub.locator('#published-print').click();
+    await expect.poll(() => cssReleasers.length).toBe(2);
+    cssReleasers[0]();
+    await pub.waitForTimeout(50);
+    expect(await pub.evaluate(() => (window as any).__pubPrints.length)).toBe(1);
+    cssReleasers[1]();
+    await expect.poll(() => pub.evaluate(() => (window as any).__pubPrints.length)).toBe(2);
+    expect(await pub.evaluate(() => (window as any).__pubPrints[1].hasLinkClone)).toBe(true);
+  } finally {
+    await pub.close();
+  }
   await expect(shown.locator('iframe.page-frame')).toHaveAttribute('sandbox', 'allow-scripts');
   await shown.getByRole('button', {name: 'Source'}).click();
   await expect(shown.locator('pre.code-body')).toContainText('usePageData');

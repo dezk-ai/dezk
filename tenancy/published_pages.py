@@ -30,9 +30,9 @@ anyone with the link holds it until its owner publishes it, so only the member's
 puts content on a public link.
 """
 import hashlib
+from html.parser import HTMLParser
 import json
 import logging
-import re
 import uuid
 
 from django.conf import settings
@@ -880,6 +880,29 @@ def public_slides(request, page_id):
     return public_file(request, page_id, slides=True)
 
 
+class _StylesheetHrefParser(HTMLParser):
+    """Extract the first stylesheet href from rendered frame asset HTML."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.href = ''
+
+    def handle_starttag(self, tag, attrs):
+        if self.href or tag.lower() != 'link':
+            return
+        values = {name.lower(): val or '' for name, val in attrs}
+        rel_tokens = values.get('rel', '').lower().split()
+        if 'stylesheet' in rel_tokens and values.get('href'):
+            self.href = values['href']
+
+
+def _page_kit_stylesheet_href(assets_html: str) -> str:
+    parser = _StylesheetHrefParser()
+    parser.feed(assets_html)
+    parser.close()
+    return parser.href
+
+
 @never_cache
 @require_GET
 def public_page(request, page_id):
@@ -912,12 +935,12 @@ def public_page(request, page_id):
         except TemplateDoesNotExist:
             log.warning('tenancy/page_frame_assets.html missing when rendering public page %s.', page_id)
             assets_html = ''
-        css_match = re.search(r'<link rel="stylesheet" href="([^"]+)"', assets_html)
-        if not css_match:
+        css_href = _page_kit_stylesheet_href(assets_html)
+        if not css_href:
             log.warning('Could not find page-kit stylesheet href for public page %s.', page_id)
         response = render(request, 'tenancy/published_page.html', {
             'title': row.title, 'updated': row.updated_at or row.created_at,
-            'page_kit_css': css_match.group(1) if css_match else '',
+            'page_kit_css': css_href,
             'page': {'module': row.module, 'data': row.data, 'runtime': row.runtime,
                      **_live(row, f'/p/{row.page_id}/version')}})
     # ADR 0280, an exception to ADR 0224: a document whose page follows its file may ask this
