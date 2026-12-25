@@ -435,17 +435,20 @@ class Driver:
         for attempt in range(3):
             if attempt == 2:
                 self.page.reload()
-                self.page.wait_for_selector(
-                    f'{self.FRESH_CONTROL}, {self.AGENT_SETTINGS_CONTROL}', timeout=30000)
             # A drawer opened by a consent or revocation notice covers the
             # composer; the control under it is not actionable and one click
             # waited out its whole bound (seed 44 on iteration 56, 2026-09-19,
             # no request reached the server meanwhile). Close it first and
             # give the click its own bound, so a missed click is one attempt.
-            if self.page.locator('#scrim').count() and self.page.locator('#scrim').is_visible():
+            if ((self.page.locator('#scrim').count() and self.page.locator('#scrim').is_visible())
+                    or (self.page.locator('#agent-settings').count() and self.page.locator('#agent-settings').is_visible())):
                 self.page.keyboard.press('Escape')
                 self.page.wait_for_timeout(200)
             try:
+                self.page.wait_for_selector(
+                    f'{self.FRESH_CONTROL}, {self.AGENT_SETTINGS_CONTROL}',
+                    timeout=30000 if attempt == 2 else 10000,
+                )
                 direct = self.page.locator(self.FRESH_CONTROL)
                 used_direct = bool(direct.count() and direct.first.is_visible())
                 if used_direct:
@@ -456,10 +459,10 @@ class Driver:
                     if not edit_panel.is_visible():
                         self.page.locator('#edit-bot-tab').click(timeout=10000)
                     edit_panel.wait_for(state='visible', timeout=10000)
-                    edit_panel.get_by_role('button', name='New conversation').first.click(timeout=10000)
+                    edit_panel.get_by_role('button', name='New conversation', exact=True).first.click(timeout=10000)
                 # Since the in-app confirmations (2026-10-11) the reset asks in the
                 # page, not in a browser dialog: answer its Start button.
-                start = self.page.get_by_role('button', name='Start new conversation')
+                start = self.page.get_by_role('button', name='Start new conversation', exact=True)
                 if not used_direct:
                     start.first.wait_for(state='visible', timeout=10000)
                 if start.count():
