@@ -8032,16 +8032,32 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   const turn = (n: number) => ({message: message(n), cursor: n, run: '10000000-0000-4000-8000-0000000000' + n + '0', text: 'Write notes', chunks: ['Done.'],
     state: 'completed', outcome: 'completed', shown: [shown(n)], actions: [{type: 'tool_call', round: 1, name: 'file.show', origin: 'host-observed', text: '{"path":"out/notes.md"}'}]});
   let versions = 1;
-  const pageOf = () => ({turns: Array.from({length: versions}, (_, i) => turn(i + 1)), next_before: null});
-  const bodies: Record<string, string> = {[id(1)]: '# Notes\n\nfirst\n', [id(2)]: '# Notes\n\nfirst\nsecond\n', [id(3)]: '# Notes\n\nfirst\nsecond\nthird\n'};
+  const pageTurn = {message: message(4), cursor: 4, run: '10000000-0000-4000-8000-000000000040', text: 'Build page', chunks: ['Shown.'],
+    state: 'completed', outcome: 'completed', shown: [{id: id(4), name: 'summary.page.json', title: 'summary.page.json',
+      type: 'application/vnd.agent-platform.page+json', size: 512, path: 'out/summary.page.json', created: now + 104}], actions: []};
+  let extraPage = false;
+  const pageOf = () => ({turns: [...Array.from({length: versions}, (_, i) => turn(i + 1)), ...(extraPage ? [pageTurn] : [])], next_before: null});
+  const pagePkg = JSON.stringify({page: 1, source: 'import {usePageData} from "page-kit";\nexport default function Summary(){return null;}',
+    module: 'export default function Summary(){return null;}', data: {title: 'Summary'}});
+  const bodies: Record<string, string> = {[id(1)]: '# Notes\n\nfirst\n', [id(2)]: '# Notes\n\nfirst\nsecond\n', [id(3)]: '# Notes\n\nfirst\nsecond\nthird\n', [id(4)]: pagePkg};
   await start(page, {hash: '#conversation=' + conversation, chat: (action, body) => {
     if (action === 'history_page') return {json: pageOf()};
-    if (action === 'shown_versions') return {json: pageOf().turns.flatMap(item => item.shown.map(file => ({...file, message: item.message})))};
+    if (action === 'shown_versions') {
+      if ((body as {path?: string})?.path === 'out/summary.page.json') return {json: [{...pageTurn.shown[0], message: pageTurn.message}]};
+      return {json: Array.from({length: versions}, (_, i) => ({...shown(i + 1), message: message(i + 1)}))};
+    }
     return undefined;
   }});
+  await page.route('https://app.test/pages/frame/', route => route.fulfill({contentType: 'text/html', body: '<!doctype html><body><div id="page"></div></body>'}));
   await page.route('https://app.test/chat/api/stream_page', route => route.fulfill({contentType: 'text/event-stream', body: `data: ${JSON.stringify(pageOf())}\n\n`}));
-  await page.route('https://app.test/chat/files', route => route.fulfill({contentType: 'application/octet-stream',
-    headers: {'X-File-Type': 'text/markdown', 'X-File-Name': 'notes.md'}, body: bodies[route.request().postDataJSON().file]}));
+  await page.route('https://app.test/chat/files', route => {
+    const fileId = route.request().postDataJSON().file;
+    const isPage = fileId === id(4);
+    return route.fulfill({contentType: 'application/octet-stream',
+      headers: {'X-File-Type': isPage ? 'application/vnd.agent-platform.page+json' : 'text/markdown',
+        'X-File-Name': isPage ? 'summary.page.json' : 'notes.md'},
+      body: bodies[fileId]});
+  });
   const pane = page.getByRole('article', {name: 'Pane: out/notes.md'});
   await expect(pane.locator('.md-doc h1')).toHaveText('Notes');
   const cards = page.getByRole('region', {name: 'File notes.md'});
@@ -8135,6 +8151,16 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   await cards.nth(2).getByRole('button', {name: 'Stop sharing'}).last().click();
   await expect(cards.nth(2).getByRole('group', {name: 'Share this file'})).toContainText('Who can open it');
   expect(visibility).toBe('public');
+  // An interactive page opened in a file pane places Page | Source inside the pane tools row.
+  extraPage = true;
+  await page.evaluate(() => (window as any).PlatformChatView.setPagesAllowed(true, true, true, true));
+  const summaryPane = page.getByRole('article', {name: 'Pane: out/summary.page.json'});
+  await expect(summaryPane).toBeVisible({timeout: 15_000});
+  await expect(summaryPane.locator('.pane-tools .file-view-switch')).toContainText('Page');
+  await expect(summaryPane.locator('.pane-tools .file-view-switch')).toContainText('Source');
+  await expect(summaryPane.locator('.pane-body .file-view-switch')).toHaveCount(0);
+  await summaryPane.locator('.pane-tools .file-view-switch').getByRole('button', {name: 'Source'}).click();
+  await expect(summaryPane.locator('.pane-body pre.code-body')).toContainText('usePageData');
 });
 
 for (const [before, after] of [['A\nB', 'B\nA'], ['A\nB\nA', 'A\nA\nB']]) {

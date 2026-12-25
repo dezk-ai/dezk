@@ -83,8 +83,32 @@ window.addEventListener('message', event => {
   theme(tokens, scheme);
   start(module, data).catch(error => fail(error?.message || 'The page could not start.'));
 });
-window.addEventListener('error', event => fail(event.message || 'The page stopped with an error.'));
-window.addEventListener('unhandledrejection', event => fail((event.reason as Error)?.message || 'The page stopped with an error.'));
+const EXTENSION_ORIGIN = /(?:chrome|moz|safari|safari-web|edge)-extension:\/\//i;
+function topStackFrame(stack: string): string {
+  for (const line of stack.split('\n')) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('at ') || trimmed.includes('@')) return trimmed;
+  }
+  return '';
+}
+function isExtensionError(filename: unknown, reason: unknown): boolean {
+  if (typeof filename === 'string' && EXTENSION_ORIGIN.test(filename)) return true;
+  if (reason && typeof reason === 'object') {
+    const err = reason as {stack?: unknown; fileName?: unknown};
+    if (typeof err.fileName === 'string' && EXTENSION_ORIGIN.test(err.fileName)) return true;
+    if (typeof err.stack === 'string' && EXTENSION_ORIGIN.test(topStackFrame(err.stack))) return true;
+  }
+  return false;
+}
+
+window.addEventListener('error', event => {
+  if (isExtensionError(event.filename, event.error)) return;
+  fail(event.message || 'The page stopped with an error.');
+});
+window.addEventListener('unhandledrejection', event => {
+  if (isExtensionError('', event.reason)) return;
+  fail((event.reason as Error)?.message || 'The page stopped with an error.');
+});
 
 let reported = 0;
 new ResizeObserver(() => {

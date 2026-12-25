@@ -14,6 +14,14 @@ function clip(text: string, limit: number) {
   return text.length > limit ? text.slice(0, limit - 1) + '…' : text;
 }
 
+function edgeLabelText(label: string) {
+  return clip(label, 22);
+}
+
+function edgeLabelWidth(label?: string) {
+  return label ? Math.min(156, Math.max(44, edgeLabelText(label).length * 6.4 + 18)) : 0;
+}
+
 function uniqueNodes(nodes: readonly FlowNode[]): FlowNode[] {
   const seen = new Set<string>();
   const out: FlowNode[] = [];
@@ -87,6 +95,25 @@ function layoutDiagram(
   const maxLaneCount = Math.max(1, ...sortedRanks.map(r => layers.get(r)!.length));
   const extraTop = groups.length ? GROUP_HEAD : 0;
 
+  const rankIndexById = new Map<string, number>();
+  sortedRanks.forEach((r, rankIdx) => {
+    for (const node of layers.get(r)!) rankIndexById.set(node.id, rankIdx);
+  });
+  const gapAfter: number[] = Array.from({length: Math.max(0, sortedRanks.length - 1)}, () => direction === 'LR' ? RANK_GAP_LR : RANK_GAP_TB);
+  for (const edge of edges) {
+    if (!edge.label) continue;
+    const fromIdx = rankIndexById.get(edge.from);
+    const toIdx = rankIndexById.get(edge.to);
+    if (fromIdx !== undefined && toIdx !== undefined && toIdx === fromIdx + 1) {
+      gapAfter[fromIdx] = Math.max(gapAfter[fromIdx], direction === 'LR' ? Math.ceil(edgeLabelWidth(edge.label) + 28) : 68);
+    }
+  }
+  const rankOffsets: number[] = [];
+  sortedRanks.forEach((_r, rankIdx) => {
+    if (rankIdx === 0) rankOffsets.push(direction === 'LR' ? PAD : PAD + extraTop);
+    else rankOffsets.push(rankOffsets[rankIdx - 1] + (direction === 'LR' ? NODE_W : maxCardH) + gapAfter[rankIdx - 1]);
+  });
+
   sortedRanks.forEach((r, rankIdx) => {
     const laneNodes = [...layers.get(r)!].sort((a, b) => {
       const ga = a.group ? (groupOrder.get(a.group) ?? 999) : 1000;
@@ -98,11 +125,11 @@ function layoutDiagram(
       const w = NODE_W;
       const laneOffset = (maxLaneCount - laneNodes.length) / 2;
       const x = direction === 'LR'
-        ? PAD + rankIdx * (NODE_W + RANK_GAP_LR)
+        ? rankOffsets[rankIdx]
         : PAD + (laneIdx + laneOffset) * (NODE_W + LANE_GAP_TB);
       const y = direction === 'LR'
         ? PAD + extraTop + (laneIdx + laneOffset) * (maxCardH + LANE_GAP_LR) + (maxCardH - h) / 2
-        : PAD + extraTop + rankIdx * (maxCardH + RANK_GAP_TB);
+        : rankOffsets[rankIdx];
       placed.set(node.id, {...node, x, y, w, h, rank: rankIdx});
     });
   });
@@ -178,6 +205,15 @@ export function FlowDiagram({
     return <figure className="pk-chart pk-flow">{title && <figcaption>{title}</figcaption>}<p className="pk-muted pk-small">No nodes to display.</p></figure>;
   }
 
+  const edgeItems = edges.map((edge, idx) => {
+    const from = layout.placed.get(edge.from), to = layout.placed.get(edge.to);
+    if (!from || !to) return null;
+    const active = !!selectedId && (edge.from === selectedId || edge.to === selectedId);
+    const geom = edgePath(from, to, direction, idx);
+    const labelW = edgeLabelWidth(edge.label);
+    return {edge, idx, active, geom, labelW};
+  }).filter(Boolean) as {edge: FlowEdge; idx: number; active: boolean; geom: ReturnType<typeof edgePath>; labelW: number}[];
+
   return <figure className="pk-chart pk-flow">
     {title && <figcaption>{title}</figcaption>}
     <div className="pk-flow-scroll">
@@ -192,21 +228,10 @@ export function FlowDiagram({
           <rect x={group.x} y={group.y} width={group.w} height={group.h} rx="12" className="pk-flow-group-box"/>
           <text x={group.x + 12} y={group.y + 15} className="pk-flow-group-label">{clip(group.label, 28)}</text>
         </g>)}
-        {edges.map((edge, idx) => {
-          const from = layout.placed.get(edge.from), to = layout.placed.get(edge.to);
-          if (!from || !to) return null;
-          const active = !!selectedId && (edge.from === selectedId || edge.to === selectedId);
-          const geom = edgePath(from, to, direction, idx);
-          const labelW = edge.label ? Math.min(130, Math.max(36, edge.label.length * 6.5 + 16)) : 0;
-          return <g key={`${edge.from}-${edge.to}-${idx}`} className={`pk-flow-edge${active ? ' pk-flow-edge-active' : ''}`}>
-            <path d={geom.d} fill="none" strokeDasharray={edge.dashed ? '5 4' : undefined}
-              markerEnd={`url(#flow-arrow-${markerId})`} className="pk-flow-edge-path"/>
-            {edge.label && <g transform={`translate(${geom.lx}, ${geom.ly})`}>
-              <rect x={-labelW / 2} y={-10} width={labelW} height={20} rx="999" className="pk-flow-edge-pill"/>
-              <text x="0" y="0" dy="0.32em" textAnchor="middle" className="pk-flow-edge-label">{clip(edge.label, 18)}</text>
-            </g>}
-          </g>;
-        })}
+        {edgeItems.map(({edge, idx, active, geom}) => <g key={`${edge.from}-${edge.to}-${idx}`} className={`pk-flow-edge${active ? ' pk-flow-edge-active' : ''}`}>
+          <path d={geom.d} fill="none" strokeDasharray={edge.dashed ? '5 4' : undefined}
+            markerEnd={`url(#flow-arrow-${markerId})`} className="pk-flow-edge-path"/>
+        </g>)}
         {[...layout.placed.values()].map(node => {
           const selected = selectedId === node.id;
           const tone = node.tone ?? 'neutral';
@@ -228,6 +253,12 @@ export function FlowDiagram({
             <title>{`${node.label}${node.subtitle ? ' — ' + node.subtitle : ''}${node.badge ? ' [' + node.badge + ']' : ''}`}</title>
           </g>;
         })}
+        {edgeItems.map(({edge, idx, active, geom, labelW}) => edge.label && <g key={`label-${edge.from}-${edge.to}-${idx}`}
+          transform={`translate(${geom.lx}, ${geom.ly})`}
+          className={`pk-flow-edge-pill-group${active ? ' pk-flow-edge-active' : ''}`}>
+          <rect x={-labelW / 2} y={-10} width={labelW} height={20} rx="999" className="pk-flow-edge-pill"/>
+          <text x="0" y="0" dy="0.32em" textAnchor="middle" className="pk-flow-edge-label">{edgeLabelText(edge.label)}</text>
+        </g>)}
       </svg>
     </div>
   </figure>;

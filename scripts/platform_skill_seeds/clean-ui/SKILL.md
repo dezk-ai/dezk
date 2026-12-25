@@ -3,7 +3,7 @@ name: clean-ui
 description: >-
   Remove visual clutter, redundant text, and decorative noise when designing, building, or
   reviewing UI in interactive pages, apps, HTML views, and documents.
-version: 1.0.1
+version: 1.0.2
 author: Dezk
 license: MIT
 metadata:
@@ -49,6 +49,7 @@ If the member gives a specific visual requirement, follow the member's requireme
 - Keep interactive rows clickable across the whole row with a visible affordance, and cap long secondary lists behind a `Show more` toggle.
 - Never open a modal dialog on top of another modal dialog.
 - Preserve active tabs and filters in the URL or view state when building multi-view apps.
+- Never stack nested horizontal tab bars or place a segmented control directly under a tab bar; keep at most one horizontal navigation layer per view, and let long-form explainers scroll cleanly instead of splitting sections into tabs.
 - Reserve monospace font for literal machine strings (code, URLs, commands, IDs); keep select menus and controls in body type.
 - For line charts, use crisp geometric strokes with visible markers for isolated points; for tables and metrics, pair tabular numerals with direct labels.
 

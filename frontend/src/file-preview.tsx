@@ -276,7 +276,7 @@ export function Preview({loaded, title, truncated, marked, sourceWhileMarked = f
     void blob.text().then(html => { if (current) setRun({identity, html, blob}); });
     return () => { current = false; };
   }, [starts, identity, loaded.blob]);
-  if (type === PAGE) return <PagePreview text={text} title={title} room={room} publishRequested={publishRequested} follow={follow} hideShare={hideShare}/>;
+  if (type === PAGE) return <PagePreview text={text} title={title} room={room} publishRequested={publishRequested} follow={follow} hideShare={hideShare} viewSlot={viewSlot} reading={reading}/>;
   if (type === PDF) return <PdfPreview url={url} title={title}/>;
   if (officeKind(type)) return <OfficePreview blob={loaded.blob} type={type} title={title}/>;
   const note = truncated && TEXTS.includes(type) ? <p className="muted file-preview-note">Showing the first {sizeLabel(TEXT_LIMIT)}. Download the file for the rest.</p> : null;

@@ -51,6 +51,8 @@ Add a chart only when the data has a time or a category to compare.
 - Omit generic `Snapshot` or `Active` status badges and zero-count/total vanity `Stat` tiles unless the member asked for counts or an item differs from normal (`Warning`, `Stale`, `Error`).
 - Align numeric table columns to `'end'`, keep one concept per cell or metric, and separate metadata items with spacing rather than `' · '` string concatenation.
 - Reserve semantic colour tones (`good`, `warning`, `bad`) for genuine thresholds and exceptions, and verify the page reads cleanly in both light/dark themes and print view.
+- Never nest horizontal tab bars or place a `SegmentedControl` or secondary horizontal filter strip directly inside a `Tabs` panel; use at most one horizontal navigation bar per page.
+- For long-form specifications, proposals, explainers, and reports, prefer a single scrollable editorial page with clearly headed `Section` blocks (using a left side list or compact `SearchBox`/`Select` only when switching many peer worked examples or filtering rows) instead of hiding document sections behind top-level tabs. Reserve `Tabs` for genuinely distinct peer views (such as live summary vs. change log).
 
 ## Interactive visual explainers and custom diagrams
 
