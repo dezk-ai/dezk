@@ -40,9 +40,14 @@
       dst.style.setProperty(prop, val, src.style.getPropertyPriority(prop));
     }
   }
-  function cloneSafe(node, depth, count, inSvg) {
-    if (depth > 48 || count.n >= 25000) return null;
-    if (node.nodeType === 3) { count.n++; return document.createTextNode(node.nodeValue || ''); }
+  var MAX_DEPTH = 48;
+  var MAX_NODES = 25000;
+  function cloneSafe(node, depth, state, inSvg) {
+    if (node.nodeType === 3) {
+      if (depth > MAX_DEPTH || state.n >= MAX_NODES) { state.truncated = true; return null; }
+      state.n++;
+      return document.createTextNode(node.nodeValue || '');
+    }
     if (node.nodeType !== 1) return null;
     var tag = node.tagName.toLowerCase();
     if (BLOCKED[tag]) return null;
@@ -51,7 +56,8 @@
     if (isSvg) {
       var svgTag = SVG_TAGS[tag];
       if (!svgTag) return null;
-      count.n++;
+      if (depth > MAX_DEPTH || state.n >= MAX_NODES) { state.truncated = true; return null; }
+      state.n++;
       target = document.createElementNS(SVG_NS, svgTag);
       for (var i = 0; i < node.attributes.length; i++) {
         var a = node.attributes[i], lower = a.name.toLowerCase();
@@ -68,7 +74,8 @@
       }
     } else {
       if (!HTML_TAGS[tag]) return null;
-      count.n++;
+      if (depth > MAX_DEPTH || state.n >= MAX_NODES) { state.truncated = true; return null; }
+      state.n++;
       target = document.createElement(tag);
       for (var j = 0; j < node.attributes.length; j++) {
         var ha = node.attributes[j], hl = ha.name.toLowerCase();
@@ -85,21 +92,23 @@
       }
     }
     for (var k = 0; k < node.childNodes.length; k++) {
-      var child = cloneSafe(node.childNodes[k], depth + 1, count, isSvg && tag !== 'foreignobject');
+      var child = cloneSafe(node.childNodes[k], depth + 1, state, isSvg && tag !== 'foreignobject');
       if (child) target.appendChild(child);
+      if (state.truncated) break;
     }
     return target;
   }
   function sanitize(html) {
     var frag = document.createDocumentFragment();
-    if (!html) return frag;
+    if (!html) return {fragment: frag, truncated: false};
     var doc = new DOMParser().parseFromString(html, 'text/html');
-    var count = {n: 0};
+    var state = {n: 0, truncated: false};
     for (var i = 0; i < doc.body.childNodes.length; i++) {
-      var c = cloneSafe(doc.body.childNodes[i], 0, count, false);
+      var c = cloneSafe(doc.body.childNodes[i], 0, state, false);
       if (c) frag.appendChild(c);
+      if (state.truncated) break;
     }
-    return frag;
+    return {fragment: frag, truncated: state.truncated};
   }
   var activePrintCleanup = null;
   // The browser's print dialog also offers Save as PDF.
@@ -121,7 +130,10 @@
       if (done) return;
       done = true;
       window.clearTimeout(timer);
-      if (msg.truncated || typeof msg.html !== 'string' || !msg.html.trim()) { window.print(); return; }
+      if (msg.truncated) { status.textContent = 'This page is too large to export as a complete PDF.'; return; }
+      if (typeof msg.html !== 'string' || !msg.html.trim()) { window.print(); return; }
+      var sanitized = sanitize(msg.html);
+      if (sanitized.truncated) { status.textContent = 'This page is too large to export as a complete PDF.'; return; }
       if (activePrintCleanup) activePrintCleanup();
       var oldRoot = document.getElementById('dezk-page-print-root');
       if (oldRoot) oldRoot.remove();
@@ -129,7 +141,7 @@
       root.id = 'dezk-page-print-root';
       var main = document.createElement('main');
       main.id = 'page';
-      main.appendChild(sanitize(msg.html));
+      main.appendChild(sanitized.fragment);
       var prevTitle = document.title;
       var snapTitle = typeof msg.title === 'string' ? msg.title.trim() : '';
       if (!main.querySelector('h1') && (snapTitle || prevTitle)) {

@@ -207,10 +207,16 @@ function copySafeStyle(source: Element, target: Element) {
   }
 }
 
-function cloneSafeNode(node: Node, depth: number, count: {n: number}, inSvg: boolean): Node | null {
-  if (depth > MAX_DEPTH || count.n >= MAX_NODES) return null;
+export type PagePrintResult = 'ok' | 'unavailable' | 'too-large';
+export type SanitizeSnapshotResult = {fragment: DocumentFragment; truncated: boolean};
+
+function cloneSafeNode(node: Node, depth: number, state: {n: number; truncated: boolean}, inSvg: boolean): Node | null {
   if (node.nodeType === Node.TEXT_NODE) {
-    count.n++;
+    if (depth > MAX_DEPTH || state.n >= MAX_NODES) {
+      state.truncated = true;
+      return null;
+    }
+    state.n++;
     return document.createTextNode(node.nodeValue || '');
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return null;
@@ -223,7 +229,11 @@ function cloneSafeNode(node: Node, depth: number, count: {n: number}, inSvg: boo
   if (isSvgNode) {
     const svgTag = SVG_TAGS[tag];
     if (!svgTag) return null;
-    count.n++;
+    if (depth > MAX_DEPTH || state.n >= MAX_NODES) {
+      state.truncated = true;
+      return null;
+    }
+    state.n++;
     target = document.createElementNS(SVG_NS, svgTag);
     for (const attr of source.attributes) {
       const lower = attr.name.toLowerCase();
@@ -246,7 +256,11 @@ function cloneSafeNode(node: Node, depth: number, count: {n: number}, inSvg: boo
     }
   } else {
     if (!HTML_TAGS.has(tag)) return null;
-    count.n++;
+    if (depth > MAX_DEPTH || state.n >= MAX_NODES) {
+      state.truncated = true;
+      return null;
+    }
+    state.n++;
     target = document.createElement(tag);
     for (const attr of source.attributes) {
       const lower = attr.name.toLowerCase();
@@ -279,34 +293,45 @@ function cloneSafeNode(node: Node, depth: number, count: {n: number}, inSvg: boo
   }
 
   for (const child of source.childNodes) {
-    const safeChild = cloneSafeNode(child, depth + 1, count, isSvgNode && tag !== 'foreignobject');
+    const safeChild = cloneSafeNode(child, depth + 1, state, isSvgNode && tag !== 'foreignobject');
     if (safeChild) target.appendChild(safeChild);
+    if (state.truncated) break;
   }
   return target;
 }
 
-/** Parse and rebuild untrusted frame HTML using closed HTML/SVG allowlists. */
-export function sanitizePageSnapshot(html: string): DocumentFragment {
+/** Parse and rebuild untrusted frame HTML using closed HTML/SVG allowlists, reporting limit truncation. */
+export function sanitizePageSnapshotResult(html: string): SanitizeSnapshotResult {
   const fragment = document.createDocumentFragment();
-  if (!html) return fragment;
+  if (!html) return {fragment, truncated: false};
   const parsed = new DOMParser().parseFromString(html, 'text/html');
-  const count = {n: 0};
+  const state = {n: 0, truncated: false};
   for (const child of parsed.body.childNodes) {
-    const safeChild = cloneSafeNode(child, 0, count, false);
+    const safeChild = cloneSafeNode(child, 0, state, false);
     if (safeChild) fragment.appendChild(safeChild);
+    if (state.truncated) break;
   }
-  return fragment;
+  return {fragment, truncated: state.truncated};
 }
 
+/** Parse and rebuild untrusted frame HTML using closed HTML/SVG allowlists. */
+export function sanitizePageSnapshot(html: string): DocumentFragment {
+  return sanitizePageSnapshotResult(html).fragment;
+}
+
+type FrameSnapshotResponse =
+  | {status: 'ok'; html: string; title: string}
+  | {status: 'too-large' | 'unavailable'};
+
 /** Ask a started /pages/frame/ iframe for its current rendered #page markup. */
-export function requestPageSnapshot(frame: HTMLIFrameElement, timeoutMs = 2000): Promise<{html: string; title: string} | null> {
+export function requestPageSnapshot(frame: HTMLIFrameElement, timeoutMs = 2000): Promise<FrameSnapshotResponse> {
   const target = frame.contentWindow;
-  if (!target) return Promise.resolve(null);
+  if (!target) return Promise.resolve({status: 'unavailable'});
   const id = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return new Promise(resolve => {
     let settled = false;
-    const finish = (value: {html: string; title: string} | null) => {
+    const finish = (value: FrameSnapshotResponse) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
@@ -317,14 +342,15 @@ export function requestPageSnapshot(frame: HTMLIFrameElement, timeoutMs = 2000):
       if (event.source !== target || event.origin !== 'null') return;
       const data = event.data;
       if (data?.type !== 'page-print-snapshot' || data.id !== id) return;
-      if (data.truncated || typeof data.html !== 'string' || !data.html.trim()) { finish(null); return; }
+      if (data.truncated) { finish({status: 'too-large'}); return; }
+      if (typeof data.html !== 'string' || !data.html.trim()) { finish({status: 'unavailable'}); return; }
       const title = typeof data.title === 'string' ? data.title.trim().slice(0, 200) : '';
-      finish({html: data.html, title});
+      finish({status: 'ok', html: data.html, title});
     };
-    const timer = window.setTimeout(() => finish(null), timeoutMs);
+    const timer = window.setTimeout(() => finish({status: 'unavailable'}), timeoutMs);
     window.addEventListener('message', onMessage);
     try { target.postMessage({type: 'page-print-request', id}, '*'); }
-    catch { finish(null); }
+    catch { finish({status: 'unavailable'}); }
   });
 }
 
@@ -339,9 +365,11 @@ function clearPrintMount() {
 }
 
 /** Snapshot an interactive page frame, mount sanitized Light-mode print DOM, and invoke window.print(). */
-export async function printPageFrame(frame: HTMLIFrameElement, fallbackTitle = ''): Promise<boolean> {
+export async function printPageFrame(frame: HTMLIFrameElement, fallbackTitle = ''): Promise<PagePrintResult> {
   const snapshot = await requestPageSnapshot(frame);
-  if (!snapshot) return false;
+  if (snapshot.status !== 'ok') return snapshot.status;
+  const {fragment, truncated} = sanitizePageSnapshotResult(snapshot.html);
+  if (truncated) return 'too-large';
   clearPrintMount();
 
   const style = document.createElement('style');
@@ -353,7 +381,7 @@ export async function printPageFrame(frame: HTMLIFrameElement, fallbackTitle = '
   root.id = PRINT_ROOT_ID;
   const page = document.createElement('main');
   page.id = 'page';
-  page.appendChild(sanitizePageSnapshot(snapshot.html));
+  page.appendChild(fragment);
   root.appendChild(page);
 
   document.head.appendChild(style);
@@ -381,5 +409,5 @@ export async function printPageFrame(frame: HTMLIFrameElement, fallbackTitle = '
     cleanup();
     throw exc;
   }
-  return true;
+  return 'ok';
 }
