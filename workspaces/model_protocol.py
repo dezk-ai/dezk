@@ -212,6 +212,19 @@ def decode_v2(raw):
     return value
 
 
+_IMAGE_DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)\Z", re.IGNORECASE)
+
+
+def _digest_image_url(url):
+    if not isinstance(url, str):
+        return None
+    match = _IMAGE_DATA_URL.match(url)
+    if not match:
+        return None
+    media_type, payload = match.group(1).lower(), match.group(2)
+    return f"data:{media_type};sha256:{hashlib.sha256(payload.encode('ascii', 'replace')).hexdigest()}"
+
+
 def _image_digests(value):
     """A copy with each image's base64 data replaced by its SHA-256.
 
@@ -224,7 +237,16 @@ def _image_digests(value):
         return value
     if (set(value) >= {"media_type", "data"} and isinstance(value.get("media_type"), str)
             and value["media_type"].startswith("image/") and isinstance(value["data"], str)):
-        return {**value, "data": "sha256:" + hashlib.sha256(value["data"].encode("ascii", "replace")).hexdigest()}
+        return {key: ("sha256:" + hashlib.sha256(item.encode("ascii", "replace")).hexdigest() if key == "data" else _image_digests(item))
+                for key, item in value.items()}
+    if (value.get("type") == "image_url" and isinstance(value.get("image_url"), dict)
+            and (digest := _digest_image_url(value["image_url"].get("url"))) is not None):
+        return {key: ({k: (digest if k == "url" else _image_digests(v)) for k, v in item.items()} if key == "image_url" else _image_digests(item))
+                for key, item in value.items()}
+    if (value.get("type") == "input_image"
+            and (digest := _digest_image_url(value.get("image_url"))) is not None):
+        return {key: (digest if key == "image_url" else _image_digests(item))
+                for key, item in value.items()}
     return {key: _image_digests(item) for key, item in value.items()}
 
 
@@ -235,6 +257,11 @@ def image_count(value):
     if not isinstance(value, dict):
         return 0
     if set(value) >= {"media_type", "data"} and str(value.get("media_type", "")).startswith("image/"):
+        return 1
+    if (value.get("type") == "image_url" and isinstance(value.get("image_url"), dict)
+            and _digest_image_url(value["image_url"].get("url")) is not None):
+        return 1
+    if value.get("type") == "input_image" and _digest_image_url(value.get("image_url")) is not None:
         return 1
     return sum(image_count(item) for item in value.values())
 

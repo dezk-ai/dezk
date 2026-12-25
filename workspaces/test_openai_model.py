@@ -758,6 +758,7 @@ class OpenAIAPIPresentationTests(TestCase):
         # Responses API as input_image parts. The size check counts an image as IMAGE_TOKENS, not its base64.
         import base64
         from .remote_llama import IMAGE_TOKENS
+        from .model_protocol import encode_context, image_count
         url = 'data:image/png;base64,' + base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'0' * 300000).decode()
         asked = {'instructions': 'Host.', 'tools': [], 'messages': [{'role': 'user', 'content': 'What is this?', 'images': [
             {'media_type': 'image/png', 'data': url.split(',', 1)[1]}]}]}
@@ -768,10 +769,20 @@ class OpenAIAPIPresentationTests(TestCase):
         self.assertEqual(payload['messages'][1]['content'], [{'type': 'image_url', 'image_url': {'url': url}},
                                                              {'type': 'text', 'text': 'What is this?'}])
         self.assertEqual((bound < IMAGE_TOKENS + 1000, vision.version.endswith('+images')), (True, True))
+        # Large OpenAI image data URLs digest cleanly in encode_context for audit without hitting MAX_STRING_BYTES.
+        self.assertEqual(image_count(payload), 1)
+        chat_digest = encode_context(payload)
+        other_url = 'data:image/png;base64,' + base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'1' * 300000).decode()
+        other_payload, _, _ = vision.request({**asked, 'messages': [{'role': 'user', 'content': 'What is this?', 'images': [
+            {'media_type': 'image/png', 'data': other_url.split(',', 1)[1]}]}]})
+        self.assertNotEqual(chat_digest, encode_context(other_payload))
         sol = {**api, 'model': 'gpt-6.1-sol', 'images': True}
         payload, _, _ = OpenAIProfile(sol).request(asked)
-        self.assertEqual(OpenAITransport(sol, OpenAIProfile(sol))._wire(payload)['input'][0]['content'],
+        responses_wire = OpenAITransport(sol, OpenAIProfile(sol))._wire(payload)
+        self.assertEqual(responses_wire['input'][0]['content'],
                          [{'type': 'input_image', 'image_url': url}, {'type': 'input_text', 'text': 'What is this?'}])
+        self.assertEqual(image_count(responses_wire), 1)
+        self.assertTrue(encode_context(responses_wire))
         # A tool result's images follow every result of its round, in a user message that names the call.
         first, second = str(uuid4()), str(uuid4())
         looked = {'instructions': 'Host.', 'tools': [TOOL], 'messages': [

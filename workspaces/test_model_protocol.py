@@ -88,6 +88,8 @@ class ModelProtocolTests(SimpleTestCase):
         self.assertEqual(len(encode_context(exact)), MAX_CONTEXT_BYTES)
         with self.assertRaisesRegex(ProviderDenied, 'platform request-size limit'):
             encode_context({**exact, "tail": exact["tail"] + "x"})
+        with self.assertRaisesRegex(ProviderDenied, 'string limit exceeded'):
+            encode_context({"messages": [{"role": "user", "content": "x" * (64 * 1024 + 1)}]})
         for invalid in ([], {"value": math.nan}, {"value": "\ud800"}):
             with self.subTest(invalid=invalid), self.assertRaises(ProviderDenied):
                 encode_context(invalid)
