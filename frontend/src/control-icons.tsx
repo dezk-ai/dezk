@@ -1,5 +1,5 @@
 /* The owner (2026-11-12): pane controls are small icons; each button keeps its words as its name and tooltip. */
-export type ControlIconName = 'pause' | 'play' | 'stop' | 'reload' | 'share' | 'popout' | 'print' | 'link';
+export type ControlIconName = 'pause' | 'play' | 'stop' | 'reload' | 'share' | 'popout' | 'print' | 'link' | 'download' | 'spinner';
 
 const STROKE = {fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const};
 
@@ -15,5 +15,7 @@ export function ControlIcon({name}: {name: ControlIconName}) {
     {name === 'print' && <path d="M4.5 6V2.5h7V6M4.5 11.5h-2v-5.5h11v5.5h-2M4.5 9.5h7v4h-7z" {...STROKE}/>}
     {name === 'popout' && <path d="M9.5 2.5h4v4M13.5 2.5L8 8M11.5 9.5v4h-9v-9h4" {...STROKE}/>}
     {name === 'link' && <path d="M7 9a2.5 2.5 0 0 0 3.5 0l2.5-2.5a2.5 2.5 0 0 0-3.5-3.5L8.5 4M9 7a2.5 2.5 0 0 0-3.5 0L3 9.5a2.5 2.5 0 0 0 3.5 3.5l1-1" {...STROKE}/>}
+    {name === 'download' && <path d="M8 2.5v8M5 7.5l3 3 3-3M2.5 11.5v2h11v-2" {...STROKE}/>}
+    {name === 'spinner' && <circle cx="8" cy="8" r="5" strokeDasharray="22 10" {...STROKE}/>}
   </svg>;
 }

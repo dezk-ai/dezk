@@ -8301,7 +8301,10 @@ test('large file download shows preparation, blocks duplicate starts, and a fail
     w.view.update('one', [{...t, shown: [{id: '40000000-0000-4000-8000-000000000001', name: 'manual.pdf', title: 'manual.pdf', type: 'application/pdf', size: 44 * 1024 * 1024}]}], false);
   }, turn(1));
   const card = page.getByRole('region', {name: 'File manual.pdf'});
-  await card.getByRole('button', {name: 'Download', exact: true}).click();
+  const downloadBtn = card.getByRole('button', {name: 'Download', exact: true});
+  await expect(downloadBtn).toHaveAttribute('title', 'Download');
+  await expect(downloadBtn.locator('svg.control-icon')).toHaveCount(1);
+  await downloadBtn.click();
   await expect(card).toContainText('File access was refused.');
   await expect(card.getByRole('button', {name: 'Download', exact: true})).toBeEnabled();
   await page.evaluate(() => {
@@ -8314,8 +8317,11 @@ test('large file download shows preparation, blocks duplicate starts, and a fail
   await card.getByRole('button', {name: 'Download', exact: true}).click();
   await expect(card).toContainText('128 KiB of 44.0 MiB received');
   await card.screenshot({path: '/tmp/download-feedback-preparing.png'});
-  await expect(card.getByRole('button', {name: 'Downloading…'})).toBeDisabled();
-  await card.getByRole('button', {name: 'Downloading…'}).evaluate(button => (button as HTMLButtonElement).click());
+  const busyBtn = card.getByRole('button', {name: 'Downloading…'});
+  await expect(busyBtn).toBeDisabled();
+  await expect(busyBtn).toHaveAttribute('title', 'Downloading…');
+  await expect(busyBtn).toHaveAttribute('aria-busy', 'true');
+  await busyBtn.evaluate(button => (button as HTMLButtonElement).click());
   expect(await page.evaluate(() => (window as any).readCount)).toBe(1);
   const download = page.waitForEvent('download');
   await page.evaluate(() => (window as any).finishRead());
