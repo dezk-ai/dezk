@@ -70,19 +70,17 @@ function usePaneRoom() {
   return room;
 }
 
-const persistablePanes = (list: PaneSpec[]) => list.filter(pane => pane.kind !== 'diagram').map(formatPane);
-
 /** The panes of this page and the route that carries them. */
 export function usePanes() {
   const [panes, setPanesState] = useState<PaneSpec[]>(() => parseRoute(location.hash).panes.map(parsePane)
-    .filter((pane): pane is PaneSpec => pane !== null));
+    .filter((pane): pane is PaneSpec => pane !== null && pane.kind !== 'diagram'));
   const looked = useRef<number[]>([]);
   const [popped, setPopped] = useState<string[]>([]);
   const room = usePaneRoom();
   const setPanes = (next: PaneSpec[]) => {
     setPanesState(next);
     const route = parseRoute(location.hash);
-    const value = formatRoute({...route, panes: persistablePanes(next)});
+    const value = formatRoute({...route, panes: next.map(formatPane)});
     if (value !== location.hash.replace(/^#/, '')) history.replaceState(null, '', value ? '#' + value : location.pathname + location.search);
   };
   useEffect(() => {
@@ -131,7 +129,7 @@ export function usePanes() {
         }
         next[index] = pane; look(index);
         const route = parseRoute(location.hash);
-        const value = formatRoute({...route, panes: persistablePanes(next)});
+        const value = formatRoute({...route, panes: next.map(formatPane)});
         if (value !== location.hash.replace(/^#/, '')) history.replaceState(null, '', '#' + value);
         return next;
       });

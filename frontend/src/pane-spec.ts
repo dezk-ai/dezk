@@ -13,11 +13,12 @@ const PATH = /^[^\u0000-\u001f\u007f]{1,512}$/;
 const ROOM_FILE = /^[^\u0000-\u001f\u007f/\\]{1,120}$/;
 // A skill name of the install catalog or of the member's computer; an empty personal name is a new skill.
 const SKILL = /^(platform|company|personal):([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
+const DIAGRAM = /^d\d{1,6}$/;
 export const MARK_SECONDS = 10;
 
 /** `file:<path>`, `file:<path>@<message>:<file>` (held on one version), `version:<message>:<file>`,
  * `attachment:<message>:<attachment>`, `steps` or `steps:<message>`, `room:<room>`, `roomfile:<room>:<file name>`, `app:<app record>`,
- * `page:<published page record>`, `skill:<scope>:<name>` or `skill:personal` (a new skill), `activity`, `desktop`,
+ * `page:<published page record>`, `skill:<scope>:<name>` or `skill:personal` (a new skill), `diagram:<session id>`, `activity`, `desktop`,
  * `notes` or `notes:<bot>`, `sources:<message>`, and `empty`. Anything else opens nothing. */
 export function parsePane(value: string): PaneSpec | null {
   if (value === 'empty') return {kind: 'empty'};
@@ -27,6 +28,7 @@ export function parsePane(value: string): PaneSpec | null {
   if (value === 'desktop') return {kind: 'desktop'};
   if (value === 'notes') return {kind: 'notes', bot: ''};
   if (value.startsWith('notes:')) return UUID.test(value.slice(6)) ? {kind: 'notes', bot: value.slice(6)} : null;
+  if (value.startsWith('diagram:')) return DIAGRAM.test(value.slice(8)) ? {kind: 'diagram', id: value.slice(8)} : null;
   if (value === 'skill:personal') return {kind: 'skill', scope: 'personal', name: ''};
   if (value.startsWith('skill:')) {
     const match = SKILL.exec(value.slice(6));
