@@ -87,6 +87,8 @@ The host starts a stopped microVM from its disk when a tool needs that member’
 
 ## What it has
 
+The [changelog](CHANGELOG.md) lists what is new in each release.
+
 ### Agents and their work
 
 - An agent loop on the host, with model calls outside the member's computer.
@@ -114,15 +116,13 @@ The host starts a stopped microVM from its disk when a tool needs that member’
 - Host-enforced network rules for each group: hostname and IPv4 rules, access requests from agents, and a report of what a rule would block.
 - An idle computer stops, and it starts again from its disk at the next turn.
 
-The [changelog](CHANGELOG.md) lists what is new in each release.
-
 These are design rules of the edition, not a security guarantee: no external security review has tested them (see `SECURITY.md`).
 
 <a id="what-it-does-not-have"></a>
 
 ## Community vs. Enterprise
 
-These capabilities are in the commercial edition, or not built:
+The table shows what each edition includes:
 
 | Capability | Community | Enterprise |
 | --- | --- | --- |
@@ -134,8 +134,7 @@ These capabilities are in the commercial edition, or not built:
 | KMS for stored conversation and disk keys | Same-host key files | Commercial |
 | Computer backups, snapshots, hibernation & memory overcommit density | — | Commercial |
 | Multi-company tenancy | One company per install | Commercial |
-| Spend limits for background jobs and budgets for goals | Included | Included |
-| Usage page, company spend caps & billing | — | Commercial |
+| Usage page, company spend caps & billing | Limits for background jobs and goals only | Commercial |
 | Desktop client application & internal VPN access | — | Commercial |
 | Managed AWS fleet | — | Commercial |
 
