@@ -136,6 +136,7 @@ export type VoiceEvent =
       wakeEnabled: boolean;
       shouldReturnStandby: boolean;
       wakeCapturing: boolean;
+      hasRecorder?: boolean;
     }
   | {type: 'VISIBILITY_VISIBLE'; mode: VoiceModeKind; wakeEnabled: boolean}
   | {
@@ -345,8 +346,7 @@ function handleLocalCommand(
     return {state: next, effects};
   }
 
-  // 'replay'
-  if (mode === 'handsfree') next = {...next, arm: 'armed'};
+  // 'replay' — only arm hands-free when replayLastReply() returns false (handled by executor).
   effects.push({type: 'REPLAY_LAST_REPLY'}, {type: 'RECONCILE'});
   return {state: next, effects};
 }
@@ -401,6 +401,7 @@ export function voiceReducer(
       if (event.draftChanged) {
         const nonPttActive = (event.snap.ui.phase === 'recording' && event.snap.ui.source !== 'ptt')
           || (event.snap.ui.phase === 'opening' && event.snap.ui.source !== 'ptt');
+        const openingWithoutRecorder = !event.hasRecorder && event.snap.ui.phase === 'opening';
         const shouldDrop = state.drop || nonPttActive || event.bargeCapturing || event.wakeCapturing;
         next = {
           ...next,
@@ -409,6 +410,7 @@ export function voiceReducer(
           held: false,
           drop: false,
           capture: 'idle',
+          ...(openingWithoutRecorder ? {pressSeq: state.pressSeq + 1} : {}),
         };
         effects.push(
           {type: 'CLOSE_METER'},
@@ -419,13 +421,17 @@ export function voiceReducer(
           {type: 'STOP_WAITING_TIMER'},
           {type: 'STOP_READING'},
         );
+        if (openingWithoutRecorder) {
+          effects.push({type: 'SET_UI', updater: {phase: 'idle'}});
+          if (state.held) effects.push({type: 'HOLD_READING', held: false, resume: true});
+        }
         if (!(event.snap.mode === 'handsfree' && event.hasReturnToWake)) {
           effects.push({type: 'SET_MODE', enabled: false});
         } else {
           effects.push({type: 'RETURN_TO_WAKE_STANDBY'});
         }
         effects.push(
-          {type: 'SET_UI', updater: current => current.phase === 'notice' ? {phase: 'idle'} : current},
+          {type: 'SET_UI', updater: current => current.phase === 'notice' || current.phase === 'pending' ? {phase: 'idle'} : current},
           {type: 'RECONCILE'},
         );
         return {state: next, effects};
@@ -433,11 +439,17 @@ export function voiceReducer(
 
       if (event.snap.ui.phase === 'pending' && event.text !== event.snap.ui.text) {
         next = {...next, capture: 'idle'};
-        effects.push({type: 'STOP_WAITING_TIMER'});
+        effects.push(
+          {type: 'STOP_WAITING_TIMER'},
+          {type: 'SET_UI', updater: current => current.phase === 'pending' ? {phase: 'idle'} : current},
+        );
       }
       if (event.attachedChanged || event.disabled || !event.sends || !event.available) {
         if (next.capture === 'pending-send') next = {...next, capture: 'idle'};
-        effects.push({type: 'STOP_WAITING_TIMER'});
+        effects.push(
+          {type: 'STOP_WAITING_TIMER'},
+          {type: 'SET_UI', updater: current => current.phase === 'pending' ? {phase: 'idle'} : current},
+        );
       }
       const wasActive = event.prevTurnRunning || event.prevVoiceSpeaking;
       const isActive = event.turnRunning || event.voiceSpeaking;
@@ -465,12 +477,16 @@ export function voiceReducer(
         bargeSuppressed: false,
         cancelPending: false,
       };
+      let wakeCleared = false;
+      let bargeCleared = false;
+      let recorderCleared = false;
       if (event.next === 'handsfree') {
         if (next.arm === 'skip-initial-arm') next = {...next, arm: 'disarmed'};
         else next = {...next, arm: 'armed'};
         if (event.hasWake) {
           if (event.wakeCapturing) next = {...next, drop: true};
           effects.push({type: 'CANCEL_WAKE', terminate: false, resume: true});
+          wakeCleared = true;
         }
       } else if (event.prev === 'handsfree') {
         next = {...next, arm: 'disarmed'};
@@ -478,31 +494,40 @@ export function voiceReducer(
           || (event.ui.phase === 'opening' && event.ui.source === 'auto');
         if ((nonPttActive && event.hasRecorder) || (event.ui.phase === 'opening' && event.ui.source === 'auto')) {
           effects.push({type: 'DISCARD_HANDS_FREE', resume: true});
+          recorderCleared = true;
         } else {
           effects.push({type: 'CANCEL_BARGE', resume: true});
+          bargeCleared = true;
         }
       }
       if (event.prev === 'standby' && event.next !== 'standby' && event.next !== 'enrolling') {
         if (event.wakeCapturing) next = {...next, drop: true};
         effects.push({type: 'CANCEL_WAKE', terminate: event.next === 'off', resume: true});
+        wakeCleared = true;
       }
       if (event.next === 'enrolling') {
         next = {...next, arm: 'disarmed'};
         if (event.hasWake) {
           if (event.wakeCapturing) next = {...next, drop: true};
           effects.push({type: 'CANCEL_WAKE', terminate: false, resume: true});
+          wakeCleared = true;
         }
         effects.push(
           {type: 'CANCEL_BARGE', resume: false},
           {type: 'DISCARD_HANDS_FREE', resume: false},
         );
+        bargeCleared = true;
+        recorderCleared = true;
       }
       if (event.next === 'standby') {
         next = {...next, ambientFloor: 0, noiseGateThreshold: 0, lastClipFloor: 0};
       }
       if (event.next === 'off') {
         next = {...next, ambientFloor: 0, noiseGateThreshold: 0, lastClipFloor: 0};
-        if (!event.hasWake && !event.hasRecorder && !event.hasBarge && event.ui.phase !== 'opening') {
+        const hasWakeAfter = event.hasWake && !wakeCleared;
+        const hasRecorderAfter = event.hasRecorder && !recorderCleared;
+        const hasBargeAfter = event.hasBarge && !bargeCleared;
+        if (!hasWakeAfter && !hasRecorderAfter && !hasBargeAfter && event.ui.phase !== 'opening') {
           effects.push({type: 'TERMINATE_VAD'});
         }
       }
@@ -536,6 +561,7 @@ export function voiceReducer(
     case 'VISIBILITY_HIDDEN': {
       const shouldResumeWake = (event.snap.mode === 'standby' || event.shouldReturnStandby) && event.wakeEnabled;
       const nonPttRecording = event.snap.ui.phase === 'recording' && event.snap.ui.source !== 'ptt';
+      const openingWithoutRecorder = !event.hasRecorder && event.snap.ui.phase === 'opening';
       const shouldDrop = state.drop || nonPttRecording || event.wakeCapturing;
       const effects: VoiceEffect[] = [
         {type: 'CLOSE_METER'},
@@ -545,14 +571,21 @@ export function voiceReducer(
         {type: 'CANCEL_WAKE', terminate: true, resume: true},
         {type: 'TERMINATE_VAD'},
       ];
+      if (openingWithoutRecorder) {
+        effects.push({type: 'SET_UI', updater: {phase: 'idle'}});
+        if (state.held) effects.push({type: 'HOLD_READING', held: false, resume: true});
+      }
       if (event.snap.mode === 'handsfree') effects.push({type: 'SET_MODE', enabled: false});
-      if (event.snap.mode === 'standby') effects.push({type: 'SET_WAKE_STANDBY', enabled: false});
+      if (event.snap.mode === 'standby' || event.shouldReturnStandby) {
+        effects.push({type: 'SET_WAKE_STANDBY', enabled: false});
+      }
       effects.push({type: 'RECONCILE'});
       return {
         state: {
           ...state,
           held: false,
           drop: false,
+          pressSeq: openingWithoutRecorder ? state.pressSeq + 1 : state.pressSeq,
           resumeWakeOnVisible: shouldResumeWake ? true : state.resumeWakeOnVisible,
           capture: 'idle',
         },

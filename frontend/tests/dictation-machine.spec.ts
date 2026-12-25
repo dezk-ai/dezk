@@ -172,6 +172,79 @@ test('HOST_SYNC draft change discards active non-PTT capture and returns to wake
     {type: 'RETURN_TO_WAKE_STANDBY'},
     {type: 'RECONCILE'},
   ]));
+
+  // Draft change during opening without recorder bumps pressSeq and releases hold.
+  const openingDraft = voiceReducer(
+    {...createVoiceMachineState(), pressSeq: 2, held: true, capture: 'opening'},
+    {
+      type: 'HOST_SYNC',
+      draft: 3,
+      draftChanged: true,
+      text: '',
+      attachedChanged: false,
+      disabled: false,
+      sends: true,
+      available: true,
+      hidden: false,
+      turnRunning: false,
+      prevTurnRunning: false,
+      voiceSpeaking: false,
+      prevVoiceSpeaking: false,
+      snap: makeSnap({mode: 'off', ui: {phase: 'opening', source: 'ptt'}}),
+      hasRecorder: false,
+      bargeCapturing: false,
+      wakeCapturing: false,
+      hasReturnToWake: false,
+    },
+  );
+  expect(openingDraft.state.pressSeq).toBe(3);
+  expect(openingDraft.effects.some(e => e.type === 'HOLD_READING' && !e.held && e.resume)).toBe(true);
+  expect(openingDraft.effects.some(e => e.type === 'SET_UI' && typeof e.updater === 'object' && e.updater.phase === 'idle')).toBe(true);
+
+  // Non-draft HOST_SYNC with changed pending text resets pending UI phase back to idle.
+  const pendingCleared = voiceReducer(
+    {...createVoiceMachineState(), capture: 'pending-send'},
+    {
+      type: 'HOST_SYNC',
+      draft: 2,
+      draftChanged: false,
+      text: 'edited',
+      attachedChanged: false,
+      disabled: false,
+      sends: true,
+      available: true,
+      hidden: false,
+      turnRunning: false,
+      prevTurnRunning: false,
+      voiceSpeaking: false,
+      prevVoiceSpeaking: false,
+      snap: makeSnap({mode: 'handsfree', ui: {phase: 'pending', text: 'original', seconds: 2}}),
+      hasRecorder: false,
+      bargeCapturing: false,
+      wakeCapturing: false,
+      hasReturnToWake: false,
+    },
+  );
+  expect(pendingCleared.effects.some(e => e.type === 'STOP_WAITING_TIMER')).toBe(true);
+  const uiUpdater = pendingCleared.effects.find(e => e.type === 'SET_UI' && typeof e.updater === 'function');
+  expect(uiUpdater && uiUpdater.type === 'SET_UI' && typeof uiUpdater.updater === 'function'
+    ? uiUpdater.updater({phase: 'pending', text: 'original', seconds: 2})
+    : null).toEqual({phase: 'idle'});
+
+  // VISIBILITY_HIDDEN during opening without recorder bumps pressSeq and turns off standby fallback.
+  const hiddenOpening = voiceReducer(
+    {...createVoiceMachineState(), pressSeq: 4, held: true, capture: 'opening'},
+    {
+      type: 'VISIBILITY_HIDDEN',
+      snap: makeSnap({mode: 'handsfree', ui: {phase: 'opening', source: 'ptt'}}),
+      wakeEnabled: true,
+      shouldReturnStandby: true,
+      wakeCapturing: false,
+      hasRecorder: false,
+    },
+  );
+  expect(hiddenOpening.state.pressSeq).toBe(5);
+  expect(hiddenOpening.effects.some(e => e.type === 'SET_WAKE_STANDBY' && !e.enabled)).toBe(true);
 });
 
 test('START_REQUESTED and STOP_REQUESTED manage pressSeq, held, drop, and monitor finish/cancel', () => {

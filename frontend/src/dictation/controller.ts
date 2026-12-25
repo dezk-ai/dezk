@@ -123,7 +123,7 @@ class VoiceController {
           setWakeStandby(effect.enabled, effect.notice, effect.explicit);
           break;
         case 'RETURN_TO_WAKE_STANDBY':
-          returnToWakeStandby();
+          if (!returnToWakeStandby()) setVoiceMode(false);
           break;
         case 'CLEAR_NOTICE':
           clearDictationNotice();
@@ -146,8 +146,14 @@ class VoiceController {
           setModeReading(effect.enabled);
           break;
         case 'REPLAY_LAST_REPLY':
-          if (replayLastReply()) setUiPhase({phase: 'idle'});
-          else setUiPhase({phase: 'notice', error: false, text: 'There is no completed reply to read aloud.'});
+          if (replayLastReply()) {
+            setUiPhase({phase: 'idle'});
+          } else {
+            if (getVoiceSnapshot().mode === 'handsfree') {
+              this.machine = {...this.machine, arm: 'armed'};
+            }
+            setUiPhase({phase: 'notice', error: false, text: 'There is no completed reply to read aloud.'});
+          }
           break;
         case 'INTERRUPT_TURN':
           this.host?.onInterrupt?.();
@@ -393,6 +399,7 @@ class VoiceController {
           wakeEnabled: wakeWordEnabled(),
           shouldReturnStandby: shouldReturnToWakeStandby(),
           wakeCapturing: Boolean(this.wake?.isCapturing()),
+          hasRecorder: Boolean(this.recorder),
         });
         return;
       }
