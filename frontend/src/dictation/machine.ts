@@ -97,7 +97,7 @@ export type VoiceTransitionResult = {
 
 export type VoiceEvent =
   | {type: 'HOST_ATTACH'; draft: number}
-  | {type: 'HOST_DETACH'}
+  | {type: 'HOST_DETACH'; hasRecorder?: boolean; ui?: VoiceUiPhase}
   | {
       type: 'HOST_SYNC';
       draft: number;
@@ -367,7 +367,26 @@ export function voiceReducer(
         effects: [],
       };
 
-    case 'HOST_DETACH':
+    case 'HOST_DETACH': {
+      const openingWithoutRecorder = !event.hasRecorder && event.ui?.phase === 'opening';
+      const effects: VoiceEffect[] = [
+        {type: 'STOP_WAITING_TIMER'},
+        {type: 'CLEAR_RECORD_TIMER'},
+        {type: 'CLOSE_METER'},
+        {type: 'STOP_RECORDER', discard: true, resume: true},
+        {type: 'CANCEL_BARGE', resume: true},
+        {type: 'CANCEL_WAKE', terminate: true, resume: true},
+      ];
+      if (openingWithoutRecorder) {
+        effects.push({type: 'SET_UI', updater: {phase: 'idle'}});
+      }
+      effects.push(
+        {type: 'SET_MODE', enabled: false},
+        {type: 'SET_WAKE_STANDBY', enabled: false},
+        {type: 'HOLD_READING', held: false},
+        {type: 'TERMINATE_VAD'},
+        {type: 'TEARDOWN_AEC'},
+      );
       return {
         state: {
           ...state,
@@ -376,24 +395,14 @@ export function voiceReducer(
           arm: 'disarmed',
           held: false,
           drop: false,
+          pressSeq: openingWithoutRecorder ? state.pressSeq + 1 : state.pressSeq,
           restoredWake: false,
           resumeWakeOnVisible: false,
           cancelPending: false,
         },
-        effects: [
-          {type: 'STOP_WAITING_TIMER'},
-          {type: 'CLEAR_RECORD_TIMER'},
-          {type: 'CLOSE_METER'},
-          {type: 'STOP_RECORDER', discard: true, resume: true},
-          {type: 'CANCEL_BARGE', resume: true},
-          {type: 'CANCEL_WAKE', terminate: true, resume: true},
-          {type: 'SET_MODE', enabled: false},
-          {type: 'SET_WAKE_STANDBY', enabled: false},
-          {type: 'HOLD_READING', held: false},
-          {type: 'TERMINATE_VAD'},
-          {type: 'TEARDOWN_AEC'},
-        ],
+        effects,
       };
+    }
 
     case 'HOST_SYNC': {
       const effects: VoiceEffect[] = [];
@@ -423,7 +432,9 @@ export function voiceReducer(
         );
         if (openingWithoutRecorder) {
           effects.push({type: 'SET_UI', updater: {phase: 'idle'}});
-          if (state.held) effects.push({type: 'HOLD_READING', held: false, resume: true});
+          if (event.snap.ui.phase === 'opening' && event.snap.ui.source === 'ptt') {
+            effects.push({type: 'HOLD_READING', held: false, resume: true});
+          }
         }
         if (!(event.snap.mode === 'handsfree' && event.hasReturnToWake)) {
           effects.push({type: 'SET_MODE', enabled: false});
@@ -573,7 +584,9 @@ export function voiceReducer(
       ];
       if (openingWithoutRecorder) {
         effects.push({type: 'SET_UI', updater: {phase: 'idle'}});
-        if (state.held) effects.push({type: 'HOLD_READING', held: false, resume: true});
+        if (event.snap.ui.phase === 'opening' && event.snap.ui.source === 'ptt') {
+          effects.push({type: 'HOLD_READING', held: false, resume: true});
+        }
       }
       if (event.snap.mode === 'handsfree') effects.push({type: 'SET_MODE', enabled: false});
       if (event.snap.mode === 'standby' || event.shouldReturnStandby) {

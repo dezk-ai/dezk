@@ -245,6 +245,30 @@ test('HOST_SYNC draft change discards active non-PTT capture and returns to wake
   );
   expect(hiddenOpening.state.pressSeq).toBe(5);
   expect(hiddenOpening.effects.some(e => e.type === 'SET_WAKE_STANDBY' && !e.enabled)).toBe(true);
+  expect(hiddenOpening.effects.some(e => e.type === 'HOLD_READING' && !e.held && e.resume)).toBe(true);
+
+  // Auto opening without recorder does not emit HOLD_READING resume on draft change or hide.
+  const autoHiddenOpening = voiceReducer(
+    {...createVoiceMachineState(), pressSeq: 6, held: true, capture: 'opening'},
+    {
+      type: 'VISIBILITY_HIDDEN',
+      snap: makeSnap({mode: 'handsfree', ui: {phase: 'opening', source: 'auto'}}),
+      wakeEnabled: true,
+      shouldReturnStandby: false,
+      wakeCapturing: false,
+      hasRecorder: false,
+    },
+  );
+  expect(autoHiddenOpening.state.pressSeq).toBe(7);
+  expect(autoHiddenOpening.effects.some(e => e.type === 'HOLD_READING')).toBe(false);
+
+  // HOST_DETACH during opening without recorder invalidates pressSeq and resets UI to idle.
+  const detachedOpening = voiceReducer(
+    {...createVoiceMachineState(), pressSeq: 8, held: true, capture: 'opening'},
+    {type: 'HOST_DETACH', hasRecorder: false, ui: {phase: 'opening', source: 'ptt'}},
+  );
+  expect(detachedOpening.state.pressSeq).toBe(9);
+  expect(detachedOpening.effects.some(e => e.type === 'SET_UI' && typeof e.updater === 'object' && e.updater.phase === 'idle')).toBe(true);
 });
 
 test('START_REQUESTED and STOP_REQUESTED manage pressSeq, held, drop, and monitor finish/cancel', () => {

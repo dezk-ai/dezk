@@ -321,7 +321,7 @@ class VoiceController {
     this.removeDocumentListeners();
     if (this.restoreWakeTimer) { window.clearTimeout(this.restoreWakeTimer); this.restoreWakeTimer = 0; }
 
-    this.dispatch({type: 'HOST_DETACH'});
+    this.dispatch({type: 'HOST_DETACH', hasRecorder: Boolean(this.recorder), ui: getVoiceSnapshot().ui});
     this.host = null;
   }
 
