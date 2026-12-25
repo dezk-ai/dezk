@@ -687,7 +687,6 @@ test('interactive controls keep smooth hover transitions, flat buttons avoid fil
     '#chat-agent-settings',
     '.rail-strip-button',
     '#go-to',
-    '#bot-list .bot-rail-row',
     '#account-button',
   ]) {
     const loc = page.locator(selector).first();

@@ -22,11 +22,11 @@
   overflow-wrap: anywhere;
 }
 @keyframes rail-tooltip-in {
-  from { opacity: 0; transform: translateY(2px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .rail-tooltip:not([hidden]) {
-  animation: rail-tooltip-in 110ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: rail-tooltip-in 110ms ease-out both;
 }
 
 /* Side drawers scroll normally without a permanent thumb crossing their content. */
@@ -2126,7 +2126,7 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
 .rail .search { margin: 8px 12px 10px; padding: 6px 9px; }
 .rail .assistant-rail { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
 .rail .bot-list { padding: 2px 8px; }
-.rail .bot-rail-row { display: flex; align-items: center; gap: 0; min-width: 0; min-height: 44px; margin: 3px 0; border-radius: 6px; transition: background-color 140ms ease; }
+.rail .bot-rail-row { display: flex; align-items: center; gap: 0; min-width: 0; min-height: 44px; margin: 3px 0; border-radius: 6px; }
 .rail .bot-rail-row:hover { background: var(--surface-hover); }
 .rail .bot-rail-row[data-current="true"] { background: color-mix(in srgb, var(--accent) 10%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, var(--line)); }
 .rail .bot-rail-row[data-current="true"]:hover { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
@@ -4159,18 +4159,12 @@ button:not(:disabled, .rail-strip-button, .rail-link, .bot-item, .tab, .speed-sl
   transform: scale(0.97);
 }
 :where(button:not(.rail-strip-button, .rail-link, .bot-item, .tab, .speed-slider-tick, .model-select-option, .voice-select-choose)) {
-  transition: background-color var(--t-dur-quick) ease,
-              color var(--t-dur-quick) ease,
-              border-color var(--t-dur-quick) ease,
-              box-shadow var(--t-dur-quick) ease,
-              opacity var(--t-dur-quick) ease,
-              transform var(--t-dur-quick) var(--t-ease-smooth-out);
+  transition-property: transform;
+  transition-duration: var(--t-dur-quick);
+  transition-timing-function: var(--t-ease-smooth-out);
 }
-:where(button.rail-link) {
-  transition: background-color 140ms ease, color 140ms ease;
-}
-:where(.tab, .files-row, .shared-app, .connector > details > summary, #app > #panel #manage-computer > summary, #room-create-modal .room-visibility-card, #agent-settings.agent-modal #chat-bot-skills .agent-skill-list > li.agent-skill, #agent-settings.agent-modal #chat-bot-edit .bot-browser-field label.check) {
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+:where(button.rail-link, .rail :is(.rail-bots-head, .rail-rooms-head) .icon, .agent-float > .agent-pill, .new-chat-float > .new-chat-button, .console-top .go-to, .console-top button.console-product, .promptbar-model-btn) {
+  transition: background-color 140ms ease, color 140ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
 }
 button.icon:hover:not(:disabled),
 button.rail-link:hover:not(:disabled),
@@ -6869,7 +6863,7 @@ html[data-theme="contrast"] #room-settings-modal :is(.room-settings-close, selec
   .setup-badge,
   .rail-tooltip:not([hidden]),
   .app .composer.promptbar .composer-wake[data-wake-hit="1"] { animation: none !important; }
-  :where(button, .rail-strip-button, .rail-link, .bot-rail-row, .bot-row-actions, .tab, .files-row, .shared-app, .connector > details > summary, #app > #panel #manage-computer > summary, #room-create-modal .room-visibility-card, #agent-settings.agent-modal #chat-bot-skills .agent-skill-list > li.agent-skill, #agent-settings.agent-modal #chat-bot-edit .bot-browser-field label.check) { transition: none !important; }
+  :where(button.rail-link, .rail-strip-button, .bot-row-actions, .rail :is(.rail-bots-head, .rail-rooms-head) .icon, .agent-float > .agent-pill, .new-chat-float > .new-chat-button, .console-top .go-to, .console-top button.console-product, .promptbar-model-btn) { transition: none !important; }
   .voice-live-meter span,
   .promptbar-eq[data-audio] span { transition: none !important; transform: scaleY(0.55) !important; }
   .voice-live-meter[data-audio="quiet"] span { transform: scaleY(0.22) !important; }
