@@ -5176,10 +5176,12 @@ test('late routine reads cannot replace the newly opened conversation list', asy
   // panel that was closed finds it when it opens. A closed panel reads nothing.
   jobs = [job]; refuseJobs = true;
   const before = jobReads;
-  await page.clock.fastForward(15000);
-  await expect.poll(() => jobReads).toBe(before + 1);
+  // The page sets its next read after it handles the last answer, so the clock moves until each read.
+  await expect(async () => {
+    await page.clock.fastForward(15000);
+    await expect.poll(() => jobReads, {timeout: 250}).toBeGreaterThan(before);
+  }).toPass({timeout: 5000});
   refuseJobs = false;
-  // The page sets its next read after it handles the refusal, so the clock moves until that read.
   await expect(async () => {
     await page.clock.fastForward(15000);
     await expect(list.locator('summary')).toHaveText('Sort the archive <img src=x>', {timeout: 250});

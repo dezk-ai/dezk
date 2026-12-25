@@ -19,6 +19,8 @@ export async function chatFiles(page: Page, files: File[], {width = 1280, theme 
   await page.setViewportSize({width, height: 900});
   if (stallWorker || fakeWorker) await page.clock.install();
   const outside: string[] = [], chunks: string[] = [];
+  // A page that the test opened before can still send requests, which are not requests of this view.
+  await page.goto('about:blank');
   page.context().on('request', request => { if (!request.url().startsWith('https://chat.test/') && !/^(data|blob):/.test(request.url())) outside.push(request.url()); });
   await page.context().route(/^https:\/\/(?!chat\.test\/)/, route => { outside.push(route.request().url()); return route.abort(); });
   await page.route('https://chat.test/**', route => route.fulfill({contentType: 'text/html', body: `<!doctype html><html data-theme="${theme}"><head>
