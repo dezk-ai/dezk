@@ -124,7 +124,7 @@ export function pageFrame() {
 export const PAGE = 'application/vnd.agent-platform.page+json';
 export const REVENUE = `import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useEffect, useState } from 'react';
-import { AreaChart, BarChart, Button, Callout, Card, DonutChart, FlowDiagram, Grid, Heatmap, Page, Progress, Scatter3D, ScatterChart, SegmentedControl, Select, Slider, Sparkline, Surface3D, Table, usePageData } from 'page-kit';
+import { AreaChart, BarChart, Button, Callout, Card, DonutChart, FlowDiagram, Grid, Heatmap, JumpNav, Page, Progress, Scatter3D, ScatterChart, Section, SegmentedControl, Select, Slider, Sparkline, Surface3D, Table, usePageData } from 'page-kit';
 export default function Revenue() {
     const { rows } = usePageData();
     const [region, setRegion] = useState('All');
@@ -138,6 +138,7 @@ export default function Revenue() {
     useEffect(() => { fetch('https://chat.test/chat/api/history').then(() => setNetwork('open'), () => setNetwork('blocked')); }, []);
     const webrtc = typeof RTCPeerConnection === 'undefined' ? 'none' : 'present';
     return _jsxs(Page, { title: "Revenue", children: [_jsx("p", { children: \`cookie \${cookie} · network \${network} · webrtc \${webrtc}\` }),
+        _jsx(JumpNav, { items: [{ id: 'sec-pipeline', label: 'Pipeline' }, { id: 'sec-table', label: 'Table' }] }),
         _jsx(Callout, { title: "Artifact check", tone: "good", children: "Rendered with page-kit v1." }),
         _jsxs(Grid, { columns: 2, children: [
             _jsxs(Card, { title: \`Node: \${selectedNode}\`, subtitle: \`Threshold \${threshold}% · clicks \${clicks}\`,
@@ -147,14 +148,17 @@ export default function Revenue() {
             _jsxs(Card, { title: "Controls", children: [
                 _jsx(SegmentedControl, { label: "View", value: mode, options: [{value: 'overview', label: 'Overview'}, {value: 'detail', label: 'Detail'}], onChange: setMode }),
                 _jsx(Slider, { label: "Threshold", value: threshold, min: 0, max: 100, step: 10, onChange: setThreshold })] })] }),
-        _jsx(FlowDiagram, { title: "Pipeline", direction: "LR", selectedId: selectedNode, onSelectNode: setSelectedNode,
-            groups: [{id: 'core', label: 'Core', tone: 'blue'}],
-            nodes: [{id: 'ingest', label: 'Ingest', subtitle: 'CSV + API', tone: 'blue', group: 'core'},
-                {id: 'ingest', label: 'Ingest Duplicate', subtitle: 'Ignored', tone: 'neutral', group: 'core'},
-                {id: 'model', label: 'Model', subtitle: 'Scoring', tone: 'green', group: 'core', badge: 'live'}],
-            edges: [{from: 'ingest', to: 'model', label: 'Street settlement'}] }),
-        _jsx(Select, { label: "Region", value: region, options: ['All', 'EU', 'US'], onChange: setRegion }),
-        _jsx(Table, { rows: region === 'All' ? rows : rows.filter(r => r.region === region), columns: [{ key: 'region' }, { key: 'revenue' }] }),
+        _jsx(Section, { id: "sec-pipeline", title: "Pipeline flow", children:
+            _jsx(FlowDiagram, { title: "Pipeline", direction: "LR", selectedId: selectedNode, onSelectNode: setSelectedNode,
+                groups: [{id: 'core', label: 'Core', tone: 'blue'}],
+                nodes: [{id: 'ingest', label: 'Ingest', subtitle: 'CSV + API', tone: 'ink', group: 'core'},
+                    {id: 'ingest', label: 'Ingest Duplicate', subtitle: 'Ignored', tone: 'neutral', group: 'core'},
+                    {id: 'model', label: 'Model', subtitle: 'Scoring', tone: 'green', group: 'core', badge: 'live'}],
+                edges: [{from: 'ingest', to: 'model', label: 'Street settlement'}] }) }),
+        _jsxs(Section, { id: "sec-table", title: "Breakdown", children: [
+            _jsx(Select, { label: "Region", value: region, options: ['All', 'EU', 'US'], onChange: setRegion }),
+            _jsx(Table, { rows: region === 'All' ? rows : rows.filter(r => r.region === region), columns: [{ key: 'region' }, { key: 'revenue' }],
+                wrap: true, rowTone: (r) => r.region === 'US' ? 'total' : undefined })] }),
         _jsx(BarChart, { title: "Quarter", labels: ['Q1', 'Q2'], series: [{ label: 'Actual', values: [120, 195] }, { label: 'Target', values: [100, 180] }] }),
         _jsx(AreaChart, { title: "Growth", labels: ['Q1', 'Q2'], stacked: true, series: [{ label: 'North', values: [40, 65] }, { label: 'South', values: [80, 130] }] }),
         _jsx(DonutChart, { title: "Mix", centerLabel: "Total", items: [{ label: 'EMEA', value: 195 }, { label: 'AMER', value: 340 }] }),

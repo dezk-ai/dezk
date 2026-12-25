@@ -27,8 +27,8 @@ Put only what the page shows in the data file; never credentials, tokens, or ful
 
 It imports only `react` and `page-kit`, and it reads its data with `usePageData()`.
 `page-kit` provides:
-- Frame and layout: `Page`, `Section`, `Row`, `Grid`, `Card`, `Callout`, `Badge`, `Stat`, `Freshness`, `Link`, `formatNumber`.
-- Controls and feedback: `Table` (sort, search, paging), `Select`, `Toggle`, `SearchBox`, `Tabs`, `Progress`, `Slider`, `SegmentedControl`, `Button`.
+- Frame and layout: `Page`, `Section` (`id`, `title`, `description`), `JumpNav`, `Row`, `Grid`, `Card`, `Callout`, `Badge`, `Stat`, `Freshness`, `Link`, `formatNumber`.
+- Controls and feedback: `Table` (sort, search, paging, `wrap`, `rowTone`), `Select`, `Toggle`, `SearchBox`, `Tabs`, `Progress`, `Slider`, `SegmentedControl`, `Button`.
 - Charts: `BarChart`, `LineChart`, `AreaChart` (`stacked` option), `DonutChart` (`items`, `centerLabel`, `centerValue`), `Sparkline` (`values`, `tone`, `label`).
 - Declarative interactive diagrams: `FlowDiagram` (`nodes`, `edges`, `groups`, `direction: 'LR' | 'TB'`, `selectedId`, `onSelectNode`).
 
@@ -36,11 +36,12 @@ These props are not the props of other chart or UI libraries:
 
 - `BarChart`, `LineChart`, and `AreaChart`: `labels`, one string for each bar or point, and `series`, a list of `{label, values}`. They do not take `data` or `datasets`.
 - `DonutChart`: `items`, a list of `{label, value}`, plus optional `centerLabel` and `centerValue`.
-- `FlowDiagram`: `nodes` (`{id, label, subtitle?, tone?, group?, badge?}` where `tone` is `'neutral' | 'blue' | 'teal' | 'green' | 'amber' | 'coral' | 'violet'`), `edges` (`{from, to, label?, dashed?}`), `groups` (`{id, label, tone?}`), `direction` (`'LR' | 'TB'`), `selectedId`, and `onSelectNode`.
+- `FlowDiagram`: `nodes` (`{id, label, subtitle?, tone?, group?, badge?}` where `tone` is `'neutral' | 'ink' | 'blue' | 'teal' | 'green' | 'amber' | 'coral' | 'violet'`), `edges` (`{from, to, label?, dashed?}`), `groups` (`{id, label, tone?}`), `direction` (`'LR' | 'TB'`), `selectedId`, and `onSelectNode`.
+- `JumpNav`: `items`, a list of `{id, label}` matching `<Section id="...">` targets for sticky smooth-scroll section navigation.
 - `Tabs`: `value`, `onChange` and `tabs`, a list of `{value, label}`.
 - `Select` and `SegmentedControl`: `label`, `value`, `onChange` and `options`, a list of strings or `{value, label}`.
 - `Slider`: `label`, `value`, `min`, `max`, `step`, `onChange`.
-- `Table`: `rows` and `columns`, a list of `{key, label, align, sortable, format}`; `align` is `start` or `end`, never `left` or `right`.
+- `Table`: `rows`, `columns` (`{key, label, align, sortable, format}`; `align` is `'start'` or `'end'`, never `'left'` or `'right'`), plus optional `wrap` (wraps prose cells neatly while keeping numeric columns `'end'`/`nowrap`) and `rowTone` (`row => 'total' | 'good' | 'warning' | 'bad' | undefined` to style summary and total rows).
 
 Use React state for what the member changes on the page, such as a tab, a filter, a slider, or clicking a `FlowDiagram` node to drive a detail `Card`.
 Add a chart only when the data has a time or a category to compare.
@@ -49,19 +50,21 @@ Add a chart only when the data has a time or a category to compare.
 
 - Keep cards and sections flat with clean spacing rather than nesting bordered containers inside cards or adding decorative drop shadows.
 - Omit generic `Snapshot` or `Active` status badges and zero-count/total vanity `Stat` tiles unless the member asked for counts or an item differs from normal (`Warning`, `Stale`, `Error`).
-- Align numeric table columns to `'end'`, keep one concept per cell or metric, and separate metadata items with spacing rather than `' · '` string concatenation.
-- Reserve semantic colour tones (`good`, `warning`, `bad`) for genuine thresholds and exceptions, and verify the page reads cleanly in both light/dark themes and print view.
+- Align numeric table columns to `'end'`, always pass `wrap` on `Table` when cells hold sentences or descriptions, mark summary/total rows with `rowTone`, keep one concept per cell or metric, and separate metadata items with spacing rather than `' · '` string concatenation.
+- Reserve semantic colour tones (`good`, `warning`, `bad`) for genuine thresholds, exceptions, and legends, and verify the page reads cleanly in both light/dark themes and print view.
 - Never nest horizontal tab bars or place a `SegmentedControl` or secondary horizontal filter strip directly inside a `Tabs` panel; use at most one horizontal navigation bar per page.
-- For long-form specifications, proposals, explainers, and reports, prefer a single scrollable editorial page with clearly headed `Section` blocks (using a left side list or compact `SearchBox`/`Select` only when switching many peer worked examples or filtering rows) instead of hiding document sections behind top-level tabs. Reserve `Tabs` for genuinely distinct peer views (such as live summary vs. change log).
+- Show, don't hide: for specifications, proposals, explainers, and reports, build a single scrollable editorial page using `Section id="..."` blocks and a top `JumpNav` so every term, rule, worked example, and decision is immediately readable and prints completely. NEVER hide core rules or definitions inside collapsed `+` accordions or split document sections across `<Tabs>`. Layer interactivity cleanly on top (for example live table search, a worked-example/calculator widget beside or within the examples section, or clickable diagram node focus) without hiding the written content. Reserve `Tabs` for compact peer views on operational dashboards (such as live status vs. change log).
 
-## Interactive visual explainers and custom diagrams
+## Editorial document & visual explainer craft
 
-When the member asks for an interactive visual explainer, clickable system walk-through or animated concept diagram beside the chat, prefer `FlowDiagram` (with `selectedId` + `onSelectNode` driving a detail `Card` or `Callout` and `SegmentedControl`/`Slider`/`Tabs`) before hand-coding SVG geometry.
-When writing custom inline React SVG inside `Page`/`Section`, always style fills, strokes and text using the host `page-kit` CSS variables so light and dark themes stay harmonious and high contrast:
-- Backgrounds and borders: `var(--pk-bg)`, `var(--pk-panel)`, `var(--pk-surface)`, `var(--pk-line)`, `var(--pk-line-soft)`
-- Text and hierarchy: `var(--pk-text)`, `var(--pk-muted)`, `var(--pk-accent)`, `var(--pk-accent-bg)`
-- Semantic series fill + border + accent triples: `var(--pk-s0)`..`var(--pk-s6)` with translucent backgrounds `var(--pk-s0-bg)`..`var(--pk-s6-bg)`
-Never hardcode `#FFFFFF`, `#000000` or raw hex palettes inside inline SVGs, and pair `stroke` with `var(--pk-s*)` and `fill` with `var(--pk-s*-bg)` when grouping related components.
+When building a visual explainer, architecture proposal, or system walk-through:
+- **Opening rhythm:** Start with a concise scope/date line, clear display heading, executive summary paragraph, and—when summarizing structure—a compact 2–4 item structure key beside it rather than floating KPI boxes.
+- **Hero architecture visual:** Prefer one unified visual explaining all actors, flows, and semantic outcomes together (using either `FlowDiagram` with `tone: 'ink'` for the focal centerpiece node, or a structured CSS grid / inline SVG styled purely with `--pk-*` tokens) rather than hiding diagram states behind mode-toggle buttons. Pair a high-contrast central hub (`background: var(--pk-text); color: var(--pk-bg)` or `tone: 'ink'`) with at most two restrained semantic hues (`var(--pk-good)` and `var(--pk-bad)`) and a clear inline legend.
+- **Inline React SVG styling:** Always style fills, strokes, and text using the host `page-kit` CSS variables so light and dark themes stay harmonious and high contrast:
+  - Backgrounds and borders: `var(--pk-bg)`, `var(--pk-panel)`, `var(--pk-surface)`, `var(--pk-line)`, `var(--pk-line-soft)`
+  - Text and hierarchy: `var(--pk-text)`, `var(--pk-muted)`, `var(--pk-accent)`, `var(--pk-accent-bg)`
+  - Semantic series fill + border + accent triples: `var(--pk-s0)`..`var(--pk-s6)` with translucent backgrounds `var(--pk-s0-bg)`..`var(--pk-s6-bg)`
+  Never hardcode `#FFFFFF`, `#000000`, or raw hex palettes inside inline SVGs or custom CSS.
 
 ## Build results
 

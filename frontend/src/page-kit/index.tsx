@@ -45,11 +45,19 @@ export function Page({title, description, children}: {title?: string; descriptio
   </article>;
 }
 
-export function Section({title, description, children}: {title?: string; description?: string; children?: ReactNode}) {
-  return <section className="pk-section">
+export function Section({id, title, description, children}: {id?: string; title?: string; description?: string; children?: ReactNode}) {
+  return <section id={id} className="pk-section">
     {title && <h2>{title}</h2>}{description && <p className="pk-muted">{description}</p>}
     {children}
   </section>;
+}
+
+export function JumpNav({items}: {items: readonly {id: string; label: string}[]}) {
+  if (!items.length) return null;
+  return <nav className="pk-jump-nav" aria-label="Page sections">
+    {items.map(item => <button key={item.id} type="button" className="pk-jump-btn"
+      onClick={() => document.getElementById(item.id)?.scrollIntoView({behavior: 'smooth', block: 'start'})}>{item.label}</button>)}
+  </nav>;
 }
 
 export function Row({children}: {children?: ReactNode}) {
@@ -143,8 +151,9 @@ export type Column<R> = {key: keyof R & string; label?: string; align?: 'start' 
 const compare = (a: unknown, b: unknown) => typeof a === 'number' && typeof b === 'number' ? a - b
   : text(a).localeCompare(text(b), undefined, {numeric: true, sensitivity: 'base'});
 
-export function Table<R extends Row>({rows, columns, search = false, pageSize = 50, empty = 'No rows.'}: {
+export function Table<R extends Row>({rows, columns, search = false, pageSize = 50, empty = 'No rows.', wrap = false, rowTone}: {
   rows: readonly R[]; columns: readonly Column<R>[]; search?: boolean; pageSize?: number; empty?: string;
+  wrap?: boolean; rowTone?: (row: R) => 'total' | Tone | undefined;
 }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<{key: string; descending: boolean} | null>(null);
@@ -163,7 +172,7 @@ export function Table<R extends Row>({rows, columns, search = false, pageSize = 
   return <div className="pk-table-block">
     {search && <SearchBox label="Search the table" value={query} onChange={setQuery}/>}
     <div className="pk-table-scroll">
-      <table className="pk-table">
+      <table className={wrap ? 'pk-table pk-table-wrap' : 'pk-table'}>
         <thead><tr>{columns.map(column => {
           const end = ends.get(column.key);
           const active = sort?.key === column.key;
@@ -175,11 +184,14 @@ export function Table<R extends Row>({rows, columns, search = false, pageSize = 
               {label}<span aria-hidden="true">{active ? (sort!.descending ? ' ▼' : ' ▲') : ''}</span></button>}
           </th>;
         })}</tr></thead>
-        <tbody>{shown.slice(0, limit).map((row, index) => <tr key={index}>{columns.map(column => {
-          const end = ends.get(column.key);
-          return <td key={column.key} className={end ? 'pk-end' : undefined}>
-            {column.format ? column.format(row[column.key], row) : text(row[column.key])}</td>;
-        })}</tr>)}</tbody>
+        <tbody>{shown.slice(0, limit).map((row, index) => {
+          const trTone = rowTone?.(row);
+          return <tr key={index} className={trTone ? `pk-row-${trTone}` : undefined}>{columns.map(column => {
+            const end = ends.get(column.key);
+            return <td key={column.key} className={end ? 'pk-end' : undefined}>
+              {column.format ? column.format(row[column.key], row) : text(row[column.key])}</td>;
+          })}</tr>;
+        })}</tbody>
       </table>
     </div>
     {shown.length === 0 && <p className="pk-muted">{empty}</p>}
