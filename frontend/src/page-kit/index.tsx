@@ -153,7 +153,7 @@ const compare = (a: unknown, b: unknown) => typeof a === 'number' && typeof b ==
 
 export function Table<R extends Row>({rows, columns, search = false, pageSize = 50, empty = 'No rows.', wrap = false, rowTone}: {
   rows: readonly R[]; columns: readonly Column<R>[]; search?: boolean; pageSize?: number; empty?: string;
-  wrap?: boolean; rowTone?: (row: R) => 'total' | Tone | undefined;
+  wrap?: boolean; rowTone?: (row: R) => 'total' | 'good' | 'warning' | 'bad' | undefined;
 }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<{key: string; descending: boolean} | null>(null);

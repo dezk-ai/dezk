@@ -46,10 +46,10 @@ If the member gives a specific visual requirement, follow the member's requireme
 
 ## Controls and charts
 
-- Keep interactive rows clickable across the whole row with a visible affordance, and cap long secondary lists behind a `Show more` toggle.
+- Keep interactive rows clickable across the whole row with a visible affordance, and cap long secondary reference lists in operational views behind a `Show more` toggle.
 - Never open a modal dialog on top of another modal dialog.
 - Preserve active tabs and filters in the URL or view state when building multi-view apps.
-- Never stack nested horizontal tab bars or place a segmented control directly under a tab bar; keep at most one horizontal navigation layer per view, and show long-form specs, rules, and explainers openly in a single scrollable flow (`JumpNav` + `Section`) rather than hiding content in collapsed accordions or tabs — keep interactivity additive.
+- Never stack nested horizontal tab bars or place a segmented control directly under a tab bar; keep at most one horizontal navigation layer per view, and keep core specification content (rules, terms, worked examples, and decisions in explainers and proposals) visible in a single scrollable flow (`JumpNav` + `Section`) rather than hiding it in collapsed accordions or tabs — keep interactivity additive.
 - Reserve monospace font for literal machine strings (code, URLs, commands, IDs); keep select menus and controls in body type.
 - For line charts, use crisp geometric strokes with visible markers for isolated points; for tables and metrics, pair tabular numerals with direct labels.
 

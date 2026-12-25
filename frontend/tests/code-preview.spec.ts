@@ -605,12 +605,15 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   await expect(plane).toHaveCSS('user-select', 'none');
   await plane.press('ArrowRight');
   await expect(plane.locator('polygon.pk-face').first()).not.toHaveAttribute('points', before!);
-  // Errors injected by browser extensions inside the frame (even when message text contains '@') must not raise a page-failed banner,
+  // Errors injected by browser extensions inside the frame (even when message text contains '@' or Firefox spaces) must not raise a page-failed banner,
   // while a page error wrapped by an extension shim still fails normally.
   await frame.locator('#page').evaluate(() => {
     const err = new Error('Failed to connect to MetaMask for user@example.com');
     err.stack = 'Error: Failed to connect to MetaMask for user@example.com\n    at chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn/inpage.js:1:1';
     window.dispatchEvent(new PromiseRejectionEvent('unhandledrejection', {promise: Promise.resolve(), reason: err}));
+    const mozErr = new Error('contact admin@host:8080');
+    mozErr.stack = 'connect@moz-extension://1234/debugger eval code:1:1\n';
+    window.dispatchEvent(new PromiseRejectionEvent('unhandledrejection', {promise: Promise.resolve(), reason: mozErr}));
     window.dispatchEvent(new ErrorEvent('error', {message: 'Script error.', filename: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn/inpage.js'}));
   });
   await expect(shown.getByText(/The page stopped with an error/)).toHaveCount(0);

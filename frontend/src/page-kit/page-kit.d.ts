@@ -37,7 +37,7 @@ declare module 'page-kit' {
   /** A table that sorts by a column, searches its text, wraps prose cells when `wrap` is set, and shows `pageSize` rows at a time. */
   export function Table<R extends Record<string, unknown>>(props: {
     rows: readonly R[]; columns: readonly Column<R>[]; search?: boolean; pageSize?: number; empty?: string;
-    wrap?: boolean; rowTone?: (row: R) => 'total' | Tone | undefined;
+    wrap?: boolean; rowTone?: (row: R) => 'total' | 'good' | 'warning' | 'bad' | undefined;
   }): ReactNode;
 
   export type Option<V extends string> = V | {value: V; label: string};
