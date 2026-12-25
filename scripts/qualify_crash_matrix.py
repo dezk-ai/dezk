@@ -413,7 +413,7 @@ class Driver:
     # it and put a confirm dialog in front of it, which left every live check
     # waiting for a control that no longer exists (iteration 139, 2026-09-22).
     FRESH_CONTROL = '#reset-bot-context, #new-conversation'
-    # Since #555, "New conversation" moved inside the Agent settings modal.
+    # "New conversation" moved inside the Agent settings modal.
     AGENT_SETTINGS_CONTROL = '#agent-pill, #chat-agent-settings'
 
     def _accept_reset_confirm(self):
