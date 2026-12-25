@@ -13,7 +13,7 @@ const MAX_NODES = 25_000;
 const ID_PATTERN = /^[A-Za-z0-9_.:«»-]{1,128}$/;
 const DATA_IMAGE = /^data:image\/(png|jpeg|gif|webp|avif);base64,[A-Za-z0-9+/=]+$/;
 const LOCAL_URL = /^url\(\s*#([A-Za-z0-9_.:«»-]{1,128})\s*\)$/;
-const UNSAFE_STYLE_VALUE = /url\s*\(|expression\s*\(|@import|javascript:|behavior\s*:|-moz-binding|[<>{}]/i;
+const UNSAFE_STYLE_VALUE = /url\s*\(|image-set\s*\(|-webkit-image-set\s*\(|cross-fade\s*\(|element\s*\(|paint\s*\(|src\s*\(|expression\s*\(|@import|javascript:|behavior\s*:|-moz-binding|["'<>{}]/i;
 
 const BLOCKED_TAGS = new Set([
   'script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'textarea', 'select', 'option',
@@ -61,7 +61,7 @@ const SVG_ATTRS: Record<string, string> = {
 const URL_REF_ATTRS = new Set(['marker-end', 'marker-start', 'clip-path', 'fill', 'stroke']);
 
 const SAFE_STYLE_PROPS = new Set([
-  'align-content', 'align-items', 'align-self', 'background', 'background-color',
+  'align-content', 'align-items', 'align-self', 'background-color',
   'border', 'border-top', 'border-right', 'border-bottom', 'border-left',
   'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
   'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',

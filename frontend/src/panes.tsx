@@ -734,7 +734,9 @@ export async function printPane(pane: HTMLElement) {
   const pageFrame = pane.querySelector<HTMLIFrameElement>('iframe.page-frame[src="/pages/frame/"]');
   if (pageFrame) {
     const fallbackTitle = pane.querySelector('.pane-title')?.textContent?.trim() || '';
-    if (await printPageFrame(pageFrame, fallbackTitle)) return;
+    try {
+      if (await printPageFrame(pageFrame, fallbackTitle)) return;
+    } catch { /* fall back to printShellPane */ }
   }
   printShellPane(pane);
 }
