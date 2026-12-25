@@ -159,9 +159,10 @@ function publish(value: ComputerStatus) {
   if (value.state === 'awake') for (const waiter of [...waiters]) waiter(true);
 }
 // While the stream pushes the member's changes, the chip reads on a change and its timer is a safety net.
+// A read that failed gives no state to keep, so the next read does not wait for the safety net.
 export const pollDelay = () => waiters.size ? WAIT_POLL_MS
   : current.starting || current.status?.state === 'starting' || onScreen(FILES_VIEWS) ? VIEW_POLL_MS
-  : pushing() ? SAFETY_NET_MS : CHIP_POLL_MS;
+  : pushing() && current.status?.state !== 'unavailable' ? SAFETY_NET_MS : CHIP_POLL_MS;
 // One timer: a direct check (service health, visibility, online, a wait) never starts a second chain.
 function schedule(ms: number) {
   if (timer !== null) clearTimeout(timer);
@@ -363,4 +364,14 @@ window.addEventListener(MAINTENANCE_EVENT, event => {
   const mode = (event as CustomEvent<{mode: RecoveryMode | null}>).detail?.mode ?? null;
   change({maintenance: mode});
   if (!mode) checkComputer();
+});
+
+/* The desktop controls send this on each change. The stream names no change of the computer itself, so read
+ * the status when a desktop connects, which can start the computer, and when its session ends. */
+let desktopPhase = '';
+window.addEventListener('platform-desktop-state', event => {
+  const phase = (event as CustomEvent<{phase: string}>).detail.phase;
+  if (phase === desktopPhase) return;
+  desktopPhase = phase;
+  if (phase === 'ready' || phase === 'ended' || phase === 'off') checkComputer();
 });

@@ -1,6 +1,6 @@
 import {test, expect, type Page} from '@playwright/test';
 import {readFileSync} from 'node:fs';
-import {transformWithOxc} from 'vite';
+import {build, transformWithOxc} from 'vite';
 import {resolve} from 'node:path';
 const transformed = await transformWithOxc(readFileSync(resolve(import.meta.dirname, '../src/polling.ts'), 'utf8'), 'polling.ts');
 const source = transformed.code.replace(/^export /gm, '') + '\nwindow.pollVisible = pollVisible; window.poll = poll;';
@@ -307,6 +307,46 @@ test('an interval function sets each next delay from what the last read found', 
   await startPoll(page, {}, '({intervalMs: () => window.at.length < 3 ? 1000 : 5000})');
   await page.clock.runFor(1000 + 1000 + 5000);
   expect(await times(page)).toEqual([0, 1000, 2000, 7000]);
+
+  // The computer icon: with the change stream on, its timer is only a safety net of two minutes.
+  const src = resolve(import.meta.dirname, '../src');
+  const built = await build({configFile: false, logLevel: 'silent', define: {'process.env.NODE_ENV': '"production"'},
+    plugins: [{name: 'entry', resolveId: id => id.endsWith('computer-entry') ? '\0computer-entry' : null, load: id => id === '\0computer-entry'
+      ? `export {watchComputer, computerState} from '${src}/computer-state'; export {noteFeed, notePush} from '${src}/feed';` : null}],
+    build: {write: false, lib: {entry: 'computer-entry', name: 'Computer', formats: ['iife']}}});
+  const chunk = (Array.isArray(built) ? built[0] : built as {output: {type: string; code?: string}[]}).output.find(item => item.type === 'chunk') as {code: string};
+  let answer: string | null = 'asleep', reads = 0;
+  await page.route('https://computer.test/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/workspace/files/status') { reads++; return answer ? route.fulfill({json: {state: answer}}) : route.fulfill({status: 503, json: {}}); }
+    return path === '/' ? route.fulfill({contentType: 'text/html', body: '<button id="computer-chip">Computer</button>'}) : route.fulfill({json: {csrf: 'files'}});
+  });
+  await page.goto('https://computer.test/');
+  await page.addScriptTag({content: chunk.code});
+  const state = () => page.evaluate(() => (window as any).Computer.computerState().status?.state);
+  const desktop = (phase: string) => page.evaluate(value => {
+    window.dispatchEvent(new CustomEvent('platform-desktop-state', {detail: {phase: value}}));
+  }, phase);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.Computer.noteFeed(); w.Computer.notePush('push'); setInterval(w.Computer.noteFeed, 5000); w.Computer.watchComputer(() => {});
+  });
+  await expect.poll(state).toBe('asleep');
+  // A desktop that connects started the computer: the icon reads at once, and once for each phase.
+  await desktop('starting'); await desktop('starting');
+  answer = 'awake';
+  await page.clock.runFor(30000);
+  expect([await state(), reads]).toEqual(['asleep', 1]);
+  await desktop('ready'); await desktop('ready');
+  await expect.poll(state).toBe('awake');
+  expect(reads).toBe(2);
+  // A failed read is tried again after the usual 15 seconds, not after the safety net.
+  answer = null;
+  await desktop('ended');
+  await expect.poll(state).toBe('unavailable');
+  answer = 'asleep';
+  await page.clock.runFor(15000);
+  await expect.poll(state).toBe('asleep');
 });
 
 test('a poll that does not wake on show keeps its due time across frequent tab switches', async ({page}) => {
