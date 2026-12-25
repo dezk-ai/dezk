@@ -372,10 +372,11 @@ export function PagePreview({text, title, room = false, publishRequested = false
     <button type="button" className="quiet small-button" aria-pressed={!source} onClick={() => setSource(false)}>Page</button>
     <button type="button" className="quiet small-button" aria-pressed={source} onClick={() => setSource(true)}>Source</button>
   </div> : null;
+  const showSource = !reading && source;
   return <>
     {viewSwitch && (viewSlot ? createPortal(viewSwitch, viewSlot) : viewSwitch)}
     {reason && <p className="muted file-preview-note" role="status">{reason}</p>}
-    {reason || source ? <CodeView text={page.source} language={languageOf('page.tsx')} title={title}/>
+    {reason || showSource ? <CodeView text={page.source} language={languageOf('page.tsx')} title={title}/>
       : <PageFrame init={init} title={title} onClosed={() => setClosed(true)}/>}
     {!reason && canPublish && !hideShare && <PublishPage text={text} requested={publishRequested} follow={follow}/>}
   </>;

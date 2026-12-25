@@ -595,7 +595,8 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   await expect(plane).toHaveCSS('user-select', 'none');
   await plane.press('ArrowRight');
   await expect(plane.locator('polygon.pk-face').first()).not.toHaveAttribute('points', before!);
-  // Errors injected by browser extensions inside the frame must not raise a page-failed banner.
+  // Errors injected by browser extensions inside the frame must not raise a page-failed banner,
+  // while a page error wrapped by an extension shim still fails normally.
   await frame.locator('#page').evaluate(() => {
     const err = new Error('Failed to connect to MetaMask');
     err.stack = 'Error: Failed to connect to MetaMask\n    at chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn/inpage.js:1:1';
@@ -603,6 +604,12 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     window.dispatchEvent(new ErrorEvent('error', {message: 'Script error.', filename: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn/inpage.js'}));
   });
   await expect(shown.getByText(/The page stopped with an error/)).toHaveCount(0);
+  await frame.locator('#page').evaluate(() => {
+    const wrapped = new Error('Page failure through wrapped listener');
+    wrapped.stack = 'Error: Page failure through wrapped listener\n    at pageModule (blob:https://chat.test/1:1:1)\n    at chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn/inpage.js:1:1';
+    window.dispatchEvent(new PromiseRejectionEvent('unhandledrejection', {promise: Promise.resolve(), reason: wrapped}));
+  });
+  await expect(shown.getByText(/The page stopped with an error: Page failure through wrapped listener/)).toBeVisible();
   await shown.getByRole('button', {name: 'Source'}).click();
   await expect(shown.locator('pre.code-body')).toContainText('usePageData');
   // Where the company allows it, the member publishes the page after a confirmation that names the reach.
