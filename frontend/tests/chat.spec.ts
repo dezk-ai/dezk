@@ -8317,8 +8317,11 @@ test('large file download shows preparation, blocks duplicate starts, and a fail
   await card.getByRole('button', {name: 'Download', exact: true}).click();
   await expect(card).toContainText('128 KiB of 44.0 MiB received');
   await card.screenshot({path: '/tmp/download-feedback-preparing.png'});
-  await expect(card.getByRole('button', {name: 'Downloading…'})).toBeDisabled();
-  await card.getByRole('button', {name: 'Downloading…'}).evaluate(button => (button as HTMLButtonElement).click());
+  const busyBtn = card.getByRole('button', {name: 'Downloading…'});
+  await expect(busyBtn).toBeDisabled();
+  await expect(busyBtn).toHaveAttribute('title', 'Downloading…');
+  await expect(busyBtn).toHaveAttribute('aria-busy', 'true');
+  await busyBtn.evaluate(button => (button as HTMLButtonElement).click());
   expect(await page.evaluate(() => (window as any).readCount)).toBe(1);
   const download = page.waitForEvent('download');
   await page.evaluate(() => (window as any).finishRead());

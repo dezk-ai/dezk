@@ -412,7 +412,7 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
       <small className="muted num">{meta}</small>
       <span className="file-card-actions">
         {kind === 'application/pdf' && <button type="button" className="secondary small-button" disabled={busy} onClick={openPdf}>Open</button>}
-        <button type="button" className="secondary small-button file-card-icon-action" aria-label={downloadLabel} title={downloadLabel} disabled={busy || download.busy} aria-busy={download.busy} onClick={save}><ControlIcon name="download"/></button>
+        <button type="button" className="secondary small-button file-card-icon-action" aria-label={downloadLabel} title={downloadLabel} disabled={busy || download.busy} aria-busy={download.busy} onClick={save}><ControlIcon name={download.busy ? 'spinner' : 'download'}/></button>
         {canShare && <button type="button" className="secondary small-button" aria-expanded={sharing} onClick={openShare}>Share</button>}
       </span>
     </header> : <header className="file-card-head">
@@ -427,7 +427,7 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
         {/* Console v2: a file open in a file pane shows that pane's number in place of Open beside. */}
         {beside && (pane > 0 ? <span className="pane-number num" title={`Open in file pane ${pane}`} aria-label={`Open in file pane ${pane}`}>{pane}</span>
           : <button type="button" className="secondary" onClick={beside}>Open beside</button>)}
-        <button type="button" className="secondary file-card-icon-action" aria-label={downloadLabel} title={downloadLabel} disabled={busy || download.busy} aria-busy={download.busy} onClick={save}><ControlIcon name="download"/></button>
+        <button type="button" className="secondary file-card-icon-action" aria-label={downloadLabel} title={downloadLabel} disabled={busy || download.busy} aria-busy={download.busy} onClick={save}><ControlIcon name={download.busy ? 'spinner' : 'download'}/></button>
         {canShare && <button type="button" className="secondary" aria-expanded={sharing} onClick={openShare}>Share</button>}
       </span>
     </header>}
