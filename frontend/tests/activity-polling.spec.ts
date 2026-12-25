@@ -80,6 +80,12 @@ async function setup(page: Page, initiallyOffscreen = false) {
   await page.getByRole('combobox', {name: 'Range'}).selectOption('86400');
   await expect(page.locator('.activity-bot')).toContainText('Range 86400');
 }
+/** Show the view and wait until its observers have seen it. An observer also reports the hidden view once, some
+ * time after it starts, so the count starts again in the step that shows the view. */
+async function showView(page: Page) {
+  await page.evaluate(() => {(document.querySelector('#view') as HTMLElement).style.display = ''; (window as any).resizeEvents = 0;});
+  await expect.poll(() => page.evaluate(() => (window as any).resizeEvents)).toBeGreaterThan(0);
+}
 async function wake(page: Page) {
   await page.evaluate(() => {for (let n = 0; n < 3; n++) {
     window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('platform:drawer-opened'));
@@ -185,9 +191,7 @@ test('Activity polling: offscreen wakes do not read and layout recovery needs no
   await expect.poll(() => page.evaluate(() => (window as any).pollTimers.size)).toBe(0);
   await page.clock.runFor(60000);
   expect(await page.evaluate(() => ({history: (window as any).historyReads.length, people: (window as any).peopleReads}))).toEqual(before);
-  const observed = await page.evaluate(() => (window as any).resizeEvents);
-  await page.evaluate(() => {(document.querySelector('#view') as HTMLElement).style.display = '';});
-  await expect.poll(() => page.evaluate(() => (window as any).resizeEvents)).toBeGreaterThan(observed);
+  await showView(page);
   await page.clock.runFor(60);
   expect(await page.evaluate(() => (window as any).historyReads.length)).toBe(before.history + 1);
   await expect.poll(() => page.evaluate(() => (window as any).peopleReads)).toBe(before.people + 1);
@@ -206,9 +210,7 @@ test('Activity polling: a pane mounted offscreen reads people promptly when show
   await setup(page, true);
   expect(await page.evaluate(() => (window as any).peopleReads)).toBe(0);
   expect(await page.evaluate(() => (window as any).pollTimers.size)).toBe(0);
-  const observed = await page.evaluate(() => (window as any).resizeEvents);
-  await page.evaluate(() => {(document.querySelector('#view') as HTMLElement).style.display = '';});
-  await expect.poll(() => page.evaluate(() => (window as any).resizeEvents)).toBeGreaterThan(observed);
+  await showView(page);
   await page.clock.runFor(60);
   await expect(page.locator('.activity-person')).toContainText('Fixture person');
   expect(await page.evaluate(() => (window as any).peopleReads)).toBe(1);
