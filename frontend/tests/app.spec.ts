@@ -8004,6 +8004,12 @@ test('a file opened beside the chat follows its newest version, and Pause holds 
   await pane.getByRole('button', {name: 'Pause'}).click();
   await expect(pane.getByRole('button', {name: 'Follow'})).toBeVisible();
   await expect(pane.locator('.pane-state')).toHaveText('Paused');
+  // In a narrow pane the row wraps; the status and the version never run under the buttons.
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({width: 720, height: wide.height});
+  const parts = await pane.locator('.pane-facts > *, .pane-tools > button').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+  for (let at = 1; at < parts.length; at++) expect(parts[at].left >= parts[at - 1].right || parts[at].top >= parts[at - 1].bottom).toBe(true);
+  await page.setViewportSize(wide);
   expect(decodeURIComponent(new URL(page.url()).hash)).toContain(`pane=file:out/plan.md@${second}:${v2}`);
   await pane.getByRole('combobox', {name: 'Version'}).selectOption(v1);
   await expect(pane.getByRole('combobox', {name: 'Version'}).locator('option:checked')).toContainText('v1 of 2');
@@ -8115,6 +8121,8 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   await expect(cards.nth(2).getByRole('group', {name: 'Share this file'})).toContainText('Whoever can open this file can read it and download it.');
   await cards.nth(2).getByRole('group', {name: 'Share this file'}).getByRole('button', {name: 'Share file', exact: true}).click();
   await expect(cards.nth(2).getByRole('group', {name: 'This file is shared'})).toContainText('#pane=page:');
+  // The button that shared the file is gone; the focus stays in the form, so Escape still closes it.
+  await expect(cards.nth(2).getByRole('group', {name: 'This file is shared'}).getByRole('button', {name: 'Copy link'})).toBeFocused();
   await expect(cards.nth(2).getByRole('status').filter({hasText: 'Shared. Members of your company'})).toBeVisible();
   expect(sent.map(item => [item.body, item.headers['x-file-name'], item.headers['x-visibility'], item.headers['x-conversation'], item.headers['x-path']]))
     .toEqual([[bodies[id(3)], 'notes.md', 'company', conversation, 'out%2Fnotes.md']]);
