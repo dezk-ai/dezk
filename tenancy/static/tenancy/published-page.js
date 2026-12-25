@@ -17,6 +17,7 @@
   var UNSAFE_CSS_FONT_OR_SUPP = /url\s*\(|expression\s*\(|javascript:|@import/i;
   var UNSAFE_SELECTOR_RE = /[{};@<\\]|url\s*\(|:(?:host|slotted|part)\b/i;
   var SAFE_CUSTOM_PROP_RE = /^--(?:pk-flow-[a-z0-9-]{1,32}|(?!pk-)[a-z0-9-]{1,48})$/;
+  var SAFE_INLINE_CUSTOM_PROP_RE = /^--[a-z0-9-]{1,48}$/;
   var SAFE_MEDIA_QUERY_RE = /^[a-z0-9\s(),.:/-]{1,256}$/i;
   var SAFE_POSITION_RE = /^(?:static|relative|absolute|inherit|initial|unset)$/i;
   var SAFE_CONTENT_RE = /^(?:none|normal|"[^"'\\<>]{0,32}"|'[^"'\\<>]{0,32}')$/;
@@ -61,7 +62,8 @@
       var rp = parts[j].slice(0, colon).trim();
       var prop = rp.indexOf('--') === 0 ? rp : rp.toLowerCase();
       if (prop === 'content' && !allowContent) continue;
-      if (!STYLE_PROPS[prop] && !SAFE_CUSTOM_PROP_RE.test(prop)) continue;
+      var customRe = allowContent ? SAFE_CUSTOM_PROP_RE : SAFE_INLINE_CUSTOM_PROP_RE;
+      if (!STYLE_PROPS[prop] && !customRe.test(prop)) continue;
       var val = parts[j].slice(colon + 1).replace(/\s*!\s*important\s*$/i, '').trim();
       if (isSafeDeclVal(prop, val)) out.push([prop, val]);
     }
@@ -106,7 +108,7 @@
         if (sel.indexOf(':root', i) === i) {
           var prevR = i > 0 ? sel.charAt(i - 1) : '', nextR = sel.charAt(i + 5);
           if ((!prevR || !/[A-Za-z0-9_-]/.test(prevR)) && (!nextR || !/[A-Za-z0-9_-]/.test(nextR))) {
-            out += '#page'; i += 5; continue;
+            out += '#dezk-snap-html'; i += 5; continue;
           }
         }
         if (ch === '#') {
@@ -117,7 +119,7 @@
         if (lw === 'html' || lw === 'body') {
           var prevT = i > 0 ? sel.charAt(i - 1) : '', nextT = sel.charAt(i + 4);
           if ((!prevT || !/[A-Za-z0-9_.:#-]/.test(prevT)) && (!nextT || !/[A-Za-z0-9_-]/.test(nextT))) {
-            out += '#page'; i += 4; continue;
+            out += lw === 'html' ? '#dezk-snap-html' : '#dezk-snap-body'; i += 4; continue;
           }
         }
       }
@@ -282,7 +284,7 @@
       return u.protocol === 'https:' && !u.username && !u.password ? u.href : null;
     } catch (e) { return null; }
   }
-  var SHADOW_TOKENS = ':host,#page{color-scheme:light!important;--pk-bg:#ffffff;--pk-panel:#ffffff;--pk-surface:#f7f7f5;--pk-surface-hover:#f0f1f4;--pk-surface-active:#e6e8ec;--pk-line:#d4d7dc;--pk-line-soft:#e6e8ec;--pk-text:#111827;--pk-muted:#4b5563;--pk-accent:#0f6282;--pk-accent-bg:#eef7fa;--pk-on-accent:#ffffff;--pk-good:#166534;--pk-good-bg:#ecfdf3;--pk-warning:#92400e;--pk-warning-bg:#fef7ec;--pk-bad:#991b1b;--pk-bad-bg:#fef2f2;--pk-shadow:none;--pk-s0:#0f6282;--pk-s0-bg:#eef7fa;--pk-s1:#92400e;--pk-s1-bg:#fef7ec;--pk-s2:#5b21b6;--pk-s2-bg:#f5f3ff;--pk-s3:#166534;--pk-s3-bg:#ecfdf3;--pk-s4:#9d174d;--pk-s4-bg:#fdf2f8;--pk-s5:#4d5f1e;--pk-s5-bg:#f5f7ec;--pk-s6:#3730a3;--pk-s6-bg:#eef2ff;--pk-sans:ui-sans-serif,system-ui,sans-serif;--pk-mono:ui-monospace,SFMono-Regular,Menlo,monospace}*,*::before,*::after{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}#page{max-width:none;margin:0;padding:0;background:#ffffff;color:#111827;font:14px/1.55 var(--pk-sans)}';
+  var SHADOW_TOKENS = ':host,#dezk-snap-html,#dezk-snap-body,#page{color-scheme:light!important;--pk-bg:#ffffff;--pk-panel:#ffffff;--pk-surface:#f7f7f5;--pk-surface-hover:#f0f1f4;--pk-surface-active:#e6e8ec;--pk-line:#d4d7dc;--pk-line-soft:#e6e8ec;--pk-text:#111827;--pk-muted:#4b5563;--pk-accent:#0f6282;--pk-accent-bg:#eef7fa;--pk-on-accent:#ffffff;--pk-good:#166534;--pk-good-bg:#ecfdf3;--pk-warning:#92400e;--pk-warning-bg:#fef7ec;--pk-bad:#991b1b;--pk-bad-bg:#fef2f2;--pk-shadow:none;--pk-s0:#0f6282;--pk-s0-bg:#eef7fa;--pk-s1:#92400e;--pk-s1-bg:#fef7ec;--pk-s2:#5b21b6;--pk-s2-bg:#f5f3ff;--pk-s3:#166534;--pk-s3-bg:#ecfdf3;--pk-s4:#9d174d;--pk-s4-bg:#fdf2f8;--pk-s5:#4d5f1e;--pk-s5-bg:#f5f7ec;--pk-s6:#3730a3;--pk-s6-bg:#eef2ff;--pk-sans:ui-sans-serif,system-ui,sans-serif;--pk-mono:ui-monospace,SFMono-Regular,Menlo,monospace}*,*::before,*::after{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}#dezk-snap-html,#dezk-snap-body,#page{max-width:none;margin:0;padding:0;background:#ffffff;color:#111827;font:14px/1.55 var(--pk-sans)}';
   var SHADOW_OVERRIDES = '@media print{#page{max-width:none;padding:0;margin:0}.pk-flow-scroll,.pk-table-scroll{overflow:visible!important;max-height:none!important}.pk-flow svg{width:100%;max-width:100%;height:auto}.pk-jump-nav,.pk-search,.pk-tabs button[aria-selected=false],.pk-segmented-btn[aria-pressed=false]{display:none!important}h1,h2,h3,h4{break-after:avoid;page-break-after:avoid}.pk-flow,.pk-card,.pk-callout,.pk-chart,.pk-stat,.pk-table tr,figure{break-inside:avoid;page-break-inside:avoid}.pk-table thead{display:table-header-group}}';
   function readPageKitCss() {
     var link = document.getElementById('published-page-kit-css');
@@ -326,8 +328,22 @@
       var root = document.createElement('div');
       root.id = 'dezk-page-print-root';
       var shadow = root.attachShadow({mode: 'open'});
+      var inlinePageKit = readPageKitCss();
+      if (!inlinePageKit) {
+        var linkHref = document.getElementById('published-page-kit-css')?.getAttribute('href');
+        if (linkHref) {
+          var linkClone = document.createElement('link');
+          linkClone.rel = 'stylesheet';
+          linkClone.href = linkHref;
+          shadow.appendChild(linkClone);
+        }
+      }
       var shadowStyle = document.createElement('style');
-      shadowStyle.textContent = [readPageKitCss(), SHADOW_TOKENS, sanitizedCss.css, SHADOW_OVERRIDES].filter(Boolean).join('\n');
+      shadowStyle.textContent = [inlinePageKit, SHADOW_TOKENS, sanitizedCss.css, SHADOW_OVERRIDES].filter(Boolean).join('\n');
+      var snapHtml = document.createElement('div');
+      snapHtml.id = 'dezk-snap-html';
+      var snapBody = document.createElement('div');
+      snapBody.id = 'dezk-snap-body';
       var main = document.createElement('main');
       main.id = 'page';
       main.appendChild(sanitized.fragment);
@@ -341,8 +357,10 @@
         header.appendChild(h1);
         main.insertBefore(header, main.firstChild);
       }
+      snapBody.appendChild(main);
+      snapHtml.appendChild(snapBody);
       shadow.appendChild(shadowStyle);
-      shadow.appendChild(main);
+      shadow.appendChild(snapHtml);
       document.body.appendChild(root);
       if (snapTitle) document.title = snapTitle;
       document.documentElement.classList.add('printing-page');
