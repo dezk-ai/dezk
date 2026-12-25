@@ -9,6 +9,12 @@ import {useSlot} from '../slots';
 import {ACTIVITY_EVENT, turnActivity} from '../status-pills';
 import {running, turnState, type ChatTurn} from '../turn';
 import {setTurnActive} from '../turn-activity';
+import {
+  currentBotId,
+  isAdmittingRequest,
+  isBotAvailable,
+  isEpochActive,
+} from './machine';
 import {botNamesOf, runningOf, uuid, type ChatContext} from './types';
 
 async function uploadAttachments(
@@ -72,16 +78,21 @@ export function createSubmissionController(ctx: ChatContext) {
   async function stopRunning() {
     const owner = state.conversation;
     const turn = runningOf(state.lastTurns);
-    if (state.stopped || !owner || !turn) return;
-    await ctx.transport.request('cancel', {run: turn.run});
-    const turns = await ctx.ops.readHistory(owner);
-    if (!state.stopped && owner === state.conversation) render(turns);
+    if (state.machine.stopped || !owner || !turn) return;
+    state.dispatch({type: 'STOP_RUN_START'});
+    try {
+      await ctx.transport.request('cancel', {run: turn.run});
+      const turns = await ctx.ops.readHistory(owner);
+      if (!state.machine.stopped && owner === state.conversation) render(turns);
+    } finally {
+      state.dispatch({type: 'STOP_RUN_END'});
+    }
   }
 
   function render(read: Turn[] | null, fromCache = false) {
     if (!read) return;
     // A stored turn whose admission is still in flight is on its way, so it does not offer Send now.
-    const turns = read.map(turn => state.admitting.has(turn.request as string) ? {...turn, sending: true} : turn);
+    const turns = read.map(turn => isAdmittingRequest(state.machine, turn.request) ? {...turn, sending: true} : turn);
     state.lastTurns = turns;
     if (fromCache) {
       page.history.dataset.conversation = state.conversation || '';
@@ -108,7 +119,7 @@ export function createSubmissionController(ctx: ChatContext) {
         const owner = state.conversation;
         ctx.transport.request('cancel', {run})
           .then(() => ctx.ops.readHistory(owner))
-          .then(refreshed => { if (!state.stopped && state.conversation === owner) render(refreshed); })
+          .then(refreshed => { if (!state.machine.stopped && state.conversation === owner) render(refreshed); })
           .catch(exc => { closing.delete(run); failure(exc.message); });
       }
     }
@@ -130,24 +141,25 @@ export function createSubmissionController(ctx: ChatContext) {
       detail: last && running(last as Parameters<typeof running>[0])
         ? turnActivity((last as {actions?: {name?: unknown; type?: unknown; origin?: unknown}[]}).actions) : [],
     }));
-    if (last && state.currentBot) {
+    const activeBot = currentBotId(state.machine);
+    if (last && activeBot) {
       // A finished answer without the draft it replaced; a running or failed turn shows the text so far.
       const said = last.silent ? 'Nothing to report' : replyText(last as ChatTurn)
         || withoutSilentMarker(last as ChatTurn, (last.chunks as string[]).join(''));
       const line = (said.trim() || (last.text as string) || '')
         .replace(/\*\*|^#+ |\n#+ /g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
-      if (line && lastPreview.get(state.currentBot) !== line) {
-        lastPreview.set(state.currentBot, line);
-        storage.remember('preview.' + state.currentBot, line);
+      if (line && lastPreview.get(activeBot) !== line) {
+        lastPreview.set(activeBot, line);
+        storage.remember('preview.' + activeBot, line);
         ctx.ops.renderRail();
       }
     }
   }
 
   async function submitText(text: string, files: File[] = [], spoken = false): Promise<boolean> {
-    if (state.stopped || !state.conversation || !state.conversationBotAvailable) return false;
+    if (state.machine.stopped || !state.conversation || !isBotAvailable(state.machine)) return false;
     await ctx.ops.templateSkillsReady();
-    if (state.stopped || !state.conversation || !state.conversationBotAvailable) return false;
+    if (state.machine.stopped || !state.conversation || !isBotAvailable(state.machine)) return false;
     state.lastSentAt = Date.now();
     page.clearFailure();
     // ADR 0141: each file goes to the edge's spool first; the message carries
@@ -159,7 +171,9 @@ export function createSubmissionController(ctx: ChatContext) {
       if (state.pending && state.pending.text === text && state.pending.conversation === state.conversation && state.pendingFilesKey === key) {
         attachments = state.pending.attachments;
       } else {
-        const uploaded = await uploadAttachments(ctx, files, attachments);
+        state.dispatch({type: 'SUBMISSION_UPLOAD_START'});
+        const uploaded = await uploadAttachments(ctx, files, attachments)
+          .finally(() => state.dispatch({type: 'SUBMISSION_UPLOAD_END'}));
         if (!uploaded.ok) return false;
         attachments = uploaded.ids;
         state.pending = null;
@@ -176,10 +190,10 @@ export function createSubmissionController(ctx: ChatContext) {
       };
     }
     const submission = state.pending;
-    const attempt = state.epoch;
+    const attempt = state.machine.epoch;
     let optimisticApplied = false;
     const rollbackOptimistic = () => {
-      if (!optimisticApplied || attempt !== state.epoch || state.stopped) return;
+      if (!optimisticApplied || !isEpochActive(state.machine, attempt)) return;
       optimisticApplied = false;
       render(state.lastTurns.filter(turn => !(turn.request === submission.request && turn.sending)));
     };
@@ -190,7 +204,7 @@ export function createSubmissionController(ctx: ChatContext) {
       for (const turn of state.lastTurns) {
         if (['retired', 'canceled'].includes(turn.state as string) && turn.outcome === 'incomplete' && uuid(turn.run)) {
           await ctx.transport.request('cancel', {run: turn.run});
-          if (attempt !== state.epoch || state.stopped) return false;
+          if (!isEpochActive(state.machine, attempt)) return false;
         }
       }
       if (!files.length && !attachments?.length
@@ -201,7 +215,7 @@ export function createSubmissionController(ctx: ChatContext) {
           text: submission.text,
           ...(spoken ? {spoken: true as const} : {}),
         });
-        if (attempt !== state.epoch || state.stopped) return false;
+        if (!isEpochActive(state.machine, attempt)) return false;
         if (steered.steered) {
           state.pending = null;
           resumeSteeredReply(submission.conversation, steered.message, state.lastTurns as ChatTurn[], steered.sequence);
@@ -225,10 +239,10 @@ export function createSubmissionController(ctx: ChatContext) {
               const entry = {sequence: nextSeq, text: submission.text, ...(spoken ? {spoken: true} : {})};
               return {...turn, steering: [...prev, entry]};
             });
-            if (attempt === state.epoch && !state.stopped) render(optimistic);
+            if (isEpochActive(state.machine, attempt)) render(optimistic);
           }
           void ctx.ops.readHistory(submission.conversation).then(turns => {
-            if (attempt === state.epoch && !state.stopped) render(turns);
+            if (isEpochActive(state.machine, attempt)) render(turns);
           }).catch(() => {});
           return true;
         }
@@ -253,7 +267,7 @@ export function createSubmissionController(ctx: ChatContext) {
       }
       if (!await ctx.transport.submit(submission, attempt)) { rollbackOptimistic(); return false; }
       optimisticApplied = false;
-      if (attempt !== state.epoch || state.stopped) return false;
+      if (!isEpochActive(state.machine, attempt)) return false;
       state.pending = null;
       // An extension's page reads that had stopped after failures try once more.
       for (const entry of useSlot('page.read')) entry.hook?.({sent: true});
@@ -262,18 +276,18 @@ export function createSubmissionController(ctx: ChatContext) {
       // history read must not keep the shared composer busy after a bot switch.
       // The captured page and epoch still exclude replies for an older chat.
       void ctx.ops.readHistory(submission.conversation).then(turns => {
-        if (attempt === state.epoch && !state.stopped) render(turns);
+        if (isEpochActive(state.machine, attempt)) render(turns);
       }).catch(() => {
-        if (attempt === state.epoch && !state.stopped) status('Message saved. Reconnecting to history…');
+        if (isEpochActive(state.machine, attempt)) status('Message saved. Reconnecting to history…');
       });
-      return attempt === state.epoch && !state.stopped;
+      return isEpochActive(state.machine, attempt);
     } catch (exc) {
       rollbackOptimistic();
-      if (attempt === state.epoch && !state.stopped && (exc as ClientError).status === 404) {
+      if (isEpochActive(state.machine, attempt) && (exc as ClientError).status === 404) {
         await ctx.ops.showBot();
-        if (attempt !== state.epoch || state.stopped || !state.conversationBotAvailable) return false;
+        if (!isEpochActive(state.machine, attempt) || !isBotAvailable(state.machine)) return false;
       }
-      if (attempt === state.epoch && !state.stopped) {
+      if (isEpochActive(state.machine, attempt)) {
         failure((exc as Error).message + ' Send the same text again to retry this turn safely.');
       }
       return false;

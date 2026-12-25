@@ -1,5 +1,6 @@
 /* Initial session bootstrap: opening linked or remembered conversations with publication retry. */
 import {sleep, type ClientError} from '../client';
+import {isBotMissing, isStartupSuperseded} from './machine';
 import {
   DEAD_BOT_NOTICE,
   linkedConversation,
@@ -48,7 +49,7 @@ async function resolveStartupStep(
   const {state, storage, status, failure} = ctx;
   if (!uuid(targetState.id) && state.scope && uuid(storage.recall('bot')) && !state.botsLoaded) {
     await ctx.ops.refreshBots();
-    if (state.superseded || state.stopped || state.conversation) return 'stop';
+    if (isStartupSuperseded(state.machine) || state.machine.stopped || state.conversation) return 'stop';
     if (!state.botsLoaded) throw new Error('Agent choices are temporarily unavailable.');
   }
   // After a restart the authenticated list may answer 403 until the
@@ -57,17 +58,19 @@ async function resolveStartupStep(
   // another client opens the member's saved history.
   if (!uuid(targetState.id) && state.recent === null) {
     await ctx.ops.refreshConversations();
-    if (state.stopped || state.superseded || state.conversation) return 'stop';
+    if (state.machine.stopped || isStartupSuperseded(state.machine) || state.conversation) return 'stop';
     if (state.recent !== null) {
       await botsRead;
-      if (state.stopped || state.superseded || state.conversation) return 'stop';
+      if (state.machine.stopped || isStartupSuperseded(state.machine) || state.conversation) return 'stop';
       targetState.id = ctx.ops.openingContext();
     } else {
       if (attempt >= 120) {
+        state.dispatch({type: 'STARTUP_UNAVAILABLE'});
         status('Unavailable');
         failure('Chat history did not become available. Reload this page to try again.');
         return 'stop';
       }
+      state.dispatch({type: 'STARTUP_RETRYING'});
       status(attempt < 20 ? 'Connecting to your conversations…' : 'Still waiting for chat access…');
       if (attempt > 0 && attempt % 20 === 0) await ctx.transport.authorize();
       await sleep(1000);
@@ -79,17 +82,18 @@ async function resolveStartupStep(
   if (preferred) {
     // The general list is bounded; this bot's context may be outside it.
     target = await ctx.ops.refreshBotConversations(preferred.id);
-    if (state.stopped || state.superseded || state.conversation) return 'stop';
+    if (state.machine.stopped || isStartupSuperseded(state.machine) || state.conversation) return 'stop';
   }
   if (!uuid(target) && state.knownBots.length && state.knownBots.every(item => item.suspended)) {
     // Never start a conversation with a suspended bot.
+    state.dispatch({type: 'STARTUP_UNAVAILABLE'});
     status('Unavailable');
     failure(NO_LIVE_BOT);
     return 'stop';
   }
   if (!uuid(target)) {
     target = await ctx.transport.request<string>('ensure', preferred ? {bot: preferred.id} : {});
-    if (state.stopped || state.superseded || state.conversation) return 'stop'; // a choice opened meanwhile
+    if (state.machine.stopped || isStartupSuperseded(state.machine) || state.conversation) return 'stop'; // a choice opened meanwhile
   }
   await ctx.ops.open(target!);
   // A reload keeps the address's conversation. When its bot has since
@@ -97,20 +101,23 @@ async function resolveStartupStep(
   // "This bot is unavailable" (2026-10-11): open a live one instead.
   // A link the person followed still opens its history read-only,
   // on every reload of this tab too.
-  if (state.conversationBotMissing && !state.superseded && state.conversation === target
+  if (isBotMissing(state.machine) && !isStartupSuperseded(state.machine) && state.conversation === target
       && !targetState.followedLink && await ctx.ops.openLive(target!)) {
     targetState.notice = DEAD_BOT_NOTICE;
   }
-  if (targetState.notice && !state.stopped) failure(targetState.notice);
+  if (targetState.notice && !state.machine.stopped) failure(targetState.notice);
   if (!state.botsLoaded || !state.knownBots.length) void ctx.ops.refreshBots();
+  state.dispatch({type: 'STARTUP_READY'});
   return 'done';
 }
 
 export async function startChatSession(ctx: ChatContext): Promise<void> {
   const {state, storage, composer, status, failure} = ctx;
   composer.setAvailability({canCreate: false});
+  state.dispatch({type: 'STARTUP_AUTHORIZING'});
   try {
     await ctx.transport.authorize();
+    state.dispatch({type: 'STARTUP_LOADING'});
     // The rail does not wait for a conversation: a saved one still being
     // retried left it empty (2026-09-25).
     const botsRead = ctx.ops.refreshBots();
@@ -121,14 +128,14 @@ export async function startChatSession(ctx: ChatContext): Promise<void> {
     const targetState = await prepareStartupTarget(ctx, botsRead);
     // Enrollment is asynchronously published; retry only read/create,
     // never create a second user turn following an uncertain submit.
-    for (let i = 0; !state.stopped; i++) {
+    for (let i = 0; !state.machine.stopped; i++) {
       // Eligibility may still be pending on the first tries; the bots
       // list is read once the conversation itself has opened.
       // A link followed while these tries run (the hash changed and
       // hashchange opened it) wins over creating: without this, the
       // create that finally succeeded replaced the saved conversation
       // with an empty new one (2 of 10 restarts, 2026-09-16).
-      if (state.superseded) return;
+      if (isStartupSuperseded(state.machine)) return;
       const linked = linkedConversation();
       if (uuid(linked) && linked !== targetState.acceptedLink) {
         targetState.acceptedLink = linked;
@@ -143,7 +150,7 @@ export async function startChatSession(ctx: ChatContext): Promise<void> {
       } catch (exc) {
         const error = exc as ClientError;
         // A background refresh may have ended the login while this reply was pending.
-        if (state.superseded || state.stopped) return;
+        if (isStartupSuperseded(state.machine) || state.machine.stopped) return;
         if (uuid(targetState.id) && error.status === 404 && storage.missingLongEnough(targetState.id)) {
           // A saved link from before a restart names a conversation
           // this host never had. Say so, drop it, and start a new one
@@ -164,12 +171,14 @@ export async function startChatSession(ctx: ChatContext): Promise<void> {
           continue;
         }
         if (i >= 120) {
+          state.dispatch({type: 'STARTUP_UNAVAILABLE'});
           status('Unavailable');
           failure(!state.botsLoaded
             ? 'Agent choices did not become available. Reload this page to try again.'
             : 'Chat access did not become available. Reload this page to try again.');
           return;
         }
+        state.dispatch({type: 'STARTUP_RETRYING'});
         status(error.status === 404 && uuid(targetState.id) ? 'Opening your saved conversation…'
           : i < 20 ? 'Connecting to your conversations…' : 'Still waiting for chat access…');
         if (i > 0 && i % 20 === 0) await ctx.transport.authorize();
@@ -177,10 +186,11 @@ export async function startChatSession(ctx: ChatContext): Promise<void> {
       }
     }
   } catch (exc) {
-    if (state.stopped) return;
+    if (state.machine.stopped) return;
+    state.dispatch({type: 'STARTUP_UNAVAILABLE'});
     failure((exc as Error).message);
     status('Unavailable');
   } finally {
-    composer.setAvailability({canCreate: !state.stopped && !!state.token});
+    composer.setAvailability({canCreate: !state.machine.stopped && !!state.token});
   }
 }

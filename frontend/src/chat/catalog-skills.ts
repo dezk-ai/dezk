@@ -2,6 +2,7 @@
 import {TEMPLATES, templateInstructions, templateSkills} from '../bot-presets';
 import {CommandRefused} from '../chat-commands';
 import {post} from '../client';
+import {currentBotId} from './machine';
 import type {CatalogSkill, ChatContext} from './types';
 
 // How long this page keeps asking for a template skill the catalog does not offer yet.
@@ -106,7 +107,7 @@ export function createCatalogSkills(ctx: ChatContext) {
   const templateFirst = new Map<string, number>();
 
   function templateSelecting() {
-    const bot = state.knownBots.find(item => item.id === state.currentBot);
+    const bot = state.knownBots.find(item => item.id === currentBotId(state.machine));
     // A new agent counts before its first selection starts, because the list read that starts it can come later.
     return !templateStopped && !!page.templateSkills?.url && !!bot && !bot.shared && !bot.kind && !templateDone.has(bot.id)
       && TEMPLATES.some(item => templateInstructions(item) === bot.instructions);
@@ -114,11 +115,11 @@ export function createCatalogSkills(ctx: ChatContext) {
 
   async function templateSkillsReady() {
     // A message can go out before the list that names a new agent is read.
-    if (!state.knownBots.some(item => item.id === state.currentBot)) await ctx.ops.refreshBots();
+    if (!state.knownBots.some(item => item.id === currentBotId(state.machine))) await ctx.ops.refreshBots();
     if (!templateSelecting()) return;
     status('Setting up this agent’s skills…');
     const end = Date.now() + TEMPLATE_SEND_WAIT_MS;
-    while (!state.stopped && templateSelecting() && Date.now() < end) {
+    while (!state.machine.stopped && templateSelecting() && Date.now() < end) {
       await new Promise(resolve => setTimeout(resolve, 250));
     }
     status('');
@@ -126,7 +127,7 @@ export function createCatalogSkills(ctx: ChatContext) {
 
   async function applyTemplateSkills() {
     const url = page.templateSkills?.url;
-    if (!url || templateRun || state.stopped) return;
+    if (!url || templateRun || state.machine.stopped) return;
     const due = state.knownBots.flatMap(bot => {
       if (bot.shared || bot.kind || templateDone.has(bot.id)) return [];
       const template = TEMPLATES.find(item => templateInstructions(item) === bot.instructions);
@@ -166,19 +167,19 @@ export function createCatalogSkills(ctx: ChatContext) {
         if (waiting && Date.now() - first < TEMPLATE_WAIT_MS) {
           retryLater = true;
           retrySoon ||= Date.now() - first < TEMPLATE_SEND_WAIT_MS;
-          if (bot.id === state.currentBot && !state.stopped) void ctx.ops.refreshSkills(state.epoch);
+          if (bot.id === currentBotId(state.machine) && !state.machine.stopped) void ctx.ops.refreshSkills(state.machine.epoch);
           continue;
         }
         finished.push(bot.id);
         templateDone.add(bot.id);
-        if (bot.id === state.currentBot && !state.stopped) void ctx.ops.refreshSkills(state.epoch);
+        if (bot.id === currentBotId(state.machine) && !state.machine.stopped) void ctx.ops.refreshSkills(state.machine.epoch);
       }
     } catch {
       // Stop at a failed read or selection; what finished is still recorded.
       templateStopped = true;
     } finally {
       templateRun = false;
-      if (retryLater && !state.stopped) {
+      if (retryLater && !state.machine.stopped) {
         setTimeout(() => void applyTemplateSkills(), retrySoon ? TEMPLATE_RETRY_SOON_MS : TEMPLATE_RETRY_MS);
       }
     }

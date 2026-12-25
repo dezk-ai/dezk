@@ -9,6 +9,13 @@ import {forgetBotModel} from '../model-pill';
 import {rememberConversationAgent} from '../share-agent';
 import {PREFETCH_FRESH_MS, type BotLookup} from './cache';
 import {
+  currentBotId,
+  isBotAvailable,
+  isBotMissing,
+  isChoiceActive,
+  isEpochActive,
+} from './machine';
+import {
   botNamesOf,
   noteMove,
   SENT_HOLD_MS,
@@ -46,19 +53,20 @@ function showTitle(ctx: ChatContext): void {
 
 function renderRail(ctx: ChatContext, local: BotsLocal): void {
   const {state, storage} = ctx;
+  const activeBot = currentBotId(state.machine);
   // Other panels (the bot panel's Apps view) label items with bot names.
   // ADR 0209 phase 2: an assistant bot's reserved kind, for the page that relays its calls.
-  const running = state.currentBot && state.lastTurns.some(turn => ['queued', 'admitted', 'canceling'].includes(turn.state as string))
-    ? [state.currentBot] : [];
+  const running = activeBot && state.lastTurns.some(turn => ['queued', 'admitted', 'canceling'].includes(turn.state as string))
+    ? [activeBot] : [];
   // `running` also tells the assistant bot relay to look for calls often while an assistant turn runs.
   const detail = {
-    bots: state.stopped ? [] : state.knownBots.map(bot => ({
+    bots: state.machine.stopped ? [] : state.knownBots.map(bot => ({
       id: bot.id,
       name: bot.name,
       icon: bot.icon ?? null,
       ...(bot.kind ? {kind: bot.kind} : {}),
     })),
-    current: state.currentBot,
+    current: activeBot,
     running,
   };
   const prev = window.__platformBots;
@@ -75,11 +83,11 @@ function renderRail(ctx: ChatContext, local: BotsLocal): void {
   const named = (bot: string) =>
     state.recent?.find(item => item.bot === bot && item.renamed === true && typeof item.title === 'string')?.title;
   local.botsView?.update({
-    bots: state.stopped ? [] : state.knownBots,
-    current: state.currentBot,
+    bots: state.machine.stopped ? [] : state.knownBots,
+    current: activeBot,
     running,
     previews: Object.fromEntries(state.knownBots.map(bot => [bot.id, named(bot.id) || storage.recall('preview.' + bot.id) || ''])),
-    disabled: state.stopped,
+    disabled: state.machine.stopped,
   });
 }
 
@@ -88,7 +96,7 @@ async function refreshConversations(ctx: ChatContext, local: BotsLocal): Promise
   const serial = ++local.listRead;
   let items: unknown;
   try { items = await ctx.transport.request('conversations', {}); } catch { return; }
-  if (state.stopped || serial !== local.listRead || !Array.isArray(items)) return;
+  if (state.machine.stopped || serial !== local.listRead || !Array.isArray(items)) return;
   const now = Date.now();
   state.recent = (items as Recent[]).filter(item => uuid(item?.conversation));
   const seenBots = new Set<string>();
@@ -117,7 +125,7 @@ function refreshBotConversations(ctx: ChatContext, local: BotsLocal, bot: string
   let entry!: {rev: number; promise: Promise<string | null>};
   const promise = (async () => {
     const items = await ctx.transport.request('conversations', {bot});
-    if (state.stopped || !Array.isArray(items) || ctx.cache.getBotConversationRev(bot) !== rev) return null;
+    if (state.machine.stopped || !Array.isArray(items) || ctx.cache.getBotConversationRev(bot) !== rev) return null;
     const valid = (items as Recent[]).filter(item => uuid(item?.conversation) && item.bot === bot);
     state.recent = [...(state.recent || []).filter(item => item.bot !== bot), ...valid];
     const latest = valid[0]?.conversation || null;
@@ -136,17 +144,18 @@ function refreshBotConversations(ctx: ChatContext, local: BotsLocal, bot: string
 
 async function reconcileActive(ctx: ChatContext, local: BotsLocal): Promise<void> {
   const {state, composer} = ctx;
+  const activeBot = currentBotId(state.machine);
   // Not while the member is choosing another agent. `currentBot` still names the agent
   // they left until the new chat opens, and opening its active conversation then undid the choice.
-  if (state.stopped || !state.token || !state.currentBot || !state.conversation || local.activeRead
-      || state.selectingBot || state.selectedBot !== state.currentBot) return;
+  if (state.machine.stopped || !state.token || !activeBot || !state.conversation || local.activeRead
+      || state.machine.selectingBot || state.selectedBot !== activeBot) return;
   // A move never takes a draft, or a message the member just sent, away from them.
   if (state.pending || composer.hasDraft() || Date.now() - state.lastSentAt < SENT_HOLD_MS) return;
   local.activeRead = true;
-  const attempt = state.choice;
-  const bot = state.currentBot;
+  const attempt = state.machine.choice;
+  const bot = activeBot;
   const owner = state.conversation;
-  const moved = () => state.stopped || attempt !== state.choice || bot !== state.currentBot || owner !== state.conversation;
+  const moved = () => !isChoiceActive(state.machine, attempt) || bot !== currentBotId(state.machine) || owner !== state.conversation;
   try {
     const active = (await ctx.transport.activeContexts()).find(row => row.bot === bot);
     if (moved() || !active || active.conversation === owner) return;
@@ -154,7 +163,7 @@ async function reconcileActive(ctx: ChatContext, local: BotsLocal): Promise<void
     // so the open conversation's own agent decides. This check stays within that agent.
     const target = await ctx.transport.activeTarget(owner);
     if (moved() || target === owner) return;
-    state.superseded = true;
+    state.dispatch({type: 'STARTUP_SUPERSEDE'});
     state.pending = null;
     composer.showDraft('');
     noteMove('active-elsewhere', owner, target);
@@ -191,7 +200,7 @@ const openingContext = (ctx: ChatContext) => {
 async function makeGettingStarted(ctx: ChatContext, local: BotsLocal): Promise<void> {
   const {page, state} = ctx;
   const url = page.gettingStarted?.due ? page.gettingStarted.url : '';
-  if (!url || local.gettingStartedRun || state.stopped) return;
+  if (!url || local.gettingStartedRun || state.machine.stopped) return;
   local.gettingStartedRun = true;
   try {
     const response = await fetch(url, {
@@ -201,7 +210,7 @@ async function makeGettingStarted(ctx: ChatContext, local: BotsLocal): Promise<v
       body: '{}',
     });
     const value = response.ok && !response.redirected ? await response.json() : null;
-    if (value?.claimed !== true || state.stopped) return;
+    if (value?.claimed !== true || state.machine.stopped) return;
     await ctx.transport.request('bot_create', {
       name: GETTING_STARTED.name,
       instructions: GETTING_STARTED.instructions,
@@ -218,7 +227,7 @@ async function refreshBots(ctx: ChatContext, local: BotsLocal): Promise<void> {
   const serial = ++local.botRead;
   let bots: unknown;
   try { bots = await ctx.transport.request('bots', {}); } catch { return; }
-  if (state.stopped || serial !== local.botRead || !Array.isArray(bots)) return;
+  if (state.machine.stopped || serial !== local.botRead || !Array.isArray(bots)) return;
   // An assistant bot shows only while the shell offers the assistant bots; the edge lists one only then too.
   state.knownBots = (bots as Bot[]).filter(bot => page.assistantBots || !bot.kind);
   state.botsLoaded = true;
@@ -229,8 +238,9 @@ async function refreshBots(ctx: ChatContext, local: BotsLocal): Promise<void> {
   if (section && !section.classList.contains('drawer')) section.hidden = false;
   renderRail(ctx, local);
   // A rename shows in the header at once, not only once the bot is reopened (GUI sweep).
-  const shown = state.conversationBotAvailable ? state.knownBots.find(bot => bot.id === state.currentBot) : undefined;
-  if (shown && shown.name && (state.header.name !== null || state.conversationBotAvailable) && shown.name !== state.header.name) {
+  const activeBot = currentBotId(state.machine);
+  const shown = isBotAvailable(state.machine) ? state.knownBots.find(bot => bot.id === activeBot) : undefined;
+  if (shown && shown.name && (state.header.name !== null || isBotAvailable(state.machine)) && shown.name !== state.header.name) {
     state.header = {name: shown.name, caption: 'Cloud computer'};
     drawHeader();
   }
@@ -249,7 +259,7 @@ async function refreshBots(ctx: ChatContext, local: BotsLocal): Promise<void> {
 // moved on.
 async function openWithRetry(ctx: ChatContext, target: string, current: () => boolean): Promise<OpenRetryResult> {
   const {state, storage, status} = ctx;
-  for (let i = 0; !state.stopped && current(); i++) {
+  for (let i = 0; !state.machine.stopped && current(); i++) {
     try { await ctx.ops.open(target); return 'opened'; }
     catch (exc) {
       const error = exc as ClientError;
@@ -267,15 +277,14 @@ async function openWithRetry(ctx: ChatContext, target: string, current: () => bo
 
 async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promise<void> {
   const {page, state, storage, composer, failure} = ctx;
-  if (id === state.currentBot && state.conversation) return;
-  state.superseded = true;
-  const attempt = ++state.choice;
+  if (id === currentBotId(state.machine) && state.conversation) return;
+  const attempt = state.dispatch({type: 'BOT_CHOICE_START', botId: id}).choice;
   page.clearFailure();
   state.pending = null;
   state.selectedBot = id;
   const busy = (error: ClientError, tries: number) =>
     error.status === 503 && tries < 5 ? Math.min(2000, 500 * 2 ** tries) : null;
-  const going = () => !state.stopped && attempt === state.choice;
+  const going = () => isChoiceActive(state.machine, attempt);
   // Fast path: when we already know this agent's active conversation from this session,
   // open it immediately (instant cache hit if warm, 1 parallel RTT if cold) while
   // confirming the server's latest conversation for this agent in the background.
@@ -286,16 +295,16 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
     const bgRefresh = listFresh
       ? null
       : retry(() => refreshBotConversations(ctx, local, id), {delay: busy, active: going}).catch(() => null);
-    const result = await openWithRetry(ctx, known, () => attempt === state.choice);
-    if (state.stopped || attempt !== state.choice) return;
+    const result = await openWithRetry(ctx, known, () => attempt === state.machine.choice);
+    if (!isChoiceActive(state.machine, attempt)) return;
     if (result === 'missing') {
       storage.forget('missing.' + known);
       ctx.cache.deleteConversation(known);
       const latest = await (bgRefresh ?? retry(() => refreshBotConversations(ctx, local, id), {delay: busy, active: going}).catch(() => null));
-      if (state.stopped || attempt !== state.choice) return;
+      if (!isChoiceActive(state.machine, attempt)) return;
       if (uuid(latest) && latest !== known) {
-        const retryResult = await openWithRetry(ctx, latest, () => attempt === state.choice);
-        if (state.stopped || attempt !== state.choice) return;
+        const retryResult = await openWithRetry(ctx, latest, () => attempt === state.machine.choice);
+        if (!isChoiceActive(state.machine, attempt)) return;
         if (retryResult === 'missing') {
           storage.forget('missing.' + latest);
           ctx.cache.deleteConversation(latest);
@@ -310,7 +319,7 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
       failure('The remembered conversation with this agent is no longer available; a new one was started.');
       try {
         const created = await ctx.transport.request<string>('create', {bot: id});
-        if (state.stopped || attempt !== state.choice) return;
+        if (!isChoiceActive(state.machine, attempt)) return;
         if (uuid(created)) ctx.cache.setBotConversation(id, created);
         await ctx.ops.open(created);
       } catch (again) { if (going()) failure((again as Error).message); }
@@ -338,12 +347,12 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
   let latest: string | null;
   try { latest = await retry(() => refreshBotConversations(ctx, local, id), {delay: busy, active: going}); }
   catch (exc) { if (going()) failure((exc as Error).message); return; }
-  if (state.stopped || attempt !== state.choice) return;
+  if (!isChoiceActive(state.machine, attempt)) return;
   const saved = latest;
   if (!uuid(saved)) {
     try {
       const created = await retry(() => ctx.transport.request<string>('ensure', {bot: id}), {delay: busy, active: going});
-      if (state.stopped || attempt !== state.choice) return;
+      if (!isChoiceActive(state.machine, attempt)) return;
       if (uuid(created)) ctx.cache.setBotConversation(id, created);
       await ctx.ops.open(created);
       composer.focus();
@@ -357,7 +366,7 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
   // the pointer: while a restarted host is still publishing this login
   // it refuses every read, and forgetting on that refusal replaced the
   // bot's conversation with an empty one on each restart (2026-09-20).
-  const result = await openWithRetry(ctx, saved, () => attempt === state.choice);
+  const result = await openWithRetry(ctx, saved, () => attempt === state.machine.choice);
   if (result === 'missing') {
     storage.forget('missing.' + saved);
     ctx.cache.deleteConversation(saved);
@@ -375,7 +384,7 @@ async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promis
 
 function prefetchBot(ctx: ChatContext, id: string): void {
   const {state} = ctx;
-  if (state.stopped || !state.token || id === state.currentBot || state.selectingBot === id) return;
+  if (state.machine.stopped || !state.token || id === currentBotId(state.machine) || state.machine.selectingBot === id) return;
   const bot = state.knownBots.find(item => item.id === id);
   if (!bot || bot.suspended) return;
   const conv = ctx.cache.getBotConversation(id) || newestWith(ctx, id);
@@ -409,13 +418,13 @@ function prefetchBot(ctx: ChatContext, id: string): void {
   }
   const activeBotPromise = botPromise;
   void pagePromise.then(async data => {
-    if (state.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
+    if (state.machine.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
     const pages = new PageHistory(before => {
-      if (state.stopped || state.conversation !== conv) throw new DOMException('Conversation changed.', 'AbortError');
+      if (state.machine.stopped || state.conversation !== conv) throw new DOMException('Conversation changed.', 'AbortError');
       return ctx.transport.request('history_page', {conversation: conv, before, limit: 50});
     });
     await pages.snapshot(data);
-    if (state.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
+    if (state.machine.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
     let looked: BotLookup | null;
     try {
       looked = await activeBotPromise;
@@ -423,7 +432,7 @@ function prefetchBot(ctx: ChatContext, id: string): void {
       if ((err as ClientError)?.status === 404) ctx.cache.deleteConversation(conv);
       return;
     }
-    if (state.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
+    if (state.machine.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
     if (!looked) return;
     const current = ctx.cache.getConversation(conv);
     const lookedId = looked.bot || looked.id || null;
@@ -465,10 +474,10 @@ function fetchConversationBot(ctx: ChatContext, owner: string): Promise<BotLooku
 
 async function selectBot(ctx: ChatContext, local: BotsLocal, id: string): Promise<void> {
   const {state} = ctx;
-  if (state.stopped || state.selectingBot === id) return;
-  state.selectingBot = id;
+  if (state.machine.stopped || state.machine.selectingBot === id) return;
+  state.dispatch({type: 'BOT_SELECT_START', botId: id});
   try { await chooseBot(ctx, local, id); }
-  finally { if (state.selectingBot === id) state.selectingBot = null; }
+  finally { state.dispatch({type: 'BOT_SELECT_END', botId: id}); }
 }
 
 async function showBot(
@@ -479,21 +488,22 @@ async function showBot(
 ): Promise<void> {
   const {page, state, storage, composer, failure, drawHeader} = ctx;
   const owner = state.conversation;
-  const attempt = state.epoch;
+  const attempt = state.machine.epoch;
   clearTimeout(local.botRetry);
   try {
     const bot = await (prefetched ?? (owner ? fetchConversationBot(ctx, owner) : Promise.resolve(null)));
-    if (state.stopped || attempt !== state.epoch || !bot) return;
+    if (!isEpochActive(state.machine, attempt) || !bot) return;
     // The reply names the bot as ``bot`` (its version as ``bot_version``).
     const id = bot.bot || bot.id || null;
     const listedName = state.knownBots.find(item => item.id === id)?.name
       ?? (id ? null : state.knownBots.find(item => item.default)?.name ?? null);
     const resolvedName = bot.name || listedName;
     if (tries) { page.clearFailure(); composer.setAvailability({disabled: false}); }
-    state.conversationBotAvailable = true;
-    state.conversationBotMissing = false;
-    state.computerOnDemand = bot.computer_on_demand === true;
-    state.currentBot = id;
+    state.dispatch({
+      type: 'BOT_AVAILABLE',
+      botId: id,
+      computerOnDemand: bot.computer_on_demand === true,
+    });
     if (owner) {
       ctx.cache.patchConversation(owner, {
         botMeta: {bot: id, name: resolvedName ?? '', computerOnDemand: bot.computer_on_demand === true},
@@ -516,22 +526,23 @@ async function showBot(
     }
     renderRail(ctx, local);
   } catch (exc) {
-    if (attempt !== state.epoch || state.stopped) return;
-    state.conversationBotAvailable = false;
-    state.currentBot = null;
-    state.computerOnDemand = false;
-    state.conversationBotMissing = (exc as ClientError).status === 404;
-    if (state.conversationBotMissing && owner) ctx.cache.deleteConversation(owner);
+    if (!isEpochActive(state.machine, attempt)) return;
+    if ((exc as ClientError).status === 404) {
+      state.dispatch({type: 'BOT_MISSING'});
+      if (owner) ctx.cache.deleteConversation(owner);
+    } else {
+      state.dispatch({type: 'BOT_LOADING', hintBotId: null});
+    }
     state.header = {name: null, caption: 'Cloud computer'};
     drawHeader();
     composer.setAvailability({disabled: true});
-    if (state.conversationBotMissing || (exc as ClientError).signedOut) {
-      failure(state.conversationBotMissing ? UNAVAILABLE_BOT_MESSAGE : (exc as Error).message);
+    if (isBotMissing(state.machine) || (exc as ClientError).signedOut) {
+      failure(isBotMissing(state.machine) ? UNAVAILABLE_BOT_MESSAGE : (exc as Error).message);
       return;
     }
     failure('The agent for this conversation could not be checked. Trying again… Your saved history is retained.');
     local.botRetry = setTimeout(() => {
-      if (!state.stopped && attempt === state.epoch && state.conversation === owner) void showBot(ctx, local, tries + 1);
+      if (isEpochActive(state.machine, attempt) && state.conversation === owner) void showBot(ctx, local, tries + 1);
     }, Math.min(30_000, 1000 * 2 ** Math.min(tries, 5)));
   }
 }
@@ -555,9 +566,10 @@ export function createBotsController(ctx: ChatContext) {
     prefetch: (id: string) => prefetchBot(ctx, id),
     reset: (botId: string) => ctx.ops.resetBotContext(botId),
     mutate: async (action, payload) => {
-      if (state.stopped) throw new Error('Signed out.');
+      if (state.machine.stopped) throw new Error('Signed out.');
+      const activeBot = currentBotId(state.machine);
       const deletingOpen = action === 'bot_delete'
-        && (payload.bot === state.currentBot || payload.bot === state.selectedBot);
+        && (payload.bot === activeBot || payload.bot === state.selectedBot);
       const result = await ctx.transport.request(action, payload);
       // A deleted agent's model pick would keep one of the member's places for its own model.
       if (action === 'bot_delete' && typeof payload.bot === 'string') {
@@ -581,7 +593,7 @@ export function createBotsController(ctx: ChatContext) {
   setAgentLookup(async id => {
     const context = await ctx.transport.request('conversation_bot', {conversation: id}) as {bot: string | null};
     const listed = state.knownBots.find(item => context.bot ? item.id === context.bot : item.default === true);
-    return listed ? {name: listed.name, current: () => listed.id === state.currentBot} : null;
+    return listed ? {name: listed.name, current: () => listed.id === currentBotId(state.machine)} : null;
   });
 
   return {

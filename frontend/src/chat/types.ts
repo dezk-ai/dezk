@@ -11,6 +11,12 @@ import type {mountSkills, Skill} from '../skills';
 import {useSlot} from '../slots';
 import type {typingStart} from '../typing-start';
 import type {BotLookup, ChatCache} from './cache';
+import {
+  chatMachineReducer,
+  createChatMachineState,
+  type ChatMachineEvent,
+  type ChatMachineState,
+} from './machine';
 
 /** The chat edge reads that the page's reader offers in every edition (ADR 0178, 0228). `run_usage` gives the open
  * per-turn token and cost line. docs/editions.md (amendment of 2026-11-26): an extension's `page.read` entries add their own
@@ -177,24 +183,16 @@ export type ChatState = {
   pending: Pending | null;
   pendingFilesKey: string;
   stream: AbortController | null;
-  epoch: number;
-  stopped: boolean;
+  machine: ChatMachineState;
+  dispatch: (event: ChatMachineEvent) => ChatMachineState;
   windowSubscriptions: Map<string, WindowSubscription>;
-  resubscribing: boolean;
   lastStreamByteAt: number;
   lastHistoryAt: number;
-  reconciling: boolean;
   // The edge's proof of the state this page last read in full; a
   // reconnect that sends it skips the history read while nothing changed.
   resumeToken: string;
-  currentBot: string | null;
   knownBots: Bot[];
   botsLoaded: boolean;
-  conversationBotAvailable: boolean;
-  // ADR 0243: this agent's turn starts the computer at the first tool that needs it, so typing does not.
-  computerOnDemand: boolean;
-  // The open conversation's bot answered "not found": it was deleted, unshared or left.
-  conversationBotMissing: boolean;
   header: ChatHeader;
   lastWarmup: number;
   pages: PageHistory | null;
@@ -203,11 +201,7 @@ export type ChatState = {
   // The conversation pointers this browser keeps are filed under the signed-in
   // membership's opaque scope from /chat/authorize.
   scope: string;
-  // A choice the person made (a bot, a new conversation, a followed link) ends
-  // the start-up tries: they never open the saved conversation over it.
-  superseded: boolean;
-  // Requests the host has not yet answered, and the way out of waiting for the current one.
-  admitting: Set<string>;
+  // Way out of waiting for the current foreground admission after switching conversations.
   leaveSubmission: () => void;
   retried: string[] | undefined;
   // The conversation this page last wrote into the URL itself: its hashchange
@@ -219,14 +213,11 @@ export type ChatState = {
   // Null until the first list answers: the page cannot tell "none" from "not yet".
   recent: Recent[] | null;
   lastSentAt: number;
-  choice: number;
-  selectingBot: string | null;
-  followed: number;
 };
 
 export function createChatState(): ChatState {
   const now = Date.now();
-  return {
+  const state: ChatState = {
     drafts: new Map(),
     selectedBot: '',
     token: '',
@@ -234,38 +225,31 @@ export function createChatState(): ChatState {
     pending: null,
     pendingFilesKey: '',
     stream: null,
-    epoch: 0,
-    stopped: false,
+    machine: createChatMachineState(),
+    dispatch(event: ChatMachineEvent) {
+      state.machine = chatMachineReducer(state.machine, event);
+      return state.machine;
+    },
     windowSubscriptions: new Map(),
-    resubscribing: false,
     lastStreamByteAt: now,
     lastHistoryAt: now,
-    reconciling: false,
     resumeToken: '',
-    currentBot: null,
     knownBots: [],
     botsLoaded: false,
-    conversationBotAvailable: false,
-    computerOnDemand: false,
-    conversationBotMissing: false,
     header: {name: null, caption: 'Cloud computer'},
     lastWarmup: -Infinity,
     pages: null,
     lastTurns: [],
     railRunning: false,
     scope: '',
-    superseded: false,
-    admitting: new Set(),
     leaveSubmission: () => {},
     retried: undefined,
     routed: null,
     scheduleSignature: '',
     recent: null,
     lastSentAt: 0,
-    choice: 0,
-    selectingBot: null,
-    followed: 0,
   };
+  return state;
 }
 
 export type ChatStorage = {

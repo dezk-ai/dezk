@@ -11,6 +11,7 @@ import {RUN_STOP_EVENT} from '../run-strip';
 import {CONTINUE_TEXT} from '../text';
 import {failed, paused, type ChatTurn} from '../turn';
 import {appendNote, NOTES_OFF, NotesError, notesStartFailure} from '../workspace-notes';
+import {currentBotId, isBotAvailable, isEpochActive} from './machine';
 import {roomOpen, uuid, type ChatContext} from './types';
 
 function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): void {
@@ -53,10 +54,10 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
   });
 
   setReopener(async (bot, target) => {
-    if (state.stopped) return;
+    if (state.machine.stopped) return;
     await ctx.transport.request('reopen_conversation', {conversation: target});
     if (uuid(target)) ctx.cache.setBotConversation(bot, target);
-    if (bot === state.currentBot) { await ctx.ops.openWithRetry(target, () => !state.stopped); ctx.ops.renderRail(); }
+    if (bot === currentBotId(state.machine)) { await ctx.ops.openWithRetry(target, () => !state.machine.stopped); ctx.ops.renderRail(); }
     else await ctx.ops.selectBot(bot);
   });
 
@@ -75,7 +76,7 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
 
   // ADR 0204: the rail's search box and /search call this one action.
   setSearcher(async (query, cursor) => {
-    if (state.stopped) throw new SearchRefused('Search is not available here.');
+    if (state.machine.stopped) throw new SearchRefused('Search is not available here.');
     let found: {results?: unknown; cursor?: unknown};
     try { found = await ctx.transport.request('conversation_search', cursor ? {query, cursor} : {query}); }
     catch (exc) {
@@ -93,13 +94,13 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
 
   // ADR 0204: a result opens its conversation as the bot list does, then shows the matching turn.
   setResultOpener(async result => {
-    if (state.stopped) return;
+    if (state.machine.stopped) return;
     if (result.conversation !== state.conversation || roomOpen()) {
       const button = result.bot ? document.querySelector<HTMLButtonElement>(`#bot-list .bot-item[data-bot="${result.bot}"]`) : null;
       if (button && !button.disabled) button.click();
       else if (result.bot && state.knownBots.some(item => item.id === result.bot)) await ctx.ops.selectBot(result.bot);
-      else await ctx.ops.openWithRetry(result.conversation, () => !state.stopped);
-      for (let tries = 0; tries < 100 && !state.stopped && (state.conversation !== result.conversation || !state.pages); tries++) {
+      else await ctx.ops.openWithRetry(result.conversation, () => !state.machine.stopped);
+      for (let tries = 0; tries < 100 && !state.machine.stopped && (state.conversation !== result.conversation || !state.pages); tries++) {
         await sleep(100);
       }
       if (state.conversation !== result.conversation) {
@@ -109,7 +110,7 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
     if (document.getElementById('navigation-rail')?.closest('dialog[open]')) document.getElementById('close-navigation')?.click();
     if (!result.message) { composer.focus(); return; }
     const owner = state.conversation;
-    for (let tries = 0; tries < 80 && !state.stopped && owner === state.conversation; tries++) {
+    for (let tries = 0; tries < 80 && !state.machine.stopped && owner === state.conversation; tries++) {
       const turn = page.history.querySelector<HTMLElement>(`article.chat-turn[data-message="${result.message}"]`);
       if (turn) {
         turn.tabIndex = -1;
@@ -123,7 +124,7 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
       const oldest = active?.turns[0]?.cursor;
       if (active && active.before !== null && typeof result.turn === 'number' && typeof oldest === 'number' && result.turn < oldest) {
         await active.older();
-        if (!state.stopped && owner === state.conversation && active === state.pages) ctx.ops.render(active.turns);
+        if (!state.machine.stopped && owner === state.conversation && active === state.pages) ctx.ops.render(active.turns);
       } else await sleep(100);
     }
     if (owner === state.conversation) throw new SearchRefused('The conversation is open, but the matching message could not be shown.');
@@ -146,17 +147,17 @@ function registerNotesAndLearningCommands(ctx: ChatContext, usable: () => boolea
   // through the Files edge, with no model turn; /memory opens the notes beside the chat.
   // The /memory command and the Open notes control of a saved note's row.
   const openNotes = async () => {
-    const bot = state.currentBot;
-    if (state.stopped || !bot || roomOpen()) throw new CommandRefused('Open a conversation with your agent first.');
+    const bot = currentBotId(state.machine);
+    if (state.machine.stopped || !bot || roomOpen()) throw new CommandRefused('Open a conversation with your agent first.');
     if (!await computerStart.awake()) throw notesOff();
     openBeside({kind: 'notes', bot});
     return 'The notes of this agent are open.';
   };
 
   setCommandHandler('remember', async text => {
-    const bot = state.currentBot;
+    const bot = currentBotId(state.machine);
     const owner = state.conversation;
-    if (state.stopped || !bot || !owner || roomOpen()) throw new CommandRefused('Open a conversation with your agent first.');
+    if (state.machine.stopped || !bot || !owner || roomOpen()) throw new CommandRefused('Open a conversation with your agent first.');
     const shared = /^shared(?:\s|$)/.test(text);
     const note = shared ? text.slice(6).trim() : text;
     if (!note) throw new CommandRefused('Type /remember shared and what all your agents should remember.');
@@ -210,7 +211,7 @@ export function registerChatCommands(ctx: ChatContext): void {
 
   // ADR 0202: the commands whose controls this controller owns. Each calls the
   // function its control calls; the chat edge checks every request as before.
-  const usable = () => !state.stopped && !!state.conversation && state.conversationBotAvailable && !roomOpen();
+  const usable = () => !state.machine.stopped && !!state.conversation && isBotAvailable(state.machine) && !roomOpen();
 
   setCommandHandler('stop', () => {
     const last = state.lastTurns[state.lastTurns.length - 1];
@@ -232,7 +233,7 @@ export function registerChatCommands(ctx: ChatContext): void {
   });
 
   setCommandHandler('skills', async argument => {
-    if (state.stopped || !page.openSkills) throw new CommandRefused('Skills are not available here.');
+    if (state.machine.stopped || !page.openSkills) throw new CommandRefused('Skills are not available here.');
     const [word = '', ...rest] = argument.trim().split(/\s+/);
     const text = rest.join(' ');
     if (!word) {
@@ -251,27 +252,27 @@ export function registerChatCommands(ctx: ChatContext): void {
       throw new CommandRefused('Use /skills, /skills search text, /skills add name, or /skills remove name.');
     }
     if (!text) throw new CommandRefused(`Name the skill: /skills ${word} name.`);
-    const bot = state.currentBot;
-    const attempt = state.epoch;
+    const bot = currentBotId(state.machine);
+    const attempt = state.machine.epoch;
     if (!bot || !state.knownBots.some(item => item.id === bot && !item.shared)) {
       throw new CommandRefused('You can change the skills of your own agents only.');
     }
     if (word === 'remove') {
       await ctx.transport.request('bot_skill_catalog_remove', {bot, name: text});
-      if (!state.stopped && attempt === state.epoch) void ctx.ops.refreshSkills(attempt);
+      if (isEpochActive(state.machine, attempt)) void ctx.ops.refreshSkills(attempt);
       return done(`Removed ${text} from this agent.`);
     }
     const {skill, refused} = await ctx.ops.selectCatalogSkill(bot, text);
     if (!skill) throw new CommandRefused(`No Platform or Company skill is called ${text}. Find one with /skills search.`);
     if (refused) throw new CommandRefused(refused);
-    if (!state.stopped && attempt === state.epoch) void ctx.ops.refreshSkills(attempt);
+    if (isEpochActive(state.machine, attempt)) void ctx.ops.refreshSkills(attempt);
     return done(`Added ${skill.name} to this agent.`);
   });
 
   setCommandHandler('agent', async name => {
     const wanted = name.toLocaleLowerCase();
     const found = state.knownBots.filter(bot => (bot.name || '').trim().toLocaleLowerCase() === wanted);
-    if (state.stopped || found.length === 0) {
+    if (state.machine.stopped || found.length === 0) {
       throw new CommandRefused(`You have no agent called ${name}. Type /agent and the name of one of your agents.`);
     }
     if (found.length > 1) {
@@ -296,8 +297,8 @@ export function registerChatCommands(ctx: ChatContext): void {
 
   // /resume opens the list that the agent's ⋯ menu opens.
   setCommandHandler('resume', () => {
-    const bot = state.knownBots.find(item => item.id === state.currentBot);
-    if (state.stopped || !bot || roomOpen()) throw new CommandRefused('Open a conversation with your agent first.');
+    const bot = state.knownBots.find(item => item.id === currentBotId(state.machine));
+    if (state.machine.stopped || !bot || roomOpen()) throw new CommandRefused('Open a conversation with your agent first.');
     if (bot.kind || bot.suspended) throw new CommandRefused(`${bot.name} has no past conversations to reopen.`);
     window.dispatchEvent(new CustomEvent(PAST_EVENT, {detail: {bot: bot.id, name: bot.name}}));
     return done('');

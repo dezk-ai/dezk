@@ -4,6 +4,7 @@ import {knownPersonalSkills, subscribePersonalSkills, type PersonalSelection} fr
 import {readCatalogSkillText} from '../skill-pane';
 import {mountSkills, type PublicSearch, type Skill} from '../skills';
 import {createCatalogSkills} from './catalog-skills';
+import {currentBotId, isEpochActive} from './machine';
 import type {CatalogSkill, ChatContext, SkillsViewHandle} from './types';
 
 type CommandSkills = {
@@ -143,8 +144,8 @@ async function refreshSelectedSkills(
   const selection = ++local.selectedSkillRead;
   try {
     const items = await ctx.transport.request('bot_skills', {bot});
-    if (attempt === state.epoch && !state.stopped && serial === local.skillRead && selection === local.selectedSkillRead
-        && bot === state.currentBot) {
+    if (isEpochActive(state.machine, attempt) && serial === local.skillRead && selection === local.selectedSkillRead
+        && bot === currentBotId(state.machine)) {
       const list = Array.isArray(items) ? items as Skill[] : [];
       ctx.cache.patchBotSkills(bot, {selected: list, updatedAt: Date.now()});
       local.skillsView?.bot(bot, true, list);
@@ -152,7 +153,7 @@ async function refreshSelectedSkills(
       if (await repairSelections(local, bot, list)) void refreshSelectedSkills(ctx, local, attempt, bot, serial, showFailure, true);
       else {
         const updates = await skillUpdates(list, fresh);
-        if (attempt === state.epoch && !state.stopped && selection === local.selectedSkillRead && bot === state.currentBot) {
+        if (isEpochActive(state.machine, attempt) && selection === local.selectedSkillRead && bot === currentBotId(state.machine)) {
           local.skillUpdateTargets = updates;
           local.skillsView?.updates([...updates.keys()]);
           // The agent's Skills tab button says how many skills have a newer revision.
@@ -161,8 +162,8 @@ async function refreshSelectedSkills(
       }
     }
   } catch {
-    if (showFailure && attempt === state.epoch && !state.stopped && serial === local.skillRead
-        && selection === local.selectedSkillRead && bot === state.currentBot) {
+    if (showFailure && isEpochActive(state.machine, attempt) && serial === local.skillRead
+        && selection === local.selectedSkillRead && bot === currentBotId(state.machine)) {
       local.skillsView?.bot(bot, true, []);
     }
   }
@@ -181,7 +182,7 @@ async function refreshPersonalSelections(
   let items: unknown = null;
   let failed = false;
   try { items = await ctx.transport.request('bot_personal_skills', {bot}); } catch { items = null; failed = true; }
-  if (attempt !== state.epoch || state.stopped || serial !== local.skillRead || bot !== state.currentBot) return;
+  if (!isEpochActive(state.machine, attempt) || serial !== local.skillRead || bot !== currentBotId(state.machine)) return;
   const list = Array.isArray(items) ? items as PersonalSelection[] : [];
   if (Array.isArray(items)) ctx.cache.patchBotSkills(bot, {personal: list, updatedAt: Date.now()});
   local.skillsView?.personal(bot, failed ? null : list, failed);
@@ -212,7 +213,7 @@ async function refreshSkills(ctx: ChatContext, local: SkillsLocal, attempt: numb
   const {state} = ctx;
   const owner = state.conversation;
   const serial = ++local.skillRead;
-  const bot = state.currentBot || '';
+  const bot = currentBotId(state.machine) || '';
   const botOwned = !!bot && state.knownBots.some(item => item.id === bot && !item.shared);
   ++local.selectedSkillRead;
   const cachedConv = owner ? ctx.cache.getConversation(owner) : undefined;
@@ -222,12 +223,12 @@ async function refreshSkills(ctx: ChatContext, local: SkillsLocal, attempt: numb
   local.skillsView?.company([]);
   try {
     const items = await ctx.transport.request('skills', {conversation: owner});
-    if (attempt !== state.epoch || state.stopped || serial !== local.skillRead || !Array.isArray(items)) return;
+    if (!isEpochActive(state.machine, attempt) || serial !== local.skillRead || !Array.isArray(items)) return;
     if (owner) ctx.cache.patchConversation(owner, {attachedSkills: items as Skill[]});
     local.skillsView?.update(owner!, items as Skill[]);
     publishSkillCommands(local, {attached: items as Skill[]});
   } catch {
-    if (attempt === state.epoch && !state.stopped && serial === local.skillRead) {
+    if (isEpochActive(state.machine, attempt) && serial === local.skillRead) {
       local.skillsView?.update(owner!, null, 'Skills are temporarily unavailable. Reconnecting…');
     }
   }
@@ -245,7 +246,7 @@ async function updateAllSkills(ctx: ChatContext, local: SkillsLocal, bot: string
   const {state} = ctx;
   const refused: string[] = [];
   for (const name of [...local.skillUpdateTargets.keys()]) {
-    if (state.stopped || bot !== state.currentBot) break;
+    if (state.machine.stopped || bot !== currentBotId(state.machine)) break;
     try {
       const reason = await updateOneSkill(local, bot, name);
       if (reason) refused.push(name);
@@ -253,7 +254,7 @@ async function updateAllSkills(ctx: ChatContext, local: SkillsLocal, bot: string
       refused.push(name);
     }
   }
-  void refreshSelectedSkills(ctx, local, state.epoch, bot, local.skillRead, true, true);
+  void refreshSelectedSkills(ctx, local, state.machine.epoch, bot, local.skillRead, true, true);
   return refused;
 }
 
@@ -264,34 +265,34 @@ function mountSkillsPanel(ctx: ChatContext, local: SkillsLocal): SkillsViewHandl
   // After a personal selection changes in the drawer, wait for the refreshed
   // personal selection list before the toggle releases its busy state.
   const refreshAfter = async <T>(change: Promise<T>) => {
-    const attempt = state.epoch;
+    const attempt = state.machine.epoch;
     const value = await change;
-    if (!state.stopped && attempt === state.epoch) await refreshSkills(ctx, local, attempt);
+    if (isEpochActive(state.machine, attempt)) await refreshSkills(ctx, local, attempt);
     return value;
   };
 
   return mountSkills(page.skills, {
     remind: async (owner: string, name: string) => {
-      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
       await ctx.transport.request('skill_remind', {conversation: owner, request: crypto.randomUUID(), name});
     },
     detach: async (owner: string, name: string, source = '') => {
-      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
-      const attempt = state.epoch;
+      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.machine.epoch;
       // ADR 0202 note 2026-10-21: a personal skill that a skill command attached has its own action.
       await ctx.transport.request(source === 'personal' ? 'skill_personal_detach' : 'skill_detach', {conversation: owner, name});
-      if (!state.stopped && attempt === state.epoch) await refreshSkills(ctx, local, attempt);
+      if (isEpochActive(state.machine, attempt)) await refreshSkills(ctx, local, attempt);
     },
     selectForBot: async (bot: string, owner: string, name: string) => {
-      if (state.stopped || owner !== state.conversation || bot !== state.currentBot) throw new Error('Conversation changed.');
-      const attempt = state.epoch;
+      if (state.machine.stopped || owner !== state.conversation || bot !== currentBotId(state.machine)) throw new Error('Conversation changed.');
+      const attempt = state.machine.epoch;
       const result = await ctx.transport.request<{refused?: string}>('bot_skill_select', {bot, conversation: owner, name});
-      if (!state.stopped && attempt === state.epoch) await refreshSkills(ctx, local, attempt);
+      if (isEpochActive(state.machine, attempt)) await refreshSkills(ctx, local, attempt);
       return result;
     },
     removeFromBot: async (bot: string, name: string, source: string) => {
-      if (state.stopped || bot !== state.currentBot) throw new Error('Agent changed.');
-      const attempt = state.epoch;
+      if (state.machine.stopped || bot !== currentBotId(state.machine)) throw new Error('Agent changed.');
+      const attempt = state.machine.epoch;
       // ADR 0202: a personal row removes the selection only; the file stays on the computer.
       if (source === 'personal') await ctx.transport.request('bot_personal_remove', {bot, name});
       else {
@@ -300,7 +301,7 @@ function mountSkillsPanel(ctx: ChatContext, local: SkillsLocal): SkillsViewHandl
           {bot, name},
         );
       }
-      if (!state.stopped && attempt === state.epoch) await refreshSkills(ctx, local, attempt);
+      if (isEpochActive(state.machine, attempt)) await refreshSkills(ctx, local, attempt);
     },
     // ADR 0269: the switch uses the owner-checked action of /skills add.
     catalog: (query: string) => local.catalog.catalogSkills(query, true),
@@ -318,21 +319,21 @@ function mountSkillsPanel(ctx: ChatContext, local: SkillsLocal): SkillsViewHandl
     },
     skillText: readCatalogSkillText,
     addToBot: async (bot: string, name: string) => {
-      if (state.stopped || bot !== state.currentBot) throw new Error('Agent changed.');
-      const attempt = state.epoch;
+      if (state.machine.stopped || bot !== currentBotId(state.machine)) throw new Error('Agent changed.');
+      const attempt = state.machine.epoch;
       const {refused} = await local.catalog.selectCatalogSkill(bot, name);
-      if (!state.stopped && attempt === state.epoch) await refreshSkills(ctx, local, attempt);
+      if (isEpochActive(state.machine, attempt)) await refreshSkills(ctx, local, attempt);
       return refused ? {refused} : {};
     },
     updateSkill: async (bot: string, name: string) => {
       const refused = await updateOneSkill(local, bot, name);
       if (refused) throw new Error(refused);
-      void refreshSelectedSkills(ctx, local, state.epoch, bot, local.skillRead, true, true);
+      void refreshSelectedSkills(ctx, local, state.machine.epoch, bot, local.skillRead, true, true);
     },
     updateAllSkills: (bot: string) => updateAllSkills(ctx, local, bot),
     catalogSkillsOf: (bot: string) => state.knownBots.find(item => item.id === bot)?.catalog_skills === true,
     setCatalogSkills: async (bot: string, on: boolean) => {
-      if (state.stopped || bot !== state.currentBot) throw new Error('Agent changed.');
+      if (state.machine.stopped || bot !== currentBotId(state.machine)) throw new Error('Agent changed.');
       await ctx.transport.request('bot_catalog_skills', {bot, on});
       await ctx.ops.refreshBots();
     },
@@ -370,14 +371,14 @@ export function createSkillsController(ctx: ChatContext) {
 
   local.skillsView = mountSkillsPanel(ctx, local);
 
-  subscribePersonalSkills(() => { if (!state.stopped) publishSkillCommands(local, {}); });
+  subscribePersonalSkills(() => { if (!state.machine.stopped) publishSkillCommands(local, {}); });
 
   // The attach of a skill command: the content service checks the conversation and the bot owner.
   setSkillAttacher(async (name: string) => {
     const owner = state.conversation;
-    const bot = state.currentBot;
-    const attempt = state.epoch;
-    if (state.stopped || !owner || !bot || !state.knownBots.some(item => item.id === bot && !item.shared)) {
+    const bot = currentBotId(state.machine);
+    const attempt = state.machine.epoch;
+    if (state.machine.stopped || !owner || !bot || !state.knownBots.some(item => item.id === bot && !item.shared)) {
       throw new CommandRefused('Your skills can be attached only in a conversation with your own agent.');
     }
     const skill = (knownPersonalSkills() || []).find(item => item.name === name);
@@ -390,7 +391,7 @@ export function createSkillsController(ctx: ChatContext) {
     if (typeof result?.refused === 'string' && result.refused !== 'That skill is already attached to this conversation.') {
       throw new CommandRefused(`${result.refused} Nothing was sent.`);
     }
-    if (state.stopped || attempt !== state.epoch || owner !== state.conversation) {
+    if (!isEpochActive(state.machine, attempt) || owner !== state.conversation) {
       throw new CommandRefused('The conversation changed. Nothing was sent.');
     }
     void refreshSkills(ctx, local, attempt);
