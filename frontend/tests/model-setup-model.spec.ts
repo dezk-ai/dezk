@@ -68,7 +68,7 @@ test('registrationReducer guards async discovery by sequence and preserves touch
 
   // Start discovery seq 1, then invalidate by changing URL -> seq 1 response must be ignored.
   s = registrationReducer(s, {type: 'DISCOVERY_START', seq: 1});
-  expect(s.discovery).toEqual({kind: 'loading', seq: 1});
+  expect(s.discovery).toEqual({kind: 'loading', seq: 1, models: null, filter: ''});
   s = registrationReducer(s, {type: 'SET_URL', url: 'https://other.example/v1'});
   expect(s.discovery.kind).toBe('idle');
   expect(s.discovery.seq).toBeGreaterThan(1);
@@ -91,6 +91,15 @@ test('registrationReducer guards async discovery by sequence and preserves touch
     note: {text: 'Loaded 1 model', error: false},
   });
   expect(s.discovery.kind).toBe('loaded');
+  // Reloading discovery preserves previously loaded models while in flight.
+  const reloadSeq = s.discovery.seq + 1;
+  const reloading = registrationReducer(s, {type: 'DISCOVERY_START', seq: reloadSeq});
+  expect(reloading.discovery).toEqual({
+    kind: 'loading',
+    seq: reloadSeq,
+    models: [{id: 'm2', label: 'Server Model', context_tokens: 64000, max_output_tokens: 8000}],
+    filter: '',
+  });
   s = registrationReducer(s, {type: 'PICK_DISCOVERED', id: 'm2', bounds: setupFixture.bounds});
   expect(s.model).toBe('m2');
   expect(s.label).toBe('Custom Name');

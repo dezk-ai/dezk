@@ -15,7 +15,7 @@ import {
 
 export type DiscoveryState =
   | {kind: 'idle'; seq: number}
-  | {kind: 'loading'; seq: number}
+  | {kind: 'loading'; seq: number; models: DiscoveredModel[] | null; filter: string}
   | {kind: 'loaded'; seq: number; models: DiscoveredModel[]; filter: string; note: {text: string; error: boolean}}
   | {kind: 'failed'; seq: number; note: {text: string; error: boolean}};
 
@@ -52,7 +52,6 @@ export type RegistrationAction =
   | {type: 'SET_OUTPUT'; outputTokens: string}
   | {type: 'SET_DETAILS'; open: boolean}
   | {type: 'SET_KEY_CHOICE'; keyChoice: string}
-  | {type: 'DISCOVERY_INVALIDATE'}
   | {type: 'DISCOVERY_START'; seq: number}
   | {type: 'DISCOVERY_LOADED'; seq: number; models: DiscoveredModel[]; note: {text: string; error: boolean}}
   | {type: 'DISCOVERY_FAILED'; seq: number; note: {text: string; error: boolean}}
@@ -255,10 +254,15 @@ export function registrationReducer(state: RegistrationState, action: Registrati
         keyChoice: action.keyChoice,
         discovery: {kind: 'idle', seq: state.discovery.seq + 1},
       };
-    case 'DISCOVERY_INVALIDATE':
-      return {...state, discovery: {kind: 'idle', seq: state.discovery.seq + 1}};
-    case 'DISCOVERY_START':
-      return {...state, discovery: {kind: 'loading', seq: action.seq}};
+    case 'DISCOVERY_START': {
+      const models = state.discovery.kind === 'loaded' || state.discovery.kind === 'loading'
+        ? state.discovery.models
+        : null;
+      const filter = state.discovery.kind === 'loaded' || state.discovery.kind === 'loading'
+        ? state.discovery.filter
+        : '';
+      return {...state, discovery: {kind: 'loading', seq: action.seq, models, filter}};
+    }
     case 'DISCOVERY_LOADED':
       if (state.discovery.kind !== 'loading' || state.discovery.seq !== action.seq) return state;
       return {
@@ -290,8 +294,7 @@ export type EndpointCardAction =
   | {type: 'ASK_REMOVE'}
   | {type: 'CANCEL_REMOVE'}
   | {type: 'START_TEST'; test: 'connection' | 'model' | 'tune' | 'apply'}
-  | {type: 'CLEAR_TESTING'}
-  | {type: 'RESET'};
+  | {type: 'CLEAR_TESTING'};
 
 export const initialEndpointCardState: EndpointCardState = {removing: false, testing: ''};
 
@@ -305,9 +308,6 @@ export function endpointCardReducer(state: EndpointCardState, action: EndpointCa
       return {...state, testing: action.test};
     case 'CLEAR_TESTING':
       return state.testing ? {...state, testing: ''} : state;
-    case 'RESET':
-      if (!state.removing && !state.testing) return state;
-      return initialEndpointCardState;
   }
 }
 

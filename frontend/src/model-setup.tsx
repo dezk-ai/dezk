@@ -92,9 +92,9 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
   const discoverSeq=useRef(0);
   if(discovery.seq>discoverSeq.current)discoverSeq.current=discovery.seq;
   const discovering=discovery.kind==='loading';
-  const discovered=discovery.kind==='loaded'?discovery.models:null;
+  const discovered=discovery.kind==='loaded'||discovery.kind==='loading'?discovery.models:null;
   const discoverNote=discovery.kind==='loaded'||discovery.kind==='failed'?discovery.note:null;
-  const discoverFilter=discovery.kind==='loaded'?discovery.filter:'';
+  const discoverFilter=discovery.kind==='loaded'||discovery.kind==='loading'?discovery.filter:'';
   const validLimits=/^\d+$/.test(contextTokens) && /^\d+$/.test(outputTokens)
     && Number(contextTokens)>=data.bounds.context[0] && Number(contextTokens)<=data.bounds.context[1]
     && Number(outputTokens)>=data.bounds.output[0] && Number(outputTokens)<=data.bounds.output[1]
