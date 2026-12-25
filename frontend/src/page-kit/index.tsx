@@ -131,7 +131,9 @@ export function Freshness({asOf, stale, source}: {asOf: string; stale?: boolean;
   const when = new Date(asOf);
   const shown = Number.isNaN(when.getTime()) ? asOf : when.toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
   return <p className={`pk-freshness${stale ? ' pk-tone-warning' : ' pk-muted'}`}>
-    {stale ? 'Last good value from ' : 'Updated '}{shown}{source ? ` · ${source}` : ''}{stale ? ' · the latest read failed' : ''}
+    <span>{stale ? 'Last good value from ' : 'Updated '}{shown}{source || stale ? ',' : ''}</span>
+    {source && <span> {source}{stale ? ' —' : ''}</span>}
+    {stale && <span> latest read failed</span>}
   </p>;
 }
 
@@ -253,7 +255,7 @@ export function Button({variant = 'secondary', size = 'md', disabled = false, on
 }
 
 export type Series = {label: string; values: readonly number[]};
-type TipState = {x: number; y: number; text: string} | null;
+type TipState = {x: number; y: number; text: ReactNode} | null;
 const SERIES = 7;
 const HEIGHT = 240, LEFT = 52, BOTTOM = 28, TOP = 12, RIGHT = 12;
 
@@ -294,7 +296,6 @@ function Chart({labels, series, title, format = value => formatNumber(value), ki
   const [ref, width] = useWidth();
   const [hidden, toggle] = useHidden();
   const [tip, setTip] = useState<TipState>(null);
-  const areaId = useId().replace(/:/g, '');
   const visible = useMemo(() => series.map((item, at) => ({item, at})).filter(({at}) => !hidden.has(at)), [series, hidden]);
   const count = labels.length;
   const totals = labels.map((_, index) => visible.reduce((sum, {item}) => sum + (item.values[index] ?? 0), 0));
@@ -306,7 +307,6 @@ function Chart({labels, series, title, format = value => formatNumber(value), ki
   const x = (index: number) => LEFT + band * index + band / 2;
   const every = Math.max(1, Math.ceil(count / Math.max(1, Math.floor(plot / 72))));
   const summary = `${title ? title + ': ' : ''}${kind === 'bar' ? 'bar' : kind === 'area' ? 'area' : 'line'} chart of ${series.map(item => item.label).join(', ')} over ${count} ${count === 1 ? 'value' : 'values'}`;
-  const singleArea = kind === 'line' && visible.length === 1;
   const baseline = y(Math.max(low, Math.min(high, 0)));
   const stackedBases = useMemo(() => {
     if (!(kind === 'area' && stacked)) return null;
@@ -323,10 +323,6 @@ function Chart({labels, series, title, format = value => formatNumber(value), ki
     <div className="pk-chart-canvas" ref={ref}>
       <ChartTooltip tip={tip} width={width}/>
       <svg width={width} height={HEIGHT} role="img" aria-label={summary} onPointerLeave={() => setTip(null)}>
-      {singleArea && <defs><linearGradient id={`area-${areaId}`} x1="0" x2="0" y1="0" y2="1">
-        <stop offset="0%" stopColor={`var(--pk-s${visible[0].at % SERIES})`} stopOpacity="0.22"/>
-        <stop offset="100%" stopColor={`var(--pk-s${visible[0].at % SERIES})`} stopOpacity="0"/>
-      </linearGradient></defs>}
       {marks.map(mark => <g key={mark}>
         <line x1={LEFT} x2={width - RIGHT} y1={y(mark)} y2={y(mark)} className={mark === 0 ? 'pk-axis' : 'pk-grid'}/>
         <text x={LEFT - 6} y={y(mark)} dy="0.32em" textAnchor="end" className="pk-tick">{format(mark)}</text>
@@ -342,11 +338,12 @@ function Chart({labels, series, title, format = value => formatNumber(value), ki
           base = to;
           const left = x(index) - inner / 2 + (stacked ? 0 : each * slot);
           const barW = Math.max(1, each - 1), barY = Math.min(y(from), y(to)), barH = Math.abs(y(to) - y(from));
-          const tipText = `${label} · ${item.label}: ${format(value)}`;
+          const titleText = `${label} — ${item.label}: ${format(value)}`;
+          const tipNode = <>{label}: <strong>{item.label}</strong> {format(value)}</>;
           return <rect key={at} x={left} width={barW} y={barY} height={barH} rx={Math.min(3, barW / 2, barH / 2)}
             className={`pk-s${at % SERIES}`}
-            onPointerEnter={() => setTip({x: left + barW / 2, y: barY, text: tipText})}
-            onPointerLeave={() => setTip(null)}><title>{tipText}</title></rect>;
+            onPointerEnter={() => setTip({x: left + barW / 2, y: barY, text: tipNode})}
+            onPointerLeave={() => setTip(null)}><title>{titleText}</title></rect>;
         })}</g>;
       }) : visible.map(({item, at}, slot) => {
         const stack = stackedBases?.[slot];
@@ -359,17 +356,20 @@ function Chart({labels, series, title, format = value => formatNumber(value), ki
         }).filter(Boolean) as readonly (readonly [number, number, number, string, number])[];
         const topPoly = pts.map(([px, py]) => `${px},${py}`).join(' ');
         const bottomPoly = [...pts].reverse().map(([px, , , , by]) => `${px},${by}`).join(' ');
-        const areaPolygon = (singleArea || kind === 'area') && pts.length > 1 ? `${topPoly} ${bottomPoly}` : '';
+        const areaPolygon = kind === 'area' && pts.length > 1 ? `${topPoly} ${bottomPoly}` : '';
+        const markSize = pts.length === 1 ? 7 : count > 40 ? 4 : 6;
+        const half = markSize / 2;
         return <g key={at} className={`pk-line pk-s${at % SERIES}`}>
           {areaPolygon && <polygon points={areaPolygon}
-            fill={singleArea ? `url(#area-${areaId})` : `var(--pk-s${at % SERIES})`}
-            fillOpacity={singleArea ? undefined : stacked ? 0.28 : 0.16} stroke="none"/>}
+            fill={`var(--pk-s${at % SERIES})`}
+            fillOpacity={stacked ? 0.24 : 0.14} stroke="none"/>}
           <polyline fill="none" points={topPoly}/>
           {pts.map(([px, py, value, label], index) => {
-            const tipText = `${label} · ${item.label}: ${format(value)}`;
-            return <circle key={index} cx={px} cy={py} r={count > 40 ? 1.5 : 3.5}
-              onPointerEnter={() => setTip({x: px, y: py, text: tipText})}
-              onPointerLeave={() => setTip(null)}><title>{tipText}</title></circle>;
+            const titleText = `${label} — ${item.label}: ${format(value)}`;
+            const tipNode = <>{label}: <strong>{item.label}</strong> {format(value)}</>;
+            return <rect key={index} x={px - half} y={py - half} width={markSize} height={markSize}
+              onPointerEnter={() => setTip({x: px, y: py, text: tipNode})}
+              onPointerLeave={() => setTip(null)}><title>{titleText}</title></rect>;
           })}
         </g>;
       })}
@@ -459,7 +459,6 @@ export function DonutChart({items, title, centerLabel, centerValue, format = val
 export function Sparkline({values, tone, label, height = 32, format = value => formatNumber(value)}: {
   values: readonly number[]; tone?: Tone; label?: string; height?: number; format?: (value: number) => string;
 }) {
-  const id = useId().replace(/:/g, '');
   const clean = values.filter(Number.isFinite);
   const w = 120, h = Math.max(20, height), pad = 3;
   const [low, high] = span(clean);
@@ -471,17 +470,12 @@ export function Sparkline({values, tone, label, height = 32, format = value => f
   const color = tone === 'good' ? 'var(--pk-good)' : tone === 'warning' ? 'var(--pk-warning)'
     : tone === 'bad' ? 'var(--pk-bad)' : tone === 'neutral' ? 'var(--pk-muted)' : 'var(--pk-accent)';
   const line = pts.map(([px, py]) => `${px},${py}`).join(' ');
-  const area = pts.length > 1 ? `${line} ${pts.at(-1)![0]},${h} ${pts[0][0]},${h}` : '';
   const summary = clean.length
     ? `${label ? label + ': ' : ''}latest ${format(clean.at(-1)!)}, range ${format(Math.min(...clean))} to ${format(Math.max(...clean))}`
     : `${label ? label + ': ' : ''}no values`;
   return <svg className="pk-sparkline" width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={summary}>
-    <defs><linearGradient id={`spk-${id}`} x1="0" x2="0" y1="0" y2="1">
-      <stop offset="0%" stopColor={color} stopOpacity="0.26"/><stop offset="100%" stopColor={color} stopOpacity="0"/>
-    </linearGradient></defs>
-    {area && <polygon points={area} fill={`url(#spk-${id})`}/>}
-    {pts.length > 1 && <polyline fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" points={line}/>}
-    {pts.length > 0 && <circle cx={pts.at(-1)![0]} cy={pts.at(-1)![1]} r="2.5" fill={color}/>}
+    {pts.length > 1 && <polyline fill="none" stroke={color} strokeWidth="2" strokeLinecap="butt" strokeLinejoin="miter" points={line}/>}
+    {pts.length > 0 && <rect x={pts.at(-1)![0] - 2.5} y={pts.at(-1)![1] - 2.5} width="5" height="5" fill={color}/>}
     <title>{summary}</title>
   </svg>;
 }

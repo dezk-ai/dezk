@@ -8069,7 +8069,8 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   await page.getByRole('button', {name: 'Close the pane out/notes.md', exact: true}).click();
   await artifactsChip.click();
   const artifactsMenu = page.getByRole('menu', {name: 'Artifacts in this conversation'});
-  await expect(artifactsMenu).toContainText('Markdown · v3');
+  await expect(artifactsMenu).toContainText('Markdown');
+  await expect(artifactsMenu).toContainText('v3');
   await artifactsMenu.getByRole('menuitem', {name: /notes\.md/}).click();
   await expect(pane).toBeVisible();
   // ADR 0280: where the company lets members share, a shown artifact's card shares a frozen copy of its bytes.

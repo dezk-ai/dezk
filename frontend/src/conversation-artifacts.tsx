@@ -92,7 +92,7 @@ export function ConversationArtifacts() {
         if (at) { close(); return; }
         const bounds = button.current!.getBoundingClientRect();
         setAt({left: bounds.left, top: bounds.bottom + 4});
-      }}><span aria-hidden="true">◆</span> {items.length} artifact{items.length === 1 ? '' : 's'}</button>
+      }}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M8 2L14 5.5 8 9 2 5.5Z"/><path d="M2 8.5L8 12l6-3.5"/><path d="M2 11.5L8 15l6-3.5"/></svg> {items.length} artifact{items.length === 1 ? '' : 's'}</button>
     {at && createPortal(<div ref={box} id="agent-artifacts-menu" className="bot-row-menu bot-apps-menu agent-artifacts-menu"
       role="menu" aria-label="Artifacts in this conversation" style={at}
       onClick={event => event.stopPropagation()}
@@ -109,7 +109,7 @@ export function ConversationArtifacts() {
         <button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(); openArtifact(item); }}>
           <span className="artifact-menu-item">
             <span className="artifact-menu-title">{item.title}</span>
-            <span className="artifact-menu-meta muted small">{item.kindLabel}{item.versions > 1 ? ` · v${item.versions}` : ''}</span>
+            <span className="artifact-menu-meta muted small"><span>{item.kindLabel}</span>{item.versions > 1 && <span> v{item.versions}</span>}</span>
           </span>
         </button>
       </div>)}

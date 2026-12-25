@@ -1,7 +1,7 @@
 ---
 name: build-and-share-app
 description: "Use when the member asks to build a small web app or internal tool. Builds, tests, and requests a link for a workspace web app that company members or, if chosen, anyone can open."
-version: 1.1.12
+version: 1.1.13
 author: Agent Platform
 license: MIT
 metadata:
@@ -45,6 +45,7 @@ print(f"Stop: {result['error']}" if result.get("error") else result)
 ```
 
 If this fails, say that the helper could not be copied, and do not write a substitute.
+Keep the UI calm and restrained: use flat containers with crisp 1px borders, zero box-shadows or gradients, aligned form control heights, literal button labels, and no redundant helper copy.
 Keep a fixed cap on what visitors can store, as the helper's NOTE_LIMIT does; a public link lets anyone write.
 The helper is a starting point, not a claim that the requested app is complete.
 Keep state on the server in the project folder; never rely on cookies, localStorage, service workers, or the platform login.

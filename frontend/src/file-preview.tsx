@@ -416,8 +416,7 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
         {canShare && <button type="button" className="secondary small-button" aria-expanded={sharing} onClick={openShare}>Share</button>}
       </span>
     </header> : <header className="file-card-head">
-      <span className="file-card-icon" aria-hidden="true">{kind === PAGE ? '📊' : kind.startsWith('image/') ? '🖼' : kind.startsWith('video/') ? '🎞' : kind.startsWith('audio/') ? '🎵'
-        : kind === 'application/pdf' || officeKind(kind) ? '📄' : '📎'}</span>
+      <span className="file-card-icon" aria-hidden="true"><FileKindIcon kind={kind}/></span>
       <span className="file-card-name" title={name}>{caption}</span>
       <small className="muted">{[LABELS[kind] || (kind ? 'File' : ''), sizeLabel(size), version].filter(Boolean).join(' · ')}</small>
       <span className="file-card-actions">
@@ -443,6 +442,16 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
     {error && <p className="muted file-preview-note" role="status">{error} {signedOut ? <a href="/accounts/login/">Sign in</a> : 'You can try the download again.'}</p>}
     {download.message && <p className="muted file-preview-note" role="status" aria-live="polite">{download.message}</p>}
   </section>;
+}
+
+function FileKindIcon({kind}: {kind: string}) {
+  const stroke = {fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const};
+  if (kind === PAGE) return <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 13.5h11M4.5 11V7.5M8 11V4.5M11.5 11V6" {...stroke}/></svg>;
+  if (kind.startsWith('image/')) return <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2.5" y="3" width="11" height="10" rx="1.5" {...stroke}/><path d="M4.5 11l2.5-2.5 2 2 1.5-1.5 2 2" {...stroke}/></svg>;
+  if (kind.startsWith('video/')) return <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2" y="3.5" width="9" height="9" rx="1.5" {...stroke}/><path d="M11 6.5l3-1.5v6l-3-1.5z" {...stroke}/></svg>;
+  if (kind.startsWith('audio/')) return <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 11.5V4l6-1v7.5" {...stroke}/><circle cx="4.5" cy="11.5" r="1.5" {...stroke}/><circle cx="10.5" cy="10.5" r="1.5" {...stroke}/></svg>;
+  if (kind === 'application/pdf' || officeKind(kind)) return <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 2.5h5.5L12.5 5.5v8h-8.5z" {...stroke}/><path d="M9 2.5v3h3M5.5 8h5M5.5 10.5h3.5" {...stroke}/></svg>;
+  return <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 2.5h6l2.5 2.5v8.5h-8.5z" {...stroke}/><path d="M10 2.5V5h2.5" {...stroke}/></svg>;
 }
 
 /** ADR 0280: a shared file, in a company pane or on its public page: the chat's preview of the

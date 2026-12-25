@@ -10,9 +10,9 @@ import sqlite3
 NOTE_LIMIT = 1000
 
 PAGE = '''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Notes</title>
-<style>body{font:16px system-ui;max-width:48rem;margin:3rem auto;padding:1rem}button,input{font:inherit;padding:.6rem}li{margin:1rem 0}#status{min-height:1.5rem}</style>
-<h1>Notes</h1><p>Anyone with this app's link can read and edit these notes. It keeps at most 1,000.</p>
-<form id="form"><label>New note <input id="text" required maxlength="500"></label><button>Add</button></form>
+<style>:root{color-scheme:light dark;--line:#cbd5e1;--muted:#64748b}@media(prefers-color-scheme:dark){:root{--line:#334155;--muted:#94a3b8}}body{font:14px/1.5 system-ui,sans-serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem}h1{font-size:1.375rem;margin:0 0 .35rem}.note-lead{color:var(--muted);margin:0 0 1rem}#form{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:0 0 1rem}#form label{display:grid;gap:4px;font-size:.8125rem;color:var(--muted);flex:1 1 16rem}button,input{font:inherit;min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit}button{cursor:pointer}ul{list-style:none;padding:0;margin:0;border-top:1px solid var(--line)}li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:.6rem 0;border-bottom:1px solid var(--line)}#status{min-height:1.25rem;font-size:.8125rem;color:var(--muted)}</style>
+<h1>Notes</h1><p class="note-lead">Anyone with this app's link can read and edit these notes (limit 1,000).</p>
+<form id="form"><label>New note <input id="text" required maxlength="500"></label><button>Save note</button></form>
 <p id="status" role="status"></p><ul id="items"></ul>
 <script>
 const status=document.querySelector('#status');

@@ -7,7 +7,7 @@ Reference for the dashboard skill's build step and for later changes.
 For a snapshot, the folder has `page.tsx` (from the starter `page.tsx`) and `data.json`:
 one object with a `title`, an `asOf` ISO time with its offset, such as `2026-11-06T09:00:00-05:00`, and the values that the page shows.
 The starter reads `purpose`, `unit` and `items`, a list of `{id, name, group, value, note}`; give these, or change `page.tsx` to read only the fields that you write.
-The page must show that it is a snapshot, and its date, as the starter does.
+The page must state clearly when it is a snapshot and show its date with `Freshness`.
 
 For a page that stays current, the folder has `page.tsx` (from `dashboard.tsx`) and `dashboard.json`, with these fields:
 
@@ -44,6 +44,13 @@ These props are not the props of other chart or UI libraries:
 
 Use React state for what the member changes on the page, such as a tab, a filter, a slider, or clicking a `FlowDiagram` node to drive a detail `Card`.
 Add a chart only when the data has a time or a category to compare.
+
+## Visual craft and restraint
+
+- Keep cards and sections flat with clean spacing rather than nesting bordered containers inside cards or adding decorative drop shadows.
+- Omit generic `Snapshot` or `Active` status badges and zero-count/total vanity `Stat` tiles unless the member asked for counts or an item differs from normal (`Warning`, `Stale`, `Error`).
+- Align numeric table columns to `'end'`, keep one concept per cell or metric, and separate metadata items with spacing rather than `' · '` string concatenation.
+- Reserve semantic colour tones (`good`, `warning`, `bad`) for genuine thresholds and exceptions, and verify the page reads cleanly in both light/dark themes and print view.
 
 ## Interactive visual explainers and custom diagrams
 

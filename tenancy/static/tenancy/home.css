@@ -890,6 +890,7 @@ body:is(.assistant-open) #status-pills{display:none}
 .file-card-artifact{border-radius:8px;background:var(--panel)}
 .pane-artifact-list{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
 .file-card-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.file-card-icon{display:inline-flex;align-items:center;color:var(--muted);flex:none}
 .file-card-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40ch}
 .file-card-actions{display:flex;gap:6px;margin-left:auto}
 .file-card-actions button{padding:4px 10px;font-size:0.8125rem}
