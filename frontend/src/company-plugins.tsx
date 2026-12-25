@@ -67,11 +67,15 @@ function PluginCard({row, data, csrf}: {row: Row; data: PluginSnapshot; csrf: st
   </li>;
 }
 
-export function mountCompanyPlugins(container: HTMLElement, data: PluginSnapshot, csrf: string) {
-  const root = createRoot(container);
-  root.render(<div className="catalog"><h2>Plugins</h2>
+export function CompanyPluginsView({data, csrf}: {data: PluginSnapshot; csrf: string}) {
+  return <div className="catalog"><h2>Plugins</h2>
     <ul className="catalog-list">{data.rows.length ? data.rows.map(row => <PluginCard key={row.name} row={row} data={data} csrf={csrf}/>) : <li className="muted">No company plugins yet.</li>}</ul>
     <AddForm data={data} csrf={csrf}/>
-  </div>);
+  </div>;
+}
+
+export function mountCompanyPlugins(container: HTMLElement, data: PluginSnapshot, csrf: string) {
+  const root = createRoot(container);
+  root.render(<CompanyPluginsView data={data} csrf={csrf}/>);
   return {clear() { root.render(null); }};
 }

@@ -14,8 +14,8 @@ export function ModelAccess({csrf}:{csrf:string}){
   const value=await response.json();if(live&&Array.isArray(value.choices))load(value);
  }).catch(error=>{if(live)setError(error.message||'Model security restrictions could not be loaded.');});return()=>{live=false;};},[]);
  if(!policy)return error?<p role="alert">{error}</p>:null;
- return <section className="security-card" id="model-access" aria-labelledby="model-access-title"><h2 id="model-access-title">Model access restrictions</h2>
-  <p className="muted small">Company administrators configure models. These security restrictions limit their selections and group assignments.</p>
+ return <section className="security-card" id="model-access" aria-labelledby="model-access-title"><div className="security-card-head"><h2 id="model-access-title">Model access restrictions</h2>
+  <p className="muted small">Company administrators configure models. These security restrictions limit their selections and group assignments.</p></div>
   <form ref={form} onSubmit={async event=>{event.preventDefault();if(busy)return;setBusy(true);setError('');setNotice('');section?.clear();try{
    const response=await fetch('/company/model-access',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRFToken':csrf,Accept:'application/json'},body:JSON.stringify({expected_revision:policy.revision,allowed_models:restrictModels?models:null,allowed_origins:restrictOrigins?origins.split('\n').map(value=>value.trim()).filter(Boolean):null})});
    if(response.redirected||!response.headers.get('Content-Type')?.includes('application/json'))throw new Error('Sign in again, then review these restrictions again.');

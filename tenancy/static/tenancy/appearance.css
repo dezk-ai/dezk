@@ -2516,8 +2516,8 @@ button.console-product:disabled { cursor: default; opacity: 1; }
 .account-menu { position: absolute; z-index: 60; top: calc(100% + 6px); right: 0; display: flex; flex-direction: column; min-width: 220px; padding: 6px;
   border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: 0 10px 28px #0006; }
 .account-menu > button, .account-menu > a, .account-menu-signout > button { display: block; box-sizing: border-box; width: 100%; text-decoration: none; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent;
-  color: var(--text); text-align: left; font: inherit; font-size: 0.875rem; cursor: pointer; }
-.account-menu > :is(button, a):is(:hover, :focus-visible), .account-menu-signout > button:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--text) 9%, transparent); }
+  color: var(--text); text-align: left; font: inherit; font-size: 0.875rem; cursor: pointer; transition: background-color 110ms ease, color 110ms ease; }
+.account-menu > :is(button, a):is(:hover, :focus-visible), .account-menu-signout > button:is(:hover, :focus-visible) { background: var(--surface-hover); color: var(--text); filter: none; }
 .account-menu-signout { margin: 4px 0 0; padding: 4px 0 0; border-top: 1px solid var(--line-soft); }
 .account-menu-email { padding: 6px 10px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (min-width: 701px) {
@@ -4764,7 +4764,7 @@ html[data-theme="light"] :is(#agent-settings.agent-modal, #panel) {
 }
 html[data-theme="daylight"] :is(#agent-settings.agent-modal, #panel) {
   --agent-chevron-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23515d6c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  --agent-search-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23515d6c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3C/svg%3E");
+  --agent-search-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23515d6c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
 }
 html[data-theme="paper"] :is(#agent-settings.agent-modal, #panel) {
   --agent-chevron-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2362594c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
@@ -5404,6 +5404,154 @@ html[data-theme="contrast"] #chat-bots.create-agent-modal .template:focus-visibl
   #chat-bots.create-agent-modal #bot-create.create-agent-submit { min-height: 44px; width: 100%; justify-content: center; }
   #chat-bots.create-agent-modal .create-agent-foot-note { display: none; }
 }
+
+/* Embedded Admin/People page polish (#settings.drawer.page). */
+#console-top[data-over-modal] { z-index: 65; }
+#settings.drawer.page .admin-main { min-width: 0; max-width: 1080px; margin: 0 auto; padding: 20px 28px 36px; }
+#settings.drawer.page .admin-page-head { display: flex; align-items: center; gap: 8px; margin: 0 0 18px; }
+#settings.drawer.page .admin-page-head h3 { margin: 0; font-size: 1.25rem; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; }
+#settings.drawer.page .admin-page-head h3:focus { outline: none; }
+#settings.drawer.page .admin-page-head h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+#settings.drawer.page .tab-panel { padding-top: 0; min-width: 0; }
+#settings.drawer.page :is(.settings-notice, .admin-main > .notice) { margin: 0 0 14px; }
+#settings.drawer.page .network-sections { position: static; background: var(--panel); margin: 0 0 18px; padding: 4px 0 8px; border-bottom: 1px solid var(--line-soft); }
+#settings.drawer.page .connector-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#settings.drawer.page .info-tip-bubble { max-width: min(260px, calc(100vw - 64px)); }
+html[data-theme="contrast"] :is(#settings.drawer.page .admin-page-head h3, #account.account-modal .account-row, #account.account-modal > .account-modal-close):focus-visible { outline-width: 3px; }
+html[data-theme="contrast"] #account.account-modal .account-row:focus-visible { outline-offset: -3px; }
+html[data-theme="contrast"] #account.account-modal .account-search { border-color: var(--line); }
+html[data-theme="contrast"] #account.account-modal .account-search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Shared compact inner tab bars inside Admin panels (Network, extensions). */
+#settings.drawer.page .tab-panel .tabs { gap: 4px; border-bottom: 0; }
+#settings.drawer.page .tab-panel .tab { min-height: 28px; height: auto; padding: 4px 10px; line-height: 1.2; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 0.75rem; font-weight: 500; box-shadow: none; }
+#settings.drawer.page .tab-panel .tab:hover:not(.active, [aria-selected="true"]) { background: var(--surface-hover); color: var(--text); }
+#settings.drawer.page .tab-panel .tab.active,
+#settings.drawer.page .tab-panel .tab[aria-selected="true"] { border-color: var(--run); color: var(--run); box-shadow: none; }
+
+/* Neutralize home.css .drawer ul / .drawer li list corruption across Admin tabs. */
+#settings.drawer.page .setup-list > li.setup-step { padding: 9px 0; border-bottom: 0; }
+#settings.drawer.page .groups-list li { padding: 0; border-bottom: 0; }
+#settings.drawer.page :is(.company-pending-list, .security-history, .security-rows) > li { border-bottom: 0; }
+#settings.drawer.page :is(.admin-help, .network-help, .review-model-unavailable, .activity-notice) ul { list-style: disc; padding-left: 18px; margin: 0; }
+#settings.drawer.page :is(.admin-help, .network-help, .review-model-unavailable, .activity-notice) ul > li { padding: 0; border-bottom: 0; }
+#settings.drawer.page .activity-notice ul { display: grid; gap: 5px; font-size: 0.8rem; line-height: 1.4; color: var(--muted); }
+#settings.drawer.page .catalog-list > li.muted { padding: 4px 0; border-bottom: 0; }
+#settings.drawer.page .catalog-card > ul.muted { list-style: disc; padding-left: 18px; margin: 4px 0 8px; }
+#settings.drawer.page .catalog-card > ul.muted > li { padding: 2px 0; border-bottom: 0; }
+
+/* Unified card/panel radii, fieldsets, and compact utility button sizing inside Admin. */
+#settings.drawer.page :is(.overview-card, .setup-todos, .company-person, .company-pending-list, .company-role-help, .company-computer-size, .company-invite, .groups-list, .group-card, .model-provider-card, .model-page-toolbar, .model-bulk-tune, .connector.connection-provider, .catalog-card, .catalog-editor, .network-rule-card, .network-help, .admin-help, .activity-settings-panel, .security-sections, .security-card) { border-radius: 10px; }
+#settings.drawer.page :is(.connector-tile, .setup-go, .activity-settings-fixed, .activity-settings-preview .activity-notice, .managed-ai-inline-status, .model-connection, .catalog-connection) { border-radius: 6px; }
+#settings.drawer.page .connector.connection-provider { border-color: var(--line); }
+#settings.drawer.page :is(button.small-button, button.small) { min-height: 30px; padding: 5px 11px; font-size: 0.75rem; line-height: 1.3; }
+#settings.drawer.page fieldset:not(.voice-settings-form, .voice-settings-choices, .regulated-options, .group-section) { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 12px 0; min-width: 0; }
+#settings.drawer.page fieldset:not(.voice-settings-form, .voice-settings-choices, .regulated-options, .group-section) > legend { padding: 0 6px; font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+#settings.drawer.page #settings-security-tab #model-access fieldset { border: 0; padding: 0; margin: 0; }
+#settings.drawer.page .managed-ai-inline-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--line); background: var(--surface); }
+
+/* Overview, People, Groups, Models, Voice, Connectors, Skills, Activity, Security */
+#settings.drawer.page .overview-head { margin-top: 0; }
+#settings.drawer.page .overview-head h2 { font-size: 1.125rem; font-weight: 600; }
+#settings.drawer.page .company-people > h3:first-child { display: none; }
+#settings.drawer.page .company-person { padding: 0; overflow: hidden; }
+#settings.drawer.page .company-person-summary { padding: 12px 14px; flex-wrap: wrap; row-gap: 4px; }
+#settings.drawer.page .company-person-summary:hover { background: var(--surface-hover); filter: none; }
+#settings.drawer.page .company-person-details { margin-top: 0; padding: 12px 14px 14px; }
+#settings.drawer.page :is(.company-computer-size, .company-invite) { border: 1px solid var(--line); padding: 12px 14px; margin: 12px 0; }
+#settings.drawer.page .company-computer-size h4 { margin: 0 0 6px; font-size: 0.875rem; font-weight: 600; }
+#settings.drawer.page .company-people-filters { gap: 10px 12px; }
+#settings.drawer.page .company-people-filters label { margin: 0 0 6px; }
+#settings.drawer.page .groups-layout { grid-template-columns: 204px minmax(0, 1fr); gap: 16px; }
+#settings.drawer.page .groups-list { top: 68px; max-height: min(560px, calc(100dvh - 180px)); overflow-y: auto; }
+#settings.drawer.page .group-choices { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+#settings.drawer.page #new-group { min-height: 28px; padding: 4px 10px; font-size: 0.75rem; white-space: nowrap; }
+#settings.drawer.page .company-review { border-top: 1px solid var(--line); padding: 18px 0; margin-top: 10px; }
+#settings.drawer.page .company-review > h3 { margin: 0 0 8px; }
+#settings.drawer.page .review-row { margin: 10px 0; }
+#settings.drawer.page .review-row > p { margin: 0 0 6px; }
+#settings.drawer.page :is(.review-model-form, .company-review form) > button[type="submit"] { margin-top: 12px; }
+#settings.drawer.page .model-access-help { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 0 0 14px; }
+#settings.drawer.page .model-access-help > p { margin: 0; flex: 1 1 260px; color: var(--muted); font-size: 0.8125rem; }
+#settings.drawer.page .voice-settings-form label { margin: 6px 0 0; }
+#settings.drawer.page .voice-settings-form label:first-child { margin-top: 0; }
+#settings.drawer.page .voice-settings label.check { margin: 0; }
+#settings.drawer.page .tool-row select.tool-effect { width: auto; max-width: 100%; min-height: 30px; padding: 4px 28px 4px 8px; font-size: 0.75rem; }
+#settings.drawer.page :is(.admin-help, .network-help) > summary { margin: 0; }
+#settings.drawer.page .connector-catalog label[for="catalog-search"] { margin-top: 14px; }
+#settings.drawer.page .admin-skills-manage { margin: 0 0 16px; }
+#settings.drawer.page .admin-external-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
+#settings.drawer.page .admin-external-link::after { content: "↗"; margin-left: 0.25em; text-decoration: none; display: inline-block; }
+#settings.drawer.page #settings-skills-tab .catalog > h2 { margin: 0 0 10px; font-size: 0.9375rem; font-weight: 600; }
+#settings.drawer.page .activity-settings-status:empty { margin: 0; min-height: 0; height: 0; overflow: hidden; }
+#settings.drawer.page .activity-settings-panel:not([data-has-status]) .activity-settings-row:last-of-type { border-bottom: 0; }
+#settings.drawer.page .activity-settings-preview .activity-notice { border: 1px solid var(--line); padding: 10px 12px; background: var(--surface); }
+#settings.drawer.page label.activity-retention { margin: 0; }
+#settings.drawer.page .activity-settings-people { color: var(--accent); }
+#settings.drawer.page .activity-settings-people:hover { text-decoration: underline; text-underline-offset: 2px; }
+#settings.drawer.page .activity-settings-switch input,
+#settings.drawer.page .activity-settings-switch input::after { border-radius: 999px !important; }
+#settings.drawer.page #settings-security-tab .security-card a:not(.security-section-row) { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+@media (min-width: 1100px) {
+  #settings.drawer.page .activity-settings { grid-template-columns: minmax(0, 1fr) minmax(220px, 265px); gap: 12px; }
+  #settings.drawer.page .activity-settings-main { gap: 12px; }
+}
+@media (min-width: 701px) and (max-width: 900px) {
+  #account.account-modal .account-pane { grid-template-columns: 204px minmax(0, 1fr); }
+  #account.account-modal .account-main { padding: 22px 24px 28px; }
+}
+@media (max-width: 1080px) {
+  #settings.drawer.page .groups-layout { grid-template-columns: minmax(0, 1fr); }
+  #settings.drawer.page .groups-list { position: static; max-height: none; }
+  #settings.drawer.page .company-people-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  #settings.drawer.page .admin-main { padding: 14px 16px max(24px, env(safe-area-inset-bottom)); }
+  #settings.drawer.page .admin-page-head h3 { font-size: 1.0625rem; }
+  #settings.drawer.page .tab-panel .tab { min-height: 36px; }
+  #settings.drawer.page :is(button.small-button, button.small, #new-group, .security-section-head button) { min-height: 38px; padding: 7px 12px; font-size: 0.8125rem; }
+  #settings.drawer.page .activity-settings-fixed { justify-self: start; width: fit-content; }
+  #settings.drawer.page :is(.activity-settings-people, .admin-external-link) { display: inline-flex; align-items: center; min-height: 32px; }
+  #settings.drawer.page .company-person-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "id status chev" "role status chev"; align-items: center; gap: 3px 10px; }
+  #settings.drawer.page .company-person-identity { grid-area: id; }
+  #settings.drawer.page .company-person-role { grid-area: role; }
+  #settings.drawer.page .company-member-status { grid-area: status; font-size: 0.75rem; color: var(--muted); }
+  #settings.drawer.page .company-person-summary > [aria-hidden="true"] { grid-area: chev; align-self: center; }
+}
+
+/* Uniform 1px card borders (remove thick colorful left borders inside embedded Admin & Computer panel). */
+#settings.drawer.page :is(.setup-todos, .setup-todos.setup-complete) { border-left: 1px solid var(--line); }
+#settings.drawer.page .model-provider-card[data-provider="dezk-managed-ai"] { border-left: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); }
+#settings.drawer.page :is(.catalog-result, .catalog-test) { border: 1px solid var(--line); border-radius: 8px; }
+#settings.drawer.page :is(.catalog-result, .catalog-test).is-ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+#settings.drawer.page :is(.catalog-result, .catalog-test).is-failed { border-color: var(--danger); }
+#settings.drawer.page .model-choice-warning { border: 1px solid var(--line); border-radius: 8px; }
+#settings.drawer.page .model-choice-warning.is-failed { border-color: var(--danger); }
+#settings.drawer.page .tool-review-notice { border: 1px solid color-mix(in srgb, var(--alert-warning) 45%, var(--line)); border-radius: 8px; }
+#settings.drawer.page .voice-test-error { border: 1px solid var(--danger); border-radius: 8px; }
+:is(.vm-recovery-confirm, .vm-recovery-outcome:not(.idle)) { border: 1px solid var(--line); border-radius: 8px; }
+.vm-recovery-outcome.failure { border-color: var(--fail); }
+
+/* Embedded Shared (#apps) and Activity (#activity) polish (uniform 1px borders). */
+#apps.drawer.page .shared-toolbar { margin: 0 0 18px; }
+#apps.drawer.page .shared-toolbar .tabs { gap: 6px; border: 0; }
+#apps.drawer.page .shared-toolbar .tab { padding: 5px 12px; border: 1px solid transparent; border-radius: 999px !important; background: transparent; color: var(--muted); font-size: 0.8125rem; font-weight: 500; }
+#apps.drawer.page .shared-toolbar .tab:hover:not(.active) { background: var(--surface-hover); color: var(--text); }
+#apps.drawer.page .shared-toolbar .tab:is(.active, [aria-selected="true"]) { background: var(--surface-active); border-color: var(--line); color: var(--text); font-weight: 600; box-shadow: none; }
+#apps.drawer.page .shared-search { padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px !important; background: var(--surface); color: var(--text); }
+#apps.drawer.page .shared-search:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+#apps.drawer.page .shared-notice { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+#apps.drawer.page .shared-card { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); }
+#apps.drawer.page .shared-section[data-accent] .shared-card { border-left: 1px solid var(--line); }
+#apps.drawer.page .shared-menu > summary { border-radius: 8px !important; }
+#activity.drawer.page .activity-attention { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+#activity.drawer.page .activity-person-head { border-radius: 8px; }
+#activity.drawer.page :is(.activity-switch button, .activity-range button) { border-radius: 8px !important; }
+@media (max-width: 700px) {
+  #apps.drawer.page .shared-search { font-size: max(1rem, 16px); flex: 1 1 100%; width: 100%; margin: 0; }
+  #apps.drawer.page .shared-toolbar .tab { min-height: 44px; }
+}
+
 
 /* Computer right sidebar redesign: generous padding, clear card hierarchy, readable copy. */
 #app > #panel > .panel-top {
@@ -6260,6 +6408,41 @@ html[data-theme="contrast"] #app > #panel :is(#expand-screen, .panel-hide, .desk
   #app > #panel #manage-computer > summary {
     min-height: 44px;
   }
+}
+
+
+/* Admin page: treat badges as exceptions only; routine states and metadata render as plain text. */
+#settings.drawer.page :is(.security-status .pill.ok, .security-status .pill.neutral, .company-controls .pill.ok) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+#settings.drawer.page :is(.security-status .pill.ok, .company-controls .pill.ok) {
+  color: var(--ok, var(--success));
+}
+#settings.drawer.page .security-status .pill.neutral {
+  color: var(--muted);
+}
+#settings.drawer.page .security-status .pill.warn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--stale, var(--warn)) 45%, var(--line));
+  background: color-mix(in srgb, var(--stale, var(--warn)) 14%, var(--panel));
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+#settings.drawer.page .setup-tag:not(.setup-tag-required, .setup-tag-partial) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-weight: 400;
+  color: var(--faint);
 }
 
 

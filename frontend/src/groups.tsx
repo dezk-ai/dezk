@@ -193,7 +193,7 @@ function GroupEditor({group,data,csrf,creating=false,onCancel}: {group: Group; d
         <div className="group-choices">{data.model_choices.map(choice=><label className={'check'+(choice.unavailable?' unavailable':'')} key={choice.key} title={choice.unavailable||undefined}><input type="checkbox" name="allowed_models" value={choice.key} disabled={inherit||(!!choice.unavailable&&!allowed.has(choice.key))} checked={!inherit&&allowed.has(choice.key)} onChange={event=>{setAllowed(toggle(allowed,choice.key,event.target.checked));if(!event.target.checked&&defaultModel===choice.key)setDefaultModel('');}}/> {choice.label}{choice.unavailable&&<span className="muted small"> · {choice.unavailable.toLowerCase()}</span>}</label>)}</div>
         <label htmlFor={`group-default-${id}`}>Default model</label><select id={`group-default-${id}`} name="default_model" value={defaultModel} onChange={event=>setDefaultModel(event.target.value)}><option value="">Inherit company default</option>{data.model_choices.filter(choice=>inherit||allowed.has(choice.key)).map(choice=><option key={choice.key} value={choice.key} disabled={!!choice.unavailable&&choice.key!==defaultModel}>{choice.label}{choice.unavailable?' — not served here':''}</option>)}</select>
       </fieldset>
-      <fieldset className="group-section" disabled={!canSecurity}><legend>Automated review</legend>{!data.review_model?.selected ? <p className="muted small">Automated review is not active because no review model is selected. Choose one in the company’s <a href="#company-review-title">Automated review</a> section after the groups, then set group review here.</p> : <><p className="muted small">A group can only make review stricter than the company baseline. A member in several groups gets the strictest setting.</p>
+      <fieldset className="group-section" disabled={!canSecurity}><legend>Automated review</legend>{!data.review_model?.selected ? <p className="muted small">Automated review is not active because no review model is selected. Choose one in the company’s <a href="#company-review-title" onClick={event=>{event.preventDefault();document.getElementById('company-review-title')?.scrollIntoView({block:'start'});}}>Automated review</a> section after the groups, then set group review here.</p> : <><p className="muted small">A group can only make review stricter than the company baseline. A member in several groups gets the strictest setting.</p>
         {data.review_classes.map(key=><div className="review-row" key={key}><label htmlFor={`group-review-${key}-${id}`}>{reviewTitle(key)}</label>
           <select id={`group-review-${key}-${id}`} name={`review_${key}`} value={review[key]} onChange={event=>setReview({...review,[key]:event.target.value})}>
             <option value="inherit">Company baseline</option>{REVIEW_MODES.filter(mode=>mode.value!=='off').map(mode=><option key={mode.value} value={mode.value}>{mode.label}</option>)}</select></div>)}</>}
@@ -249,7 +249,7 @@ function EffectiveSettings({data}: {data: GroupsSnapshot}) {
 }
 
 const SELECTED='ap.admin.group';
-function Groups({data,csrf}: {data:GroupsSnapshot;csrf:string}) {
+export function Groups({data,csrf}: {data:GroupsSnapshot;csrf:string}) {
   const sorted=useMemo(()=>[...data.groups].sort((a,b)=>a.name.localeCompare(b.name)),[data.groups]);
   // The chosen group survives the save's page reload in this tab only.
   const [selected,setSelected]=useState<string>(()=>{let saved='';try{saved=sessionStorage.getItem(SELECTED)||'';}catch(_){saved='';}

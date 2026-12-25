@@ -50,6 +50,8 @@ export type Offered = Partial<Record<SlotName, string[]>>;
 const registered: SlotEntry[] = [];
 let sorted: Map<SlotName, SlotEntry[]> | null = null;
 let offered: Offered | null = null;
+const cachedSlots = new Map<SlotName, SlotEntry[]>();
+const EMPTY_SLOTS: SlotEntry[] = [];
 
 /** Add the entries of an extension. Call it once, when the extension module loads, before the first read. */
 export function register(entries: SlotEntry[]): void {
@@ -59,6 +61,7 @@ export function register(entries: SlotEntry[]): void {
       throw new Error(`The slot ${entry.slot} has a malformed or repeated entry.`);
     registered.push(entry);
   }
+  cachedSlots.clear();
 }
 
 function bySlot(): Map<SlotName, SlotEntry[]> {
@@ -73,12 +76,18 @@ function bySlot(): Map<SlotName, SlotEntry[]> {
 /** Record the identifiers that the server offers. The page calls it once, before it renders. */
 export function offerSlots(value: Offered | null | undefined): void {
   offered = value ?? {};
+  cachedSlots.clear();
 }
 
 /** The offered entries of a slot, in order. The list does not change after the page renders. */
 export function useSlot(name: SlotName): SlotEntry[] {
+  const cached = cachedSlots.get(name);
+  if (cached) return cached;
   const ids = offered?.[name];
-  return ids ? (bySlot().get(name) ?? []).filter(entry => ids.includes(entry.id)) : [];
+  if (!ids) return EMPTY_SLOTS;
+  const result = (bySlot().get(name) ?? []).filter(entry => ids.includes(entry.id));
+  cachedSlots.set(name, result);
+  return result;
 }
 
 /** The registered entries of a slot, offered or not. It is only for data that grants nothing: a route name (route.ts),

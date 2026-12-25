@@ -143,7 +143,15 @@ export const Account = memo(function Account({data, csrf, open = true, page, set
       <div className="account-mobile-head"><h2>Account</h2></div>
       <label className="account-search">
         <NavIcon name="search"/>
-        <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search settings" aria-label="Search settings" autoComplete="off"/>
+        <input type="search" value={query} onChange={event => setQuery(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && query) {
+              event.preventDefault();
+              event.stopPropagation();
+              setQuery('');
+            }
+          }}
+          placeholder="Search settings" aria-label="Search settings" autoComplete="off"/>
       </label>
       <div className="account-nav-scroll" role="navigation" aria-label="Account settings">
         {renderNavGroup('preferences', 'Preferences', preferenceItems, true)}

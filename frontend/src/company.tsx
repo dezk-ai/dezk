@@ -1,6 +1,6 @@
 import {createRoot} from 'react-dom/client';
 import {ConfirmButton} from './confirm';
-import {Fragment, useState, type ReactNode} from 'react';
+import {Fragment, memo, useMemo, useState, type ReactNode} from 'react';
 import {Csrf} from './form-fields';
 import {RoleSetEditor,OwnershipEditor,InvitationRoles,roleHelpEntries,unassignedRoles} from './company_roles';
 import {savedStamp} from './time';
@@ -43,7 +43,7 @@ export type CompanySnapshot = {company: string; viewer: string; email: string; r
   model: OverviewModel | null; connectors: OverviewConnector[] | null; network: {saved_at: string} | null;
   people: PeopleSnapshot | null; computer_size: string; logo?: string; logo_manage?: string};
 
-/** Open the Admin drawer's Security tab when it is there; the link is the fallback.
+/** Open the Admin modal's Security tab when it is there; the link is the fallback.
  * The tab then opens the section holding the card the link names. */
 function openSecurity(event: {preventDefault: () => void; currentTarget: HTMLAnchorElement}) {
   const tab = document.querySelector<HTMLElement>('[data-tab="settings-security-tab"]');
@@ -53,7 +53,7 @@ function openSecurity(event: {preventDefault: () => void; currentTarget: HTMLAnc
   const card = new URL(event.currentTarget.href, location.href).hash.slice(1);
   if (card) window.dispatchEvent(new CustomEvent('security-open-card', {detail: card}));
 }
-/** A link that opens another tab of the same Admin drawer; the route is the fallback. */
+/** A link that opens another tab of the same Admin modal; the route is the fallback. */
 function TabLink({tab, children, label}: {tab: string; children: string; label: string}) {
   return <a className="overview-manage" href={`#drawer=settings&tab=${tab}`} aria-label={label} onClick={event => {
     const button = document.querySelector<HTMLElement>(`[data-tab="settings-${tab}-tab"]`);
@@ -63,7 +63,7 @@ function TabLink({tab, children, label}: {tab: string; children: string; label: 
     button.focus();
   }}>{children}</a>;
 }
-/** Follow a setup step's link inside the Admin drawer; the link is the fallback. */
+/** Follow a setup step's link inside the Admin modal; the link is the fallback. */
 function openStep(event: React.MouseEvent<HTMLAnchorElement>, step: SetupStep) {
   if (step.security) { openSecurity(event); return; }
   const tab = new URLSearchParams(step.href.slice(1)).get('tab');
@@ -86,7 +86,7 @@ function Card({id, title, action, children}: {id: string; title: string; action?
 function Fact({label, children, id}: {label: string; children: ReactNode; id?: string}) {
   return <div><dt>{label}</dt><dd id={id}>{children}</dd></div>;
 }
-function Overview({data}: {data: CompanySnapshot}) {
+export function Overview({data}: {data: CompanySnapshot}) {
   const networkParts = useSlot('company.card').filter(entry => !!(entry.data as Partial<CompanyNetworkPart> | undefined)?.network);
   const logo = data.logo
     ? <img className="overview-logo" src={data.logo} alt={`${data.company} logo`}/>
@@ -210,7 +210,7 @@ function DeleteMember({person, action, csrf}: {person: Person; action: string; c
     </div>
   </form>;
 }
-function MemberCard({person, data, csrf,expanded,onToggle}: {person: Person; data: PeopleSnapshot; csrf: string;expanded:boolean;onToggle:()=>void}) {
+const MemberCard = memo(function MemberCard({person, data, csrf,expanded,onToggle}: {person: Person; data: PeopleSnapshot; csrf: string;expanded:boolean;onToggle:()=>void}) {
   return <li id={`person-${person.id}`} className="company-person" data-status={person.status_value}>
     <button type="button" className="company-person-summary" aria-expanded={expanded} aria-controls={`person-details-${person.id}`} onClick={onToggle}>
       <span className="company-person-identity"><strong>{person.name}</strong>{person.email && person.email !== person.name && <span className="muted small">{person.email}</span>}</span>
@@ -251,7 +251,7 @@ function MemberCard({person, data, csrf,expanded,onToggle}: {person: Person; dat
     {data.can_manage_sizes!==false&&<SizeForm person={person} data={data} csrf={csrf}/>}
     </div>}
   </li>;
-}
+});
 // What each role opens, as tenancy/views.py and the role sets grant it. docs/editions.md (amendment of 2026-11-26): an
 // extension adds the help of its roles as `role.help` entries (company_roles.tsx) and the text of a separate grant.
 function roleHelp(extra: [string, string][]): [string, string][] {
@@ -298,7 +298,9 @@ function PendingInvitations({rows, action, csrf}: {rows: Pending[]; action?: str
   </section>;
 }
 
-function People({data, csrf}: {data: PeopleSnapshot; csrf: string}) {
+const nameCollator = new Intl.Collator(undefined, {sensitivity: 'base', numeric: true});
+
+export function People({data, csrf}: {data: PeopleSnapshot; csrf: string}) {
   const invite = useSlot('people.panel');
   const invitePart = (place: InvitePanel['place']) => invite.map(entry => entry.render?.({place, data} satisfies InvitePanel)).find(Boolean) ?? null;
   const requested = new URLSearchParams(location.search).get('computer_member');
@@ -307,11 +309,21 @@ function People({data, csrf}: {data: PeopleSnapshot; csrf: string}) {
   const [status, setStatus] = useState('all');
   const [role,setRole]=useState('all');const [group,setGroup]=useState('all');const [sort,setSort]=useState('az');
   const [page,setPage]=useState(0);const [expanded,setExpanded]=useState<string|null>(target?.id || null);
-  const needle = query.trim().toLocaleLowerCase();
-  const rows = data.rows.filter(person => (status === 'all' || person.status_value === status) &&
-    (role==='all'||person.roles.includes(role))&&(group==='all'||person.teams.includes(group))&&
-    [person.name, person.email, person.role, ...person.teams].join(' ').toLocaleLowerCase().includes(needle))
-    .sort((a,b)=>(sort==='za'?-1:1)*(a.name.localeCompare(b.name,undefined,{sensitivity:'base',numeric:true})||a.email.localeCompare(b.email)||a.id.localeCompare(b.id)));
+  const statusOptions = useMemo(
+    () => [...new Map(data.rows.map(row => [row.status_value, row.status])).entries()],
+    [data.rows],
+  );
+  const groupOptions = useMemo(
+    () => [...new Set(data.rows.flatMap(row => row.teams))].sort((a, b) => a.localeCompare(b)),
+    [data.rows],
+  );
+  const rows = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase();
+    return data.rows.filter(person => (status === 'all' || person.status_value === status) &&
+      (role === 'all' || person.roles.includes(role)) && (group === 'all' || person.teams.includes(group)) &&
+      (!needle || [person.name, person.email, person.role, ...person.teams].join(' ').toLocaleLowerCase().includes(needle)))
+      .sort((a, b) => (sort === 'za' ? -1 : 1) * (nameCollator.compare(a.name, b.name) || a.email.localeCompare(b.email) || a.id.localeCompare(b.id)));
+  }, [data.rows, query, status, role, group, sort]);
   const pageSize=20;const pages=Math.max(1,Math.ceil(rows.length/pageSize));const current=Math.min(page,pages-1);
   const visible=rows.slice(current*pageSize,(current+1)*pageSize);
   const reset=()=>{setPage(0);setExpanded(null);};
@@ -337,10 +349,10 @@ function People({data, csrf}: {data: PeopleSnapshot; csrf: string}) {
     <div className="company-people-filters"><div><label htmlFor="people-search">Find people</label>
       <input id="people-search" type="search" placeholder="Name, email, role or group" value={query} onChange={e => {setQuery(e.target.value);reset();}}/></div>
       <div><label htmlFor="people-status-filter">Membership status</label><select id="people-status-filter" value={status} onChange={e => {setStatus(e.target.value);reset();}}>
-        <option value="all">All statuses</option>{[...new Map(data.rows.map(row => [row.status_value, row.status])).entries()].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        <option value="all">All statuses</option>{statusOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></div>
       <div><label htmlFor="people-role-filter">Role</label><select id="people-role-filter" value={role} onChange={e=>{setRole(e.target.value);reset();}}><option value="all">All roles</option>{data.roles.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></div>
-      <div><label htmlFor="people-group-filter">Group</label><select id="people-group-filter" value={group} onChange={e=>{setGroup(e.target.value);reset();}}><option value="all">All groups</option>{[...new Set(data.rows.flatMap(row=>row.teams))].sort((a,b)=>a.localeCompare(b)).map(name=><option key={name} value={name}>{name}</option>)}</select></div>
+      <div><label htmlFor="people-group-filter">Group</label><select id="people-group-filter" value={group} onChange={e=>{setGroup(e.target.value);reset();}}><option value="all">All groups</option>{groupOptions.map(name=><option key={name} value={name}>{name}</option>)}</select></div>
       <div><label htmlFor="people-sort">Sort people</label><select id="people-sort" value={sort} onChange={e=>{setSort(e.target.value);reset();}}><option value="az">Name · A–Z</option><option value="za">Name · Z–A</option></select></div>
       <button type="button" className="secondary" onClick={()=>{setQuery('');setStatus('all');setRole('all');setGroup('all');setSort('az');reset();}}>Clear filters</button></div>
     <p className="muted small" role="status">{rows.length} of {data.rows.length} people</p>
@@ -349,10 +361,18 @@ function People({data, csrf}: {data: PeopleSnapshot; csrf: string}) {
     {!rows.length && <p>No people match these filters.</p>}
   </div>;
 }
-export function mountCompany(overview: HTMLElement, people: HTMLElement | null, snapshot: CompanySnapshot, csrf: string) {
+export function mountCompanyOverview(overview: HTMLElement, snapshot: CompanySnapshot) {
   const overviewRoot = createRoot(overview);
   overviewRoot.render(<Overview data={snapshot}/>);
-  const peopleRoot = people && snapshot.people ? createRoot(people) : null;
-  if (peopleRoot && snapshot.people) peopleRoot.render(<People data={snapshot.people} csrf={csrf}/>);
-  return {clear() {overviewRoot.render(null); peopleRoot?.render(null);}};
+  return {clear() {overviewRoot.render(null);}};
+}
+export function mountCompanyPeople(people: HTMLElement, snapshot: PeopleSnapshot, csrf: string) {
+  const peopleRoot = createRoot(people);
+  peopleRoot.render(<People data={snapshot} csrf={csrf}/>);
+  return {clear() {peopleRoot.render(null);}};
+}
+export function mountCompany(overview: HTMLElement, people: HTMLElement | null, snapshot: CompanySnapshot, csrf: string) {
+  const o = mountCompanyOverview(overview, snapshot);
+  const p = people && snapshot.people ? mountCompanyPeople(people, snapshot.people, csrf) : null;
+  return {clear() {o.clear(); p?.clear();}};
 }

@@ -56,7 +56,10 @@ export const AgentModal = memo(function AgentModal({
   const navScrollRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const prevCurrentRef = useRef<string | null>(listed.current);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const mainScrolledRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const prevSectionRef = useRef<AgentSection>(section);
 
   useEffect(() => {
     const onEdit = (event: Event) => {
@@ -130,19 +133,67 @@ export const AgentModal = memo(function AgentModal({
   const shownBot = listed.bots.find(bot => bot.id === (editedBotId ?? listed.current)) ?? null;
   const shownUpdates = isOtherBot ? 0 : skillUpdates;
 
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    const onScroll = () => {
+      const scrolled = main.scrollTop !== 0;
+      if (scrolled !== mainScrolledRef.current) {
+        mainScrolledRef.current = scrolled;
+        main.toggleAttribute('data-scrolled', scrolled);
+      }
+    };
+    main.addEventListener('scroll', onScroll, {passive: true});
+    return () => main.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    const strip = navScrollRef.current;
+    if (!strip) return;
+    const updateFades = () => {
+      if (!phone) {
+        strip.removeAttribute('data-fade-left');
+        strip.removeAttribute('data-fade-right');
+        return;
+      }
+      strip.toggleAttribute('data-fade-left', strip.scrollLeft > 2);
+      strip.toggleAttribute('data-fade-right', strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2);
+    };
+    const ro = new ResizeObserver(updateFades);
+    ro.observe(strip);
+    if (phone) strip.addEventListener('scroll', updateFades, {passive: true});
+    return () => {
+      ro.disconnect();
+      if (phone) strip.removeEventListener('scroll', updateFades);
+    };
+  }, [phone]);
+
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      prevSectionRef.current = effectiveSection;
+      return;
+    }
     if (mainScrolledRef.current && mainRef.current) {
       mainRef.current.scrollTop = 0;
       mainScrolledRef.current = false;
+      mainRef.current.removeAttribute('data-scrolled');
     }
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl !== document.body && activeEl instanceof HTMLElement && activeEl.closest('#agent-settings [hidden]')) {
+      titleRef.current?.focus({preventScroll: true});
+    } else if (wasOpenRef.current && prevSectionRef.current !== effectiveSection && (!activeEl || activeEl === document.body)) {
+      titleRef.current?.focus({preventScroll: true});
+    }
+    wasOpenRef.current = true;
+    prevSectionRef.current = effectiveSection;
     if (!phone) return;
     const frame = requestAnimationFrame(() => {
       const strip = navScrollRef.current, active = strip?.querySelector<HTMLElement>('.agent-row.active');
       if (!strip || !active) return;
       const stripBox = strip.getBoundingClientRect(), activeBox = active.getBoundingClientRect();
-      if (activeBox.left < stripBox.left) strip.scrollLeft -= stripBox.left - activeBox.left;
-      else if (activeBox.right > stripBox.right) strip.scrollLeft += activeBox.right - stripBox.right;
+      if (activeBox.left < stripBox.left + 28) strip.scrollLeft -= (stripBox.left + 28) - activeBox.left;
+      else if (activeBox.right > stripBox.right - 28) strip.scrollLeft += activeBox.right - (stripBox.right - 28);
     });
     return () => cancelAnimationFrame(frame);
   }, [open, effectiveSection, phone]);
@@ -219,9 +270,9 @@ export const AgentModal = memo(function AgentModal({
         </button>
       </div>}
     </div>
-    <div className="agent-main" ref={mainRef} onScroll={() => { mainScrolledRef.current = (mainRef.current?.scrollTop ?? 0) > 0; }}>
+    <div className="agent-main" ref={mainRef}>
       <div className="agent-page-head">
-        <h2 id="agent-page-title">{SECTION_LABELS[effectiveSection]}</h2>
+        <h2 id="agent-page-title" ref={titleRef} tabIndex={-1}>{SECTION_LABELS[effectiveSection]}</h2>
       </div>
       {/* Keep all three mount hosts unconditionally mounted so imperative controllers keep their DOM references. */}
       <section id="chat-bot-edit" className="bot-edit-panel" role="tabpanel" aria-labelledby="edit-bot-tab" hidden={!open || effectiveSection !== 'edit'} aria-hidden={!open || effectiveSection !== 'edit' || undefined}></section>

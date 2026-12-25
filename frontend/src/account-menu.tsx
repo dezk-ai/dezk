@@ -9,6 +9,11 @@ export function AccountMenu({name, email, logoutUrl, privacyUrl, csrf, pages = [
   const [open, setOpen] = useState(false);
   const holder = useRef<HTMLSpanElement>(null), button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
+    const top = document.getElementById('console-top');
+    top?.toggleAttribute('data-menu-open', open);
+    return () => top?.removeAttribute('data-menu-open');
+  }, [open]);
+  useEffect(() => {
     if (!open) return;
     const close = (event: Event) => {
       if (event instanceof KeyboardEvent) { if (event.key === 'Escape') { setOpen(false); button.current?.focus(); } return; }

@@ -132,9 +132,12 @@ function Conversation({state: live, options, approvals, offline, onCommitted}: {
   // The start marker sits above the scrolling list, so it says so only while the list is at its top;
   // deeper in a conversation it would otherwise claim the thread starts above the current message.
   const [atStart, setAtStart] = useState(true);
-  // Whether the list followed the latest message when a full page (Admin)
+  // Whether the list followed the latest message when a full page or Admin modal
   // covered it; returning puts it back there (GUI sweep).
   const followed = useRef(true);
+  const followingRef = useRef(true);
+  const chatHiddenRef = useRef(false);
+  const chatDirtyWhileHiddenRef = useRef(false);
   const initialized = useRef(false);
   const notices = useLocalNotices(state.conversation);
   const rows = useMemo(() => withNotices(state.turns, notices, moment), [state.turns, notices, moment]);
@@ -180,14 +183,39 @@ function Conversation({state: live, options, approvals, offline, onCommitted}: {
     initialRect, initialOffset, measureElement,
     anchorTo: 'end', followOnAppend: true, scrollEndThreshold: 64,
     observeElementRect: observeChatRect,
-    onChange: instance => { setFollowing(instance.isAtEnd()); setAtStart((instance.scrollOffset ?? 0) <= 8); },
+    onChange: instance => {
+      const atEnd = instance.isAtEnd();
+      followingRef.current = atEnd;
+      setFollowing(atEnd);
+      setAtStart((instance.scrollOffset ?? 0) <= 8);
+    },
   });
   useEffect(() => {
-    const hidden = () => { followed.current = virtual.isAtEnd(); };
-    const shown = () => requestAnimationFrame(() => { if (followed.current) virtual.scrollToEnd(); });
+    if (chatHiddenRef.current) chatDirtyWhileHiddenRef.current = true;
+  }, [state.turns]);
+  useEffect(() => {
+    const el = scroll.current;
+    const onScroll = () => { if (chatHiddenRef.current) chatDirtyWhileHiddenRef.current = true; };
+    const hidden = () => {
+      followed.current = followingRef.current;
+      chatHiddenRef.current = true;
+      chatDirtyWhileHiddenRef.current = false;
+    };
+    const shown = () => {
+      chatHiddenRef.current = false;
+      if (followed.current && (chatDirtyWhileHiddenRef.current || !followingRef.current)) {
+        chatDirtyWhileHiddenRef.current = false;
+        requestAnimationFrame(() => { if (followed.current && !virtual.isAtEnd()) virtual.scrollToEnd(); });
+      }
+    };
+    el?.addEventListener('scroll', onScroll, {passive: true});
     window.addEventListener('platform-chat-hidden', hidden);
     window.addEventListener('platform-chat-shown', shown);
-    return () => { window.removeEventListener('platform-chat-hidden', hidden); window.removeEventListener('platform-chat-shown', shown); };
+    return () => {
+      el?.removeEventListener('scroll', onScroll);
+      window.removeEventListener('platform-chat-hidden', hidden);
+      window.removeEventListener('platform-chat-shown', shown);
+    };
   }, [virtual]);
   useLayoutEffect(() => {
     if (initialized.current) virtual.scrollToEnd();

@@ -1,6 +1,6 @@
 import {createPortal} from 'react-dom';
 import {createRoot} from 'react-dom/client';
-import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {authorizeChatToken, getSharedChatToken, rejectSharedChatToken} from './chat-token';
 import {post, type ClientError} from './client';
 import {markdown} from './markdown';
@@ -83,7 +83,7 @@ function AlertNote({event,bot}: {event: Event;bot?: BotContext}) {
 let showsPopups = () => true;
 export function alertPopups(test: () => boolean) { showsPopups = test; }
 
-export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnections}: {csrf:string; open?:boolean; onUnreadChange:(count:number)=>void;
+export const AlertCenter = memo(function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnections}: {csrf:string; open?:boolean; onUnreadChange:(count:number)=>void;
   onOpenConnections?:()=>void}) {
   const [events,setEvents] = useState<Event[]>([]);
   const [severityFilter,setSeverityFilter] = useState<Level|'all'>('all');
@@ -363,7 +363,7 @@ export function AlertCenter({csrf, open = true, onUnreadChange, onOpenConnection
       {actions(popup)}
     </aside>,document.body)}
   </section>;
-}
+});
 
 export function mountAlertCenter(container:HTMLElement, csrf:string, onUnreadChange:(count:number)=>void) {
   const root=createRoot(container);

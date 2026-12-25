@@ -113,6 +113,7 @@ function linked(embedded: boolean): {section: SectionKey | null; card: string | 
 
 function sectionHref(section: SectionKey | null, embedded: boolean) {
   const values=new URLSearchParams(embedded?location.hash.replace(/^#/,''):'');
+  if (embedded) { values.set('drawer','settings'); values.set('tab','security'); }
   if (section) values.set('section',section); else values.delete('section');
   const query=new URLSearchParams(location.search);
   if (!embedded) query.delete('section');
@@ -186,7 +187,7 @@ function edited(form: HTMLFormElement, saved: WeakMap<HTMLFormElement, string>) 
   });
 }
 
-function Security({api,csrf,initialNotice,initialError,onReady,embedded=false,host}: {api: string; csrf: string;
+export function Security({api,csrf,initialNotice,initialError,onReady,embedded=false,host}: {api: string; csrf: string;
   initialNotice: string; initialError: string; onReady: () => void; embedded?: boolean; host?: HTMLElement}) {
   const [activated, setActivated] = useState(() => !embedded || (
     !document.getElementById('settings')?.hidden && !document.getElementById('settings-security-tab')?.hidden
@@ -328,22 +329,15 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false,ho
     return ()=>window.removeEventListener('beforeunload',warn);
   },[dirty]);
   useEffect(()=>{if (leaving) keepButton.current?.focus();},[leaving]);
-  // In the Admin drawer the section header sticks below the drawer's own header and tabs,
-  // and a linked card scrolls clear of all three.
+  // Keep --security-head-height in sync with the sticky section header using ResizeObserver's box size (zero forced layout).
   useEffect(()=>{
     const wrapper=view.current, head=wrapper?.querySelector<HTMLElement>('.security-section-head');
     if (!wrapper||!head) return;
-    const settings=wrapper.closest<HTMLElement>('#settings');
-    const above=settings?[...settings.querySelectorAll<HTMLElement>(':scope > .drawer-head, :scope > .tabs')]:[];
-    const measure=()=>{
-      const baseTop=settings?settings.getBoundingClientRect().top:0;
-      const stickyTop=above.length?Math.max(0,...above.map(item=>item.getBoundingClientRect().bottom-baseTop)):0;
-      wrapper.style.setProperty('--security-sticky-top',`${Math.round(stickyTop)}px`);
-      wrapper.style.setProperty('--security-head-height',`${Math.round(head.getBoundingClientRect().height)}px`);
-    };
-    measure();
-    const observer=new ResizeObserver(measure);
-    for (const item of [head,...above]) observer.observe(item);
+    const observer=new ResizeObserver(entries=>{
+      const h=entries[0]?.borderBoxSize?.[0]?.blockSize??entries[0]?.contentRect?.height??head.offsetHeight;
+      wrapper.style.setProperty('--security-head-height',`${Math.round(h)}px`);
+    });
+    observer.observe(head);
     return ()=>observer.disconnect();
   },[section,data]);
   // A saved form's values become its new baseline once the reply has been drawn.
@@ -361,7 +355,7 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false,ho
       const anchor=card&&document.getElementById(card);
       if (anchor) anchor.scrollIntoView({block:'start'});
       // An overview scrolled past the section's place starts the section at its header.
-      else if (target==='heading'&&view.current&&view.current.getBoundingClientRect().top<0) view.current.scrollIntoView({block:'start'});
+      else if (target==='heading'&&view.current&&view.current.getBoundingClientRect().top<(view.current.closest<HTMLElement>('.admin-main')?.getBoundingClientRect().top??0)) view.current.scrollIntoView({block:'start'});
     } else if (target) document.getElementById(`security-row-${target}`)?.focus();
   },[section,data]);
   function submit(event: FormEvent<HTMLFormElement>, action: string) {
@@ -439,7 +433,7 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false,ho
       {inviteResult?.error&&<p className="security-message error" role="alert">{inviteResult.error}</p>}
     </Card>,
     'sign-in-policy': <Card id="sign-in-policy" title="Sign-in policy" description={slotText('security.sign-in-policy', 'Choose whether members also enter a code from an authenticator app.')}>
-      <p className="security-status"><span className="pill neutral">Current</span> {data.organization.sign_in_policy_label}</p>
+      <p className="security-status"><span className="muted">Current:</span> {data.organization.sign_in_policy_label}</p>
       {parts.map(part=>part.policy&&<Fragment key={part.id}>{part.policy(props)}</Fragment>)}
       {/* docs/editions.md: an extension may give a part in the place of the authenticator choice. */}
       {parts.map(part=>part.authenticator?.(props)).find(Boolean)
@@ -455,7 +449,7 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false,ho
       connectorAction={item=>controls.map(part=>part.connectorAction?.(item,props)).find(Boolean)}/>,
     'operations-policy': (data.operations_policy?.available&&<Card id="operations-policy" title="Company operations policy"
       description={extensionPolicy?.description??'Set up the company policy that inbound apps need.'}>
-      <p className="security-status"><span className={`pill ${data.operations_policy.ready?'ok':'neutral'}`}>{data.operations_policy.ready?'Ready':data.operations_policy.missing?'Not initialized':'Needs attention'}</span></p>
+      <p className="security-status"><span className={`pill ${data.operations_policy.ready?'ok':'warn'}`}>{data.operations_policy.ready?'Ready':data.operations_policy.missing?'Not initialized':'Needs attention'}</span></p>
       {data.operations_policy.missing?<>
         <p className="muted">{extensionPolicy?.missing??'Initialize the standard company policy. Inbound apps stay off until you enable them.'} Group permissions and member approvals still apply.</p>
         {form('operations-policy-initialize',<button disabled={loading}>Initialize company operations policy</button>)}
@@ -508,9 +502,10 @@ function Security({api,csrf,initialNotice,initialError,onReady,embedded=false,ho
         <h1>{data.organization.name}</h1></div></div></>}
     {open?<div className="security-section" ref={view} onInput={recheckSoon} onChange={recheckSoon} onReset={recheckSoon}
         onKeyDown={event=>{
-          if (event.key!=='Escape'||event.defaultPrevented||document.querySelector('dialog[open]')) return;
+          if (event.key!=='Escape'||event.defaultPrevented||document.querySelector('dialog[open], .confirm-backdrop')) return;
           if ((event.target as Element).closest?.('details[open]')) return;
-          event.preventDefault(); event.stopPropagation(); back();
+          event.preventDefault(); event.stopPropagation();
+          if (leaving) keep(); else back();
         }}>
       <div className="security-section-head">
         <div className="security-section-bar">
@@ -559,7 +554,7 @@ export function InboundAppsCard({data, loading, form, status, note}: SecurityPro
   </Card>;
 }
 
-/** The Admin drawer's Security tab: the same settings without the page chrome. */
+/** The Admin modal's Security tab: the same settings without the page chrome. */
 export function mountSecurity(target: HTMLElement, data: {api: string}, csrf: string) {
   const root=createRoot(target);
   root.render(<Security api={data.api} csrf={csrf} initialNotice="" initialError="" onReady={()=>{}} embedded host={target}/>);

@@ -130,7 +130,7 @@ export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConf
     </>;
   }
   return <span className="room-confirm" role="group" aria-label={groupLabel}
-    onKeyDown={event => {if (event.key === 'Escape') {event.stopPropagation(); keep();}}}>
+    onKeyDown={event => {if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); keep();}}}>
     <span className="small">{question}</span>
     <button ref={yes} type={submit ? 'submit' : 'button'} name={submit?.name} value={submit?.value}
       className={danger ? 'secondary small-button danger' : 'small-button'} disabled={disabled || pending}
