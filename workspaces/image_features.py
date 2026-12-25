@@ -75,7 +75,7 @@ COMMUNITY_ROOTS = {
     '5e169ee4f5e48b22': ('26f27bd22ef1793a', ()),
     # A full build without the network packages, then the weekly refresh of 2026-11-29 (SR3).
     '2beeb6b91f38aad5': ('5e169ee4f5e48b22', ()),
-    # Chromium in place of Chrome (Q56), from a full build and the weekly refresh of 2026-11-29.
+    # Chromium in place of Chrome, from a full build and the weekly refresh of 2026-11-29.
     'ae6337f0c2cf0e29': ('2beeb6b91f38aad5', ()),
     # The round 26 guest files: no Chrome window rule, image skills without a flag; the weekly refresh.
     '108517854dec90f2': ('ae6337f0c2cf0e29', ()),
