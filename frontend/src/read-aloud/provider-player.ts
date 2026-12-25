@@ -7,6 +7,7 @@ import {
   preferences,
   providerVoiceOverride,
   readAloudState,
+  reportReadAloudProblem,
 } from './store';
 import {streamParts, type Reply, type StreamReply} from './text';
 
@@ -96,7 +97,7 @@ export function playProvider(
     : Promise.reject(new Error('Listen is unavailable. Reload this page.'));
   const finish = (failure?: string) => {
     if (readAloudState.generation !== mine) return;
-    if (failure) readAloudState.problem = {key: reply.key, text: failure};
+    if (failure) reportReadAloudProblem(reply.key, failure, true);
     fetching = null; readAloudState.speaking = null; readAloudState.loading = null; readAloudState.automatic = null; changed();
     onDone(auto);
   };
@@ -137,7 +138,7 @@ export function playProviderGreeting(
       element.onended = null;
       element.onerror = null;
     }
-    if (failure) readAloudState.problem = {key: 'wake-greeting', text: failure};
+    if (failure) reportReadAloudProblem('wake-greeting', failure, true);
     fetching = null; readAloudState.speaking = null; readAloudState.loading = null; readAloudState.automatic = null; changed();
     onDone(true);
   };
@@ -222,7 +223,7 @@ export function playProviderStream(
       inFlight = null;
       controller.abort();
     }
-    if (failure) readAloudState.problem = {key: entry.key, text: failure};
+    if (failure) reportReadAloudProblem(entry.key, failure, true);
     if (entry.final) readAloudState.streams.delete(entry.key);
     else entry.suppressed = true;
     fetching = null; readAloudState.speaking = null; readAloudState.loading = null; readAloudState.activeStream = null; changed();

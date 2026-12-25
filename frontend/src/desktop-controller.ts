@@ -14,6 +14,7 @@ import {
   desktopReducer, isClosing, isOpening, isTicketIssued, isWatching,
 } from './desktop/machine';
 import {attachDesktopTransport, displayExpiry, sendDesktopShortcut} from './desktop/transport';
+import {showToast} from './toast';
 import {
   createLegacyControls,
   desktopPost,
@@ -192,7 +193,10 @@ export function startDesktop(page: DesktopPage) {
       }
     },
     announce(message, phase) { ctx.dispatch({type: 'ANNOUNCE', status: message, ...(phase ? {phase} : {})}); },
-    failure(message) { ctx.dispatch({type: 'FAILURE', error: message}); },
+    failure(message) {
+      ctx.dispatch({type: 'FAILURE', error: message});
+      showToast(message, {tone: 'error', dedupeKey: 'desktop'});
+    },
     note(message) { ctx.dispatch({type: 'NOTE', note: message}); },
     clearFailure() { ctx.dispatch({type: 'CLEAR_FAILURE'}); },
     stop(notify = true, reason = 'Session ended', bestEffort = false) {

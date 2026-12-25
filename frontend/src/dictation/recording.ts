@@ -2,6 +2,7 @@
 import {holdReading, noSpeechSeconds, stopReading} from '../read-aloud';
 import {EARLY_PAUSE_MS, looksCompleteUtterance} from '../speech-endpoint';
 import {startSpeechStream, streamingDictationEnabled} from '../speech-stream';
+import {showToast} from '../toast';
 import {bargeInSupported} from '../vad-worker-client';
 import {attachCaptureWorklet, attachVoiceMeter} from './audio-meter';
 import {readMicProcessingSettings, resetMicLevel} from './mic-level';
@@ -31,11 +32,9 @@ export async function startRecordingSession(params: {
     if (!runtime.isCurrentPress(mine)) return;
     runtime.setHeld(false);
     if (!auto) holdReading(false);
-    runtime.setUi({
-      phase: 'notice',
-      error: true,
-      text: 'The microphone is blocked. Allow it in your browser settings, or type your message.',
-    });
+    const text = 'The microphone is blocked. Allow it in your browser settings, or type your message.';
+    runtime.setUi({phase: 'notice', error: true, text});
+    showToast(text, {tone: 'error', dedupeKey: 'dictation'});
     if (auto) setVoiceMode(false);
     return;
   }
@@ -98,6 +97,7 @@ export async function startRecordingSession(params: {
       setVoiceMode(false, 'Voice mode is off: ' + text.charAt(0).toLowerCase() + text.slice(1));
     } else {
       runtime.setUi({phase: 'notice', error: true, text});
+      showToast(text, {tone: 'error', dedupeKey: 'dictation'});
       holdReading(false);
     }
   };

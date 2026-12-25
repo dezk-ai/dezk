@@ -3,6 +3,7 @@ import {ControlIcon} from './control-icons';
 import {useSimpleMode} from './interface-mode';
 import {ListenButton, isSilentIgnoreReply, replyText} from './read-aloud';
 import {withoutSilentMarker} from './silent-run';
+import {showToast} from './toast';
 import {CitationWarnings, SourceRecord, sourceId, sourceLabel, sourceNames, webHost, type CitationDetails} from './citation-evidence';
 import {openCitation, registerSources, type SourceDetail} from './source-card';
 import {CONTINUE_TEXT, messageText, plural} from './text';
@@ -138,7 +139,11 @@ function ActionButton({children, action, offline}: {children: ReactNode; action:
   return <><button className="secondary" disabled={busy || offline} onClick={async () => {
     if (pending.current) return;
     pending.current = true; setBusy(true); setError('');
-    try { await action(); } catch { setError('We couldn\u2019t confirm that. Refresh the page to see whether it worked before trying again.'); }
+    try { await action(); } catch {
+      const msg = 'We couldn\u2019t confirm that. Refresh the page to see whether it worked before trying again.';
+      setError(msg);
+      showToast(msg, {tone: 'error', dedupeKey: 'turn-action'});
+    }
     finally { pending.current = false; setBusy(false); }
   }}>{children}</button>{error && <p role="alert">{error}</p>}</>;
 }
