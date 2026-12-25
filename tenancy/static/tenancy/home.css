@@ -1187,7 +1187,6 @@ html:not([data-rail-rooms="collapsed"]) .room-rail{min-height:min(96px,15vh)}
 .pane-head{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line-soft);min-width:0}
 .pane-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.8125rem}
 .pane-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line-soft)}
-.pane-tools .num{margin-right:auto}
 .pane-newer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0;padding:6px 10px;background:color-mix(in srgb,var(--accent) 12%,transparent);font-size:0.8125rem}
 .pane-body{flex:1;min-height:0;overflow:auto;padding:10px}
 .pane-body img{max-width:100%}

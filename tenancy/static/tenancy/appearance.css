@@ -2020,8 +2020,8 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
 .chat-turn-read a:hover { color: var(--run); }
 
 /* Console v2: file panes carry the chat's link group badge and their number, which the file
-   cards repeat; a splitter on each pane's left edge changes the column sizes. The pane says UPDATED
-   with the time of its version, or PAUSED. The timeline rows have captions, and VIEWING has a cyan border. */
+   cards repeat; a splitter on each pane's left edge changes the column sizes. The pane says Updated
+   with the time of its version, or Paused. The timeline rows have captions, and VIEWING has a cyan border. */
 .pane { position: relative; }
 .pane-splitter { position: absolute; top: 0; bottom: 0; left: -8px; z-index: 3; width: 8px; cursor: col-resize; touch-action: none; }
 .pane-splitter::after { content: ''; position: absolute; top: 50%; left: 3px; width: 2px; height: 24px; margin-top: -12px; background: var(--line); }
@@ -2030,8 +2030,10 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
 .pane-number, .pane-link-badge { display: inline-grid; place-items: center; flex: none; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid var(--text); color: var(--text); font-size: 0.6875rem; line-height: 1; }
 .pane-link-badge { border-color: transparent; background: color-mix(in srgb, var(--run) 35%, transparent); }
 .file-card .pane-number { min-width: 24px; height: 24px; }
-.pane-tools .pane-state { margin-right: 0; font-size: 0.6875rem; letter-spacing: .06em; color: var(--muted); }
+.pane-tools .pane-facts { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; color: var(--muted); font-size: 0.75rem; white-space: nowrap; }
 .pane-tools .pane-state.paused { color: var(--stale); }
+.pane-tools :is(.small-button, select) { min-width: 0; font-size: 0.75rem; }
+.pane-tools .small-button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--surface-active); }
 .pane-tools .pane-views { display: contents; }
 .pane-tools .pane-views .file-view-switch { margin: 0; }
 /* Owner 2026-11-16: a file that fills a pane has no card frame; its one tools row holds the view
@@ -2291,8 +2293,7 @@ html[data-interface-mode="simple"] .rail-bots-head #new-bot { margin-left: 0; }
 @media (min-width:701px) {
   :is(.pane-file,.pane-version,.pane-attachment) > .pane-head { padding: 3px 8px; }
   :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools { flex-wrap: nowrap; padding: 3px 8px; gap: 4px 8px; }
-  :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools > .num { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools > :is(button,select) { flex: none; }
+  :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools > button { flex: none; }
   :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools .small-button { min-height: 24px; padding: 2px 8px; }
 }
 :is(.pane-file,.pane-version,.pane-attachment) > .pane-body:has(>.file-preview-pdf) { padding: 0; }
@@ -2414,8 +2415,19 @@ html[data-theme="sage"] { --code-bg: #f8faf7; --code-text: #1e2924; --code-faint
 /* An internal change follow-up: earlier decided approvals fold into one line under the turn. */
 .approval-done { margin: 6px 0 0; }
 /* The Publish action and its confirmation under an interactive page. */
-.page-publish { margin: 6px 0; }
-.page-publish .app-link { display: block; margin: 4px 0; overflow-wrap: anywhere; }
+/* It has the choices of the app Share dialog (.share-reach), in one column with one gap. */
+.page-publish { display: grid; justify-items: start; gap: 12px; margin: 6px 0; }
+.page-publish > :is(p, .share-reach) { margin: 0; }
+.page-publish .app-link { margin: 0; overflow-wrap: anywhere; }
+.page-publish .share-actions { flex-wrap: wrap; align-items: center; justify-content: flex-start; margin: 0; }
+.page-publish .share-actions :is(button, a) { margin: 0; font-size: 0.75rem; }
+.page-publish .share-actions button { padding: 6px 12px; }
+.page-publish .share-actions a { text-decoration: underline; }
+.pane-body > .page-publish { margin: 0 0 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line-soft); }
+@media (max-width: 700px) {
+  .page-publish :is(.share-reach label, .share-actions a) { display: flex; align-items: center; gap: 6px; }
+  .page-publish :is(button, .share-reach label, .share-actions a), .pane-tools :is(.small-button, select) { min-height: 44px; }
+}
 
 /* The owner (2026-11-02): one 8px frame around the chat. With the bot's panel closed the chat takes
  * the empty third column's gap, and a hidden timeline leaves no empty row and gap under the chat.

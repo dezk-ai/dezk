@@ -639,16 +639,16 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
       : 'https://chat.test/#pane=page:30000000-0000-4000-8000-000000000001'}});
   });
   await shown.getByRole('button', {name: 'Share', exact: true}).click();
-  await expect(shown.getByRole('group', {name: 'Share this page'})).toContainText('Whoever can open it can read its data.');
+  await expect(shown.getByRole('group', {name: 'Share this page'})).toContainText('Whoever can open this page can read its data.');
   // docs/editions.md decision 2f: the open edition offers each reach; company members stays the choice.
   await expect(shown.getByRole('radio')).toHaveCount(2);
   await expect(shown.getByRole('radio', {name: /Company members/})).toBeChecked();
-  await shown.getByRole('group', {name: 'Share this page'}).getByRole('button', {name: 'Share', exact: true}).click();
+  await shown.getByRole('group', {name: 'Share this page'}).getByRole('button', {name: 'Share page', exact: true}).click();
   await expect(shown.getByRole('group', {name: 'Share this page'})).toContainText('This page is too large to share.');
   await expect(shown.getByText('is not valid JSON')).toHaveCount(0);
-  await shown.getByRole('group', {name: 'Share this page'}).getByRole('button', {name: 'Share', exact: true}).click();
+  await shown.getByRole('group', {name: 'Share this page'}).getByRole('button', {name: 'Share page', exact: true}).click();
   await expect(shown.getByRole('group', {name: 'This page is shared'})).toContainText('#pane=page:');
-  await expect(shown.getByRole('status').filter({hasText: 'Shared · Company members'})).toBeVisible();
+  await expect(shown.getByRole('status').filter({hasText: 'Shared. Members of your company'})).toBeVisible();
   await expect(shown.getByRole('link', {name: 'Open in new tab'})).toHaveCount(0);
   expect(JSON.parse(sent[1])).toMatchObject({visibility: 'company', source: expect.stringContaining('usePageData')});
   await page.evaluate(() => (window as any).PlatformChatView.setPagesAllowed(true, true, true));
@@ -666,9 +666,9 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   const request = page.getByRole('region', {name: 'Share request for revenue.page.json'});
   await expect(request.getByRole('group', {name: 'Share this page'})).toContainText('Your agent asks to share this page.');
   await request.getByRole('radio', {name: 'Anyone with the link, on the internet'}).check();
-  await request.getByRole('button', {name: 'Share', exact: true}).click();
+  await request.getByRole('button', {name: 'Share page', exact: true}).click();
   await expect(request.getByRole('group', {name: 'This page is shared'})).toContainText('https://chat.test/p/AAAAAAAAAAAAAAAAAAAAAA/');
-  await expect(request.getByRole('status').filter({hasText: 'Shared · Anyone with the link'})).toBeVisible();
+  await expect(request.getByRole('status').filter({hasText: 'Shared. Anyone with the link'})).toBeVisible();
   expect(sent).toHaveLength(3);
   expect(JSON.parse(sent[2]).visibility).toBe('public');
   // Image previews offer Light/Dark canvas toggles for legible SVGs in dark themes.
