@@ -38,9 +38,17 @@ export type ShellStart = (data: Bootstrap) => void;
 export type ShellRail = {shown: (shell: Shell) => boolean; mount: (targets: {rail: HTMLElement; main: HTMLElement}) => View};
 /** `settings.tab`: the panel of the Admin tab ID, when the shell lists that tab. */
 export type SettingsTabProps = {active: boolean; shell: Shell};
-/** The optional data of a `settings.tab` entry: a notice that the Admin drawer shows above its tabs, or none. With `rail`,
+/** Sidebar section group for Admin modal navigation. */
+export type AdminNavGroup = 'workspace' | 'people' | 'tools' | 'security';
+/** The optional data of a `settings.tab` entry: a notice that the Admin modal shows above its panels, or none. With `rail`,
  * the tab is a Company page with its own rail button (#ID-button) after People; Admin does not count it as its own. */
-export type SettingsTabData = {notice?: (data: Bootstrap) => string | null | undefined; rail?: {title: string; glyph: NavIconName | NavIconDrawn}};
+export type SettingsTabData = {
+  notice?: (data: Bootstrap) => string | null | undefined;
+  rail?: {title: string; glyph: NavIconName | NavIconDrawn};
+  icon?: NavIconName | NavIconDrawn;
+  group?: AdminNavGroup;
+  keywords?: string;
+};
 /** The optional data of an `approval.card` entry: the routes of the extension's own approval list, or none, and the
  * body of a decision of its proposal (else {nonce, revision, approved, remember}). */
 export type ApprovalListData = {routes?: (shell: Shell) => {list: string; decide: string; forget: string} | null | undefined;

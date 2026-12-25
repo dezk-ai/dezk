@@ -1,6 +1,6 @@
 /* Published apps (ADR 0138) and shared pages and files on the Shared page. The server answers only
  * the signed-in member's own requests and shares, and the colleagues' members-only shares. */
-import {useEffect, useId, useRef, useState} from 'react';
+import {memo, useEffect, useId, useRef, useState} from 'react';
 import {pageCsrf} from './client';
 import {CopyLink, ResumeAppButton, shareApps, StopAppButton, useAppsSnapshot} from './app-pane';
 import {openBeside} from './pane-state';
@@ -135,7 +135,7 @@ function Manage({item, busy, choices, act}: {item: Item; busy: boolean; choices:
 }
 
 type View = 'all' | 'yours' | 'shared';
-export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; open: boolean; onOpen?: (pane: PaneSpec) => void}) {
+export const SharedGallery = memo(function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; open: boolean; onOpen?: (pane: PaneSpec) => void}) {
   const bots = useBots();
   const names = Object.fromEntries(bots.bots.map(bot => [bot.id, bot.name]));
   const accent = useAccents();
@@ -315,7 +315,7 @@ export function SharedGallery({csrf, open, onOpen = openBeside}: {csrf: string; 
       : data && !data.allowed && !pages?.pages.length ? 'Your company or group does not allow shared apps.'
       : words ? 'Nothing matches your search.' : 'Nothing shared yet. Ask an agent to share a page, a file or an app; you approve apps here.'}</p>}
   </div>;
-}
+});
 
 
 /* A bot's app.publish request, answered where it was asked: in the conversation.

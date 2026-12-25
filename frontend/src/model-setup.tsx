@@ -339,7 +339,7 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
       {editing && editing.kind===kind && <CorrectionLimit endpoint={editing} drafted={values?.correction_limit}/>}
       <label className="check"><input type="checkbox" name="enabled" defaultChecked={values ? values.enabled==='on' : editing?.enabled ?? true}/> Available for selection</label>
       {!editing && data.tests_offered && <label className="check"><input type="checkbox" name="auto_tune" defaultChecked={values ? values.auto_tune==='on' : true}/> Tune settings automatically (runs up to 8 short prompts, max $1.00, and applies recommended behavior settings)</label>}
-      {replacing ? <span className="room-confirm" role="group" aria-label="Confirm replacing a model" onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();setReplacing('');}}}>
+      {replacing ? <span className="room-confirm" role="group" aria-label="Confirm replacing a model" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setReplacing('');}}}>
         <span className="small">A model named “{replacing}” is already registered. Adding this replaces its registration; agents using it switch to the new settings on their next turn.</span>
         <button type="button" className="secondary small-button danger" autoFocus onClick={event=>{confirmed.current=replacing;const form=event.currentTarget.form;setReplacing('');form?.requestSubmit();}}>Replace {replacing}</button>
         <button type="button" className="quiet small-button" onClick={()=>setReplacing('')}>Keep the existing model</button></span>
@@ -1062,7 +1062,7 @@ function ManagedAiBox({managedAi, csrf, refreshed}: {managedAi: ManagedAiSetup; 
 
 /* The Models tab, as one list of boxes in the form of Connections. One box stays open, and a closed box
  * keeps its forms mounted, so a partly entered model or key stays. Each form still posts to its own server action. */
-function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,csrf}:{models:ModelsSnapshot;setup?:SetupSnapshot;saved:ReactNode;savedStatus:Status;csrf:string}){
+export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedStatus,csrf}:{models:ModelsSnapshot;setup?:SetupSnapshot;saved:ReactNode;savedStatus:Status;csrf:string}){
   const list=useId();
   const [models,setModels]=useState(initialModels);
   const [setup,setSetup]=useState(initialSetup);

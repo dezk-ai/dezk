@@ -209,7 +209,7 @@ function ConnectorCard({row, list, open, data, csrf, edit, submit, busy, complet
     && (!filter.trim() || `${tool.tool} ${tool.description}`.toLowerCase().includes(filter.trim().toLowerCase()));
   const since = changed.map(tool => tool.changed_to_write!).sort()[0];
   return <ConnectorRow id={`connector-endpoint-${row.label}`} list={list} name={row.label} label={row.label} glyph={row.label.charAt(0).toUpperCase()}
-    status={connectorStatus(row)} open={open || !!result}>
+    status={connectorStatus(row)} open={open || !!result} lazy>
     <p className="muted small">{row.kind_label}</p><p className="catalog-origin">{row.origin ? row.origin + row.path : 'No server configured'}</p>
     <p>Access: {row.audience === 'everyone' ? 'Everyone' : row.audience}</p><p className="muted small">{row.credential_mode}</p>
     {row.source === 'unavailable' && <p role="status">These saved connection settings can't be used for your company. Ask whoever runs Dezk for your company.</p>}
@@ -329,7 +329,7 @@ export function WebSearchCard({web, list, open, data, csrf, submit, busy}: {web:
   const everyone = web.audience === 'everyone';
   const state = web.configured === false ? hasKey ? 'Needs setup' : 'Needs a valid key' : web.enabled ? `On · ${web.provider_label}` : 'Off';
   const tone = web.configured === false ? 'warn' : web.enabled ? 'ok' : 'off';
-  return <ConnectorRow id="web-search-card" list={list} name="Web search" label="Web search" glyph="W" status={{text: state, tone}} open={open || !!result}>
+  return <ConnectorRow id="web-search-card" list={list} name="Web search" label="Web search" glyph="W" status={{text: state, tone}} open={open || !!result} lazy>
     <p className="muted small">{label}. Agents search the web and get short results with links. They read a page before they rely on it.</p>
     <p>Access: {everyone ? 'Everyone' : web.audience_names.join(', ')}</p>
     <p className="muted small" id="web-search-notice">{notice}</p>
@@ -380,7 +380,7 @@ export function WebSearchCard({web, list, open, data, csrf, submit, busy}: {web:
       <li key={item.name}>{item.label} is not available. {item.reason}</li>)}</ul>}
   </ConnectorRow>;
 }
-function Catalog({initial, csrf}: {initial: CatalogSnapshot; csrf: string}) {
+export function Catalog({initial, csrf}: {initial: CatalogSnapshot; csrf: string}) {
   const [data, setData] = useState(initial);
   const [reloadVersion, setReloadVersion] = useState(0);
   const [busy, setBusy] = useState<{label: string; action: string} | null>(null);

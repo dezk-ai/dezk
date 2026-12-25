@@ -39,7 +39,7 @@ export function ActivityNoticeSection({notice}: {notice: ActivityNotice}) {
   </section>;
 }
 
-function ActivitySettings({initial, csrf}: {initial: ActivitySnapshot; csrf: string}) {
+export function ActivitySettings({initial, csrf}: {initial: ActivitySnapshot; csrf: string}) {
   const [data, setData] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -59,7 +59,7 @@ function ActivitySettings({initial, csrf}: {initial: ActivitySnapshot; csrf: str
   // Console v2: two-column rows, a viewers table, and the member notice beside them as a live preview.
   return <div className="activity-settings">
     <div className="activity-settings-main">
-      <section className="activity-settings-panel" aria-labelledby="activity-settings-shows">
+      <section className="activity-settings-panel" aria-labelledby="activity-settings-shows" data-has-status={status ? '' : undefined}>
         <h3 id="activity-settings-shows" className="cap">What the Activity page shows</h3>
         <div className="activity-settings-row">
           <div><p className="activity-settings-name">Agent activity</p>

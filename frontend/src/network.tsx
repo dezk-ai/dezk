@@ -147,7 +147,7 @@ export type NetworkSection = {status?: ReactNode; tabs?: ReactNode; panels?: Rea
 // The decided requests of this page view, by request id: a decision answers
 // in place, so its card is replaced by this line rather than the page reloading.
 type Decided = Record<string, {destination: string; text: string; ok: boolean}>;
-function Network({data: initial, csrf}: {data: NetworkSnapshot; csrf: string}) {
+export function Network({data: initial, csrf}: {data: NetworkSnapshot; csrf: string}) {
   // An access-request decision answers with the fresh snapshot (2026-10-11): a
   // full-page post reset the open tab, the scroll and the other cards.
   const [data, setData] = useState(initial);
@@ -191,6 +191,7 @@ function Network({data: initial, csrf}: {data: NetworkSnapshot; csrf: string}) {
   const decide = (id: string, destination: string, answer: DecisionAnswer) => {
     // A refusal is kept too, so a request that left the list still shows why.
     setDecided(current => ({...current, [id]: {destination, text: answer.text, ok: answer.ok}}));
+    requestAnimationFrame(() => document.getElementById(`egress-${id}`)?.focus({preventScroll: true}));
     if (answer.network) {
       const fresh = answer.network;
       setOrder(current => [...current, ...(fresh.egress_requests ?? []).map(item => item.id).filter(next => !current.includes(next))]);
@@ -199,29 +200,8 @@ function Network({data: initial, csrf}: {data: NetworkSnapshot; csrf: string}) {
   };
   const [view,setView]=useState<'hostnames'|'addresses'>('hostnames');
   const root=useRef<HTMLDivElement>(null);
-  // Without the policy, the first section of an extension shows; it selects itself.
-  const [section,setSection]=useState(data.can_edit_policy===false?'':'policy');
-  const sectionNav=useRef<HTMLDivElement>(null);
-  useEffect(()=>{
-    const nav=sectionNav.current;
-    const settings=nav?.closest<HTMLElement>('#settings');
-    if(!nav||!settings)return;
-    const header=settings.querySelector<HTMLElement>(':scope > .drawer-head');
-    const tabs=settings.querySelector<HTMLElement>(':scope > .tabs');
-    const previous=settings.style.getPropertyValue('--settings-header-height');
-    const measure=()=>{
-      const height=header?.getBoundingClientRect().height||0;
-      settings.style.setProperty('--settings-header-height',`${height}px`);
-      nav.style.setProperty('--network-sticky-top',`${height+(tabs?.getBoundingClientRect().height||0)}px`);
-    };
-    measure();
-    const observer=new ResizeObserver(measure);
-    if(header)observer.observe(header);
-    if(tabs)observer.observe(tabs);
-    return()=>{observer.disconnect();
-      if(previous)settings.style.setProperty('--settings-header-height',previous);
-      else settings.style.removeProperty('--settings-header-height');};
-  },[]);
+  // Without the policy, show Requests when offered; otherwise an extension selects its own first section.
+  const [section,setSection]=useState(data.can_edit_policy===false?(data.egress_action?'requests':''):'policy');
   // The change is reviewed before it is saved (ADR 0120): the first submit
   // posts the form to the preview URL and shows the delta; "Confirm save"
   // submits the same form with the preview's confirmation token.
@@ -273,10 +253,9 @@ function Network({data: initial, csrf}: {data: NetworkSnapshot; csrf: string}) {
   const added=useSlot('connections.section').filter(entry=>(entry.data as {place?: string} | undefined)?.place==='network-tab')
     .map(entry=>({id:entry.id,...entry.hook?.({data,csrf,root,section,setSection,tab:sectionTab} satisfies NetworkSectionProps) as NetworkSection}));
   const parts=(part: keyof NetworkSection)=>added.map(item=><Fragment key={item.id}>{item[part]}</Fragment>);
-  return <div ref={root} className="network-policy"><h3>Network</h3>
-    <p className="muted">{slotText('network.subtitle', 'Control internet access.')}</p>
+  return <div ref={root} className="network-policy"><p className="muted">{slotText('network.subtitle', 'Control internet access.')}</p>
     {parts('status')}
-    <div ref={sectionNav} className="tabs network-sections" role="tablist" aria-label="Network settings">
+    <div className="tabs network-sections" role="tablist" aria-label="Network settings">
       {data.can_edit_policy!==false&&sectionTab('policy','Access policy')}
       {parts('tabs')}
       {data.egress_action&&sectionTab('requests',`Access requests · ${(data.egress_requests??[]).length}`)}
@@ -448,7 +427,7 @@ function EgressRequests({data, csrf, decided, order, onDecided}: {data: NetworkS
     <p className="muted small">Agents ask for destinations they were denied. Approving adds the destination to the chosen group’s allow rules as a new revision, within the company deny rules; running computers pick it up within a few minutes.</p>
     {!items.length && <p className="muted small">No pending requests.</p>}
     <ul id="egress-requests" className="network-rule-list">{rows.map(id => decided[id] && !byId.has(id)
-      ? <li key={id} className="network-rule-card egress-request decided" id={`egress-${id}`}><p role={decided[id].ok ? 'status' : 'alert'}><strong>{decided[id].destination}</strong> · {decided[id].text}</p></li>
+      ? <li key={id} className="network-rule-card egress-request decided" id={`egress-${id}`} tabIndex={-1}><p role={decided[id].ok ? 'status' : 'alert'}><strong>{decided[id].destination}</strong> · {decided[id].text}</p></li>
       : <EgressRequestCard key={id} item={byId.get(id)!} data={data} csrf={csrf} onDecided={onDecided}/>)}</ul>
   </section>;
 }

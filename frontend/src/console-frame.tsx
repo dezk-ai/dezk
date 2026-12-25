@@ -57,7 +57,7 @@ function targets(companyPages: CompanyDestination[]): Target[] {
   };
   add('Agents', '#bot-list .bot-item, #assistant-rail .bot-item', text => text.replace(/ · .*$/, ''), false, true);
   add('Rooms', '#room-list .bot-item[data-room]', text => text.replace(/^Room /, '').replace(/ · .*$/, ''), false, true);
-  add('My Work', '#files-button, #rail-menu [data-rail-group="work"] .rail-link', text => text.replace(/ · .*$/, ''), true);
+  add('My Work', '#files-button, #rail-menu [data-rail-group="work"] .rail-link', text => text.replace(/ · .*$/, ''), true, true);
   add('Company', '#rail-menu [data-rail-group="company"] .rail-link', text => text, true);
   for (const page of companyPages) {
     // Replace a parent result such as People with its exact tab destination.
@@ -69,7 +69,7 @@ function targets(companyPages: CompanyDestination[]): Target[] {
   if (account && !(account as HTMLButtonElement).disabled) {
     found.push({label: 'Account', group: 'Account', open: () => {
       if (!account.isConnected || (account as HTMLButtonElement).disabled) return;
-      if (document.querySelector('#settings:not([hidden]), #account:not([hidden]), #agent-settings:not([hidden]), #chat-bots:not([hidden])')) {
+      if (document.querySelector('#settings:not([hidden]), #account:not([hidden]), #agent-settings:not([hidden]), #chat-bots:not([hidden]), #apps:not([hidden]), #activity:not([hidden]), .page-modal:not([hidden])')) {
         window.dispatchEvent(new Event('platform:close-drawer'));
         requestAnimationFrame(() => account.click());
       } else {
@@ -247,13 +247,13 @@ function useRailWidth() {
   }, []);
 }
 
-export const TopBar = memo(function TopBar({organization, logoUrl, lost, account, rooms = false, companyPages, computer, onAbout}: {organization?: string; logoUrl?: string;
-    lost: boolean; account: ReactNode; rooms?: boolean; companyPages?: CompanyDestination[]; computer?: ReactNode; onAbout?: () => void}) {
+export const TopBar = memo(function TopBar({organization, logoUrl, lost, account, rooms = false, companyPages, computer, overModal = false, onAbout}: {organization?: string; logoUrl?: string;
+    lost: boolean; account: ReactNode; rooms?: boolean; companyPages?: CompanyDestination[]; computer?: ReactNode; overModal?: boolean; onAbout?: () => void}) {
   const header = useRef<HTMLElement>(null);
   const menuFolds = useMenuFolds(usePhone());
   useBannerHeight(header);
   useRailWidth();
-  return <header ref={header} id="console-top" className="console-top">
+  return <header ref={header} id="console-top" className="console-top" data-over-modal={overModal ? '' : undefined}>
     {/* The owner (2026-11-02): the mark opens About. */}
     <button type="button" className="console-product" aria-label="About Dezk" title="About Dezk" onClick={onAbout} disabled={!onAbout}>
       {logoUrl ? <img className="brand company-logo" src={logoUrl} alt="" height={20}/> : <DezkMark className="brand"/>}<span className="console-product-name">Dezk</span></button>

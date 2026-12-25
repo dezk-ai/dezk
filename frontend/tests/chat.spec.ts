@@ -5557,12 +5557,11 @@ const NO_MODEL = 'Your company has no model yet. An administrator can add one in
 async function modelsShell(page: BrowserPage, selected = 'endpoint:abc', extra: Record<string, unknown> = {}) {
   await shell(page);
   await page.evaluate(({selected, extra}) => {
-    const root = document.createElement('section'); root.id = 'settings-models-tab'; root.className = 'drawer';
+    const root = document.createElement('section'); root.id = 'settings-models-tab'; root.className = 'tab-panel';
     root.innerHTML = '<h2>Models</h2><div id="model-setup-view"></div>';
-    const tabs = document.createElement('nav'); tabs.className = 'tabs';
-    tabs.innerHTML = ['Overview', 'Models', 'Connectors', 'Network', 'People'].map(name => `<button class="tab">${name}</button>`).join('');
-    const drawer = document.createElement('section'); drawer.id = 'settings'; drawer.className = 'drawer wide';
-    root.classList.remove('drawer'); drawer.append(tabs, root);
+    const main = document.createElement('div'); main.className = 'admin-main'; main.append(root);
+    const drawer = document.createElement('section'); drawer.id = 'settings'; drawer.className = 'drawer page';
+    drawer.append(main);
     document.body.append(drawer);
     const base = {local_model: '', endpoint: '', disabled: false, warning: '', source: 'Registered models', transport: 'endpoint'};
     // ADR 0200: only the company's registered models are choices.

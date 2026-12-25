@@ -13873,8 +13873,8 @@ test(`Overview fits a phone and stays readable in ${label}`, async ({page}) => {
   expect(colours.length).toBeGreaterThan(10);
   for (const [text, colour, back] of colours)
     expect(contrastRatio(parseRgb(colour!), parseRgb(back!)), `${text} in ${theme}`).toBeGreaterThanOrEqual(4.5);
-  // Square corners.
-  expect(await view.locator('.overview-card').first().evaluate(card => getComputedStyle(card).borderRadius)).toBe('0px');
+  // Rounded corners matching the unified Admin card style.
+  expect(await view.locator('.overview-card').first().evaluate(card => getComputedStyle(card).borderRadius)).toBe('10px');
   await page.screenshot({path: `/tmp/overview-${theme}-phone.png`, fullPage: true});
 });
 

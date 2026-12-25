@@ -472,7 +472,7 @@ function ReadAloudCard({data, busy, list, save, notice}: {data: VoiceSnapshot; b
   </ConnectorRow>;
 }
 
-function VoiceSettingsShell({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) {
+export function VoiceSettingsShell({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) {
   const [data, setData] = useState(initial);
   const [reloadVersion, setReloadVersion] = useState(0);
   useEffect(() => {

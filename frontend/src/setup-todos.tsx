@@ -11,6 +11,7 @@ type Setup = {steps: SetupStep[]; open: number; done: number; total: number};
 
 const API = '/company/setup/api/';
 let current: Setup | null = null;
+let lastPayload = '';
 let loading = false;
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach(listener => listener());
@@ -21,7 +22,14 @@ export async function loadSetup() {
   loading = true;
   try {
     const response = await fetch(API, {credentials: 'same-origin', headers: {Accept: 'application/json'}});
-    if (response.ok) { current = await response.json(); changed(); }
+    if (response.ok) {
+      const text = await response.text();
+      if (text !== lastPayload) {
+        lastPayload = text;
+        current = JSON.parse(text) as Setup;
+        changed();
+      }
+    }
   } catch { /* the list stays as it was */ } finally { loading = false; }
 }
 
@@ -29,8 +37,11 @@ async function act(step: string, action: 'dismiss' | 'restore' | 'confirm') {
   const response = await fetch(API, {method: 'POST', credentials: 'same-origin',
     headers: {'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRFToken': csrf() || ''},
     body: JSON.stringify({step, action})});
-  const body = await response.json().catch(() => ({}));
+  const text = await response.text();
+  let body: Setup & {error?: string} = {steps: [], open: 0, done: 0, total: 0};
+  try { body = JSON.parse(text); } catch { /* handled below */ }
   if (!response.ok) throw new Error(body.error || 'The setup step could not be changed. Try again.');
+  lastPayload = text;
   current = body; changed();
 }
 
@@ -80,7 +91,7 @@ function Row({step, open, busy, run}: {step: SetupStep; open: Open; busy: boolea
   </li>;
 }
 
-/** The checklist at the top of the Overview. `open` follows a step's link inside the Admin drawer. */
+/** The checklist at the top of the Overview. `open` follows a step's link inside the Admin modal. */
 export function SetupList({open}: {open: Open}) {
   const data = useSyncExternalStore(subscribe, () => current);
   const [busy, setBusy] = useState(false);
