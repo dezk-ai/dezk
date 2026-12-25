@@ -11,6 +11,7 @@ import {__PageRoot} from './index';
 import './page-kit.css';
 
 const MESSAGE_LIMIT = 300;
+const SNAPSHOT_LIMIT = 4 * 1024 * 1024;
 const TOKENS = /^--pk-[a-z0-9-]{1,32}$/;
 const parent = window.parent;
 let started = false;
@@ -72,6 +73,13 @@ window.addEventListener('message', event => {
   if (event.source !== parent) return;
   if (started) {
     if (event.data?.type === 'page-theme') theme(event.data.tokens, event.data.scheme);
+    else if (event.data?.type === 'page-print-request' && typeof event.data.id === 'string' && event.data.id.length <= 64) {
+      const main = document.getElementById('page');
+      const html = main ? main.innerHTML : '';
+      const title = (main?.querySelector('h1')?.textContent || '').trim().slice(0, 200);
+      if (html.length <= SNAPSHOT_LIMIT) parent.postMessage({type: 'page-print-snapshot', id: event.data.id, html, title}, '*');
+      else parent.postMessage({type: 'page-print-snapshot', id: event.data.id, html: '', title, truncated: true}, '*');
+    }
     return;
   }
   // The chat asks again when its listener came after this frame's first ready.

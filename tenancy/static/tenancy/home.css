@@ -1495,6 +1495,7 @@ html[data-popout] .console-top{display:none}
 .pane-icon-button:hover:not(:disabled),.pane-icon-button:focus-visible{background:var(--surface-hover);color:var(--text);filter:none}
 .pane-icon-button:disabled{opacity:.5;cursor:default}
 .pane-icon-button .control-icon{display:block}
+#dezk-page-print-root{display:none}
 /* Printing one pane shows only that pane and the elements that hold it. */
 @media print{
 html.printing-pane,html.printing-pane body{height:auto!important;overflow:visible!important;background:#fff!important}
@@ -1504,6 +1505,6 @@ html.printing-pane .print-pane *{max-height:none!important;overflow:visible!impo
 html.printing-pane .print-pane .pane-body{display:block!important}
 /* A frame does not break across pages: one taller than the page left a page with only the title and a blank last page. */
 html.printing-pane .print-pane iframe{max-height:calc(100vh - 6rem)!important}
-html.printing-pane .print-pane .pane-head>:not(.pane-title),html.printing-pane .print-pane .pane-splitter{display:none!important}
+html.printing-pane .print-pane .pane-head>:not(.pane-title),html.printing-pane .print-pane .pane-tools,html.printing-pane .print-pane .pane-splitter{display:none!important}
 html.printing-pane .print-pane .pane-title{font-size:1.25rem}
 }

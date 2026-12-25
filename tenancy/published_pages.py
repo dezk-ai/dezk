@@ -32,6 +32,7 @@ puts content on a public link.
 import hashlib
 import json
 import logging
+import re
 import uuid
 
 from django.conf import settings
@@ -40,6 +41,8 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
+from django.template import TemplateDoesNotExist
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
@@ -904,9 +907,19 @@ def public_page(request, page_id):
         response['X-Robots-Tag'] = 'noindex'
         return response
     else:
+        try:
+            assets_html = render_to_string('tenancy/page_frame_assets.html')
+        except TemplateDoesNotExist:
+            log.warning('tenancy/page_frame_assets.html missing when rendering public page %s.', page_id)
+            assets_html = ''
+        css_match = re.search(r'<link rel="stylesheet" href="([^"]+)"', assets_html)
+        if not css_match:
+            log.warning('Could not find page-kit stylesheet href for public page %s.', page_id)
         response = render(request, 'tenancy/published_page.html', {
-            'title': row.title, 'updated': row.updated_at or row.created_at, 'page': {'module': row.module, 'data': row.data, 'runtime': row.runtime,
-                                         **_live(row, f'/p/{row.page_id}/version')}})
+            'title': row.title, 'updated': row.updated_at or row.created_at,
+            'page_kit_css': css_match.group(1) if css_match else '',
+            'page': {'module': row.module, 'data': row.data, 'runtime': row.runtime,
+                     **_live(row, f'/p/{row.page_id}/version')}})
     # ADR 0280, an exception to ADR 0224: a document whose page follows its file may ask this
     # site for the version. The page runs in its own sandboxed frame, whose policy keeps connect-src 'none'.
     connect = "'self'" if row is not None and row.path and row.follows else "'none'"
