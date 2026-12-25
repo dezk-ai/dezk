@@ -46,10 +46,21 @@ SETUP = {
                    'Agents get search results only.'),
     'parallel': ('Create a Parallel API key at https://platform.parallel.ai. Paste that key here. '
                  'Keyless Parallel access is not used.'),
-    'dezk': ('Use your Dezk Managed AI API key (get one at https://console.dezk.ai/managed-ai/portal/). '
-             'Paste that key here, or connect once in Admin › Models.'),
+    'dezk': 'Use your Dezk Managed AI API key ({source}). Paste that key here, or connect once in Admin › Models.',
     'searxng': 'Your operator runs this SearXNG instance for the install. It needs no key.',
 }
+
+
+def setup_help(provider):
+    """The setup sentence of one provider. Only the console of this install's gateway gives a key that works."""
+    from .managed_ai_connect import portal_url
+    if provider != WebSearchSetting.Provider.DEZK:
+        return SETUP[provider]
+    console = portal_url()
+    return SETUP[provider].format(
+        source=f'get one at {console}' if console else 'ask the operator of your gateway for one')
+
+
 SEARXNG_UNAVAILABLE = 'This install has no SearXNG instance. An operator sets one for the install.'
 
 # Qualified names are WebSearchSetting.Provider. Every other Hermes backend stays here.
@@ -536,7 +547,7 @@ def provider_catalog(organization_id):
                 "managed_key": False,
                 "manage_tab": "models" if name == WebSearchSetting.Provider.DEZK else "",
                 "manage_tab_label": "Manage in Models" if name == WebSearchSetting.Provider.DEZK else "",
-                "notice": notice_for(name), "help": SETUP[name]}
+                "notice": notice_for(name), "help": setup_help(name)}
                for name, label in WebSearchSetting.Provider.choices if _offered_provider(name)]
     blocked = [{"name": name, "label": label, "available": False, "reason": reason}
                for name, label, reason in UNAVAILABLE]
@@ -559,7 +570,7 @@ def page_state(member):
         "provider_label": PROVIDER_LABELS[provider],
         "providers": providers,
         "unavailable": unavailable,
-        "help": SETUP[provider],
+        "help": setup_help(provider),
         "configured": row is not None,
         "enabled": bool(row and row.enabled),
         "audience": audience,

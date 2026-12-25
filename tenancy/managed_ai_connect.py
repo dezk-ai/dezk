@@ -191,7 +191,7 @@ EXCHANGE_MAX_BYTES = 8192
 MIN_CODE_BYTES, MAX_CODE_BYTES = 32, 128
 
 
-def _portal_url():
+def portal_url():
     """The console of this install's gateway, or '' when none is known: a gateway refuses the keys of another console."""
     configured = str(getattr(settings, 'DEZK_MANAGED_AI_PORTAL_URL', '') or '').strip()
     if configured:
@@ -209,7 +209,7 @@ def console_connects():
 
 def _portal_connect_urls():
     """Return ``(authorize_url, exchange_url)`` for console handoff, or None when local/invalid."""
-    raw = _portal_url()
+    raw = portal_url()
     try:
         parsed = urlsplit(raw)
         _ = parsed.port
@@ -357,7 +357,7 @@ def snapshot(member):
         'action': reverse('managed-ai-connect'),
         'connect_start_action': reverse('managed-ai-connect-start') if _portal_connect_urls() else '',
         'origin': origin,
-        'portal_url': _portal_url(),
+        'portal_url': portal_url(),
         'portal_label': 'Get a key at console.dezk.ai',
         'portal_tab': '',
         'portal_tab_label': '',

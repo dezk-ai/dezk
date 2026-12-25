@@ -348,6 +348,10 @@ class WebSearchTests(_WebSearchFixture, TestCase):
         self.assertIn('Dezk Managed AI', dezk_item['notice'])
         self.assertEqual((dezk_item['managed_key'], dezk_item['manage_tab']), (False, 'models'))
         self.assertIn('console.dezk.ai/managed-ai/portal/', dezk_item['help'])
+        with override_settings(DEZK_MANAGED_AI_GATEWAY_URL='https://gateway.example.test'):
+            own_help = next(item for item in web_search.page_state(self.admin)['providers'] if item['name'] == 'dezk')['help']
+        self.assertIn('ask the operator of your gateway', own_help)
+        self.assertNotIn('console.dezk.ai', own_help)
         dezk_key, _ = web_search.register_key(self.admin, 'dezk_gw_0000000000000000', provider='dezk')
         dezk_row = web_search.save_settings(self.admin, enabled=True, audience='everyone', daily_cap=40, provider='dezk')
         self.assertEqual(dezk_row.provider, 'dezk')

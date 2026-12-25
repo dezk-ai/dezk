@@ -10,6 +10,7 @@ A member sees every step. Only a member who may do a step gets its link and may
 dismiss, restore or confirm it; the others see who can. These are application
 guards: each linked page keeps its own permission checks.
 """
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -24,7 +25,6 @@ from .roles import holds_any_role, role_query
 
 REQUIRED, RECOMMENDED, OPTIONAL = 'required', 'recommended', 'optional'
 SECURITY_ADMIN = 'A security administrator'
-DEZK_MANAGED_AI_PORTAL_URL = 'https://console.dezk.ai/managed-ai/portal/'
 DEZK_MANAGED_AI_ORIGIN = 'https://models.dezk.ai'
 
 
@@ -38,8 +38,14 @@ class Step:
     # ('tab', <Admin tab>) or ('security', <Security card id>).
     link: tuple
     review: bool = False
-    external_href: str = ''
+    # Gives the address of an outside page, or '' when this install has none; the page then shows no link.
+    external_href: Callable[[], str] | None = None
     external_label: str = ''
+
+
+def _managed_ai_portal():
+    from .managed_ai_connect import portal_url
+    return portal_url()
 
 
 # The closed list of the open steps, in the order the page shows them. A new setup page adds its step here.
@@ -50,7 +56,7 @@ CORE_STEPS = (
     Step('managed_ai', OPTIONAL, 'Set up Dezk Managed AI',
          'Use one Dezk Managed AI API key for models, voice, and web search.',
          'A company administrator', ('tab', 'models'),
-         external_href=DEZK_MANAGED_AI_PORTAL_URL, external_label='Get a key'),
+         external_href=_managed_ai_portal, external_label='Get a key'),
     Step('invite_people', RECOMMENDED, 'Invite people', 'Your colleagues can then use agents with their own computers.',
          'A company or security administrator', ('tab', 'people')),
     Step('network_policy', RECOMMENDED, 'Save a network policy',
@@ -212,13 +218,14 @@ def summary(member):
                  else 'dismissed' if dismissed.get(step.key) and step.level != REQUIRED
                  else 'partial' if step.key in started else 'open')
         may = _may(current, held, step)
+        external = step.external_href() if may and step.external_href else ''
         rows.append({'key': step.key, 'level': step.level, 'title': step.title, 'why': step.why,
                       'state': state, 'detail': started.get(step.key, '') if state == 'partial' else '',
                       'review': step.review, 'may': may,
                       'href': _href(step) if may else '', 'who': '' if may else step.who,
                       'security': step.link[0] == 'security',
-                      'external_href': step.external_href if may else '',
-                      'external_label': step.external_label if may else ''})
+                      'external_href': external,
+                      'external_label': step.external_label if external else ''})
     count = sum(1 for row in rows if row['state'] in ('open', 'partial') and row['level'] != OPTIONAL and row['may'])
     main = [row for row in rows if row['level'] != OPTIONAL]
     return {'steps': rows, 'open': count, 'done': sum(1 for row in main if row['state'] == 'done'), 'total': len(main)}
