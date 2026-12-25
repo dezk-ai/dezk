@@ -122,7 +122,7 @@ rect.pk-missing{fill:var(--pk-line);fill-opacity:.6}
 .pk-progress-track{height:8px;border-radius:999px;background:var(--pk-surface);border:1px solid var(--pk-line);overflow:hidden}
 .pk-progress-fill{height:100%;border-radius:999px;background:var(--pk-accent)}
 .pk-progress-good{background:var(--pk-good)}.pk-progress-warning{background:var(--pk-warning)}.pk-progress-bad{background:var(--pk-bad)}
-.pk-slider{display:flex;width:100%;max-width:26rem;min-width:12rem;margin:0}
+.pk-slider{display:flex;flex-direction:column;width:100%;max-width:26rem;min-width:12rem}
 .pk-slider-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .pk-slider input[type=range]{width:100%;accent-color:var(--pk-accent);margin:2px 0 0;cursor:pointer}
 .pk-segmented{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px}

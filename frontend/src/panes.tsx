@@ -84,6 +84,13 @@ export function usePanes() {
     if (value !== location.hash.replace(/^#/, '')) history.replaceState(null, '', value ? '#' + value : location.pathname + location.search);
   };
   useEffect(() => {
+    const route = parseRoute(location.hash);
+    const kept = route.panes.filter(item => parsePane(item)?.kind !== 'diagram');
+    if (kept.length === route.panes.length) return;
+    const value = formatRoute({...route, panes: kept});
+    history.replaceState(null, '', value ? '#' + value : location.pathname + location.search);
+  }, []);
+  useEffect(() => {
     const follow = () => setPanesState(parseRoute(location.hash).panes.map(parsePane).filter((pane): pane is PaneSpec => pane !== null));
     window.addEventListener('hashchange', follow);
     return () => window.removeEventListener('hashchange', follow);
