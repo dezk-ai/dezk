@@ -9,7 +9,7 @@ export type DesktopSession =
   | {phase: 'busy'}
   | {phase: 'failed'}
   | {phase: 'starting'; epoch: number; boundCsrf: string | null; ticketIssued: boolean}
-  | {phase: 'connecting'; epoch: number; mode: 'interactive' | 'watching'; boundCsrf: string; ticketIssued: boolean}
+  | {phase: 'connecting'; epoch: number; mode: 'interactive' | 'watching'; boundCsrf: string; ticketIssued: boolean; sharedRun?: string | null}
   | {phase: 'ready'; epoch: number; boundCsrf: string; sharedRun: string | null}
   | {phase: 'watching'; epoch: number; boundCsrf: string}
   | {phase: 'releasing'; epoch: number; wasWatching: boolean; unconfirmed?: boolean};
@@ -287,7 +287,12 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
       if (!canTransition(state.session.phase, 'ready')) return state;
       return {
         ...state,
-        session: {phase: 'ready', epoch: event.epoch, boundCsrf: state.session.boundCsrf, sharedRun: null},
+        session: {
+          phase: 'ready',
+          epoch: event.epoch,
+          boundCsrf: state.session.boundCsrf,
+          sharedRun: state.session.sharedRun ?? null,
+        },
         status: event.status,
         note: event.note,
         displayFailed: false,
@@ -295,7 +300,11 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
       };
     }
     case 'INPUT_LOCK':
-      if (state.epoch !== event.epoch || state.session.phase !== 'ready') return state;
+      if (state.epoch !== event.epoch) return state;
+      if (state.session.phase !== 'ready'
+          && !(state.session.phase === 'connecting' && state.session.mode === 'interactive')) {
+        return state;
+      }
       return {
         ...state,
         session: {...state.session, sharedRun: event.held && event.run ? event.run : null},

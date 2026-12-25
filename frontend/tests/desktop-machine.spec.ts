@@ -63,6 +63,19 @@ test('interactive open, connect, input-lock, and release cycle derives accurate 
   // Stale epoch transport ready is ignored.
   expect(desktopReducer(s, {type: 'TRANSPORT_READY', epoch: epoch - 1, status: 'bad', note: ''})).toBe(s);
 
+  // Early INPUT_LOCK arriving while interactive connecting is preserved across TRANSPORT_READY.
+  const earlyLocked = desktopReducer(s, {
+    type: 'INPUT_LOCK',
+    epoch,
+    held: true,
+    run: '22222222-2222-2222-2222-222222222222',
+    status: 'The agent is using the browser',
+    note: 'Waiting',
+  });
+  const readyFromEarly = desktopReducer(earlyLocked, {type: 'TRANSPORT_READY', epoch, status: 'You have control', note: 'Clipboard note'});
+  expect(currentSharedRun(readyFromEarly)).toBe('22222222-2222-2222-2222-222222222222');
+  expect(deriveDesktopControls(readyFromEarly).canTake).toBe(true);
+
   s = desktopReducer(s, {type: 'TRANSPORT_READY', epoch, status: 'You have control', note: 'Clipboard note'});
   expect(deriveDesktopControls(s)).toMatchObject({phase: 'ready', shortcuts: true, canTake: false, canOpen: false});
 
