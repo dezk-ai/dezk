@@ -74,7 +74,7 @@ test('deriveCapturePhase maps every UI phase cleanly', () => {
 
 test('MODE_TRANSITION respects skip-initial-arm and cleans up prior sessions', () => {
   // Bare wake sets skip-initial-arm so entering handsfree does not immediately re-record over the greeting.
-  let s = createVoiceMachineState();
+  const s = createVoiceMachineState();
   const wakeOnly = voiceReducer(s, {type: 'WAKE_ONLY_DETECTED', canEnterVoiceMode: true});
   expect(wakeOnly.state.arm).toBe('skip-initial-arm');
   expect(wakeOnly.effects.some(e => e.type === 'SET_MODE' && e.enabled)).toBe(true);

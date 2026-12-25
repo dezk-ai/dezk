@@ -456,11 +456,13 @@ export function voiceReducer(
         );
       }
       if (event.attachedChanged || event.disabled || !event.sends || !event.available) {
-        if (next.capture === 'pending-send') next = {...next, capture: 'idle'};
-        effects.push(
-          {type: 'STOP_WAITING_TIMER'},
-          {type: 'SET_UI', updater: current => current.phase === 'pending' ? {phase: 'idle'} : current},
-        );
+        if (event.snap.ui.phase === 'pending' || next.capture === 'pending-send') {
+          next = {...next, capture: 'idle'};
+          effects.push(
+            {type: 'STOP_WAITING_TIMER'},
+            {type: 'SET_UI', updater: current => current.phase === 'pending' ? {phase: 'idle'} : current},
+          );
+        }
       }
       const wasActive = event.prevTurnRunning || event.prevVoiceSpeaking;
       const isActive = event.turnRunning || event.voiceSpeaking;
