@@ -141,7 +141,7 @@ const PRINT_HOST_CSS = `
 `;
 
 const PRINT_SHADOW_TOKENS_CSS = `
-:host, #dezk-snap-html, #dezk-snap-body, #page {
+:host {
   color-scheme: light !important;
   --pk-bg: #ffffff;
   --pk-panel: #ffffff;
@@ -178,6 +178,9 @@ const PRINT_SHADOW_TOKENS_CSS = `
   --pk-s6-bg: #eef2ff;
   --pk-sans: ui-sans-serif, system-ui, sans-serif;
   --pk-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: #ffffff;
+  color: #111827;
+  font: 14px/1.55 var(--pk-sans);
 }
 *, *::before, *::after {
   box-sizing: border-box;
@@ -188,15 +191,12 @@ const PRINT_SHADOW_TOKENS_CSS = `
   max-width: none;
   margin: 0;
   padding: 0;
-  background: #ffffff;
-  color: #111827;
-  font: 14px/1.55 var(--pk-sans);
 }
 `;
 
 const PRINT_SHADOW_OVERRIDES_CSS = `
 @media print {
-  #page { max-width: none; padding: 0; margin: 0; }
+  #dezk-snap-html, #dezk-snap-body, #page { max-width: none; padding: 0; margin: 0; }
   .pk-flow-scroll, .pk-table-scroll {
     overflow: visible !important;
     max-height: none !important;
@@ -272,7 +272,7 @@ function isSafeCssDeclValue(prop: string, val: string): boolean {
   return !UNSAFE_STYLE_VALUE.test(val);
 }
 
-function parseSafeDeclarations(raw: string, allowContent: boolean): [string, string][] {
+function parseSafeDeclarations(raw: string, inline: boolean): [string, string][] {
   const parts: string[] = [];
   let start = 0;
   let quote = '';
@@ -308,8 +308,8 @@ function parseSafeDeclarations(raw: string, allowContent: boolean): [string, str
     if (colon <= 0) continue;
     const rawProp = part.slice(0, colon).trim();
     const prop = rawProp.startsWith('--') ? rawProp : rawProp.toLowerCase();
-    if (prop === 'content' && !allowContent) continue;
-    const customRe = allowContent ? SAFE_CUSTOM_PROP : SAFE_INLINE_CUSTOM_PROP;
+    if (prop === 'content' && inline) continue;
+    const customRe = inline ? SAFE_INLINE_CUSTOM_PROP : SAFE_CUSTOM_PROP;
     if (!SAFE_CSS_PROPS.has(prop) && !customRe.test(prop)) continue;
     const val = part.slice(colon + 1).replace(/\s*!\s*important\s*$/i, '').trim();
     if (!isSafeCssDeclValue(prop, val)) continue;
@@ -481,7 +481,7 @@ function parseCssBlocks(src: string, depth: number, state: {rules: number; trunc
     state.rules++;
     const selector = sanitizeSelectorList(header);
     if (!selector) continue;
-    const decls = parseSafeDeclarations(body, true);
+    const decls = parseSafeDeclarations(body, false);
     if (!decls.length) continue;
     out.push(`${selector} { ${decls.map(([p, v]) => `${p}: ${v};`).join(' ')} }`);
   }
@@ -504,7 +504,7 @@ function copySafeStyle(source: Element, target: Element) {
   const dstStyle = (target as Element & {style?: CSSStyleDeclaration}).style;
   if (!dstStyle) return;
   const raw = source.getAttribute('style') || '';
-  for (const [prop, value] of parseSafeDeclarations(raw, false)) {
+  for (const [prop, value] of parseSafeDeclarations(raw, true)) {
     dstStyle.setProperty(prop, value);
   }
 }

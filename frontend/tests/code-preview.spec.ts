@@ -681,18 +681,24 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   await frame.locator('#page').evaluate(() => {
     const s = document.createElement('style');
     s.id = '__probe-style';
-    s.textContent = 'html body .mex-probe { color: rgb(1, 2, 3); } .mex-probe { border: 1px solid var(--pk-line); border-bottom: none; display: grid; }';
+    s.textContent = 'body { color: rgb(220, 38, 38); font-size: 20px; } html body .mex-probe { color: rgb(1, 2, 3); } .mex-probe { border: 1px solid var(--pk-line); border-bottom: none; display: grid; }';
     document.head.appendChild(s);
     const probe = document.createElement('div');
     probe.className = 'mex-probe';
     probe.textContent = 'probe';
-    document.getElementById('page')!.appendChild(probe);
+    const inheritProbe = document.createElement('p');
+    inheritProbe.className = 'mex-inherit-probe';
+    inheritProbe.textContent = 'inherited';
+    const pageEl = document.getElementById('page')!;
+    pageEl.appendChild(probe);
+    pageEl.appendChild(inheritProbe);
   });
   await page.evaluate(() => {
     window.print = () => {
       const root = document.getElementById('dezk-page-print-root');
       const shadowPage = root?.shadowRoot?.querySelector('#page');
       const probe = root?.shadowRoot?.querySelector('.mex-probe') as HTMLElement | null;
+      const inheritProbe = root?.shadowRoot?.querySelector('.mex-inherit-probe') as HTMLElement | null;
       const shadowStyleText = [...(root?.shadowRoot?.querySelectorAll('style') || [])].map(el => el.textContent || '').join('\n');
       Object.assign(window, {__pagePrintState: {
         printing: document.documentElement.classList.contains('printing-page'),
@@ -700,6 +706,8 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
         title: document.title,
         bg: shadowPage ? getComputedStyle(shadowPage).getPropertyValue('--pk-bg').trim() : '',
         probeColor: probe ? getComputedStyle(probe).color : '',
+        inheritColor: inheritProbe ? getComputedStyle(inheritProbe).color : '',
+        inheritSize: inheritProbe ? getComputedStyle(inheritProbe).fontSize : '',
         keptCustomRule: shadowStyleText.includes('.mex-probe') && shadowStyleText.includes('border: 1px solid var(--pk-line);') && shadowStyleText.includes('border-bottom: none;'),
         leakedToHost: [...document.head.querySelectorAll('style')].some(el => (el.textContent || '').includes('.mex-probe')),
       }});
@@ -712,11 +720,14 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   });
   expect(printedOk).toBe('ok');
   expect(await page.evaluate(() => (window as any).__pagePrintState)).toMatchObject({
-    printing: true, rootPresent: true, title: 'Revenue', probeColor: 'rgb(1, 2, 3)', keptCustomRule: true, leakedToHost: false,
+    printing: true, rootPresent: true, title: 'Revenue',
+    probeColor: 'rgb(1, 2, 3)', inheritColor: 'rgb(220, 38, 38)', inheritSize: '20px',
+    keptCustomRule: true, leakedToHost: false,
   });
   await frame.locator('#page').evaluate(() => {
     document.getElementById('__probe-style')?.remove();
     document.querySelector('#page .mex-probe')?.remove();
+    document.querySelector('#page .mex-inherit-probe')?.remove();
   });
   await expect(page.locator('#dezk-page-print-root, html.printing-page')).toHaveCount(0);
   // Custom artifact CSS is sanitized fail-closed while preserving diagram grids, CSS vars, document hierarchy, and print rules.
