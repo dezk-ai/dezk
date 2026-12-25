@@ -8206,12 +8206,13 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
     document.documentElement.dataset.theme = 'graphite';
     window.print = () => {
       const root = document.getElementById('dezk-page-print-root');
+      const shadowPage = root?.shadowRoot?.getElementById('page') || null;
       const styleEl = document.getElementById('dezk-page-print-style') as HTMLStyleElement | null;
       Object.assign(window, {__panePdfPrint: {
         printing: document.documentElement.classList.contains('printing-page'),
-        rootText: root?.textContent?.slice(0, 80) || '',
+        rootText: shadowPage?.textContent?.slice(0, 80) || '',
         styleMedia: styleEl?.media || '',
-        pkBg: root ? getComputedStyle(root).getPropertyValue('--pk-bg').trim() : '',
+        pkBg: shadowPage ? getComputedStyle(shadowPage).getPropertyValue('--pk-bg').trim() : '',
         rootDisplay: root ? getComputedStyle(root).display : '',
         title: document.title,
       }});
