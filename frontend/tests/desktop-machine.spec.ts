@@ -181,4 +181,20 @@ test('unconfirmed best-effort release keeps releasing status and restores canOpe
   const rewatched = desktopReducer(s, {type: 'WATCH_START'});
   expect(rewatched.session).toMatchObject({phase: 'connecting', mode: 'watching'});
   expect(currentEpoch(rewatched)).toBe(releasingEpoch + 1);
+
+  // RELEASE_UNCONFIRMED -> FAILURE -> WATCH_POLLED(off) clears displayFailed and reports 'off'.
+  const failedRelease = desktopReducer(s, {type: 'FAILURE', error: 'Release failed'});
+  expect(deriveDesktopControls(failedRelease).phase).toBe('failed');
+  const polledOff = desktopReducer(failedRelease, {
+    type: 'WATCH_POLLED',
+    watchState: 'idle',
+    activeRun: null,
+    mode: null,
+    generation: null,
+    status: 'No desktop connected here',
+    note: '',
+    phase: 'off',
+  });
+  expect(polledOff.displayFailed).toBe(false);
+  expect(deriveDesktopControls(polledOff).phase).toBe('off');
 });

@@ -252,13 +252,16 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
         botAvailable: event.watchState !== 'idle',
       };
       let session = state.session;
+      let displayFailed = state.displayFailed;
       if (event.phase === 'off' && canTransition(state.session.phase, 'off')) {
         session = {phase: 'off'};
+        displayFailed = false;
       }
       // Leave connecting -> watching strictly to TRANSPORT_READY so ready status/note are never dropped.
       return {
         ...state,
         session,
+        displayFailed,
         watch,
         ...(event.status !== undefined ? {status: event.status} : {}),
         ...(event.note !== undefined ? {note: event.note} : {}),
@@ -363,7 +366,9 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
       else if (event.phase === 'failed') session = {phase: 'failed'};
       else if (event.phase === 'busy') session = {phase: 'busy'};
       else if (event.phase === 'unavailable') session = {phase: 'unavailable'};
-      return {...state, session, status: event.status};
+      const nonLive = session.phase === 'off' || session.phase === 'ended'
+        || session.phase === 'failed' || session.phase === 'busy' || session.phase === 'unavailable';
+      return {...state, session, status: event.status, ...(nonLive ? {displayFailed: false} : {})};
     }
     case 'NOTE':
       if (state.note === event.note) return state;
