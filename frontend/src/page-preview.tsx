@@ -15,7 +15,7 @@
  * A published members-only page opens in a pane (`page:<record>`); the signed-in
  * page reads it from the server, which checks the reader's membership, and runs it here. */
 import {conversationAgent} from './share-agent';
-import {type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {CopyLink} from './app-pane';
 import {ConfirmButton} from './confirm';
@@ -273,20 +273,26 @@ function ShareConfirm({noun, requested = false, open = false, onCancel, follow, 
   const [options, setOptions] = useState<Record<string, unknown>>({});
   const current = made || existing;
   // A form that the member opens takes the focus, and gives it back when it closes. An agent's request does not.
-  const form = useRef<HTMLDivElement>(null), opener = useRef<Element | null>(null);
+  // While the member works in the form, a control that goes away or is disabled does not lose the focus.
+  const form = useRef<HTMLDivElement>(null), opener = useRef<Element | null>(null), started = useRef(false), held = useRef(false);
   useEffect(() => {
-    if (!open || requested) return;
-    opener.current = document.activeElement;
+    if (step === 'busy' || changing) return;
+    const start = !started.current;
+    started.current = true;
+    if (start ? !open || requested : !held.current || document.activeElement !== document.body) return;
+    if (start) opener.current = document.activeElement;
     form.current?.querySelector<HTMLElement>('input:checked, button')?.focus();
-  }, []);
+  }, [step, changing, !!current]);
   const close = () => {
     if (onCancel) onCancel(); else setStep('idle');
     if (opener.current instanceof HTMLElement) opener.current.focus();
   };
   const closeOnEscape = (event: ReactKeyboardEvent) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || step === 'busy' || (current && !onCancel)) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || step === 'busy' || (step === 'idle' || current) && !onCancel) return;
     event.preventDefault(); event.stopPropagation(); close();
   };
+  const group = {ref: form, className: 'page-publish', onKeyDown: closeOnEscape, onFocus: () => { held.current = true; },
+    onBlur: (event: ReactFocusEvent) => { if (event.relatedTarget && !form.current?.contains(event.relatedTarget)) held.current = false; }};
   async function publish() {
     setStep('busy'); setError('');
     try {
@@ -323,7 +329,7 @@ function ShareConfirm({noun, requested = false, open = false, onCancel, follow, 
   }
   if (current && step !== 'busy') {
     const other = current.reach === 'public' ? 'company' : 'public';
-    return <div ref={form} className="page-publish" role="group" aria-label={`This ${noun} is shared`} onKeyDown={closeOnEscape}>
+    return <div {...group} role="group" aria-label={`This ${noun} is shared`}>
       <p className="small" role="status"><strong>Shared.</strong> {REACH_DETAIL[current.reach]}</p>
       <Slot name="share.item" props={{place: 'confirm', kind: noun, item: {...(current.extra || {}), ...current}, reach: current.reach, snapshot: reachSnap,
         busy: changing, onRefresh: (updated?: Record<string, unknown>) => {
@@ -343,8 +349,8 @@ function ShareConfirm({noun, requested = false, open = false, onCancel, follow, 
       {error && <p className="security-message error" role="alert">{error}</p>}
     </div>;
   }
-  if (step === 'idle') return <div className="page-publish"><button type="button" className="quiet small-button" onClick={() => setStep('confirm')}>Share…</button></div>;
-  return <div ref={form} className="page-publish" role="group" aria-label={`Share this ${noun}`} onKeyDown={closeOnEscape}>
+  if (step === 'idle') return <div {...group}><button type="button" className="quiet small-button" onClick={() => setStep('confirm')}>Share…</button></div>;
+  return <div {...group} role="group" aria-label={`Share this ${noun}`}>
     {requested && <p className="small"><strong>Your agent asks to share this page.</strong></p>}
     <p className="small">{noun === 'page' ? 'Whoever can open this page can read its data.' : 'Whoever can open this file can read it and download it.'}</p>
     <fieldset className="share-reach small"><legend className="visually-hidden">Who can open it</legend>

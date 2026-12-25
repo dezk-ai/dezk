@@ -2031,11 +2031,12 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
 .pane-link-badge { border-color: transparent; background: color-mix(in srgb, var(--run) 35%, transparent); }
 .file-card .pane-number { min-width: 24px; height: 24px; }
 .pane-tools .pane-facts { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; color: var(--muted); font-size: 0.75rem; white-space: nowrap; }
+.pane-tools .pane-facts > span, .pane-tools small.pane-facts { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pane-tools .pane-state.paused { color: var(--stale); }
 .pane-tools :is(.small-button, select) { min-width: 0; font-size: 0.75rem; }
 .pane-tools .small-button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--surface-active); }
 .pane-tools .pane-views { display: contents; }
-.pane-tools .pane-views .file-view-switch { margin: 0; }
+.pane-tools .pane-views .file-view-switch { flex: none; flex-wrap: nowrap; margin: 0; }
 /* Owner 2026-11-16: a file that fills a pane has no card frame; its one tools row holds the view
  * switch, the type and size, and Download. */
 .file-card.bare { margin: 0; padding: 0; border: 0; overflow: visible; }
@@ -2292,9 +2293,13 @@ html[data-interface-mode="simple"] .rail-bots-head #new-bot { margin-left: 0; }
 /* File panes keep their tools compact; phone controls retain their touch targets. */
 @media (min-width:701px) {
   :is(.pane-file,.pane-version,.pane-attachment) > .pane-head { padding: 3px 8px; }
-  :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools { flex-wrap: nowrap; padding: 3px 8px; gap: 4px 8px; }
+  :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools { padding: 3px 8px; gap: 4px 8px; }
+  /* The status text gives way first; the row wraps only to keep the version list readable. */
+  :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools > .pane-facts { flex: 1 1 0; }
+  :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools > .pane-facts:has(select) { flex: none; }
   :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools > button { flex: none; }
-  :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools .small-button { min-height: 24px; padding: 2px 8px; }
+  :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools :is(.small-button, select) { min-height: 24px; padding-block: 2px; }
+  :is(.pane-file,.pane-version,.pane-attachment) > .pane-tools .small-button { padding-inline: 8px; }
 }
 :is(.pane-file,.pane-version,.pane-attachment) > .pane-body:has(>.file-preview-pdf) { padding: 0; }
 
