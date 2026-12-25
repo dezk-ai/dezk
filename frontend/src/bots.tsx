@@ -1,5 +1,6 @@
 import {usePhone} from './media-queries';
 import {isNonBotView} from './app/shell';
+import {useServiceUnavailable} from './service-health';
 import {useRailView} from './rail-sections';
 import {useSimpleMode} from './interface-mode';
 import {createRoot} from 'react-dom/client';
@@ -293,13 +294,13 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
   const close = (focus = false) => {setMenu(null); if (focus) trigger.current?.focus();};
   const state = bot.suspended ? 'Suspended' : mark ? mark.state : running ? 'Running' : 'Idle';
   const sharedBy = bot.shared ? 'Shared by ' + colleagueName(colleagues, bot.owner) : '';
-  const entries: {label: string; action?: BotIntent['action']; move?: number; past?: boolean}[] = [{label: bot.shared || bot.default || bot.kind ? 'View agent' : 'Edit agent'},
-    // The agent's earlier conversations, which New chat replaced.
-    ...(!bot.kind && !bot.suspended ? [{label: 'Past conversations…', past: true}] : []),
+  const entries: {label: string; action?: BotIntent['action']; section?: 'routines' | 'skills'; move?: number}[] = [
+    {label: bot.shared || bot.default || bot.kind ? 'View agent' : 'Edit agent'},
+    ...(!bot.kind && !bot.suspended ? [{label: 'Routines', section: 'routines' as const}, {label: 'Skills', section: 'skills' as const}] : []),
     ...(reorder && reorder.index > 0 ? [{label: 'Move up', move: -1}] : []),
     ...(reorder && reorder.index < reorder.count - 1 ? [{label: 'Move down', move: 1}] : []),
-    ...(!bot.suspended ? [{label: bot.kind ? 'New conversation…' : 'Reset context…', action: 'reset' as const}] : []),
-    ...(!bot.shared && !bot.default && !bot.kind ? [{label: 'Delete agent…', action: 'delete' as const}] : [])];
+    ...(!bot.shared && !bot.default && !bot.kind ? [{label: 'Delete agent…', action: 'delete' as const}] : []),
+  ];
   const view = useRailView();
   useEffect(() => setMenu(null), [current, disabled, view, simple]);
   useLayoutEffect(() => {
@@ -325,10 +326,16 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
     setMenu({left: Math.max(8, Math.min(bounds.right - 192, innerWidth - 200)), top: Math.max(8, Math.min(bounds.bottom + 4, innerHeight - entries.length * 44 - 16))});
   };
   const edit = (index: number) => {
+    const entry = entries[index];
     close();
     // The existing editor owns the confirmation and effect; the menu only opens it.
     if (trigger.current?.closest('dialog[open]')) document.getElementById('close-navigation')?.click();
-    window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: bot.id, action: entries[index].action, opener: trigger.current}}));
+    if (entry.section) {
+      if (!current) actions.choose(bot.id);
+      window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: bot.id, section: entry.section, opener: trigger.current}}));
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: bot.id, action: entry.action, opener: trigger.current}}));
   };
   return <li className="bot-rail-row" data-current={current} data-accent={accentOf(bot.id)} {...reorder?.row}>
     <button type="button" className={'bot-item' + (current ? ' active' : '')} data-bot={bot.id} data-rail-tooltip={bot.name + (mark ? ' · ' + mark.note : '') + (apps.length ? ` · ${apps.length} app${apps.length === 1 ? '' : 's'}` : '')}
@@ -366,8 +373,8 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
         else if (event.key === 'Tab') {close(true); return;}
         else return;
         event.preventDefault(); event.stopPropagation();
-      }}>{entries.map(({label, action, move, past}, index) => <button type="button" role="menuitem" tabIndex={-1} className={'quiet' + (action === 'delete' ? ' danger' : '')} key={label}
-        onClick={() => {if (move && reorder) {close(); reorder.by(move);} else if (past) {close(); window.dispatchEvent(new CustomEvent(PAST_EVENT, {detail: {bot: bot.id, name: bot.name}}));} else edit(index);}}>{label}</button>)}</div>, trigger.current?.closest('dialog[open]') || document.body)}
+      }}>{entries.map(({label, action, move}, index) => <button type="button" role="menuitem" tabIndex={-1} className={'quiet' + (action === 'delete' ? ' danger' : '')} key={label}
+        onClick={() => {if (move && reorder) {close(); reorder.by(move);} else edit(index);}}>{label}</button>)}</div>, trigger.current?.closest('dialog[open]') || document.body)}
   </li>;
 }
 // ADR 0316: the spend limits that Edit agent offers for each background job, in US dollars; the first is the default.
@@ -398,6 +405,7 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
   const [sent, setSent] = useState<{name: string; instructions: string; icon: string; browser: boolean; spend: number | null} | null>(null);
   const base = sent ?? {name: bot.name, instructions: bot.instructions || '', icon: bot.icon || '', browser: bot.own_browser === true,
     spend: bot.job_spend_micros ?? null};
+  const offline = useServiceUnavailable();
   const busy = disabled || mutation.busy || deletion.busy || saving;
   const discard = () => {setDraftName(bot.name); setDraftInstructions(bot.instructions || ''); setDraftIcon(bot.icon || '');
     setDraftBrowser(bot.own_browser === true); setDraftSpend(bot.job_spend_micros ?? null); setDraftModel({}); setSent(null); setNameTaken(''); setSaveError(''); setModelError('');};
@@ -428,16 +436,12 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
       <p className="instructions">{assistant(bot.kind, 'about')}</p>
       <p className="muted small">The platform sets its name, instructions, and tools. It uses the company model. It has no browser, no web access, and no terminal. You cannot rename, share, or delete it.</p>
     </section>
-    <ConfirmButton key={intent?.action === 'reset' ? intent.sequence : 'reset'} initiallyOpen={intent?.action === 'reset'} label="New conversation" confirm="Start new conversation" cancel="Keep conversation" disabled={busy || !!bot.suspended}
+    <ConfirmButton key={intent?.action === 'reset' ? intent.sequence : 'reset'} initiallyOpen={intent?.action === 'reset'} label="New conversation" confirm="Start new conversation" cancel="Keep conversation" disabled={busy || offline || !!bot.suspended}
       question={`Start a new conversation with ${bot.name}? The current one is kept for your records.`}
       onConfirm={() => void mutation.run(() => actions.reset(bot.id))}/>
     {mutation.error && <p role="alert">{mutation.error}</p>}
   </li>;
   const editable = !bot.shared && !bot.default;
-  // The rail menu's Reset context… opens this confirmation; the pane itself has no reset button.
-  const reset = intent?.action === 'reset' && <ConfirmButton key={intent.sequence} initiallyOpen label="Reset context" confirm="Start new conversation" cancel="Keep conversation" disabled={busy || !!bot.suspended}
-    question={`Start a new conversation with ${bot.name}? The agent starts fresh. This conversation moves to the agent's Past conversations, where you can reopen it.`}
-    onConfirm={() => void mutation.run(() => actions.reset(bot.id))}/>;
   return <li className="chat-bot bot-edit-pane">
     <div className="bot-details-heading">
       {editable ? <IconMenu bot={bot} icon={draftIcon} disabled={busy} change={icon => edit(() => setDraftIcon(icon))}/> : <Avatar bot={bot}/>}
@@ -447,7 +451,6 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
           {bot.shared && <span className="muted small"> · Shared by {colleagueName(colleagues, bot.owner)}</span>}</div>}
     </div>
     {nameTaken && <p className="small" role="alert">{nameTaken}</p>}
-    {reset}
     <section className="bot-edit-section" aria-labelledby={'bot-instructions-' + bot.id}>
       <h4 id={'bot-instructions-' + bot.id}>Instructions</h4>
       {editable ? <><textarea aria-label="Agent instructions" rows={5} maxLength={8192} value={draftInstructions} disabled={busy}
@@ -477,6 +480,20 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
         onClick={() => void mutation.run(() => actions.mutate('bot_unshare', {bot: bot.id, subject: recipient}))}>Stop sharing</button></span>)}
       <SharePicker bot={bot} busy={busy} share={subject => mutation.run(() => actions.mutate('bot_share', {bot: bot.id, subject}))}/>
     </section>}
+    {!bot.suspended && <section className="bot-edit-section bot-conversation-section" aria-labelledby={'bot-conversation-' + bot.id}>
+      <h4 id={'bot-conversation-' + bot.id}>Conversation</h4>
+      <p className="muted small">Start fresh without deleting history. The current thread moves to Past conversations, where you can reopen it.</p>
+      <div className="bot-conversation-actions">
+        <ConfirmButton key={intent?.action === 'reset' ? intent.sequence : 'reset'} initiallyOpen={intent?.action === 'reset'}
+          label="New conversation" confirm="Start new conversation" cancel="Keep conversation" disabled={busy || offline}
+          question={`Start a new conversation with ${bot.name}? The agent starts fresh. This conversation moves to the agent's Past conversations, where you can reopen it.`}
+          onConfirm={() => void mutation.run(() => actions.reset(bot.id))}/>
+        <button type="button" className="secondary" disabled={busy}
+          onClick={() => window.dispatchEvent(new CustomEvent(PAST_EVENT, {detail: {bot: bot.id, name: bot.name}}))}>
+          Past conversations…
+        </button>
+      </div>
+    </section>}
     {editable && <details className="bot-danger-zone" open={intent?.action === 'delete' || undefined}>
       <summary>Delete agent</summary>
       <p className="muted small">Stops this agent’s routines. Past conversations remain in history.</p>
@@ -499,6 +516,7 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
 }
 function BotEditor({actions, disabled}: {actions: BotActions; disabled: boolean}) {
   const [name, setName] = useState(''), [instructions, setInstructions] = useState(''), [icon, setIcon] = useState('');
+  const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null), mutation = useMutation();
   const busy = disabled || mutation.busy;
   // GUI sweep: a new bot is confirmed and opened, and may get its model
@@ -519,26 +537,33 @@ function BotEditor({actions, disabled}: {actions: BotActions; disabled: boolean}
       try { await setBotModel(id, model, choices.default); }
       catch { note = `${label} was added; its model could not be set, so it uses the default. Change it in Edit agent.`; }
     }
-    setName(''); setInstructions(''); setIcon(''); setModel(''); setAdded(note);
+    setName(''); setInstructions(''); setIcon(''); setModel(''); setSelectedTemplate(null); setAdded(note);
     if (id) { actions.choose(id); window.dispatchEvent(new CustomEvent('platform:close-drawer')); }
   }
-  return <><section id="bot-templates" aria-label="Agent templates"><p className="muted small">Start from a template, or write your own below. A template agent gets the skills it uses that your company offers.</p><div className="template-grid">{SHOWN_TEMPLATES.map((template, index) =>
-    <button type="button" className="template" key={template.name} data-autofocus={index === 0 ? '' : undefined} disabled={busy} onClick={() => {setName(template.name); setInstructions(templateInstructions(template)); setIcon(template.icon); input.current?.focus();}}>
+  return <><section id="bot-templates" aria-label="Agent templates">
+    <span className="create-agent-pane-heading">Templates</span>
+    <p className="muted small create-agent-pane-intro">Start from a template, or write your own on the right. A template agent gets the skills it uses that your company offers.</p>
+    <div className="template-grid">{SHOWN_TEMPLATES.map((template, index) =>
+    <button type="button" className={'template' + (selectedTemplate === template.name ? ' is-selected' : '')} key={template.name} data-autofocus={index === 0 ? '' : undefined} disabled={busy} onClick={() => {setSelectedTemplate(template.name); setName(template.name); setInstructions(templateInstructions(template)); setIcon(template.icon); input.current?.focus();}}>
       <Avatar bot={{...template, id: template.name}}/><span>{template.name}<small>{templateBlurb(template)}</small>
         {templateSkills(template).length > 0 && <small className="template-skills">Uses: {templateSkills(template).join(', ')}</small>}
 </span>
     </button>)}</div></section>
     <form id="bot-form" className="inline-form" onSubmit={e => {e.preventDefault(); void create();}}>
-      <label htmlFor="bot-name">Agent name</label>
-      <input ref={input} id="bot-name" name="name" aria-label="Agent name" maxLength={80} placeholder="For example, Research helper" required value={name} disabled={busy} onChange={e => {setAdded(''); setName(e.target.value);}}/>
-      <label htmlFor="bot-instructions">Description / instructions</label>
-      <textarea id="bot-instructions" name="instructions" aria-label="Agent instructions" rows={4} maxLength={8192} placeholder="Describe what this agent should do" value={instructions} disabled={busy} onChange={e => setInstructions(e.target.value)}/>
-      <p className="muted small">These instructions are included in the agent’s prompt on each turn. You can view and edit them later.</p>
+      <div className="bot-form-field">
+        <label htmlFor="bot-name">Agent name</label>
+        <input ref={input} id="bot-name" name="name" aria-label="Agent name" maxLength={80} placeholder="For example, Research helper" required value={name} disabled={busy} onChange={e => {setAdded(''); setName(e.target.value);}}/>
+      </div>
+      <div className="bot-form-field">
+        <label htmlFor="bot-instructions">Description / instructions</label>
+        <textarea id="bot-instructions" name="instructions" aria-label="Agent instructions" rows={4} maxLength={8192} placeholder="Describe what this agent should do" value={instructions} disabled={busy} onChange={e => setInstructions(e.target.value)}/>
+        <p className="muted small bot-form-hint">These instructions are included in the agent’s prompt on each turn. You can view and edit them later.</p>
+      </div>
       {choices && <div className="bot-model-field"><span className="muted small">Model</span>
         <ModelSelect picker={choices} value={model || choices.default} disabled={busy}
           ariaLabel="Model for the new agent" onChange={setModel}/></div>}
       {choices && <ModelDetails choice={choices.choices.find(choice => choice.key === (model || choices.default))}/>}
-      {instructions === TEMPLATES.find(template => template.name === 'Data Scientist')?.instructions && <aside className="muted small" aria-label="Data Scientist computer">
+      {instructions === TEMPLATES.find(template => template.name === 'Data Scientist')?.instructions && <aside className="muted small create-agent-size-note" aria-label="Data Scientist computer">
         {/* docs/editions.md: an extension's slot text can replace this help. */}
         <p>{slotText('agents.size-help', 'Suggested computer: Large · 16 GB memory, 8 processors. All your agents share this computer.')}</p>
         {actions.computerSetup && <p>Current computer: {actions.computerSetup.size}.</p>}
@@ -546,9 +571,15 @@ function BotEditor({actions, disabled}: {actions: BotActions; disabled: boolean}
           : <p>Ask a company administrator to choose Large for you in Admin → People.</p>}
         <p>Save size in People to confirm. The change applies at the next cold start; open windows and unsaved work are lost then, and files are kept.</p>
       </aside>}
-      <IconPicker value={icon} change={setIcon} label="Icon" disabled={busy}/><button id="bot-create" className="secondary" disabled={busy}>Add agent</button>
-      {added && <p className="muted small" role="status">{added}</p>}
-      {mutation.error && <p role="alert">{mutation.error}</p>}
+      <div className="bot-form-field">
+        <span className="bot-form-label">Icon</span>
+        <IconPicker value={icon} change={setIcon} label="Icon" disabled={busy}/>
+      </div>
+      <div className="bot-form-actions">
+        <button id="bot-create" className="create-agent-submit" disabled={busy}>Add agent</button>
+        {added && <p className="muted small" role="status">{added}</p>}
+        {mutation.error && <p role="alert">{mutation.error}</p>}
+      </div>
     </form></>;
 }
 export function mountBots(actions: BotActions) {

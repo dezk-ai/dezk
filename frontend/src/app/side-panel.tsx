@@ -4,9 +4,7 @@ import type {Bootstrap} from '../app-types';
 import type {PanelView} from '../assistant-about';
 import {CloudComputer, LOCKED_DESKTOP} from '../computers';
 import {useDesktopInPane} from '../desktop';
-import {NavIcon} from '../nav-icons';
 import {slotText} from '../slots';
-import {skillUpdatePhrase, type AgentSection} from './shell';
 
 const COMPUTER_PULSE_MS = 1050;
 
@@ -152,32 +150,25 @@ export type SidePanelProps = {
   onSetAssistantView: (view: PanelView) => void;
   roomOpen: boolean;
   extensionAssistantOpen?: boolean;
-  skillUpdates: number;
-  onOpenAgentSettings: (section?: AgentSection, nextOpener?: Element | null) => void;
   onHidePanel: () => void;
 };
 
 export const SidePanel = memo(function SidePanel({
   data, csrf, panelWidth, onResizePanel, expanded, onSetExpanded, computerPulse,
   manageOpen, onSetManageOpen, assistantsOn, assistantOpen, assistantView, onSetAssistantView,
-  roomOpen, extensionAssistantOpen = false, skillUpdates, onOpenAgentSettings, onHidePanel,
+  roomOpen, extensionAssistantOpen = false, onHidePanel,
 }: SidePanelProps) {
   const {shell, member} = data;
   const desktop = shell.desktop;
   const desktopInPane = useDesktopInPane();
   const hidePanel = <button id="collapse-panel" className="panel-hide" type="button" title="Hide panel" aria-label="Hide panel" onClick={onHidePanel}>Hide <span aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg></span></button>;
 
-  const nonBotPanel = roomOpen || assistantOpen || extensionAssistantOpen;
   const panelLabel = roomOpen ? 'Room' : (assistantOpen || extensionAssistantOpen) ? 'Assistant' : 'Cloud computer';
-  const settingsLabel = `Settings: agent settings${skillUpdatePhrase(skillUpdates)}`;
   return <aside className="panel" id="panel" aria-label={panelLabel}>
     <PanelSplitter width={panelWidth} onResize={onResizePanel}/>
     {!assistantOpen && <div className="panel-top">
       <span className="cap panel-cap-computer">Computer</span>
       <span className="cap panel-cap-room">Room</span>
-      {shell.chat && !nonBotPanel && <button id="open-settings" className="panel-settings-btn" type="button" title="Agent settings" aria-label={settingsLabel} onClick={event => onOpenAgentSettings('edit', event.currentTarget)}>
-        <NavIcon name="settings"/><span>Settings</span>{!!skillUpdates && <span className="setup-badge num" aria-hidden="true">{skillUpdates}</span>}
-      </button>}
       <button id="expand-screen" className="icon" type="button" title="Expand the screen" aria-label="Expand the screen" onClick={() => onSetExpanded(true)}>⤢</button>
       {hidePanel}
     </div>}

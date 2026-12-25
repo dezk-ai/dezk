@@ -61,7 +61,13 @@ export const AgentModal = memo(function AgentModal({
   useEffect(() => {
     const onEdit = (event: Event) => {
       if (isNonBotView()) return;
-      const id = (event as CustomEvent)?.detail?.bot;
+      const detail = (event as CustomEvent)?.detail;
+      if (detail?.section === 'routines' || detail?.section === 'skills') {
+        editedBotSeenRef.current = null;
+        setEditedBotId(null);
+        return;
+      }
+      const id = detail?.bot;
       const next = typeof id === 'string' ? id : null;
       const exists = next !== null && botsRef.current.some(bot => bot.id === next);
       setEditedBotId(prev => {

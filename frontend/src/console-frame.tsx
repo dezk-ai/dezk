@@ -65,7 +65,18 @@ function targets(companyPages: CompanyDestination[]): Target[] {
     if (existing) existing.open = page.open;
     else if (page.label) found.push({...page, group: 'Company'});
   }
-  add('Account', '#account-button', () => 'Account');
+  const account = document.getElementById('account-button');
+  if (account && !(account as HTMLButtonElement).disabled) {
+    found.push({label: 'Account', group: 'Account', open: () => {
+      if (!account.isConnected || (account as HTMLButtonElement).disabled) return;
+      if (document.querySelector('#settings:not([hidden]), #account:not([hidden]), #agent-settings:not([hidden]), #chat-bots:not([hidden])')) {
+        window.dispatchEvent(new Event('platform:close-drawer'));
+        requestAnimationFrame(() => account.click());
+      } else {
+        account.click();
+      }
+    }});
+  }
   // The About box, on every page.
   found.push({label: 'About Dezk', group: 'Help', open: openAbout});
   return found;

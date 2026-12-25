@@ -519,7 +519,10 @@ test('a confirmed server outage shows a page-wide warning and clears after recov
   await expect(retry).toBeDisabled();
   // The turn that waits for approval runs, so Stop is where Send was; offline, it is disabled too.
   await expect(page.locator('#stop-chat')).toBeDisabled();
-  await expect(page.getByRole('button', {name: 'New conversation (reset context)'})).toBeDisabled();
+  await page.locator('#chat-agent-settings').click();
+  await expect(page.locator('#agent-settings').getByRole('button', {name: 'New conversation'})).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
   const draft = page.getByRole('textbox', {name: 'Message', exact: true});
   await draft.fill('Keep this draft');
   await expect(send).toBeDisabled();
@@ -934,7 +937,7 @@ const skillText = (name: string, body = 'Synthetic steps.') => `---\nname: ${nam
 async function openAgentSettings(page: Page, section: 'Edit agent' | 'Routines' | 'Skills' = 'Edit agent') {
   const modal = page.locator('#agent-settings');
   if (!await modal.isVisible()) {
-    const opener = page.locator('#agent-pill:visible, #open-settings:visible, #show-panel:visible').first();
+    const opener = page.locator('#agent-pill:visible, #chat-agent-settings:visible, #show-panel:visible').first();
     await opener.waitFor({state: 'visible'});
     await opener.click();
     await expect(modal).toBeVisible();
@@ -1628,7 +1631,7 @@ test('the Agent settings modal keeps Edit agent, Routines, and Skills in tabs wh
     : action === 'skills' ? {json: [skill]} : undefined});
   // Computer stays visible in the side panel by default.
   await expect(page.locator('#panel #computer')).toBeVisible();
-  await expect(page.locator('#panel #open-settings')).toBeVisible();
+  await expect(page.locator('#panel #open-settings')).toHaveCount(0);
   const modal = await openAgentSettings(page, 'Edit agent');
   const views = modal.getByRole('tablist', {name: 'Agent settings'});
   const skills = page.locator('#chat-bot-skills');
@@ -2612,8 +2615,11 @@ test('Chrome and an installed-app session converge when either resets the bot', 
     await start(app, {chat});
     await expect.poll(() => page.evaluate(() => location.hash)).toBe('#conversation=' + newest);
     await expect.poll(() => app.evaluate(() => location.hash)).toBe('#conversation=' + newest);
-    await page.getByRole('button', {name: 'New conversation (reset context)'}).click();
-    await page.getByRole('button', {name: 'Start new conversation'}).click();
+    await page.locator('#chat-agent-settings').click();
+    await page.locator('#agent-settings').getByRole('button', {name: 'New conversation'}).click();
+    await page.locator('#agent-settings').getByRole('button', {name: 'Start new conversation'}).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#agent-settings')).toBeHidden();
     await expect.poll(() => page.evaluate(() => location.hash)).toBe('#conversation=' + reset);
     await app.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect.poll(() => app.evaluate(() => location.hash)).toBe('#conversation=' + reset);
@@ -4139,7 +4145,7 @@ test('a room covers the bot\'s model and icon, and the next bot shows its own', 
   await expect(pill).toBeVisible();
   // The owner (2026-11-02): the bot's panel shows Computer with its caption and Settings button.
   await expect(page.locator('.panel-top .cap:visible')).toHaveText('Computer');
-  await expect(page.locator('#panel #open-settings')).toBeVisible();
+  await expect(page.locator('#panel #open-settings')).toHaveCount(0);
   await expect(page.locator('#computer')).toBeVisible();
   await expect(page.locator('.room-facts')).toHaveCount(0);
 });
@@ -5797,7 +5803,7 @@ test('the Admin assistant has a subtitle, an intro, and a read-only About sectio
   await page.locator('#bot-list button.bot-item').first().click();
   await expect(about).toHaveCount(0);
   await expect(page.locator('#panel #computer')).toBeVisible();
-  await expect(page.locator('#panel #open-settings')).toBeVisible();
+  await expect(page.locator('#panel #open-settings')).toHaveCount(0);
 });
 
 test('the Admin assistant About section lists only the areas the server returns', async ({page}) => {
@@ -8712,14 +8718,12 @@ test('ADR 0178 test 23 on a phone: the composer holds the model picker and the h
   await expect(page.locator('.composer-line-picker .status-pill.model')).toHaveCount(0);
   const runStrip = page.locator('.chat-head .run-strip');
   await expect(runStrip).toBeVisible();
-  const reset = page.locator('.chat-head #reset-bot-context');
+  await expect(page.locator('.chat-head #reset-bot-context')).toHaveCount(0);
   const panelBtn = page.locator('.chat-head #show-panel');
-  await tall(reset);
   await tall(panelBtn);
-  const layout = await Promise.all([runStrip.boundingBox(), reset.boundingBox(), panelBtn.boundingBox()]);
+  const layout = await Promise.all([runStrip.boundingBox(), panelBtn.boundingBox()]);
   expect(layout[0]!.height).toBeLessThan(40);
-  expect(Math.abs(layout[1]!.y - layout[2]!.y)).toBeLessThanOrEqual(4);
-  expect(layout[1]!.x + layout[1]!.width).toBeLessThanOrEqual(layout[2]!.x + 1);
+  expect(Math.abs(layout[0]!.y - layout[1]!.y)).toBeLessThanOrEqual(24);
   await page.evaluate(() => document.dispatchEvent(new CustomEvent('platform:run-strip', {
     detail: {run: '10000000-0000-4000-8000-0000000000b2', state: 'done', started_at: 1_800_000_000, finished_at: 1_800_000_036, calls: 0},
   })));
@@ -8775,7 +8779,7 @@ test('the rail dot shows a running turn and the panel shows what activity viewer
   // A running bot's rail dot pulses, as in the design.
   await expect(page.locator(`#bot-list [data-bot="${bot}"] .bot-state-dot`)).toHaveCSS('animation-name', 'v2-ring');
   // The owner (2026-11-02): the panel's Computer header keeps its caption and Settings button.
-  await expect(page.locator('#panel #open-settings')).toBeVisible();
+  await expect(page.locator('#panel #open-settings')).toHaveCount(0);
   await expect(page.locator('.panel-top .cap:visible')).toHaveText('Computer');
   await openAccount(page);
   await page.locator('#account-row-privacy').click();
@@ -8931,8 +8935,8 @@ test('a split layout keeps the icon strip, hides the context panel and opens the
   expect(await page.locator('.panel-top').evaluate(element => getComputedStyle(element).position)).toBe('sticky');
   const topBox = (await page.locator('#panel .panel-top').boundingBox())!, arrow = (await hide.boundingBox())!;
   expect(Math.abs(arrow.y + arrow.height / 2 - (topBox.y + topBox.height / 2))).toBeLessThan(3);
-  const settingsBtn = (await page.locator('#panel #open-settings').boundingBox())!;
-  expect(arrow.x).toBeGreaterThanOrEqual(settingsBtn.x + settingsBtn.width - 1);
+  const hideBox = (await hide.boundingBox())!;
+  expect(hideBox.x + hideBox.width).toBeLessThanOrEqual(1440);
   await hide.hover();
   expect(await hide.evaluate(element => getComputedStyle(element).color)).not.toBe(await hide.evaluate(element => getComputedStyle(element).backgroundColor));
   if (process.env.LAYOUT_PROOF_DIR) await page.locator('.panel-top').screenshot({path: resolve(process.env.LAYOUT_PROOF_DIR, 'panel-hide.png')});
@@ -12170,7 +12174,7 @@ test('bot sidebar keyboard menu does not select another bot, and Past conversati
   const names = page.locator('#bot-list .bot-title');
   await expect(names).toHaveText(['Research', 'Assistant']);
   await trigger.click();
-  await expect(menu.getByRole('menuitem')).toHaveText(['Edit agent', 'Past conversations…', 'Move down', 'Reset context…', 'Delete agent…']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Edit agent', 'Routines', 'Skills', 'Move down', 'Delete agent…']);
   await menu.getByRole('menuitem', {name: 'Move down'}).click();
   await expect(names).toHaveText(['Assistant', 'Research']);
   await expect(trigger).toBeFocused();
@@ -12187,14 +12191,18 @@ test('bot sidebar keyboard menu does not select another bot, and Past conversati
   await menu.press('Escape');
   await page.locator(`#bot-list [data-bot="${other}"]`).click();
   await expect(page.locator(`#bot-list [data-bot="${other}"]`)).toHaveAttribute('aria-pressed', 'true');
-  // Past conversations lists the agent's earlier conversation; Reopen makes it the open one.
+  // Past conversations lives in Agent settings -> Conversation; Reopen closes both dialogs and opens it.
   await trigger.click();
-  await menu.getByRole('menuitem', {name: 'Past conversations…'}).click();
+  await menu.getByRole('menuitem', {name: 'Edit agent', exact: true}).click();
+  const conv = page.locator('#chat-bot-edit .bot-conversation-section');
+  await expect(conv).toBeVisible();
+  await conv.getByRole('button', {name: 'Past conversations…'}).click();
   const dialog = page.getByRole('dialog', {name: 'Past conversations with Research'});
   await expect(dialog.getByRole('listitem')).toHaveText([/Budget plan.*3 messages.*Reopen/]);
   expect(lists).toEqual([{bot: other}]);
   await dialog.getByRole('button', {name: 'Reopen'}).click();
   await expect(dialog).toBeHidden();
+  await expect(page.locator('#agent-settings')).toBeHidden();
   expect(reopens).toEqual([{conversation: past}]);
   await expect(page.locator('#chat-history')).toHaveAttribute('data-conversation', past);
   // /resume opens the same list for the open agent.
@@ -12218,17 +12226,25 @@ test('bot sidebar reset and delete retain confirmation and unsaved instructions'
   await page.getByRole('menuitem', {name: 'Edit agent', exact: true}).click();
   const editor = page.locator('#chat-bot-edit');
   await editor.getByRole('textbox', {name: 'Agent instructions'}).fill('Unsaved instructions');
-  for (const [action, question, cancel, isModal] of [['Reset context…', 'Start a new conversation with Research?', 'Keep conversation', false], ['Delete agent…', 'Delete Research?', 'Keep agent', true]] as const) {
-    await page.keyboard.press('Escape');
-    await expect(page.locator('#agent-settings')).toBeHidden();
-    await trigger.click();
-    await page.getByRole('menuitem', {name: action, exact: true}).click();
-    const confirm = isModal ? page.getByRole('dialog', {name: 'Delete Research?'}) : editor.getByRole('group', {name: 'Confirm', exact: true});
-    await expect(confirm).toContainText(question);
-    await expect(confirm.getByRole('button').first()).toBeFocused();
-    await confirm.getByRole('button', {name: cancel}).click();
-    await expect(editor.getByRole('textbox', {name: 'Agent instructions'})).toHaveValue('Unsaved instructions');
-  }
+  // New conversation lives inside Agent settings (not the rail ⋯ menu).
+  await expect(editor.getByRole('button', {name: 'New conversation', exact: true})).toBeVisible();
+  await editor.getByRole('button', {name: 'New conversation', exact: true}).click();
+  const resetConfirm = editor.getByRole('group', {name: 'Confirm', exact: true});
+  await expect(resetConfirm).toContainText('Start a new conversation with Research?');
+  await expect(resetConfirm.getByRole('button').first()).toBeFocused();
+  await resetConfirm.getByRole('button', {name: 'Keep conversation'}).click();
+  await expect(editor.getByRole('textbox', {name: 'Agent instructions'})).toHaveValue('Unsaved instructions');
+  // Rail menu no longer has Reset context…, and Delete agent… opens its modal confirmation.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await trigger.click();
+  await expect(page.getByRole('menuitem', {name: 'Reset context…'})).toHaveCount(0);
+  await page.getByRole('menuitem', {name: 'Delete agent…', exact: true}).click();
+  const confirm = page.getByRole('dialog', {name: 'Delete Research?'});
+  await expect(confirm).toContainText('Delete Research?');
+  await expect(confirm.getByRole('button').first()).toBeFocused();
+  await confirm.getByRole('button', {name: 'Keep agent'}).click();
+  await expect(editor.getByRole('textbox', {name: 'Agent instructions'})).toHaveValue('Unsaved instructions');
   expect(writes).toEqual([]);
   await page.locator('#agent-settings .agent-modal-close').click();
   await expect(page.locator('#agent-settings')).toBeHidden();
@@ -14216,11 +14232,11 @@ test(`command outcomes and inline confirmation buttons are readable and look lik
     expect(seen.bordered, `${theme} Open notes border`).toBe(true);
     expect(seen.height).toBeGreaterThanOrEqual(36);
   }
-  // The /new question near the composer: a filled confirming button and a bordered cancelling one.
+  // The reset confirmation inside Agent settings: a filled confirming button and a bordered cancelling one.
   await page.locator('#chat-text').fill('');
-  await page.locator('#reset-bot-context').click();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {action: 'reset'}})));
   const ask = page.locator('.room-confirm');
-  await expect(ask).toContainText('This chat will be archived.');
+  await expect(ask).toContainText('Start a new conversation with');
   const yes = ask.getByRole('button', {name: 'Start new conversation'}), keep = ask.getByRole('button', {name: 'Keep conversation'});
   const filled = await looks(yes), bordered = await looks(keep);
   expect(filled.filled, `${theme} Start new conversation fill`).toBe(true);
@@ -18047,11 +18063,11 @@ test('Agent settings opens as a centered two-pane modal with keyboard nav, hash 
   ]} : undefined});
   const modal = page.locator('#agent-settings');
   const pill = page.locator('#agent-pill');
-  const settingsBtn = page.locator('#panel #open-settings');
+  const settingsBtn = page.locator('#chat-agent-settings');
   await expect(page.locator('#panel #computer')).toBeVisible();
   await expect(modal).toBeHidden();
 
-  // Open from #open-settings inside the Computer panel.
+  // Open from #chat-agent-settings in the chat header.
   await settingsBtn.click();
   await expect(modal).toBeVisible();
   await expect(modal).toHaveAttribute('role', 'dialog');
@@ -18355,17 +18371,16 @@ test('Agent settings modal: skillUpdates badges/labels, phone full-screen & 44px
     return undefined;
   }});
   await expect.poll(() => skillsLoaded).toBe(true);
-  // Dispatch 2 skill updates and verify accessible labels and badges on #open-settings, #agent-pill, and #show-panel.
+  // Dispatch 2 skill updates and verify accessible labels and badges on #agent-pill and #show-panel.
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {count: 2}})));
-  await expect(page.locator('#open-settings')).toHaveAttribute('aria-label', 'Settings: agent settings, 2 skills have an update');
-  await expect(page.locator('#open-settings .setup-badge')).toHaveText('2');
+  await expect(page.locator('#open-settings')).toHaveCount(0);
   await expect(page.locator('#agent-pill')).toHaveAttribute('aria-label', /2 skills have an update/);
   await expect(page.locator('#agent-pill .setup-badge')).toHaveText('2');
   await expect(page.locator('#show-panel')).toHaveAttribute('aria-label', /2 skills have an update/);
   await expect(page.locator('#show-panel .setup-badge').first()).toHaveText('2');
 
   // Opening a room closes an open #agent-settings, and #chat-bot-line click does not reopen it under assistant-open.
-  await page.locator('#open-settings').click();
+  await page.locator('#chat-agent-settings').click();
   await expect(page.locator('#agent-settings')).toBeVisible();
   await page.evaluate(() => document.body.classList.add('room-open'));
   await expect(page.locator('#agent-settings')).toBeHidden();
@@ -18621,4 +18636,69 @@ test('Agent settings modal Round 3 P2-1 & P2-3: hashchange respects room-open an
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
   await page.keyboard.press('Tab');
   expect(await page.evaluate(() => Boolean(document.getElementById('agent-settings')?.contains(document.activeElement)))).toBe(true);
+});
+test('top-right chat button replaces reset-bot-context and toggles Agent settings', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  await start(page, {hash: '#conversation=' + conversation});
+  await expect(page.locator('#reset-bot-context')).toHaveCount(0);
+  const button = page.locator('#chat-agent-settings');
+  await expect(button).toBeVisible();
+  await expect(button).toHaveAttribute('aria-label', 'Agent settings');
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await expect(button).toHaveAttribute('aria-controls', 'agent-settings');
+  await button.click();
+  const modal = page.locator('#agent-settings');
+  await expect(modal).toBeVisible();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  // Escape closes and restores focus to #chat-agent-settings.
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await expect(button).toBeFocused();
+  // Clicking again toggles open and closed.
+  await button.click();
+  await expect(modal).toBeVisible();
+  await button.evaluate(el => (el as HTMLButtonElement).click());
+  await expect(modal).toBeHidden();
+});
+
+test('bot sidebar menu opens Routines and Skills directly and Agent settings starts a new conversation', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  const other = '22222222-2222-4222-8222-222222222222';
+  const resets: string[] = [];
+  let openedBot = bot;
+  await start(page, {chat: (action, body) => {
+    if (action === 'bots') return {json: [
+      {id: bot, name: 'General Assistant', default: true},
+      {id: other, name: 'Research', instructions: 'Check sources'},
+    ]};
+    if (action === 'ensure' && body?.bot) openedBot = body.bot;
+    if (action === 'conversation_bot') return {json: {bot: openedBot, bot_version: openedBot, name: openedBot === bot ? 'General Assistant' : 'Research'}};
+    if (action === 'create') { resets.push(String((body as {bot?: string})?.bot || '')); return {json: {conversation}}; }
+    return undefined;
+  }});
+  await expect(page.locator(`#bot-list [data-bot="${bot}"]`)).toHaveAttribute('aria-pressed', 'true');
+  // Clicking Routines on a non-current agent selects it and opens the Routines tab directly.
+  await page.getByRole('button', {name: 'Actions for Research', exact: true}).click();
+  await expect(page.getByRole('menu', {name: 'Actions for Research'}).getByRole('menuitem')).toHaveText([
+    'Edit agent', 'Routines', 'Skills', 'Move up', 'Delete agent…',
+  ]);
+  await page.getByRole('menuitem', {name: 'Routines', exact: true}).click();
+  await expect(page.locator('#agent-settings')).toBeVisible();
+  await expect(page.locator('#agent-tab-routines')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator(`#bot-list [data-bot="${other}"]`)).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  // Clicking Skills on the current agent opens the Skills tab directly.
+  await page.getByRole('button', {name: 'Actions for Research', exact: true}).click();
+  await page.getByRole('menuitem', {name: 'Skills', exact: true}).click();
+  await expect(page.locator('#agent-settings')).toBeVisible();
+  await expect(page.locator('#agent-tab-skills')).toHaveAttribute('aria-selected', 'true');
+  // Switching to Edit agent exposes Conversation -> New conversation and resets after confirming.
+  await page.locator('#edit-bot-tab').click();
+  const conv = page.locator('#chat-bot-edit .bot-conversation-section');
+  await expect(conv).toBeVisible();
+  await conv.getByRole('button', {name: 'New conversation', exact: true}).click();
+  await conv.getByRole('button', {name: 'Start new conversation', exact: true}).click();
+  await expect.poll(() => resets.length).toBe(1);
 });
