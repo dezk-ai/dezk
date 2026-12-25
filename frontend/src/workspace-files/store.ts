@@ -2,23 +2,20 @@
 import {useSyncExternalStore} from 'react';
 import {checkComputer} from '../computer-state';
 import {
-  fresh, idle, manageQuiet, MEDIA, MEDIA_LIMIT, nameOf, PARALLEL, parentOf, release, treeRows, uploadIdle,
-  type Node, type State, type Tab,
-} from './types';
+  initialFilesState, isTreeEditing, sessionStatus, workspaceFilesReducer,
+  type FilesAction, type FilesStoreState,
+} from './model';
+import {MEDIA, MEDIA_LIMIT, nameOf, PARALLEL, parentOf, release, type Node, type Tab} from './types';
 
-let state = fresh();
+let state: FilesStoreState = initialFilesState();
 const listeners = new Set<() => void>();
 
 export const getState = () => state;
 
-export const set = (next: Partial<State>) => {
-  // A repeated retry sets the same values; that draws nothing.
-  if ((Object.keys(next) as (keyof State)[]).every(key => Object.is(state[key], next[key]))) return;
-  state = {...state, ...next};
-  if ((state.picked.length || state.anchor) && ('folders' in next || 'expanded' in next || 'filter' in next)) {
-    const visible = new Set(treeRows(state.folders, state.expanded, state.filter, state.sort).flatMap(row => row.type === 'item' ? [row.path] : []));
-    state = {...state, picked: state.picked.filter(path => visible.has(path)), anchor: state.anchor && visible.has(state.anchor) ? state.anchor : null};
-  }
+export const dispatch = (action: FilesAction) => {
+  const next = workspaceFilesReducer(state, action);
+  if (next === state) return;
+  state = next;
   listeners.forEach(listener => listener());
 };
 
@@ -26,10 +23,10 @@ const listen = (listener: () => void) => {listeners.add(listener); return () => 
 export function useFiles() {return useSyncExternalStore(listen, () => state, () => state);}
 
 export const entryOf = (path: string) => state.folders[parentOf(path)]?.folder?.entries.find(entry => entry.name === nameOf(path));
-export const streams = (path: string, size: number) => MEDIA.test(path) && size <= MEDIA_LIMIT && state.status?.stream === true;
-export const setFolder = (path: string, node: Node) => set({folders: {...state.folders, [path]: node}});
-export const patchTab = (path: string, values: Partial<Tab>) => set({tabs: state.tabs.map(tab => tab.path === path ? {...tab, ...values} : tab)});
-export const treeEditing = () => state.manage.busy || Boolean(state.editing || state.menu || state.moving || state.trash.view || state.asking);
+export const streams = (path: string, size: number) => MEDIA.test(path) && size <= MEDIA_LIMIT && sessionStatus(state)?.stream === true;
+export const setFolder = (path: string, node: Node) => dispatch({type: 'SET_FOLDER', path, node});
+export const patchTab = (path: string, values: Partial<Tab>) => dispatch({type: 'PATCH_TAB', path, values});
+export const treeEditing = () => isTreeEditing(state);
 
 // Bounded two-slot request queue shared across list, read, stream, upload, and management calls.
 let epoch = 0, running = 0;
@@ -85,10 +82,7 @@ export function drop(keepTabs: boolean) {
 
 export function reset(error = '') {
   drop(false);
-  set({
-    generation: null, listedAt: null, folders: {}, expanded: [], selected: null, filter: '', sort: 'name-asc',
-    tabs: [], active: null, error, download: idle, upload: uploadIdle(), notice: '', errorRetry: false, ...manageQuiet(),
-  });
+  dispatch({type: 'RESET', error});
 }
 
 /* Wait while a folder's listing is in flight, then list it when it is not loaded yet. A second

@@ -4,6 +4,7 @@ import {type DownloadStatus} from '../download-feedback';
 import {type Loaded} from '../file-preview';
 import {stamp} from '../time';
 
+export type {DownloadStatus};
 export type Status = ComputerStatus;
 export type Entry = {name: string; kind: 'file' | 'directory' | 'symlink' | 'other'; size: number; modified_ns: number};
 export type Sort = 'name-asc' | 'name-desc' | 'date-desc' | 'date-asc' | 'size-desc' | 'size-asc';
