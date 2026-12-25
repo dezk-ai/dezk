@@ -11,6 +11,12 @@ import {Account} from './account';
 import {AgentModal} from './agent-modal';
 import {extensionPages, type AgentSection, type ResolvedDrawer, type ResolvedRailTab} from './shell';
 
+const CloseIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" focusable="false">
+    <path d="M18 6 6 18M6 6l12 12"/>
+  </svg>
+);
+
 function DrawerFrame({id, title, open, wide, page, onClose, label, crumbs, children}: {id: Drawer; title: ReactNode; open: boolean; wide?: boolean;
     page?: boolean; onClose: () => void; label?: string; crumbs?: {group: string; tab?: string}; children: ReactNode}) {
   // A page covers the application and returns to the chat; a drawer slides over it.
@@ -136,7 +142,7 @@ export const AppDrawers = memo(function AppDrawers({
     onClose();
     window.dispatchEvent(new CustomEvent('platform:manage-computer'));
   }, [onClose]);
-  const modalScrim = drawer === 'account' || drawer === 'agent-settings';
+  const modalScrim = drawer === 'account' || drawer === 'agent-settings' || drawer === 'chat-bots';
   const pageScrim = drawer === 'settings' || drawer === 'apps' || drawer === 'activity' || drawers.some(item => item.id === drawer);
   // An extension's page may be a tab of Connections; the Account row stays.
   const [connectorsTab, setConnectorsTab] = useState<string>('connections');
@@ -144,10 +150,10 @@ export const AppDrawers = memo(function AppDrawers({
 
   const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
   useEffect(() => {
-    if (drawer !== 'agent-settings') return;
+    if (drawer !== 'agent-settings' && drawer !== 'chat-bots') return;
     const trapTab = (event: KeyboardEvent) => {
       if (event.key !== 'Tab' || event.defaultPrevented) return;
-      const container = document.getElementById('agent-settings');
+      const container = document.getElementById(drawer);
       if (!container || container.hidden) return;
       // Leave Tab alone when a separate modal dialog (e.g. GoTo, AboutDialog, ConfirmButton modal) is open on top.
       const nestedModal = [...document.querySelectorAll<HTMLElement>('dialog[open], [role="dialog"][aria-modal="true"]:not(.drawer)')]
@@ -208,12 +214,15 @@ export const AppDrawers = memo(function AppDrawers({
     {shell.alerts && member && <DrawerFrame id="alerts" title="Alerts" open={drawer === 'alerts'} onClose={handleClose}>
       <AlertCenter csrf={csrf} open={drawer === 'alerts'} onUnreadChange={onUnreadChange} onOpenConnections={() => onSetDrawer('connectors')}/>
     </DrawerFrame>}
-    {shell.chat && <>
-      <DrawerFrame id="chat-bots" title="Add an agent" label="Add an agent" open={drawer === 'chat-bots'} onClose={handleClose}>
-        <p className="muted">Each agent has its own instructions, conversations, files and routines. Your agents share your cloud computer and its browser, so a site you or any agent is signed into is available to your other agents; give each agent only the connections it needs. An agent shared with you runs on your computer with your accounts; only its owner can change it.</p>
-        <div id="bot-editor"></div>
-      </DrawerFrame>
-    </>}
+    {shell.chat && <section className="drawer create-agent-modal" id="chat-bots" role="dialog" aria-modal="true" aria-labelledby="chat-bots-title" hidden={drawer !== 'chat-bots'} aria-hidden={drawer !== 'chat-bots' || undefined}>
+      <button className="icon close create-agent-modal-close" type="button" data-close aria-label="Close" onClick={handleClose}><CloseIcon/></button>
+      <div className="create-agent-head">
+        <h2 id="chat-bots-title">Add an agent</h2>
+        <p className="muted small create-agent-sub">Pick a ready-made template or define your own instructions, model, and icon.</p>
+      </div>
+      <div id="bot-editor"></div>
+      <p className="muted small create-agent-foot-note">Each agent has its own instructions, conversations, files and routines. Your agents share your cloud computer and its browser, so a site you or any agent is signed into is available to your other agents; give each agent only the connections it needs. An agent shared with you runs on your computer with your accounts; only its owner can change it.</p>
+    </section>}
     {shell.activity && <DrawerFrame id="activity" title="Activity" label="Activity" page crumbs={{group: 'Company'}} open={drawer === 'activity'} onClose={handleClose}>
       <div id="activity-view"></div>
     </DrawerFrame>}

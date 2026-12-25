@@ -267,8 +267,8 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         computerPulse={computerPulse}
         manageOpen={manageOpen} onSetManageOpen={setManageOpen} assistantsOn={assistantsOn}
         assistantOpen={assistantOpen} assistantView={assistantView} onSetAssistantView={setAssistantView}
-        roomOpen={roomOpen} extensionAssistantOpen={extensionAssistantOpen} skillUpdates={skillUpdates}
-        onOpenAgentSettings={openAgentSettings} onHidePanel={handleHidePanel}/>
+        roomOpen={roomOpen} extensionAssistantOpen={extensionAssistantOpen}
+        onHidePanel={handleHidePanel}/>
       <AppDrawers data={data} csrf={csrf} drawer={drawer} tab={tab} accountPage={accountPage}
         agentSection={agentSection} assistantBot={assistantBot} skillUpdates={skillUpdates}
         peopleTabs={peopleTabs} peoplePage={peoplePage} shownTabs={shownTabs} railTabs={railTabs}

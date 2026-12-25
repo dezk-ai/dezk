@@ -2,16 +2,18 @@
  * agent settings modal (Edit agent, Routines, Skills). It mirrors the chat header's agent name and icon,
  * which the bot list keeps current. */
 import {useEffect, useRef, useState, type ReactNode} from 'react';
-import {skillUpdatePhrase} from './app/shell';
+import {skillUpdatePhrase, useListedBots} from './app/shell';
 
 export function AgentPill({open, skillUpdates = 0, onOpen, computer, children}: {open: boolean; skillUpdates?: number; onOpen: (opener?: Element | null) => void; computer?: ReactNode; children?: ReactNode}) {
-  const [name, setName] = useState('');
+  const [lineState, setLineState] = useState<{hidden: boolean; text: string}>({hidden: true, text: ''});
+  const listed = useListedBots();
+  const listedBot = listed.bots.find(bot => bot.id === listed.current);
   const icon = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const line = document.getElementById('chat-bot-line'), avatar = document.getElementById('chat-bot-avatar');
     if (!line) return;
     const sync = () => {
-      setName(line.hidden ? '' : (line.textContent || '').trim());
+      setLineState({hidden: Boolean(line.hidden), text: (line.textContent || '').trim()});
       const target = icon.current;
       if (!target || !avatar) return;
       target.replaceChildren(...[...avatar.childNodes].map(node => node.cloneNode(true)));
@@ -26,6 +28,7 @@ export function AgentPill({open, skillUpdates = 0, onOpen, computer, children}: 
     sync();
     return () => observer.disconnect();
   }, []);
+  const name = lineState.hidden ? '' : (lineState.text || listedBot?.name || '');
   const suffix = skillUpdatePhrase(skillUpdates);
   // The owner (2026-11-02): the computer's on/off icon rides in the same float, without its word.
   return <span className="agent-float" hidden={!name}>

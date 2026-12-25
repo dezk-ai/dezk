@@ -143,7 +143,11 @@ export function PastConversations() {
   async function reopen(item: PastConversation) {
     if (!agent || !reopener) return;
     setBusy(item.conversation);
-    try { await reopener(agent.bot, item.conversation); dialog.current?.close(); }
+    try {
+      await reopener(agent.bot, item.conversation);
+      dialog.current?.close();
+      window.dispatchEvent(new CustomEvent('platform:close-drawer'));
+    }
     catch { setState('failed'); setBusy(''); }
   }
   return <dialog ref={dialog} id="past-conversations" className="past-conversations" aria-labelledby="past-conversations-title">

@@ -230,7 +230,7 @@ async function refreshBots(ctx: ChatContext, local: BotsLocal): Promise<void> {
   renderRail(ctx, local);
   // A rename shows in the header at once, not only once the bot is reopened (GUI sweep).
   const shown = state.conversationBotAvailable ? state.knownBots.find(bot => bot.id === state.currentBot) : undefined;
-  if (shown && state.header.name !== null && shown.name !== state.header.name) {
+  if (shown && shown.name && (state.header.name !== null || state.conversationBotAvailable) && shown.name !== state.header.name) {
     state.header = {name: shown.name, caption: 'Cloud computer'};
     drawHeader();
   }
@@ -426,9 +426,13 @@ function prefetchBot(ctx: ChatContext, id: string): void {
     if (state.stopped || state.conversation === conv || ctx.cache.getPrefetch(conv) !== pagePromise) return;
     if (!looked) return;
     const current = ctx.cache.getConversation(conv);
+    const lookedId = looked.bot || looked.id || null;
+    const resolvedName = looked.name
+      || state.knownBots.find(item => item.id === lookedId)?.name
+      || (lookedId ? null : state.knownBots.find(item => item.default)?.name ?? null);
     const botMeta = {
-      bot: looked.bot || looked.id || null,
-      name: looked.name,
+      bot: lookedId,
+      name: resolvedName ?? '',
       computerOnDemand: looked.computer_on_demand === true,
     };
     ctx.cache.setConversation(conv, {
@@ -482,6 +486,9 @@ async function showBot(
     if (state.stopped || attempt !== state.epoch || !bot) return;
     // The reply names the bot as ``bot`` (its version as ``bot_version``).
     const id = bot.bot || bot.id || null;
+    const listedName = state.knownBots.find(item => item.id === id)?.name
+      ?? (id ? null : state.knownBots.find(item => item.default)?.name ?? null);
+    const resolvedName = bot.name || listedName;
     if (tries) { page.clearFailure(); composer.setAvailability({disabled: false}); }
     state.conversationBotAvailable = true;
     state.conversationBotMissing = false;
@@ -489,7 +496,7 @@ async function showBot(
     state.currentBot = id;
     if (owner) {
       ctx.cache.patchConversation(owner, {
-        botMeta: {bot: id, name: bot.name, computerOnDemand: bot.computer_on_demand === true},
+        botMeta: {bot: id, name: resolvedName ?? '', computerOnDemand: bot.computer_on_demand === true},
         updatedAt: Date.now(),
       });
     }
@@ -498,7 +505,7 @@ async function showBot(
       ctx.cache.seedBotConversation(id, owner);
     }
     if (state.scope && uuid(id)) storage.remember('bot', id);
-    state.header = {name: bot.name, caption: 'Cloud computer'};
+    state.header = {name: resolvedName, caption: 'Cloud computer'};
     drawHeader();
     if (id) {
       state.selectedBot = id;

@@ -89,6 +89,7 @@ export function usePanelEvents({
       const detail = (event as CustomEvent)?.detail;
       captureOpener(detail?.opener);
       const action = detail?.action;
+      const section: AgentSection = detail?.section === 'routines' || detail?.section === 'skills' ? detail.section : 'edit';
       if (drawerRef.current === 'agent-settings' && action === 'reset') {
         pendingBotActionRef.current = null;
         setAgentSection('edit');
@@ -98,7 +99,7 @@ export function usePanelEvents({
         return;
       }
       pendingBotActionRef.current = action === 'reset' || action === 'delete' ? action : null;
-      setAgentSection('edit');
+      setAgentSection(action === 'reset' ? 'edit' : section);
       setDrawer('agent-settings');
     };
     const skills = () => {
@@ -163,7 +164,7 @@ export function useDrawerNavigation({
   const availableRef = useRef(available);
   availableRef.current = available;
   function firstVisibleFallback() {
-    for (const id of ['agent-pill', 'open-settings', 'show-panel', 'open-navigation']) {
+    for (const id of ['agent-pill', 'chat-agent-settings', 'show-panel', 'open-navigation']) {
       const el = document.getElementById(id);
       if (el instanceof HTMLElement && el.getClientRects().length) return el;
     }
@@ -177,12 +178,17 @@ export function useDrawerNavigation({
     setDrawer(name);
   }, []);
   const close = useCallback((restoreFocus = false) => {
-    const closingAgent = drawerRef.current === 'agent-settings';
+    const closing = drawerRef.current;
+    const closingAgent = closing === 'agent-settings';
     setDrawer(null);
     if (restoreFocus) {
       const target = opener.current instanceof HTMLElement && opener.current !== document.body && opener.current.isConnected && opener.current.getClientRects().length
-        ? opener.current : firstVisibleFallback();
-      target?.focus(closingAgent ? {preventScroll: true} : undefined);
+        ? opener.current : (closingAgent ? firstVisibleFallback() : (closing === 'chat-bots' ? document.getElementById('new-bot') : firstVisibleFallback()));
+      if (target) {
+        target.dataset.quietTooltip = '';
+        try { target.focus({preventScroll: true}); }
+        finally { delete target.dataset.quietTooltip; }
+      }
     }
   }, []);
   const toggleDrawer = useCallback((name: Drawer, active = drawerRef.current === name) => {

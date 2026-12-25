@@ -6,7 +6,6 @@ import {GETTING_STARTED_GREETING, GETTING_STARTED_TOPICS, isGettingStarted} from
 import {AgentApps} from '../bots';
 import {ConversationArtifacts} from '../conversation-artifacts';
 import {ConnectionNotice} from '../chat-notices';
-import {NewChatButton} from '../composer';
 import {ComposerLine} from '../composer-line';
 import {ConversationTitle} from '../conversation-title';
 import {NavIcon} from '../nav-icons';
@@ -90,7 +89,6 @@ export const ChatStage = memo(function ChatStage({
         <a id="conversation-link" className="quiet-link" hidden>Saved link</a>
         {/* The owner (2026-11-02): on a wide screen the model and reach pills share the header's one line. */}
         {/* The owner (2026-11-02): a gear and a word open the Agent settings modal (or the side panel for rooms/assistants). */}
-        {shell.chat && headerControls && !roomOpen && !assistantOpen && <NewChatButton/>}
         <button id="show-panel" className="icon" type="button"
           title={roomOpen ? 'Show room panel' : (assistantOpen || extensionAssistantOpen) ? 'Show assistant panel' : !shell.chat ? 'Show cloud computer' : 'Agent settings: edit, routines and skills'}
           aria-label={roomOpen ? 'Show room panel' : (assistantOpen || extensionAssistantOpen) ? 'Show assistant panel' : !shell.chat ? 'Show cloud computer' : (phone && !simple ? 'Agent menu: routines, skills and settings' : 'Agent settings') + updateSuffix}
@@ -108,7 +106,14 @@ export const ChatStage = memo(function ChatStage({
       {!headerControls && <AgentApps/>}
       {!headerControls && <ConversationArtifacts/>}
     </AgentPill>}
-    {shell.chat && !phone && !headerControls && <span className="new-chat-float"><NewChatButton/></span>}
+    {shell.chat && !phone && !headerControls && <span className="new-chat-float">
+      <button id="chat-agent-settings" type="button" className="icon new-chat-button"
+        title="Agent settings" aria-label={'Agent settings' + updateSuffix}
+        aria-expanded={agentSettingsOpen} aria-controls="agent-settings"
+        onClick={event => onToggleAgentSettings(event.currentTarget)}>
+        <NavIcon name="settings"/>
+      </button>
+    </span>}
     {member && phone && statusPills}
     <section id="bots" className={'thread' + (drawerOpen ? ' drawer-open' : '')} data-chat-enabled={shell.chat ? 'true' : 'false'} aria-label="Conversation">
       {shell.chat ? <>
