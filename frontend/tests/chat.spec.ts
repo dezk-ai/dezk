@@ -8301,7 +8301,10 @@ test('large file download shows preparation, blocks duplicate starts, and a fail
     w.view.update('one', [{...t, shown: [{id: '40000000-0000-4000-8000-000000000001', name: 'manual.pdf', title: 'manual.pdf', type: 'application/pdf', size: 44 * 1024 * 1024}]}], false);
   }, turn(1));
   const card = page.getByRole('region', {name: 'File manual.pdf'});
-  await card.getByRole('button', {name: 'Download', exact: true}).click();
+  const downloadBtn = card.getByRole('button', {name: 'Download', exact: true});
+  await expect(downloadBtn).toHaveAttribute('title', 'Download');
+  await expect(downloadBtn.locator('svg.control-icon')).toHaveCount(1);
+  await downloadBtn.click();
   await expect(card).toContainText('File access was refused.');
   await expect(card.getByRole('button', {name: 'Download', exact: true})).toBeEnabled();
   await page.evaluate(() => {

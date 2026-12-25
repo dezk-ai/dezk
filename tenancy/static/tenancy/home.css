@@ -893,6 +893,7 @@ body:is(.assistant-open) #status-pills{display:none}
 .file-card-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40ch}
 .file-card-actions{display:flex;gap:6px;margin-left:auto}
 .file-card-actions button{padding:4px 10px;font-size:0.8125rem}
+.file-card-actions button.file-card-icon-action{display:inline-flex;align-items:center;justify-content:center;padding:4px 7px}
 .file-preview{margin-top:8px}
 .file-preview-image-wrap{display:flex;flex-direction:column;gap:6px}
 .file-preview-image-bar{display:flex;justify-content:flex-end}
