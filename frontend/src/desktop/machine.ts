@@ -42,6 +42,7 @@ export type DesktopMachineState = {
   status: string;
   note: string;
   error: string;
+  displayFailed: boolean;
   caption: string;
   shortcuts: boolean;
 };
@@ -90,6 +91,7 @@ export function createInitialDesktopMachine(init: {
     status: init.status,
     note: init.note,
     error: '',
+    displayFailed: false,
     caption: init.caption,
     shortcuts: false,
   };
@@ -155,6 +157,7 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
         session: {phase: 'starting', epoch: state.epoch + 1, boundCsrf: null, ticketIssued: false},
         watch: {...state.watch, botAvailable: false},
         error: '',
+        displayFailed: false,
       };
     }
     case 'OPEN_PROGRESS':
@@ -192,6 +195,7 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
         ...state,
         session,
         error: event.error,
+        displayFailed: false,
         status: event.status,
         note: '',
         shortcuts: false,
@@ -212,6 +216,7 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
           ticketIssued: false,
         },
         error: '',
+        displayFailed: false,
         status: 'Connecting to your computer screen…',
         note: 'Watching only. This is the agent’s computer as it is now, including windows earlier turns left open. Nothing you press reaches it until you take control.',
       };
@@ -249,13 +254,8 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
       let session = state.session;
       if (event.phase === 'off' && canTransition(state.session.phase, 'off')) {
         session = {phase: 'off'};
-      } else if (event.phase === 'watching' && canTransition(state.session.phase, 'watching')) {
-        if (state.session.phase === 'connecting' && state.session.mode === 'watching') {
-          session = {phase: 'watching', epoch: state.session.epoch, boundCsrf: state.session.boundCsrf};
-        } else if (state.session.phase === 'watching') {
-          session = state.session;
-        }
       }
+      // Leave connecting -> watching strictly to TRANSPORT_READY so ready status/note are never dropped.
       return {
         ...state,
         session,
@@ -278,6 +278,7 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
           session: {phase: 'watching', epoch: event.epoch, boundCsrf: state.session.boundCsrf},
           status: event.status,
           note: event.note,
+          displayFailed: false,
         };
       }
       if (!canTransition(state.session.phase, 'ready')) return state;
@@ -286,6 +287,7 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
         session: {phase: 'ready', epoch: event.epoch, boundCsrf: state.session.boundCsrf, sharedRun: null},
         status: event.status,
         note: event.note,
+        displayFailed: false,
         shortcuts: true,
       };
     }
@@ -306,6 +308,7 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
         epoch,
         session: {phase: 'releasing', epoch, wasWatching},
         status: event.status,
+        displayFailed: false,
         shortcuts: false,
       };
     }
@@ -319,6 +322,7 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
         ...state,
         session,
         status: event.reason,
+        displayFailed: false,
         shortcuts: false,
       };
     }
@@ -365,12 +369,21 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
       if (state.note === event.note) return state;
       return {...state, note: event.note};
     case 'FAILURE': {
-      if (!canTransition(state.session.phase, 'failed')) return {...state, error: event.error};
-      return {...state, session: {phase: 'failed'}, error: event.error};
+      // Preserve live session state (boundCsrf, epoch, mode) on transport errors so Release and close
+      // handling keep working; report 'failed' via the displayFailed overlay instead.
+      const live = state.session.phase === 'connecting' || state.session.phase === 'ready'
+        || state.session.phase === 'watching' || state.session.phase === 'releasing';
+      if (live) {
+        return {...state, error: event.error, displayFailed: true};
+      }
+      if (!canTransition(state.session.phase, 'failed')) {
+        return {...state, error: event.error, displayFailed: true};
+      }
+      return {...state, session: {phase: 'failed'}, error: event.error, displayFailed: false};
     }
     case 'CLEAR_FAILURE':
-      if (!state.error) return state;
-      return {...state, error: ''};
+      if (!state.error && !state.displayFailed) return state;
+      return {...state, error: '', displayFailed: false};
     case 'CAPTION':
       if (state.caption === event.caption) return state;
       return {...state, caption: event.caption};
@@ -403,7 +416,7 @@ export function deriveDesktopControls(state: DesktopMachineState): DesktopContro
     status: state.status,
     note: state.note,
     error: state.error,
-    phase,
+    phase: state.displayFailed ? 'failed' : phase,
     canOpen,
     canWatch,
     canHide,

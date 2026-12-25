@@ -121,8 +121,29 @@ test('idle watch poll preserves canOpen and watch lifecycle toggles canWatch/can
   expect(isWatching(s)).toBe(true);
   expect(deriveDesktopControls(s)).toMatchObject({phase: 'connecting', canWatch: false, canOpen: false, canHide: false});
 
+  // WATCH_POLLED must not promote connecting -> watching before TRANSPORT_READY.
+  s = desktopReducer(s, {
+    type: 'WATCH_POLLED',
+    watchState: 'available',
+    activeRun: null,
+    mode: 'automated',
+    generation: 2,
+    phase: 'watching',
+  });
+  expect(s.session.phase).toBe('connecting');
+  expect(deriveDesktopControls(s)).toMatchObject({phase: 'connecting', canHide: false});
+
   s = desktopReducer(s, {type: 'TRANSPORT_READY', epoch: currentEpoch(s), status: 'Watching the agent', note: 'Watch note'});
   expect(deriveDesktopControls(s)).toMatchObject({phase: 'watching', canHide: true, canWatch: false, canUse: true});
+
+  // FAILURE on a live session preserves boundCsrf, epoch, and watching mode.
+  const watchEpoch = currentEpoch(s);
+  s = desktopReducer(s, {type: 'FAILURE', error: 'Connection lost'});
+  expect(s.session.phase).toBe('watching');
+  expect(currentEpoch(s)).toBe(watchEpoch);
+  expect(currentBoundCsrf(s)).toBe('watch-csrf');
+  expect(isWatching(s)).toBe(true);
+  expect(deriveDesktopControls(s)).toMatchObject({phase: 'failed', error: 'Connection lost', canOpen: false, canWatch: false});
 
   s = desktopReducer(s, {type: 'WATCH_POLL_FAILED'});
   expect(deriveDesktopControls(s)).toMatchObject({canWatch: false, canTake: false, canUse: false, botAvailable: false});

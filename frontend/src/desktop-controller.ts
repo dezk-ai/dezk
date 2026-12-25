@@ -204,7 +204,8 @@ export function startDesktop(page: DesktopPage) {
   };
 
   async function cancelOpening() {
-    if (isClosing(ctx.machine) || !isOpening(ctx.machine)) return;
+    const phase = ctx.machine.session.phase;
+    if (isClosing(ctx.machine) || (phase !== 'starting' && phase !== 'connecting')) return;
     const shouldRelease = isTicketIssued(ctx.machine);
     await ctx.stop(shouldRelease, 'Computer off');
     if (!isClosing(ctx.machine) && !isOpening(ctx.machine) && !ctx.socket) {
