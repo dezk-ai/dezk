@@ -3,7 +3,7 @@ name: dezk-help
 description: "Member help for Dezk: agents, models, chats, files, skills, routines, connections, shared computers and invitations. Use first for everyday Dezk questions."
 license: MIT
 metadata:
-  version: "1.8.15"
+  version: "1.8.16"
   author: Dezk
   dezk:
     edition: open
@@ -113,7 +113,7 @@ Deleting an agent keeps its lists.
 
 ## Use your shared computer
 
-Use the Computer tab or `/computer`; Manage computer restarts it.
+Select Computer or use `/computer`; Manage computer restarts it.
 Your personal-workspace agents share your computer, files, and installed software.
 They are not isolated from one another.
 A room can use a separate workspace.
