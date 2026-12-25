@@ -24,7 +24,7 @@ A commercial edition adds plugins for compliance, scale and integration with com
 
 Use a fresh x86-64 Ubuntu 24.04 or 26.04 LTS host with KVM, cgroup v2, 8 processors, 16 GiB of memory and 40 GiB of free disk space.
 The guided install downloads the latest published release by default.
-The latest published release (`v2026.12.4.2`) supports both Ubuntu 24.04 LTS and Ubuntu 26.04 LTS.
+The latest published release (`v2026.12.25`) supports both Ubuntu 24.04 LTS and Ubuntu 26.04 LTS.
 Allow more memory and disk space if the host also runs your model.
 Have a tool-capable model ready in Ollama or on a model server the host can reach.
 For a hosted API, have the model ID and API key ready.
