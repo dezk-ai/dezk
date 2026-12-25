@@ -315,10 +315,10 @@ test('an interval function sets each next delay from what the last read found', 
       ? `export {watchComputer, computerState} from '${src}/computer-state'; export {noteFeed, notePush} from '${src}/feed';` : null}],
     build: {write: false, lib: {entry: 'computer-entry', name: 'Computer', formats: ['iife']}}});
   const chunk = (Array.isArray(built) ? built[0] : built as {output: {type: string; code?: string}[]}).output.find(item => item.type === 'chunk') as {code: string};
-  let answer: string | null = 'asleep', reads = 0;
-  await page.route('https://computer.test/**', route => {
+  let answer: string | null = 'asleep', reads = 0, held: Promise<void> | null = null;
+  await page.route('https://computer.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/workspace/files/status') { reads++; return answer ? route.fulfill({json: {state: answer}}) : route.fulfill({status: 503, json: {}}); }
+    if (path === '/workspace/files/status') { reads++; const value = answer; await held; return value ? route.fulfill({json: {state: value}}) : route.fulfill({status: 503, json: {}}); }
     return path === '/' ? route.fulfill({contentType: 'text/html', body: '<button id="computer-chip">Computer</button>'}) : route.fulfill({json: {csrf: 'files'}});
   });
   await page.goto('https://computer.test/');
@@ -347,6 +347,16 @@ test('an interval function sets each next delay from what the last read found', 
   answer = 'asleep';
   await page.clock.runFor(15000);
   await expect.poll(state).toBe('asleep');
+  // A desktop that connects during a read is read again after it, because that read can hold the state from before.
+  let release = () => {};
+  held = new Promise<void>(done => {release = done;});
+  await desktop('off');
+  await expect.poll(() => reads).toBe(5);
+  answer = 'awake';
+  await desktop('ready');
+  release();
+  await expect.poll(state).toBe('awake');
+  expect(reads).toBe(6);
 });
 
 test('a poll that does not wake on show keeps its due time across frequent tab switches', async ({page}) => {

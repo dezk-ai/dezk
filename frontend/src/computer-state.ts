@@ -367,11 +367,13 @@ window.addEventListener(MAINTENANCE_EVENT, event => {
 });
 
 /* The desktop controls send this on each change. The stream names no change of the computer itself, so read
- * the status when a desktop connects, which can start the computer, and when its session ends. */
+ * the status when a desktop connects, which can start the computer, and when its session ends. A read that
+ * already runs can hold the state from before, so a new read follows it. */
 let desktopPhase = '';
 window.addEventListener('platform-desktop-state', event => {
   const phase = (event as CustomEvent<{phase: string}>).detail.phase;
   if (phase === desktopPhase) return;
   desktopPhase = phase;
-  if (phase === 'ready' || phase === 'ended' || phase === 'off') checkComputer();
+  if (phase !== 'ready' && phase !== 'ended' && phase !== 'off') return;
+  if (inflight) void inflight.catch(() => undefined).then(checkComputer); else checkComputer();
 });
