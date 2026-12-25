@@ -45,7 +45,7 @@ export function sendDesktopShortcut(ctx: DesktopSessionContext, name: string) {
   ctx.channel.postMessage({type: 'shortcut', name});
 }
 
-function handleSocketMessage(ctx: DesktopSessionContext, port: MessagePort, bytes: unknown) {
+function handleSocketMessage(ctx: DesktopSessionContext, port: MessagePort, bytes: unknown, attempt: number) {
   const watching = isWatching(ctx.machine);
   if (!watching && typeof bytes === 'string' && bytes.length <= 160) {
     let value: {type?: unknown; held?: unknown; run?: unknown};
@@ -58,7 +58,7 @@ function handleSocketMessage(ctx: DesktopSessionContext, port: MessagePort, byte
     }
     ctx.dispatch({
       type: 'INPUT_LOCK',
-      epoch: currentEpoch(ctx.machine),
+      epoch: attempt,
       held: value.held,
       run: typeof run === 'string' ? run : null,
       status: value.held ? 'The agent is using the browser' : 'You have control',
@@ -96,10 +96,11 @@ function openDesktopSocket(ctx: DesktopSessionContext, port: MessagePort, curren
     watching ? ['binary.cursor-v1', 'binary'] : ['binary'],
   );
   ctx.socket = connection;
+  const attempt = currentEpoch(ctx.machine);
   const connected = () => current() && ctx.socket === connection;
   connection.binaryType = 'arraybuffer';
   connection.onopen = () => { if (connected()) port.postMessage({type: 'open'}); };
-  connection.onmessage = event => { if (connected()) handleSocketMessage(ctx, port, event.data); };
+  connection.onmessage = event => { if (connected()) handleSocketMessage(ctx, port, event.data, attempt); };
   connection.onclose = event => {
     if (connected()) void ctx.stop(false, REASONS[event.reason] || (isWatching(ctx.machine) ? 'Watch ended' : 'Session ended'));
   };

@@ -38,6 +38,11 @@ test('transition table enforces legal lifecycle transitions and rejects illegal 
   const s = init();
   const staleReady = desktopReducer(s, {type: 'TRANSPORT_READY', epoch: 0, status: 'You have control', note: ''});
   expect(staleReady).toBe(s);
+
+  // ANNOUNCE with a rejected phase transition still updates status text without altering session phase.
+  const rejectedAnnounce = desktopReducer(s, {type: 'ANNOUNCE', status: 'Status updated', phase: 'ready'});
+  expect(rejectedAnnounce.session.phase).toBe('off');
+  expect(rejectedAnnounce.status).toBe('Status updated');
 });
 
 test('interactive open, connect, input-lock, and release cycle derives accurate controls', () => {

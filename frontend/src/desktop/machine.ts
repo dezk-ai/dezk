@@ -368,7 +368,9 @@ export function desktopReducer(state: DesktopMachineState, event: DesktopEvent):
       if (!event.phase || event.phase === state.session.phase) {
         return {...state, status: event.status};
       }
-      if (!canTransition(state.session.phase, event.phase)) return state;
+      if (!canTransition(state.session.phase, event.phase)) {
+        return {...state, status: event.status};
+      }
       let session = state.session;
       if (event.phase === 'off') session = {phase: 'off'};
       else if (event.phase === 'ended') session = {phase: 'ended', reason: event.status};

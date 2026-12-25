@@ -90,7 +90,7 @@ async function openDesktopSession(ctx: DesktopSessionContext, afterBot = false) 
   }
   ctx.dispatch({type: 'OPEN_START'});
   const attempt = currentEpoch(ctx.machine);
-  if (currentEpoch(ctx.machine) !== attempt || ctx.machine.session.phase !== 'starting') return;
+  if (ctx.machine.session.phase !== 'starting') return;
   const startedAt = performance.now();
   let progressTimer: ReturnType<typeof setTimeout> | null = null;
   function showStartupProgress() {
