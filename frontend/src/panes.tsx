@@ -26,6 +26,7 @@ import {useModelDisplayNames} from './model-pill';
 import {ActivityView} from './activity-view';
 import {AppPane, appTitle, useApps} from './app-pane';
 import {PAGE, PagePane, pageTitle, PublishPage, ShareFile, useExistingShare, useFileSharing, usePagePublishing, usePagesAllowed, usePageTitles, validPageText} from './page-preview';
+import {printPageFrame} from './page-print';
 import {changedLines, comparisonLines, formatPane, MARK_SECONDS, paneRoom, parsePane, type PaneSpec} from './pane-spec';
 import {stepsAt, turnsAt, turnTimes, useMoment} from './moment';
 import {timeOfDay} from './time';
@@ -387,6 +388,10 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
         title={pinned ? 'Show the newest version and follow each new one' : 'Hold this version while the agent writes new ones'}>{pinned ? 'Follow' : 'Pause'}</button>}
       {previous && text && <button type="button" className="secondary small-button" aria-pressed={compare} onClick={() => setCompare(!compare)}>Changes</button>}
       {value && <button type="button" className="secondary small-button" disabled={downloading} onClick={saveFile}>{downloading ? 'Downloading…' : 'Download'}</button>}
+      {value && kind === PAGE && <button type="button" className="secondary small-button" title="Export or print as PDF" onClick={event => {
+        const article = event.currentTarget.closest('article');
+        if (article) void printPane(article);
+      }}>Export PDF</button>}
       {canShare && <button type="button" className="secondary small-button" aria-expanded={sharing}
         onClick={() => { setSharing(true); setShareView(count => count + 1); }}>{existingShare ? 'Shared' : 'Share'}</button>}
     </div>
@@ -706,7 +711,7 @@ function Splitter({state, column, visibleCount, label}: {state: ReturnType<typeo
 /* Print one pane with the browser's print dialog, which also offers Save as PDF.
  * Print styles show only the marked pane and the elements that hold it, in the light theme.
  * A frame keeps the height it shows: a frame of another site cannot be measured. */
-export function printPane(pane: HTMLElement) {
+function printShellPane(pane: HTMLElement) {
   const root = document.documentElement, theme = root.dataset.theme;
   const path: HTMLElement[] = [];
   for (let node = pane.parentElement; node && node !== document.body; node = node.parentElement) path.push(node);
@@ -723,6 +728,15 @@ export function printPane(pane: HTMLElement) {
   };
   window.addEventListener('afterprint', done);
   window.print();
+}
+
+export async function printPane(pane: HTMLElement) {
+  const pageFrame = pane.querySelector<HTMLIFrameElement>('iframe.page-frame[src="/pages/frame/"]');
+  if (pageFrame) {
+    const fallbackTitle = pane.querySelector('.pane-title')?.textContent?.trim() || '';
+    if (await printPageFrame(pageFrame, fallbackTitle)) return;
+  }
+  printShellPane(pane);
 }
 
 /* The owner (2026-11-17): each conversation keeps its own documents and apps. Switching agents hides them,

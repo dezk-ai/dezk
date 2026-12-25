@@ -17,10 +17,36 @@ iframe { display: block; width: 100%; height: 480px; border: 1px solid var(--lin
 .dezk-badge:hover, .dezk-badge:focus-visible { color: var(--text); border-color: var(--muted); }
 .published-print { margin: 0 0 12px; padding: 4px 10px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 0.8125rem; cursor: pointer; display: inline-block; text-decoration: none; }
 .published-print:hover, .published-print:focus-visible { border-color: var(--muted); }
+#dezk-page-print-root { display: none; }
 /* The printed copy holds the shared content and its title, on white. */
+@page { size: auto; margin: 14mm 12mm; }
 @media print {
   :root { --bg: #ffffff; --text: #1d2128; --muted: #5d6470; --line: #d8dbe0; }
   .published-print, .dezk-badge-row { display: none; }
   iframe { border: 0; }
+  html.printing-page, html.printing-page body { height: auto !important; min-height: 0 !important; overflow: visible !important; background: #ffffff !important; color: #111827 !important; color-scheme: light !important; margin: 0 !important; padding: 0 !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  html.printing-page body > :not(#dezk-page-print-root) { display: none !important; }
+  html.printing-page, #dezk-page-print-root {
+    color-scheme: light !important;
+    --pk-bg: #ffffff; --pk-panel: #ffffff; --pk-surface: #f7f7f5; --pk-surface-hover: #f0f1f4; --pk-surface-active: #e6e8ec;
+    --pk-line: #d4d7dc; --pk-line-soft: #e6e8ec; --pk-text: #111827; --pk-muted: #4b5563;
+    --pk-accent: #0f6282; --pk-accent-bg: #eef7fa; --pk-on-accent: #ffffff;
+    --pk-good: #166534; --pk-good-bg: #ecfdf3; --pk-warning: #92400e; --pk-warning-bg: #fef7ec;
+    --pk-bad: #991b1b; --pk-bad-bg: #fef2f2; --pk-shadow: none;
+    --pk-s0: #0f6282; --pk-s0-bg: #eef7fa; --pk-s1: #92400e; --pk-s1-bg: #fef7ec;
+    --pk-s2: #5b21b6; --pk-s2-bg: #f5f3ff; --pk-s3: #166534; --pk-s3-bg: #ecfdf3;
+    --pk-s4: #9d174d; --pk-s4-bg: #fdf2f8; --pk-s5: #4d5f1e; --pk-s5-bg: #f5f7ec;
+    --pk-s6: #3730a3; --pk-s6-bg: #eef2ff;
+    --pk-sans: ui-sans-serif, system-ui, sans-serif; --pk-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  html.printing-page * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  #dezk-page-print-root { display: block !important; position: static !important; width: auto !important; height: auto !important; margin: 0 !important; padding: 0 !important; background: #ffffff !important; color: #111827 !important; font: 14px/1.55 var(--pk-sans); }
+  #dezk-page-print-root #page { max-width: none; padding: 0; margin: 0; }
+  #dezk-page-print-root .pk-flow-scroll, #dezk-page-print-root .pk-table-scroll { overflow: visible !important; max-height: none !important; }
+  #dezk-page-print-root .pk-flow svg { width: 100%; max-width: 100%; height: auto; }
+  #dezk-page-print-root .pk-jump-nav, #dezk-page-print-root .pk-search, #dezk-page-print-root .pk-tabs button[aria-selected=false], #dezk-page-print-root .pk-segmented-btn[aria-pressed=false] { display: none !important; }
+  #dezk-page-print-root h1, #dezk-page-print-root h2, #dezk-page-print-root h3, #dezk-page-print-root h4 { break-after: avoid; page-break-after: avoid; }
+  #dezk-page-print-root .pk-flow, #dezk-page-print-root .pk-card, #dezk-page-print-root .pk-callout, #dezk-page-print-root .pk-chart, #dezk-page-print-root .pk-stat, #dezk-page-print-root .pk-table tr, #dezk-page-print-root figure { break-inside: avoid; page-break-inside: avoid; }
+  #dezk-page-print-root .pk-table thead { display: table-header-group; }
 }
 .dezk-badge-mark { width: 14px; height: 14px; flex: none; }

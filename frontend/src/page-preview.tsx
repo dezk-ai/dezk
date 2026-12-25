@@ -24,6 +24,7 @@ import {CodeView} from './code-preview';
 import {languageOf} from './code-languages';
 import {poll} from './polling';
 import {themeTokens} from './theme-tokens';
+import {printPageFrame} from './page-print';
 import {REACH_DETAIL, REACH_NAME, offeredReaches, reachLine} from './reach';
 import {Slot} from './slots';
 
@@ -462,13 +463,16 @@ export function useShareVersion(check?: string, initial = '') {
 }
 // bare: a Shared page card's preview, with no notices; reach: who the share is for, from the server.
 export function PagePane({id, file, bare = false}: {id: string; file?: (value: SharedFileData) => ReactNode; bare?: boolean}) {
+  const bodyRef = useRef<HTMLDivElement>(null);
   const initialCached = pagePaneCache.get(id);
   const [shown, setShown] = useState<PageShown | 'loading' | 'missing' | 'error'>(() => initialCached ? initialCached.shown : 'loading');
   const [reach, setReach] = useState(() => initialCached ? initialCached.reach : 'company');
   const init = useMemo(() => pageInit(typeof shown === 'object' && 'page' in shown ? shown.page : null), [shown]);
   const [attempt, setAttempt] = useState(0);
   const [closed, setClosed] = useState(false);
+  const [exportStatus, setExportStatus] = useState('');
   useEffect(() => {
+    setExportStatus('');
     let live = true;
     const cached = attempt === 0 ? pagePaneCache.get(id) : undefined;
     if (cached) {
@@ -538,8 +542,22 @@ export function PagePane({id, file, bare = false}: {id: string; file?: (value: S
     {!bare && <p className="muted small">{who}</p>}
     {file?.(shown.file)}
   </div>;
-  return <div className="pane-body pane-page">
-    {!bare && <p className="muted small">{who}</p>}
+  return <div ref={bodyRef} className="pane-body pane-page">
+    {!bare && !closed && <div className="pane-tools">
+      <span className="muted small num">{who}</span>
+      <button type="button" className="secondary small-button" title="Export or print as PDF" onClick={async () => {
+        setExportStatus('');
+        const frame = bodyRef.current?.querySelector<HTMLIFrameElement>('iframe.page-frame[src="/pages/frame/"]');
+        if (!frame) { setExportStatus('Finish loading the page before exporting a PDF.'); return; }
+        try {
+          if (!await printPageFrame(frame, shown.title)) setExportStatus('Finish loading the page before exporting a PDF.');
+        } catch {
+          setExportStatus('Could not open the print dialog.');
+        }
+      }}>Export PDF</button>
+    </div>}
+    {exportStatus && <p className="muted file-preview-note" role="status">{exportStatus}</p>}
+    {!bare && closed && <p className="muted small">{who}</p>}
     {!bare && <PageUpdated check={shown.check} version={shown.version} reload={() => setAttempt(value => value + 1)}/>}
     {closed ? <p className="muted file-preview-note" role="status">This page tried to open another address, so it was closed.</p>
       : <PageFrame init={init} title={shown.title} onClosed={() => setClosed(true)}/>}

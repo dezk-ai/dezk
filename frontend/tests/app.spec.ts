@@ -3397,6 +3397,7 @@ test("An app pane for an id the member does not own shows no app until a colleag
   await expect(page.locator('iframe.page-frame[title="Roster"]')).toHaveCount(1);
   await expect(page.getByRole('article', {name: 'Pane: Roster'})).toBeVisible();
   await expect(page.getByRole('article', {name: 'Pane: Roster'}).getByText('Members of your company can open it, inside Dezk.')).toBeVisible();
+  await expect(page.getByRole('article', {name: 'Pane: Roster'}).getByRole('button', {name: 'Export PDF'})).toBeVisible();
   await expect(page.getByText('This page is not available. It was stopped, or it is not shared in your company.')).toBeVisible();
   await page.evaluate(() => { location.hash = 'pane=page:00000000-0000-4000-8000-0000000000e3'; });
   const sharedFile = page.getByRole('article', {name: /^Pane:/}).filter({has: page.getByRole('region', {name: 'File Q4 plan'})});
@@ -8068,7 +8069,8 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
     }
     return undefined;
   }});
-  await page.route('https://app.test/pages/frame/', route => route.fulfill({contentType: 'text/html', body: '<!doctype html><body><div id="page"></div></body>'}));
+  await page.route('https://app.test/pages/frame/', route => route.fulfill({contentType: 'text/html',
+    body: '<!doctype html><body><div id="page"><h1>Summary</h1></div><script>window.addEventListener("message",e=>{if(e.data?.type==="page-print-request")parent.postMessage({type:"page-print-snapshot",id:e.data.id,html:"<article class=\\"pk-page\\"><h1>Summary</h1></article>",title:"Summary"},"*")})</script></body>'}));
   await page.route('https://app.test/chat/api/stream_page', route => route.fulfill({contentType: 'text/event-stream', body: `data: ${JSON.stringify(pageOf())}\n\n`}));
   await page.route('https://app.test/chat/files', route => {
     const fileId = route.request().postDataJSON().file;
@@ -8196,6 +8198,33 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   await expect(summaryPane.locator('.pane-tools .file-view-switch')).toContainText('Page');
   await expect(summaryPane.locator('.pane-tools .file-view-switch')).toContainText('Source');
   await expect(summaryPane.locator('.pane-body .file-view-switch')).toHaveCount(0);
+  // Export PDF sits in .pane-tools, snapshots the iframe into #dezk-page-print-root with light tokens, and cleans up after print.
+  const exportBtn = summaryPane.locator('.pane-tools').getByRole('button', {name: 'Export PDF'});
+  await expect(exportBtn).toBeVisible();
+  await page.emulateMedia({media: 'print'});
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'graphite';
+    window.print = () => {
+      const root = document.getElementById('dezk-page-print-root');
+      const styleEl = document.getElementById('dezk-page-print-style') as HTMLStyleElement | null;
+      Object.assign(window, {__panePdfPrint: {
+        printing: document.documentElement.classList.contains('printing-page'),
+        rootText: root?.textContent?.slice(0, 80) || '',
+        styleMedia: styleEl?.media || '',
+        pkBg: root ? getComputedStyle(root).getPropertyValue('--pk-bg').trim() : '',
+        rootDisplay: root ? getComputedStyle(root).display : '',
+        title: document.title,
+      }});
+      window.dispatchEvent(new Event('afterprint'));
+    };
+  });
+  await exportBtn.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__panePdfPrint)).toMatchObject({
+    printing: true, styleMedia: 'print', pkBg: '#ffffff', rootDisplay: 'block', title: 'Summary',
+  });
+  await page.emulateMedia({media: 'screen'});
+  expect(await page.evaluate(() => (window as any).__panePdfPrint.rootText)).toContain('Summary');
+  await expect(page.locator('#dezk-page-print-root, #dezk-page-print-style, html.printing-page')).toHaveCount(0);
   await summaryPane.locator('.pane-tools .file-view-switch').getByRole('button', {name: 'Source'}).click();
   await expect(summaryPane.locator('.pane-body pre.code-body')).toContainText('usePageData');
 });

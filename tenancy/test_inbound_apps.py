@@ -399,8 +399,9 @@ class InboundAppTests(TestCase):
             # The platform document links to dezk.ai, sends no referrer, and its CSP is unchanged.
             badge = b'<a class="dezk-badge" href="https://dezk.ai" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">'
             self.assertIn(badge, public.content)
-            # The document offers the browser's print dialog, which also saves a PDF.
-            self.assertIn(b'<button type="button" id="published-print" class="published-print">Print or save as PDF</button>', public.content)
+            # The document offers the browser's print dialog, which also saves a PDF cleanly.
+            self.assertIn(b'<button type="button" id="published-print" class="published-print">Export PDF</button>', public.content)
+            self.assertIn(b'media="print"', public.content)
             from datetime import timezone as dt_timezone
             from .models import PublishedPage
             shared_at = PublishedPage.objects.get(pk=first.json()['id']).created_at.astimezone(dt_timezone.utc)

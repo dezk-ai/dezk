@@ -623,6 +623,78 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     window.dispatchEvent(new PromiseRejectionEvent('unhandledrejection', {promise: Promise.resolve(), reason: wrapped}));
   });
   await expect(shown.getByText(/The page stopped with an error: Page failure through wrapped listener/)).toBeVisible();
+  // Safe static snapshot + sanitization for multi-page PDF printing keeps sandbox="allow-scripts",
+  // drops scripts/event-handlers/foreignObject/external images, preserves SVG attributes/refs, and cleans up after print.
+  const snap = await page.evaluate(() => new Promise<{html: string; title: string}>((resolve, reject) => {
+    const iframe = document.querySelector<HTMLIFrameElement>('iframe.page-frame[src="/pages/frame/"]');
+    if (!iframe?.contentWindow) { reject(new Error('missing frame')); return; }
+    const timer = setTimeout(() => reject(new Error('snapshot timeout')), 2000);
+    window.addEventListener('message', function onMsg(event) {
+      if (event.source !== iframe.contentWindow || event.origin !== 'null') return;
+      if (event.data?.type === 'page-print-snapshot' && event.data.id === 'test-snap') {
+        window.removeEventListener('message', onMsg);
+        clearTimeout(timer);
+        resolve({html: event.data.html, title: event.data.title});
+      }
+    });
+    iframe.contentWindow.postMessage({type: 'page-print-request', id: 'test-snap'}, '*');
+  }));
+  expect(snap.title).toBe('Revenue');
+  expect(snap.html).toContain('pk-flow-node');
+  const sanitizedChecks = await page.evaluate(() => {
+    const {sanitizePageSnapshot} = (window as any).PlatformChatView;
+    const host = document.createElement('div');
+    host.appendChild(sanitizePageSnapshot(
+      '<article class="pk-page"><h1>Report</h1><script>window.__xss=1</script>'
+      + '<div class="styled-box" style="border: 1px solid rgb(1, 2, 3); border-radius: 8px; grid-column: span 2; background-image: url(https://evil.test/x)"></div>'
+      + '<a href="javascript:alert(1)" onclick="evil()">bad</a><a href="https://example.com">ok</a>'
+      + '<img src="https://evil.test/track.png" alt="ext"><img src="data:image/png;base64,AA==" alt="ok">'
+      + '<svg viewBox="0 0 120 40"><defs><marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0 L6 3 L0 6 z"/></marker></defs>'
+      + '<foreignObject width="10" height="10"><script>bad()</script></foreignObject>'
+      + '<path d="M0 20 L100 20" marker-end="url(#arr)"/></svg></article>'));
+    const svgs = host.querySelectorAll('svg');
+    const paths = host.querySelectorAll('path');
+    const styled = host.querySelector<HTMLElement>('.styled-box')!;
+    return {
+      scripts: host.querySelectorAll('script').length,
+      foreign: host.querySelectorAll('foreignObject, foreignobject').length,
+      onclicks: host.querySelectorAll('[onclick]').length,
+      badLinks: host.querySelectorAll('a[href^="javascript:"]').length,
+      goodLinks: host.querySelectorAll('a[href="https://example.com/"]').length,
+      imgs: [...host.querySelectorAll('img')].map(img => img.getAttribute('src')),
+      viewBox: svgs[0]?.getAttribute('viewBox'),
+      markerWidth: host.querySelector('marker')?.getAttribute('markerWidth'),
+      markerEnd: paths[1]?.getAttribute('marker-end'),
+      borderTopWidth: styled.style.borderTopWidth,
+      borderTopLeftRadius: styled.style.borderTopLeftRadius,
+      gridColumnStart: styled.style.gridColumnStart,
+      bgImage: styled.style.backgroundImage,
+    };
+  });
+  expect(sanitizedChecks).toEqual({
+    scripts: 0, foreign: 0, onclicks: 0, badLinks: 0, goodLinks: 1, imgs: [null, 'data:image/png;base64,AA=='],
+    viewBox: '0 0 120 40', markerWidth: '6', markerEnd: 'url(#pkp-arr)',
+    borderTopWidth: '1px', borderTopLeftRadius: '8px', gridColumnStart: 'span 2', bgImage: '',
+  });
+  await page.evaluate(() => {
+    window.print = () => {
+      Object.assign(window, {__pagePrintState: {
+        printing: document.documentElement.classList.contains('printing-page'),
+        rootPresent: Boolean(document.querySelector('#dezk-page-print-root #page')),
+        title: document.title,
+        bg: getComputedStyle(document.getElementById('dezk-page-print-root')!).getPropertyValue('--pk-bg').trim(),
+      }});
+      window.dispatchEvent(new Event('afterprint'));
+    };
+  });
+  const printedOk = await page.evaluate(() => {
+    const iframe = document.querySelector<HTMLIFrameElement>('iframe.page-frame[src="/pages/frame/"]')!;
+    return (window as any).PlatformChatView.printPageFrame(iframe, 'Fallback');
+  });
+  expect(printedOk).toBe(true);
+  expect(await page.evaluate(() => (window as any).__pagePrintState)).toMatchObject({printing: true, rootPresent: true, title: 'Revenue'});
+  await expect(page.locator('#dezk-page-print-root, html.printing-page')).toHaveCount(0);
+  await expect(shown.locator('iframe.page-frame')).toHaveAttribute('sandbox', 'allow-scripts');
   await shown.getByRole('button', {name: 'Source'}).click();
   await expect(shown.locator('pre.code-body')).toContainText('usePageData');
   // Where the company allows it, the member publishes the page after a confirmation that names the reach.
