@@ -170,16 +170,29 @@ class FirecrackerStateMachineTests(SimpleTestCase):
             with self.subTest(src=src, dst=dst), self.assertRaises(ProviderDenied):
                 _transition_state({"state": src}, dst)
 
-        # Idempotent retry/stop edges allowed.
+        # Idempotent retry/stop edges and provisioning->deleting allowed.
         self.assertEqual(_transition_state({"state": "starting"}, "starting")["state"], "starting")
         self.assertEqual(_transition_state({"state": "stopped"}, "stopping")["state"], "stopping")
+        self.assertEqual(_transition_state({"state": "provisioning"}, "deleting")["state"], "deleting")
 
-        # Extension journal_states remain stoppable and startable.
+        # Extension journal_states and Enterprise 'computer-restoring' remain operable.
         with patch("workspaces.firecracker.journal_states", side_effect=lambda kind: ("hibernated",) if kind == "asleep" else ()):
             self.assertEqual(_transition_state({"state": "hibernated"}, "stopping")["state"], "stopping")
             self.assertEqual(_transition_state({"state": "hibernated"}, "starting")["state"], "starting")
+            self.assertEqual(_transition_state({"state": "hibernated"}, "deleting")["state"], "deleting")
+            self.assertEqual(_transition_state({"state": "computer-restoring"}, "stopped")["state"], "stopped")
             with self.assertRaises(ProviderDenied):
                 _transition_state({"state": "unknown_ext_state"}, "stopping")
+
+        # Enterprise outer states pass _validate_state; empty or non-string outer states do not.
+        _validate_state({"state": "computer-restoring"})
+        for bad_outer in ("", 123, None):
+            with self.subTest(bad_outer=bad_outer), self.assertRaises(ProviderDenied):
+                _validate_state({"state": bad_outer})
+
+        # Corrupted previous outer state does not block overwriting with a valid record.
+        _validate_state({"state": "stopped"}, previous={"state": 123})
+        _validate_state({"state": "stopped"}, previous={"state": ""})
 
         # Valid repair transitions and stale terminal='unknown' clearing.
         state = {"state": "repairing", "repair": {"phase": "ready"}}
@@ -189,9 +202,14 @@ class FirecrackerStateMachineTests(SimpleTestCase):
         self.assertNotIn("terminal", state["repair"])
         _validate_state(state)
 
-        # Illegal repair phase transitions and terminal mismatches rejected.
+        # Illegal repair phase transitions, non-terminal exits (symmetric), and terminal mismatches rejected.
         with self.assertRaises(ProviderDenied):
             _transition_repair_phase({"state": "repairing", "repair": {"phase": "audit_reserved"}}, "completed")
+        with self.assertRaises(ProviderDenied):
+            _validate_state(
+                {"state": "running", "repair": {"phase": "completed", "terminal": "completed"}},
+                previous={"state": "repairing", "repair": {"phase": "audit_reserved"}},
+            )
         with self.assertRaises(ProviderDenied):
             _validate_repair_state("stopped", {"phase": "ready"})
         with self.assertRaises(ProviderDenied):

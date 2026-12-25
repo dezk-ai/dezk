@@ -153,7 +153,7 @@ VM_STATES = frozenset({
     "repairing", "resetting", "deleting", "deleted",
 })
 VM_TRANSITIONS = {
-    "provisioning": frozenset({"stopped"}),
+    "provisioning": frozenset({"stopped", "deleting"}),
     "stopped": frozenset({"stopped", "starting", "stopping", "repairing", "resetting", "deleting"}),
     "starting": frozenset({"starting", "running", "stopping"}),
     "running": frozenset({"running", "stopping"}),
@@ -231,16 +231,22 @@ REPAIR_PHASE_TRANSITIONS = {
 def _transition_state(state, target):
     """Advance ``state['state']`` along :data:`VM_TRANSITIONS`.
 
-    Extension-defined outer states from :func:`journal_states` may transition to
-    core lifecycle targets (``starting``, ``stopping``, ``stopped``, ``running``)
-    or another extension journal state so Enterprise records remain stoppable and startable.
+    Extension-defined outer states from :func:`journal_states` (and
+    ``'computer-restoring'``) may transition to core lifecycle targets or
+    another extension journal state so Enterprise records stay operable.
     """
     current = state.get("state")
     allowed = VM_TRANSITIONS.get(current)
     if allowed is None:
-        extra = frozenset(journal_states("running")) | frozenset(journal_states("asleep"))
+        extra = (
+            frozenset(journal_states("running"))
+            | frozenset(journal_states("asleep"))
+            | frozenset({"computer-restoring"})
+        )
         if current in extra:
-            allowed = frozenset({"starting", "stopping", "stopped", "running"}) | extra
+            allowed = frozenset({
+                "starting", "stopping", "stopped", "running", "deleting", "resetting",
+            }) | extra
     if allowed is None or target not in allowed:
         raise ProviderDenied(
             f"Invalid workspace state transition: {current!r} -> {target!r}."
@@ -334,13 +340,8 @@ def _validate_state(state, previous=None):
             raise ProviderDenied("Workspace repair record requires outer state.")
         return state
     outer = state.get("state")
-    if type(outer) is not str:
+    if type(outer) is not str or not outer:
         raise ProviderDenied(f"Invalid workspace state: {outer!r}.")
-    outer_is_core = outer in VM_STATES
-    if not outer_is_core:
-        extra = frozenset(journal_states("running")) | frozenset(journal_states("asleep"))
-        if outer not in extra:
-            raise ProviderDenied(f"Invalid workspace state: {outer!r}.")
 
     repair = state.get("repair") if "repair" in state else None
     new_phase = _validate_repair_state(outer, repair)
@@ -348,12 +349,8 @@ def _validate_state(state, previous=None):
     if previous is None or not isinstance(previous, dict) or "state" not in previous:
         return state
     prev_outer = previous.get("state")
-    if type(prev_outer) is not str:
-        raise ProviderDenied(f"Invalid previous workspace state: {prev_outer!r}.")
-    if prev_outer not in VM_STATES:
-        extra = frozenset(journal_states("running")) | frozenset(journal_states("asleep"))
-        if prev_outer not in extra:
-            raise ProviderDenied(f"Invalid previous workspace state: {prev_outer!r}.")
+    if type(prev_outer) is not str or not prev_outer:
+        return state
 
     prev_repair = previous.get("repair") if "repair" in previous else None
     prev_phase = prev_repair.get("phase") if isinstance(prev_repair, dict) else None
@@ -366,13 +363,13 @@ def _validate_state(state, previous=None):
             raise ProviderDenied(
                 f"New repair must start in 'audit_reserved', got {new_phase!r}."
             )
-    elif prev_outer == "repairing" and outer in ("repairing", "stopped"):
+    elif prev_outer == "repairing":
         allowed = REPAIR_PHASE_TRANSITIONS.get(prev_phase)
         if allowed is None or new_phase not in allowed:
             raise ProviderDenied(
                 f"Invalid workspace repair phase transition: {prev_phase!r} -> {new_phase!r}."
             )
-        if outer == "stopped" and new_phase not in REPAIR_TERMINAL_PHASES:
+        if outer != "repairing" and new_phase not in REPAIR_TERMINAL_PHASES:
             raise ProviderDenied(
                 f"Cannot leave repairing state in non-terminal phase {new_phase!r}."
             )
