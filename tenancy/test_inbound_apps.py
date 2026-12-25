@@ -260,6 +260,28 @@ class InboundAppTests(TestCase):
         public.refresh_from_db()
         self.assertEqual(public.visibility, InboundApp.Visibility.PRIVATE)
         self.assertEqual(self.registry.lookup(str(self.company.pk), public.id_digest)['visibility'], 'private')
+        # Narrowing an active company app to private also clears colleague visits on the edge.
+        from workspaces.app_registry import AppRegistry
+        from workspaces.app_contract import VISIT_SECONDS, new_visit_code, visit_digest
+        edge_reg = AppRegistry()
+        company_rec = self.registry.lookup(str(self.company.pk), shared.id_digest)
+        edge_reg.publish({**company_rec, 'revision': 1})
+        visit_code = new_visit_code()
+        owner_code = new_visit_code()
+        edge_reg.publish_visit({'schema': 1, 'visit_digest': visit_digest(visit_code), 'app': company_rec['app'],
+                                'member': str(self.member.pk), 'name': 'Colleague', 'email': 'c@example.com',
+                                'owner': False, 'wake': '', 'access': 'view', 'session_digest': 'a' * 64,
+                                'expires_at': int(edge_reg.clock()) + VISIT_SECONDS})
+        edge_reg.publish_visit({'schema': 1, 'visit_digest': visit_digest(owner_code), 'app': company_rec['app'],
+                                'member': str(self.member.pk), 'name': 'Owner', 'email': 'o@example.com',
+                                'owner': True, 'wake': '', 'access': 'edit', 'session_digest': 'b' * 64,
+                                'expires_at': int(edge_reg.clock()) + VISIT_SECONDS})
+        edge_reg.narrow({**company_rec, 'revision': 2, 'visibility': 'private', 'wake': ''})
+        self.assertEqual(edge_reg.lookup(str(self.company.pk), shared.id_digest)['visibility'], 'private')
+        self.assertIsNone(edge_reg.visit(visit_digest(visit_code), company_rec['app']))
+        self.assertIsNotNone(edge_reg.visit(visit_digest(owner_code), company_rec['app']))
+        with self.assertRaises(ProviderDenied):
+            edge_reg.narrow({**company_rec, 'revision': 3, 'visibility': 'private', 'wake': ''})
         act('visibility', {'id': str(public.pk), 'visibility': 'public'})
         public.refresh_from_db()
         self.assertEqual(public.visibility, InboundApp.Visibility.PUBLIC)

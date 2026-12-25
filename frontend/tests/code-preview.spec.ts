@@ -592,7 +592,7 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   await shown.getByRole('button', {name: 'Source'}).click();
   await expect(shown.locator('pre.code-body')).toContainText('usePageData');
   // Where the company allows it, the member publishes the page after a confirmation that names the reach.
-  await expect(shown.getByRole('button', {name: 'Share…'})).toHaveCount(0);
+  await expect(shown.getByRole('button', {name: 'Share', exact: true})).toHaveCount(0);
   await page.evaluate(() => (window as any).PlatformChatView.setPagesAllowed(true, true));
   const sent: string[] = [];
   await page.route('https://chat.test/pages/published/api/publish', route => {
@@ -604,15 +604,15 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     return route.fulfill({json: {id: 'p1', visibility: reach, link: reach === 'public' ? 'https://chat.test/p/AAAAAAAAAAAAAAAAAAAAAA/'
       : 'https://chat.test/#pane=page:30000000-0000-4000-8000-000000000001'}});
   });
-  await shown.getByRole('button', {name: 'Share…'}).click();
+  await shown.getByRole('button', {name: 'Share', exact: true}).click();
   await expect(shown.getByRole('group', {name: 'Share this page'})).toContainText('Whoever can open it can read its data.');
   // docs/editions.md decision 2f: the open edition offers each reach; company members stays the choice.
   await expect(shown.getByRole('radio')).toHaveCount(2);
   await expect(shown.getByRole('radio', {name: /Company members/})).toBeChecked();
-  await shown.getByRole('button', {name: 'Share', exact: true}).click();
+  await shown.getByRole('group', {name: 'Share this page'}).getByRole('button', {name: 'Share', exact: true}).click();
   await expect(shown.getByRole('group', {name: 'Share this page'})).toContainText('This page is too large to share.');
   await expect(shown.getByText('is not valid JSON')).toHaveCount(0);
-  await shown.getByRole('button', {name: 'Share', exact: true}).click();
+  await shown.getByRole('group', {name: 'Share this page'}).getByRole('button', {name: 'Share', exact: true}).click();
   await expect(shown.getByRole('group', {name: 'This page is shared'})).toContainText('#pane=page:');
   await expect(shown.getByRole('status').filter({hasText: 'Shared · Company members'})).toBeVisible();
   await expect(shown.getByRole('link', {name: 'Open in new tab'})).toHaveCount(0);

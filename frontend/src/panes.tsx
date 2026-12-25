@@ -9,7 +9,8 @@ import {ControlIcon} from './control-icons';
 import {SourcesPane, type SourceDetail} from './source-card';
 import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {collectArtifacts, type ConversationArtifact} from './conversation-artifacts';
-import {downloadDiagramSvg, getDiagram, subscribeDiagram} from './markdown-document';
+import {startDownload} from './download-feedback';
+import {diagramSvgBlob, downloadDiagramSvg, getDiagram, subscribeDiagram} from './markdown-document';
 import type {Turn} from './history';
 import {DECKS, Preview, previewable, read, SharedFile, sizeLabel, TEXT_LIMIT, TEXTS, type Loaded, type ShownFile} from './file-preview';
 import {formatRoute, parseRoute} from './route';
@@ -24,7 +25,7 @@ import {costLabel, durationLabel, runModelLabel, tokenLabel, useRunUsage} from '
 import {useModelDisplayNames} from './model-pill';
 import {ActivityView} from './activity-view';
 import {AppPane, appTitle, useApps} from './app-pane';
-import {PagePane, pageTitle, usePageTitles} from './page-preview';
+import {PAGE, PagePane, pageTitle, PublishPage, ShareFile, useExistingShare, useFileSharing, usePagePublishing, usePagesAllowed, usePageTitles, validPageText} from './page-preview';
 import {changedLines, comparisonLines, formatPane, MARK_SECONDS, paneRoom, parsePane, type PaneSpec} from './pane-spec';
 import {stepsAt, turnsAt, turnTimes, useMoment} from './moment';
 import {timeOfDay} from './time';
@@ -236,6 +237,11 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
   const [server, setServer] = useState<Version[]>([]);
   const serverKey = useRef('');
   const path = pane.kind === 'file' ? pane.path : null;
+  const followTarget = path && conversation ? {conversation, path} : undefined;
+  const existingShare = useExistingShare(followTarget);
+  const fileSharing = useFileSharing();
+  const pagesAllowed = usePagesAllowed();
+  const pagePublishing = usePagePublishing();
   const local = useMemo(() => turns.flatMap(turn => pane.kind === 'attachment'
     ? turn.message === pane.message ? ((turn as StepsTurn).attachments || []).filter(file => file.id === pane.attachment)
       .map(file => ({...file, id: file.id!, title: file.name, type: '', message: turn.message})) : []
@@ -275,12 +281,16 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
   const ownedURLs = useRef(new Set<string>());
   const [error, setError] = useState('');
   const [compare, setCompare] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [shareView, setShareView] = useState(0);
+  const [downloading, setDownloading] = useState(false);
   const [viewSlot, setViewSlot] = useState<HTMLElement | null>(null);
   const [marks, setMarks] = useState<{id: string; lines: Set<number>; until: number} | null>(null);
   // The code preview marks these lines, within its own line limit.
   const markedLines = useMemo(() => marks ? [...marks.lines] : [], [marks]);
   const shownBefore = useRef<string | null>(null);
   const momentBefore = useRef(moment);
+  useEffect(() => { setSharing(false); }, [current?.id]);
   useEffect(() => {
     if (!current || loaded[current.id]) return;
     let stop = false;
@@ -335,6 +345,24 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
   const value = loaded[current.id];
   const marked = marks && marks.id === current.id ? marks : null;
   const text = value?.text !== undefined && TEXTS.includes(value.type);
+  const kind = value?.type || current.type || '';
+  const canShareFile = pane.kind !== 'attachment' && moment === null && !!value && fileSharing && kind !== PAGE && !kind.startsWith('audio/') && !kind.startsWith('video/');
+  const canSharePage = pane.kind !== 'attachment' && moment === null && !!value?.text && pagesAllowed && pagePublishing && kind === PAGE && validPageText(value.text);
+  const canShare = canShareFile || canSharePage;
+  const companion = DECKS.includes(kind) ? companionPdf(turns, current) : undefined;
+  const saveFile = () => {
+    if (!value || downloading) return;
+    setDownloading(true);
+    const url = URL.createObjectURL(value.blob);
+    try {
+      startDownload(url, value.name || current.name, status => {
+        if (!status.busy) { setDownloading(false); URL.revokeObjectURL(url); }
+      });
+    } catch (_) {
+      setDownloading(false);
+      URL.revokeObjectURL(url);
+    }
+  };
   const hold = () => onPin(pane.kind === 'file' ? {kind: 'file', path: pane.path, pinned: `${current.message}:${current.id}`} : pane);
   const follow = () => path && onPin({kind: 'file', path});
   return <>
@@ -354,11 +382,18 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
           : {kind: 'version', message: chosen.message, file: chosen.id});
       }}>{versions.map((item, i) => <option key={item.id} value={item.id}>v{i + 1}{item.created ? ' · ' + written(item.created) : ''}</option>)}</select>}
       {previous && text && <button type="button" className="secondary small-button" aria-pressed={compare} onClick={() => setCompare(!compare)}>Changes</button>}
+      {value && <button type="button" className="secondary small-button" disabled={downloading} onClick={saveFile}>{downloading ? 'Downloading…' : 'Download'}</button>}
+      {canShare && <button type="button" className="secondary small-button" aria-expanded={sharing}
+        onClick={() => { setSharing(true); setShareView(count => count + 1); }}>{existingShare ? 'Shared' : 'Share'}</button>}
     </div>
     {pinned && path && newest && newest.id !== current.id && <p className="pane-newer num" role="status">
       <span>v{versions.length} written{newest.created ? ' at ' + written(newest.created) : ''} · you are on v{index + 1}</span>
       <button type="button" className="secondary small-button" onClick={follow}>Show v{versions.length} and follow</button></p>}
     <div className={'pane-body' + (marked ? ' pane-updated' : '')}>
+      {sharing && canSharePage && <PublishPage key={shareView} open text={value.text!} follow={followTarget} onCancel={() => setSharing(false)}/>}
+      {sharing && canShareFile && <ShareFile key={shareView} name={current.name} title={current.title || current.name} follow={followTarget}
+        onCancel={() => setSharing(false)} bytes={async () => value.blob}
+        slides={companion ? async () => (await read({conversation, message: current.message, file: companion.id})).blob : undefined}/>}
       {error ? <p className="muted" role="status">{error}</p>
         : !value ? <p className="muted" role="status">Loading…</p>
         : pane.kind === 'attachment' && !previewable(value.type) ? <p className="muted">No preview for this type. Download it from its attachment card.</p>
@@ -367,7 +402,8 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
         : compare && previous && loaded[previous.id]?.text !== undefined && value.text !== undefined
           ? <Comparison before={loaded[previous.id].text!} after={value.text}/>
         : <Preview loaded={value} title={current.title || current.name} truncated={current.size > TEXT_LIMIT}
-          marked={marked && text && marked.lines.size ? markedLines : undefined} sourceWhileMarked identity={'pane\0' + conversation + '\0' + (path || current.id)} viewSlot={viewSlot}/>}
+          marked={marked && text && marked.lines.size ? markedLines : undefined} sourceWhileMarked identity={'pane\0' + conversation + '\0' + (path || current.id)} viewSlot={viewSlot}
+          follow={followTarget} hideShare={canSharePage}/>}
     </div>
   </>;
 }
@@ -377,14 +413,15 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
  * as a Files tab does, while its file at that path is the shown version. */
 type Slides = {source: 'shown' | 'computer'; value: Loaded | 'busy' | 'off' | 'changed' | 'none'};
 const stem = (path: string) => path.replace(/\.[^./]+$/, '');
+function companionPdf(turns: Turn[], deck: Version) {
+  const shown = (turns.find(turn => turn.message === deck.message) as StepsTurn | undefined)?.shown || [];
+  return shown.find(file => file.of === deck.id) || shown.find(file => file.type === 'application/pdf' && !file.of
+    && stem(file.path || file.name) === stem(deck.path || deck.name));
+}
 function DeckSlides({deck, loaded, conversation, turns}: {deck: Version; loaded: Loaded; conversation: string; turns: Turn[]}) {
   const awake = useComputer().status?.state === 'awake', ready = useShownDeckReady();
   // The slides that the computer rendered from this deck, else a PDF of the same name that the agent showed.
-  const companion = useMemo(() => {
-    const shown = (turns.find(turn => turn.message === deck.message) as StepsTurn | undefined)?.shown || [];
-    return shown.find(file => file.of === deck.id) || shown.find(file => file.type === 'application/pdf' && !file.of
-      && stem(file.path || file.name) === stem(deck.path || deck.name));
-  }, [turns, deck]);
+  const companion = useMemo(() => companionPdf(turns, deck), [turns, deck]);
   const [slides, setSlides] = useState<Slides>({source: 'computer', value: 'busy'});
   useEffect(() => {
     let stop = false, url = '';
@@ -514,15 +551,20 @@ function streamActivity(onData: (value: unknown) => void, signal: AbortSignal) {
 }
 function DiagramPane({id}: {id: string}) {
   const item = useSyncExternalStore(subscribeDiagram, () => getDiagram(id));
+  const fileSharing = useFileSharing();
   const [zoomed, setZoomed] = useState(false);
   const [canvas, setCanvas] = useState<'auto' | 'light' | 'dark'>('auto');
   const [copied, setCopied] = useState('');
+  const [sharing, setSharing] = useState(false);
+  const [shareView, setShareView] = useState(0);
+  useEffect(() => { setSharing(false); }, [id]);
   if (!item) return <div className="pane-body"><p className="muted">This diagram is no longer available in this session.</p></div>;
   const copy = async () => {
     try { await navigator.clipboard.writeText(item.source); setCopied('Copied'); }
     catch { setCopied('Copy failed'); }
     window.setTimeout(() => setCopied(''), 2000);
   };
+  const slug = (item.alt || 'diagram').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'diagram';
   return <>
     <div className="pane-tools">
       <button type="button" className="secondary small-button" aria-pressed={zoomed} onClick={() => setZoomed(value => !value)}>{zoomed ? 'Fit' : 'Zoom'}</button>
@@ -532,8 +574,12 @@ function DiagramPane({id}: {id: string}) {
       </span>
       <button type="button" className="secondary small-button" onClick={() => void copy()}>{copied || 'Copy source'}</button>
       <button type="button" className="secondary small-button" onClick={() => downloadDiagramSvg(item.url)}>Download SVG</button>
+      {fileSharing && <button type="button" className="secondary small-button" aria-expanded={sharing}
+        onClick={() => { setSharing(true); setShareView(count => count + 1); }}>Share</button>}
     </div>
     <div className="pane-body">
+      {sharing && fileSharing && <ShareFile key={shareView} name={`${slug}.svg`} title={item.alt || 'Diagram'}
+        onCancel={() => setSharing(false)} bytes={async () => diagramSvgBlob(item.url)}/>}
       <div className="md-diagram-pane-canvas" data-canvas={canvas} data-zoom={zoomed ? 'in' : 'fit'}>
         <img className="md-diagram-image" src={item.url} alt={item.alt} width={item.width} height={item.height} draggable={false}
           style={zoomed ? {minWidth: `${Math.round(item.width * 1.4)}px`, maxWidth: 'none'} : undefined}/>

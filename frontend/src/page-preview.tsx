@@ -24,6 +24,7 @@ import {languageOf} from './code-languages';
 import {poll} from './polling';
 import {themeTokens} from './theme-tokens';
 import {REACH_DETAIL, REACH_NAME, offeredReaches, reachLine} from './reach';
+import {Slot} from './slots';
 
 export const PAGE = 'application/vnd.agent-platform.page+json';
 const FRAME = '/pages/frame/';
@@ -63,14 +64,14 @@ export const useFileSharing = () => useSyncExternalStore(subscribe, () => fileSh
 export type Follow = {conversation: string; path: string};
 const followKey = (follow: Follow) => follow.conversation + '\0' + follow.path;
 /** The member's active share of a shown file: its link and who can open it. */
-export type ExistingShare = {id: string; link: string; reach: 'company' | 'public'; follows: boolean};
+export type ExistingShare = {id: string; link: string; reach: 'company' | 'public'; follows: boolean; extra?: Record<string, unknown>};
 type Listed = {id?: unknown; state?: string; follows?: boolean; path?: string; conversation?: string; link?: unknown; visibility?: string};
 let followed: Map<string, ExistingShare> | null = null, followedLoad: Promise<void> | null = null;
 function keep(pages: unknown) {
   followed = new Map((Array.isArray(pages) ? pages as Listed[] : [])
     .filter(page => page.state === 'active' && page.path && page.conversation && typeof page.id === 'string' && typeof page.link === 'string')
     .map(page => [followKey(page as Follow), {id: page.id as string, link: page.link as string,
-      reach: page.visibility === 'public' ? 'public' : 'company', follows: !!page.follows}]));
+      reach: page.visibility === 'public' ? 'public' : 'company', follows: !!page.follows, extra: page as Record<string, unknown>}]));
   listeners.forEach(listener => listener());
 }
 function loadFollowed() {
@@ -200,25 +201,46 @@ function PageFrame({src = FRAME, init, className = 'page-frame', sized = true, t
   </>;
 }
 
+export function validPageText(text: string): boolean {
+  try {
+    const parsed = JSON.parse(text);
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
+  } catch {
+    return false;
+  }
+}
+
 /* The member publishes the shown page at a public link after a confirmation
  * that names the reach. The server checks and compiles the source again and keeps a frozen copy. */
-function Publish({text, requested = false, follow}: {text: string; requested?: boolean; follow?: Follow}) {
-  return <ShareConfirm noun="page" requested={requested} follow={follow} send={reach => fetch('/pages/published/api/publish', {method: 'POST',
-    credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRFToken': pageCsrf()},
-    body: JSON.stringify({...JSON.parse(text), visibility: reach, ...(follow || {}), bot: conversationAgent(follow?.conversation)})})}/>;
+export function PublishPage({text, requested = false, open = false, onCancel, follow}: {text: string; requested?: boolean; open?: boolean; onCancel?: () => void; follow?: Follow}) {
+  return <ShareConfirm noun="page" requested={requested} open={open} onCancel={onCancel} follow={follow} send={(reach, options) => {
+    let parsed: Record<string, unknown>;
+    try {
+      const value = JSON.parse(text);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid');
+      parsed = value as Record<string, unknown>;
+    } catch {
+      return Promise.resolve(new Response(JSON.stringify({error: 'This page is not valid JSON.'}),
+        {status: 400, headers: {'Content-Type': 'application/json'}}));
+    }
+    return fetch('/pages/published/api/publish', {method: 'POST',
+      credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRFToken': pageCsrf()},
+      body: JSON.stringify({...(options || {}), ...parsed, visibility: reach, ...(follow || {}), bot: conversationAgent(follow?.conversation)})});
+  }}/>;
 }
 
 /* ADR 0280: a shown file that is not a page shares as a frozen copy of the bytes that the chat read. */
 export function ShareFile({bytes, name, title, onCancel, follow, slides}: {bytes: () => Promise<Blob | null>; name: string; title: string; onCancel: () => void; follow?: Follow;
   slides?: () => Promise<Blob | null>}) {
-  return <ShareConfirm noun="file" open onCancel={onCancel} follow={follow} send={async reach => {
+  return <ShareConfirm noun="file" open onCancel={onCancel} follow={follow} send={async (reach, options) => {
     const body = await bytes();
     if (!body) throw new Error('The file could not be loaded.');
     const response = await fetch('/pages/published/api/publish-file', {method: 'POST', credentials: 'same-origin', body, headers: {
       'Content-Type': body.type || 'application/octet-stream', 'X-CSRFToken': pageCsrf(), 'X-File-Name': encodeURIComponent(name),
       'X-Title': encodeURIComponent(title), 'X-Visibility': reach,
       ...(follow ? {'X-Conversation': follow.conversation, 'X-Path': encodeURIComponent(follow.path)} : {}),
-      ...(conversationAgent(follow?.conversation) ? {'X-Bot': conversationAgent(follow?.conversation)} : {})}});
+      ...(conversationAgent(follow?.conversation) ? {'X-Bot': conversationAgent(follow?.conversation)} : {}),
+      ...(options && Object.keys(options).length ? {'X-Share-Options': JSON.stringify(options)} : {})}});
     // A deck's share also keeps the slides that the computer made from it. The deck is shared either way.
     if (response.ok && slides) {
       try {
@@ -234,27 +256,30 @@ export function ShareFile({bytes, name, title, onCancel, follow, slides}: {bytes
 
 /** The confirmation that names the reach, for a page or a file; only the member's Share publishes.
  * A page or file that is shared already shows that share, its link and its controls. */
-function ShareConfirm({noun, requested = false, open = false, onCancel, follow, send}: {noun: 'page' | 'file'; requested?: boolean; open?: boolean; onCancel?: () => void; follow?: Follow; send: (reach: 'company' | 'public') => Promise<Response>}) {
+function ShareConfirm({noun, requested = false, open = false, onCancel, follow, send}: {noun: 'page' | 'file'; requested?: boolean; open?: boolean; onCancel?: () => void; follow?: Follow; send: (reach: 'company' | 'public', options?: Record<string, unknown>) => Promise<Response>}) {
   // The agent's page.publish request opens the same confirmation; only the member publishes.
   const [step, setStep] = useState<'idle' | 'confirm' | 'busy'>(requested || open ? 'confirm' : 'idle');
   const [made, setMade] = useState<ExistingShare | null>(null);
   const existing = useExistingShare(follow);
   const [error, setError] = useState(''), [changing, setChanging] = useState(false);
   // A page is for company members unless the member chooses anyone with the link, where it is offered.
-  const linksForAnyone = offeredReaches(['company', 'public'], useSyncExternalStore(subscribe, () => reachSnapshot)).includes('public');
+  const reachSnap = useSyncExternalStore(subscribe, () => reachSnapshot);
+  const linksForAnyone = offeredReaches(['company', 'public'], reachSnap).includes('public');
   const [reach, setReach] = useState<'company' | 'public'>('company');
+  const [options, setOptions] = useState<Record<string, unknown>>({});
   const current = made || existing;
   async function publish() {
     setStep('busy'); setError('');
     try {
-      const response = await send(reach);
+      const response = await send(reach, options);
       // A refusal from a layer in front of the page service is not JSON; show a plain
       // message instead of a parse error.
-      let result: {id?: unknown; link?: unknown; error?: unknown; visibility?: unknown} = {};
+      let result: Record<string, unknown> & {id?: unknown; link?: unknown; error?: unknown; visibility?: unknown} = {};
       try { result = JSON.parse(await response.text()); } catch { result = {}; }
       if (response.ok && typeof result.link === 'string') {
         const share: ExistingShare = {id: typeof result.id === 'string' ? result.id : '', link: result.link,
-          reach: result.visibility === 'public' ? 'public' : result.visibility === 'company' ? 'company' : reach, follows: !!follow};
+          reach: result.visibility === 'public' ? 'public' : result.visibility === 'company' ? 'company' : reach, follows: !!follow,
+          extra: result};
         setMade(share); rememberFollowed(follow, share); setStep('confirm'); return;
       }
       setError(typeof result.error === 'string' && result.error ? result.error
@@ -271,7 +296,8 @@ function ShareConfirm({noun, requested = false, open = false, onCancel, follow, 
       try { result = await response.json(); } catch { result = {}; }
       if (!response.ok) { setError(typeof result.error === 'string' && result.error ? result.error : 'The change could not be confirmed. Try again.'); return; }
       if (result.pages) keep(result.pages);
-      setMade(action === 'stop' ? null : {...share, reach: action});
+      const updated = Array.isArray(result.pages) ? (result.pages as Listed[]).find(page => page.id === share.id) : undefined;
+      setMade(action === 'stop' ? null : {...share, reach: action, ...(updated ? {extra: updated as Record<string, unknown>} : {})});
       if (action === 'stop') setStep('confirm');
     } catch { setError('The change could not be confirmed. Check your connection and try again.'); }
     finally { setChanging(false); }
@@ -280,6 +306,11 @@ function ShareConfirm({noun, requested = false, open = false, onCancel, follow, 
     const other = current.reach === 'public' ? 'company' : 'public';
     return <div className="page-publish" role="group" aria-label={`This ${noun} is shared`}>
       <p className="small" role="status"><strong>Shared · {REACH_NAME[current.reach]}</strong>. {REACH_DETAIL[current.reach]}</p>
+      <Slot name="share.item" props={{place: 'confirm', kind: noun, item: {...(current.extra || {}), ...current}, reach: current.reach, snapshot: reachSnap,
+        busy: changing, onRefresh: (updated?: Record<string, unknown>) => {
+          if (updated) setMade(prev => prev ? {...prev, extra: {...(prev.extra || {}), ...updated}} : prev);
+          followedChanged();
+        }}}/>
       <code className="security-code app-link">{current.link}</code>
       <div className="app-actions"><CopyLink link={current.link} className="secondary small-button"/>
         {current.reach === 'public' && <a className="button-like secondary-link" href={current.link} target="_blank" rel="noreferrer">Open in new tab</a>}</div>
@@ -306,6 +337,7 @@ function ShareConfirm({noun, requested = false, open = false, onCancel, follow, 
       <label className="small"><input type="radio" name="page-reach" checked={reach === 'company'} onChange={() => setReach('company')}/> {reachLine('company')}</label>
       {linksForAnyone && <label className="small"><input type="radio" name="page-reach" checked={reach === 'public'} onChange={() => setReach('public')}/> {reachLine('public')}</label>}
     </fieldset>
+    <Slot name="share.options" props={{kind: noun, reach, snapshot: reachSnap, options, setOptions, disabled: step === 'busy'}}/>
     <div className="app-actions"><button type="button" disabled={step === 'busy'} onClick={() => void publish()}>Share</button>
       <button type="button" className="secondary" disabled={step === 'busy'} onClick={() => onCancel ? onCancel() : setStep('idle')}>Cancel</button></div>
     {error && <p className="security-message error" role="alert">{error}</p>}
@@ -315,6 +347,8 @@ function ShareConfirm({noun, requested = false, open = false, onCancel, follow, 
 /** A kept page: run in its frame where allowed, or its source with the reason. */
 /** Whether the company lets the chat run pages; the one company control for pages and HTML files. */
 export const usePagesAllowed = () => useSyncExternalStore(subscribe, () => allowed);
+/** Whether interactive page artifacts may be published by this member. */
+export const usePagePublishing = () => useSyncExternalStore(subscribe, () => publishing);
 
 /** An HTML file that runs, in a frame with the page frame's rules. */
 export function RunningHtml({html, title, onClosed}: {html: string; title: string; onClosed: () => void}) {
@@ -322,11 +356,11 @@ export function RunningHtml({html, title, onClosed}: {html: string; title: strin
   return <PageFrame src={HTML_FRAME} init={init} className="file-preview-frame" sized={false} title={title} onClosed={onClosed}/>;
 }
 
-export function PagePreview({text, title, room = false, publishRequested = false, follow}: {text: string; title: string; room?: boolean; publishRequested?: boolean; follow?: Follow}) {
+export function PagePreview({text, title, room = false, publishRequested = false, follow, hideShare = false}: {text: string; title: string; room?: boolean; publishRequested?: boolean; follow?: Follow; hideShare?: boolean}) {
   const page = useMemo(() => parse(text), [text]);
   const init = useMemo(() => pageInit(page), [page]);
   const permitted = usePagesAllowed();
-  const canPublish = useSyncExternalStore(subscribe, () => publishing);
+  const canPublish = usePagePublishing();
   const [source, setSource] = useState(false);
   const [closed, setClosed] = useState(false);
   if (!page) return <p className="muted file-preview-note">This page cannot be shown. Download it to open it.</p>;
@@ -341,7 +375,7 @@ export function PagePreview({text, title, room = false, publishRequested = false
     {reason && <p className="muted file-preview-note" role="status">{reason}</p>}
     {reason || source ? <CodeView text={page.source} language={languageOf('page.tsx')} title={title}/>
       : <PageFrame init={init} title={title} onClosed={() => setClosed(true)}/>}
-    {!reason && canPublish && <Publish text={text} requested={publishRequested} follow={follow}/>}
+    {!reason && canPublish && !hideShare && <PublishPage text={text} requested={publishRequested} follow={follow}/>}
   </>;
 }
 

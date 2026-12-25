@@ -36,6 +36,7 @@ import uuid
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
@@ -210,7 +211,36 @@ def _room_left(member):
     return member
 
 
-def publish_file(member, name, title, visibility, body, follow=(None, ''), bot='', declared=''):
+def _lifecycle():
+    """Optional extension part ``share_lifecycle`` for share expiration or policy metadata."""
+    from workspaces import extensions
+    return extensions.provided('share_lifecycle')
+
+
+def _parse_share_options(raw):
+    if not raw:
+        return {}
+    if len(raw) > 2048:
+        raise PageRefused('Invalid share options.')
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        raise PageRefused('Invalid share options.') from None
+    if type(value) is not dict:
+        raise PageRefused('Invalid share options.')
+    return value
+
+
+def _prepare_page(lc, member, visibility, options, page=None):
+    if lc is None:
+        return None
+    try:
+        return lc.prepare_page(member, visibility, options, page=page) if page is not None else lc.prepare_page(member, visibility, options)
+    except ValidationError as exc:
+        raise PageRefused(exc.message) from None
+
+
+def publish_file(member, name, title, visibility, body, follow=(None, ''), bot='', declared='', options=None):
     """ADR 0280: share a copy of one shown file that is not a page; it follows its file."""
     from workspaces.shown_files import display_name
     if not file_permits(member):
@@ -226,10 +256,15 @@ def publish_file(member, name, title, visibility, body, follow=(None, ''), bot='
     if kind is None:
         raise PageRefused('This type of file cannot be shared. Share a document, text, code, image or archive file.')
     visibility = _visibility(visibility, member)
+    lc = _lifecycle()
+    prepared = _prepare_page(lc, member, visibility, options or {})
     with transaction.atomic():
         member = _room_left(member)
-        return _create_file(member, (title or name).strip()[:200] or name, name, kind, body, visibility, follow,
+        page = _create_file(member, (title or name).strip()[:200] or name, name, kind, body, visibility, follow,
                             bot=agent_label(bot), composer=composer)
+        if lc is not None:
+            lc.after_page_save(page, prepared)
+        return page
 
 
 def publish(member, body):
@@ -247,6 +282,8 @@ def publish(member, body):
         bot = agent_label(value.get('bot'))
     except (ValueError, TypeError, KeyError, AttributeError):
         raise PageRefused('This is not an interactive page.') from None
+    lc = _lifecycle()
+    prepared = _prepare_page(lc, member, visibility, value)
     kept, refusal = prepare(json.dumps(package, ensure_ascii=False).encode('utf-8'))
     if refusal is not None:
         raise PageRefused('This page cannot be published: it does not pass the page check now.')
@@ -254,8 +291,11 @@ def publish(member, body):
     with transaction.atomic():
         member = _room_left(member)
         title = (kept.get('title') or 'Interactive page')[:200]
-        return _create(member, title, kept['source'], kept['module'], kept['data'], kept['runtime'], visibility, follow,
+        page = _create(member, title, kept['source'], kept['module'], kept['data'], kept['runtime'], visibility, follow,
                        bot=bot, composer=composer)
+        if lc is not None:
+            lc.after_page_save(page, prepared)
+        return page
 
 
 def _stop(page, member, reason, composer):
@@ -265,6 +305,8 @@ def _stop(page, member, reason, composer):
     page.save(update_fields=['state', 'stopped_at', 'stopped_reason'])
     _audit(member, 'page.stop', page, composer)
     _tidy(page)
+    if reason != 'replaced' and (lc := _lifecycle()) is not None:
+        lc.on_page_stop(page)
 
 
 def _mine(member, pk):
@@ -301,6 +343,7 @@ def set_slides(member, pk, body):
 def replace(member, pk):
     """End the old link at once and publish the same page under a new id."""
     composer = audit_sink.records()
+    lc = _lifecycle()
     with transaction.atomic():
         page = _mine(member, pk)
         if page.state != PublishedPage.State.ACTIVE or not allows(page):
@@ -312,10 +355,14 @@ def replace(member, pk):
                 body = stored_file(page)
             except (share_store.StoreUnavailable, OSError):
                 raise PageRefused(STORE_REFUSAL) from None
-            return _create_file(member, page.title, page.file_name, page.file_type, body, page.visibility,
-                                follow, page.follows, bot=page.bot, composer=composer)
-        return _create(member, page.title, page.source, page.module, page.data, page.runtime, page.visibility,
-                       follow, page.follows, bot=page.bot, composer=composer)
+            created = _create_file(member, page.title, page.file_name, page.file_type, body, page.visibility,
+                                   follow, page.follows, bot=page.bot, composer=composer)
+        else:
+            created = _create(member, page.title, page.source, page.module, page.data, page.runtime, page.visibility,
+                              follow, page.follows, bot=page.bot, composer=composer)
+        if lc is not None:
+            lc.on_page_replace(page, created)
+        return created
 
 
 def set_follows(member, pk, value):
@@ -458,30 +505,44 @@ def _visibility(value, member):
     raise PageRefused('Your company does not allow public links.')
 
 
-def reach(page):
+def reach(page, now=None, *, expired=None):
     """Who can open a share now. A public link older than the edition's longest life (docs/editions.md
     decision 2f) opens for nobody, and only its owner sees the share, so its reach is `private`."""
     from .company_controls import public_link_life
     life = public_link_life()
+    current = now or timezone.now()
     if (page.visibility == InboundApp.Visibility.PUBLIC and life is not None
-            and page.public_since <= timezone.now() - life):
+            and page.public_since <= current - life):
+        return InboundApp.Visibility.PRIVATE
+    if expired is not None:
+        if page.pk in expired:
+            return InboundApp.Visibility.PRIVATE
+    elif (lc := _lifecycle()) is not None and lc.page_expired(page, current):
         return InboundApp.Visibility.PRIVATE
     return page.visibility
 
 
-def set_visibility(member, pk, value):
+def set_visibility(member, pk, value, options=None):
     composer = audit_sink.records()
+    lc = _lifecycle()
     with transaction.atomic():
         page = _mine(member, pk)
         visibility = _visibility(value, member)
+        if page.state != PublishedPage.State.ACTIVE:
+            return
+        prepared = _prepare_page(lc, member, visibility, options or {}, page=page)
         # "public" on an expired public link starts a new life.
-        if page.state != PublishedPage.State.ACTIVE or reach(page) == visibility:
+        if reach(page) == visibility:
+            if lc is not None and lc.has_update(prepared):
+                lc.after_page_save(page, prepared)
             return
         page.visibility = visibility
         # docs/editions.md decision 2f: a link that becomes public starts a new life.
         page.public_since = timezone.now()
         page.save(update_fields=['visibility', 'public_since'])
         _audit(member, 'page.visibility', page, composer)
+        if lc is not None:
+            lc.after_page_save(page, prepared)
 
 
 def _shared(member, pk=None):
@@ -493,7 +554,11 @@ def _shared(member, pk=None):
         state=PublishedPage.State.ACTIVE, visibility=InboundApp.Visibility.COMPANY)
     if pk is not None:
         rows = rows.filter(pk=pk)
-    return [row for row in rows.order_by('title')[:200] if allows(row)]
+    allowed = [row for row in rows.order_by('title')[:200] if allows(row)]
+    if (lc := _lifecycle()) is not None and allowed:
+        expired = lc.expired_page_ids(allowed, timezone.now())
+        return [row for row in allowed if row.pk not in expired]
+    return allowed
 
 
 def _viewable(member, pk):
@@ -509,8 +574,11 @@ def _viewable(member, pk):
 
 def company_pages(member):
     from .group_views import _display
+    rows = _shared(member)
+    lc = _lifecycle()
+    extra = lc.page_fields_many(rows, timezone.now()) if lc is not None and rows else {}
     return [{'id': str(row.pk), 'title': row.title, 'kind': row.kind, 'owner': _display(row.membership),
-             'mine': row.membership_id == member.pk} for row in _shared(member)]
+             'mine': row.membership_id == member.pk, **extra.get(row.pk, {})} for row in rows]
 
 
 def unstored_shares():
@@ -534,12 +602,18 @@ def unstored_shares():
 def listed(member):
     part = unstored_shares()
     reasons = STOP_REASONS if part is None else {**STOP_REASONS, **part.STOP_REASONS}
+    rows = list(PublishedPage.objects.filter(membership=member).defer('pending').order_by('state', '-created_at')[:40])
+    now = timezone.now()
+    lc = _lifecycle()
+    expired = lc.expired_page_ids(rows, now) if lc is not None and rows else set()
+    extra = lc.page_fields_many(rows, now) if lc is not None and rows else {}
     return [{'id': str(row.pk), 'title': row.title, 'kind': row.kind, 'state': row.state,
              'conversation': str(row.conversation) if row.conversation else '', 'path': row.path, 'follows': row.follows,
              'updated_at': row.updated_at.isoformat() if row.updated_at else '', 'link': link(row) if row.state == 'active' else '',
-             'visibility': reach(row), 'bot': row.bot, 'waiting_at': row.pending_at.isoformat() if row.pending_at else '',
-             'created_at': row.created_at.isoformat(), 'stopped_reason': reasons.get(row.stopped_reason, '')}
-            for row in PublishedPage.objects.filter(membership=member).defer('pending').order_by('state', '-created_at')[:40]]
+             'visibility': reach(row, now=now, expired=expired), 'bot': row.bot, 'waiting_at': row.pending_at.isoformat() if row.pending_at else '',
+             'created_at': row.created_at.isoformat(), 'stopped_reason': reasons.get(row.stopped_reason, ''),
+             **extra.get(row.pk, {})}
+            for row in rows]
 
 
 def _viewed(member, row, part):
@@ -580,7 +654,9 @@ def publish_api(request):
         page = publish(member, request.body)
     except PageRefused as refused:
         return JsonResponse({'error': str(refused)}, status=400)
-    return JsonResponse({'id': str(page.pk), 'link': link(page), 'visibility': page.visibility})
+    lc = _lifecycle()
+    return JsonResponse({'id': str(page.pk), 'link': link(page), 'visibility': page.visibility,
+                         **(lc.page_fields(page) if lc is not None else {})})
 
 
 @never_cache
@@ -595,12 +671,15 @@ def publish_file_api(request):
         return JsonResponse({'error': 'This file is too large to share.'}, status=413)
     try:
         follow = binding(request.headers.get('X-Conversation', ''), unquote(request.headers.get('X-Path', '')))
+        options = _parse_share_options(request.headers.get('X-Share-Options', ''))
         page = publish_file(member, unquote(request.headers.get('X-File-Name', '')), unquote(request.headers.get('X-Title', '')),
                             request.headers.get('X-Visibility'), request.read(FILE_LIMIT + 1), follow,
-                            bot=request.headers.get('X-Bot', ''), declared=request.content_type)
+                            bot=request.headers.get('X-Bot', ''), declared=request.content_type, options=options)
     except PageRefused as refused:
         return JsonResponse({'error': str(refused)}, status=400)
-    return JsonResponse({'id': str(page.pk), 'link': link(page), 'visibility': page.visibility})
+    lc = _lifecycle()
+    return JsonResponse({'id': str(page.pk), 'link': link(page), 'visibility': page.visibility,
+                         **(lc.page_fields(page) if lc is not None else {})})
 
 
 @never_cache
@@ -609,8 +688,9 @@ def publish_file_api(request):
 def pages_api(request):
     from .inbound_apps import public_allowed
     member = _member(request)
+    lc = _lifecycle()
     return JsonResponse({'allowed': permits(member), 'public_allowed': public_allowed(member), 'pages': listed(member),
-                         'company': company_pages(member)})
+                         'company': company_pages(member), **(lc.pages_snapshot(member) if lc is not None else {})})
 
 
 @never_cache
@@ -637,7 +717,15 @@ def page_action_api(request, page, action):
             if action.endswith('-version'):
                 publish_pending(member, page, action == 'publish-version')
             else:
-                set_visibility(member, page, action)
+                if len(request.body) > 4096:
+                    raise PageRefused('Invalid share options.')
+                try:
+                    options = json.loads(request.body) if request.body else {}
+                except ValueError:
+                    raise PageRefused('Invalid share options.') from None
+                if type(options) is not dict:
+                    raise PageRefused('Invalid share options.')
+                set_visibility(member, page, action, options=options)
         except PageRefused as refused:
             return JsonResponse({'error': str(refused)}, status=400)
     else:
@@ -760,10 +848,15 @@ def _public_row(page_id):
     rows = PublishedPage.objects.select_related('membership__organization').defer('pending').filter(
         page_id=page_id, state=PublishedPage.State.ACTIVE, visibility=InboundApp.Visibility.PUBLIC)
     life = public_link_life()
+    now = timezone.now()
     if life is not None:
-        rows = rows.filter(public_since__gt=timezone.now() - life)
+        rows = rows.filter(public_since__gt=now - life)
     row = rows.first()
-    return row if row is not None and allows(row) else None
+    if row is None or not allows(row):
+        return None
+    if (lc := _lifecycle()) is not None and lc.page_expired(row, now):
+        return None
+    return row
 
 
 @never_cache

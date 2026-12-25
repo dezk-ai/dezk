@@ -142,14 +142,20 @@ class AppRegistry:
         return {'revision': value['revision']}
 
     def narrow(self, record):
-        """The only change that the publication cycle may send: an active public app opens only for
+        """The only change that the publication cycle may send: an active shared app opens only for
         its owner. The record must equal the current one, except for a later revision, `private` and no wake."""
         value = checked_record(record)
         previous = self.apps.get(value['app'])
-        if (previous is None or previous['state'] != 'active' or previous['visibility'] != 'public'
+        if (previous is None or previous['state'] != 'active' or previous['visibility'] not in ('public', 'company')
                 or value != {**previous, 'revision': value['revision'], 'visibility': 'private', 'wake': ''}):
             raise ProviderDenied('App narrowing refused.')
-        return self.publish(value)
+        result = self.publish(value)
+        if previous['visibility'] == 'company':
+            # Private apps still admit their owner, so end only colleague visits when leaving company reach.
+            for digest in [key for key, visit in self.visits.items()
+                           if visit['app'] == value['app'] and not visit['owner']]:
+                del self.visits[digest]
+        return result
 
     def publish_visit(self, visit):
         """Admit one visit to an active members-only app, or its owner's to a public app, for at most VISIT_SECONDS."""

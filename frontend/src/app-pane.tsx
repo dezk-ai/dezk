@@ -11,6 +11,7 @@ import {ConfirmButton} from './confirm';
 import {poll} from './polling';
 import {themeTokens} from './theme-tokens';
 import {REACH_NAME, offeredReaches, reachLine} from './reach';
+import {Slot} from './slots';
 
 type Live = {id: string; name: string; link: string; request?: string | null; visibility?: string; access?: string; bot?: string;
   owner_only?: boolean;
@@ -340,10 +341,12 @@ function ShareDialog({app, groups, snapshot, onChanged, shown}: {app: Live; grou
   const [reach, setReach] = useState(visibility);
   const [access, setAccess] = useState(app.access === 'edit' ? 'edit' : 'view');
   const [chosen, setChosen] = useState<Record<string, string>>({});
+  const [options, setOptions] = useState<Record<string, unknown>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   function open() {
     setReach(visibility); setAccess(app.access === 'edit' && visibility === 'public' ? 'edit' : 'view'); setError('');
+    setOptions({});
     setChosen(Object.fromEntries(current.map(share => [share.group ?? '', share.access])));
     dialog.current?.showModal();
   }
@@ -354,9 +357,9 @@ function ShareDialog({app, groups, snapshot, onChanged, shown}: {app: Live; grou
   });
   async function save() {
     setBusy(true); setError('');
-    const body = reach === 'company' ? {id: app.id, visibility: 'company',
+    const body = reach === 'company' ? {...options, id: app.id, visibility: 'company',
       shares: Object.entries(chosen).map(([group, value]) => ({group: group || null, access: value}))}
-      : reach === 'public' ? {id: app.id, visibility: 'public', access} : {id: app.id, visibility: 'private'};
+      : reach === 'public' ? {...options, id: app.id, visibility: 'public', access} : {id: app.id, visibility: 'private'};
     try {
       const response = await fetch(API + 'visibility/', {method: 'POST', credentials: 'same-origin',
         headers: {'Content-Type': 'application/json', 'X-CSRFToken': pageCsrf()}, body: JSON.stringify(body)});
@@ -396,6 +399,7 @@ function ShareDialog({app, groups, snapshot, onChanged, shown}: {app: Live; grou
         {reach === 'public' && <label className="share-public">Anyone with the link
           <select value={access} onChange={event => setAccess(event.target.value)}>
             <option value="view">Can view</option><option value="edit">Can edit</option></select></label>}
+        <Slot name="share.options" props={{kind: 'app', reach, snapshot, item: app, options, setOptions, disabled: busy}}/>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="share-actions">
           {visibility !== 'private' && <CopyLink link={app.link} className="secondary share-copy"/>}
