@@ -413,6 +413,8 @@ class Driver:
     # it and put a confirm dialog in front of it, which left every live check
     # waiting for a control that no longer exists (iteration 139, 2026-09-22).
     FRESH_CONTROL = '#reset-bot-context, #new-conversation'
+    # Since #555, "New conversation" moved inside the Agent settings modal.
+    AGENT_SETTINGS_CONTROL = '#agent-pill, #chat-agent-settings'
 
     def _accept_reset_confirm(self):
         """The reset control asks for confirmation; a driver answers it once."""
@@ -433,20 +435,36 @@ class Driver:
         for attempt in range(3):
             if attempt == 2:
                 self.page.reload()
-                self.page.wait_for_selector(self.FRESH_CONTROL, timeout=30000)
             # A drawer opened by a consent or revocation notice covers the
             # composer; the control under it is not actionable and one click
             # waited out its whole bound (seed 44 on iteration 56, 2026-09-19,
             # no request reached the server meanwhile). Close it first and
             # give the click its own bound, so a missed click is one attempt.
-            if self.page.locator('#scrim').count() and self.page.locator('#scrim').is_visible():
+            if ((self.page.locator('#scrim').count() and self.page.locator('#scrim').is_visible())
+                    or (self.page.locator('#agent-settings').count() and self.page.locator('#agent-settings').is_visible())):
                 self.page.keyboard.press('Escape')
                 self.page.wait_for_timeout(200)
             try:
-                self.page.locator(self.FRESH_CONTROL).first.click(timeout=10000)
+                self.page.wait_for_selector(
+                    f'{self.FRESH_CONTROL}, {self.AGENT_SETTINGS_CONTROL}',
+                    timeout=30000 if attempt == 2 else 10000,
+                )
+                direct = self.page.locator(self.FRESH_CONTROL)
+                used_direct = bool(direct.count() and direct.first.is_visible())
+                if used_direct:
+                    direct.first.click(timeout=10000)
+                else:
+                    self.page.locator(self.AGENT_SETTINGS_CONTROL).locator('visible=true').first.click(timeout=10000)
+                    edit_panel = self.page.locator('#chat-bot-edit')
+                    if not edit_panel.is_visible():
+                        self.page.locator('#edit-bot-tab').click(timeout=10000)
+                    edit_panel.wait_for(state='visible', timeout=10000)
+                    edit_panel.get_by_role('button', name='New conversation', exact=True).first.click(timeout=10000)
                 # Since the in-app confirmations (2026-10-11) the reset asks in the
                 # page, not in a browser dialog: answer its Start button.
-                start = self.page.get_by_role('button', name='Start new conversation')
+                start = self.page.get_by_role('button', name='Start new conversation', exact=True)
+                if not used_direct:
+                    start.first.wait_for(state='visible', timeout=10000)
                 if start.count():
                     start.first.click(timeout=10000)
             except PlaywrightTimeoutError:
@@ -462,6 +480,10 @@ class Driver:
             break
         else:
             raise RuntimeError('New conversation did not open.')
+        if ((self.page.locator('#scrim').count() and self.page.locator('#scrim').is_visible())
+                or (self.page.locator('#agent-settings').count() and self.page.locator('#agent-settings').is_visible())):
+            self.page.keyboard.press('Escape')
+            self.page.wait_for_timeout(200)
         self.page.wait_for_selector('#chat-text:not([disabled])', timeout=60000)
         self.page.wait_for_timeout(500)
         return self.page.evaluate(CONVERSATION_IN_HASH)
