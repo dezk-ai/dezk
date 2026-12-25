@@ -36,7 +36,7 @@ export type VoiceMachineState = {
 export type VoiceEffect =
   | {type: 'SET_UI'; updater: VoiceUiPhase | ((current: VoiceUiPhase) => VoiceUiPhase)}
   | {type: 'SET_MODE'; enabled: boolean; notice?: string}
-  | {type: 'SET_WAKE_STANDBY'; enabled: boolean; notice?: string; explicit?: boolean}
+  | {type: 'SET_WAKE_STANDBY'; enabled: boolean; notice?: string; explicit?: boolean; onlyIfStandby?: boolean}
   | {type: 'RETURN_TO_WAKE_STANDBY'}
   | {type: 'CLEAR_NOTICE'}
   | {type: 'HOLD_READING'; held: boolean; immediate?: boolean; resume?: boolean}
@@ -590,7 +590,7 @@ export function voiceReducer(
       }
       if (event.snap.mode === 'handsfree') effects.push({type: 'SET_MODE', enabled: false});
       if (event.snap.mode === 'standby' || event.shouldReturnStandby) {
-        effects.push({type: 'SET_WAKE_STANDBY', enabled: false});
+        effects.push({type: 'SET_WAKE_STANDBY', enabled: false, onlyIfStandby: true});
       }
       effects.push({type: 'RECONCILE'});
       return {
@@ -956,10 +956,7 @@ export function voiceReducer(
       if (event.snap.mode === 'handsfree') {
         return {state, effects: [{type: 'SET_MODE', enabled: false}]};
       }
-      if (event.snap.ui.phase === 'recording' || event.snap.ui.phase === 'opening' || state.held) {
-        return {state, effects: [{type: 'STOP_RECORDER', discard: false, resume: true}]};
-      }
-      return {state, effects: [{type: 'START_RECORDING_SESSION', auto: false, disabled: false, mine: -1}]};
+      return {state, effects: []};
     }
 
     case 'WAKE_TOGGLE_CLICK': {

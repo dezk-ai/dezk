@@ -120,7 +120,9 @@ class VoiceController {
           setVoiceMode(effect.enabled, effect.notice);
           break;
         case 'SET_WAKE_STANDBY':
-          setWakeStandby(effect.enabled, effect.notice, effect.explicit);
+          if (!effect.onlyIfStandby || getVoiceSnapshot().mode === 'standby') {
+            setWakeStandby(effect.enabled, effect.notice, effect.explicit);
+          }
           break;
         case 'RETURN_TO_WAKE_STANDBY':
           if (!returnToWakeStandby()) setVoiceMode(false);

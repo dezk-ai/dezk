@@ -244,7 +244,7 @@ test('HOST_SYNC draft change discards active non-PTT capture and returns to wake
     },
   );
   expect(hiddenOpening.state.pressSeq).toBe(5);
-  expect(hiddenOpening.effects.some(e => e.type === 'SET_WAKE_STANDBY' && !e.enabled)).toBe(true);
+  expect(hiddenOpening.effects.some(e => e.type === 'SET_WAKE_STANDBY' && !e.enabled && e.onlyIfStandby)).toBe(true);
   expect(hiddenOpening.effects.some(e => e.type === 'HOLD_READING' && !e.held && e.resume)).toBe(true);
 
   // Auto opening without recorder does not emit HOLD_READING resume on draft change or hide.
