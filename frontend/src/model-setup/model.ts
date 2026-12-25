@@ -281,10 +281,10 @@ export function registrationReducer(state: RegistrationState, action: Registrati
 
 // ── 2. Endpoint card reducer ────────────────────────────────────────────────
 
-export type EndpointCardState =
-  | {kind: 'idle'}
-  | {kind: 'confirming-remove'}
-  | {kind: 'testing'; test: 'connection' | 'model' | 'tune' | 'apply'};
+export type EndpointCardState = {
+  removing: boolean;
+  testing: '' | 'connection' | 'model' | 'tune' | 'apply';
+};
 
 export type EndpointCardAction =
   | {type: 'ASK_REMOVE'}
@@ -293,24 +293,21 @@ export type EndpointCardAction =
   | {type: 'CLEAR_TESTING'}
   | {type: 'RESET'};
 
-export const initialEndpointCardState: EndpointCardState = {kind: 'idle'};
+export const initialEndpointCardState: EndpointCardState = {removing: false, testing: ''};
 
 export function endpointCardReducer(state: EndpointCardState, action: EndpointCardAction): EndpointCardState {
   switch (action.type) {
     case 'ASK_REMOVE':
-      if (state.kind === 'testing') return state;
-      return {kind: 'confirming-remove'};
+      return state.removing ? state : {...state, removing: true};
     case 'CANCEL_REMOVE':
-      if (state.kind !== 'confirming-remove') return state;
-      return {kind: 'idle'};
+      return state.removing ? {...state, removing: false} : state;
     case 'START_TEST':
-      return {kind: 'testing', test: action.test};
+      return {...state, testing: action.test};
     case 'CLEAR_TESTING':
-      if (state.kind !== 'testing') return state;
-      return {kind: 'idle'};
+      return state.testing ? {...state, testing: ''} : state;
     case 'RESET':
-      if (state.kind === 'idle') return state;
-      return {kind: 'idle'};
+      if (!state.removing && !state.testing) return state;
+      return initialEndpointCardState;
   }
 }
 
@@ -344,6 +341,7 @@ export type ModelsPageState = {
 export type ModelsPageAction =
   | {type: 'OPEN_ADD'; providerId?: string}
   | {type: 'OPEN_ADD_DRAFT'; draft: SetupSnapshot['draft'] | null}
+  | {type: 'RESET_ADD_DRAFT'}
   | {type: 'OPEN_EDIT'; id: string; draft?: SetupSnapshot['draft'] | null}
   | {type: 'CLOSE_ENDPOINT_FORM'}
   | {type: 'OPEN_ADD_KEY'; groupId: string; provider: Provider}
@@ -396,6 +394,11 @@ export function modelsPageReducer(state: ModelsPageState, action: ModelsPageActi
           draft: action.draft,
         },
         notice: null,
+      };
+    case 'RESET_ADD_DRAFT':
+      return {
+        ...state,
+        endpointForm: {kind: 'add', seq: state.endpointForm.seq + 1, providerId: undefined, draft: null},
       };
     case 'OPEN_EDIT':
       return {

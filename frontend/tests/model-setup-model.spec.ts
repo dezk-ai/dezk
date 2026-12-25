@@ -103,18 +103,25 @@ test('registrationReducer guards async discovery by sequence and preserves touch
   expect(s.replaceConfirm).toEqual({kind: 'idle'});
 });
 
-test('endpointCardReducer and namedKeyReducer enforce mutual exclusion', () => {
+test('endpointCardReducer keeps removing orthogonal to testing and namedKeyReducer stays exclusive', () => {
   let card = initialEndpointCardState;
   card = endpointCardReducer(card, {type: 'ASK_REMOVE'});
-  expect(card).toEqual({kind: 'confirming-remove'});
+  expect(card).toEqual({removing: true, testing: ''});
   // Page refresh clearing test state must preserve an open remove confirmation.
   expect(endpointCardReducer(card, {type: 'CLEAR_TESTING'})).toBe(card);
+  // Starting a test keeps an open remove confirmation intact.
   card = endpointCardReducer(card, {type: 'START_TEST', test: 'tune'});
-  expect(card).toEqual({kind: 'testing', test: 'tune'});
-  // Cannot open remove confirmation while testing.
-  expect(endpointCardReducer(card, {type: 'ASK_REMOVE'})).toBe(card);
+  expect(card).toEqual({removing: true, testing: 'tune'});
   card = endpointCardReducer(card, {type: 'CLEAR_TESTING'});
-  expect(card).toEqual({kind: 'idle'});
+  expect(card).toEqual({removing: true, testing: ''});
+  card = endpointCardReducer(card, {type: 'CANCEL_REMOVE'});
+  expect(card).toEqual({removing: false, testing: ''});
+  // Opening remove confirmation while testing is also permitted.
+  card = endpointCardReducer(card, {type: 'START_TEST', test: 'model'});
+  card = endpointCardReducer(card, {type: 'ASK_REMOVE'});
+  expect(card).toEqual({removing: true, testing: 'model'});
+  card = endpointCardReducer(card, {type: 'CLEAR_TESTING'});
+  expect(card).toEqual({removing: true, testing: ''});
 
   let key = initialNamedKeyState;
   key = namedKeyReducer(key, {type: 'TOGGLE_ROTATE'});
@@ -140,8 +147,14 @@ test('modelsPageReducer keeps endpoint forms mutually exclusive and tracks auto/
   expect(s.endpointForm.kind).toBe('add');
   const addSeq = s.endpointForm.seq;
 
+  // RESET_ADD_DRAFT clears preset providerId and draft without clearing notice.
+  s = modelsPageReducer(s, {type: 'SET_NOTICE', notice: {text: 'Saved', box: 'box-1', error: false}});
+  s = modelsPageReducer(s, {type: 'RESET_ADD_DRAFT'});
+  expect(s.endpointForm).toEqual({kind: 'add', seq: addSeq + 1, providerId: undefined, draft: null});
+  expect(s.notice).toEqual({text: 'Saved', box: 'box-1', error: false});
+
   s = modelsPageReducer(s, {type: 'OPEN_EDIT', id: 'ep-1'});
-  expect(s.endpointForm).toEqual({kind: 'edit', seq: addSeq + 1, id: 'ep-1', draft: null});
+  expect(s.endpointForm).toEqual({kind: 'edit', seq: addSeq + 2, id: 'ep-1', draft: null});
 
   // Auto-tune and bulk tune must not overwrite or prematurely clear each other.
   s = modelsPageReducer(s, {type: 'BULK_TUNE_PROGRESS', index: 1, total: 3, label: 'Alpha'});

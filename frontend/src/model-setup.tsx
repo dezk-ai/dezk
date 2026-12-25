@@ -684,8 +684,8 @@ function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDra
 }) {
   const [card,dispatchCard]=useReducer(endpointCardReducer,initialEndpointCardState);
   useEffect(()=>dispatchCard({type:'CLEAR_TESTING'}),[refreshed]);
-  const removing=card.kind==='confirming-remove';
-  const testing=card.kind==='testing'?card.test:'';
+  const removing=card.removing;
+  const testing=card.testing;
   const provider=keyProvider(endpoint.kind,endpoint.base_url);
   const locked=!!testing||busy;
   return <article className="model-endpoint" id={`model-endpoint-${endpoint.id}`}><BoxNotice box={'model-box-endpoint-'+endpoint.id}/>
@@ -715,7 +715,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDra
           <button type="submit" className="danger">Remove model</button>
           <button type="button" className="secondary" onClick={()=>dispatchCard({type:'CANCEL_REMOVE'})}>Keep model</button>
         </form>
-      : <button type="button" className="secondary danger" disabled={locked} onClick={()=>dispatchCard({type:'ASK_REMOVE'})}>Remove</button>}</div>}
+      : <button type="button" className="secondary danger" onClick={()=>dispatchCard({type:'ASK_REMOVE'})}>Remove</button>}</div>}
     <section className="model-test-result" aria-label={`Test results for ${endpoint.label}`} aria-busy={locked}>
       {testing&&<p role="status">{testing==='tune'?'Running model tuning probes (up to 8 short prompts)…':testing==='apply'?'Applying recommended settings…':testing==='model'?'Testing connectivity and a short model response…':'Testing connectivity…'}</p>}
       <p className={endpoint.test_ok===false?'field-error':'muted small'} role={endpoint.test_ok===false?'alert':undefined}>
@@ -976,7 +976,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
     return{next,text,failed,targetId:target.id};
   }
   async function runBulkTune(){
-    if(!setup||bulkTuning.kind!=='idle'||!untunedEndpoints.length)return;
+    if(!setup||bulkTuning.kind!=='idle'||autoTuningId||!untunedEndpoints.length)return;
     bulkStopRef.current=false;
     dispatchPage({type:'SET_BULK_NOTICE',notice:null});
     const queue=[...untunedEndpoints];
@@ -1158,7 +1158,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
           ?next?.endpoints.find(item=>!before.has(item.id)&&item.registration_label===boxEndpoint.registration_label):undefined;
         if(isEndpointForm&&!failed){
           if(editingEndpointId||saved)dispatchPage({type:'CLOSE_ENDPOINT_FORM'});
-          else dispatchPage({type:'OPEN_ADD_DRAFT',draft:null});
+          else dispatchPage({type:'RESET_ADD_DRAFT'});
         }
         if(savedKey){
           target.reset();
