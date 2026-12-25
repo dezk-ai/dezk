@@ -150,6 +150,7 @@ export default function Revenue() {
         _jsx(FlowDiagram, { title: "Pipeline", direction: "LR", selectedId: selectedNode, onSelectNode: setSelectedNode,
             groups: [{id: 'core', label: 'Core', tone: 'blue'}],
             nodes: [{id: 'ingest', label: 'Ingest', subtitle: 'CSV + API', tone: 'blue', group: 'core'},
+                {id: 'ingest', label: 'Ingest Duplicate', subtitle: 'Ignored', tone: 'neutral', group: 'core'},
                 {id: 'model', label: 'Model', subtitle: 'Scoring', tone: 'green', group: 'core', badge: 'live'}],
             edges: [{from: 'ingest', to: 'model', label: 'validated'}] }),
         _jsx(Select, { label: "Region", value: region, options: ['All', 'EU', 'US'], onChange: setRegion }),

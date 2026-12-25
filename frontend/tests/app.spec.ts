@@ -13263,6 +13263,9 @@ test('a Markdown preview draws a flowchart and a sequence diagram as images, and
   await diagramPane.getByRole('button', {name: 'Dark', exact: true}).click();
   await expect(diagramPane.locator('.md-diagram-pane-canvas')).toHaveAttribute('data-canvas', 'dark');
   await page.getByRole('button', {name: 'Close the pane Diagram', exact: true}).click();
+  await page.evaluate(() => { location.hash = location.hash + '&pane=diagram:d999'; });
+  await expect(page.getByRole('article', {name: 'Pane: Diagram'})).toContainText('This diagram is no longer available in this session.');
+  await page.getByRole('button', {name: 'Close the pane Diagram', exact: true}).click();
   await page.locator('.files-preview').screenshot({path: '../.artifacts/member-files-ui/mermaid-flowchart.png'});
 
 });

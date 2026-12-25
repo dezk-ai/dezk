@@ -163,7 +163,7 @@ export function FlowDiagram({
 }) {
   const markerId = useId().replace(/:/g, '');
   const layout = useMemo(() => layoutDiagram(nodes, edges, groups, direction), [nodes, edges, groups, direction]);
-  const summary = `${title ? title + ': ' : ''}flow diagram with ${nodes.length} nodes and ${edges.length} connections`;
+  const summary = `${title ? title + ': ' : ''}flow diagram with ${layout.placed.size} nodes and ${edges.length} connections`;
   const interactive = typeof onSelectNode === 'function';
 
   const onKey = (event: KeyboardEvent<SVGGElement>, id: string) => {
@@ -181,7 +181,8 @@ export function FlowDiagram({
   return <figure className="pk-chart pk-flow">
     {title && <figcaption>{title}</figcaption>}
     <div className="pk-flow-scroll">
-      <svg width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} role="img" aria-label={summary}>
+      <svg width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`}
+        style={layout.width > 1100 ? {minWidth: `${Math.round(layout.width * 0.72)}px`} : undefined} role="img" aria-label={summary}>
         <defs>
           <marker id={`flow-arrow-${markerId}`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
             <path d="M 1 1.5 L 9 5 L 1 8.5 z" className="pk-flow-arrowhead"/>

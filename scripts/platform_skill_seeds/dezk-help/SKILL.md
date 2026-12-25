@@ -3,7 +3,7 @@ name: dezk-help
 description: "Member help for Dezk: agents, models, chats, files, skills, routines, connections, shared computers and invitations. Use first for everyday Dezk questions."
 license: MIT
 metadata:
-  version: "1.8.14"
+  version: "1.8.15"
   author: Dezk
   dezk:
     edition: open
@@ -57,8 +57,8 @@ Model token limits are not computer RAM or processors.
 
 ## Work with files and previews
 
-Shown files open beside the chat as artifacts; use the Artifacts menu or Open beside to revisit them.
-Diagrams offer Zoom/Fit, Copy, SVG, and Open beside; image previews toggle Light/Dark canvas.
+Artifact files (docs, diagrams, code, pages) open beside wide chats; use the Artifacts menu or Open beside to revisit.
+Diagrams add Zoom/Fit, Copy, SVG, and Open beside; image previews toggle Light/Dark canvas.
 Open Files or `/files`; `/attach` attaches files; Upload in Files adds one.
 A sleeping computer stops file work; follow recovery steps.
 Open a file to preview it; failed previews change nothing; Download gives the original.
