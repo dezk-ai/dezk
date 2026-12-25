@@ -8,20 +8,19 @@ import {
 
 export type SessionState =
   | {kind: 'uninitialized'}
-  | {kind: 'authorizing'; csrf: string; status: Status | null; waitingSignIn: boolean; error: string}
+  | {kind: 'authorizing'; csrf: string; status: Status | null; waitingSignIn: boolean}
   | {kind: 'ready'; csrf: string; status: Status | null}
   | {kind: 'computer-asleep'; csrf: string; status: Status}
   | {kind: 'starting'; csrf: string; status: Status}
   | {kind: 'sign-in-required'; csrf: string; status: Status | null}
-  | {kind: 'host-down'; csrf: string; status: Status | null; error: string};
+  | {kind: 'host-down'; csrf: string; status: Status | null};
 
 export type OverlayState =
   | {kind: 'none'}
   | {kind: 'menu'; menu: Menu}
   | {kind: 'editing'; editing: Editing}
   | {kind: 'moving'; view: string; paths: string[]}
-  | {kind: 'asking'; asking: Asking}
-  | {kind: 'trash'; trash: TrashView};
+  | {kind: 'asking'; asking: Asking};
 
 export type UploadState =
   | {kind: 'idle'; message: string; error: boolean}
@@ -30,6 +29,7 @@ export type UploadState =
 export type FilesStoreState = {
   session: SessionState;
   overlay: OverlayState;
+  trash: TrashView | null;
   upload: UploadState;
   manage: Manage;
   picked: string[];
@@ -56,6 +56,7 @@ export const initialUpload = (): UploadState => ({kind: 'idle', message: '', err
 export const initialFilesState = (): FilesStoreState => ({
   session: initialSession(),
   overlay: initialOverlay(),
+  trash: null,
   upload: initialUpload(),
   manage: manageIdle(),
   picked: [],
@@ -91,13 +92,10 @@ export const isSignInRequired = (s: FilesStoreState): boolean =>
 export const sessionStatus = (s: FilesStoreState): Status | null =>
   s.session.kind === 'uninitialized' ? null : s.session.status;
 
-export const sessionError = (s: FilesStoreState): string =>
-  (s.session.kind === 'authorizing' || s.session.kind === 'host-down') && s.session.error
-    ? s.session.error
-    : s.error;
+export const sessionError = (s: FilesStoreState): string => s.error;
 
 export const isTreeEditing = (s: FilesStoreState): boolean =>
-  s.manage.busy || s.overlay.kind !== 'none';
+  s.manage.busy || s.overlay.kind !== 'none' || s.trash !== null;
 
 export const overlayMenu = (s: FilesStoreState): Menu | null =>
   s.overlay.kind === 'menu' ? s.overlay.menu : null;
@@ -111,8 +109,7 @@ export const overlayMoving = (s: FilesStoreState): {view: string; paths: string[
 export const overlayAsking = (s: FilesStoreState): Asking | null =>
   s.overlay.kind === 'asking' ? s.overlay.asking : null;
 
-export const overlayTrash = (s: FilesStoreState): TrashView | null =>
-  s.overlay.kind === 'trash' ? s.overlay.trash : null;
+export const overlayTrash = (s: FilesStoreState): TrashView | null => s.trash;
 
 function statusToSession(status: Status, current: SessionState): SessionState {
   if (current.kind === 'authorizing' || current.kind === 'sign-in-required') {
@@ -122,12 +119,7 @@ function statusToSession(status: Status, current: SessionState): SessionState {
   if (status.state === 'awake') return {kind: 'ready', csrf, status};
   if (status.state === 'asleep') return {kind: 'computer-asleep', csrf, status};
   if (status.state === 'starting') return {kind: 'starting', csrf, status};
-  return {
-    kind: 'host-down',
-    csrf,
-    status,
-    error: current.kind === 'host-down' ? current.error : '',
-  };
+  return {kind: 'host-down', csrf, status};
 }
 
 function pruneSelection(state: FilesStoreState): FilesStoreState {
@@ -199,11 +191,10 @@ export function workspaceFilesReducer(state: FilesStoreState, action: FilesActio
     case 'SESSION_AUTHORIZING_START': {
       const csrf = sessionCsrf(state);
       const status = sessionStatus(state);
-      const error = action.error ?? '';
       next = {
         ...state,
-        session: {kind: 'authorizing', csrf, status, waitingSignIn: false, error},
-        error: '',
+        session: {kind: 'authorizing', csrf, status, waitingSignIn: false},
+        error: action.error ?? '',
       };
       break;
     }
@@ -213,11 +204,12 @@ export function workspaceFilesReducer(state: FilesStoreState, action: FilesActio
       break;
     case 'SESSION_HOST_DOWN':
       if (state.session.kind === 'authorizing') {
-        next = {...state, session: {...state.session, error: action.error}};
+        next = {...state, error: action.error};
       } else {
         next = {
           ...state,
-          session: {kind: 'host-down', csrf: sessionCsrf(state), status: sessionStatus(state), error: action.error},
+          session: {kind: 'host-down', csrf: sessionCsrf(state), status: sessionStatus(state)},
+          error: action.error,
         };
       }
       break;
@@ -240,7 +232,7 @@ export function workspaceFilesReducer(state: FilesStoreState, action: FilesActio
         : status?.state === 'starting'
           ? {kind: 'starting', csrf, status}
           : status?.state === 'unavailable'
-            ? {kind: 'host-down', csrf, status, error: ''}
+            ? {kind: 'host-down', csrf, status}
             : {kind: 'ready', csrf, status};
       next = {...state, session, error: ''};
       break;
@@ -250,15 +242,13 @@ export function workspaceFilesReducer(state: FilesStoreState, action: FilesActio
       const status = action.status;
       const session: SessionState = action.signIn
         ? {kind: 'sign-in-required', csrf, status}
-        : {kind: 'host-down', csrf, status, error: action.error};
-      next = {...state, session, error: ''};
+        : {kind: 'host-down', csrf, status};
+      next = {...state, session, error: action.signIn ? '' : action.error};
       break;
     }
     case 'SESSION_STATUS_RECEIVED': {
       const session = statusToSession(action.status, state.session);
-      if (state.session.kind === session.kind
-          && Object.is(sessionStatus(state), action.status)
-          && (state.session.kind !== 'host-down' || (session.kind === 'host-down' && state.session.error === session.error))) {
+      if (state.session.kind === session.kind && Object.is(sessionStatus(state), action.status)) {
         return state;
       }
       next = {...state, session};
@@ -283,6 +273,7 @@ export function workspaceFilesReducer(state: FilesStoreState, action: FilesActio
         errorRetry: false,
         manage: manageIdle(),
         overlay: initialOverlay(),
+        trash: null,
         picked: [],
         anchor: null,
       };
@@ -299,6 +290,7 @@ export function workspaceFilesReducer(state: FilesStoreState, action: FilesActio
         upload: initialUpload(),
         manage: manageIdle(),
         overlay: initialOverlay(),
+        trash: null,
         picked: [],
         anchor: null,
       };
@@ -321,6 +313,7 @@ export function workspaceFilesReducer(state: FilesStoreState, action: FilesActio
         errorRetry: false,
         manage: manageIdle(),
         overlay: initialOverlay(),
+        trash: null,
         picked: [],
         anchor: null,
       };
@@ -479,46 +472,37 @@ export function workspaceFilesReducer(state: FilesStoreState, action: FilesActio
     case 'TRASH_OPEN':
       next = {
         ...state,
-        overlay: {
-          kind: 'trash',
-          trash: {view: action.view, loading: false, loaded: false, entries: [], more: false, error: '', confirm: null},
-        },
+        trash: {view: action.view, loading: false, loaded: false, entries: [], more: false, error: '', confirm: null},
       };
       break;
     case 'TRASH_CLOSE':
-      if (state.overlay.kind !== 'trash') return state;
-      next = {...state, overlay: initialOverlay()};
+      if (state.trash === null) return state;
+      next = {...state, trash: null};
       break;
     case 'TRASH_PATCH':
-      if (state.overlay.kind !== 'trash') return state;
-      next = {...state, overlay: {kind: 'trash', trash: {...state.overlay.trash, ...action.patch}}};
+      if (state.trash === null) return state;
+      next = {...state, trash: {...state.trash, ...action.patch}};
       break;
     case 'TRASH_INVALIDATE':
-      if (state.overlay.kind !== 'trash' || !state.overlay.trash.loaded) return state;
-      next = {...state, overlay: {kind: 'trash', trash: {...state.overlay.trash, loaded: false}}};
+      if (state.trash === null || !state.trash.loaded) return state;
+      next = {...state, trash: {...state.trash, loaded: false}};
       break;
     case 'TRASH_FILTER_ENTRY':
-      if (state.overlay.kind !== 'trash') return state;
+      if (state.trash === null) return state;
       next = {
         ...state,
-        overlay: {
-          kind: 'trash',
-          trash: {
-            ...state.overlay.trash,
-            confirm: action.confirm,
-            entries: state.overlay.trash.entries.filter(entry => entry.id !== action.id),
-          },
+        trash: {
+          ...state.trash,
+          confirm: action.confirm,
+          entries: state.trash.entries.filter(entry => entry.id !== action.id),
         },
       };
       break;
     case 'TRASH_SET_ENTRIES':
-      if (state.overlay.kind !== 'trash') return state;
+      if (state.trash === null) return state;
       next = {
         ...state,
-        overlay: {
-          kind: 'trash',
-          trash: {...state.overlay.trash, entries: action.entries, confirm: action.confirm},
-        },
+        trash: {...state.trash, entries: action.entries, confirm: action.confirm},
       };
       break;
   }

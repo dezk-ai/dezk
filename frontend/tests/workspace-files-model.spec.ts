@@ -125,10 +125,14 @@ test('overlays are mutually exclusive and drive isTreeEditing', () => {
   expect(overlayMoving(s)).toBeNull();
   expect(overlayAsking(s)).toEqual({view: 'v1', paths: ['notes.txt'], multi: false});
 
+  // Trash lives outside exclusive OverlayState so opening/closing overlays in another view preserves it.
   s = workspaceFilesReducer(s, {type: 'TRASH_OPEN', view: 'v1'});
-  expect(s.overlay.kind).toBe('trash');
-  expect(overlayAsking(s)).toBeNull();
+  expect(s.overlay.kind).toBe('asking');
   expect(overlayTrash(s)?.view).toBe('v1');
+  s = workspaceFilesReducer(s, {type: 'OVERLAY_CLOSE'});
+  expect(s.overlay.kind).toBe('none');
+  expect(overlayTrash(s)?.view).toBe('v1');
+  expect(isTreeEditing(s)).toBe(true);
 
   s = workspaceFilesReducer(s, {type: 'TRASH_PATCH', patch: {loaded: true, entries: [{id: 't1', path: 'old.txt', kind: 'file', items: 0, size: 5, trashed_ns: 1}]}});
   expect(overlayTrash(s)?.entries).toHaveLength(1);
@@ -138,7 +142,7 @@ test('overlays are mutually exclusive and drive isTreeEditing', () => {
   expect(overlayTrash(s)?.entries).toEqual([]);
 
   s = workspaceFilesReducer(s, {type: 'TRASH_CLOSE'});
-  expect(s.overlay.kind).toBe('none');
+  expect(overlayTrash(s)).toBeNull();
   expect(isTreeEditing(s)).toBe(false);
 });
 

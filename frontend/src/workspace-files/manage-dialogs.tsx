@@ -133,7 +133,7 @@ export function TrashAsk() {
     if (overlayAsking(getState())) dispatch({type: 'OVERLAY_CLOSE'});
     const refocus = () => requestAnimationFrame(() => {
       const current = getState();
-      if (current.overlay.kind !== 'none' && current.overlay.kind !== 'trash') return;
+      if (current.overlay.kind !== 'none') return;
       const target = origin?.isConnected ? origin
         : container?.querySelector<HTMLElement>(`[role="tree"] [data-path="${CSS.escape(first)}"]`) ?? container?.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]');
       target?.focus();
