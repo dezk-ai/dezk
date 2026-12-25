@@ -677,13 +677,23 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     viewBox: '0 0 120 40', markerWidth: '6', markerEnd: 'url(#pkp-arr)',
     borderTopWidth: '1px', borderTopLeftRadius: '8px', gridColumnStart: 'span 2', bgColor: 'rgb(255, 255, 255)', bgImage: '',
   });
+  await frame.locator('#page').evaluate(() => {
+    const s = document.createElement('style');
+    s.textContent = '.mex-probe { border: 1px solid var(--pk-line); border-bottom: none; display: grid; }';
+    document.head.appendChild(s);
+  });
   await page.evaluate(() => {
     window.print = () => {
+      const root = document.getElementById('dezk-page-print-root');
+      const shadowPage = root?.shadowRoot?.querySelector('#page');
+      const shadowStyleText = [...(root?.shadowRoot?.querySelectorAll('style') || [])].map(el => el.textContent || '').join('\n');
       Object.assign(window, {__pagePrintState: {
         printing: document.documentElement.classList.contains('printing-page'),
-        rootPresent: Boolean(document.querySelector('#dezk-page-print-root #page')),
+        rootPresent: Boolean(shadowPage),
         title: document.title,
-        bg: getComputedStyle(document.getElementById('dezk-page-print-root')!).getPropertyValue('--pk-bg').trim(),
+        bg: shadowPage ? getComputedStyle(shadowPage).getPropertyValue('--pk-bg').trim() : '',
+        keptCustomRule: shadowStyleText.includes('.mex-probe') && shadowStyleText.includes('border: 1px solid var(--pk-line);') && shadowStyleText.includes('border-bottom: none;'),
+        leakedToHost: [...document.head.querySelectorAll('style')].some(el => (el.textContent || '').includes('.mex-probe')),
       }});
       window.dispatchEvent(new Event('afterprint'));
     };
@@ -693,8 +703,52 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     return (window as any).PlatformChatView.printPageFrame(iframe, 'Fallback');
   });
   expect(printedOk).toBe('ok');
-  expect(await page.evaluate(() => (window as any).__pagePrintState)).toMatchObject({printing: true, rootPresent: true, title: 'Revenue'});
+  expect(await page.evaluate(() => (window as any).__pagePrintState)).toMatchObject({
+    printing: true, rootPresent: true, title: 'Revenue', keptCustomRule: true, leakedToHost: false,
+  });
   await expect(page.locator('#dezk-page-print-root, html.printing-page')).toHaveCount(0);
+  // Custom artifact CSS is sanitized fail-closed while preserving diagram grids, CSS vars, and print rules.
+  const cssSanitizeChecks = await page.evaluate(() => {
+    const {sanitizePageCssResult} = (window as any).PlatformChatView;
+    const sample = [
+      "@import url('https://evil.test/x.css');",
+      "@font-face { font-family: Bad; src: url('https://evil.test/f.woff2'); }",
+      "@media (prefers-color-scheme: dark) { :root { --pk-bg: #000; } }",
+      ':root, body, .mex-body { --pk-bg: #000; --custom-gap: 8px; color: var(--pk-text); }',
+      "#sec { position: fixed; border: 1px solid rgb(1, 2, 3) !important; background-image: url('https://evil.test/p.png'); }",
+      ".mex-map { display: grid; grid-template-areas: 'a b' 'c d'; background: var(--pk-surface); }",
+      '.mex-branch span { border: 1px solid var(--pk-line); border-bottom: none; }',
+      ".mex-wire:before { content: ''; transform: rotate(45deg); }",
+      '.bad-escape { background: \\75 rl(https://evil.test/e); }',
+      '@media print { .mex-body > h3 { break-after: avoid; } }',
+    ].join('\n');
+    const clean = sanitizePageCssResult(sample);
+    const overBytes = sanitizePageCssResult('.a{color:red}'.repeat(50_000));
+    const overRules = sanitizePageCssResult('.a{color:red}'.repeat(2_005));
+    return {
+      clean,
+      overBytesTruncated: overBytes.truncated,
+      overRulesTruncated: overRules.truncated,
+    };
+  });
+  expect(cssSanitizeChecks.clean.truncated).toBe(false);
+  expect(cssSanitizeChecks.clean.css).toContain('#page, #page, .mex-body');
+  expect(cssSanitizeChecks.clean.css).toContain('--custom-gap: 8px;');
+  expect(cssSanitizeChecks.clean.css).not.toContain('--pk-bg');
+  expect(cssSanitizeChecks.clean.css).toContain('#pkp-sec { border: 1px solid rgb(1, 2, 3); }');
+  expect(cssSanitizeChecks.clean.css).not.toContain('position: fixed');
+  expect(cssSanitizeChecks.clean.css).not.toContain('!important');
+  expect(cssSanitizeChecks.clean.css).not.toContain('@import');
+  expect(cssSanitizeChecks.clean.css).not.toContain('@font-face');
+  expect(cssSanitizeChecks.clean.css).not.toContain('prefers-color-scheme');
+  expect(cssSanitizeChecks.clean.css).not.toContain('https://evil.test');
+  expect(cssSanitizeChecks.clean.css).toContain("grid-template-areas: 'a b' 'c d';");
+  expect(cssSanitizeChecks.clean.css).toContain('border: 1px solid var(--pk-line); border-bottom: none;');
+  expect(cssSanitizeChecks.clean.css).toContain("content: '';");
+  expect(cssSanitizeChecks.clean.css).toContain('@media print');
+  expect(cssSanitizeChecks.clean.css).toContain('.mex-body > h3 { break-after: avoid; }');
+  expect(cssSanitizeChecks.overBytesTruncated).toBe(true);
+  expect(cssSanitizeChecks.overRulesTruncated).toBe(true);
   // Overly deep or high-node-count snapshots report truncation and refuse incomplete PDF output instead of printing a partial page.
   const limitChecks = await page.evaluate(() => {
     const {sanitizePageSnapshotResult} = (window as any).PlatformChatView;
@@ -705,13 +759,17 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   });
   expect(limitChecks).toEqual({okTruncated: false, deepTruncated: true, wideTruncated: true});
   await frame.locator('#page').evaluate(() => {
-    let node = document.getElementById('page')!;
+    const root = document.getElementById('page')!;
+    const wrapper = document.createElement('div');
+    wrapper.id = '__deep-test-subtree';
+    let node: HTMLElement = wrapper;
     for (let i = 0; i < 52; i++) {
       const div = document.createElement('div');
       node.appendChild(div);
       node = div;
     }
     node.textContent = 'too deep';
+    root.appendChild(wrapper);
   });
   const deepFramePrint = await page.evaluate(async () => {
     let printCalls = 0;
@@ -726,6 +784,7 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     }
   });
   expect(deepFramePrint).toEqual({result: 'too-large', printCalls: 0});
+  await frame.locator('#page').evaluate(() => document.getElementById('__deep-test-subtree')?.remove());
   await expect(shown.locator('iframe.page-frame')).toHaveAttribute('sandbox', 'allow-scripts');
   await shown.getByRole('button', {name: 'Source'}).click();
   await expect(shown.locator('pre.code-body')).toContainText('usePageData');

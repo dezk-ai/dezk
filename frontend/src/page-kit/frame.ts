@@ -12,6 +12,7 @@ import './page-kit.css';
 
 const MESSAGE_LIMIT = 300;
 const SNAPSHOT_LIMIT = 4 * 1024 * 1024;
+const CSS_SNAPSHOT_LIMIT = 512 * 1024;
 const TOKENS = /^--pk-[a-z0-9-]{1,32}$/;
 const parent = window.parent;
 let started = false;
@@ -77,8 +78,20 @@ window.addEventListener('message', event => {
       const main = document.getElementById('page');
       const html = main ? main.innerHTML : '';
       const title = (main?.querySelector('h1')?.textContent || '').trim().slice(0, 200);
-      if (html.length <= SNAPSHOT_LIMIT) parent.postMessage({type: 'page-print-snapshot', id: event.data.id, html, title}, '*');
-      else parent.postMessage({type: 'page-print-snapshot', id: event.data.id, html: '', title, truncated: true}, '*');
+      let css = '';
+      let cssTruncated = false;
+      for (const styleEl of document.querySelectorAll('style')) {
+        if (styleEl.hasAttribute('data-vite-dev-id')) continue;
+        const text = styleEl.textContent || '';
+        if (!text) continue;
+        if (css.length + text.length + 1 > CSS_SNAPSHOT_LIMIT) { cssTruncated = true; break; }
+        css += (css ? '\n' : '') + text;
+      }
+      if (html.length <= SNAPSHOT_LIMIT && !cssTruncated) {
+        parent.postMessage({type: 'page-print-snapshot', id: event.data.id, html, css, title}, '*');
+      } else {
+        parent.postMessage({type: 'page-print-snapshot', id: event.data.id, html: '', css: '', title, truncated: true}, '*');
+      }
     }
     return;
   }
