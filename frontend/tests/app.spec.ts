@@ -7979,7 +7979,9 @@ test('a file opened beside the chat follows its newest version, and Pause holds 
   await page.getByRole('region', {name: 'File plan.md'}).first().getByRole('button', {name: 'Open beside'}).click();
   const pane = page.getByRole('article', {name: 'Pane: out/plan.md'});
   await expect(pane).toContainText('line two');
-  await expect(pane).toContainText('v1 of 1');
+  // One version: the pane names its time, not a version number.
+  await expect(pane.locator('.pane-state')).toHaveText(/^Updated \d\d:\d\d:\d\d$/);
+  await expect(pane.getByRole('combobox', {name: 'Version'})).toHaveCount(0);
   // The owner (2026-11-16): the Document and Source switch shares the version row; it has no row of its own.
   await expect(pane.locator('.pane-tools .file-view-switch')).toContainText('Document');
   await expect(pane.locator('.pane-body .file-view-switch')).toHaveCount(0);
@@ -7988,7 +7990,7 @@ test('a file opened beside the chat follows its newest version, and Pause holds 
   await expect(page.locator('.pane-layout-toggle')).toHaveCount(0);
   // The bot shows the file again: the pane follows it and marks the new and changed lines.
   released = true;
-  await expect(pane).toContainText('v2 of 2', {timeout: 15_000});
+  await expect(pane.getByRole('combobox', {name: 'Version'}).locator('option:checked')).toContainText('v2 of 2', {timeout: 15_000});
   // A Markdown file shows its source while the marks last.
   await expect(pane.locator('.code-line.files-line-changed')).toHaveText(['line two changed', 'line three']);
   await expect(pane.locator('.code-lang')).toContainText('Markdown');
@@ -8001,15 +8003,15 @@ test('a file opened beside the chat follows its newest version, and Pause holds 
   // Pause holds the version in the address; an earlier version offers the newest.
   await pane.getByRole('button', {name: 'Pause'}).click();
   await expect(pane.getByRole('button', {name: 'Follow'})).toBeVisible();
-  await expect(pane.locator('.pane-state')).toHaveText('PAUSED');
+  await expect(pane.locator('.pane-state')).toHaveText('Paused');
   expect(decodeURIComponent(new URL(page.url()).hash)).toContain(`pane=file:out/plan.md@${second}:${v2}`);
   await pane.getByRole('combobox', {name: 'Version'}).selectOption(v1);
-  await expect(pane).toContainText('v1 of 2');
-  await expect(pane.locator('.pane-newer')).toContainText(/^v2 written at \d\d:\d\d:\d\d · you are on v1/);
+  await expect(pane.getByRole('combobox', {name: 'Version'}).locator('option:checked')).toContainText('v1 of 2');
+  await expect(pane.locator('.pane-newer')).toContainText(/^v2 written at \d\d:\d\d:\d\d\. You are on v1\./);
   await pane.getByRole('button', {name: 'Show v2 and follow'}).click();
-  await expect(pane).toContainText('v2 of 2');
+  await expect(pane.getByRole('combobox', {name: 'Version'}).locator('option:checked')).toContainText('v2 of 2');
   await expect(pane.getByRole('button', {name: 'Pause'})).toBeVisible();
-  await expect(pane.locator('.pane-state')).toHaveText(/^UPDATED \d\d:\d\d:\d\d$/);
+  await expect(pane.locator('.pane-state')).toHaveText(/^Updated \d\d:\d\d:\d\d$/);
   // The changes view lists added and removed lines against the previous version.
   await pane.getByRole('button', {name: 'Changes'}).click();
   await expect(pane.locator('.pane-compare .added')).toHaveText(['+ line two changed', '+ line three']);
@@ -8080,7 +8082,7 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   await expect(artifactsChip).toBeVisible();
   // A new version on the default view moves to Source to show the marks, and stays there.
   versions = 2;
-  await expect(pane).toContainText('v2 of 2', {timeout: 15_000});
+  await expect(pane.getByRole('combobox', {name: 'Version'}).locator('option:checked')).toContainText('v2 of 2', {timeout: 15_000});
   await expect(cards.nth(1)).toContainText('v2 · updated');
   await expect(page.getByRole('article', {name: /^Pane:/})).toHaveCount(1);
   await expect(pane.locator('.code-line.files-line-changed')).toHaveText(['second']);
@@ -8089,7 +8091,7 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   await pane.getByRole('button', {name: 'Document'}).click();
   await expect(pane.locator('.md-doc')).toContainText('second');
   versions = 3;
-  await expect(pane).toContainText('v3 of 3', {timeout: 15_000});
+  await expect(pane.getByRole('combobox', {name: 'Version'}).locator('option:checked')).toContainText('v3 of 3', {timeout: 15_000});
   await expect(pane.locator('.md-doc')).toContainText('third');
   await expect(pane.getByRole('button', {name: 'Document'})).toHaveAttribute('aria-pressed', 'true');
   await expect(pane.locator('.code-line')).toHaveCount(0);
@@ -8110,10 +8112,10 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
     return route.fulfill({json: {id: 'f1', visibility: 'company', link: 'https://app.test/#pane=page:30000000-0000-4000-8000-000000000002'}});
   });
   await cards.nth(2).getByRole('button', {name: 'Share', exact: true}).click();
-  await expect(cards.nth(2).getByRole('group', {name: 'Share this file'})).toContainText('Whoever can open it can read it and download it.');
-  await cards.nth(2).getByRole('group', {name: 'Share this file'}).getByRole('button', {name: 'Share', exact: true}).click();
+  await expect(cards.nth(2).getByRole('group', {name: 'Share this file'})).toContainText('Whoever can open this file can read it and download it.');
+  await cards.nth(2).getByRole('group', {name: 'Share this file'}).getByRole('button', {name: 'Share file', exact: true}).click();
   await expect(cards.nth(2).getByRole('group', {name: 'This file is shared'})).toContainText('#pane=page:');
-  await expect(cards.nth(2).getByRole('status').filter({hasText: 'Shared · Company members'})).toBeVisible();
+  await expect(cards.nth(2).getByRole('status').filter({hasText: 'Shared. Members of your company'})).toBeVisible();
   expect(sent.map(item => [item.body, item.headers['x-file-name'], item.headers['x-visibility'], item.headers['x-conversation'], item.headers['x-path']]))
     .toEqual([[bodies[id(3)], 'notes.md', 'company', conversation, 'out%2Fnotes.md']]);
   // Copy link says that the copy worked.
@@ -8123,7 +8125,7 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://app.test/#pane=page:30000000-0000-4000-8000-000000000002');
   // ADR 0280 (owner, 2026-11-09): the link follows the file; every card of that file says so.
   await expect(cards.nth(2).getByRole('group', {name: 'Share this file'})).toHaveCount(0);
-  await expect(cards.nth(2)).toContainText('The link follows this file');
+  await expect(cards.nth(2)).toContainText('The link shows each new version at once.');
   await expect(cards.getByText('Shared: the link follows this file. A link for anyone shows a new version after you publish it in Shared.')).toHaveCount(3);
   // Pause updates in Shared takes the note off the cards without a reload.
   const share = {id: '30000000-0000-4000-8000-000000000002', title: 'notes.md', kind: 'file', state: 'active',
@@ -8153,16 +8155,31 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   for (const click of [1, 2]) {
     await shareButton.click();
     const view = cards.nth(2).getByRole('group', {name: 'This file is shared'});
-    await expect(view, `click ${click}`).toContainText('Shared · Company members');
+    await expect(view, `click ${click}`).toContainText('Shared. Members of your company');
     await expect(view).toContainText(share.link);
   }
   const current = cards.nth(2).getByRole('group', {name: 'This file is shared'});
   await current.getByRole('button', {name: 'Change to Anyone with the link'}).click();
-  await expect(current.getByRole('status')).toHaveText('Shared · Anyone with the link. Anyone with the link can open it, on the internet.');
+  await expect(current.getByRole('status')).toHaveText('Shared. Anyone with the link can open it, on the internet.');
   await current.getByRole('button', {name: 'Stop sharing'}).click();
   await cards.nth(2).getByRole('button', {name: 'Stop sharing'}).last().click();
   await expect(cards.nth(2).getByRole('group', {name: 'Share this file'})).toContainText('Who can open it');
   expect(visibility).toBe('public');
+  // The form is one column: no frame around the choices, one choice on each line, a gap between the buttons.
+  const form = cards.nth(2).getByRole('group', {name: 'Share this file'});
+  await shareButton.click();
+  await expect(form.getByRole('radio', {name: /^Company members/})).toBeFocused();
+  await form.getByRole('radio', {name: /^Anyone with the link/}).check();
+  await expect(form).toContainText('People outside your company can open it. New versions wait in Shared until you publish them.');
+  const [choices, buttons] = await Promise.all([form.locator('.share-reach label'), form.locator('.share-actions button')]
+    .map(items => items.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()))));
+  expect(choices[1].top).toBeGreaterThanOrEqual(choices[0].bottom);
+  expect(buttons[1].left - buttons[0].right).toBeGreaterThanOrEqual(8);
+  expect(buttons[0].height).toBe(buttons[1].height);
+  await expect(form.locator('fieldset')).toHaveCSS('border-top-width', '0px');
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+  await expect(shareButton).toBeFocused();
   // An interactive page opened in a file pane places Page | Source inside the pane tools row.
   extraPage = true;
   await page.evaluate(() => (window as any).PlatformChatView.setPagesAllowed(true, true, true, true));
@@ -8329,8 +8346,8 @@ test('ADR 0178 test 24: a deck in a file pane renders slides and shares them', a
           posted.push(route.request().postData() || ''); return route.fulfill({json: {pages: []}}); });
         const card = view.getByRole('region', {name: 'File deck.pptx'});
         await card.getByRole('button', {name: 'Share', exact: true}).click();
-        await card.getByRole('group', {name: 'Share this file'}).getByRole('button', {name: 'Share', exact: true}).click();
-        await expect(card.getByRole('status').filter({hasText: 'Shared · Company members'})).toBeVisible();
+        await card.getByRole('group', {name: 'Share this file'}).getByRole('button', {name: 'Share file', exact: true}).click();
+        await expect(card.getByRole('status').filter({hasText: 'Shared. Members of your company'})).toBeVisible();
         await expect.poll(() => posted).toEqual(['%PDF-1.4\n%%EOF']);
       }
       await expect(pane.locator('iframe.file-preview-pdf')).toHaveCount(changed ? 0 : 1);
@@ -11073,7 +11090,7 @@ test('#190: file panes match the file cards, resize with splitters, and the time
   await expect(page.getByRole('region', {name: 'File plan.md'}).getByLabel('Open in file pane 2')).toHaveText('2');
   await expect(page.getByRole('region', {name: 'File memo.md'}).getByRole('button', {name: 'Open beside'})).toHaveCount(0);
   // A following pane says when its version was written, as a time and not as a counting age.
-  await expect(memoPane.locator('.pane-state')).toHaveText(/^UPDATED \d\d:\d\d:\d\d$/);
+  await expect(memoPane.locator('.pane-state')).toHaveText(/^Updated \d\d:\d\d:\d\d$/);
   await expect(memoPane).not.toContainText(' ago');
   // A splitter moves the edge between the chat and the first pane; the keyboard moves the edge between panes.
   const chat = page.locator('#app > .chat');
@@ -13000,7 +13017,8 @@ test('an attachment opens beside the chat and a foreign attachment route causes 
   await card.getByRole('button', {name: 'Open beside', exact: true}).click();
   const pane = page.getByRole('article', {name: 'Pane: attached.html'});
   await expect(pane.locator('iframe')).toHaveAttribute('sandbox', '');
-  await expect(pane.locator('.pane-tools > .num')).toHaveText('Attached · 70 B');
+  await expect(pane.locator('.pane-facts')).toHaveText('Attached');
+  await expect(pane.locator('.pane-facts')).toHaveAttribute('title', /70 B$/);
   await expect(pane.getByRole('button', {name: 'Pause', exact: true})).toHaveCount(0);
   await expect(card.getByLabel('Open in file pane 1')).toHaveText('1');
   expect(asked).toEqual([{attachment}, {attachment}]);

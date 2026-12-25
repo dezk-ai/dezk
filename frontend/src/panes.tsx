@@ -365,29 +365,33 @@ function FilePane({pane, conversation, turns, onPin}: {pane: Extract<PaneSpec, {
   };
   const hold = () => onPin(pane.kind === 'file' ? {kind: 'file', path: pane.path, pinned: `${current.message}:${current.id}`} : pane);
   const follow = () => path && onPin({kind: 'file', path});
+  const versionName = (at: number) => `v${at + 1} of ${versions.length}`;
+  const facts = [current.created ? new Date(current.created * 1000).toLocaleString() : '', sizeLabel(current.size)].filter(Boolean).join(', ');
   return <>
     <div className="pane-tools">
       {/* Owner 2026-11-16: the preview's view switch sits here, not on a row of its own. */}
       <span className="pane-views" ref={setViewSlot}/>
-      {/* The pane says whether it follows the newest version, and when that version was written. */}
-      {pane.kind !== 'attachment' && moment === null && <span className={'pane-state num' + (pinned ? ' paused' : '')} role="status">{pinned ? 'PAUSED'
-        : current.created ? `UPDATED ${written(current.created)}` : 'FOLLOWING'}</span>}
-      <span className="muted small num" title={current.created ? new Date(current.created * 1000).toLocaleString() : undefined}>
-        {pane.kind === 'attachment' ? 'Attached' : `v${index + 1} of ${versions.length}`}{moment !== null ? ` · as at ${timeOfDay(moment * 1000, {seconds: true})}` : ''} · {sizeLabel(current.size)}</span>
+      {/* The pane says when its version was written, or that it is paused. The tooltip has the date and the size. */}
+      <span className="pane-facts" title={facts}>
+        {pane.kind !== 'attachment' && moment === null && <span role="status" className={pinned ? 'pane-state paused' : versions.length > 1 ? 'pane-state visually-hidden' : 'pane-state'}>
+          {pinned ? 'Paused' : current.created ? `Updated ${written(current.created)}` : 'Live'}</span>}
+        {pane.kind === 'attachment' ? <span>Attached</span>
+          : moment !== null ? <span>{(versions.length > 1 ? `${versionName(index)}, as` : 'As') + ` at ${timeOfDay(moment * 1000, {seconds: true})}`}</span>
+          : versions.length > 1 && <select aria-label="Version" title={facts} value={current.id} onChange={event => {
+            const chosen = versions.find(item => item.id === event.target.value)!;
+            onPin(path ? (chosen.id === newest.id ? {kind: 'file', path} : {kind: 'file', path, pinned: `${chosen.message}:${chosen.id}`})
+              : {kind: 'version', message: chosen.message, file: chosen.id});
+          }}>{versions.map((item, i) => <option key={item.id} value={item.id}>{versionName(i)}{item.created ? ', ' + written(item.created) : ''}</option>)}</select>}
+      </span>
       {path && moment === null && <button type="button" className="secondary small-button" onClick={pinned ? follow : hold}
         title={pinned ? 'Show the newest version and follow each new one' : 'Hold this version while the agent writes new ones'}>{pinned ? 'Follow' : 'Pause'}</button>}
-      {versions.length > 1 && moment === null && <select aria-label="Version" value={current.id} onChange={event => {
-        const chosen = versions.find(item => item.id === event.target.value)!;
-        onPin(path ? (chosen.id === newest.id ? {kind: 'file', path} : {kind: 'file', path, pinned: `${chosen.message}:${chosen.id}`})
-          : {kind: 'version', message: chosen.message, file: chosen.id});
-      }}>{versions.map((item, i) => <option key={item.id} value={item.id}>v{i + 1}{item.created ? ' · ' + written(item.created) : ''}</option>)}</select>}
       {previous && text && <button type="button" className="secondary small-button" aria-pressed={compare} onClick={() => setCompare(!compare)}>Changes</button>}
       {value && <button type="button" className="secondary small-button" disabled={downloading} onClick={saveFile}>{downloading ? 'Downloading…' : 'Download'}</button>}
       {canShare && <button type="button" className="secondary small-button" aria-expanded={sharing}
         onClick={() => { setSharing(true); setShareView(count => count + 1); }}>{existingShare ? 'Shared' : 'Share'}</button>}
     </div>
-    {pinned && path && newest && newest.id !== current.id && <p className="pane-newer num" role="status">
-      <span>v{versions.length} written{newest.created ? ' at ' + written(newest.created) : ''} · you are on v{index + 1}</span>
+    {pinned && path && newest && newest.id !== current.id && <p className="pane-newer" role="status">
+      <span>v{versions.length} written{newest.created ? ' at ' + written(newest.created) : ''}. You are on v{index + 1}.</span>
       <button type="button" className="secondary small-button" onClick={follow}>Show v{versions.length} and follow</button></p>}
     <div className={'pane-body' + (marked ? ' pane-updated' : '')}>
       {sharing && canSharePage && <PublishPage key={shareView} open text={value.text!} follow={followTarget} onCancel={() => setSharing(false)}/>}

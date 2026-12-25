@@ -15,7 +15,7 @@
  * A published members-only page opens in a pane (`page:<record>`); the signed-in
  * page reads it from the server, which checks the reader's membership, and runs it here. */
 import {conversationAgent} from './share-agent';
-import {useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {CopyLink} from './app-pane';
 import {ConfirmButton} from './confirm';
@@ -255,6 +255,9 @@ export function ShareFile({bytes, name, title, onCancel, follow, slides}: {bytes
   }}/>;
 }
 
+/** What the link shows after the agent makes a new version. A link for anyone waits for the member. */
+const newVersions = (reach: 'company' | 'public') => reach === 'public' ? 'New versions wait in Shared until you publish them.' : 'The link shows each new version at once.';
+
 /** The confirmation that names the reach, for a page or a file; only the member's Share publishes.
  * A page or file that is shared already shows that share, its link and its controls. */
 function ShareConfirm({noun, requested = false, open = false, onCancel, follow, send}: {noun: 'page' | 'file'; requested?: boolean; open?: boolean; onCancel?: () => void; follow?: Follow; send: (reach: 'company' | 'public', options?: Record<string, unknown>) => Promise<Response>}) {
@@ -269,6 +272,21 @@ function ShareConfirm({noun, requested = false, open = false, onCancel, follow, 
   const [reach, setReach] = useState<'company' | 'public'>('company');
   const [options, setOptions] = useState<Record<string, unknown>>({});
   const current = made || existing;
+  // A form that the member opens takes the focus, and gives it back when it closes. An agent's request does not.
+  const form = useRef<HTMLDivElement>(null), opener = useRef<Element | null>(null);
+  useEffect(() => {
+    if (!open || requested) return;
+    opener.current = document.activeElement;
+    form.current?.querySelector<HTMLElement>('input:checked, button')?.focus();
+  }, []);
+  const close = () => {
+    if (onCancel) onCancel(); else setStep('idle');
+    if (opener.current instanceof HTMLElement) opener.current.focus();
+  };
+  const closeOnEscape = (event: ReactKeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || step === 'busy' || (current && !onCancel)) return;
+    event.preventDefault(); event.stopPropagation(); close();
+  };
   async function publish() {
     setStep('busy'); setError('');
     try {
@@ -305,43 +323,39 @@ function ShareConfirm({noun, requested = false, open = false, onCancel, follow, 
   }
   if (current && step !== 'busy') {
     const other = current.reach === 'public' ? 'company' : 'public';
-    return <div className="page-publish" role="group" aria-label={`This ${noun} is shared`}>
-      <p className="small" role="status"><strong>Shared · {REACH_NAME[current.reach]}</strong>. {REACH_DETAIL[current.reach]}</p>
+    return <div ref={form} className="page-publish" role="group" aria-label={`This ${noun} is shared`} onKeyDown={closeOnEscape}>
+      <p className="small" role="status"><strong>Shared.</strong> {REACH_DETAIL[current.reach]}</p>
       <Slot name="share.item" props={{place: 'confirm', kind: noun, item: {...(current.extra || {}), ...current}, reach: current.reach, snapshot: reachSnap,
         busy: changing, onRefresh: (updated?: Record<string, unknown>) => {
           if (updated) setMade(prev => prev ? {...prev, extra: {...(prev.extra || {}), ...updated}} : prev);
           followedChanged();
         }}}/>
       <code className="security-code app-link">{current.link}</code>
-      <div className="app-actions"><CopyLink link={current.link} className="secondary small-button"/>
-        {current.reach === 'public' && <a className="button-like secondary-link" href={current.link} target="_blank" rel="noreferrer">Open in new tab</a>}</div>
-      <p className="muted small">{current.follows ? `The link follows this ${noun}: when it changes here, the link shows the new version. Pause updates or replace its link`
-        : 'Replace its link'} on the Shared page.</p>
-      {current.id && <div className="app-actions">
+      <div className="share-actions"><CopyLink link={current.link} className="secondary small-button"/>
+        {current.reach === 'public' && <a href={current.link} target="_blank" rel="noreferrer">Open in new tab</a>}</div>
+      <p className="muted small">{current.follows ? `${newVersions(current.reach)} In Shared, you can pause updates or replace the link.` : 'You can replace the link in Shared.'}</p>
+      {current.id && <div className="share-actions">
         {(other === 'company' || linksForAnyone) && <button type="button" className="secondary small-button" disabled={changing}
           onClick={() => void act(current, other)}>Change to {REACH_NAME[other]}</button>}
         <ConfirmButton label="Stop sharing" question={`Stop sharing this ${noun}? Its link stops working.`} confirm="Stop sharing"
           className="secondary small-button" danger wait disabled={changing} onConfirm={() => act(current, 'stop')}/>
-        {onCancel && <button type="button" className="quiet small-button" onClick={onCancel}>Close</button>}</div>}
+        {onCancel && <button type="button" className="quiet small-button" onClick={close}>Close</button>}</div>}
       {error && <p className="security-message error" role="alert">{error}</p>}
     </div>;
   }
   if (step === 'idle') return <div className="page-publish"><button type="button" className="quiet small-button" onClick={() => setStep('confirm')}>Share…</button></div>;
-  return <div className="page-publish" role="group" aria-label={`Share this ${noun}`}>
+  return <div ref={form} className="page-publish" role="group" aria-label={`Share this ${noun}`} onKeyDown={closeOnEscape}>
     {requested && <p className="small"><strong>Your agent asks to share this page.</strong></p>}
-    <p className="small">{noun === 'page' ? 'Share this page? Whoever can open it can read its data.' : 'Share this file? Whoever can open it can read it and download it.'}
-      {' '}{follow ? reach === 'public'
-        ? `The link follows this ${noun}: each new version that your agent shows here waits in Shared until you publish it.`
-        : `The link follows this ${noun}: each new version that your agent shows here replaces it at once. You can pause updates in Shared.`
-        : `The shared copy does not change when the ${noun} changes here.`}</p>
-    <fieldset className="app-visibility"><legend className="small">Who can open it</legend>
-      <label className="small"><input type="radio" name="page-reach" checked={reach === 'company'} onChange={() => setReach('company')}/> {reachLine('company')}</label>
-      {linksForAnyone && <label className="small"><input type="radio" name="page-reach" checked={reach === 'public'} onChange={() => setReach('public')}/> {reachLine('public')}</label>}
+    <p className="small">{noun === 'page' ? 'Whoever can open this page can read its data.' : 'Whoever can open this file can read it and download it.'}</p>
+    <fieldset className="share-reach small"><legend className="visually-hidden">Who can open it</legend>
+      <label><input type="radio" name="page-reach" checked={reach === 'company'} onChange={() => setReach('company')}/> {reachLine('company')}</label>
+      {linksForAnyone && <label><input type="radio" name="page-reach" checked={reach === 'public'} onChange={() => setReach('public')}/> {reachLine('public')}</label>}
     </fieldset>
     <Slot name="share.options" props={{kind: noun, reach, snapshot: reachSnap, options, setOptions, disabled: step === 'busy'}}/>
-    <div className="app-actions"><button type="button" disabled={step === 'busy'} onClick={() => void publish()}>Share</button>
-      <button type="button" className="secondary" disabled={step === 'busy'} onClick={() => onCancel ? onCancel() : setStep('idle')}>Cancel</button></div>
+    <p className="muted small">{reach === 'public' && 'People outside your company can open it. '}{follow ? newVersions(reach) : `The shared copy does not change when the ${noun} changes here.`}</p>
     {error && <p className="security-message error" role="alert">{error}</p>}
+    <div className="share-actions"><button type="button" className="small-button" disabled={step === 'busy'} onClick={() => void publish()}>{`Share ${noun}`}</button>
+      <button type="button" className="secondary small-button" disabled={step === 'busy'} onClick={close}>Cancel</button></div>
   </div>;
 }
 

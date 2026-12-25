@@ -409,7 +409,7 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
   return <section className={'file-card' + (bare ? ' bare' : '') + (artifact && !bare ? ' file-card-artifact' : '')} aria-label={`File ${caption}`}>
     {bare ? <header className="file-card-head pane-tools">
       <span className="pane-views" ref={setViewSlot}/>
-      <small className="muted num">{meta}</small>
+      <small className="muted pane-facts">{meta}</small>
       <span className="file-card-actions">
         {kind === 'application/pdf' && <button type="button" className="secondary small-button" disabled={busy} onClick={openPdf}>Open</button>}
         <button type="button" className="secondary small-button file-card-icon-action" aria-label={downloadLabel} title={downloadLabel} disabled={busy || download.busy} aria-busy={download.busy} onClick={save}><ControlIcon name={download.busy ? 'spinner' : 'download'}/></button>
