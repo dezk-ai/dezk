@@ -65,6 +65,12 @@ Each guide is one `SKILL.md` with a map beside it.
 It uses the view's property card, contents list, status labels, callouts, task lists and code blocks.
 It loads on its keywords only, and it needs no host code.
 
+## Clean UI
+
+`clean-ui` is an original Agent Platform skill that guides agents to remove redundant text, decorative chrome, and layout clutter when building interactive pages, web apps, and HTML artifacts.
+It needs no host code and grants no tool, network, connector, publication, or computer-size permission.
+Its guidance does not guarantee visual output quality on every model turn.
+
 ## To-do lists
 
 `agent-todo` keeps lasting lists as markdown files on the computer (ADR 0267).

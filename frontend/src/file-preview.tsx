@@ -18,7 +18,7 @@ import {drawDiagrams, markdownDocument} from './markdown-document';
 import {startDownload, type DownloadStatus} from './download-feedback';
 import {OfficePreview} from './office-preview';
 import {DOCX, officeKind, XLS, XLSX} from './office-limits';
-import {PAGE, PagePreview, RunningHtml, ShareFile, useFollowed, usePagesAllowed, useFileSharing, useShareVersion, type Follow, type SharedFileData} from './page-preview';
+import {PAGE, PagePreview, PublishPage, RunningHtml, ShareFile, useFollowed, usePagePublishing, usePagesAllowed, useFileSharing, useShareVersion, validPageText, type Follow, type SharedFileData} from './page-preview';
 
 // ADR 0178: a file shown from 2026-10-18 names its workspace path and when it was shown.
 // `of` marks the PDF that the computer rendered from the shown deck with that id.
@@ -226,10 +226,11 @@ function ViewSwitch({source, setSource, page}: {source: boolean; setSource: (val
   </div>;
 }
 
-export function Preview({loaded, title, truncated, marked, sourceWhileMarked = false, identity: place, room = false, publishRequested = false, follow, reading = false, runs, viewSlot}: {loaded: Loaded; title: string;
+export function Preview({loaded, title, truncated, marked, sourceWhileMarked = false, identity: place, room = false, publishRequested = false, follow, reading = false, runs, viewSlot, hideShare = false}: {loaded: Loaded; title: string;
   truncated: boolean; marked?: number[]; sourceWhileMarked?: boolean; identity: string; room?: boolean; publishRequested?: boolean; follow?: Follow; reading?: boolean; runs?: boolean;
   /** Owner 2026-11-16: in a pane, the view switch sits in the pane's tools row, not on a row of its own. */
-  viewSlot?: HTMLElement | null}) {
+  viewSlot?: HTMLElement | null;
+  hideShare?: boolean}) {
   const {type, url, text = ''} = loaded;
   const language = languageOf(loaded.name);
   const pretty = useMemo(() => type === 'application/json' && !truncated ? formattedJson(text) : text, [type, text, truncated]);
@@ -274,7 +275,7 @@ export function Preview({loaded, title, truncated, marked, sourceWhileMarked = f
     void blob.text().then(html => { if (current) setRun({identity, html, blob}); });
     return () => { current = false; };
   }, [starts, identity, loaded.blob]);
-  if (type === PAGE) return <PagePreview text={text} title={title} room={room} publishRequested={publishRequested} follow={follow}/>;
+  if (type === PAGE) return <PagePreview text={text} title={title} room={room} publishRequested={publishRequested} follow={follow} hideShare={hideShare}/>;
   if (type === PDF) return <PdfPreview url={url} title={title}/>;
   if (officeKind(type)) return <OfficePreview blob={loaded.blob} type={type} title={title}/>;
   const note = truncated && TEXTS.includes(type) ? <p className="muted file-preview-note">Showing the first {sizeLabel(TEXT_LIMIT)}. Download the file for the rest.</p> : null;
@@ -337,8 +338,12 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
   // Share always shows the share form or the current share; Close or Cancel hides it.
   const [sharing, setSharing] = useState(false), [shareView, setShareView] = useState(0);
   const fileSharing = useFileSharing();
+  const pagesAllowed = usePagesAllowed();
+  const pagePublishing = usePagePublishing();
   const kind = loaded?.type || type || '';
-  const canShare = shareable && fileSharing && kind !== PAGE && !kind.startsWith('audio/') && !kind.startsWith('video/');
+  const canShareFile = shareable && fileSharing && kind !== PAGE && !kind.startsWith('audio/') && !kind.startsWith('video/');
+  const canSharePage = shareable && pagesAllowed && pagePublishing && kind === PAGE && !('room' in source || shared) && (!loaded?.text || validPageText(loaded.text));
+  const canShare = canShareFile || canSharePage;
   // ADR 0280: a card of a file that a share follows says so; the link shows the newest version.
   const followed = useFollowed(follow);
   const caption = title || name;
@@ -362,6 +367,12 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
     finally { setBusy(false); }
   };
   useEffect(() => { if (open && !loaded) void load(); }, [open]);
+  useEffect(() => {
+    if (publishRequested && canSharePage) {
+      setSharing(true);
+      if (!loaded) void load();
+    }
+  }, [publishRequested, canSharePage]);
   useEffect(() => () => { if (loaded) URL.revokeObjectURL(loaded.url); }, [loaded]);
   useEffect(() => () => stopDownload.current?.(), []);
   const save = async () => {
@@ -388,14 +399,19 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
     if (value) window.open(value.url, '_blank', 'noopener,noreferrer');
   };
   const meta = [LABELS[kind] || (kind ? 'File' : ''), sizeLabel(size), version].filter(Boolean).join(' · ');
-  return <section className={'file-card' + (bare ? ' bare' : '') + (artifact && !bare ? ' file-card-artifact' : '')} aria-label={`File ${caption}`}>
+    const openShare = () => {
+      setSharing(true);
+      setShareView(value => value + 1);
+      if (kind === PAGE && !loaded) void load();
+    };
+    return <section className={'file-card' + (bare ? ' bare' : '') + (artifact && !bare ? ' file-card-artifact' : '')} aria-label={`File ${caption}`}>
     {bare ? <header className="file-card-head pane-tools">
       <span className="pane-views" ref={setViewSlot}/>
       <small className="muted num">{meta}</small>
       <span className="file-card-actions">
         {kind === 'application/pdf' && <button type="button" className="secondary small-button" disabled={busy} onClick={openPdf}>Open</button>}
         <button type="button" className="secondary small-button" disabled={busy || download.busy} aria-busy={download.busy} onClick={save}>{download.busy ? 'Downloading…' : 'Download'}</button>
-        {canShare && <button type="button" className="secondary small-button" aria-expanded={sharing} onClick={() => { setSharing(true); setShareView(value => value + 1); }}>Share</button>}
+        {canShare && <button type="button" className="secondary small-button" aria-expanded={sharing} onClick={openShare}>Share</button>}
       </span>
     </header> : <header className="file-card-head">
       <span className="file-card-icon" aria-hidden="true">{kind === PAGE ? '📊' : kind.startsWith('image/') ? '🖼' : kind.startsWith('video/') ? '🎞' : kind.startsWith('audio/') ? '🎵'
@@ -410,15 +426,17 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
         {beside && (pane > 0 ? <span className="pane-number num" title={`Open in file pane ${pane}`} aria-label={`Open in file pane ${pane}`}>{pane}</span>
           : <button type="button" className="secondary" onClick={beside}>Open beside</button>)}
         <button type="button" className="secondary" disabled={busy || download.busy} aria-busy={download.busy} onClick={save}>{download.busy ? 'Downloading…' : 'Download'}</button>
-        {canShare && <button type="button" className="secondary" aria-expanded={sharing} onClick={() => { setSharing(true); setShareView(value => value + 1); }}>Share</button>}
+        {canShare && <button type="button" className="secondary" aria-expanded={sharing} onClick={openShare}>Share</button>}
       </span>
     </header>}
     {followed && <p className="muted file-preview-note">Shared: the link follows this file. A link for anyone shows a new version after you publish it in Shared.</p>}
-    {sharing && canShare && <ShareFile key={shareView} name={name} title={caption} follow={follow} onCancel={() => setSharing(false)} bytes={async () => (loaded || await load())?.blob ?? null}
+    {sharing && canSharePage && (!loaded ? <p className="muted file-preview-note" role="status">Loading…</p>
+      : loaded.text ? <PublishPage key={shareView} open requested={publishRequested} text={loaded.text} follow={follow} onCancel={() => setSharing(false)}/> : null)}
+    {sharing && canShareFile && <ShareFile key={shareView} name={name} title={caption} follow={follow} onCancel={() => setSharing(false)} bytes={async () => (loaded || await load())?.blob ?? null}
       slides={slides ? async () => (await read(slides)).blob : undefined}/>}
     {note && <p className="muted file-preview-note">{note}</p>}
     {open && (busy && !loaded ? <p className="muted" role="status">{kind === PDF ? `Loading the PDF (${sizeLabel(size)})…` : officeKind(kind) ? `Loading the file (${sizeLabel(size)})…` : 'Loading preview…'}</p>
-      : loaded && previewable(loaded.type) ? <div className="file-preview"><Preview loaded={loaded} title={caption} truncated={size > TEXT_LIMIT} identity={'card\0' + JSON.stringify(source)} viewSlot={bare ? viewSlot : undefined} room={'room' in source || shared} publishRequested={publishRequested} follow={follow} reading={shared} runs={shared ? runs : undefined}/></div> : null)}
+      : loaded && previewable(loaded.type) ? <div className="file-preview"><Preview loaded={loaded} title={caption} truncated={size > TEXT_LIMIT} identity={'card\0' + JSON.stringify(source)} viewSlot={bare ? viewSlot : undefined} room={'room' in source || shared} publishRequested={publishRequested} follow={follow} reading={shared} runs={shared ? runs : undefined} hideShare={canSharePage}/></div> : null)}
     {loaded && open && !previewable(loaded.type) && <p className="muted file-preview-note">No preview for this type. Download it to open it.</p>}
     {error && <p className="muted file-preview-note" role="status">{error} {signedOut ? <a href="/accounts/login/">Sign in</a> : 'You can try the download again.'}</p>}
     {download.message && <p className="muted file-preview-note" role="status" aria-live="polite">{download.message}</p>}

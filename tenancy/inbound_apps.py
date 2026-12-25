@@ -118,6 +118,12 @@ def link(app):
     return f'{settings.PUBLIC_ORIGIN}/{app.membership.organization_id}/{app.app_id}/'
 
 
+def _lifecycle():
+    """Optional extension part ``share_lifecycle`` for share expiration or policy metadata."""
+    from workspaces.extensions import provided
+    return provided('share_lifecycle')
+
+
 def public_allowed(member):
     """Whether a member may publish for anyone with the link. docs/editions.md decision 2f: the open edition has no
     public link controls, so it always allows a public link; the sharing part of an extension reads its control."""
@@ -302,7 +308,7 @@ def bot_list(member):
                                                          expires_at__gt=now).order_by('-created_at')[:16]]
     for row in InboundApp.objects.filter(membership=member).select_related('membership').order_by('state', '-created_at')[:16]:
         item = {'id': str(row.pk), 'name': row.name, 'port': row.port, 'state': row.state}
-        if row.state == InboundApp.State.ACTIVE and row.visibility == InboundApp.Visibility.PUBLIC:
+        if row.state == InboundApp.State.ACTIVE and row.visibility == InboundApp.Visibility.PUBLIC and not link_expired(row, now):
             item['link'] = link(row)
         items.append(item)
     return items
@@ -321,6 +327,8 @@ def _stop(app, member, reason, request=None):
     app.stopped_at = timezone.now()
     app.stopped_reason = reason
     app.save(update_fields=['state', 'revision', 'stopped_at', 'stopped_reason'])
+    if reason != 'rotated' and (lc := _lifecycle()) is not None:
+        lc.on_app_stop(app)
 
 
 def _pause(app, member, request=None):
@@ -337,7 +345,7 @@ def _pause(app, member, request=None):
 def resume_reach(app, member):
     """The reach that a resumed app gets: its own, narrowed to what the member may still use."""
     reach = app.visibility
-    if reach == InboundApp.Visibility.PUBLIC and link_expired(app):
+    if reach in (InboundApp.Visibility.PUBLIC, InboundApp.Visibility.COMPANY) and link_expired(app):
         # docs/editions.md decision 2f: as `expire_public_apps` does for an active app.
         reach = InboundApp.Visibility.PRIVATE
     if reach == InboundApp.Visibility.PUBLIC and not public_allowed(member):
@@ -491,7 +499,8 @@ def set_visibility(app, member, visibility, request=None, access=None, shares=KE
         _audit(member, 'apps.visibility', app, composer, reach=visibility, access=access, shares=len(shares),
                key=key)
     if changed:
-        send(request, {'action': 'app.visit.end', 'end': {'by': 'app', 'value': str(app.pk)}})
+        if via is not _expiry_publish:
+            send(request, {'action': 'app.visit.end', 'end': {'by': 'app', 'value': str(app.pk)}})
         app.shares.all().delete()
         InboundAppShare.objects.bulk_create([InboundAppShare(app=app, team=team, access=value) for team, value in shares])
     if (app.visibility, app.access) == (visibility, access):
@@ -508,6 +517,8 @@ def set_visibility(app, member, visibility, request=None, access=None, shares=KE
         app.public_since = timezone.now()
     app.visibility, app.access, app.revision = visibility, access, revision
     app.save(update_fields=['visibility', 'access', 'revision', 'public_since'])
+    if visibility == InboundApp.Visibility.PRIVATE and (lc := _lifecycle()) is not None:
+        lc.on_app_stop(app)
 
 
 def _active(member):
@@ -603,12 +614,15 @@ def stop_app(request, app):
 def rotate_app(request, app):
     """End the old link at once and publish the same app under a new app id."""
     composer = _records()
+    lc = _lifecycle()
     with transaction.atomic():
         member, row = _mine(request, InboundApp, app)
         if row.state != InboundApp.State.ACTIVE or not permits(member):
             raise Http404
         _stop(row, member, 'rotated', request)
-        _create(member, row, request, composer=composer)
+        created = _create(member, row, request, composer=composer)
+        if lc is not None:
+            lc.on_app_replace(row, created)
     return redirect('inbound-apps')
 
 
@@ -716,7 +730,12 @@ def link_expired(app, now=None):
     """docs/editions.md decision 2f: whether a public app's link is older than the edition's longest life."""
     from .company_controls import public_link_life
     life = public_link_life()
-    return life is not None and app.public_since <= (now or timezone.now()) - life
+    current = now or timezone.now()
+    if app.visibility == InboundApp.Visibility.PUBLIC and life is not None and app.public_since <= current - life:
+        return True
+    if (lc := _lifecycle()) is not None and lc.app_expired(app, current):
+        return True
+    return False
 
 
 def _expiry_publish(request, operation):
@@ -738,18 +757,27 @@ def expire_public_apps(organizations, now=None):
     life. Returns the apps not confirmed; the next cycle tries them again, and each one writes one log line in each
     cycle. A tree that sets no life reads nothing here."""
     from .company_controls import public_link_life
+    current = now or timezone.now()
+    tenants = list(organizations)
     life = public_link_life()
-    if life is None:
+    pks = set()
+    if life is not None:
+        cutoff = current - life
+        pks.update(InboundApp.objects.filter(
+            membership__organization_id__in=tenants, state=InboundApp.State.ACTIVE,
+            visibility=InboundApp.Visibility.PUBLIC, public_since__lte=cutoff).values_list('pk', flat=True))
+    if (lc := _lifecycle()) is not None:
+        pks.update(lc.expired_app_ids_for_orgs(tenants, current))
+    if not pks:
         return []
-    cutoff = (now or timezone.now()) - life
-    expired = InboundApp.objects.filter(membership__organization_id__in=list(organizations), state=InboundApp.State.ACTIVE,
-                                        visibility=InboundApp.Visibility.PUBLIC, public_since__lte=cutoff)
     failed = []
-    for pk in expired.order_by('pk').values_list('pk', flat=True):
+    for pk in sorted(pks):
         try:
             with transaction.atomic():
-                app = expired.select_for_update().select_related('membership').filter(pk=pk).first()
-                if app is None:
+                app = InboundApp.objects.select_for_update().select_related('membership').filter(
+                    pk=pk, membership__organization_id__in=tenants, state=InboundApp.State.ACTIVE,
+                    visibility__in=(InboundApp.Visibility.PUBLIC, InboundApp.Visibility.COMPANY)).first()
+                if app is None or not link_expired(app, current):
                     continue
                 set_visibility(app, app.membership, InboundApp.Visibility.PRIVATE, audited=False, via=_expiry_publish)
         except (ProviderDenied, OSError, TimeoutError) as exc:
@@ -770,7 +798,7 @@ def _snapshot(member):
 
     def command(row):
         return _checked(row.name, row.port, row.command, row.cwd)[4]
-    return {'schema': 1, 'allowed': permits(member), 'share_allowed': may_share(member),
+    snap = {'schema': 1, 'allowed': permits(member), 'share_allowed': may_share(member),
             'public_allowed': public_allowed(member),
             'company': company_apps(member), 'groups': owner_groups(member),
             'pending': [{'id': str(row.pk), 'name': row.name, 'port': row.port, 'command': command(row), 'bot': row.bot,
@@ -792,6 +820,9 @@ def _snapshot(member):
                          'request': str(row.request_id) if row.request_id else None,
                          'reason': STOP_REASONS.get(row.stopped_reason, 'Stopped'),
                          'stopped_at': row.stopped_at.isoformat() if row.stopped_at else None} for row in stopped]}
+    if (lc := _lifecycle()) is not None:
+        lc.annotate_apps_snapshot(member, snap, now)
+    return snap
 
 
 @never_cache
@@ -819,6 +850,7 @@ def apps_api_action(request, action):
         return JsonResponse({'error': 'Choose an app.'}, status=400)
     notice, error, stopped = '', '', None
     composer = _records()
+    lc = _lifecycle()
     try:
         with transaction.atomic():
             if action in ('approve', 'decline'):
@@ -834,7 +866,13 @@ def apps_api_action(request, action):
                     # An owner-only app runs only for the member.
                     chosen = InboundApp.Visibility.PRIVATE if row.owner_only else _chosen(body, member)
                     shared = row.owner_only and body.get('visibility') not in (None, '', InboundApp.Visibility.PRIVATE)
-                    if not shared and chosen == InboundApp.Visibility.PRIVATE and permits(member):
+                    prepared = None
+                    if not shared and chosen is not None and lc is not None:
+                        try:
+                            prepared = lc.prepare_app(member, chosen, body)
+                        except ValidationError as exc:
+                            error = exc.message
+                    if not shared and not error and chosen == InboundApp.Visibility.PRIVATE and permits(member):
                         # A running app on this port gives way to the new one. An owner-only
                         # app also ends every share and paused app of the port, which serve the same program.
                         older = (InboundApp.objects.filter(membership=member, port=row.port,
@@ -842,8 +880,8 @@ def apps_api_action(request, action):
                                  if row.owner_only else _active(member).filter(visibility=chosen, port=row.port))
                         for old in older:
                             _stop(old, member, 'owner', request)
-                    if shared:
-                        error = OWNER_ONLY
+                    if shared or error:
+                        error = error or OWNER_ONLY
                     elif not permits(member):
                         error = 'Your company or group does not allow inbound apps.'
                     elif (full := _full(member)) is not None:
@@ -852,6 +890,8 @@ def apps_api_action(request, action):
                         error = SHARE_REFUSAL if not may_share(member) else 'Your company does not allow public links.'
                     else:
                         app = _create(member, row, request, chosen, composer=composer)
+                        if lc is not None:
+                            lc.after_app_save(app, prepared)
                         row.state, row.decided_at = InboundAppRequest.State.APPROVED, timezone.now()
                         row.save(update_fields=['state', 'decided_at'])
                         _supersede(member, row)
@@ -887,6 +927,7 @@ def apps_api_action(request, action):
                     chosen, access = _chosen(body, member), body.get('access')
                     try:
                         shares = _shares(body['shares'], member) if 'shares' in body else KEEP
+                        prepared = lc.prepare_app(member, chosen, body, app=row) if lc is not None and chosen is not None else None
                     except ValidationError as exc:
                         error = exc.message
                     else:
@@ -898,12 +939,16 @@ def apps_api_action(request, action):
                             error = 'Choose view or edit.'
                         else:
                             set_visibility(row, member, chosen, request, access, shares, composer=composer)
+                            if lc is not None:
+                                lc.after_app_save(row, prepared)
                             notice = f'{row.name}: {_reach(row)}'
                 elif not permits(member):
                     error = 'Your company or group does not allow inbound apps.'
                 else:
                     _stop(row, member, 'rotated', request)
-                    _create(member, row, request, composer=composer)
+                    created = _create(member, row, request, composer=composer)
+                    if lc is not None:
+                        lc.on_app_replace(row, created)
                     notice = f'{row.name} has a new link. The old link no longer works.'
     except ValidationError:
         raise Http404 from None
@@ -923,14 +968,21 @@ def company_apps(member):
         return []
     from .teams import active_team_ids
     teams = active_team_ids(member)
-    rows = InboundApp.objects.select_related('membership__user').prefetch_related('shares__team').filter(
+    rows = list(InboundApp.objects.select_related('membership__user').prefetch_related('shares__team').filter(
         audience(member), membership__organization_id=member.organization_id,
         membership__status=Membership.Status.ACTIVE,
-        state=InboundApp.State.ACTIVE, visibility=InboundApp.Visibility.COMPANY).distinct().order_by('name')[:200]
+        state=InboundApp.State.ACTIVE, visibility=InboundApp.Visibility.COMPANY).distinct().order_by('name')[:200])
+    now = timezone.now()
+    lc = _lifecycle()
+    if lc is not None and rows:
+        expired = lc.expired_app_ids(rows, now)
+        rows = [row for row in rows if row.pk not in expired]
+    extra = lc.app_fields_many(rows, now) if lc is not None and rows else {}
     # Each colleague sees their own access and the groups through which the app reaches them.
     return [{'id': str(row.pk), 'name': row.name, 'owner': _display(row.membership), 'mine': row.membership_id == member.pk,
              'access': visitor_access(row, member, teams),
-             'groups': sorted(team.name for team, _ in shares_of(row) if team and str(team.pk) in teams)}
+             'groups': sorted(team.name for team, _ in shares_of(row) if team and str(team.pk) in teams),
+             **extra.get(row.pk, {})}
             for row in rows]
 
 
@@ -955,6 +1007,8 @@ def issue_visit(request, member, app_pk, renew=None):
     # The owner (2026-11-12): the owner of a public app opens it in a pane with a visit, so the app learns that
     # its owner may edit; everyone else uses the public link.
     if app.visibility in (InboundApp.Visibility.PRIVATE, InboundApp.Visibility.PUBLIC) and app.membership_id != member.pk:
+        raise Http404
+    if app.membership_id != member.pk and (lc := _lifecycle()) is not None and lc.app_expired(app, timezone.now()):
         raise Http404
     access = visitor_access(app, member)
     if access is None:

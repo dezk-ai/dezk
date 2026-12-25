@@ -30,8 +30,8 @@ export type SlotName = 'shell.start' | 'shell.rail' | 'shell.drawer' | 'settings
   // The skills that an extension adds to the agent templates (bot-presets.ts), and a state that it marks on an
   // agent in the rail (bots.tsx).
   'bot.template' | 'bot.state' |
-  // docs/editions.md decision 2f: the reaches that a share offers (reach.ts).
-  'share.reach' |
+  // docs/editions.md decision 2f: the reaches that a share offers (reach.ts), and optional extension options/status on shares.
+  'share.reach' | 'share.options' | 'share.item' |
   // The facts that an extension adds to the About box after the build facts (about.tsx).
   'about.facts' |
   // Note: the words that an extension shows in place of the switch of a catalog skill row that it marks

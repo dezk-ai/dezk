@@ -10,6 +10,7 @@ import {SharedFile} from './file-preview';
 import {useOnScreen} from './clock-store';
 import {useAccents} from './bot-accents';
 import {REACH_NAME, offeredReaches, reachLine} from './reach';
+import {Slot} from './slots';
 
 type Pending = {id: string; name: string; port: number; command: string; cwd: string; bot: string; created_at: string};
 type Live = {id: string; name: string; port: number; command: string; cwd: string; bot: string; link: string; created_at: string; request?: string | null; visibility?: string;
@@ -91,8 +92,8 @@ function Preview({item}: {item: Item}) {
   </div>;
 }
 
-function Manage({item, busy, choices, act}: {item: Item; busy: boolean; choices: Reach[];
-    act: (item: Item, action: string, value?: string) => void}) {
+function Manage({item, busy, choices, snapshot, onRefresh, act}: {item: Item; busy: boolean; choices: Reach[]; snapshot?: unknown;
+    onRefresh: () => void; act: (item: Item, action: string, value?: string) => void}) {
   const menu = useRef<HTMLDetailsElement>(null);
   const name = useId();
   // The menu closes on a click outside it, like any other menu.
@@ -120,6 +121,7 @@ function Manage({item, busy, choices, act}: {item: Item; busy: boolean; choices:
       {choices.length > 1 && <fieldset className="app-visibility"><legend className="small">Who can open it</legend>
         {choices.map(value => <label key={value} className="small"><input type="radio" name={name} value={value} checked={item.reach === value}
           disabled={busy} onChange={() => act(item, app ? 'visibility' : value, value)}/> {WHO[value]}</label>)}</fieldset>}
+      <Slot name="share.item" props={{place: 'manage', kind: item.kind, item: app || page || item, reach: item.reach, snapshot, busy, onRefresh}}/>
       {page?.path && <label className="small check"><input type="checkbox" checked={!!page.follows} disabled={busy}
         onChange={() => act(item, page.follows ? 'pause' : 'follow')}/> Keep up to date with {page.path}
         {page.follows && page.updated_at ? <span className="muted"> · updated {age(page.updated_at)}</span> : null}</label>}
@@ -152,6 +154,21 @@ export const SharedGallery = memo(function SharedGallery({csrf, open, onOpen = o
   const [query, setQuery] = useState('');
   const [showStopped, setShowStopped] = useState(false);
   const [chosen, setChosen] = useState<Record<string, string>>({});
+  const [pendingOptions, setPendingOptions] = useState<Record<string, Record<string, unknown>>>({});
+
+  function loadPages() {
+    return fetch(PAGES_API, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
+      .then(response => response.ok ? response.json() : Promise.reject(response.status))
+      .then(value => {
+        if (Array.isArray(value?.pages)) setPages({pages: value.pages, company: Array.isArray(value.company) ? value.company : [], snapshot: value});
+      });
+  }
+
+  function refreshGallery() {
+    void appsStore.refresh();
+    void loadPages().catch(() => undefined);
+    followedChanged();
+  }
 
   useEffect(() => {
     const s = appsStore.snapshot as Snapshot | null;
@@ -176,13 +193,13 @@ export const SharedGallery = memo(function SharedGallery({csrf, open, onOpen = o
     return () => { live = false; };
   }, [open]);
 
-  async function act(item: Item, action: string, value?: string) {
+  async function act(item: Item, action: string, value?: string, extra?: Record<string, unknown>) {
     setBusy(item.key); setMessage(null);
     try {
       if (item.kind === 'app' || action === 'approve' || action === 'decline') {
         const response = await fetch(API + action + '/', {method: 'POST', credentials: 'same-origin',
           headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
-          body: JSON.stringify(value ? {id: item.id, visibility: value} : {id: item.id})});
+          body: JSON.stringify(value ? {...(extra || {}), id: item.id, visibility: value} : {id: item.id})});
         const result = await response.json();
         if (result.snapshot && Array.isArray(result.snapshot.active)) { shareApps(result.snapshot); setData(result.snapshot); }
         setMessage(result.error ? {text: result.error, error: true} : {text: result.notice, error: false});
@@ -281,12 +298,15 @@ export const SharedGallery = memo(function SharedGallery({csrf, open, onOpen = o
         <div className="row-main"><strong>{item.name}</strong><span className="pill wait">App</span>{builtBy(item.bot)}</div>
         <p className="muted app-meta">Port {item.port} · starts with <code>{item.command}</code> in <code>~/{item.cwd}</code> · asked {age(item.created_at)}</p>
         <p className="muted small">The command starts it when a request finds nothing listening.</p>
-        {data?.share_allowed ? <Visibility name={'reach-' + item.id} value={chosen[item.id] || 'company'} snapshot={data}
+        {data?.share_allowed ? <><Visibility name={'reach-' + item.id} value={chosen[item.id] || 'company'} snapshot={data}
           onChange={value => setChosen({...chosen, [item.id]: value})}/>
+          <Slot name="share.options" props={{kind: 'app', reach: chosen[item.id] || 'company', snapshot: data, options: pendingOptions[item.id] || {},
+            setOptions: (next: Record<string, unknown>) => setPendingOptions(previous => ({...previous, [item.id]: next})), disabled: !!busy}}/></>
           : <p className="muted small">Only you can open it. Your group does not share apps with others.</p>}
         <div className="app-actions">
           <button type="button" disabled={!!busy || !data?.allowed} onClick={() => void act({key: 'pending' + item.id, kind: 'app', id: item.id,
-            title: item.name, at: '', reach: 'private', mine: true}, 'approve', data?.share_allowed ? chosen[item.id] || 'company' : 'private')}>
+            title: item.name, at: '', reach: 'private', mine: true}, 'approve', data?.share_allowed ? chosen[item.id] || 'company' : 'private',
+            data?.share_allowed ? pendingOptions[item.id] : undefined)}>
             {data?.share_allowed ? 'Share' : 'Run it for me'}</button>
           <button type="button" className="secondary" disabled={!!busy} onClick={() => void act({key: 'pending' + item.id, kind: 'app', id: item.id,
             title: item.name, at: '', reach: 'private', mine: true}, 'decline')}>Decline</button>
@@ -306,9 +326,13 @@ export const SharedGallery = memo(function SharedGallery({csrf, open, onOpen = o
             : <button type="button" className="shared-card-open" onClick={() => onOpen(item.kind === 'app' ? {kind: 'app', app: item.id} : {kind: 'page', page: item.id})}>{item.title}</button>}
           <span className="muted small">{KIND[item.kind]} · {item.stopped || (item.paused ? `paused ${age(item.at)}`
             : item.mine ? `shared ${age(item.at)}` : `from ${item.owner}`)}</span>
+          {!item.stopped && <Slot name="share.item" props={{place: 'card', kind: item.kind, item: item.app || item.page || item,
+            reach: item.reach, mine: item.mine, snapshot: item.kind === 'app' ? data : pages?.snapshot}}/>}
         </div>
         {!item.stopped && <Glyph name={item.reach} label={WHO[item.reach]}/>}
-        {item.mine && !item.stopped && <Manage item={item} busy={busy === item.key} choices={choices(item)} act={(target, action, value) => void act(target, action, value)}/>}
+        {item.mine && !item.stopped && <Manage item={item} busy={busy === item.key} choices={choices(item)}
+          snapshot={item.kind === 'app' ? data : pages?.snapshot} onRefresh={refreshGallery}
+          act={(target, action, value) => void act(target, action, value)}/>}
       </div>
     </li>)}</ul></section>)
     : <p className="muted shared-empty">{view === 'shared' ? 'Nothing is shared with you yet.'
@@ -347,6 +371,7 @@ export function AppApprovalCard({request, run = false}: {request: string; run?: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [reach, setReach] = useState(run ? 'private' : 'company');
+  const [options, setOptions] = useState<Record<string, unknown>>({});
   const autoOpened = useRef(false);
   const hasDataRef = useRef(data !== null);
   hasDataRef.current = data !== null;
@@ -403,7 +428,7 @@ export function AppApprovalCard({request, run = false}: {request: string; run?: 
     try {
       const response = await fetch(API + action + '/', {method: 'POST', credentials: 'same-origin',
         headers: {'Content-Type': 'application/json', 'X-CSRFToken': pageCsrf()},
-        body: JSON.stringify(action === 'approve' ? {id: request, visibility: reach} : {id: request})});
+        body: JSON.stringify(action === 'approve' ? {...options, id: request, visibility: reach} : {id: request})});
       const result = await response.json();
       if (result.snapshot && Array.isArray(result.snapshot.pending)) { shareApps(result.snapshot); setData(result.snapshot); }
       if (result.error) setError(result.error);
@@ -457,6 +482,7 @@ export function AppApprovalCard({request, run = false}: {request: string; run?: 
     <p className="muted small">Starts with <code>{pending.command}</code> in <code>~/{pending.cwd}</code>.
       Its requests reach your workspace.</p>
     <Visibility name={'reach-card-' + request} value={reach} snapshot={data} onChange={setReach}/>
+    <Slot name="share.options" props={{kind: 'app', reach, snapshot: data, options, setOptions, disabled: busy}}/>
     <div className="app-actions">
       <button type="button" disabled={busy || !data.allowed} onClick={() => void decide('approve')}>Share</button>
       <button type="button" className="secondary" disabled={busy} onClick={() => void decide('decline')}>Decline</button>

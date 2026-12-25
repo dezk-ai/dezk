@@ -632,9 +632,10 @@ function saveDiagram(box: HTMLElement, entry: Omit<StoredDiagram, 'id'>): string
   return id;
 }
 
-export function downloadDiagramSvg(dataUrl: string, filename = 'diagram.svg'): boolean {
+/** Decode an SVG data URL into a Blob for download or sharing. */
+export function diagramSvgBlob(dataUrl: string): Blob | null {
   const comma = dataUrl.indexOf(',');
-  if (comma < 0 || !dataUrl.startsWith('data:image/svg+xml')) return false;
+  if (comma < 0 || !dataUrl.startsWith('data:image/svg+xml')) return null;
   try {
     const header = dataUrl.slice(0, comma), payload = dataUrl.slice(comma + 1);
     let markup: string;
@@ -645,7 +646,15 @@ export function downloadDiagramSvg(dataUrl: string, filename = 'diagram.svg'): b
     } else {
       markup = decodeURIComponent(payload);
     }
-    const blobUrl = URL.createObjectURL(new Blob([markup], {type: 'image/svg+xml'}));
+    return new Blob([markup], {type: 'image/svg+xml'});
+  } catch (_) { return null; }
+}
+
+export function downloadDiagramSvg(dataUrl: string, filename = 'diagram.svg'): boolean {
+  const blob = diagramSvgBlob(dataUrl);
+  if (!blob) return false;
+  try {
+    const blobUrl = URL.createObjectURL(blob);
     try {
       startDownload(blobUrl, filename, status => { if (!status.busy) URL.revokeObjectURL(blobUrl); });
     } catch (_) {
