@@ -3710,11 +3710,15 @@ test('each bot has its own model, picked from the model pill and back to the def
   await expect(pill).toHaveText('Qwen');
 });
 
-/** The boxes of all elements at one moment. A menu moves while it opens, so boxes read one by one can differ. */
-const boxesOf = (elements: import('@playwright/test').Locator) => elements.evaluateAll(nodes => nodes.map(node => {
-  const {x, y, height} = node.getBoundingClientRect();
-  return {x, y, height};
-}));
+/** The boxes of all `count` shown elements at one moment. A menu moves while it opens, so boxes read one by one can differ. */
+async function boxesOf(elements: import('@playwright/test').Locator, count: number) {
+  const boxes = await elements.evaluateAll(nodes => nodes.map(node => {
+    const {x, y, height} = node.getBoundingClientRect();
+    return {x, y, height};
+  }));
+  expect(boxes.filter(box => box.height > 0)).toHaveLength(count);
+  return boxes;
+}
 
 // The picker, Edit bot and the composer line name each model.
 test('the model picker, Edit bot and the composer line name each model', async ({page}) => {
@@ -3740,7 +3744,7 @@ test('the model picker, Edit bot and the composer line name each model', async (
   const promptBodies = picker.locator('.promptbar-model-row-body');
   const promptCount = await promptBodies.count();
   expect(promptCount).toBe(4);
-  const promptBodyBoxes = await boxesOf(promptBodies);
+  const promptBodyBoxes = await boxesOf(promptBodies, promptCount);
   for (let i = 1; i < promptBodyBoxes.length; i++) {
     expect(Math.abs(promptBodyBoxes[i].x - promptBodyBoxes[0].x)).toBeLessThanOrEqual(0.5);
   }
@@ -3759,7 +3763,7 @@ test('the model picker, Edit bot and the composer line name each model', async (
   const options = listbox.getByRole('option');
   const count = await options.count();
   expect(count).toBe(4);
-  const optBoxes = await boxesOf(options);
+  const optBoxes = await boxesOf(options, count);
   for (let i = 1; i < optBoxes.length; i++) {
     expect(optBoxes[i].y).toBeGreaterThanOrEqual(optBoxes[i - 1].y + optBoxes[i - 1].height - 0.5);
   }
@@ -3771,7 +3775,7 @@ test('the model picker, Edit bot and the composer line name each model', async (
     expect(metaBox!.height).toBeLessThanOrEqual(24);
   }
   const bodies = listbox.locator('.model-select-option-body');
-  const bodyBoxes = await boxesOf(bodies);
+  const bodyBoxes = await boxesOf(bodies, count);
   for (let i = 1; i < bodyBoxes.length; i++) {
     expect(Math.abs(bodyBoxes[i].x - bodyBoxes[0].x)).toBeLessThanOrEqual(0.5);
   }
@@ -18724,7 +18728,7 @@ test('Agent settings modal: skillUpdates badges/labels, phone full-screen & 44px
   const counts = () => page.evaluate(() => (window as any).skillCounts as number);
   let before = Infinity;
   await start(page, {hash: `#conversation=${conversation}`, chat: async action => {
-    if (action === 'bot_skills') { before = await counts(); return {json: []}; }
+    if (action === 'bot_skills') { if (before === Infinity) before = await counts(); return {json: []}; }
     return undefined;
   }});
   await expect.poll(async () => await counts() > before).toBe(true);
