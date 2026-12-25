@@ -80,6 +80,14 @@ class CompanyDrawerTests(TestCase):
                           managed_row['href'], managed_row['external_href']),
                          ('open', 'optional', True, '#drawer=settings&tab=models',
                           'https://console.dezk.ai/managed-ai/portal/'))
+        # Another gateway refuses the keys of that console: the step links the install's own console, or none.
+        for portal, link in (('', ('', '')),
+                             ('https://console.example.test/managed-ai/portal/',
+                              ('https://console.example.test/managed-ai/portal/', 'Get a key'))):
+            with override_settings(DEZK_MANAGED_AI_GATEWAY_URL='https://gateway.example.test',
+                                   DEZK_MANAGED_AI_PORTAL_URL=portal):
+                other = next(row for row in self.client.get(setup_url).json()['steps'] if row['key'] == 'managed_ai')
+                self.assertEqual((other['external_href'], other['external_label']), link)
         # Saving only the Dezk Managed AI key puts managed_ai into partial state without marking completed.
         managed_key = ModelKey.objects.create(
             organization=self.company, provider=ModelProviderKey.Provider.OPENAI, name='Dezk Managed AI',
