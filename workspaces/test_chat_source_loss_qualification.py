@@ -11,7 +11,7 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from fixture_helpers import wait_display_cleared
 import published_chat_renewal as renewal
-from workspaces.firecracker import Owner, ProviderDenied
+from workspaces.firecracker import LocalWorkspaceStore, Owner, ProviderDenied
 
 
 class NodeSourceLossFixture:
@@ -27,7 +27,7 @@ class NodeSourceLossFixture:
         self.probe = renewal.NodeChatRenewal(SimpleNamespace(processes=processes), Owner(uuid4(), uuid4(), uuid4()),
             SimpleNamespace(retirement_confirmed=lambda state, generation: self.fenced,
                             guard_socket=lambda state: 'guard-' + str(state['generation'])),
-            SimpleNamespace(node_sessions={}), None)
+            SimpleNamespace(node_sessions={}), None, store=LocalWorkspaceStore.__new__(LocalWorkspaceStore))
         self.probe.observe = self.observe
         self.store = SimpleNamespace(inspect=lambda owner: dict(self.state))
 
@@ -117,22 +117,28 @@ class DisplayRetirementWaitTests(TestCase):
         self.assertEqual(fixture.probe.experiment.processes, before)
         self.assertNotIn('desktop-publisher', before)
         self.assertEqual(fixture.events, [])
-        # Two owners admitted at once both keep their computer's supervisor entry.
+        # Two owners admitted at once both keep their computer's supervisor entry, and no check of the whole
+        # provider root (it takes the provider lock alone) can run while either write is in progress.
         import json
         import threading
         from tempfile import TemporaryDirectory
         probe, first, other = fixture.probe, Owner(uuid4(), uuid4(), uuid4()), Owner(uuid4(), uuid4(), uuid4())
         probe.node_sessions = {'socket': '/node.sock', 'binding': {}, 'server_uid': 0}
-        written, raced = renewal.durable_json, []
+        written, raced, checked = renewal.durable_json, [], []
         def admitting_other(path, value):
             if not raced:
                 raced.append(threading.Thread(target=probe.admit_owner, args=(other,), daemon=True))
                 raced[0].start()
                 raced[0].join(0.2)
+            with self.assertRaisesRegex(ProviderDenied, 'deadline expired'):
+                with probe.store.locked(existing=True, deadline=time.monotonic() + .02):
+                    self.fail('A provider check ran during the write')
+            checked.append(path)
             written(path, value)
         with TemporaryDirectory() as directory:
-            probe.backend.root = Path(directory)
+            probe.backend.root = probe.store.root = Path(directory)
             (probe.backend.root / 'renewal-config.json').write_text(json.dumps({'supervisor_ids': {}}))
+            (probe.backend.root / 'provider.lock').touch(mode=0o600)
             with patch('workspaces.node_authority.NodeAuthorityBinding'), \
                     patch('workspaces.node_authority_runtime.current_company_binding'), \
                     patch.object(renewal, 'durable_json', side_effect=admitting_other):
@@ -140,3 +146,4 @@ class DisplayRetirementWaitTests(TestCase):
                 raced[0].join(5)
             kept = json.loads((probe.backend.root / 'renewal-config.json').read_text())['supervisor_ids']
         self.assertEqual(set(kept), {str(first.workspace), str(other.workspace)})
+        self.assertEqual(len(checked), 2)
