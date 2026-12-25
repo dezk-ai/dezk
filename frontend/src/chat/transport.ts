@@ -4,6 +4,12 @@ import {post, retry, singleFlight, type ClientError} from '../client';
 import {readWithTimeout} from '../read-timeout';
 import {requestServiceProbe} from '../service-health';
 import {
+  currentBotId,
+  isBotAvailable,
+  isComputerOnDemand,
+  isEpochActive,
+} from './machine';
+import {
   chatFailure,
   extensionAssistantOpen,
   roomOpen,
@@ -24,7 +30,7 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
       const result = await authorizeChatToken(page.csrf, {
         onWait: () => status('Waiting for chat access…'),
       });
-      if (!state.stopped) {
+      if (!state.machine.stopped) {
         state.token = result.csrf;
         setSharedChatToken(result.csrf);
         if (state.scope && typeof result.scope === 'string' && result.scope !== state.scope) ctx.cache.clear();
@@ -82,11 +88,16 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
     // Only this idempotent admission is retried, with its original request key.
     // The host stores the turn before it answers, which can take seconds while the computer starts.
     // Leaving the conversation frees the composer, and the admission continues so the message is not parked.
-    const left = new Promise<boolean>(resolve => { state.leaveSubmission = () => resolve(false); });
-    state.admitting.add(body.request);
+    const left = new Promise<boolean>(resolve => {
+      state.leaveSubmission = () => {
+        state.dispatch({type: 'ADMISSION_LEFT'});
+        resolve(false);
+      };
+    });
+    state.dispatch({type: 'ADMISSION_START', request: body.request});
     try {
       const admitted = retry(() => request('submit', body), {
-        active: () => !state.stopped,
+        active: () => !state.machine.stopped,
         // 503 is a lapse of the host's published freshness (a barrier, a
         // slow publisher cycle) and clears within a cycle or two: keep
         // asking for about twenty seconds before giving the person the
@@ -94,18 +105,18 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
         delay: (error, attempts) => error.status === 503
           ? (attempts < 12 ? Math.min(150 * 2 ** attempts, 3000) : null)
           : attempts < 3 && error.status === 403 ? 150 * 2 ** attempts : null,
-      }).then(() => true).finally(() => state.admitting.delete(body.request));
+      }).then(() => true).finally(() => state.dispatch({type: 'ADMISSION_FINISH', request: body.request}));
       admitted.catch(() => {}); // after the member has left, the turn's Send now reports this
       await Promise.race([admitted, left]);
-      return !state.stopped && attempt === state.epoch;
+      return isEpochActive(state.machine, attempt);
     } catch (error) {
-      if (state.stopped || attempt !== state.epoch) return false;
+      if (!isEpochActive(state.machine, attempt)) return false;
       throw error;
     }
   }
 
   function hint() {
-    if (!state.token || !state.conversation || state.stopped || roomOpen() || document.hidden) return;
+    if (!state.token || !state.conversation || state.machine.stopped || roomOpen() || document.hidden) return;
     const now = performance.now();
     if (now - state.lastWarmup < 60_000) return;
     state.lastWarmup = now;
@@ -114,8 +125,8 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
   }
 
   function warmup() {
-    if (!state.token || !state.conversation || state.stopped || roomOpen() || document.hidden || state.computerOnDemand) return;
-    if (!state.currentBot || !state.conversationBotAvailable || extensionAssistantOpen()) { hint(); return; }
+    if (!state.token || !state.conversation || state.machine.stopped || roomOpen() || document.hidden || isComputerOnDemand(state.machine)) return;
+    if (!currentBotId(state.machine) || !isBotAvailable(state.machine) || extensionAssistantOpen()) { hint(); return; }
     const owner = state.conversation;
     void computerStart.typed().then(result => {
       if (result === 'unavailable' && owner === state.conversation) hint();

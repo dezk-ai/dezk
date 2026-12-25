@@ -9,6 +9,7 @@ import type {Routine} from '../routine-types';
 import {mountRoutines} from '../routines';
 import type {SkillDraft} from '../skill-draft';
 import type {ChatTurn} from '../turn';
+import {currentBotId, isEpochActive} from './machine';
 import type {ChatContext} from './types';
 
 // The time between two reads of the visible jobs, and the time when none of them runs: another conversation of the
@@ -34,7 +35,7 @@ export function mountChatPanels(ctx: ChatContext) {
         values: Record<string, unknown>,
       ) => {
         const result = await ctx.transport.request(action, values);
-        if ((action === 'schedule_room' || action === 'goal_decide') && !state.stopped) void refreshSchedules(state.epoch);
+        if ((action === 'schedule_room' || action === 'goal_decide') && !state.machine.stopped) void refreshSchedules(state.machine.epoch);
         return result;
       },
       // ADR 0052 amendment 2026-10-08: a bot's proposed instructions, read and decided by its owner.
@@ -52,16 +53,16 @@ export function mountChatPanels(ctx: ChatContext) {
       // ADR 0202 note 2026-10-21: a saved draft is also selected for the conversation's bot,
       // only when the member owns it; the content service checks the owner again.
       addSkillToBot: async (owner: string, name: string, description: string) => {
-        const bot = state.currentBot;
+        const bot = currentBotId(state.machine);
         const shown = bot ? state.knownBots.find(item => item.id === bot && !item.shared) : undefined;
-        if (state.stopped || owner !== state.conversation || !bot || !shown) return null;
-        const attempt = state.epoch;
+        if (state.machine.stopped || owner !== state.conversation || !bot || !shown) return null;
+        const attempt = state.machine.epoch;
         const result = await ctx.transport.request<{refused?: string} | null>('bot_personal_select', {
           bot,
           name,
           description: description.slice(0, 1024),
         });
-        if (!state.stopped && attempt === state.epoch) void ctx.ops.refreshSkills(attempt);
+        if (isEpochActive(state.machine, attempt)) void ctx.ops.refreshSkills(attempt);
         return {
           bot: shown.name || 'this agent',
           refused: typeof result?.refused === 'string' ? result.refused : undefined,
@@ -70,19 +71,19 @@ export function mountChatPanels(ctx: ChatContext) {
       openSkills: () => page.openSkills?.(),
       openComputers: page.openComputers ? () => page.openComputers?.() : undefined,
       queue: async (owner: string, turn: ChatTurn) => {
-        if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+        if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
         await ctx.transport.request('submit', {conversation: owner, request: turn.request, text: turn.text});
         const turns = await readHistory(owner);
-        if (!state.stopped && owner === state.conversation) ctx.ops.render(turns);
+        if (!state.machine.stopped && owner === state.conversation) ctx.ops.render(turns);
       },
     },
     loadOlder: async () => {
       const owner = state.conversation;
       const active = state.pages;
-      const attempt = state.epoch;
+      const attempt = state.machine.epoch;
       if (!active) return;
       await active.older();
-      if (!state.stopped && attempt === state.epoch && owner === state.conversation && active === state.pages) {
+      if (isEpochActive(state.machine, attempt) && owner === state.conversation && active === state.pages) {
         if (owner) ctx.cache.patchConversation(owner, {pages: active, turns: active.turns, updatedAt: Date.now()});
         ctx.ops.render(active.turns);
       }
@@ -100,26 +101,26 @@ export function mountChatPanels(ctx: ChatContext) {
       });
     },
     cancel: async (owner, id) => {
-      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
-      const attempt = state.epoch;
+      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.machine.epoch;
       await ctx.transport.request('schedule_cancel', {conversation: owner, schedule: id});
-      if (!state.stopped && attempt === state.epoch) await refreshSchedules(attempt);
+      if (isEpochActive(state.machine, attempt)) await refreshSchedules(attempt);
     },
     // ADR 0042, 2026-10-12: the owner pauses or resumes a repeating routine.
     pause: async (owner, id, paused) => {
-      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
-      const attempt = state.epoch;
+      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.machine.epoch;
       await ctx.transport.request('schedule_pause', {conversation: owner, schedule: id, paused});
-      if (!state.stopped && attempt === state.epoch) await refreshSchedules(attempt);
+      if (isEpochActive(state.machine, attempt)) await refreshSchedules(attempt);
     },
     // The owner previews an edit, then saves it from the revision the form shows.
     preview: async (owner, id, spec, timezone) => {
-      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
       return ctx.transport.request<RoutineEditResult>('schedule_preview', {conversation: owner, schedule: id, spec, timezone});
     },
     edit: async (owner, id, revision, spec, timezone) => {
-      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
-      const attempt = state.epoch;
+      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.machine.epoch;
       const result = await ctx.transport.request<RoutineEditResult>('schedule_edit', {
         conversation: owner,
         schedule: id,
@@ -127,22 +128,22 @@ export function mountChatPanels(ctx: ChatContext) {
         spec,
         timezone,
       });
-      if ((result?.saved || result?.conflict) && !state.stopped && attempt === state.epoch) {
+      if ((result?.saved || result?.conflict) && isEpochActive(state.machine, attempt)) {
         await refreshSchedules(attempt);
       }
       return result;
     },
     // ADR 0133, 2026-10-11: the owner approves the room a routine posts to.
     room: async (owner, id, digest) => {
-      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
-      const attempt = state.epoch;
+      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.machine.epoch;
       const result = await ctx.transport.request<{approved?: boolean}>('schedule_room', {
         conversation: owner,
         schedule: id,
         decision: 'approve',
         digest,
       });
-      if (!state.stopped && attempt === state.epoch) await refreshSchedules(attempt);
+      if (isEpochActive(state.machine, attempt)) await refreshSchedules(attempt);
       return result;
     },
   });
@@ -154,17 +155,17 @@ export function mountChatPanels(ctx: ChatContext) {
   const jobsRoot = page.jobs || null;
   const jobsView = jobsRoot && mountJobs(jobsRoot, {
     stop: async (owner, id) => {
-      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
-      const attempt = state.epoch;
+      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.machine.epoch;
       await ctx.transport.request('job_stop', {conversation: owner, job: id});
-      if (!state.stopped && attempt === state.epoch) await refreshJobs(attempt);
+      if (isEpochActive(state.machine, attempt)) await refreshJobs(attempt);
     },
     // ADR 0316 section 8: the member starts, resumes or clears the agent's goal.
     decide: async (owner, id, decision) => {
-      if (state.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
-      const attempt = state.epoch;
+      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.machine.epoch;
       const result = await ctx.transport.request('goal_decide', {conversation: owner, goal: id, ...decision});
-      if (!state.stopped && attempt === state.epoch) await refreshJobs(attempt);
+      if (isEpochActive(state.machine, attempt)) await refreshJobs(attempt);
       return result;
     },
   });
@@ -175,7 +176,7 @@ export function mountChatPanels(ctx: ChatContext) {
   let jobsShown: {owner: string | null; items: Job[]; goal: Goal | null} = {owner: null, items: [], goal: null};
 
   async function refreshJobs(attempt: number) {
-    if (!jobsView || state.stopped) return;
+    if (!jobsView || state.machine.stopped) return;
     const owner = state.conversation;
     const serial = ++jobRead;
     window.clearTimeout(jobTimer);
@@ -190,7 +191,7 @@ export function mountChatPanels(ctx: ChatContext) {
     const [items, goal] = await Promise.all([
       ctx.transport.request('jobs', {conversation: owner}).catch(() => jobsShown.items),
       ctx.transport.request('goal', {conversation: owner}).catch(() => jobsShown.goal)]);
-    if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
+    if (!isEpochActive(state.machine, attempt) || serial !== jobRead) return;
     lastJobsReadAt = Date.now();
     jobsShown = {owner, items: Array.isArray(items) ? items as Job[] : jobsShown.items, goal: isGoal(goal) ? goal : null};
     jobsView.update(owner, jobsShown.items, jobsShown.goal);
@@ -200,7 +201,7 @@ export function mountChatPanels(ctx: ChatContext) {
     const again = () => {
       // A hidden section is read again when it comes into view.
       jobTimer = undefined;
-      if (attempt !== state.epoch || state.stopped || serial !== jobRead || !jobsVisible || !jobsShownEl()) return;
+      if (!isEpochActive(state.machine, attempt) || serial !== jobRead || !jobsVisible || !jobsShownEl()) return;
       if (document.hidden) jobTimer = window.setTimeout(again, wait);
       else void refreshJobs(attempt);
     };
@@ -210,7 +211,7 @@ export function mountChatPanels(ctx: ChatContext) {
     const parent = jobsRoot.parentElement;
     let parentVisible = false, rootVisible = false;
     const observer = new IntersectionObserver(entries => {
-      if (state.stopped) return observer.disconnect();
+      if (state.machine.stopped) return observer.disconnect();
       for (const entry of entries) {
         if (entry.target === jobsRoot) rootVisible = entry.isIntersecting;
         else if (entry.target === parent) parentVisible = entry.isIntersecting;
@@ -219,13 +220,13 @@ export function mountChatPanels(ctx: ChatContext) {
       if (shown && !jobsVisible) {
         const fresh = jobsShown.owner === state.conversation && !jobsShown.items.some(unended) && Date.now() - lastJobsReadAt < 5000;
         if (!fresh) {
-          void refreshJobs(state.epoch);
+          void refreshJobs(state.machine.epoch);
         } else if (jobTimer === undefined) {
           const wait = Math.max(0, JOBS_IDLE_READ_MS - (Date.now() - lastJobsReadAt));
-          const epoch = state.epoch;
+          const epoch = state.machine.epoch;
           jobTimer = window.setTimeout(() => {
             jobTimer = undefined;
-            if (!state.stopped && epoch === state.epoch && jobsVisible && !jobsRoot.hidden && jobsRoot.style.display !== 'none' && !document.hidden) void refreshJobs(epoch);
+            if (isEpochActive(state.machine, epoch) && jobsVisible && !jobsRoot.hidden && jobsRoot.style.display !== 'none' && !document.hidden) void refreshJobs(epoch);
           }, wait);
         }
       }
@@ -241,22 +242,22 @@ export function mountChatPanels(ctx: ChatContext) {
     const serial = ++scheduleRead;
     try {
       const items = await ctx.transport.request('schedules', {conversation: owner});
-      if (attempt !== state.epoch || state.stopped || serial !== scheduleRead || !Array.isArray(items)) return;
+      if (!isEpochActive(state.machine, attempt) || serial !== scheduleRead || !Array.isArray(items)) return;
       const list = items as Routine[];
       if (owner) ctx.cache.patchConversation(owner, {schedules: list});
       routinesView?.update(owner!, list);
     } catch {
-      if (attempt === state.epoch && !state.stopped && serial === scheduleRead) {
+      if (isEpochActive(state.machine, attempt) && serial === scheduleRead) {
         routinesView?.update(owner!, null, 'Routines are temporarily unavailable. Reconnecting…');
       }
     }
   }
 
-  async function acceptPage(data: Page, active = state.pages, attempt = state.epoch) {
-    if (!active || state.stopped || attempt !== state.epoch || active !== state.pages) return null;
+  async function acceptPage(data: Page, active = state.pages, attempt = state.machine.epoch) {
+    if (!active || !isEpochActive(state.machine, attempt) || active !== state.pages) return null;
     const owner = state.conversation;
     await active.snapshot(data);
-    if (state.stopped || attempt !== state.epoch || active !== state.pages) return null;
+    if (!isEpochActive(state.machine, attempt) || active !== state.pages) return null;
     state.lastHistoryAt = Date.now();
     if (owner && owner === state.conversation) {
       const existing = ctx.cache.getConversation(owner);
@@ -278,9 +279,9 @@ export function mountChatPanels(ctx: ChatContext) {
   }
 
   async function readHistory(owner: string | null) {
-    if (owner !== state.conversation || state.stopped) return null;
+    if (owner !== state.conversation || state.machine.stopped) return null;
     const active = state.pages;
-    const attempt = state.epoch;
+    const attempt = state.machine.epoch;
     const prefetched = owner ? ctx.cache.getPrefetch(owner) : undefined;
     if (prefetched && owner) ctx.cache.deletePrefetch(owner);
     let capturedResume = '';
@@ -302,7 +303,7 @@ export function mountChatPanels(ctx: ChatContext) {
         ctx.cache.deleteResumePrefetch(owner);
       }
     }
-    if (capturedResume && attempt === state.epoch && owner === state.conversation && !state.stopped) {
+    if (capturedResume && isEpochActive(state.machine, attempt) && owner === state.conversation) {
       state.resumeToken = capturedResume;
     }
     return acceptPage(data, active, attempt);

@@ -3,6 +3,14 @@ import {clientVersion, sleep, type ClientError} from '../client';
 import {noteAccount, noteAccountPush, noteChanged, noteFeed, notePush} from '../feed';
 import {requestServiceProbe} from '../service-health';
 import {
+  isChoiceActive,
+  isConversationEpochActive,
+  isEpochActive,
+  isFollowedActive,
+  isStreamReconciling,
+  isStreamResubscribing,
+} from './machine';
+import {
   linkedConversation,
   noteMove,
   outcomes,
@@ -26,7 +34,7 @@ async function isolateRefusedSubscription(
         key === 'activity' ? {} : item.subscription,
       );
     } catch (exc) {
-      if (state.stopped || attempt !== state.epoch) return 'stop';
+      if (!isEpochActive(state.machine, attempt)) return 'stop';
       const error = exc as ClientError;
       if (error.signedOut || ![400, 404].includes(error.status || 0)) throw error;
       if (state.windowSubscriptions.get(key) !== item) continue;
@@ -34,7 +42,7 @@ async function isolateRefusedSubscription(
       removed = true;
       item.end(new Error('This pane is unavailable for your sign-in.'));
     }
-    if (state.stopped || attempt !== state.epoch) return 'stop';
+    if (!isEpochActive(state.machine, attempt)) return 'stop';
   }
   return removed ? 'removed' : 'none';
 }
@@ -45,24 +53,26 @@ async function handleStreamNotOk(ctx: ChatContext, attempt: number, responseStat
   // a sign-in that has ended (suspension, sign-out elsewhere)
   // is told so now by re-authorizing, not on the next send.
   await ctx.transport.authorize();
-  if (state.stopped || attempt !== state.epoch) return 'stop';
+  if (!isEpochActive(state.machine, attempt)) return 'stop';
   if (responseStatus === 404 && state.conversation) {
     const previous = state.conversation;
-    const selected = state.choice;
-    const navigation = state.followed;
+    const selected = state.machine.choice;
+    const navigation = state.machine.followed;
     const target = await ctx.transport.activeTarget(previous).catch((exc: ClientError) => {
       if (exc.signedOut) throw exc;
       return previous;
     });
-    if (state.stopped || attempt !== state.epoch || selected !== state.choice || navigation !== state.followed) return 'stop';
+    if (!isEpochActive(state.machine, attempt)
+        || !isChoiceActive(state.machine, selected)
+        || !isFollowedActive(state.machine, navigation)) return 'stop';
     if (target !== previous) {
       // A reset elsewhere retires this context. Follow the same bot's
       // authorized current context, as a fresh linked visit does.
-      state.superseded = true;
+      state.dispatch({type: 'STARTUP_SUPERSEDE'});
       state.pending = null;
       composer.showDraft('');
       noteMove('stream-retired', previous, target);
-      const current = () => selected === state.choice && navigation === state.followed
+      const current = () => isChoiceActive(state.machine, selected) && isFollowedActive(state.machine, navigation)
         && [previous, target].includes(linkedConversation() || '');
       const result = await ctx.ops.openWithRetry(target, current);
       if (result === 'missing') {
@@ -78,6 +88,7 @@ async function handleStreamNotOk(ctx: ChatContext, attempt: number, responseStat
     // not-found while it republishes this login.
     ctx.cache.deleteConversation(state.conversation);
     state.resumeToken = '';
+    state.dispatch({type: 'STREAM_STOPPED', epoch: attempt});
     status('Unavailable');
     failure('This conversation is no longer available. Choose another conversation or start a new one.');
     return 'stop';
@@ -99,7 +110,7 @@ async function readStreamResponse(
   let buffer = '';
   let received = false;
 
-  while (attempt === state.epoch && !state.stopped) {
+  while (isEpochActive(state.machine, attempt)) {
     const {done, value} = await reader.read();
     if (done) {
       // A stream the host closed without a byte is a sign-in it
@@ -133,7 +144,7 @@ async function readStreamResponse(
           onCurrent?.();
         }
       } else if (event.startsWith('data: ')) {
-        if (attempt !== state.epoch || state.stopped) return 'stop';
+        if (!isEpochActive(state.machine, attempt)) return 'stop';
         let data = JSON.parse(event.slice(6));
         if (windowed) {
           if (data.key !== 'conversation:' + state.conversation) {
@@ -147,7 +158,7 @@ async function readStreamResponse(
           data = data.data;
         }
         const turns = await ctx.ops.acceptPage(data);
-        if (attempt !== state.epoch || state.stopped) return 'stop';
+        if (!isEpochActive(state.machine, attempt)) return 'stop';
         ctx.ops.render(turns);
         status('Up to date');
         const signature = outcomes(turns);
@@ -167,7 +178,7 @@ export function createStreamController(ctx: ChatContext) {
 
   const resubscribe = () => {
     if (state.stream && !state.stream.signal.aborted) {
-      state.resubscribing = true;
+      state.dispatch({type: 'STREAM_RESUBSCRIBE'});
       state.stream.abort();
     }
   };
@@ -180,16 +191,16 @@ export function createStreamController(ctx: ChatContext) {
     let needsFallbackRead = revalidateOnFail;
     let needsFollowConfirm = revalidateOnFail;
     const confirmAutoRead = () => {
-      if (!needsFollowConfirm || state.stopped || attempt !== state.epoch || !state.conversation) return;
+      if (!needsFollowConfirm || !isEpochActive(state.machine, attempt) || !state.conversation) return;
       needsFollowConfirm = false;
       ctx.views.view.confirmTurns(state.conversation, state.lastTurns);
     };
     const fallbackRead = () => {
-      if (!needsFallbackRead || state.stopped || attempt !== state.epoch) return;
+      if (!needsFallbackRead || !isEpochActive(state.machine, attempt)) return;
       needsFallbackRead = false;
       const owner = state.conversation;
       void ctx.ops.readHistory(owner).then(turns => {
-        if (attempt === state.epoch && !state.stopped && owner === state.conversation && turns) {
+        if (isConversationEpochActive(state.machine, attempt, state.conversation, owner) && turns) {
           needsFollowConfirm = false;
           ctx.ops.render(turns);
           const signature = outcomes(turns);
@@ -201,15 +212,17 @@ export function createStreamController(ctx: ChatContext) {
       }).catch(exc => {
         if ((exc as ClientError).status === 404 && owner) {
           ctx.cache.deleteConversation(owner);
-          if (attempt === state.epoch && !state.stopped && owner === state.conversation && storage.missingLongEnough(owner)) {
+          if (isConversationEpochActive(state.machine, attempt, state.conversation, owner) && storage.missingLongEnough(owner)) {
             state.resumeToken = '';
+            state.dispatch({type: 'STREAM_STOPPED', epoch: attempt});
             status('Unavailable');
             failure('This conversation is no longer available. Choose another conversation or start a new one.');
           }
         }
       });
     };
-    while (!state.stopped && attempt === state.epoch) {
+    while (isEpochActive(state.machine, attempt)) {
+      state.dispatch({type: 'STREAM_CONNECTING', epoch: attempt});
       state.stream = new AbortController();
       // ADR 0178: with a room or activity pane open, the window's one stream
       // carries them beside the conversation; without one, the page stream.
@@ -220,7 +233,7 @@ export function createStreamController(ctx: ChatContext) {
       let current = false;
       const onCurrent = () => {
         confirmAutoRead();
-        if (current || state.stopped || attempt !== state.epoch) return;
+        if (current || !isEpochActive(state.machine, attempt)) return;
         current = true;
         status('Up to date');
       };
@@ -240,7 +253,10 @@ export function createStreamController(ctx: ChatContext) {
         if (windowed && (response.status === 404 || response.status === 400)) {
           const outcome = await isolateRefusedSubscription(ctx, attempt, subscribed);
           if (outcome === 'stop') return;
-          if (outcome === 'removed') { state.resubscribing = false; continue; }
+          if (outcome === 'removed') {
+            state.dispatch({type: 'STREAM_RESUBSCRIBE_CONSUMED', epoch: attempt});
+            continue;
+          }
           // No pane read explained the refusal: retain them and use the ordinary
           // conversation publication grace and reconnect backoff below.
         }
@@ -267,13 +283,22 @@ export function createStreamController(ctx: ChatContext) {
           delivered = true;
           needsFallbackRead = false;
           failures = 0;
+          state.dispatch({type: 'STREAM_STREAMING', epoch: attempt});
         }, onCurrent);
         if (outcome === 'stop') return;
       } catch (exc) {
-        if (state.resubscribing) { state.resubscribing = false; continue; }
+        if (isStreamResubscribing(state.machine)) {
+          state.dispatch({type: 'STREAM_RESUBSCRIBE_CONSUMED', epoch: attempt});
+          continue;
+        }
         const error = exc as ClientError;
-        if (error.signedOut) { status('Signed out'); failure(error.message); return; }
-        if (attempt !== state.epoch || state.stopped) return;
+        if (error.signedOut) {
+          state.dispatch({type: 'STREAM_STOPPED', epoch: attempt});
+          status('Signed out');
+          failure(error.message);
+          return;
+        }
+        if (!isEpochActive(state.machine, attempt)) return;
         fallbackRead();
         // A proxy drops a long stream now and then, and a
         // reconnect with resumeToken is cheap; only a stream that fails again is news.
@@ -284,33 +309,37 @@ export function createStreamController(ctx: ChatContext) {
       }
       notePush('closed');
       failures = Math.min(failures + 1, 16);
+      state.dispatch({type: 'STREAM_BACKOFF', epoch: attempt, failures});
       await sleep(failures <= 1 ? 1500 : Math.min(30_000, 1500 * 2 ** (failures - 1)) * (0.75 + Math.random() / 2));
     }
   }
 
   async function reconcileVisibleTurn(force = false) {
-    if (state.stopped || document.hidden || !state.conversation || state.reconciling
+    if (state.machine.stopped || document.hidden || !state.conversation || isStreamReconciling(state.machine)
         || !state.lastTurns.some(turn => ['queued', 'admitted', 'canceling'].includes(turn.state as string))) return;
     const now = Date.now();
     if (!force && now - state.lastStreamByteAt < 12_000 && now - state.lastHistoryAt < 45_000) return;
     const owner = state.conversation;
-    const attempt = state.epoch;
-    state.reconciling = true;
+    const attempt = state.machine.epoch;
+    const stalled = !force && now - state.lastStreamByteAt >= 12_000;
+    state.dispatch({type: 'STREAM_RECONCILE_START', epoch: attempt, stalled});
     // The 45-second history refresh does not mean the live stream stalled.
     // Replace only a stream that stopped sending bytes; its planned restart is silent.
-    if (!force && now - state.lastStreamByteAt >= 12_000) {
+    if (stalled) {
       state.lastStreamByteAt = now;
-      if (state.stream && !state.stream.signal.aborted) { state.resubscribing = true; state.stream.abort(); }
+      if (state.stream && !state.stream.signal.aborted) { state.stream.abort(); }
     }
     try {
       const turns = await ctx.ops.readHistory(owner);
-      if (!state.stopped && attempt === state.epoch && state.conversation === owner) {
+      if (isConversationEpochActive(state.machine, attempt, state.conversation, owner)) {
         ctx.ops.render(turns);
         status('Up to date');
       }
     } catch (exc) {
       if ((exc as ClientError).signedOut) ctx.ops.signedOut();
-    } finally { state.reconciling = false; }
+    } finally {
+      state.dispatch({type: 'STREAM_RECONCILE_END', epoch: attempt});
+    }
   }
 
   return {resubscribe, watch, reconcileVisibleTurn};

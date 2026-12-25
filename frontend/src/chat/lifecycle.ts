@@ -7,6 +7,14 @@ import {formatRoute, parseRoute} from '../route';
 import {RUN_STOP_EVENT} from '../run-strip';
 import {PREFETCH_FRESH_MS} from './cache';
 import {
+  currentBotId,
+  isBotAvailable,
+  isBotMissing,
+  isChoiceActive,
+  isEpochActive,
+  isFollowedActive,
+} from './machine';
+import {
   DEAD_BOT_NOTICE,
   linkedConversation,
   NO_LIVE_BOT,
@@ -20,8 +28,7 @@ import {
 
 function clearChatOnSignOut(ctx: ChatContext): void {
   const {state, composer} = ctx;
-  state.stopped = true;
-  ++state.epoch;
+  state.dispatch({type: 'SHUTDOWN'});
   state.stream?.abort();
   clearSharedChatToken();
   ctx.cache.clear();
@@ -38,7 +45,7 @@ function clearChatOnSignOut(ctx: ChatContext): void {
 
 function signedOut(ctx: ChatContext): void {
   const {state, status, failure} = ctx;
-  if (state.stopped) return;
+  if (state.machine.stopped) return;
   clearChatOnSignOut(ctx);
   window.dispatchEvent(new Event('platform-signed-out'));
   status('Signed out');
@@ -47,7 +54,7 @@ function signedOut(ctx: ChatContext): void {
 
 async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   const {page, state, storage, composer, computerStart} = ctx;
-  const attempt = ++state.epoch;
+  const attempt = state.dispatch({type: 'CONVERSATION_OPEN_START'}).epoch;
   state.stream?.abort();
   state.leaveSubmission();
   // ADR 0305: a reply of the conversation the member leaves is not read on.
@@ -69,19 +76,17 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     state.lastTurns = cached.turns;
     state.resumeToken = cached.resumeToken;
     if (cached.botMeta) {
-      state.conversationBotAvailable = true;
-      state.conversationBotMissing = false;
-      state.computerOnDemand = cached.botMeta.computerOnDemand;
-      state.currentBot = cached.botMeta.bot;
+      state.dispatch({
+        type: 'BOT_AVAILABLE',
+        botId: cached.botMeta.bot,
+        computerOnDemand: cached.botMeta.computerOnDemand,
+      });
       state.header = {name: cached.botMeta.name, caption: 'Cloud computer'};
       ctx.drawHeader();
       ctx.ops.renderRail();
       composer.setAvailability({disabled: false});
     } else {
-      state.conversationBotAvailable = false;
-      state.conversationBotMissing = false;
-      state.currentBot = null;
-      state.computerOnDemand = false;
+      state.dispatch({type: 'BOT_LOADING', hintBotId: null});
       state.header = {name: null, caption: 'Cloud computer'};
       ctx.drawHeader();
       ctx.ops.renderRail();
@@ -92,14 +97,12 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     ctx.ops.render(cached.turns, true);
     state.scheduleSignature = outcomes(cached.turns);
   } else {
-    state.conversationBotAvailable = false;
-    state.conversationBotMissing = false;
     state.resumeToken = '';
     const recentBot = state.recent?.find(item => item.conversation === id)?.bot ?? null;
     const hintId = recentBot || state.selectedBot || null;
     const hintBot = hintId ? state.knownBots.find(item => item.id === hintId && !item.suspended) : undefined;
+    state.dispatch({type: 'BOT_LOADING', hintBotId: hintBot ? hintBot.id : currentBotId(state.machine)});
     if (hintBot) {
-      state.currentBot = hintBot.id;
       state.header = {name: hintBot.name, caption: 'Cloud computer'};
       ctx.drawHeader();
       ctx.ops.renderRail();
@@ -109,7 +112,7 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     composer.setAvailability({disabled: true});
     ctx.views.view.loading();
     state.pages = new PageHistory(before => {
-      if (state.stopped || state.conversation !== id) throw new DOMException('Conversation changed.', 'AbortError');
+      if (state.machine.stopped || state.conversation !== id) throw new DOMException('Conversation changed.', 'AbortError');
       return ctx.transport.request('history_page', {conversation: id, before, limit: 50});
     });
     state.lastTurns = [];
@@ -133,7 +136,7 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     // deleted elsewhere opens as an uncached one: its read refuses, so that the caller can recover (open the
     // agent's latest conversation or start a new one) as on a first visit.
     const lookup = await botFetch.then(() => 'found', exc => (exc as ClientError)?.status === 404 ? 'gone' : 'unknown');
-    if (attempt !== state.epoch || state.stopped) return;
+    if (!isEpochActive(state.machine, attempt)) return;
     if (lookup === 'gone') {
       ctx.cache.deleteConversation(id);
       return openConversation(ctx, id);
@@ -142,8 +145,8 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     if (lookup === 'found') storage.forget('missing.' + id);
     page.clearFailure();
     void ctx.ops.showBot(0, botFetch).then(() => {
-      if (attempt !== state.epoch || state.stopped) return;
-      composer.setAvailability({disabled: !state.conversationBotAvailable});
+      if (!isEpochActive(state.machine, attempt)) return;
+      composer.setAvailability({disabled: !isBotAvailable(state.machine)});
     });
     const cacheAge = Date.now() - cached.updatedAt;
     if (!cached.schedules || cacheAge >= PREFETCH_FRESH_MS) void ctx.ops.refreshSchedules(attempt);
@@ -167,15 +170,12 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   catch (exc) {
     // A read superseded by a later open reports nothing: its failure
     // would land on the page after the conversation had opened.
-    if (attempt !== state.epoch || state.stopped) return;
+    if (!isEpochActive(state.machine, attempt)) return;
     if ((exc as ClientError).status === 404) ctx.cache.deleteConversation(id);
     // Nothing is open: a later check for "something else opened" must not
     // mistake this unread conversation for one.
     state.conversation = null;
-    state.conversationBotAvailable = false;
-    state.conversationBotMissing = false;
-    state.currentBot = null;
-    state.computerOnDemand = false;
+    state.dispatch({type: 'CONVERSATION_OPEN_FAILED'});
     state.pages = null;
     state.lastTurns = [];
     state.resumeToken = '';
@@ -189,7 +189,7 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     ctx.ops.showTitle();
     throw exc;
   }
-  if (attempt !== state.epoch || state.stopped) return;
+  if (!isEpochActive(state.machine, attempt)) return;
   storage.forget('missing.' + id);
   // The conversation is open: an earlier try's failure line (a read
   // refused while the login was still being published) no longer holds.
@@ -198,13 +198,13 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   // the conversation's bot, not the one chosen before (both showed the
   // same line, 2026-09-21).
   await ctx.ops.showBot(0, botFetch);
-  if (attempt !== state.epoch || state.stopped) return;
+  if (!isEpochActive(state.machine, attempt)) return;
   ctx.ops.render(turns);
   state.scheduleSignature = outcomes(turns);
-  composer.setAvailability({disabled: !state.conversationBotAvailable});
+  composer.setAvailability({disabled: !isBotAvailable(state.machine)});
   void ctx.ops.watch(attempt);
   const loadPanels = () => {
-    if (attempt !== state.epoch || state.stopped) return;
+    if (!isEpochActive(state.machine, attempt)) return;
     void ctx.ops.refreshSchedules(attempt);
     void ctx.ops.refreshSkills(attempt);
   };
@@ -220,13 +220,14 @@ async function resetBotContext(ctx: ChatContext, botId: string): Promise<void> {
   // The page clears the draft when the new conversation opens, so nothing can be typed until then.
   composer.setAvailability({canCreate: false, disabled: true});
   page.clearFailure();
-  state.superseded = true;
+  state.dispatch({type: 'STARTUP_SUPERSEDE'});
   try {
     state.pending = null;
     // A reset names the conversation it replaces so its attached skills carry
     // over (ADR 0122, 2026-10-02); the host copies only the same owner's
     // conversation with the same bot.
-    const previous = !botId || botId === state.currentBot ? state.conversation
+    const activeBot = currentBotId(state.machine);
+    const previous = !botId || botId === activeBot ? state.conversation
       : await ctx.ops.refreshBotConversations(botId).catch(() => null);
     if (botId) state.selectedBot = botId;
     const body = {...(botId ? {bot: botId} : {}), ...(previous && uuid(previous) ? {previous} : {})};
@@ -234,13 +235,14 @@ async function resetBotContext(ctx: ChatContext, botId: string): Promise<void> {
     if (botId && uuid(created)) ctx.cache.setBotConversation(botId, created);
     await openConversation(ctx, created);
     if (!document.querySelector('#agent-settings:not([hidden])')) composer.focus();
-    if (state.currentBot) storage.remember('preview.' + state.currentBot, '');
+    const openedBot = currentBotId(state.machine);
+    if (openedBot) storage.remember('preview.' + openedBot, '');
     ctx.ops.renderRail();
   } catch (exc) {
     failure((exc as Error).message);
-    composer.setAvailability({disabled: !state.conversationBotAvailable});
+    composer.setAvailability({disabled: !isBotAvailable(state.machine)});
   } finally {
-    composer.setAvailability({canCreate: !state.stopped});
+    composer.setAvailability({canCreate: !state.machine.stopped});
   }
 }
 
@@ -250,9 +252,9 @@ async function resetBotContext(ctx: ChatContext, botId: string): Promise<void> {
 // a slow load and replaced their first click (2026-10-11).
 async function openLive(ctx: ChatContext, dead: string): Promise<boolean> {
   const {state, status, failure} = ctx;
-  const attempt = state.epoch;
-  const chosen = state.choice;
-  const movedOn = () => state.stopped || attempt !== state.epoch || chosen !== state.choice
+  const attempt = state.machine.epoch;
+  const chosen = state.machine.choice;
+  const movedOn = () => !isEpochActive(state.machine, attempt) || !isChoiceActive(state.machine, chosen)
     || state.conversation !== dead || roomOpen();
   if (roomOpen()) return false;
   await Promise.all([ctx.ops.refreshBots(), ctx.ops.refreshConversations()]);
@@ -270,11 +272,11 @@ async function openLive(ctx: ChatContext, dead: string): Promise<boolean> {
   try {
     noteMove('agent-gone', dead, target);
     await openConversation(ctx, target);
-    return state.conversationBotAvailable;
+    return isBotAvailable(state.machine);
   } catch {
     // The failed open had already cleared the page: say so and
     // say what to do, rather than leave it blank.
-    if (!state.stopped && state.conversation === null && !roomOpen()) {
+    if (!state.machine.stopped && state.conversation === null && !roomOpen()) {
       failure(OPEN_FAILED);
       status('Unavailable');
     }
@@ -288,17 +290,18 @@ function bindVisibilityAndRecovery(ctx: ChatContext): number {
   // A tab switch fires both visibilitychange and focus: one refresh serves both.
   let visibleRefreshAt = 0;
   const refreshVisibleHistory = () => {
-    if (state.stopped || !state.token || document.hidden) return;
+    if (state.machine.stopped || !state.token || document.hidden) return;
     const now = Date.now();
     if (now - visibleRefreshAt < 1000) return;
     visibleRefreshAt = now;
     void ctx.ops.refreshConversations();
     void ctx.ops.reconcileActive();
-    if (state.currentBot) void ctx.ops.refreshBotConversations(state.currentBot).catch(() => {});
+    const activeBot = currentBotId(state.machine);
+    if (activeBot) void ctx.ops.refreshBotConversations(activeBot).catch(() => {});
     // The Skills Hub opens in a separate browser. Read the bot's selection
     // when the person returns; the conversation itself need not change.
-    if (state.currentBot && state.knownBots.some(item => item.id === state.currentBot && !item.shared)) {
-      void ctx.ops.refreshSelectedSkills(state.epoch, state.currentBot, undefined, false, true);
+    if (activeBot && state.knownBots.some(item => item.id === activeBot && !item.shared)) {
+      void ctx.ops.refreshSelectedSkills(state.machine.epoch, activeBot, undefined, false, true);
     }
     void ctx.ops.reconcileVisibleTurn(true);
   };
@@ -334,17 +337,17 @@ function bindLifecycleEvents(ctx: ChatContext): void {
   document.addEventListener(RUN_STOP_EVENT, () => {
     const owner = state.conversation;
     const last = state.lastTurns[state.lastTurns.length - 1];
-    if (state.stopped || !owner || !last || !uuid(last.run) || !['queued', 'admitted'].includes(last.state as string)) return;
+    if (state.machine.stopped || !owner || !last || !uuid(last.run) || !['queued', 'admitted'].includes(last.state as string)) return;
     void ctx.transport.request('cancel', {run: last.run})
       .then(() => ctx.ops.readHistory(owner))
-      .then(turns => { if (!state.stopped && owner === state.conversation) ctx.ops.render(turns); })
+      .then(turns => { if (!state.machine.stopped && owner === state.conversation) ctx.ops.render(turns); })
       .catch(exc => failure(exc.message));
   });
 
   // An assistant's rail entry opens its bot, which has no row in the list.
   window.addEventListener('platform:choose-bot', event => {
     const bot = (event as CustomEvent<string>).detail;
-    if (!state.stopped && state.knownBots.some(item => item.id === bot)) void ctx.ops.selectBot(bot);
+    if (!state.machine.stopped && state.knownBots.some(item => item.id === bot)) void ctx.ops.selectBot(bot);
   });
 
   // An own app's card hands its text to that app's agent; Send starts the turn, Edit only fills the box.
@@ -353,10 +356,10 @@ function bindLifecycleEvents(ctx: ChatContext): void {
     const bot = detail?.bot ?? '';
     const text = detail?.text;
     const send = detail?.send === true;
-    if (state.stopped || typeof text !== 'string' || !state.knownBots.some(item => item.id === bot)) return;
+    if (state.machine.stopped || typeof text !== 'string' || !state.knownBots.some(item => item.id === bot)) return;
     void (async () => {
       await ctx.ops.selectBot(bot);
-      if (state.stopped || state.currentBot !== bot) return;
+      if (state.machine.stopped || currentBotId(state.machine) !== bot) return;
       if (send) await composer.submit(text);
       else { composer.setDraft(text); composer.focus(); }
     })();
@@ -365,9 +368,9 @@ function bindLifecycleEvents(ctx: ChatContext): void {
   // A room closed over the chat (ADR 0133): redraw this conversation's header,
   // which the room replaced, and leave a conversation whose bot is gone.
   window.addEventListener('platform-room-closed', () => {
-    if (state.stopped) return;
+    if (state.machine.stopped) return;
     drawHeader();
-    if (state.conversation && state.conversationBotMissing && state.token) {
+    if (state.conversation && isBotMissing(state.machine) && state.token) {
       const dead = state.conversation;
       void openLive(ctx, dead).then(opened => { if (opened) failure(DEAD_BOT_NOTICE); });
     }
@@ -376,7 +379,6 @@ function bindLifecycleEvents(ctx: ChatContext): void {
   window.addEventListener('hashchange', () => {
     const id = linkedConversation();
     if (state.token && uuid(id) && id !== state.conversation && id !== state.routed) {
-      state.superseded = true;
       state.pending = null;
       composer.showDraft('');
       page.clearFailure();
@@ -386,8 +388,8 @@ function bindLifecycleEvents(ctx: ChatContext): void {
       // alert's link, a shared link) is asked again like the
       // start-up open, instead of failing on the first refusal. It
       // stops when another link is followed or another conversation opens.
-      const navigation = ++state.followed;
-      const current = () => navigation === state.followed && !state.stopped
+      const navigation = state.dispatch({type: 'LINK_FOLLOWED'}).followed;
+      const current = () => isFollowedActive(state.machine, navigation)
         && (state.conversation === id || linkedConversation() === id);
       void (async () => {
         let target = id;
@@ -407,8 +409,7 @@ function bindLifecycleEvents(ctx: ChatContext): void {
   });
 
   window.addEventListener('pagehide', () => {
-    state.stopped = true;
-    ++state.epoch;
+    state.dispatch({type: 'SHUTDOWN'});
     state.stream?.abort();
     clearSharedChatToken();
     ctx.cache.clear();
@@ -420,7 +421,7 @@ export function createLifecycleController(ctx: ChatContext) {
   return {
     signedOut: () => signedOut(ctx),
     open: (id: string) => openConversation(ctx, id),
-    newConversation: () => resetBotContext(ctx, ctx.state.selectedBot || ctx.state.currentBot || ''),
+    newConversation: () => resetBotContext(ctx, ctx.state.selectedBot || currentBotId(ctx.state.machine) || ''),
     resetBotContext: (botId: string) => resetBotContext(ctx, botId),
     openLive: (dead: string) => openLive(ctx, dead),
     bindEvents: () => bindLifecycleEvents(ctx),

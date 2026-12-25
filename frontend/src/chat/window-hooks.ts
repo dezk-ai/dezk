@@ -49,7 +49,7 @@ function installStreamHooks(ctx: ChatContext): void {
     signal: AbortSignal,
   ) => new Promise<void>((resolve, reject) => {
     // A pane may open before the conversation does: the stream that opens with it carries the pane.
-    if (state.stopped) { reject(new Error('Chat access is unavailable.')); return; }
+    if (state.machine.stopped) { reject(new Error('Chat access is unavailable.')); return; }
     if (signal.aborted) { resolve(); return; }
     state.windowSubscriptions.get(key)?.end();
     state.windowSubscriptions.set(key, {
@@ -68,7 +68,7 @@ function installStreamHooks(ctx: ChatContext): void {
 
   // ADR 0178: the company activity view's one stream; it ends after two minutes or on a lost standing.
   window.platformActivityStream = async (onData: (value: unknown) => void, signal: AbortSignal) => {
-    if (state.stopped) throw new Error('Chat access is unavailable.');
+    if (state.machine.stopped) throw new Error('Chat access is unavailable.');
     if (!state.token) await ctx.transport.authorize();
     const open = () => fetch('/chat/api/activity_stream', {
       method: 'POST',
@@ -102,7 +102,7 @@ function installStreamHooks(ctx: ChatContext): void {
   // service checks the owner, the signature, and the state of each call. Application guards.
   if (page.assistantBots) {
     window.platformAssistantRelay = async (action: string, values: unknown) => {
-      if (!['assistant_calls', 'assistant_result', 'assistant_unavailable'].includes(action) || state.stopped) {
+      if (!['assistant_calls', 'assistant_result', 'assistant_unavailable'].includes(action) || state.machine.stopped) {
         throw new Error('Assistant relay is unavailable.');
       }
       if (!state.token) await ctx.transport.authorize();
@@ -116,7 +116,7 @@ function installReadHooks(ctx: ChatContext): void {
 
   setPageReader(async (action: string, values: unknown, signal?: AbortSignal) => {
     // docs/editions.md: an extension adds its own reads (`page.read`); the open edition has its own reads only.
-    if (![...OPEN_READS, ...pageReads('actions')].includes(action) || state.stopped) {
+    if (![...OPEN_READS, ...pageReads('actions')].includes(action) || state.machine.stopped) {
       throw new Error(slotText('page.read-refusal', 'This page read is unavailable.'));
     }
     const activityRead = action === 'activity_state';
@@ -138,14 +138,14 @@ function installReadHooks(ctx: ChatContext): void {
         throw error;
       }
     }, {
-      active: () => !state.stopped,
+      active: () => !state.machine.stopped,
       delay: (error, attempts) => !error.signedOut && [403, 503].includes(error.status || 0) && attempts < 11 ? 1000 : null,
     });
   });
 
   // ADR 0145: one shown or attached file, as opaque bytes and the host's type.
   window.platformFileRead = async (values: unknown, progress?: (received: number, total: number | null) => void) => {
-    if (state.stopped) throw new Error('Files are unavailable.');
+    if (state.machine.stopped) throw new Error('Files are unavailable.');
     if (!state.token) await ctx.transport.authorize();
     const response = await fetch('/chat/files', {
       method: 'POST',
@@ -175,7 +175,7 @@ function installReadHooks(ctx: ChatContext): void {
   // ADR 0305 slice 2: the company voice's audio of one part of a reply, read by the chat edge from this member's own
   // conversation. The edge answers the number of parts beside the audio, and a plain sentence when it refuses.
   window.platformSpeechRead = async (values, signal) => {
-    if (state.stopped) throw new Error('Listen is unavailable. Reload this page.');
+    if (state.machine.stopped) throw new Error('Listen is unavailable. Reload this page.');
     if (!state.token) await ctx.transport.authorize();
     const send = () => fetch('/chat/speech', {
       method: 'POST',
@@ -193,12 +193,12 @@ function installReadHooks(ctx: ChatContext): void {
     let response = await send();
     const contentType = response.headers.get('Content-Type') || '';
     if (response.status === 403 && response.headers.get('X-CSRF-Failure') !== '1'
-        && !contentType.includes('application/json') && !state.stopped && !signal?.aborted) {
+        && !contentType.includes('application/json') && !state.machine.stopped && !signal?.aborted) {
       rejectSharedChatToken(sent);
       if (state.token === sent) state.token = '';
       if (!state.token) await ctx.transport.authorize();
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-      if (state.stopped) throw new Error('Listen is unavailable. Reload this page.');
+      if (state.machine.stopped) throw new Error('Listen is unavailable. Reload this page.');
       response = await send();
     }
     if (response.ok) {
