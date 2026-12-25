@@ -56,11 +56,12 @@ export function useAssistantPanel(
 }
 
 export function usePanelEvents({
-  chatEnabled, drawerRef, opener, pendingBotActionRef, setAgentSection, setDrawer, setManageOpen, openComputer,
+  chatEnabled, drawerRef, opener, openedByKeyboard, pendingBotActionRef, setAgentSection, setDrawer, setManageOpen, openComputer,
 }: {
   chatEnabled: boolean;
   drawerRef: MutableRefObject<Drawer | null>;
   opener: MutableRefObject<Element | null>;
+  openedByKeyboard: MutableRefObject<boolean>;
   pendingBotActionRef: MutableRefObject<string | null>;
   setAgentSection: (section: AgentSection) => void;
   setDrawer: (drawer: Drawer | null) => void;
@@ -78,11 +79,17 @@ export function usePanelEvents({
     const captureOpener = (preferred?: Element | null) => {
       if (preferred instanceof HTMLElement && preferred !== document.body && !document.getElementById('agent-settings')?.contains(preferred)) {
         opener.current = preferred;
+        openedByKeyboard.current = Boolean(preferred.matches(':focus-visible'));
         return;
       }
       const active = document.activeElement;
-      if (active && active !== document.body && !document.getElementById('agent-settings')?.contains(active)) opener.current = active;
-      else if (drawerRef.current !== 'agent-settings') opener.current = null;
+      if (active && active !== document.body && !document.getElementById('agent-settings')?.contains(active)) {
+        opener.current = active;
+        openedByKeyboard.current = Boolean(active instanceof HTMLElement && active.matches(':focus-visible'));
+      } else if (drawerRef.current !== 'agent-settings') {
+        opener.current = null;
+        openedByKeyboard.current = false;
+      }
     };
     const edit = (event: Event) => {
       if (!chatEnabled || isNonBotView()) return;
@@ -157,62 +164,90 @@ export function useDrawerNavigation({
   // The open Account page or Agent settings tab, carried in the route's section.
   const [accountPage, setAccountPage] = useState<AccountPage | null>(oldPage ? oldPage.id : validOpening === 'account' ? accountPageOf(initial.section) : null);
   const [agentSection, setAgentSection] = useState<AgentSection>(validOpening === 'agent-settings' ? agentSectionOf(initial.section) : 'edit');
-  const [tab, setTab] = useState<Tab>(initial.tab && companyTabs.includes(initial.tab) ? initial.tab : companyTab);
+  const defaultNoticeTab: Tab | null = !notices.settings
+    ? (notices.network && companyTabs.includes('network') ? 'network'
+      : notices.connector_result && companyTabs.includes('connectors') ? 'connectors' : null)
+    : null;
+  const [tab, setTab] = useState<Tab>(initial.tab && companyTabs.includes(initial.tab) ? initial.tab : defaultNoticeTab ?? companyTab);
 
-  const extensionDrawerRef = useRef(extensionDrawer);
-  extensionDrawerRef.current = extensionDrawer;
-  const availableRef = useRef(available);
-  availableRef.current = available;
-  function firstVisibleFallback() {
-    for (const id of ['agent-pill', 'chat-agent-settings', 'show-panel', 'open-navigation']) {
-      const el = document.getElementById(id);
-      if (el instanceof HTMLElement && el.getClientRects().length) return el;
-    }
-    return null;
-  }
+  const capsRef = useRef({drawers, companyTabs, shell, member});
+  capsRef.current = {drawers, companyTabs, shell, member};
+  const extDrawer = useCallback((name: Drawer | null) => capsRef.current.drawers.some(item => item.id === name), []);
+  const isAvailable = useCallback((name: Drawer) => {
+    const {drawers: d, shell: s, member: m} = capsRef.current;
+    return name === 'connectors' || name === 'account' || (name === 'apps' && Boolean(m))
+      || (name === 'alerts' && Boolean(s.alerts && m))
+      || (s.chat && (name === 'chat-bots' || name === 'agent-settings'))
+      || d.some(item => item.id === name) || (name === 'settings' && s.settings) || (name === 'activity' && Boolean(s.activity));
+  }, []);
+
+  const openedByKeyboard = useRef(false);
   const open = useCallback((name: Drawer) => {
-    if (!availableRef.current(name)) return;
-    const active = document.activeElement;
-    opener.current = active && active !== document.body ? active : null;
+    if (!isAvailable(name)) return;
+    if (!drawerRef.current) {
+      const activeEl = document.activeElement;
+      openedByKeyboard.current = Boolean(activeEl && activeEl !== document.body && activeEl.matches(':focus-visible'));
+      opener.current = activeEl && activeEl !== document.body ? activeEl : null;
+    }
     if (name === 'account') setAccountPage(null);
     setDrawer(name);
-  }, []);
+  }, [isAvailable, opener]);
   const close = useCallback((restoreFocus = false) => {
     const closing = drawerRef.current;
-    const closingAgent = closing === 'agent-settings';
+    const previous = opener.current;
+    opener.current = null;
     setDrawer(null);
     if (restoreFocus) {
-      const target = opener.current instanceof HTMLElement && opener.current !== document.body && opener.current.isConnected && opener.current.getClientRects().length
-        ? opener.current : (closingAgent ? firstVisibleFallback() : (closing === 'chat-bots' ? document.getElementById('new-bot') : firstVisibleFallback()));
-      if (target) {
-        target.dataset.quietTooltip = '';
-        try { target.focus({preventScroll: true}); }
-        finally { delete target.dataset.quietTooltip; }
+      const restoreTarget = (el: HTMLElement) => {
+        el.dataset.quietTooltip = '';
+        try { el.focus({preventScroll: true}); }
+        finally { delete el.dataset.quietTooltip; }
+        return document.activeElement === el;
+      };
+      if (previous instanceof HTMLElement && previous !== document.body && previous.isConnected && !previous.closest('[hidden]')) {
+        if (restoreTarget(previous)) return;
+      }
+      const fallbacks: Record<string, readonly string[]> = {
+        account: ['#account-button', '#open-navigation'],
+        connectors: ['#plugins-button', '#open-navigation'],
+        alerts: ['#alerts-button', '#open-navigation'],
+        apps: ['#apps-button', '#advanced-button', '#open-navigation'],
+        activity: ['#activity-button', '#advanced-button', '#open-navigation'],
+        settings: ['#settings-button', '#people-button', '#advanced-button', '#open-navigation'],
+        'agent-settings': ['#agent-pill', '#chat-agent-settings', '#show-panel', '#open-navigation'],
+        'chat-bots': ['#new-bot', '#open-navigation'],
+      };
+      const selectors = (closing && fallbacks[closing])
+        || (closing ? [`#${closing}-button`, '#open-navigation'] : ['#open-navigation']);
+      for (const selector of selectors) {
+        const el = document.querySelector<HTMLElement>(selector);
+        if (!el || el.closest('[hidden]')) continue;
+        if (restoreTarget(el)) return;
       }
     }
-  }, []);
+  }, [opener]);
   const toggleDrawer = useCallback((name: Drawer, active = drawerRef.current === name) => {
     if (active) { close(true); return; }
     open(name);
-  }, [open, close]);
+  }, [close, open]);
   /* A link to an Account section that moved opens its new place, when this member may open it. */
-  function followMoved(section: string | null) {
+  const followMoved = useCallback((section: string | null) => {
     const moved = movedAccountSection(section);
     if (!moved) return false;
     // The next frame: on the first load this runs before the panel's listener is attached.
-    if ('manage' in moved) { if (!member) return false; requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('platform:manage-computer'))); return true; }
-    if (moved.drawer === 'apps' && available('apps')) { setDrawer('apps'); return true; }
-    if (moved.drawer === 'settings' && available('settings') && shell.company_tabs.includes(moved.tab)) { setTab(moved.tab); setDrawer('settings'); return true; }
+    if ('manage' in moved) { if (!capsRef.current.member) return false; requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('platform:manage-computer'))); return true; }
+    if (moved.drawer === 'apps' && isAvailable('apps')) { setDrawer('apps'); return true; }
+    if (moved.drawer === 'settings' && isAvailable('settings') && capsRef.current.companyTabs.includes(moved.tab)) { setTab(moved.tab); setDrawer('settings'); return true; }
     return false;
-  }
+  }, [isAvailable]);
   /* The breadcrumb's list: the rail shows it and its current item takes focus. */
-  function crumbList(view: RailView) {
+  const crumbList = useCallback((view: RailView) => {
     setDrawer(null);
     setRailView(view);
     requestAnimationFrame(() => document.querySelector<HTMLElement>(view === 'rooms'
       ? '#navigation-rail [data-room][aria-current="page"], #navigation-rail [data-room]'
       : '#navigation-rail .bot-item.active, #navigation-rail .bot-item')?.focus());
-  }
+  }, []);
 
   // The setup list and its badges read once at start and again when the Overview opens.
   const setupInitialized = useRef(false);
@@ -228,18 +263,44 @@ export function useDrawerNavigation({
   useEffect(() => {
     const opened = (event: Event) => {
       const kind = (event as CustomEvent<PaneSpec>).detail?.kind;
-      if (kind === 'app') setDrawer(null);
+      if (kind === 'app' || kind === 'file') setDrawer(null);
       else if (kind === 'skill') setDrawer(prev => (prev === 'agent-settings' ? null : prev));
     };
     window.addEventListener('platform-open-beside', opened);
     return () => window.removeEventListener('platform-open-beside', opened);
   }, []);
   // The route follows the drawer and tab without a history entry or a hashchange.
+  // Opening/closing drawers and Account pages update synchronously; rapid Admin tab switches coalesce
+  // onto a macrotask so they do not block paint on FrameLoader::updateForSameDocumentNavigation.
+  const routeMounted = useRef(false);
+  const lastSyncedDrawer = useRef<Drawer | null>(drawer);
   useEffect(() => {
-    const route = parseRoute(location.hash), sectioned = drawer === 'settings' && (tab === 'security' || tab === 'network');
-    const next = formatRoute({...route, drawer, tab: drawer === 'settings' ? tab : null,
-      section: sectioned ? route.section : drawer === 'account' ? accountPage : drawer === 'agent-settings' ? agentSection : null});
-    if (next !== location.hash.replace(/^#/, '')) history.replaceState(null, '', next ? '#' + next : location.pathname + location.search);
+    const syncHash = () => {
+      const currentHash = location.hash.replace(/^#/, '');
+      const route = parseRoute(location.hash), sectioned = drawer === 'settings' && (tab === 'security' || tab === 'network');
+      const next = formatRoute({...route, drawer, tab: drawer === 'settings' ? tab : null,
+        section: sectioned ? route.section : drawer === 'account' ? accountPage : drawer === 'agent-settings' ? agentSection : null});
+      if (next !== currentHash) history.replaceState(null, '', next ? '#' + next : location.pathname + location.search);
+    };
+    const prevDrawer = lastSyncedDrawer.current;
+    lastSyncedDrawer.current = drawer;
+    const currentHash = location.hash.replace(/^#/, '');
+    if (!routeMounted.current) {
+      routeMounted.current = true;
+      if (!drawer && !currentHash) return;
+      syncHash();
+      return;
+    }
+    if (prevDrawer !== drawer || drawer !== 'settings') {
+      syncHash();
+      return;
+    }
+    const timer = setTimeout(syncHash, 0);
+    window.addEventListener('pagehide', syncHash);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pagehide', syncHash);
+    };
   }, [drawer, tab, accountPage, agentSection]);
   useEffect(() => {
     const follow = () => {
@@ -248,25 +309,32 @@ export function useDrawerNavigation({
       const old = pageOfOldDrawer(route.drawer);
       if (old) { if (member) { setAccountPage(old.id); setDrawer('account'); } return; }
       if (route.drawer === 'agent-settings' && isNonBotView()) { setDrawer(null); return; }
-      setDrawer(route.drawer && available(route.drawer) ? route.drawer : null);
-      if (route.tab && companyTabs.includes(route.tab)) setTab(route.tab);
+      setDrawer(route.drawer && isAvailable(route.drawer) ? route.drawer : null);
+      if (route.tab && capsRef.current.companyTabs.includes(route.tab)) setTab(route.tab);
       if (route.drawer === 'account') setAccountPage(accountPageOf(route.section));
       if (route.drawer === 'agent-settings') setAgentSection(agentSectionOf(route.section));
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const target = event.target as Element | null;
-      // A modal box (the About box, confirmation modal) closes by itself and leaves the drawer under it open.
-      if (target?.closest?.('dialog[open]')) return;
+      // A modal box (native dialog, ConfirmButton modal, or account menu) closes by itself and leaves the drawer under it open.
+      if (document.querySelector('dialog[open], .confirm-backdrop, #account-menu')) return;
       const modalDialog = target?.closest?.('[role="dialog"][aria-modal="true"]');
       if (modalDialog && !modalDialog.classList.contains('drawer')) return;
       if ([...document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]:not(.drawer)')]
         .some(el => el.isConnected && !el.hasAttribute('hidden') && el.getClientRects().length > 0)) return;
+      // If Connections is open as the active target (alone, via drawer route, or over an embedded page),
+      // let app.tsx's Connections Escape handler run so both connectorsOpen and drawer stay in sync.
+      const conn = document.getElementById('connectors');
+      if (conn && !conn.hidden && (!drawerRef.current || drawerRef.current === 'connectors'
+        || drawerRef.current === 'settings' || drawerRef.current === 'activity' || drawerRef.current === 'apps' || extDrawer(drawerRef.current))) return;
       if (!drawerRef.current) { setExpanded(false); return; }
       // An open menu inside a drawer closes first, not the whole drawer (GUI sweep).
       const menu = target?.closest?.('details[open]');
-      if (menu && menu.closest('.drawer')) { menu.removeAttribute('open'); menu.querySelector<HTMLElement>('summary')?.focus(); return; }
-      close(true); setExpanded(false);
+      if (menu && menu.closest('.drawer')) { event.preventDefault(); menu.removeAttribute('open'); menu.querySelector<HTMLElement>('summary')?.focus(); return; }
+      event.preventDefault();
+      close(true);
+      setExpanded(false);
     };
     const shut = (event: Event) => close(Boolean((event as CustomEvent)?.detail?.restoreFocus));
     window.addEventListener('hashchange', follow);
@@ -274,11 +342,11 @@ export function useDrawerNavigation({
     document.addEventListener('keydown', escape);
     return () => { window.removeEventListener('hashchange', follow); window.removeEventListener('platform:close-drawer', shut); document.removeEventListener('keydown', escape); };
   }, []);
-  // Leaving a full page (such as Admin) shows the chat again at the place it was (GUI sweep).
+  // Leaving a company page or Admin modal shows the chat again at the place it was (GUI sweep).
   const lastDrawer = useRef<Drawer | null>(drawer);
   useEffect(() => {
     const was = lastDrawer.current; lastDrawer.current = drawer;
-    const page = (name: Drawer | null) => name === 'settings' || extensionDrawer(name) || name === 'activity' || name === 'apps';
+    const page = (name: Drawer | null) => name === 'settings' || extDrawer(name) || name === 'activity' || name === 'apps';
     if (!page(was) && page(drawer)) window.dispatchEvent(new CustomEvent('platform-chat-hidden'));
     if (page(was) && !page(drawer)) window.dispatchEvent(new CustomEvent('platform-chat-shown'));
     if (was === 'agent-settings' && drawer !== 'agent-settings') {
@@ -289,8 +357,9 @@ export function useDrawerNavigation({
   useEffect(() => {
     if (drawer && drawer !== 'agent-settings') window.dispatchEvent(new CustomEvent('platform:drawer-opened', {detail: {drawer}}));
     const drawerElement = drawer ? document.getElementById(drawer) : null;
-    if (!drawerElement) return;
+    if (!drawerElement) { openedByKeyboard.current = false; return; }
     if (drawer === 'agent-settings' && pendingBotActionRef.current) {
+      openedByKeyboard.current = false;
       const action = pendingBotActionRef.current;
       pendingBotActionRef.current = null;
       if (action === 'reset') {
@@ -300,12 +369,36 @@ export function useDrawerNavigation({
       }
       return;
     }
-    if (drawerElement.contains(document.activeElement)) return;
-    // A drawer may name the control that takes focus (the Account pane's first row or open page title).
-    (drawerElement.querySelector<HTMLElement>('[data-autofocus]') || drawerElement.querySelector<HTMLElement>('input,button.secondary,select,textarea'))?.focus?.(drawer === 'agent-settings' ? {preventScroll: true} : undefined);
+    if (drawerElement.contains(document.activeElement)) { openedByKeyboard.current = false; return; }
+    // A drawer may name the control that takes focus (try [data-autofocus] without forcing layout first).
+    const byKeyboard = openedByKeyboard.current;
+    openedByKeyboard.current = false;
+    const quietFocus = (el: HTMLElement) => {
+      if (byKeyboard) return;
+      el.dataset.quietFocus = '';
+      const clearQuiet = () => {
+        delete el.dataset.quietFocus;
+        el.removeEventListener('blur', clearQuiet);
+        drawerElement.removeEventListener('keydown', clearQuiet, true);
+      };
+      el.addEventListener('blur', clearQuiet, {once: true});
+      drawerElement.addEventListener('keydown', clearQuiet, {capture: true, once: true});
+    };
+    let focused = false;
+    for (const el of drawerElement.querySelectorAll<HTMLElement>('[data-autofocus]')) {
+      if (el.closest('[hidden]')) continue;
+      el.focus({preventScroll: true});
+      if (document.activeElement === el) { quietFocus(el); focused = true; break; }
+    }
+    if (!focused) {
+      const visible = (el: HTMLElement) => !el.closest('[hidden]') && el.getClientRects().length > 0;
+      const focusable = [...drawerElement.querySelectorAll<HTMLElement>('input:not(:disabled):not([type="hidden"]),button.secondary:not(:disabled),select:not(:disabled),textarea:not(:disabled)')].find(visible)
+        || [...drawerElement.querySelectorAll<HTMLElement>('button:not(:disabled)')].find(visible);
+      if (focusable) { focusable.focus({preventScroll: true}); quietFocus(focusable); }
+    }
   }, [drawer]);
 
-  return {drawer, drawerRef, setDrawer, accountPage, setAccountPage, agentSection, setAgentSection, tab, setTab, extensionDrawer, open, close, toggleDrawer, crumbList};
+  return {drawer, drawerRef, setDrawer, openedByKeyboard, accountPage, setAccountPage, agentSection, setAgentSection, tab, setTab, extensionDrawer: extDrawer, open, close, toggleDrawer, crumbList};
 }
 
 export function buildCompanyPages(
