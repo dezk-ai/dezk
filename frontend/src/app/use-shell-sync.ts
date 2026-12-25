@@ -1,5 +1,5 @@
 /* Shell-level policy sync, panel event listeners, route/drawer effects, and TopBar company page list. */
-import {useEffect, useRef, useState, type MutableRefObject} from 'react';
+import {useCallback, useEffect, useRef, useState, type MutableRefObject} from 'react';
 import type {AccountPage, Bootstrap} from '../app-types';
 import {PANEL_EVENT, type PanelDetail, type PanelView} from '../assistant-about';
 import {setDictation, setWakeWordPolicy} from '../dictation';
@@ -158,6 +158,10 @@ export function useDrawerNavigation({
   const [agentSection, setAgentSection] = useState<AgentSection>(validOpening === 'agent-settings' ? agentSectionOf(initial.section) : 'edit');
   const [tab, setTab] = useState<Tab>(initial.tab && companyTabs.includes(initial.tab) ? initial.tab : companyTab);
 
+  const extensionDrawerRef = useRef(extensionDrawer);
+  extensionDrawerRef.current = extensionDrawer;
+  const availableRef = useRef(available);
+  availableRef.current = available;
   function firstVisibleFallback() {
     for (const id of ['agent-pill', 'open-settings', 'show-panel', 'open-navigation']) {
       const el = document.getElementById(id);
@@ -165,25 +169,26 @@ export function useDrawerNavigation({
     }
     return null;
   }
-  function open(name: Drawer) {
-    if (!available(name)) return;
+  const open = useCallback((name: Drawer) => {
+    if (!availableRef.current(name)) return;
     const active = document.activeElement;
     opener.current = active && active !== document.body ? active : null;
     if (name === 'account') setAccountPage(null);
     setDrawer(name);
-  }
-  function close(restoreFocus = false) {
+  }, []);
+  const close = useCallback((restoreFocus = false) => {
+    const closingAgent = drawerRef.current === 'agent-settings';
     setDrawer(null);
     if (restoreFocus) {
       const target = opener.current instanceof HTMLElement && opener.current !== document.body && opener.current.isConnected && opener.current.getClientRects().length
         ? opener.current : firstVisibleFallback();
-      target?.focus();
+      target?.focus(closingAgent ? {preventScroll: true} : undefined);
     }
-  }
-  function toggleDrawer(name: Drawer, active = drawer === name) {
+  }, []);
+  const toggleDrawer = useCallback((name: Drawer, active = drawerRef.current === name) => {
     if (active) { close(true); return; }
     open(name);
-  }
+  }, [open, close]);
   /* A link to an Account section that moved opens its new place, when this member may open it. */
   function followMoved(section: string | null) {
     const moved = movedAccountSection(section);
@@ -291,7 +296,7 @@ export function useDrawerNavigation({
     }
     if (drawerElement.contains(document.activeElement)) return;
     // A drawer may name the control that takes focus (the Account pane's first row or open page title).
-    (drawerElement.querySelector<HTMLElement>('[data-autofocus]') || drawerElement.querySelector<HTMLElement>('input,button.secondary,select,textarea'))?.focus?.();
+    (drawerElement.querySelector<HTMLElement>('[data-autofocus]') || drawerElement.querySelector<HTMLElement>('input,button.secondary,select,textarea'))?.focus?.(drawer === 'agent-settings' ? {preventScroll: true} : undefined);
   }, [drawer]);
 
   return {drawer, drawerRef, setDrawer, accountPage, setAccountPage, agentSection, setAgentSection, tab, setTab, extensionDrawer, open, close, toggleDrawer, crumbList};

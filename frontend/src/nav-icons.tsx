@@ -24,6 +24,7 @@ export const NAV_ICONS = {
   admin: 'M3.5 5.5h7 M14.5 5.5h2 M12.5 3.5v4 M3.5 10h2 M9.5 10h7 M7.5 8v4 M3.5 14.5h9 M14.5 12.5v4',
 } as const;
 export type NavIconName = keyof typeof NAV_ICONS;
+export const isNavIconName = (name: string): name is NavIconName => Object.prototype.hasOwnProperty.call(NAV_ICONS, name);
 /** An icon that is not in the set: its name for the page and its path on the same grid. An extension gives one for the
  * rail button of its page (app.tsx), and the phone More page reads one from a rail link. */
 export type NavIconDrawn = {name: string; path: string};

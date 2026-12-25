@@ -1,5 +1,5 @@
 /* Account modal (desktop two-pane settings dialog; phone drill-down sheet): identity, navigation, appearance, and preferences. */
-import {Fragment, useEffect, useRef, useState, type ReactNode} from 'react';
+import {Fragment, memo, useEffect, useRef, useState, type ReactNode} from 'react';
 import {openAbout} from '../about';
 import {ActivityNoticeSection} from '../activity-settings';
 import {AlertSettings} from '../alert-settings';
@@ -50,7 +50,7 @@ const initialsOf = (name: string) => {
 const sameAppearance = (a: AppearanceChoice, b: AppearanceChoice) =>
   a.theme === b.theme && a.text_size === b.text_size && a.font === b.font && a.interface_mode === b.interface_mode;
 
-export function Account({data, csrf, open = true, page, setPage}: {data: Bootstrap; csrf: string; open?: boolean; page: AccountPage | null; setPage: (page: AccountPage | null) => void}) {
+export const Account = memo(function Account({data, csrf, open = true, page, setPage}: {data: Bootstrap; csrf: string; open?: boolean; page: AccountPage | null; setPage: (page: AccountPage | null) => void}) {
   const {account, member} = data;
   const phone = usePhone();
   const [query, setQuery] = useState('');
@@ -226,7 +226,7 @@ export function Account({data, csrf, open = true, page, setPage}: {data: Bootstr
       </div>)}
     </div>
   </div>;
-}
+});
 
 function Appearance({appearance, csrf, onSaved}: {appearance: NonNullable<Bootstrap['member']>['appearance']; csrf: string;
     onSaved?: (saved: SavedAppearance) => void}) {

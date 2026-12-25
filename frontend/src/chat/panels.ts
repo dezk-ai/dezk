@@ -171,6 +171,7 @@ export function mountChatPanels(ctx: ChatContext) {
   let jobRead = 0;
   let jobsVisible = false;
   let jobTimer: number | undefined;
+  let lastJobsReadAt = 0;
   let jobsShown: {owner: string | null; items: Job[]; goal: Goal | null} = {owner: null, items: [], goal: null};
 
   async function refreshJobs(attempt: number) {
@@ -178,8 +179,10 @@ export function mountChatPanels(ctx: ChatContext) {
     const owner = state.conversation;
     const serial = ++jobRead;
     window.clearTimeout(jobTimer);
+    jobTimer = undefined;
     if (jobsShown.owner !== owner) {
       jobsShown = {owner, items: [], goal: null};
+      lastJobsReadAt = 0;
       jobsView.update(owner || '', []);
     }
     if (!owner) return;
@@ -188,6 +191,7 @@ export function mountChatPanels(ctx: ChatContext) {
       ctx.transport.request('jobs', {conversation: owner}).catch(() => jobsShown.items),
       ctx.transport.request('goal', {conversation: owner}).catch(() => jobsShown.goal)]);
     if (attempt !== state.epoch || state.stopped || serial !== jobRead) return;
+    lastJobsReadAt = Date.now();
     jobsShown = {owner, items: Array.isArray(items) ? items as Job[] : jobsShown.items, goal: isGoal(goal) ? goal : null};
     jobsView.update(owner, jobsShown.items, jobsShown.goal);
     publishGoal(owner, jobsShown.goal);
@@ -195,6 +199,7 @@ export function mountChatPanels(ctx: ChatContext) {
     const wait = jobsShown.items.some(unended) ? JOBS_READ_MS : JOBS_IDLE_READ_MS;
     const again = () => {
       // A hidden section is read again when it comes into view.
+      jobTimer = undefined;
       if (attempt !== state.epoch || state.stopped || serial !== jobRead || !jobsVisible || !jobsShownEl()) return;
       if (document.hidden) jobTimer = window.setTimeout(again, wait);
       else void refreshJobs(attempt);
@@ -211,7 +216,19 @@ export function mountChatPanels(ctx: ChatContext) {
         else if (entry.target === parent) parentVisible = entry.isIntersecting;
       }
       const shown = (parentVisible || rootVisible) && !jobsRoot.hidden && jobsRoot.style.display !== 'none';
-      if (shown && !jobsVisible) void refreshJobs(state.epoch);
+      if (shown && !jobsVisible) {
+        const fresh = jobsShown.owner === state.conversation && !jobsShown.items.some(unended) && Date.now() - lastJobsReadAt < 5000;
+        if (!fresh) {
+          void refreshJobs(state.epoch);
+        } else if (jobTimer === undefined) {
+          const wait = Math.max(0, JOBS_IDLE_READ_MS - (Date.now() - lastJobsReadAt));
+          const epoch = state.epoch;
+          jobTimer = window.setTimeout(() => {
+            jobTimer = undefined;
+            if (!state.stopped && epoch === state.epoch && jobsVisible && !jobsRoot.hidden && jobsRoot.style.display !== 'none' && !document.hidden) void refreshJobs(epoch);
+          }, wait);
+        }
+      }
       jobsVisible = shown;
     });
     observer.observe(jobsRoot);

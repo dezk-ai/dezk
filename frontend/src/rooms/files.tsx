@@ -32,7 +32,7 @@ export function FileChips({post, room, token, folder, skills = []}: {post: Post;
 export function FolderEntry({file, room, token}: {file: FolderFile; room: string; token: string}) {
   const [open, setOpen] = useState(false);
   const kind = fileKind(file.name, file.type);
-  return <li>
+  return <li className="room-file-row">
     <span className="room-file-badge" data-accent={kind.accent} aria-hidden="true">{kind.label}</span>
     {/* Owner 2026-11-16: the room panel is too narrow to read a file in, so a file opens in a pane beside
       * the room where the screen has room for one, and under its name only on a phone. */}

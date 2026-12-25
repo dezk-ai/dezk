@@ -3,7 +3,7 @@
  * server authorization. Go to lists the rail controls and permitted company tabs,
  * including tabs whose parent page is not currently open. */
 import {NavIcon, type NavIconDrawn} from './nav-icons';
-import {useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject} from 'react';
+import {memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject} from 'react';
 import {DezkMark} from './brand';
 import {useClock} from './clock-store';
 import {poll} from './polling';
@@ -236,7 +236,7 @@ function useRailWidth() {
   }, []);
 }
 
-export function TopBar({organization, logoUrl, lost, account, rooms = false, companyPages, computer, onAbout}: {organization?: string; logoUrl?: string;
+export const TopBar = memo(function TopBar({organization, logoUrl, lost, account, rooms = false, companyPages, computer, onAbout}: {organization?: string; logoUrl?: string;
     lost: boolean; account: ReactNode; rooms?: boolean; companyPages?: CompanyDestination[]; computer?: ReactNode; onAbout?: () => void}) {
   const header = useRef<HTMLElement>(null);
   const menuFolds = useMenuFolds(usePhone());
@@ -256,7 +256,7 @@ export function TopBar({organization, logoUrl, lost, account, rooms = false, com
     <LiveIndicator lost={lost}/>
     {account}
   </header>;
-}
+});
 
 type MoreItem = {label: string; group: string; element: HTMLElement; note?: string; icon?: NavIconDrawn};
 
@@ -283,7 +283,7 @@ export type MoreAccount = {name: string; detail: string; logoutUrl: string; csrf
 /* On a phone the rail becomes bottom tabs (ADR 0178): Bots opens the bot rail, Alerts
  * and Activity their pages, and More a page with My Work, the Company group and the account.
  * More stays above the tabs, so another tab closes it. */
-export function PhoneTabs({alerts, unread, onAlerts, activity = false, onActivity, account}: {alerts: boolean; unread: number; onAlerts: () => void;
+export const PhoneTabs = memo(function PhoneTabs({alerts, unread, onAlerts, activity = false, onActivity, account}: {alerts: boolean; unread: number; onAlerts: () => void;
     activity?: boolean; onActivity?: () => void; account: MoreAccount}) {
   const page = useRef<HTMLDialogElement>(null);
   const [items, setItems] = useState<MoreItem[]>([]);
@@ -346,4 +346,4 @@ export function PhoneTabs({alerts, unread, onAlerts, activity = false, onActivit
       <p className="muted small">This page holds the left rail of the wide screen. The Company group shows only what you have permission for.</p>
     </dialog>
   </>;
-}
+});

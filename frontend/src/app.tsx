@@ -5,13 +5,13 @@
  * every existing island work unchanged. Drawers, tabs, the side panel and the
  * expanded screen are React state synced with the hash route. The bootstrap is
  * display data; every action keeps its existing server authorization. */
-import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
 import {AboutDialog} from './about';
 import {AccountMenu} from './account-menu';
 import {renewAlerts, resolveAlert} from './alerts';
 import {Announcements} from './announcements';
-import type {Bootstrap, ShellStart} from './app-types';
+import type {AccountPage, Bootstrap, ShellStart} from './app-types';
 import {initBotOrder} from './bot-order';
 import {ComputerChip} from './computer-chip';
 import {PhoneTabs, TopBar} from './console-frame';
@@ -53,7 +53,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   // The member's own order of their bot list.
   useState(() => initBotOrder(member?.appearance?.bot_order, member?.appearance?.bot_order_url, csrf));
 
-  const caps = resolveShellCaps(data);
+  const caps = useMemo(() => resolveShellCaps(data), [data]);
   const {commandPages, drawers, rails, approvalRoutes, settingsNotices, companyTabs, companyTab, railTabs, peopleTabs} = caps;
   const [panel, setPanel] = useState<PanelState>('');
   const [panelWidth, setPanelWidth] = useState<number | null>(() => readSavedPanelWidth());
@@ -81,7 +81,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
 
   const organization = member?.organization;
   const peoplePage = peopleTabs.includes(tab);
-  const shownTabs = peoplePage ? peopleTabs : companyTabs.filter(name => !PEOPLE_TABS.includes(name));
+  const shownTabs = useMemo(() => peoplePage ? peopleTabs : companyTabs.filter(name => !PEOPLE_TABS.includes(name)), [peoplePage, peopleTabs, companyTabs]);
   const name = member?.display_name || data.account.email;
   const menuFolds = useMenuFolds(phone);
   const railView: RailView = chosenView === 'files' && !filesAvailable || chosenView === 'rooms' && !shell.rooms ? 'bots' : chosenView;
@@ -89,7 +89,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   // The owner (2026-11-07): beside split panes the icon strip stays and the list opens over the panes.
   const splitFold = Boolean(panes.shown.length && shell.chat && !panes.popout && !filesRail);
   useLayoutEffect(() => setRailSplit(splitFold), [splitFold]);
-  const openFiles = () => {
+  const openFiles = useCallback(() => {
     if (phone || panes.popout) { openBeside({kind: 'files'}); return; }
     setRailView('files');
     if (menuFolds && railFolded()) {
@@ -98,7 +98,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     }
     // The Files view keeps the rail beside split panes, so the rail leaves its sheet.
     if (document.getElementById('navigation-rail')?.parentElement?.id === 'mobile-navigation') document.getElementById('close-navigation')?.click();
-  };
+  }, [phone, panes.popout, menuFolds, splitFold]);
   // The owner (2026-11-03): without a display name the account shows the email's name part; the email is in its menu.
   const emailName = data.account.email.split('@')[0] || data.account.email;
   const shownName = member?.display_name && member.display_name.trim().toLowerCase() !== data.account.email.trim().toLowerCase()
@@ -118,7 +118,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     }
   }, [desktopInPane, simple]);
   // Owner request 2026-10-23: the top bar computer chip opens the Computer panel, as /computer does.
-  const openComputer = (pulse = false) => {
+  const openComputer = useCallback((pulse = false) => {
     setDrawer(null);
     if (!desktopInPane || !pulse) {
       if (simple) setSimplePanelOpen(true);
@@ -126,8 +126,8 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     }
     if (pulse) setComputerPulse(count => count + 1);
     requestAnimationFrame(() => document.getElementById(desktopInPane && pulse ? 'screen' : 'computer')?.scrollIntoView({block: 'nearest'}));
-  };
-  const openAgentSettings = (section: AgentSection = 'edit', nextOpener?: Element | null) => {
+  }, [desktopInPane, simple]);
+  const openAgentSettings = useCallback((section: AgentSection = 'edit', nextOpener?: Element | null) => {
     if (!shell.chat) {
       if (simple) setSimplePanelOpen(true);
       else setPanel('panel-shown');
@@ -138,11 +138,19 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     if (cur && cur !== document.body && !document.getElementById('agent-settings')?.contains(cur)) opener.current = cur;
     setAgentSection(section);
     setDrawer('agent-settings');
-  };
-  const toggleAgentSettings = (nextOpener?: Element | null) => {
-    if (drawer === 'agent-settings') { close(true); return; }
+  }, [shell.chat, simple]);
+  const toggleAgentSettings = useCallback((nextOpener?: Element | null) => {
+    if (drawerRef.current === 'agent-settings') { close(true); return; }
     openAgentSettings('edit', nextOpener);
-  };
+  }, [close, openAgentSettings]);
+  const handleShowPanel = useCallback(() => {
+    if (simple) setSimplePanelOpen(true);
+    else setPanel('panel-shown');
+  }, [simple]);
+  const handleHidePanel = useCallback(() => {
+    if (simple) setSimplePanelOpen(false);
+    else setPanel('panel-hidden');
+  }, [simple]);
   const skillUpdates = usePanelEvents({chatEnabled: shell.chat, drawerRef, opener, pendingBotActionRef, setAgentSection, setDrawer, setManageOpen, openComputer});
   useChatCommands({shell, member, simple, phone, menuFolds, filesAvailable, commandPages, opener, openFiles, openComputer, crumbList, setAccountPage, setDrawer});
 
@@ -159,7 +167,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const showComputer = filesAvailable || showComputerFallback;
   const fallbackComputerTitle = desktop.locked_down ? 'Cloud computer unavailable'
     : !desktop.configured ? 'Cloud computer not set up' : 'Cloud computer';
-  const computerChip = filesAvailable
+  const computerChip = useMemo(() => filesAvailable
     ? <ComputerChip csrf={csrf} hidden={companyPage} onOpen={() => openComputer(canOpenDesktop)}/>
     : showComputerFallback
       ? <span className="computer-chip-place">
@@ -172,15 +180,59 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
             <span className="computer-chip-text" aria-hidden="true">Computer</span>
           </button>
         </span>
-      : null;
+      : null, [filesAvailable, csrf, companyPage, openComputer, canOpenDesktop, showComputerFallback, fallbackComputerTitle]);
   // Owner, 2026-11-14: with a mouse the strip stays beside split panes, so split panes keep
   // the float and drop the top bar too; a touch screen, whose rail is a sheet, and a popped-out pane keep both.
   const fineHover = useMediaQuery(FINE_HOVER_QUERY);
   const splitTopBar = !!(panes.shown.length && shell.chat) && (!!panes.popout || !fineHover);
+  const splitRail = Boolean(panes.shown.length && shell.chat && !panes.popout);
+  const popout = Boolean(panes.popout && shell.chat);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (splitTopBar) root.setAttribute('data-split-top-bar', ''); else root.removeAttribute('data-split-top-bar');
+    if (!shell.chat) root.setAttribute('data-chat-disabled', ''); else root.removeAttribute('data-chat-disabled');
+    if (splitRail) root.setAttribute('data-split-rail', ''); else root.removeAttribute('data-split-rail');
+    if (popout) root.setAttribute('data-popout', ''); else root.removeAttribute('data-popout');
+  }, [splitTopBar, shell.chat, splitRail, popout]);
+  useLayoutEffect(() => () => {
+    const root = document.documentElement;
+    root.removeAttribute('data-split-top-bar');
+    root.removeAttribute('data-chat-disabled');
+    root.removeAttribute('data-split-rail');
+    root.removeAttribute('data-popout');
+  }, []);
   const headerControls = phone || roomOpen || assistantOpen || splitTopBar;
-  const statusPills = <StatusPills onOpen={kind => { if (kind === 'app') open('apps'); else { open('account'); setAccountPage(reachPage(kind)); } }}/>;
+  const statusPills = useMemo(() => <StatusPills onOpen={kind => { if (kind === 'app') open('apps'); else { open('account'); setAccountPage(reachPage(kind)); } }}/>, [open]);
+  const appStyle = useMemo(() => (panes.shown.length && shell.chat) || panelWidth ? {
+    ...(panes.shown.length && shell.chat ? {['--pane-columns' as string]: panes.paneColumns} : {}),
+    ...(panelWidth ? {['--panel-w' as string]: `${panelWidth}px`} : {}),
+  } : undefined, [panes.shown.length, shell.chat, panes.paneColumns, panelWidth]);
+  const paneChoices = useMemo(() => ({activity: Boolean(shell.activity), files: filesAvailable, desktop: Boolean(member && desktop.configured && !desktop.locked_down), member: Boolean(member),
+    rooms: ((snapshots.rooms as {rooms?: {id: string; name: string; joined?: boolean}[]} | undefined)?.rooms || []).filter(room => room.joined).map(room => ({id: room.id, name: room.name}))}),
+    [shell.activity, filesAvailable, member, desktop.configured, desktop.locked_down, snapshots.rooms]);
 
   const companyPages = useMemo(() => buildCompanyPages(shell, companyTabs, railTabs, setTab, open), [shell, companyTabs, railTabs, setTab, open]);
+  const handleAbout = useCallback(() => {
+    const active = document.activeElement;
+    opener.current = active && active !== document.body ? active : null;
+    setAccountPage('help');
+    setDrawer('account');
+  }, []);
+  const handleOpenAccount = useCallback((page: AccountPage | null) => {
+    if (!page) { open('account'); return; }
+    opener.current = document.getElementById('account-button');
+    setAccountPage(page);
+    setDrawer('account');
+  }, [open]);
+  const accountMenuPages = useMemo(() => extensionPages().filter(page => page.menu).map(page => ({id: page.id, name: page.name})), []);
+  const accountMenu = useMemo(() => <AccountMenu name={shownName} email={data.account.email} logoutUrl={data.account.logout_url} privacyUrl={data.account.privacy_url} csrf={csrf}
+    pages={accountMenuPages} onOpen={handleOpenAccount}/>, [shownName, data.account.email, data.account.logout_url, data.account.privacy_url, csrf, accountMenuPages, handleOpenAccount]);
+  const handleAlerts = useCallback(() => open('alerts'), [open]);
+  const handleActivity = useCallback(() => open('activity'), [open]);
+  const phoneAccount = useMemo(() => ({name, csrf, logoutUrl: data.account.logout_url,
+    // The role text already names Activity viewer when the member holds it.
+    detail: [organization, member?.role, shell.activity && !/activity viewer/i.test(member?.role || '') && 'Activity viewer'].filter(Boolean).join(' · ') || data.account.email}),
+    [name, csrf, data.account.logout_url, organization, member?.role, shell.activity, data.account.email]);
   return <>
     {serviceUnavailable && <div id="service-disconnected" className="service-disconnected" role="alert">
       <strong>Server connection lost.</strong>
@@ -189,40 +241,34 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     </div>}
     {member && data.announcements && <Announcements key={data.announcements.context} config={data.announcements} csrf={options.csrf}/>}
     <UpdateNotices/>
-    <TopBar onAbout={member ? () => { opener.current = document.activeElement; setAccountPage('help'); setDrawer('account'); } : undefined} organization={organization} logoUrl={member?.logo_url} lost={serviceUnavailable} rooms={Boolean(shell.rooms)}
+    <TopBar onAbout={member ? handleAbout : undefined} organization={organization} logoUrl={member?.logo_url} lost={serviceUnavailable} rooms={Boolean(shell.rooms)}
       computer={showComputer && (phone || !shell.chat) ? computerChip : undefined}
       companyPages={companyPages}
-      account={<AccountMenu name={shownName} email={data.account.email} logoutUrl={data.account.logout_url} privacyUrl={data.account.privacy_url} csrf={csrf}
-        pages={extensionPages().filter(page => page.menu).map(page => ({id: page.id, name: page.name}))}
-        onOpen={page => { if (!page) { open('account'); return; } opener.current = document.getElementById('account-button'); setAccountPage(page); setDrawer('account'); }}/>}/>
-    <div className={'app' + (simple ? simplePanelOpen ? ' panel-shown' : ' panel-hidden' : panel ? ' ' + panel : '') + (drawer ? ' drawer-open' : '') + (!shell.chat ? ' chat-disabled' : '') + (panes.shown.length && shell.chat ? ' split' : '') + (desktopInPane ? ' desktop-in-pane' : '') + (splitTopBar ? ' split-top-bar' : '') + (panes.popout && shell.chat ? ' popout' : '') + (filesRail ? ' files-view' : '')} id="app"
-      style={(panes.shown.length && shell.chat) || panelWidth ? {
-        ...(panes.shown.length && shell.chat ? {['--pane-columns' as string]: panes.paneColumns} : {}),
-        ...(panelWidth ? {['--panel-w' as string]: `${panelWidth}px`} : {}),
-      } : undefined}>
+      account={accountMenu}/>
+    <div className={'app' + (simple ? simplePanelOpen ? ' panel-shown' : ' panel-hidden' : panel ? ' ' + panel : '') + (!shell.chat ? ' chat-disabled' : '') + (panes.shown.length && shell.chat ? ' split' : '') + (desktopInPane ? ' desktop-in-pane' : '') + (splitTopBar ? ' split-top-bar' : '') + (panes.popout && shell.chat ? ' popout' : '') + (filesRail ? ' files-view' : '')} id="app"
+      style={appStyle}>
       <NavigationRail shell={shell} member={member} csrf={csrf} simple={simple} phone={phone} menuFolds={menuFolds}
         railView={railView} filesAvailable={filesAvailable} filesRail={filesRail} splitFold={splitFold}
-        roomOpen={roomOpen} assistantOpen={assistantOpen} drawer={drawer} tab={tab}
+        roomOpen={roomOpen} assistantOpen={assistantOpen} drawer={drawer === 'agent-settings' ? null : drawer} tab={tab}
         companyTabs={companyTabs} companyTab={companyTab} peopleTabs={peopleTabs} peoplePage={peoplePage}
         railTabs={railTabs} drawers={drawers} rails={rails} alertUnread={alertUnread}
         onOpen={open} onToggleDrawer={toggleDrawer} onClose={close} onSetTab={setTab} onOpenFiles={openFiles}/>
       <ChatStage shell={shell} member={member} organization={organization} phone={phone} simple={simple}
-        agentSettingsOpen={drawer === 'agent-settings'} roomOpen={roomOpen} assistantOpen={assistantOpen}
+        agentSettingsOpen={drawer === 'agent-settings'} drawerOpen={Boolean(drawer)} roomOpen={roomOpen} assistantOpen={assistantOpen}
         extensionAssistantOpen={extensionAssistantOpen}
         headerControls={headerControls} showComputer={showComputer} computerChip={computerChip}
         skillUpdates={skillUpdates}
         statusPills={statusPills} approvalRoutes={approvalRoutes} rails={rails}
-        onShowPanel={() => simple ? setSimplePanelOpen(true) : setPanel('panel-shown')}
+        onShowPanel={handleShowPanel}
         onOpenAgentSettings={openAgentSettings} onToggleAgentSettings={toggleAgentSettings}/>
-      {shell.chat && <Panes state={panes} csrf={csrf} choices={{activity: Boolean(shell.activity), files: filesAvailable, desktop: Boolean(member && desktop.configured && !desktop.locked_down), member: Boolean(member),
-        rooms: ((snapshots.rooms as {rooms?: {id: string; name: string; joined?: boolean}[]} | undefined)?.rooms || []).filter(room => room.joined).map(room => ({id: room.id, name: room.name}))}}/>}
+      {shell.chat && <Panes state={panes} csrf={csrf} choices={paneChoices}/>}
       <SidePanel data={data} csrf={csrf}
         panelWidth={panelWidth} onResizePanel={setPanelWidth} expanded={expanded} onSetExpanded={setExpanded}
         computerPulse={computerPulse}
         manageOpen={manageOpen} onSetManageOpen={setManageOpen} assistantsOn={assistantsOn}
         assistantOpen={assistantOpen} assistantView={assistantView} onSetAssistantView={setAssistantView}
         roomOpen={roomOpen} extensionAssistantOpen={extensionAssistantOpen} skillUpdates={skillUpdates}
-        onOpenAgentSettings={openAgentSettings} onHidePanel={() => simple ? setSimplePanelOpen(false) : setPanel('panel-hidden')}/>
+        onOpenAgentSettings={openAgentSettings} onHidePanel={handleHidePanel}/>
       <AppDrawers data={data} csrf={csrf} drawer={drawer} tab={tab} accountPage={accountPage}
         agentSection={agentSection} assistantBot={assistantBot} skillUpdates={skillUpdates}
         peopleTabs={peopleTabs} peoplePage={peoplePage} shownTabs={shownTabs} railTabs={railTabs}
@@ -231,11 +277,9 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         onClose={close} onUnreadChange={setAlertUnread}/>
       <dialog id="mobile-navigation" aria-label="Navigation"></dialog>
     </div>
-    <PhoneTabs alerts={Boolean(shell.alerts && member)} unread={alertUnread} onAlerts={() => open('alerts')}
-      activity={Boolean(shell.activity)} onActivity={() => open('activity')}
-      account={{name, csrf, logoutUrl: data.account.logout_url,
-        // The role text already names Activity viewer when the member holds it.
-        detail: [organization, member?.role, shell.activity && !/activity viewer/i.test(member?.role || '') && 'Activity viewer'].filter(Boolean).join(' · ') || data.account.email}}/>
+    <PhoneTabs alerts={Boolean(shell.alerts && member)} unread={alertUnread} onAlerts={handleAlerts}
+      activity={Boolean(shell.activity)} onActivity={handleActivity}
+      account={phoneAccount}/>
     <AboutDialog about={data.about}/>
     <div id="session-recovery-view"></div>
     <div id="session-warning-view"></div>

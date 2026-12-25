@@ -45,8 +45,10 @@ export function PersonalSkills({bot, botOwned, actions, knownSelection}: {
   };
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState<{text: string; error: boolean} | null>(null);
-  const [modalOpen, setModalOpen] = useState(() => typeof document !== 'undefined' && !document.getElementById('agent-settings')?.hidden);
+  const inPane = !!draft && !!slot;
+  const [modalOpen, setModalOpen] = useState(false);
   useEffect(() => {
+    if (!inPane) { setModalOpen(false); return; }
     const modal = document.getElementById('agent-settings');
     if (!modal || typeof MutationObserver === 'undefined') return;
     const sync = () => setModalOpen(!modal.hidden);
@@ -54,7 +56,7 @@ export function PersonalSkills({bot, botOwned, actions, knownSelection}: {
     const observer = new MutationObserver(sync);
     observer.observe(modal, {attributes: true, attributeFilter: ['hidden']});
     return () => observer.disconnect();
-  }, []);
+  }, [inPane]);
   const epoch = useRef(0), currentBot = useRef(bot);
   currentBot.current = bot;
   const heading = useId();
@@ -179,7 +181,6 @@ export function PersonalSkills({bot, botOwned, actions, knownSelection}: {
     });
   }
 
-  const inPane = !!draft && !!slot;
   const form = draft && <SkillForm draft={draft} busy={busy === 'save'} offerUse={botOwned && !!bot} onChange={setDraftState} onSave={save}
     onCancel={() => {openDraft(null); setNote(null);}}/>;
   const noteLine = note?.text && <p className={'skill-note' + (note.error ? ' error' : '')} role={note.error ? 'alert' : 'status'}>{note.text}</p>;

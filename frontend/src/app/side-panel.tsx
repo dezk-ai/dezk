@@ -1,5 +1,5 @@
 /* Right side panel: resizable splitter, tab indicator, cloud computer screen, room and assistant panes. */
-import {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {memo, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {Bootstrap} from '../app-types';
 import type {PanelView} from '../assistant-about';
 import {CloudComputer, LOCKED_DESKTOP} from '../computers';
@@ -157,7 +157,7 @@ export type SidePanelProps = {
   onHidePanel: () => void;
 };
 
-export function SidePanel({
+export const SidePanel = memo(function SidePanel({
   data, csrf, panelWidth, onResizePanel, expanded, onSetExpanded, computerPulse,
   manageOpen, onSetManageOpen, assistantsOn, assistantOpen, assistantView, onSetAssistantView,
   roomOpen, extensionAssistantOpen = false, skillUpdates, onOpenAgentSettings, onHidePanel,
@@ -233,4 +233,4 @@ export function SidePanel({
         hidden={!assistantOpen || assistantView !== 'skills'}></section>
     </>}
   </aside>;
-}
+});

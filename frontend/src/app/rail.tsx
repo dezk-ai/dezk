@@ -1,5 +1,5 @@
 /* Left navigation rail: icon strip, active indicator, agent/room/file lists, menu, and Simple-mode Advanced menu. */
-import {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {memo, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {Bootstrap} from '../app-types';
 import {SharedApps} from '../bots';
@@ -184,7 +184,7 @@ export type NavigationRailProps = {
   onOpenFiles: () => void;
 };
 
-export function NavigationRail({
+export const NavigationRail = memo(function NavigationRail({
   shell, member, csrf, simple, phone, menuFolds, railView, filesAvailable, filesRail, splitFold,
   roomOpen, assistantOpen, drawer, tab, companyTabs, companyTab, peopleTabs, peoplePage,
   railTabs, drawers, rails, alertUnread, onOpen, onToggleDrawer, onClose, onSetTab, onOpenFiles,
@@ -307,4 +307,4 @@ export function NavigationRail({
         </div>, document.body)}
     </div>
   </aside>;
-}
+});

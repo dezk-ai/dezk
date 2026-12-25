@@ -288,7 +288,7 @@ code{font-family:var(--mono);font-size:0.75rem;background:var(--surface);padding
 .thread:has(.react-history){overflow:hidden;gap:8px}
 #chat-history.react-history{flex:1;min-height:0;position:relative;gap:8px}
 .history-scroll{flex:1;min-height:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain}
-.app.drawer-open .history-scroll{scrollbar-width:none}.app.drawer-open .history-scroll::-webkit-scrollbar{display:none}
+.drawer-open .history-scroll{scrollbar-width:none}.drawer-open .history-scroll::-webkit-scrollbar{display:none}
 .history-start{min-height:44px;display:grid;place-items:center;flex-shrink:0}
 .history-older{align-self:center;flex-shrink:0;min-height:44px}
 /* The owner (2026-11-17): Jump to latest stands out in the highlight colour. */
@@ -1240,7 +1240,7 @@ html:not([data-rail-rooms="collapsed"]) .room-rail{min-height:min(96px,15vh)}
 /* ADR 0178: a pane popped out to its own window fills it. */
 #app.popout{grid-template-columns:minmax(0,1fr)!important}
 #app.popout>.rail,#app.popout>main,#app.popout>.panel{display:none}
-body:has(#app.popout) .console-top{display:none}
+html[data-popout] .console-top{display:none}
 /* A pop-out window has no top bar, so its pane reaches the window bottom (owner, 2026-10-20). */
 #app.popout{height:calc(100vh - var(--tabs-h));height:calc(100dvh - var(--tabs-h))}
 .pane-columns.pane-popout{border:0;height:100%}

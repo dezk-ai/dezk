@@ -43,7 +43,7 @@ export function Rail({data, open, onOpen, onPrefetch}: {data: RoomsSnapshot; ope
       <button type="button" className="secondary small-button" onClick={() => onOpen({kind: 'new'})}>Create new room</button>
     </div>}
     <ul id="room-list" className="bot-list room-list" aria-label="Your rooms" hidden={empty}>
-      {mine.map(room => <li key={room.id} className="bot-rail-row">
+      {mine.map(room => <li key={room.id} className="bot-rail-row" data-current={open?.kind === 'room' && open.id === room.id ? 'true' : undefined}>
         <button className={'bot-item' + (open?.kind === 'room' && open.id === room.id ? ' active' : '')} type="button" data-room={room.id}
           aria-pressed={open?.kind === 'room' && open.id === room.id}
           onPointerEnter={event => {
@@ -58,7 +58,7 @@ export function Rail({data, open, onOpen, onPrefetch}: {data: RoomsSnapshot; ope
           <span className="bot-text"><span className="bot-name"><span className="bot-title">{room.name}</span></span>
             <span className="bot-preview">{room.members.length} {room.members.length === 1 ? 'person' : 'people'}{accepted(room) ? ` · ${accepted(room)} agent${accepted(room) === 1 ? '' : 's'}` : ''}</span></span>
         </button></li>)}
-      {joinable.length > 0 && <li className="bot-rail-row">
+      {joinable.length > 0 && <li className="bot-rail-row" data-current={open?.kind === 'browse' ? 'true' : undefined}>
         <button className={'bot-item room-browse' + (open?.kind === 'browse' ? ' active' : '')} type="button" aria-pressed={open?.kind === 'browse'} onClick={() => onOpen({kind: 'browse'})}
           aria-label={`Join a room · ${joinable.length} open in your company`} data-rail-tooltip="Join a room">
           <span className="bot-text"><span className="bot-name"><span className="bot-title muted">Join a room…</span></span>

@@ -1,5 +1,5 @@
 /* Main chat column: header, agent float, conversation thread, starters, composer host, and assistant/room hosts. */
-import type {ReactNode} from 'react';
+import {memo, type ReactNode} from 'react';
 import {AgentPill} from '../agent-pill';
 import type {Bootstrap} from '../app-types';
 import {GETTING_STARTED_GREETING, GETTING_STARTED_TOPICS, isGettingStarted} from '../bot-presets';
@@ -45,6 +45,7 @@ export type ChatStageProps = {
   phone: boolean;
   simple: boolean;
   agentSettingsOpen: boolean;
+  drawerOpen: boolean;
   roomOpen: boolean;
   assistantOpen: boolean;
   extensionAssistantOpen?: boolean;
@@ -60,8 +61,8 @@ export type ChatStageProps = {
   onToggleAgentSettings: (nextOpener?: Element | null) => void;
 };
 
-export function ChatStage({
-  shell, member, organization, phone, simple, agentSettingsOpen, roomOpen, assistantOpen, extensionAssistantOpen = false,
+export const ChatStage = memo(function ChatStage({
+  shell, member, organization, phone, simple, agentSettingsOpen, drawerOpen, roomOpen, assistantOpen, extensionAssistantOpen = false,
   headerControls, showComputer, computerChip, skillUpdates, statusPills, approvalRoutes, rails,
   onShowPanel, onOpenAgentSettings, onToggleAgentSettings,
 }: ChatStageProps) {
@@ -109,7 +110,7 @@ export function ChatStage({
     </AgentPill>}
     {shell.chat && !phone && !headerControls && <span className="new-chat-float"><NewChatButton/></span>}
     {member && phone && statusPills}
-    <section id="bots" className="thread" data-chat-enabled={shell.chat ? 'true' : 'false'} aria-label="Conversation">
+    <section id="bots" className={'thread' + (drawerOpen ? ' drawer-open' : '')} data-chat-enabled={shell.chat ? 'true' : 'false'} aria-label="Conversation">
       {shell.chat ? <>
         <div id="chat-history" aria-live="polite"></div>
         {shell.assistant_bots && <div id="assistant-bot-side"></div>}
@@ -135,4 +136,4 @@ export function ChatStage({
     {shell.rooms && <div id="room-main" className="room-main-column" hidden></div>}
     <footer className="visually-hidden">Your computer is shared with your agents. Desktop access and agent work take turns.</footer>
   </main>;
-}
+});
