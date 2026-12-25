@@ -133,11 +133,14 @@ test('stream phase transitions are strictly epoch-guarded across conversation sw
   expect(isStreamResubscribing(s)).toBe(false);
   expect(s.stream.phase).toBe('stopped');
 
-  // Opening a new conversation bumps epoch and ignores stale events from epoch1.
+  // Opening a new conversation bumps epoch, keeps in-flight reconciling until finally, and ignores stale events from epoch1.
   s = chatMachineReducer(s, {type: 'CONVERSATION_OPEN_START'});
   expect(s.epoch).toBe(2);
   expect(isEpochActive(s, epoch1)).toBe(false);
-  expect(s.stream).toEqual({phase: 'idle', epoch: 2, failures: 0, reconciling: false, resubscribing: false});
+  expect(s.stream).toEqual({phase: 'idle', epoch: 2, failures: 0, reconciling: true, resubscribing: false});
+  // The original reconcile's finally clears reconciling even after epoch changed.
+  s = chatMachineReducer(s, {type: 'STREAM_RECONCILE_END', epoch: epoch1});
+  expect(isStreamReconciling(s)).toBe(false);
 
   expect(chatMachineReducer(s, {type: 'STREAM_STREAMING', epoch: epoch1})).toBe(s);
   expect(chatMachineReducer(s, {type: 'STREAM_BACKOFF', epoch: epoch1, failures: 5})).toBe(s);

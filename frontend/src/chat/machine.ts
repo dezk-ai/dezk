@@ -143,7 +143,8 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
       return {
         ...state,
         epoch,
-        stream: {phase: 'idle', epoch, failures: 0, reconciling: false, resubscribing: false},
+        // Preserve in-flight reconciling guard across conversation switches until its finally runs.
+        stream: {phase: 'idle', epoch, failures: 0, reconciling: state.stream.reconciling, resubscribing: false},
         // Foreground admission wait ends on conversation switch; admittingRequests keeps
         // in-flight request IDs so returning shows them as still sending.
         submission: {
@@ -247,7 +248,7 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
       };
     }
     case 'STREAM_RECONCILE_END':
-      if (event.epoch !== state.epoch) return state;
+      if (!state.stream.reconciling) return state;
       return {
         ...state,
         stream: {
