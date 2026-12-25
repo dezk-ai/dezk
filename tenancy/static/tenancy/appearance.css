@@ -1288,34 +1288,98 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   .app > .chat #chat-status { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 }
 
-/* ADR 0178, Console v2 navigation: a company page is a pane beside the rail, not a cover over it.
- * One compact row names where you are (Company › page) and, on Admin, carries the page's tabs on its right.
- * Tabs are small outlined buttons with the selected one in the running colour. Phones keep full pages. */
+/* Embedded company pages (Admin, People, Activity, Shared, extensions):
+ * unapologetically native & flush inside the main focal container beside the left rail,
+ * no pop-up frame/shadow/scrim, centered navigation bar with Back to chat + Close button. */
+.drawer.page {
+  display: flex; flex-direction: column; overflow: hidden; padding: 0;
+  scrollbar-gutter: auto;
+  background: var(--bg); color: var(--text); box-shadow: none;
+}
+.drawer.page[hidden] { display: none !important; }
+.drawer.page > .page-nav-bar {
+  display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: 12px;
+  flex: none; width: 100%; max-width: none; min-height: 52px; padding: 8px 16px; margin: 0;
+  border-bottom: 1px solid var(--line); background: var(--bg); box-sizing: border-box;
+}
+.drawer.page > .page-nav-bar .page-back {
+  justify-self: start; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 32px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: transparent; color: var(--text); font-size: 0.8125rem; font-weight: 500;
+  white-space: nowrap; cursor: pointer;
+}
+.drawer.page > .page-nav-bar .page-back:hover { background: var(--surface-hover); }
+.drawer.page > .page-nav-bar .page-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.drawer.page > .page-nav-bar .page-nav-title {
+  margin: 0; font-size: 0.9375rem; font-weight: 600; text-align: center;
+  color: var(--text); white-space: nowrap;
+}
+.drawer.page > .page-nav-bar .page-close {
+  justify-self: end; display: inline-grid; place-items: center;
+  width: 32px; height: 32px; min-width: 32px; min-height: 32px;
+  padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.drawer.page > .page-nav-bar .page-close:hover { background: var(--surface-hover); color: var(--text); }
+.drawer.page > .page-nav-bar .page-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.drawer.page > .page-nav-bar .page-centered-tabs {
+  display: flex; align-items: center; justify-content: flex-start; gap: 4px;
+  max-width: 100%; min-width: 0; margin: 0; padding: 2px; border: 0; overflow-x: auto;
+  scrollbar-width: thin;
+}
+.drawer.page > .page-nav-bar .page-centered-tabs .tab {
+  flex: none; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 30px; padding: 4px 11px; border: 1px solid transparent; border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 0.8125rem; font-weight: 500;
+  white-space: nowrap; cursor: pointer; box-shadow: none;
+}
+.drawer.page > .page-nav-bar .page-centered-tabs .tab:hover { background: var(--surface-hover); color: var(--text); }
+.drawer.page > .page-nav-bar .page-centered-tabs .tab.active,
+.drawer.page > .page-nav-bar .page-centered-tabs .tab[aria-selected="true"] {
+  border-color: var(--line); background: var(--surface-active); color: var(--text); box-shadow: none;
+}
+.drawer.page > .page-nav-bar .page-centered-tabs .setup-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px; padding: 0 5px; line-height: 1; font-variant-numeric: tabular-nums;
+}
+.drawer.page > .page-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  scrollbar-gutter: stable;
+  padding: 20px 24px 36px; margin: 0; max-width: none; box-sizing: border-box;
+}
+.drawer.page > .page-body > .admin-main,
+.drawer.page > .page-body > #activity-view,
+.drawer.page > .page-body > .page-simple-links,
+.drawer.page > .page-body > .shared-gallery {
+  width: 100%; max-width: 980px; margin-left: auto; margin-right: auto; box-sizing: border-box;
+}
+.drawer.page.page-wide > .page-body > #activity-view,
+.drawer.page.page-wide > .page-body > [id$="-view"] {
+  max-width: 1280px; margin-left: auto; margin-right: auto;
+}
+.drawer.page .admin-page-head { margin-bottom: 16px; }
+.drawer.page .admin-page-head h3 { margin: 0; font-size: 1.125rem; font-weight: 600; color: var(--text); }
+.drawer.page .admin-page-head h3:focus { outline: none; }
+.drawer.page .page-simple-links { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.drawer.page .simple-company-pages { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.drawer.page .tab-panel > .model-access-help { margin-bottom: 14px; }
+.drawer.page .admin-skills-manage { margin: 0 0 12px; }
 @media (min-width: 701px) {
-  .drawer.page { top: calc(var(--chrome-top) + 8px); left: calc(var(--rail-col, 256px) + 16px); right: 8px; bottom: 8px;
-    width: auto; border: 1px solid var(--line); background: var(--panel); padding-bottom: 24px; }
-  .drawer.page > * { max-width: none; margin-left: 0; margin-right: 0; padding-left: 14px; padding-right: 14px; }
-  .drawer.page > .drawer-head { min-height: 40px; margin: 0; padding: 4px 14px; gap: 8px; border-bottom: 1px solid var(--line); background: var(--panel); }
-  .drawer.page > .drawer-head h2 { font-size: 0.8125rem; font-weight: 600; }
-  .drawer.page .breadcrumb { gap: 6px; font-size: 0.75rem; }
-  .drawer.page .page-back { padding: 3px 8px; font-size: 0.75rem; }
-  .drawer.page .tabs { gap: 4px; border-bottom: 0; }
-  .drawer.page .tab { padding: 3px 10px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 0.75rem; font-weight: 400; }
-  .drawer.page .tab.active, .drawer.page .tab[aria-selected="true"] { border-color: var(--run); color: var(--run); box-shadow: none; }
-  /* Admin: the tab row sits on the breadcrumb row. */
-  /* The owner (2026-11-02): the breadcrumb keeps its one line; the tab row takes the rest and scrolls sideways. */
-  #settings.drawer.page { display: grid; grid-template-columns: 16rem minmax(0, 1fr); align-content: start; scrollbar-gutter: stable; }
-  #settings.drawer.page > .drawer-head { min-width: 0; overflow: hidden; }
-  #settings.drawer.page > .drawer-head .breadcrumb { flex-wrap: nowrap; white-space: nowrap; min-width: 0; overflow: hidden; }
-  #settings.drawer.page > .drawer-head .crumb { overflow: hidden; text-overflow: ellipsis; }
-  #settings.drawer.page > * { grid-column: 1 / -1; }
-  #settings.drawer.page > .drawer-head { grid-row: 1; grid-column: 1; border-bottom: 1px solid var(--line); }
-  #settings.drawer.page > .tabs { position: sticky; top: 0; z-index: 3; grid-row: 1; grid-column: 2; align-self: stretch; align-items: center;
-    margin: 0; padding: 4px 14px 4px 0; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .drawer.page {
+    top: var(--chrome-top); left: var(--rail-w, calc(var(--rail-col, 256px) + 8px)); right: 0; bottom: 0;
+    width: auto; border: 0; border-left: 1px solid var(--line); border-radius: 0;
+    background: var(--bg); box-shadow: none; z-index: 37;
+  }
   .drawer.page .activity-switch button { padding: 3px 10px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 0.75rem; font-weight: 400; }
   .drawer.page .activity-switch button[aria-pressed="true"] { border-color: var(--run); color: var(--run); }
-  #settings.drawer.page > .tabs > .tab { align-self: center; min-height: 0; height: 26px; padding: 0 10px; }
-  #settings.drawer.page > .tab-panel { padding-top: 16px; }
+}
+@media (max-width: 700px) {
+  .drawer.page > .page-nav-bar {
+    grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 8px 10px;
+  }
+  .drawer.page > .page-nav-bar .page-back,
+  .drawer.page > .page-nav-bar .page-close { min-height: 44px; min-width: 44px; }
+  .drawer.page > .page-nav-bar .page-centered-tabs .tab { min-height: 40px; padding: 6px 12px; }
+  .drawer.page > .page-body { padding: 14px 14px 28px; }
 }
 
 /* ADR 0178, Console v2 fidelity D: the motion the agreed design shows, and compact activity lanes.
@@ -1356,7 +1420,7 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
 /* A room or the administrative assistant owns the main column, so the bot chat's run strip,
  * its reads line and the computer's caption and buttons do not show there. */
 .panel-cap-room { display: none; }
-body.room-open .panel-top .panel-cap-computer, body.room-open #expand-screen, body.room-open #open-settings { display: none; }
+body.room-open .panel-top .panel-cap-computer, body.room-open #expand-screen { display: none; }
 body.room-open .panel-top .panel-cap-room { display: inline; }
 body.room-open .run-strip, body.room-open .composer-line,
 body:is(.assistant-open) :is(.run-strip, .composer-line) { display: none; }
@@ -1468,7 +1532,7 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
 .room-pane-icon svg { display: block; }
 /* A folder file is one row: its kind badge, its name, then its size, author and time under the name. */
 .room-panel .room-folder li.room-file-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; row-gap: 0; padding: 3px 0; }
-.room-panel .room-folder li.room-file-row > :not(.room-file-badge, .room-file, .room-file-meta) { grid-column: 1 / -1; }
+.room-panel .room-folder li.room-file-row > .file-card { grid-column: 1 / -1; }
 .room-file-badge { grid-row: span 2; display: inline-grid; place-items: center; min-width: 34px; height: 28px; padding: 0 4px; border-radius: 4px;
   font-family: var(--mono); font-size: 0.625rem; font-weight: 600; letter-spacing: 0.04em;
   background: var(--bot-bg); color: var(--bot-fg); border: 1px solid color-mix(in srgb, var(--bot-fg) 35%, var(--bot-bg)); }
@@ -1514,8 +1578,8 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
       display: none !important; }
   }
   #app.split:not(.popout) .mobile-navigation-control { display: inline-grid; flex-shrink: 0; }
-  html[data-split-rail] #mobile-navigation { margin: 0; width: min(340px, calc(100vw - 32px)); height: 100dvh; }
-  html[data-split-rail] #mobile-navigation .rail { display: flex; height: 100%; }
+  html[data-split-app] #mobile-navigation { margin: 0; width: min(340px, calc(100vw - 32px)); height: 100dvh; }
+  html[data-split-app] #mobile-navigation .rail { display: flex; height: 100%; }
 }
 
 /* The Activity view switch shows its pressed view at every width, and presence keeps its gap. */
@@ -1626,7 +1690,7 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
     display: flex; flex-direction: column; align-items: center; gap: 4px; position: absolute; left: 0; top: 0; bottom: 0; width: 48px;
     padding: 6px 0; box-sizing: border-box; background: var(--bg); border-right: 1px solid var(--line); }
   .rail-strip-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; color: var(--muted); }
-  .rail-strip-button:hover { color: var(--text); background: transparent; filter: none; }
+  .rail-strip-button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); filter: none; }
   .rail-strip-button[aria-pressed="true"],
   .rail-strip-button[aria-current="page"] { color: var(--text); box-shadow: inset 2px 0 0 var(--run); }
   .rail-strip-spacer { flex: 1; }
@@ -2725,6 +2789,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 .connector > details[open] > summary { border-bottom: 1px solid var(--line); }
 .connector-tile { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--line); background: var(--surface); font-size: 0.75rem; font-weight: 600; }
 .connector-name { margin: 0; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+.connector[data-has-action] .connector-status { grid-row: 2; grid-column: 2 / -1; white-space: normal; }
 .connector-status { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; color: var(--muted); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
 /* The owner (2026-11-05): a state differs by colour and by shape, so it also reads without colour vision: a filled
  * green disc with a tick is connected, a hollow dashed disc with a dash is not, and a filled amber diamond with "!"
@@ -2792,6 +2857,9 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   /* Beside split panes only the Files view keeps a rail; folded, it is the strip too. */
   html[data-rail-list="collapsed"] #app.files-view.split:is(.split, .panel-hidden, .panel-shown):not(.popout) { --rail-col: 40px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--pane-columns); }
   html[data-rail-split] #app.split:is(.split, .panel-hidden, .panel-shown):not(.popout) { --rail-col: 40px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--pane-columns); }
+  html[data-rail-split] #app:not(.split):not(.popout) { --rail-col: 40px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--panel-w, 300px); }
+  html[data-rail-split] #app.panel-hidden:not(.split):not(.popout) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0px; }
+  html[data-interface-mode="simple"][data-rail-split] #app:not(.panel-shown):not(.split):not(.popout) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0px; }
   html[data-rail-split] #app.split:not(.popout) > .rail { display: flex; }
   html[data-rail-split] #app.split:not(.popout) .mobile-navigation-control { display: none; }
   html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail { padding-left: 47px; overflow: hidden; background: var(--bg); }
@@ -4372,15 +4440,15 @@ html:is([data-theme="dark"], [data-theme="light"]) .rail .bot-rail-row[data-acce
     grid-template-columns: minmax(16rem, max-content) minmax(0, 1fr);
   }
 }
-html:is([data-theme="dark"], [data-theme="light"]) .drawer.page .tab {
+html:is([data-theme="dark"], [data-theme="light"]) :is(.drawer.page .tab, #settings.drawer.page .tab-panel .tab) {
   border-color: transparent;
 }
-html:is([data-theme="dark"], [data-theme="light"]) .drawer.page .tab:hover {
+html:is([data-theme="dark"], [data-theme="light"]) :is(.drawer.page .tab, #settings.drawer.page .tab-panel .tab):hover {
   background: var(--surface-hover);
   color: var(--text);
 }
-html:is([data-theme="dark"], [data-theme="light"]) .drawer.page .tab.active,
-html:is([data-theme="dark"], [data-theme="light"]) .drawer.page .tab[aria-selected="true"] {
+html:is([data-theme="dark"], [data-theme="light"]) :is(.drawer.page .tab, #settings.drawer.page .tab-panel .tab).active,
+html:is([data-theme="dark"], [data-theme="light"]) :is(.drawer.page .tab, #settings.drawer.page .tab-panel .tab)[aria-selected="true"] {
   background: var(--surface-active);
   border-color: var(--line);
   color: var(--text);
@@ -4429,6 +4497,45 @@ html:is([data-theme="dark"], [data-theme="light"]) #account .account-action span
   color: var(--muted);
 }
 
+/* While a sidebar destination (Admin, People, Activity, Shared, Connections, Alerts, extensions) is active,
+ * clear selected styling on agents, rooms, assistants, and files rows so only that destination reads as selected. */
+.rail[data-destination-active="true"] :is(#bot-list, #room-list, .assistant-rail) .bot-rail-row[data-current="true"],
+html:is([data-theme="dark"], [data-theme="light"]) .rail[data-destination-active="true"] :is(#bot-list, #room-list, .assistant-rail) .bot-rail-row[data-current="true"],
+html:is([data-theme="dark"], [data-theme="light"]) .rail[data-destination-active="true"] .assistant-rail .bot-rail-row[data-accent][data-current="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+.rail[data-destination-active="true"] :is(#bot-list, #room-list, .assistant-rail) .bot-rail-row[data-current="true"]:hover,
+html:is([data-theme="dark"], [data-theme="light"]) .rail[data-destination-active="true"] :is(#bot-list, #room-list, .assistant-rail) .bot-rail-row[data-current="true"]:hover,
+html:is([data-theme="dark"], [data-theme="light"]) .rail[data-destination-active="true"] .assistant-rail .bot-rail-row[data-accent][data-current="true"]:hover {
+  background: var(--surface-hover);
+}
+.app > .rail[data-destination-active="true"] :is(#bot-list, #room-list, .assistant-rail) .bot-rail-row .bot-item.active {
+  background: transparent;
+  border-left-color: transparent;
+  font-weight: 400;
+}
+.app > .rail[data-destination-active="true"] :is(#bot-list, #room-list, .assistant-rail) .bot-rail-row .bot-item.active::before,
+.rail[data-destination-active="true"] .bot-rail-indicator {
+  display: none;
+}
+.rail[data-destination-active="true"] :is(#bot-list, #room-list, .assistant-rail) .bot-rail-row[data-current="true"]:not(:hover, :focus-within) .bot-row-actions:not([aria-expanded="true"]) {
+  opacity: 0;
+}
+.rail[data-destination-active="true"] .files-row.selected,
+html:is([data-theme="dark"], [data-theme="light"]) .rail[data-destination-active="true"] .files-row.selected {
+  background: transparent;
+  box-shadow: none;
+}
+html:is([data-theme="dark"], [data-theme="light"]) .files-row:focus-visible {
+  outline: 1px solid var(--text);
+  outline-offset: -1px;
+}
+html:is([data-theme="dark"], [data-theme="light"]) .alert-filter[aria-pressed=true] {
+  background: var(--surface-active);
+  border-color: var(--text);
+}
+
 /* Account settings modal: two-pane desktop dialog; drill-down phone sheet. */
 #app #scrim.scrim.modal-scrim { z-index: 55; transition: none; contain: strict; }
 #account.drawer.account-modal { z-index: 60; padding: 0; background: var(--panel); color: var(--text); border-color: var(--line); }
@@ -4436,7 +4543,7 @@ html:is([data-theme="dark"], [data-theme="light"]) #account .account-action span
 #account.account-modal > .account-modal-close { position: absolute; top: 14px; right: 16px; z-index: 6; display: grid; place-items: center; width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 1.25rem; line-height: 1; }
 #account.account-modal > .account-modal-close:hover { background: var(--surface-hover); color: var(--text); }
 #account.account-modal > .account-modal-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-:is(#account.account-modal, #agent-settings.agent-modal, #chat-bots.create-agent-modal) [data-quiet-focus]:focus-visible { outline: none !important; }
+:is(#settings.drawer.page, #account.account-modal, #agent-settings.agent-modal, #chat-bots.create-agent-modal) [data-quiet-focus]:focus-visible { outline: none !important; }
 #account.account-modal .account-list { display: flex; flex-direction: column; min-height: 0; }
 #account.account-modal .account-list[hidden], #account.account-modal .account-main[hidden] { display: none !important; }
 #account.account-modal .account-mobile-head { display: none; }
@@ -4620,11 +4727,11 @@ html:is([data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [da
 .ann-empty p, .ann-card-meta { margin: 0; }
 .ann-list { display: grid; gap: 10px; }
 .ann-card { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
-.ann-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 0.6875rem; font-weight: 600; }
-.ann-badge.ann-state-active { background: var(--success-tint); border-color: color-mix(in srgb, var(--success) 35%, var(--line)); color: var(--success); }
-.ann-badge:is(.ann-state-upcoming, .ann-tone-information) { background: var(--announcement-info-tint); border-color: color-mix(in srgb, var(--alert-info) 35%, var(--line)); color: var(--alert-info); }
-.ann-badge:is(.ann-state-cancelled, .ann-tone-critical) { background: var(--announcement-critical-tint); border-color: color-mix(in srgb, var(--alert-critical) 35%, var(--line)); color: var(--alert-critical); }
-.ann-badge.ann-tone-important { background: var(--announcement-important-tint); border-color: color-mix(in srgb, var(--alert-warning) 35%, var(--line)); color: var(--alert-warning); }
+.ann-badge { display: inline-flex; align-items: center; padding: 0; border-radius: 0; border: 0; background: transparent; color: var(--muted); font-size: 0.75rem; font-weight: 500; }
+.ann-badge.ann-state-active { color: var(--success); font-weight: 600; }
+.ann-badge:is(.ann-state-upcoming, .ann-tone-information) { color: var(--muted); }
+.ann-badge:is(.ann-state-cancelled, .ann-tone-critical) { padding: 2px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--alert-critical) 35%, var(--line)); background: var(--announcement-critical-tint); color: var(--alert-critical); font-size: 0.6875rem; font-weight: 600; }
+.ann-badge.ann-tone-important { padding: 2px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--alert-warning) 35%, var(--line)); background: var(--announcement-important-tint); color: var(--alert-warning); font-size: 0.6875rem; font-weight: 600; }
 .ann-card-actions { padding-top: 2px; }
 .ann-compact-btn { min-height: 32px; padding: 4px 11px; border-radius: 8px; font-size: 0.78rem; font-weight: 500; cursor: pointer; }
 .ann-confirm-strip { display: grid; gap: 8px; margin: 2px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
@@ -6707,6 +6814,9 @@ html[data-theme="contrast"] #room-settings-modal :is(.room-settings-close, selec
 
 
 @media (max-width: 600px) {
+  #settings.drawer.page .company-people-filters { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  #settings.drawer.page .connector > details > summary { grid-template-columns: auto minmax(0, 1fr) auto; }
+  #settings.drawer.page .connector .connector-status { grid-row: 2; grid-column: 2 / -1; white-space: normal; }
   .ann-field-grid { grid-template-columns: 1fr; }
   :is(.ann-compact-btn, .ann-new-btn, .ann-editor-actions button, .ann-filter-btn, .ann-seg-btn) { min-height: 40px; }
 }
@@ -6743,6 +6853,7 @@ html[data-theme="contrast"] #room-settings-modal :is(.room-settings-close, selec
   #agent-settings.agent-modal :is(.agent-modal-close, #chat-bot-edit .bot-icon-chev, #chat-bot-edit .effort-fixed > summary::after, #chat-bot-edit .bot-browser-field details > summary::after, #chat-bot-edit .bot-danger-zone > summary::after, #chat-schedules .chat-schedule .prompt > summary::after),
   #chat-bots.create-agent-modal :is(.create-agent-modal-close, .template, .icon-picker button, #bot-create),
   #room-create-modal :is(.room-create-close, .room-visibility-card, .room-create-submit),
+  #room-settings-modal .room-settings-close,
   #panel #manage-computer > summary::after { transition: none !important; filter: none !important; transform: none !important; }
   :is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label, #agent-settings.agent-modal .bot-browser-field label.check, #agent-settings.agent-modal #chat-bot-skills label.agent-skills-catalog) > input[type="checkbox"],
   :is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label, #agent-settings.agent-modal .bot-browser-field label.check, #agent-settings.agent-modal #chat-bot-skills label.agent-skills-catalog) > input[type="checkbox"]::after { transition: none !important; }

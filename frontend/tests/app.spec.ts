@@ -118,9 +118,11 @@ test('every allowed Admin tab activates its rendered panel and server-supplied l
   for (const name of ALL_TABS.filter(name => !SHOWN_TABS.includes(name)))
     await expect(page.locator(`#settings-${name}-tab, #${name}-button`)).toHaveCount(0);
   for (const name of SHOWN_TABS) {
-    // People and Groups are the People page's tabs; the rest are Admin's.
-    const navButton = page.locator(['people', 'groups'].includes(name) ? '#people-button' : '#settings-button');
-    if (await navButton.getAttribute('aria-current') !== 'page') await navButton.click();
+    // People tabs live on #people-button; Admin tabs live on #settings-button.
+    const wantPeople = name === 'people' || name === 'groups';
+    const currentGroup = await page.locator('#settings').getAttribute('aria-label');
+    if (wantPeople && currentGroup !== 'People') await page.locator('#people-button').click();
+    else if (!wantPeople && currentGroup !== 'Admin') await page.locator('#settings-button').click();
     const button = page.locator('#settings').getByRole('tab', {name: `Server label: ${name}`, exact: true});
     await expect(button).toHaveAttribute('aria-controls', `settings-${name}-tab`);
     await button.click();
@@ -155,6 +157,11 @@ test('the standalone shell renders the page from the bootstrap and opens the sav
   const accountMenu = page.getByRole('menu', {name: 'Account'});
   await expect(accountMenu.getByRole('menuitem')).toHaveText(['Help and about', 'Settings', 'Sign out']);
   await expect(accountMenu.locator('.account-menu-email')).toHaveText('alice@example.com');
+  await page.locator('#account-menu-help').hover();
+  await expect(page.locator('#account-menu-help')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const accountSignout = accountMenu.locator('.account-menu-signout > button');
+  await accountSignout.hover();
+  await expect(accountSignout).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.keyboard.press('Escape');
   await expect(accountMenu).toHaveCount(0);
   await expect(accountButton).toBeFocused();
@@ -496,9 +503,9 @@ test('a directly opened Admin tab remains visible on a phone', async ({page}) =>
   const data = bootstrap();
   data.shell.company_tabs = ['overview', 'models', 'connectors', 'skills', 'network', 'people', 'groups', 'security'];
   await start(page, {data, hash: '#drawer=settings&tab=security'});
-  await expect(page.locator('#settings > .tabs .tab.active')).toHaveText('Security');
-  await expect(page.locator('#settings > .tabs .tab.active')).toBeInViewport();
-  expect(await page.locator('#settings .tabs').evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('Security');
+  await expect(page.locator('#settings .page-centered-tabs .tab.active')).toBeInViewport();
+  expect(await page.locator('#settings .page-centered-tabs').evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
 });
 
 test('a confirmed server outage shows a page-wide warning and clears after recovery', async ({page}) => {
@@ -654,6 +661,9 @@ test('the strip icons show tooltips outside the scrolling rail, and a phone leav
   expect(await tooltip.evaluate(element => element.parentElement === document.body)).toBe(true);
   const strip = (await page.locator('.rail-strip').boundingBox())!;
   expect((await tooltip.boundingBox())!.x).toBeGreaterThanOrEqual(strip.x + strip.width);
+  await page.locator('.rail-strip-button[aria-label="Agents"]').hover();
+  await expect(tooltip).toHaveText('Agents');
+  await expect(tooltip).toBeVisible();
   await page.getByRole('button', {name: 'Admin', exact: true}).focus();
   await expect(tooltip).toHaveText('Admin');
   // The member menu is in the rail footer, outside the scrolling rail, and carries its name.
@@ -1629,7 +1639,7 @@ test('the Agent settings modal keeps Edit agent, Routines, and Skills in tabs wh
     source: 'github', trust_level: 'trusted'};
   await start(page, {chat: action => action === 'schedules' ? {json: routines}
     : action === 'skills' ? {json: [skill]} : undefined});
-  // Computer stays visible in the side panel by default.
+  // Computer stays visible in the side panel by default (without redundant Settings button).
   await expect(page.locator('#panel #computer')).toBeVisible();
   await expect(page.locator('#panel #open-settings')).toHaveCount(0);
   const modal = await openAgentSettings(page, 'Edit agent');
@@ -2703,33 +2713,173 @@ test('the previous conversation list is absent after a new context is created', 
 });
 
 // Console v2: a company page is a pane beside the rail; the rail marks it as the current page.
-test('Admin is a page beside the rail that returns to the conversation', async ({page}) => {
+test('Admin opens as an embedded page with centered nav, keeps computer chip visible, and closes on agent/room click', async ({page}) => {
   const data = bootstrap();
-  // The owner's company has many Admin tabs; the breadcrumb must keep its line beside them.
   data.shell.company_tabs = ['overview', 'groups', 'models', 'connectors', 'skills', 'network', 'people', 'activity', 'security'];
   await start(page, {data});
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('#conversation=' + conversation);
+  const admin = page.locator('#settings');
+  expect(await admin.evaluate(el => getComputedStyle(el).display)).toBe('none');
   await expect(page.locator('#settings-button')).toHaveText(/Admin/);
   await page.locator('#settings-button').click();
-  const admin = page.locator('#settings');
   await expect(admin).toBeVisible();
   await expect(admin).toHaveClass(/\bpage\b/);
-  await expect(admin.locator('h2')).toHaveText('Admin');
-  await expect(page.locator('#navigation-rail')).toBeVisible();
+  await expect(admin).not.toHaveClass(/\badmin-modal\b/);
+  await expect(admin.locator('.drawer-head .breadcrumb')).toHaveCount(0);
+  await expect(admin.locator('.page-nav-bar .page-back')).toHaveText('← Agents');
+  await expect(admin.locator('.page-nav-bar .page-back')).toHaveAttribute('aria-label', 'Back to agents');
+  await expect(admin.locator('.page-nav-bar .page-close')).toBeVisible();
+  await expect(admin.locator('.page-centered-tabs')).toBeVisible();
+  await expect(admin.locator('.admin-page-head h3')).toHaveText('Overview');
   await expect(page.locator('#settings-button')).toHaveAttribute('aria-current', 'page');
-  const box = await admin.boundingBox(), rail = await page.locator('#navigation-rail').boundingBox(), viewport = page.viewportSize()!;
-  expect(Math.round(box!.x)).toBe(Math.round(rail!.x + rail!.width + 8));
-  expect(Math.round(box!.x + box!.width)).toBe(viewport.width - 8);
-  // The tab row shares the breadcrumb row.
-  const head = await admin.locator('.drawer-head').boundingBox(), tabs = await admin.locator(':scope > .tabs').boundingBox();
-  expect(Math.abs(head!.y - tabs!.y)).toBeLessThan(2);
-  // The owner (2026-11-02): in a narrow window the breadcrumb keeps one line and the tabs scroll beside it.
-  await page.setViewportSize({width: 900, height: viewport.height});
-  expect((await admin.locator('.drawer-head .breadcrumb').boundingBox())!.height).toBeLessThan(30);
-  await page.setViewportSize(viewport);
-  await admin.getByRole('button', {name: 'Back to chat'}).click();
+  await expect(page.locator('#navigation-rail')).toHaveAttribute('data-destination-active', 'true');
+  await expect(page.locator('#navigation-rail')).toHaveAttribute('data-embedded-page', 'true');
+  await expect(page.locator('#navigation-rail')).toHaveAttribute('data-panel-mode', 'collapsed');
+  await expect(page.locator('html')).toHaveAttribute('data-rail-mode', 'collapsed');
+  await expect(page.locator('html')).toHaveAttribute('data-rail-split', 'fold');
+  await expect(page.locator('html')).not.toHaveAttribute('data-rail-flyout');
+  await expect(page.locator('.bot-rail-indicator')).toBeHidden();
+  await expect(page.locator('#bot-list .bot-rail-row[data-current="true"]')).toHaveCSS('box-shadow', 'none');
+  await expect(page.locator('#bot-list .bot-rail-row[data-current="true"]')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(page.locator('.rail-strip-button[aria-pressed="true"]')).toHaveCount(0);
+  await expect(page.locator('#scrim')).toBeHidden();
+  await expect(admin.locator('#settings-overview-tab')).toHaveAttribute('role', 'tabpanel');
+  await expect(admin.locator('#settings-overview-tab')).toHaveAttribute('aria-labelledby', 'admin-tab-overview');
+  // Computer chip remains visible when Admin opens.
+  await expect(page.locator('.computer-chip-open, #computer-chip').first()).toBeVisible();
+  // Embedded page fills beside the collapsed icon strip and .page-nav-bar spans its full width.
+  await expect.poll(async () => (await page.locator('#navigation-rail').boundingBox())!.width).toBeLessThanOrEqual(48);
+  const railBox = (await page.locator('#navigation-rail').boundingBox())!;
+  const box = (await admin.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(railBox.x + railBox.width);
+  const navBarBox = (await admin.locator('.page-nav-bar').boundingBox())!;
+  expect(Math.abs(navBarBox.width - box.width)).toBeLessThanOrEqual(2);
+  await page.setViewportSize({width: 1920, height: 1080});
+  const wideAdmin = (await admin.boundingBox())!, wideNav = (await admin.locator('.page-nav-bar').boundingBox())!;
+  expect(Math.abs(wideNav.width - wideAdmin.width)).toBeLessThanOrEqual(2);
+  await page.setViewportSize({width: 1280, height: 720});
+  // Keyboard arrow navigation across the centered Admin tablist (People/Groups live under People).
+  const overviewTab = admin.locator('#admin-tab-overview');
+  await overviewTab.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(admin.locator('#admin-tab-models')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('End');
+  await expect(admin.locator('#admin-tab-security')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Home');
+  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+  // Clicking Connections opens its right sidebar independently without closing Admin or deselecting Admin.
+  await page.locator('#plugins-button').click();
+  await expect(page.locator('#connectors')).toBeVisible();
+  await expect.poll(() => page.locator('#connections-view').evaluate(el => el.childElementCount)).toBeGreaterThan(0);
+  await expect(page.locator('#plugins-button')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#settings-button')).toHaveAttribute('aria-current', 'page');
+  await expect(admin).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#connectors')).toBeHidden();
+  await expect(page.locator('#plugins-button')).not.toHaveAttribute('aria-current');
+  await expect(page.locator('#settings-button')).toHaveAttribute('aria-current', 'page');
+  await expect(admin).toBeVisible();
+  // Clicking the Close button returns to chat and restores the expanded rail and active agent highlight.
+  await admin.locator('.page-close').click();
   await expect(admin).toBeHidden();
+  await expect(page.locator('#navigation-rail')).not.toHaveAttribute('data-destination-active');
+  await expect(page.locator('#navigation-rail')).not.toHaveAttribute('data-embedded-page');
+  await expect(page.locator('#navigation-rail')).toHaveAttribute('data-panel-mode', 'expanded');
+  await expect(page.locator('html')).toHaveAttribute('data-rail-mode', 'expanded');
+  await expect(page.locator('html')).not.toHaveAttribute('data-rail-split');
+  await expect.poll(async () => (await page.locator('#navigation-rail').boundingBox())!.width).toBeGreaterThan(250);
+  await expect(page.locator('#bot-list .bot-rail-row[data-current="true"]')).not.toHaveCSS('box-shadow', 'none');
   expect(await page.evaluate(() => location.hash)).toBe('#conversation=' + conversation);
+  // While Admin is open (collapsed strip), opening Agents expands the sidebar, highlights Agents as temporarily active,
+  // resizes Admin beside it, and clicking an agent closes both and opens that agent.
+  await page.locator('#settings-button').click();
+  await expect(admin).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-rail-split', 'fold');
+  await expect.poll(async () => (await admin.boundingBox())!.width).toBeGreaterThan(1200);
+  const collapsedAdminBox = (await admin.boundingBox())!;
+  const agentsStripBtn = page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Agents', exact: true});
+  await agentsStripBtn.click();
+  await expect(page.locator('html')).toHaveAttribute('data-rail-flyout', 'open');
+  await expect(agentsStripBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(agentsStripBtn).not.toHaveCSS('box-shadow', 'none');
+  await expect.poll(async () => (await admin.boundingBox())!.x).toBeGreaterThanOrEqual(350);
+  const expandedRailBox = (await page.locator('#navigation-rail').boundingBox())!;
+  const expandedAdminBox = (await admin.boundingBox())!;
+  expect(expandedAdminBox.x).toBeGreaterThanOrEqual(expandedRailBox.x + expandedRailBox.width - 2);
+  expect(expandedAdminBox.width).toBeLessThan(collapsedAdminBox.width - 200);
+  const expandedNavBox = (await admin.locator('.page-nav-bar').boundingBox())!;
+  expect(Math.abs(expandedNavBox.width - expandedAdminBox.width)).toBeLessThanOrEqual(2);
+  await page.locator('#bot-list .bot-item').first().click();
+  await expect(admin).toBeHidden();
+  await expect(page.locator('html')).not.toHaveAttribute('data-rail-flyout');
+  await expect(page.locator('html')).not.toHaveAttribute('data-rail-split');
+  // Go to -> Account closes Admin cleanly.
+  await page.locator('#settings-button').click();
+  await expect(admin).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const goTo = page.getByRole('dialog', {name: 'Go to'});
+  await goTo.getByRole('combobox').fill('account');
+  await goTo.getByRole('option', {name: 'Account', exact: true}).click();
+  await expect(admin).toBeHidden();
+  await expect(page.locator('#account-menu')).toBeVisible();
+  // Escape closes Admin cleanly.
+  await page.keyboard.press('Escape');
+  await page.locator('#settings-button').click();
+  await expect(admin).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(admin).toBeHidden();
+  // Phone Simple mode keeps Open Admin assistant reachable inside the Admin page.
+  const simpleData = bootstrap();
+  Object.assign(simpleData.shell, {admin_assistant: true});
+  (simpleData.member!.appearance as any).interface_mode = 'simple';
+  await page.setViewportSize({width: 390, height: 844});
+  await start(page, {data: simpleData, hash: '#drawer=settings&tab=overview'});
+  await expect(page.locator('#settings')).toBeVisible();
+  await expect(page.locator('#simple-admin-assistant')).toBeVisible();
+});
+
+test('Embedded Admin Escape, Account focus restore, People-only ARIA, and nested Escape', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 900});
+  const data = bootstrap();
+  data.shell.company_tabs = ['overview', 'people', 'groups', 'models', 'security'];
+  await start(page, {data});
+  const admin = page.locator('#settings');
+  await page.locator('#settings-button').click();
+  await expect(admin).toBeVisible();
+  // Closing #settings via Escape restores focus to #settings-button.
+  await page.keyboard.press('Escape');
+  await expect(admin).toBeHidden();
+  await expect(page.locator('#settings-button')).toBeFocused();
+  // Opening Account from #account-menu-settings and pressing Escape restores focus to #account-button.
+  await page.locator('#account-button').click();
+  await page.locator('#account-menu-settings').click();
+  await expect(page.locator('#account')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#account')).toBeHidden();
+  await expect(page.locator('#account-button')).toBeFocused();
+  // Escape on a ConfirmButton backdrop inside #settings closes only the confirm, not #settings.
+  await page.locator('#settings-button').click();
+  await expect(admin).toBeVisible();
+  await page.evaluate(() => {
+    const bd = document.createElement('div');
+    bd.className = 'confirm-backdrop';
+    document.body.appendChild(bd);
+  });
+  await page.keyboard.press('Escape');
+  await expect(admin).toBeVisible();
+  await page.evaluate(() => document.querySelector('.confirm-backdrop')?.remove());
+  await page.keyboard.press('Escape');
+  await expect(admin).toBeHidden();
+  // People-only user: no Overview tab button and no dangling aria-labelledby on hidden overview panel.
+  const peopleOnly = bootstrap();
+  peopleOnly.shell.company_tabs = ['people', 'groups'];
+  peopleOnly.shell.company_tab = 'people';
+  await start(page, {data: peopleOnly, hash: '#drawer=settings&tab=people'});
+  await expect(page.locator('#settings')).toHaveAccessibleName('People');
+  await expect(page.locator('#admin-tab-overview')).toHaveCount(0);
+  await expect(page.locator('#settings-overview-tab')).toBeHidden();
+  expect(await page.locator('#settings-overview-tab').getAttribute('aria-labelledby')).toBeNull();
+  expect(await page.locator('#settings-overview-tab').getAttribute('role')).toBeNull();
 });
 
 test("The Shared page lists apps, pages and files as cards that preview, open, approve, label, copy, and stop", async ({page, context}) => {
@@ -3950,6 +4100,9 @@ test('choosing a bot after a room hands the header back to the bot', async ({pag
   });
   const line = page.locator('#chat-bot-line');
   await expect(line).toHaveText('Assistant');
+  await page.locator('.rail-strip-button[aria-label="Rooms"]').hover();
+  await expect(page.locator('.rail-tooltip')).toHaveText('Rooms');
+  await expect(page.locator('.rail-tooltip')).toBeVisible();
   await openRoom(page);
   await expect(line).toHaveText('TEST');
   await expect(page.getByText('Cached room hello', {exact: true})).toBeVisible();
@@ -4928,7 +5081,7 @@ test('Admin keeps its width when a page scrollbar appears, and controls use the 
     role: 'Company administrator', teams: [], model: 'Default', connectors: [], network: 'none', people: null};
   await start(page, {data, hash: '#drawer=settings&tab=overview'});
   await expect(page.locator('#settings')).toBeVisible();
-  expect(await page.locator('#settings').evaluate(el => getComputedStyle(el).scrollbarGutter)).toBe('stable');
+  expect(await page.locator('#settings > .page-body').evaluate(el => getComputedStyle(el).scrollbarGutter)).toBe('stable');
   // A bare native select with no rule of its own takes the shared dark style, not the browser's light box.
   const look = await page.evaluate(() => {
     const select = document.createElement('select'); select.append(new Option('One'));
@@ -5291,7 +5444,7 @@ test('returning from Admin shows the conversation at its latest message', async 
   await page.getByRole('button', {name: 'Admin', exact: true}).click();
   await expect(page.locator('#settings')).toBeVisible();
   await page.locator('.history-scroll').evaluate(element => { element.scrollTop = 0; });
-  await page.getByRole('button', {name: 'Back to chat'}).click();
+  await page.locator('#settings .page-close').click();
   await expect(page.getByText('Question 29', {exact: true})).toBeInViewport();
   await expect(page.getByRole('button', {name: 'Jump to latest'})).toHaveCount(0);
 });
@@ -5955,7 +6108,7 @@ test('many bots remain reachable beside the menu icons in the strip; rooms fold 
   await expect.poll(() => width('#navigation-rail')).toBeLessThanOrEqual(48);
   const chat = (await page.locator('#overview').boundingBox())!;
   expect(chat.x).toBeLessThanOrEqual(48);
-  await expect(page.locator('#bot-search')).toBeHidden();
+  await expect(page.getByRole('button', {name: 'Search agents', exact: true})).toBeHidden();
   await expect(agentsView).toBeVisible();
   await expect(agentsView).toHaveAttribute('aria-pressed', 'false');
   const foldedAt = (await agentsView.boundingBox())!;
@@ -6365,6 +6518,8 @@ test('old Account links open the Account list or the Shared page', async ({page}
   await page.evaluate(() => { location.hash = 'drawer=account&section=published-apps'; });
   await expect(page.locator('#apps')).toBeVisible();
   await expect(page.locator('#apps h2')).toHaveText('Shared');
+  await page.locator('#apps .page-close').click();
+  await expect(page.locator('#apps')).toBeHidden();
   await openAccount(page);
   await expect(page.locator('#account-published-apps')).toHaveCount(0);
 });
@@ -6376,7 +6531,7 @@ test('a form save returns to the Admin tab it concerns with its notice', async (
   await start(page, {data});
   await expect(page.locator('#settings')).toBeVisible();
   await expect(page.locator('#settings .settings-notice')).toHaveText('Group saved. Access changes take effect within a few minutes.');
-  await expect(page.locator('#settings > .tabs .tab.active')).toHaveText('Groups');
+  await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('Groups');
   await expect(page.locator('#settings-groups-tab')).toBeVisible();
   // The route keeps the drawer and tab beside the opened conversation.
   await expect.poll(() => new URL(page.url()).hash).toContain('drawer=settings&tab=groups');
@@ -6487,7 +6642,7 @@ test('#209 Go To opens People and every allowed submenu without duplicate parent
     await dialog.getByRole('option', {name: destination, exact: true}).click();
     await expect(dialog).toBeHidden();
     await expect(page.locator('#settings')).toBeVisible();
-    await expect(page.locator('#settings > .tabs .tab.active')).toHaveText(label);
+    await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText(label);
     await expect.poll(() => new URL(page.url()).hash).toContain('tab=' + tab);
   }
   // The Activity page and the Admin Activity tab are separate destinations.
@@ -6507,17 +6662,17 @@ test('#209 Go To keyboard search opens an exact submenu and keeps unrelated dest
   await input.fill('groups');
   await expect(dialog.getByRole('option')).toHaveText(['People › Groups']);
   await input.press('Enter');
-  await expect(page.locator('#settings > .tabs .tab.active')).toHaveText('Groups');
+  await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('Groups');
   // People must select its own tab even when its parent was last showing Groups.
   await page.keyboard.press('Control+k');
   await input.fill('people');
   await input.press('Enter');
-  await expect(page.locator('#settings > .tabs .tab.active')).toHaveText('People');
+  await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('People');
   await page.keyboard.press('Control+k');
   for (const name of ['Assistant', 'Connections', 'Account']) await expect(dialog.getByRole('option', {name, exact: true})).toHaveCount(1);
   await input.fill('models');
   await input.press('Enter');
-  await expect(page.locator('#settings > .tabs .tab.active')).toHaveText('Models');
+  await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('Models');
 });
 
 for (const settings of [true, false]) test(`#209 Go To omits unoffered company tabs (settings=${settings})`, async ({page}) => {
@@ -6617,17 +6772,14 @@ test('ADR 0178 rail groups show Company entries only with the capability that op
   await expect(company).toHaveAccessibleName('COMPANY');
   for (const name of ['People', 'Admin']) await expect(company.getByRole('button', {name, exact: true})).toBeVisible();
   await company.getByRole('button', {name: 'People', exact: true}).click();
-  const crumbs = page.locator('#settings .breadcrumb');
-  await expect(crumbs).toBeVisible();
-  await expect(crumbs).toContainText('Company');
-  await expect(crumbs.locator('[aria-current="page"]')).toHaveText('People');
-  await expect(page.locator('#settings > .tabs .tab.active')).toHaveText('People');
-  await crumbs.getByRole('button', {name: 'Back to chat'}).click();
+  await expect(page.locator('#settings .admin-page-head h3')).toHaveText('People');
+  await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('People');
+  await page.locator('#settings').getByRole('button', {name: 'Close'}).click();
   await expect(page.locator('#settings')).toBeHidden();
 });
 
-// Console v2: Company › People is its own page with People and Groups; Admin keeps the rest.
-test('#188 People is its own page with People and Groups tabs, and Admin keeps the other tabs', async ({page}) => {
+// Embedded Admin/People pages share #settings with centered navigation and keep rail aria-current synced.
+test('#188 People and Admin share the embedded page and keep rail aria-current synced', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 900});
   const admin = bootstrap({});
   Object.assign(admin.shell, {company_tabs: ['overview', 'people', 'groups', 'security']});
@@ -6635,18 +6787,17 @@ test('#188 People is its own page with People and Groups tabs, and Admin keeps t
   await page.locator('#people-button').click();
   const settings = page.locator('#settings');
   await expect(settings).toHaveAccessibleName('People');
-  await expect(settings.locator('.breadcrumb h2')).toHaveText('People');
-  await expect(settings.locator('.breadcrumb [aria-current="page"]')).toHaveText('People');
-  await expect(settings.getByRole('tab')).toHaveText(['People', 'Groups']);
+  await expect(settings.locator('.admin-page-head h3')).toHaveText('People');
+  await expect(settings.locator('.page-centered-tabs .tab')).toHaveText(['People', 'Groups']);
   await expect(page.locator('#people-button')).toHaveAttribute('aria-current', 'page');
   await settings.getByRole('tab', {name: 'Groups'}).click();
-  await expect(settings.locator('.breadcrumb [aria-current="page"]')).toHaveText('Groups');
+  await expect(settings.locator('.admin-page-head h3')).toHaveText('Groups');
   await expect.poll(() => new URL(page.url()).hash).toContain('tab=groups');
   await expect(page.locator('#people-button')).toHaveAttribute('aria-current', 'page');
+  await settings.locator('.page-close').click();
+  await expect(settings).toBeHidden();
   await page.locator('#settings-button').click();
-  await expect(settings).toHaveAccessibleName('Admin');
-  await expect(settings.getByRole('tab', {name: 'People'})).toHaveCount(0);
-  await expect(settings.getByRole('tab', {name: 'Groups'})).toHaveCount(0);
+  await expect(settings).toBeVisible();
   await expect(settings.getByRole('tab', {name: 'Overview'})).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#settings-button')).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#people-button')).not.toHaveAttribute('aria-current', 'page');
@@ -6768,9 +6919,9 @@ test(`ADR 0178 test 27: a member who chooses ${label} sees it on every page, and
     ['chat', '#chat-history', async () => { await expect(page.locator('.chat-turn-status[data-state="failed"]')).toBeVisible(); }],
     ['Activity', '#activity', async () => { await page.locator('#activity-button').click(); await expect(page.locator('#activity .activity-bot')).toHaveCount(3); }],
     // docs/editions.md: an extension's tabs are not in this list.
-    ['People', '#settings', async () => { await page.locator('#people-button').click(); await expect(page.locator('#settings > .tabs .tab.active')).toHaveText('People'); }],
-    ['Admin', '#settings', async () => { await page.locator('#settings-button').click(); await expect(page.locator('#settings > .tabs .tab.active')).toHaveText('Overview'); }],
-    ['Account', '#account', async () => { await openAccount(page); await expect(page.locator('#account')).toBeVisible(); }],
+    ['People', '#settings', async () => { await page.locator('#people-button').click(); await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('People'); }],
+    ['Admin', '#settings', async () => { await page.locator('#settings-button').click(); await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('Overview'); }],
+    ['Account', '#account', async () => { await page.locator('#settings .close').click(); await openAccount(page); await expect(page.locator('#account')).toBeVisible(); }],
   ];
   for (const [name, selector, open] of pages) {
     await open();
@@ -7113,7 +7264,7 @@ test('ADR 0178 #160: security administrators set activity presence; every member
   await expect(tab).toContainText('Presence is off for this company');
   await expect(preview.locator('.activity-shared li')).toHaveText(['Each of your agents']);
   await expect(tab.locator('.activity-settings-switch')).toContainText('Off');
-  await page.locator('#settings .page-back').click();
+  await page.locator('#settings .page-close').click();
   await openAccount(page);
   await page.locator('#account-row-privacy').click();
   const own = page.locator('#account-activity-notice');
@@ -7244,7 +7395,8 @@ test('ADR 0178 #159: the Activity page shows people and bot lanes, needs attenti
   expect(reads).toBe(0);
   await page.locator('[data-rail-group="company"]').getByRole('button', {name: 'Activity', exact: true}).click();
   const view = page.locator('#activity');
-  await expect(view.locator('.breadcrumb')).toContainText('Company');
+  await expect(view.locator('.breadcrumb')).toHaveCount(0);
+  await expect(view.locator('.page-nav-title')).toHaveText('Activity');
   const worker = view.getByRole('region', {name: 'Wendy Worker'});
   await expect(worker).toContainText('Active');
   await expect(worker.locator('.activity-bot')).toHaveCount(2);
@@ -7258,8 +7410,12 @@ test('ADR 0178 #159: the Activity page shows people and bot lanes, needs attenti
   const away = view.getByRole('region', {name: 'Avery Away'});
   expect((await away.boundingBox())!.height).toBeLessThanOrEqual(30);
   for (const row of await worker.locator('.activity-bot-row').all()) expect((await row.boundingBox())!.height).toBeLessThanOrEqual(24);
-  const strip = (await worker.locator('.activity-cells').first().boundingBox())!, ticks = (await view.locator('.activity-ticks').boundingBox())!;
-  expect(Math.abs(strip.x - ticks.x)).toBeLessThanOrEqual(1);
+  const alignDelta = await page.evaluate(() => {
+    const strip = document.querySelector('#activity .activity-cells')!.getBoundingClientRect();
+    const ticks = document.querySelector('#activity .activity-ticks')!.getBoundingClientRect();
+    return Math.abs(strip.x - ticks.x);
+  });
+  expect(alignDelta).toBeLessThanOrEqual(1);
   await expect(view.locator('.activity-ticks span')).toHaveText(['−60 min', '−45', '−30', '−15', 'now']);
   await expect(view.locator('.activity-status .live-dot')).toHaveCSS('animation-name', 'v2-ring');
   await expect(worker.locator('.cell.running')).toHaveCSS('animation-name', 'v2-head');
@@ -7436,7 +7592,12 @@ test('the wide Activity page has a right column, says why each state holds, and 
   await page.locator('#activity-button').click();
   const view = page.locator('#activity');
   const aside = view.getByRole('complementary', {name: 'Summary'});
-  const lanes = (await view.locator('.activity-main').boundingBox())!, column = (await aside.boundingBox())!;
+  await expect.poll(async () => (await page.locator('#navigation-rail').boundingBox())!.width).toBeLessThanOrEqual(48);
+  const {lanes, column} = await page.evaluate(() => {
+    const main = document.querySelector('#activity .activity-main')!.getBoundingClientRect();
+    const side = document.querySelector('#activity aside.activity-aside')!.getBoundingClientRect();
+    return {lanes: {x: main.x, width: main.width}, column: {x: side.x, width: side.width}};
+  });
   expect(column.x).toBeGreaterThan(lanes.x + lanes.width - 1);
   const counts = aside.getByRole('region', {name: 'Now'});
   for (const [label, value] of [['People active', '1'], ['People idle', '1'], ['Agents running', '1'], ['Failed', '1'], ['Lost', '1'], ['Idle', '1'], ['Scheduled', '0']])
@@ -8791,7 +8952,7 @@ test('the rail dot shows a running turn and the panel shows what activity viewer
   await expect(page.getByRole('region', {name: 'What activity viewers see'})).toHaveCount(0);
   // A running bot's rail dot pulses, as in the design.
   await expect(page.locator(`#bot-list [data-bot="${bot}"] .bot-state-dot`)).toHaveCSS('animation-name', 'v2-ring');
-  // The owner (2026-11-02): the panel's Computer header keeps its caption and Settings button.
+  // The owner (2026-11-02): the panel's Computer header keeps its caption.
   await expect(page.locator('#panel #open-settings')).toHaveCount(0);
   await expect(page.locator('.panel-top .cap:visible')).toHaveText('Computer');
   await openAccount(page);
@@ -8916,7 +9077,7 @@ test('a split layout keeps the icon strip, hides the context panel and opens the
   await expect(page.getByRole('article', {name: 'Pane: out/plan.md'})).toContainText('step two');
   const rail = page.locator('#navigation-rail'), agentsButton = rail.getByRole('button', {name: 'Agents', exact: true});
   await expect(agentsButton).toBeVisible();
-  await expect(rail.locator('#bot-search')).toBeHidden();
+  await expect(rail.getByRole('button', {name: 'Search agents', exact: true})).toBeHidden();
   await expect(page.locator('#open-navigation')).toBeHidden();
   const railBox = (await rail.boundingBox())!, top0 = (await page.locator('#console-top').boundingBox())!;
   expect(railBox.width).toBeLessThanOrEqual(48);
@@ -12101,7 +12262,7 @@ for (const width of [375, 1440]) {
     await expect(models.getByRole('button', {name: 'Save company default'})).toBeDisabled();
     await page.screenshot({path: `/tmp/model-admin-${width}.png`});
     await models.getByRole('button', {name: 'Set group model choices'}).click();
-    await expect(page.getByRole('heading', {name: 'People', exact: true})).toBeVisible();
+    await expect(page.getByRole('heading', {name: 'Groups', exact: true})).toBeVisible();
     await page.locator('.group-item').filter({hasText: 'Engineering'}).click();
     const group = page.locator('#group-group-1');
     await expect(group.getByText('With inheritance, members can choose any company model for each agent.', {exact: false})).toBeVisible();
@@ -13778,7 +13939,7 @@ test('Go to opens Security settings for a person who manages security', async ({
   await page.keyboard.press('Control+k');
   await input.fill('security settings');
   await input.press('Enter');
-  await expect(page.locator('#settings > .tabs .tab.active')).toHaveText('Security');
+  await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('Security');
 });
 
 test('Go to has no Security entries for a person who cannot manage security', async ({page}) => {
@@ -13876,7 +14037,7 @@ test(`Overview fits a phone and stays readable in ${label}`, async ({page}) => {
   expect(colours.length).toBeGreaterThan(10);
   for (const [text, colour, back] of colours)
     expect(contrastRatio(parseRgb(colour!), parseRgb(back!)), `${text} in ${theme}`).toBeGreaterThanOrEqual(4.5);
-  // Rounded corners matching the unified Admin card style.
+  // Rounded modal cards.
   expect(await view.locator('.overview-card').first().evaluate(card => getComputedStyle(card).borderRadius)).toBe('10px');
   await page.screenshot({path: `/tmp/overview-${theme}-phone.png`, fullPage: true});
 });
@@ -16820,7 +16981,8 @@ test('the computer chip hides for the Admin assistant, an assistant of an extens
   }
   await page.locator('#settings-button').click();
   await expect(page.locator('#settings')).toBeVisible();
-  await expect(chip).toBeHidden();
+  // Opening Admin/company pages intentionally keeps the computer chip visible.
+  await expect(chip).toBeVisible();
 });
 
 test('a phone shows only the computer icon, with the full state in its name and on a tap', async ({page}) => {
@@ -17662,10 +17824,12 @@ test('#285 the selected entry has aria-current and an inset bar as well as colou
   expect(await bar(admin)).toMatch(/^(rgb|color)\(.+\) 2px 0px 0px 0px inset$/);
   expect(await bar(admin)).not.toContain('rgba(0, 0, 0, 0)');
   expect(await bar(page.locator('#plugins-button'))).toBe('none');
+  await page.keyboard.press('Escape');
   await usage.click();
   await expect(usage).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#rail-menu [aria-current="page"]')).toHaveCount(1);
   // Keyboard focus is an inset ring, so the rail does not clip it.
+  await page.keyboard.press('Escape');
   await page.locator('#people-button').focus();
   await page.keyboard.press('Tab');
   // The entry after People: Admin in the open edition .
@@ -17797,6 +17961,8 @@ for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', '
     expect(ratios.selectedText).toBeGreaterThanOrEqual(4.5);
     expect(ratios.bar).toBeGreaterThanOrEqual(3);
     // Hover shows on the rail's own ground in every theme: the tint, laid over the ground, differs from it.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#settings')).toBeHidden();
     await page.locator('#plugins-button').hover();
     expect(await page.locator('#plugins-button').evaluate(element => (window as any).menuColors.tint(element))).toBeGreaterThanOrEqual(1.1);
   });
@@ -18135,9 +18301,10 @@ test('Agent settings opens as a centered two-pane modal with keyboard nav, hash 
   const pill = page.locator('#agent-pill');
   const settingsBtn = page.locator('#chat-agent-settings');
   await expect(page.locator('#panel #computer')).toBeVisible();
+  await expect(page.locator('#panel #open-settings')).toHaveCount(0);
   await expect(modal).toBeHidden();
 
-  // Open from #chat-agent-settings in the chat header.
+  // Open from #chat-agent-settings top-right button.
   await settingsBtn.click();
   await expect(modal).toBeVisible();
   await expect(modal).toHaveAttribute('role', 'dialog');
@@ -18441,7 +18608,7 @@ test('Agent settings modal: skillUpdates badges/labels, phone full-screen & 44px
     return undefined;
   }});
   await expect.poll(() => skillsLoaded).toBe(true);
-  // Dispatch 2 skill updates and verify accessible labels and badges on #agent-pill and #show-panel.
+  // Dispatch 2 skill updates and verify accessible labels and badges on #agent-pill and #show-panel (#open-settings removed).
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {count: 2}})));
   await expect(page.locator('#open-settings')).toHaveCount(0);
   await expect(page.locator('#agent-pill')).toHaveAttribute('aria-label', /2 skills have an update/);

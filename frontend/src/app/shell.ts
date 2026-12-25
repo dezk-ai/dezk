@@ -1,5 +1,5 @@
 /* Shell slot accessors, route/section mapping, and shared live DOM hooks for app.tsx. */
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import type {AccountPage, AccountPageEntry, ApprovalListData, Bootstrap, MovedSection, SettingsTabData, ShellDrawer, ShellRail} from '../app-types';
 import {LOCKED_DESKTOP} from '../computers';
 import {TABS, type Drawer, type Tab} from '../route';
@@ -47,8 +47,9 @@ export const railTabsOf = (tabs: Tab[]): ResolvedRailTab[] => useSlot('settings.
   .map(entry => ({id: entry.id as Tab, ...(entry.data as SettingsTabData).rail!}));
 
 /* The Admin tab to show when leaving the People page: the company's default unless it is a People tab. */
-export function shownAdminTab(tabs: string[], fallback: string) {
-  return !PEOPLE_TABS.includes(fallback) ? fallback : tabs.find(name => !PEOPLE_TABS.includes(name)) || fallback;
+export function shownAdminTab(tabs: string[], fallback: string, exclude: readonly string[] = []) {
+  const excluded = (name: string) => PEOPLE_TABS.includes(name) || exclude.includes(name);
+  return !excluded(fallback) ? fallback : tabs.find(name => !excluded(name)) || fallback;
 }
 
 /* ADR 0178 amendment 2026-10-20: the Account pane is an identity block and five rows.
@@ -99,27 +100,45 @@ export function desktopNote(shell: Shell) {
 
 /** Resolve offered extension drawers, rails, tabs, and notices from bootstrap + slot registry. */
 export function resolveShellCaps(data: Bootstrap) {
-  const {shell, snapshots, notices} = data;
-  const commandPages = extensionPages().filter(page => page.command);
-  const drawers = drawersOf(shell), rails = railsOf(shell);
-  // docs/editions.md (amendment of 2026-11-26): an extension's approval list and its notices come from its slot entries.
-  const approvalRoutes = useSlot('approval.card').map(entry => (entry.data as ApprovalListData | undefined)?.routes?.(shell)).find(Boolean);
-  const settingsNotices = useSlot('settings.tab').map(entry => [entry.id, (entry.data as SettingsTabData | undefined)?.notice?.(data)] as const)
-    .filter((item): item is readonly [string, string] => Boolean(item[1]));
-  // docs/editions.md: the Admin tabs that this edition has a panel for: the open tabs and the offered tabs of an extension.
-  // The shell may list a tab that the edition does not have; the page then shows no tab for it.
-  const extensionTabs = useSlot('settings.tab').map(entry => entry.id);
-  // A member who neither edits the network policy nor decides its access requests sees the Network tab only for an
-  // offered section of an extension or a notice: the tab would otherwise be empty.
-  const networkSections = useSlot('connections.section').filter(entry => (entry.data as {place?: string} | undefined)?.place === 'network-tab');
-  const network = snapshots.network as {can_edit_policy?: boolean; egress_action?: string} | null | undefined;
-  const networkEmpty = network?.can_edit_policy === false && !network.egress_action && !networkSections.length && !notices.network;
-  const companyTabs = shell.company_tabs.filter(name => ((TABS as readonly string[]).includes(name) || extensionTabs.includes(name))
-    && !(name === 'network' && networkEmpty));
-  const companyTab = companyTabs.includes(shell.company_tab) ? shell.company_tab : companyTabs[0] ?? shell.company_tab;
-  const railTabs = railTabsOf(companyTabs);
-  const peopleTabs = companyTabs.filter(name => PEOPLE_TABS.includes(name));
-  return {commandPages, drawers, rails, approvalRoutes, settingsNotices, companyTabs, companyTab, railTabs, peopleTabs};
+  const drawerSlots = useSlot('shell.drawer');
+  const railSlots = useSlot('shell.rail');
+  const approvalSlots = useSlot('approval.card');
+  const settingsSlots = useSlot('settings.tab');
+  const connectionSlots = useSlot('connections.section');
+  const accountPageSlots = useSlot('account.page');
+  return useMemo(() => {
+    const {shell, snapshots, notices} = data;
+    const pages = accountPageSlots
+      .filter(entry => 'name' in (entry.data as AccountPageEntry))
+      .map(entry => ({id: entry.id, ...entry.data as Extract<AccountPageEntry, {name: string}>, render: entry.render}));
+    const commandPages = pages.filter(page => page.command);
+    const drawers = drawerSlots
+      .filter(entry => (entry.data as ShellDrawer).shown(shell))
+      .map(entry => ({id: entry.id as Drawer, ...entry.data as ShellDrawer}));
+    const rails = railSlots
+      .filter(entry => (entry.data as ShellRail).shown(shell))
+      .map(entry => ({id: entry.id, ...entry.data as ShellRail}));
+    // docs/editions.md (amendment of 2026-11-26): an extension's approval list and its notices come from its slot entries.
+    const approvalRoutes = approvalSlots.map(entry => (entry.data as ApprovalListData | undefined)?.routes?.(shell)).find(Boolean);
+    const settingsNotices = settingsSlots.map(entry => [entry.id, (entry.data as SettingsTabData | undefined)?.notice?.(data)] as const)
+      .filter((item): item is readonly [string, string] => Boolean(item[1]));
+    // docs/editions.md: the Admin tabs that this edition has a panel for: the open tabs and the offered tabs of an extension.
+    // The shell may list a tab that the edition does not have; the page then shows no tab for it.
+    const extensionTabs = settingsSlots.map(entry => entry.id);
+    // A member who neither edits the network policy nor decides its access requests sees the Network tab only for an
+    // offered section of an extension or a notice: the tab would otherwise be empty.
+    const networkSections = connectionSlots.filter(entry => (entry.data as {place?: string} | undefined)?.place === 'network-tab');
+    const network = snapshots.network as {can_edit_policy?: boolean; egress_action?: string} | null | undefined;
+    const networkEmpty = network?.can_edit_policy === false && !network.egress_action && !networkSections.length && !notices.network;
+    const companyTabs = shell.company_tabs.filter(name => ((TABS as readonly string[]).includes(name) || extensionTabs.includes(name))
+      && !(name === 'network' && networkEmpty));
+    const companyTab = companyTabs.includes(shell.company_tab) ? shell.company_tab : companyTabs[0] ?? shell.company_tab;
+    const railTabs = settingsSlots
+      .filter(entry => companyTabs.includes(entry.id) && (entry.data as SettingsTabData | undefined)?.rail)
+      .map(entry => ({id: entry.id as Tab, ...(entry.data as SettingsTabData).rail!}));
+    const peopleTabs = companyTabs.filter(name => PEOPLE_TABS.includes(name));
+    return {commandPages, drawers, rails, approvalRoutes, settingsNotices, companyTabs, companyTab, railTabs, peopleTabs};
+  }, [data, accountPageSlots, drawerSlots, railSlots, approvalSlots, settingsSlots, connectionSlots]);
 }
 export type ShellCaps = ReturnType<typeof resolveShellCaps>;
 
