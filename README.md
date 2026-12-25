@@ -87,16 +87,34 @@ The host starts a stopped microVM from its disk when a tool needs that member’
 
 ## What it has
 
+### Agents and their work
+
 - An agent loop on the host, with model calls outside the member's computer.
 - One Firecracker microVM computer for each member, with a desktop and a browser that the member can watch.
-- The Hermes agent tools in the computer: terminal, files, browser and code, and the skills that come with Hermes.
+- The [Hermes Agent](https://github.com/NousResearch/hermes-agent) tools in the computer: terminal, files, browser and code, and the skills that come with Hermes.
+- Background jobs: an agent runs long work in the background and reports when it ends. You can see, steer and stop each job, and set a spend limit and a model for the jobs of an agent.
+- Goals: an agent proposes a goal, you start it, and the agent works on it over several runs until it is done or its budget ends.
+- Steering: send a note while an agent works, and it uses the note in the same turn.
+- Recovery: a turn that a crash or a restart stopped continues from its last recorded step.
+- Memory with dated entries, and a work log that the agent can search.
 - Rooms with several members and agents, routines, published apps, web search through the host, and an Admin assistant.
-- Hands-free voice wake words, with custom browser wake phrases, dictation, spoken voice control commands, and read-aloud.
+- Voice: dictation, read-aloud, and hands-free talk with a "Hey Dezk" wake word or your own wake phrase. Dictation needs a speech service that an administrator sets.
+
+### Models
+
+- Ollama, a model server that the host can reach, or a hosted API, with templates for common providers.
+- Amazon Bedrock and Dezk Managed AI.
+- Model settings that an administrator can tune in Admin.
+
+### Company and control
+
 - One company for each install, with roles, teams and tenant rules that are designed to fail closed.
 - Sign-in with a password and an authenticator app.
 - Connectors to MCP servers that need no OAuth, through a host route proxy, with approval of each write.
 - Host-enforced network rules for each group: hostname and IPv4 rules, access requests from agents, and a report of what a rule would block.
 - An idle computer stops, and it starts again from its disk at the next turn.
+
+The [changelog](CHANGELOG.md) lists what is new in each release.
 
 These are design rules of the edition, not a security guarantee: no external security review has tested them (see `SECURITY.md`).
 
@@ -116,7 +134,8 @@ These capabilities are in the commercial edition, or not built:
 | KMS for stored conversation and disk keys | Same-host key files | Commercial |
 | Computer backups, snapshots, hibernation & memory overcommit density | — | Commercial |
 | Multi-company tenancy | One company per install | Commercial |
-| Usage and spend limits | — | Commercial |
+| Spend limits for background jobs and budgets for goals | Included | Included |
+| Usage page, company spend caps & billing | — | Commercial |
 | Desktop client application & internal VPN access | — | Commercial |
 | Managed AWS fleet | — | Commercial |
 
