@@ -2,7 +2,7 @@
  * The standalone application and the test harness share
  * this wiring: it moves the rendered rail into the dialog and back. */
 import {FINE_HOVER_QUERY, PHONE_QUERY} from './media-queries';
-function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact: () => boolean, topBar: HTMLElement | null) {
+function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact: () => boolean) {
   const tooltip = document.createElement('div');
   tooltip.className = 'rail-tooltip';
   tooltip.setAttribute('role', 'tooltip');
@@ -11,7 +11,8 @@ function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact:
   let active: HTMLElement | null = null;
   function hide() { active = null; tooltip.hidden = true; }
   function show(target: HTMLElement) {
-    if (target.getAttribute('aria-expanded') === 'true' && target.getAttribute('aria-haspopup') === 'menu') { hide(); return; }
+    const hasPopup = target.getAttribute('aria-haspopup');
+    if (target.getAttribute('aria-expanded') === 'true' && hasPopup && hasPopup !== 'false') { hide(); return; }
     // A menu link whose label is not rendered (the icon menu) shows its name here; so does a bot
     // title or a menu label cut short by its ellipsis.
     const title = target.querySelector<HTMLElement>('.bot-title, .rail-label, .account-details, .go-to-label, .console-product-name');
@@ -23,7 +24,7 @@ function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact:
     const stripButton = target.matches('.rail-strip-button');
     const named = truncated || iconOnly || toggle || stripButton;
     const inDialog = rail.parentElement === dialog;
-    const inTopBar = !!topBar && topBar.contains(target);
+    const inTopBar = !rail.contains(target) && Boolean(target.closest('#console-top'));
     if (!(compact() || named) || (inDialog && !named) || !target.dataset.railTooltip) { hide(); return; }
     const host = inDialog ? dialog : document.body;
     const bounds = target.getBoundingClientRect();
@@ -39,25 +40,31 @@ function wireRailTooltips(rail: HTMLElement, dialog: HTMLDialogElement, compact:
     tooltip.style.top = Math.max(8, Math.min(bounds.top + bounds.height / 2 - tip.height / 2,
       innerHeight - tip.height - 8)) + 'px';
   }
-  const trigger = (event: Event) => (event.target as Element).closest<HTMLElement>('[data-rail-tooltip]');
-  for (const host of [rail, topBar]) {
-    if (!host) continue;
+  const trigger = (event: Event, topBarOnly = false) => {
+    const target = (event.target as Element).closest<HTMLElement>('[data-rail-tooltip]');
+    if (!target) return null;
+    if (topBarOnly && (rail.contains(target) || !target.closest('#console-top'))) return null;
+    return target;
+  };
+  for (const [host, topBarOnly] of [[rail, false], [document.body, true]] as const) {
     host.addEventListener('pointerover', event => {
       if (event.pointerType === 'touch') return;
-      const target = trigger(event);
+      const target = trigger(event, topBarOnly);
       if (target && !target.contains(event.relatedTarget as Node | null)) show(target);
     });
     host.addEventListener('pointerout', event => {
       if (active && !active.contains(event.relatedTarget as Node | null)) hide();
     });
     host.addEventListener('focusin', event => {
-      const target = trigger(event);
+      const target = trigger(event, topBarOnly);
       if (target && !target.hasAttribute('data-quiet-tooltip')) show(target);
     });
     host.addEventListener('focusout', event => {
       if (active && !active.contains(event.relatedTarget as Node | null)) hide();
     });
-    host.addEventListener('click', hide, true);
+    host.addEventListener('click', event => {
+      if (trigger(event, topBarOnly)) hide();
+    }, true);
   }
   window.addEventListener('scroll', hide, true);
   window.addEventListener('resize', hide);
@@ -77,7 +84,7 @@ export function wireMobileNavigation() {
   // The owner (2026-11-07): where a fine pointer can hover for names, the icon strip stays beside the panes.
   const strip = matchMedia(FINE_HOVER_QUERY);
   const compact = () => mobile.matches || !strip.matches && !document.querySelector('#app.files-view') && !!document.querySelector('#app.split:not(.popout)');
-  const hideTooltip = wireRailTooltips(rail, dialog, compact, document.getElementById('console-top'));
+  const hideTooltip = wireRailTooltips(rail, dialog, compact);
   const home = document.createComment('navigation rail');
   rail.before(home);
   function restore() {

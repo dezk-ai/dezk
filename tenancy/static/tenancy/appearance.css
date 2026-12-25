@@ -2856,9 +2856,6 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   }
   html:not([data-split-top-bar]) .console-top :is(.console-company, .rail-close-button) {
     opacity: 1; visibility: visible;
-    transition: opacity 180ms ease 50ms, visibility 0s;
-  }
-  html:not([data-split-top-bar]) .console-top .rail-close-button {
     transition: opacity 180ms ease 50ms, visibility 0s, color 140ms ease, border-color 140ms ease, background-color 140ms ease;
   }
   /* Narrower windows name the rail column in pixels, so each panel state is set here again. */

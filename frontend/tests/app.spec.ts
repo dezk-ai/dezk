@@ -684,7 +684,6 @@ test('interactive controls keep smooth hover transitions, flat buttons avoid fil
   for (const selector of [
     '#new-bot',
     '#agent-pill',
-    '#computer-open',
     '#chat-agent-settings',
     '.rail-strip-button',
     '#go-to',
@@ -692,7 +691,7 @@ test('interactive controls keep smooth hover transitions, flat buttons avoid fil
     '#account-button',
   ]) {
     const loc = page.locator(selector).first();
-    if (!(await loc.count()) || !(await loc.isVisible())) continue;
+    await expect(loc).toBeVisible();
     const transitionProp = await loc.evaluate(el => getComputedStyle(el).transitionProperty);
     expect(transitionProp, `${selector} transition-property`).toMatch(/background-color|all/);
   }
@@ -711,7 +710,7 @@ test('interactive controls keep smooth hover transitions, flat buttons avoid fil
     '#account-button',
   ]) {
     const loc = page.locator(selector).first();
-    if (!(await loc.count()) || !(await loc.isVisible())) continue;
+    await expect(loc).toBeVisible();
     await loc.hover();
     await expect(loc).toHaveCSS('filter', 'none');
   }
@@ -740,16 +739,15 @@ test('interactive controls keep smooth hover transitions, flat buttons avoid fil
 
   // When the rail is folded, #account-button becomes icon-only and shows its tooltip on hover, hiding when its menu opens.
   const closeRail = page.locator('#rail-close-button');
-  if (await closeRail.count() && await closeRail.isVisible()) {
-    await closeRail.click();
-    await expect(page.locator('#account-button .account-details')).toBeHidden();
-    await page.locator('#account-button').hover();
-    await expect(tooltip).toHaveText('Account · Alice Admin');
-    await expect(tooltip).toBeVisible();
-    await page.locator('#account-button').click();
-    await expect(page.locator('#account-menu')).toBeVisible();
-    await expect(tooltip).toBeHidden();
-  }
+  await expect(closeRail).toBeVisible();
+  await closeRail.click();
+  await expect(page.locator('#account-button .account-details')).toBeHidden();
+  await page.locator('#account-button').hover();
+  await expect(tooltip).toHaveText('Account · Alice Admin');
+  await expect(tooltip).toBeVisible();
+  await page.locator('#account-button').click();
+  await expect(page.locator('#account-menu')).toBeVisible();
+  await expect(tooltip).toBeHidden();
 });
 
 // Console v2: a rail row is one compact line: a state dot, the name and a muted tag; the preview stays out of it.
