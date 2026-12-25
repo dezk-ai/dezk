@@ -1,9 +1,11 @@
 /* Desktop watch polling, auto-watch triggers, and take-control coordination. */
-import {agentOf} from '../agent-directory';
+import {agentOf, type AgentOf} from '../agent-directory';
 import {post as clientPost, sleep} from '../client';
 import {ACTIVITY_EVENT} from '../status-pills';
 import {subscribeTurnActive, turnRecentlyActive} from '../turn-activity';
-import {desktopPost, IDLE_DELAYS, type DesktopSessionContext} from './types';
+import type {DesktopSessionContext} from './context';
+import {currentEpoch, currentSharedRun, isClosing, isOpening, isTaking, isWatching} from './machine';
+import {desktopPost, IDLE_DELAYS} from './types';
 
 export type WatchController = {
   startWatch: () => void;
@@ -17,7 +19,8 @@ export type WatchController = {
 export function createWatchController(ctx: DesktopSessionContext): WatchController {
   const {frame, placeholder, available} = ctx.page;
   const watch = ctx.page.watch || null;
-  const working = () => ctx.runAgent ? ctx.runAgent.name : 'The agent';
+  let runAgent: AgentOf | null = null;
+  const working = () => runAgent ? runAgent.name : 'The agent';
 
   // The idle check backs off to 1, 2 and 4 minutes while the tab sits
   // untouched, like the chat's active-conversation check. Using the
@@ -39,7 +42,7 @@ export function createWatchController(ctx: DesktopSessionContext): WatchControll
 
   // A turn starting asks for the bot's screen at once instead of after a slow idle wait.
   subscribeTurnActive(running => {
-    if (running) ctx.browserUsed = false;
+    if (running) ctx.dispatch({type: 'WATCH_SET_BROWSER_USED', value: false});
     if (running && ctx.watchTimer !== null && !document.hidden && !ctx.pageHiding) {
       clearTimeout(ctx.watchTimer);
       ctx.watchTimer = null;
@@ -48,9 +51,9 @@ export function createWatchController(ctx: DesktopSessionContext): WatchControll
   });
   document.addEventListener(ACTIVITY_EVENT, event => {
     const detail = (event as CustomEvent).detail;
-    if (ctx.browserUsed || !Array.isArray(detail) || !detail.includes('browser')) return;
-    ctx.browserUsed = true;
-    if (ctx.autoWatch && !ctx.watching && ctx.watchTimer !== null && !document.hidden && !ctx.pageHiding) {
+    if (ctx.machine.watch.browserUsed || !Array.isArray(detail) || !detail.includes('browser')) return;
+    ctx.dispatch({type: 'WATCH_SET_BROWSER_USED', value: true});
+    if (ctx.machine.watch.autoWatch && !isWatching(ctx.machine) && ctx.watchTimer !== null && !document.hidden && !ctx.pageHiding) {
       clearTimeout(ctx.watchTimer);
       ctx.watchTimer = null;
       void pollWatch();
@@ -67,30 +70,26 @@ export function createWatchController(ctx: DesktopSessionContext): WatchControll
     if (ctx.pageHiding) return;
     // Every 3 s while the screen matters (a turn runs, the screen is shown or starting) (GUI sweep),
     // else every 15 s, backing off while the tab is untouched.
-    const quick = ctx.watching || !!ctx.activeRun || ctx.taking || ctx.desktopOpening
-      || ctx.watchState === 'starting' || turnRecentlyActive();
+    const quick = isWatching(ctx.machine) || !!ctx.machine.watch.activeRun || isTaking(ctx.machine) || isOpening(ctx.machine)
+      || ctx.machine.watch.watchState === 'starting' || turnRecentlyActive();
     if (quick) { idleStep = 0; ctx.watchTimer = setTimeout(() => void pollWatch(), 3000); return; }
     ctx.watchTimer = setTimeout(() => void pollWatch(), IDLE_DELAYS[idleStep]);
     if (Date.now() - lastInput > 60_000) idleStep = Math.min(idleStep + 1, IDLE_DELAYS.length - 1);
   }
 
   function startWatch() {
-    if (ctx.closing || ctx.socket || ctx.watching || !ctx.watchCsrf) return;
-    const attempt = ++ctx.epoch;
-    ctx.watching = true; ctx.boundCsrf = ctx.watchCsrf; ctx.clearFailure();
+    if (isClosing(ctx.machine) || ctx.socket || isWatching(ctx.machine) || !ctx.machine.watch.watchCsrf) return;
+    ctx.dispatch({type: 'WATCH_START'});
+    const attempt = currentEpoch(ctx.machine);
     if (watch) watch.hidden = true;
-    ctx.updateControls({canWatch: false, canOpen: false});
-    ctx.announce('Connecting to your computer screen…', 'connecting');
-    // GUI sweep: the screen keeps whatever earlier turns left open; say so.
-    ctx.note('Watching only. This is the agent’s computer as it is now, including windows earlier turns left open. Nothing you press reaches it until you take control.');
     frame.src = '/desktop/frame/';
     frame.hidden = false; placeholder.hidden = true;
-    if (ctx.epoch !== attempt) return;
+    if (currentEpoch(ctx.machine) !== attempt) return;
   }
 
   function hideWatch() {
-    if (!ctx.watching) return;
-    ctx.autoWatch = false;
+    if (!isWatching(ctx.machine)) return;
+    ctx.dispatch({type: 'WATCH_SET_AUTO', value: false});
     return ctx.stop(false, 'Watch ended');
   }
 
@@ -100,21 +99,27 @@ export function createWatchController(ctx: DesktopSessionContext): WatchControll
       // A hidden tab asks nothing; it asks again as soon as it is shown.
       ctx.watchParked = true; return;
     }
-    if (ctx.closing || ctx.desktopOpening || ctx.socket && !ctx.watching || !available) {
+    if (isClosing(ctx.machine) || isOpening(ctx.machine) || ctx.socket && !isWatching(ctx.machine) || !available) {
       if (watch) watch.hidden = true; return schedule();
     }
     try {
-      if (!ctx.watchCsrf) ctx.watchCsrf = (await ctx.authorize()).csrf;
-      const current = await desktopPost('/desktop/api/watch', ctx.watchCsrf!);
-      ctx.watchState = typeof current.state === 'string' ? current.state : '';
-      ctx.activeRun = typeof current.run === 'string' ? current.run : null;
-      const turnConversation = ctx.activeRun && typeof current.conversation === 'string' ? current.conversation : null;
-      const key = turnConversation ? `${ctx.activeRun} ${turnConversation}` : ctx.activeRun;
-      if (key !== ctx.runAgentFor) {
-        ctx.runAgentFor = key; ctx.runAgent = null;
+      let token = ctx.machine.watch.watchCsrf;
+      if (!token) {
+        token = (await ctx.authorize()).csrf;
+        ctx.dispatch({type: 'WATCH_SET_CSRF', csrf: token});
+      }
+      const current = await desktopPost('/desktop/api/watch', token);
+      const watchState = typeof current.state === 'string' ? current.state : '';
+      const activeRun = typeof current.run === 'string' ? current.run : null;
+      const turnConversation = activeRun && typeof current.conversation === 'string' ? current.conversation : null;
+      const key = turnConversation ? `${activeRun} ${turnConversation}` : activeRun;
+      if (key !== ctx.machine.watch.runAgentFor) {
+        runAgent = null;
+        ctx.dispatch({type: 'WATCH_SET_AGENT', key, name: null, current: true});
         if (turnConversation) void agentOf(turnConversation).then(agent => {
-          if (ctx.runAgentFor !== key) return;
-          ctx.runAgent = agent;
+          if (ctx.machine.watch.runAgentFor !== key) return;
+          runAgent = agent;
+          ctx.dispatch({type: 'WATCH_SET_AGENT', key, name: agent?.name ?? null, current: agent ? agent.current() : true});
           // The name shows now, not one poll later.
           if (agent && ctx.watchTimer !== null && !document.hidden && !ctx.pageHiding) {
             clearTimeout(ctx.watchTimer);
@@ -123,91 +128,107 @@ export function createWatchController(ctx: DesktopSessionContext): WatchControll
           }
         });
       }
-      ctx.watchedMode = current.mode === 'interactive' || current.mode === 'automated' ? current.mode : null;
-      if (current.generation !== null && current.generation !== ctx.watchedGeneration) {
-        ctx.watchedGeneration = current.generation; ctx.autoWatch = true; // a new bot computer: show it
-      }
-      if (current.state === 'available' && ctx.autoWatch && (ctx.browserUsed || ctx.watchedMode === 'interactive') && !ctx.watching) {
+      const watchedMode = current.mode === 'interactive' || current.mode === 'automated' ? current.mode : null;
+      const nextGen = current.generation !== null && current.generation !== ctx.machine.watch.watchedGeneration;
+      const autoWatch = nextGen ? true : ctx.machine.watch.autoWatch;
+      if (watchState === 'available' && autoWatch && (ctx.machine.watch.browserUsed || watchedMode === 'interactive') && !isWatching(ctx.machine)) {
+        ctx.dispatch({type: 'WATCH_POLLED', watchState, activeRun, mode: watchedMode, generation: current.generation});
         startWatch(); return schedule();
       }
-      if (watch) watch.hidden = current.state !== 'available';
-      const botAvailable = current.state !== 'idle';
-      ctx.updateControls({
-        botAvailable,
-        canWatch: current.state === 'available' && !ctx.watching,
-        canTake: botAvailable && !!ctx.activeRun && !ctx.taking,
-        canUse: botAvailable && !ctx.activeRun && current.state !== 'starting' && !ctx.taking,
-      });
-      if (ctx.watching && !ctx.taking && current.state !== 'idle') {
-        ctx.announce(ctx.watchedMode === 'interactive' ? 'Your other browser controls the computer' :
-          ctx.activeRun ? 'Agent is working; the screen may stay still' :
-          'Agent has finished; you can use the computer', 'watching');
+      if (watch) watch.hidden = watchState !== 'available';
+      let status: string | undefined;
+      let note: string | undefined;
+      let phase: 'off' | 'watching' | undefined;
+      if (isWatching(ctx.machine) && !isTaking(ctx.machine) && watchState !== 'idle') {
+        status = watchedMode === 'interactive' ? 'Your other browser controls the computer' :
+          activeRun ? 'Agent is working; the screen may stay still' :
+          'Agent has finished; you can use the computer';
+        phase = 'watching';
         // The note under the status follows it, so the two never disagree (GUI sweep).
-        if (ctx.watchedMode !== 'interactive')
-          ctx.note(ctx.activeRun ? `Watching only. ${working()} is working on this computer. Take control stops its turn; you can hide the view without stopping its work.`
-            : 'Watching only. The agent has finished; choose Use computer to take over, or hide the view.');
-      }
-      if (current.state === 'available' && ctx.watchedMode !== 'interactive' && !ctx.watching && !ctx.socket && !ctx.closing && !ctx.taking && !ctx.desktopOpening) {
+        if (watchedMode !== 'interactive') {
+          note = activeRun
+            ? `Watching only. ${working()} is working on this computer. Take control stops its turn; you can hide the view without stopping its work.`
+            : 'Watching only. The agent has finished; choose Use computer to take over, or hide the view.';
+        }
+      } else if (watchState === 'available' && watchedMode !== 'interactive' && !isWatching(ctx.machine) && !ctx.socket && !isClosing(ctx.machine) && !isTaking(ctx.machine) && !isOpening(ctx.machine)) {
         // The status agrees with the note: a running computer never reads "Computer off" (screenshot review, 2026-10-13).
-        ctx.announce('Computer on');
-        ctx.note(ctx.activeRun && ctx.runAgent && !ctx.runAgent.current()
-          ? `${ctx.runAgent.name} is working on this computer. Take control stops its turn.`
-          : 'The computer is on. Its screen opens here when the agent uses its browser.');
+        status = 'Computer on';
+        note = activeRun && runAgent && !runAgent.current()
+          ? `${runAgent.name} is working on this computer. Take control stops its turn.`
+          : 'The computer is on. Its screen opens here when the agent uses its browser.';
+      } else if (watchState === 'idle' && !ctx.socket && !isClosing(ctx.machine)) {
+        status = 'No desktop connected here';
+        phase = 'off';
+        note = '';
       }
-      if (current.state === 'idle' && !ctx.socket && !ctx.closing) {
-        ctx.announce('No desktop connected here', 'off');
-        ctx.note('');
-      }
+      ctx.dispatch({
+        type: 'WATCH_POLLED',
+        watchState,
+        activeRun,
+        mode: watchedMode,
+        generation: current.generation,
+        status,
+        note,
+        phase,
+      });
     } catch (_) {
-      ctx.watchCsrf = null; if (watch) watch.hidden = true;
-      ctx.updateControls({canWatch: false, canTake: false, canUse: false});
+      if (watch) watch.hidden = true;
+      ctx.dispatch({type: 'WATCH_POLL_FAILED'});
     }
     schedule();
   }
 
   async function useComputer() {
-    if (ctx.activeRun) return takeControl();
-    ctx.autoWatch = false;
-    if (ctx.watching) await ctx.stop(false, 'Watch ended');
-    if (!ctx.closing) await ctx.openDesktop(true);
+    if (ctx.machine.watch.activeRun) return takeControl();
+    ctx.dispatch({type: 'WATCH_SET_AUTO', value: false});
+    if (isWatching(ctx.machine)) await ctx.stop(false, 'Watch ended');
+    if (!isClosing(ctx.machine)) await ctx.openDesktop(true);
   }
 
   async function takeShared() {
     // The gateway names the run; Take control cancels it and the server returns this view's input.
-    if (!ctx.sharedRun || ctx.taking || ctx.closing) return;
-    const run = ctx.sharedRun;
-    ctx.taking = true;
-    ctx.updateControls({canTake: false});
-    ctx.announce('Taking control…');
+    const run = currentSharedRun(ctx.machine);
+    if (!run || isTaking(ctx.machine) || isClosing(ctx.machine)) return;
+    ctx.dispatch({type: 'TAKE_START', run, status: 'Taking control…'});
     try {
-      const token = ctx.watchCsrf || (ctx.watchCsrf = (await ctx.authorize()).csrf);
+      let token = ctx.machine.watch.watchCsrf;
+      if (!token) {
+        token = (await ctx.authorize()).csrf;
+        ctx.dispatch({type: 'WATCH_SET_CSRF', csrf: token});
+      }
       const result = await clientPost<{state: string}>('/desktop/api/take-control', token, {body: {run}});
       if (result.state === 'absent') ctx.note('That agent turn changed. Check the current computer status and try again.');
     } catch (_) {
       ctx.note('Take control could not be confirmed. The agent may still have control; try again.');
     } finally {
-      ctx.taking = false;
-      if (ctx.sharedRun === run) ctx.updateControls({canTake: true});
+      ctx.dispatch({type: 'TAKE_END', run});
     }
   }
 
   function confirmed(run: string) {
     // Take control under one agent silently stopped another agent's turn. That needs a second choice.
-    if (!ctx.runAgent || ctx.runAgent.current() || !ctx.runAgentFor?.startsWith(run)) return true;
-    if (ctx.armedRun === run && Date.now() < ctx.armedUntil) { ctx.armedRun = null; return true; }
-    ctx.armedRun = run; ctx.armedUntil = Date.now() + 15_000;
-    ctx.note(`Take control stops the turn of ${ctx.runAgent.name}, a different agent. Choose Take control again within 15 seconds to stop it.`);
+    if (!runAgent || runAgent.current() || !ctx.machine.watch.runAgentFor?.startsWith(run)) return true;
+    const take = ctx.machine.takeControl;
+    if (take.kind === 'armed' && take.run === run && Date.now() < take.until) return true;
+    ctx.dispatch({
+      type: 'TAKE_ARM',
+      run,
+      until: Date.now() + 15_000,
+      note: `Take control stops the turn of ${runAgent.name}, a different agent. Choose Take control again within 15 seconds to stop it.`,
+    });
     return false;
   }
 
   async function takeControl() {
-    if (!ctx.activeRun || ctx.taking || ctx.closing || !ctx.watchCsrf) return;
-    if (!confirmed(ctx.activeRun)) return;
-    const run = ctx.activeRun, token = ctx.watchCsrf;
-    ctx.taking = true;
-    ctx.updateControls({canTake: false, canUse: false});
-    ctx.announce('Taking control…');
-    ctx.note('Waiting for the agent and its computer access to stop safely.');
+    const run = ctx.machine.watch.activeRun, token = ctx.machine.watch.watchCsrf;
+    if (!run || isTaking(ctx.machine) || isClosing(ctx.machine) || !token) return;
+    if (!confirmed(run)) return;
+    ctx.dispatch({
+      type: 'TAKE_START',
+      run,
+      status: 'Taking control…',
+      note: 'Waiting for the agent and its computer access to stop safely.',
+    });
     try {
       while (!ctx.pageHiding) {
         const result = await clientPost<{state: string}>('/desktop/api/take-control', token, {body: {run}});
@@ -216,10 +237,10 @@ export function createWatchController(ctx: DesktopSessionContext): WatchControll
           return;
         }
         if (result.state === 'ready') {
-          ctx.autoWatch = false;
-          if (ctx.watching) await ctx.stop(false, 'Watch ended');
-          while (ctx.closing && !ctx.pageHiding) await sleep(50);
-          if (!ctx.closing && !ctx.pageHiding) await ctx.openDesktop(true);
+          ctx.dispatch({type: 'WATCH_SET_AUTO', value: false});
+          if (isWatching(ctx.machine)) await ctx.stop(false, 'Watch ended');
+          while (isClosing(ctx.machine) && !ctx.pageHiding) await sleep(50);
+          if (!isClosing(ctx.machine) && !ctx.pageHiding) await ctx.openDesktop(true);
           return;
         }
         if (result.state !== 'pending') throw new Error('Invalid Take control status');
@@ -228,9 +249,7 @@ export function createWatchController(ctx: DesktopSessionContext): WatchControll
     } catch (_) {
       ctx.note('Take control could not be confirmed. The agent may still have control; try again.');
     } finally {
-      ctx.taking = false;
-      if (ctx.activeRun === run && !ctx.desktopOpening)
-        ctx.updateControls({canTake: ctx.desktopState.botAvailable});
+      ctx.dispatch({type: 'TAKE_END', run});
     }
   }
 

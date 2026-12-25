@@ -1,5 +1,4 @@
 /* Shared types, constants, and API helper for the desktop session controller. */
-import type {AgentOf} from '../agent-directory';
 import {post as clientPost, type ClientError} from '../client';
 
 export type DesktopPhase = 'off' | 'starting' | 'connecting' | 'ready' | 'watching' | 'releasing' | 'ended' | 'busy' | 'failed' | 'unavailable';
@@ -71,47 +70,6 @@ export type DesktopClipboardHandle = {
   onGuestClipboard: (text: string) => void;
   show: () => void;
   reset: () => void;
-};
-
-export type DesktopSessionContext = {
-  page: DesktopPage;
-  desktopState: DesktopControlsState;
-  socket: WebSocket | null;
-  channel: MessagePort | null;
-  closing: boolean;
-  pending: number;
-  boundCsrf: string | null;
-  epoch: number;
-  watching: boolean;
-  watchCsrf: string | null;
-  watchTimer: ReturnType<typeof setTimeout> | null;
-  autoWatch: boolean;
-  watchedGeneration: unknown;
-  browserUsed: boolean;
-  activeRun: string | null;
-  watchedMode: string | null;
-  taking: boolean;
-  desktopOpening: boolean;
-  ticketIssued: boolean;
-  runAgent: AgentOf | null;
-  runAgentFor: string | null;
-  armedRun: string | null;
-  armedUntil: number;
-  sharedRun: string | null;
-  statusTimer: ReturnType<typeof setTimeout> | null;
-  expiryTimer: ReturnType<typeof setTimeout> | null;
-  pageHiding: boolean;
-  watchParked: boolean;
-  watchState: string;
-  clipboard: DesktopClipboardHandle;
-  authorize: () => Promise<DesktopAuthorization>;
-  updateControls: (changes: Partial<DesktopControlsState>) => void;
-  announce: (message: string, phase?: DesktopControlsState['phase']) => void;
-  failure: (message: string) => void;
-  note: (message: string) => void;
-  clearFailure: () => void;
-  stop: (notify?: boolean, reason?: string, bestEffort?: boolean) => Promise<void>;
-  openDesktop: (afterBot?: boolean) => Promise<void>;
 };
 
 export const LIMIT = 4 * 1024 * 1024;
