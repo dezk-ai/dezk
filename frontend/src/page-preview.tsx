@@ -471,7 +471,9 @@ export function PagePane({id, file, bare = false}: {id: string; file?: (value: S
   const [attempt, setAttempt] = useState(0);
   const [closed, setClosed] = useState(false);
   const [exportStatus, setExportStatus] = useState('');
+  const exportReqRef = useRef(0);
   useEffect(() => {
+    exportReqRef.current++;
     setExportStatus('');
     let live = true;
     const cached = attempt === 0 ? pagePaneCache.get(id) : undefined;
@@ -530,7 +532,7 @@ export function PagePane({id, file, bare = false}: {id: string; file?: (value: S
           setShown('error');
         }
       });
-    return () => { live = false; };
+    return () => { live = false; exportReqRef.current++; };
   }, [id, attempt]);
   if (bare && typeof shown !== 'object') return null;
   const who = REACH_DETAIL[reach === 'public' ? 'public' : 'company'];
@@ -546,15 +548,18 @@ export function PagePane({id, file, bare = false}: {id: string; file?: (value: S
     {!bare && !closed && <div className="pane-tools">
       <span className="muted small num">{who}</span>
       <button type="button" className="secondary small-button" title="Export or print as PDF" onClick={async () => {
+        const req = ++exportReqRef.current;
         setExportStatus('');
         const frame = bodyRef.current?.querySelector<HTMLIFrameElement>('iframe.page-frame[src="/pages/frame/"]');
         if (!frame) { setExportStatus('Finish loading the page before exporting a PDF.'); return; }
         try {
+          // Shared PagePane has no shell document worth printing on failure; surface status instead.
           const result = await printPageFrame(frame, shown.title);
+          if (exportReqRef.current !== req) return;
           if (result === 'too-large') setExportStatus('This page is too large to export as a complete PDF.');
           else if (result !== 'ok') setExportStatus('Finish loading the page before exporting a PDF.');
         } catch {
-          setExportStatus('Could not open the print dialog.');
+          if (exportReqRef.current === req) setExportStatus('Could not open the print dialog.');
         }
       }}>Export PDF</button>
     </div>}

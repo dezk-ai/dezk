@@ -402,6 +402,10 @@ class InboundAppTests(TestCase):
             # The document offers the browser's print dialog, which also saves a PDF cleanly.
             self.assertIn(b'<button type="button" id="published-print" class="published-print">Export PDF</button>', public.content)
             self.assertIn(b'media="print"', public.content)
+            from tenancy.published_pages import _page_kit_stylesheet_href
+            self.assertEqual(_page_kit_stylesheet_href("<link href='/static/x.css' rel='alternate stylesheet'>"), '/static/x.css')
+            self.assertEqual(_page_kit_stylesheet_href('<link crossorigin href="/a.css" rel="stylesheet">'), '/a.css')
+            self.assertEqual(_page_kit_stylesheet_href('<link rel="icon" href="/favicon.ico">'), '')
             from datetime import timezone as dt_timezone
             from .models import PublishedPage
             shared_at = PublishedPage.objects.get(pk=first.json()['id']).created_at.astimezone(dt_timezone.utc)
