@@ -683,7 +683,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDra
   refreshed:number; busy?:boolean;
 }) {
   const [card,dispatchCard]=useReducer(endpointCardReducer,initialEndpointCardState);
-  useEffect(()=>dispatchCard({type:'RESET'}),[refreshed]);
+  useEffect(()=>dispatchCard({type:'CLEAR_TESTING'}),[refreshed]);
   const removing=card.kind==='confirming-remove';
   const testing=card.kind==='testing'?card.test:'';
   const provider=keyProvider(endpoint.kind,endpoint.base_url);
@@ -715,7 +715,7 @@ function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDra
           <button type="submit" className="danger">Remove model</button>
           <button type="button" className="secondary" onClick={()=>dispatchCard({type:'CANCEL_REMOVE'})}>Keep model</button>
         </form>
-      : <button type="button" className="secondary danger" onClick={()=>dispatchCard({type:'ASK_REMOVE'})}>Remove</button>}</div>}
+      : <button type="button" className="secondary danger" disabled={locked} onClick={()=>dispatchCard({type:'ASK_REMOVE'})}>Remove</button>}</div>}
     <section className="model-test-result" aria-label={`Test results for ${endpoint.label}`} aria-busy={locked}>
       {testing&&<p role="status">{testing==='tune'?'Running model tuning probes (up to 8 short prompts)…':testing==='apply'?'Applying recommended settings…':testing==='model'?'Testing connectivity and a short model response…':'Testing connectivity…'}</p>}
       <p className={endpoint.test_ok===false?'field-error':'muted small'} role={endpoint.test_ok===false?'alert':undefined}>
@@ -945,9 +945,8 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
   const [currentStatus,setCurrentStatus]=useState(savedStatus);
   const [reopen]=useState(reopened);
   const [page,dispatchPage]=useReducer(modelsPageReducer,initialSetup,createInitialModelsPageState);
-  const {endpointForm,keyForm,tuning,bulkAutoApply,bulkNotice,notice,refreshed,externalRefresh}=page;
-  const autoTuningId=tuning.kind==='auto'?tuning.endpointId:'';
-  const bulkProgress=tuning.kind==='bulk'?tuning:null;
+  const {endpointForm,keyForm,autoTuningId,bulkTuning,bulkAutoApply,bulkNotice,notice,refreshed,externalRefresh}=page;
+  const bulkProgress=bulkTuning.kind==='running'?bulkTuning:null;
   const addOpen=endpointForm.kind==='add';
   const editState=endpointForm.kind==='edit'?endpointForm:null;
   const keyAddOpen=keyForm.kind==='open';
@@ -977,7 +976,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
     return{next,text,failed,targetId:target.id};
   }
   async function runBulkTune(){
-    if(!setup||tuning.kind!=='idle'||!untunedEndpoints.length)return;
+    if(!setup||bulkTuning.kind!=='idle'||!untunedEndpoints.length)return;
     bulkStopRef.current=false;
     dispatchPage({type:'SET_BULK_NOTICE',notice:null});
     const queue=[...untunedEndpoints];
@@ -1006,7 +1005,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
       const prefix=stopped?`Stopped after ${done} of ${queue.length} models. `:'';
       dispatchPage({type:'BULK_TUNE_FINISH',notice:{text:`${prefix}${parts.join(' · ')}.`,error:failedCount>0}});
     }finally{
-      dispatchPage({type:'TUNING_IDLE'});
+      dispatchPage({type:'BULK_TUNE_FINISH'});
       dispatchPage({type:'REFRESHED'});
     }
   }
@@ -1178,7 +1177,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
             }catch{
               dispatchPage({type:'SET_NOTICE',notice:{text:`Model ${saved.label} was added, but automatic tuning could not be confirmed. Reload or run Tune settings.`,box:'model-box-endpoint-'+saved.id,error:true}});
             }finally{
-              dispatchPage({type:'TUNING_IDLE'});
+              dispatchPage({type:'AUTO_TUNE_END'});
             }
           }else{
             dispatchPage({type:'SET_NOTICE',notice:{text:`Model ${saved.label} ${editingEndpointId?'saved':'added'}.`,box:'model-box-endpoint-'+saved.id,error:false}});

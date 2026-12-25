@@ -107,11 +107,13 @@ test('endpointCardReducer and namedKeyReducer enforce mutual exclusion', () => {
   let card = initialEndpointCardState;
   card = endpointCardReducer(card, {type: 'ASK_REMOVE'});
   expect(card).toEqual({kind: 'confirming-remove'});
+  // Page refresh clearing test state must preserve an open remove confirmation.
+  expect(endpointCardReducer(card, {type: 'CLEAR_TESTING'})).toBe(card);
   card = endpointCardReducer(card, {type: 'START_TEST', test: 'tune'});
   expect(card).toEqual({kind: 'testing', test: 'tune'});
   // Cannot open remove confirmation while testing.
   expect(endpointCardReducer(card, {type: 'ASK_REMOVE'})).toBe(card);
-  card = endpointCardReducer(card, {type: 'RESET'});
+  card = endpointCardReducer(card, {type: 'CLEAR_TESTING'});
   expect(card).toEqual({kind: 'idle'});
 
   let key = initialNamedKeyState;
@@ -127,11 +129,12 @@ test('endpointCardReducer and namedKeyReducer enforce mutual exclusion', () => {
   expect(key).toEqual({kind: 'idle'});
 });
 
-test('modelsPageReducer keeps endpoint forms and tuning activity mutually exclusive', () => {
+test('modelsPageReducer keeps endpoint forms mutually exclusive and tracks auto/bulk tuning independently', () => {
   let s = createInitialModelsPageState(setupFixture);
   expect(s.endpointForm.kind).toBe('closed');
   expect(s.keyForm.kind).toBe('closed');
-  expect(s.tuning.kind).toBe('idle');
+  expect(s.autoTuningId).toBe('');
+  expect(s.bulkTuning.kind).toBe('idle');
 
   s = modelsPageReducer(s, {type: 'OPEN_ADD', providerId: 'anthropic'});
   expect(s.endpointForm.kind).toBe('add');
@@ -140,14 +143,20 @@ test('modelsPageReducer keeps endpoint forms and tuning activity mutually exclus
   s = modelsPageReducer(s, {type: 'OPEN_EDIT', id: 'ep-1'});
   expect(s.endpointForm).toEqual({kind: 'edit', seq: addSeq + 1, id: 'ep-1', draft: null});
 
-  s = modelsPageReducer(s, {type: 'AUTO_TUNE_START', endpointId: 'ep-1'});
-  expect(s.tuning).toEqual({kind: 'auto', endpointId: 'ep-1'});
-
+  // Auto-tune and bulk tune must not overwrite or prematurely clear each other.
   s = modelsPageReducer(s, {type: 'BULK_TUNE_PROGRESS', index: 1, total: 3, label: 'Alpha'});
-  expect(s.tuning).toEqual({kind: 'bulk', index: 1, total: 3, label: 'Alpha'});
+  s = modelsPageReducer(s, {type: 'AUTO_TUNE_START', endpointId: 'ep-1'});
+  expect(s.autoTuningId).toBe('ep-1');
+  expect(s.bulkTuning).toEqual({kind: 'running', index: 1, total: 3, label: 'Alpha'});
 
+  s = modelsPageReducer(s, {type: 'AUTO_TUNE_END'});
+  expect(s.autoTuningId).toBe('');
+  expect(s.bulkTuning).toEqual({kind: 'running', index: 1, total: 3, label: 'Alpha'});
+
+  s = modelsPageReducer(s, {type: 'AUTO_TUNE_START', endpointId: 'ep-2'});
   s = modelsPageReducer(s, {type: 'BULK_TUNE_FINISH', notice: {text: 'Tuned 3 models.', error: false}});
-  expect(s.tuning).toEqual({kind: 'idle'});
+  expect(s.bulkTuning).toEqual({kind: 'idle'});
+  expect(s.autoTuningId).toBe('ep-2');
   expect(s.bulkNotice).toEqual({text: 'Tuned 3 models.', error: false});
 });
 

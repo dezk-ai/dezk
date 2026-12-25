@@ -290,6 +290,7 @@ export type EndpointCardAction =
   | {type: 'ASK_REMOVE'}
   | {type: 'CANCEL_REMOVE'}
   | {type: 'START_TEST'; test: 'connection' | 'model' | 'tune' | 'apply'}
+  | {type: 'CLEAR_TESTING'}
   | {type: 'RESET'};
 
 export const initialEndpointCardState: EndpointCardState = {kind: 'idle'};
@@ -304,6 +305,9 @@ export function endpointCardReducer(state: EndpointCardState, action: EndpointCa
       return {kind: 'idle'};
     case 'START_TEST':
       return {kind: 'testing', test: action.test};
+    case 'CLEAR_TESTING':
+      if (state.kind !== 'testing') return state;
+      return {kind: 'idle'};
     case 'RESET':
       if (state.kind === 'idle') return state;
       return {kind: 'idle'};
@@ -321,15 +325,15 @@ export type InlineKeyFormState =
   | {kind: 'closed'; seq: number}
   | {kind: 'open'; seq: number; groupId: string; provider: Provider};
 
-export type TuningActivityState =
+export type BulkTuningState =
   | {kind: 'idle'}
-  | {kind: 'auto'; endpointId: string}
-  | {kind: 'bulk'; index: number; total: number; label: string};
+  | {kind: 'running'; index: number; total: number; label: string};
 
 export type ModelsPageState = {
   endpointForm: EndpointFormState;
   keyForm: InlineKeyFormState;
-  tuning: TuningActivityState;
+  autoTuningId: string;
+  bulkTuning: BulkTuningState;
   bulkAutoApply: boolean;
   bulkNotice: {text: string; error: boolean} | null;
   notice: BoxNoticeValue | null;
@@ -345,9 +349,9 @@ export type ModelsPageAction =
   | {type: 'OPEN_ADD_KEY'; groupId: string; provider: Provider}
   | {type: 'CLOSE_ADD_KEY'}
   | {type: 'AUTO_TUNE_START'; endpointId: string}
+  | {type: 'AUTO_TUNE_END'}
   | {type: 'BULK_TUNE_PROGRESS'; index: number; total: number; label: string}
   | {type: 'BULK_TUNE_FINISH'; notice?: {text: string; error: boolean} | null}
-  | {type: 'TUNING_IDLE'}
   | {type: 'SET_BULK_AUTO_APPLY'; value: boolean}
   | {type: 'SET_BULK_NOTICE'; notice: {text: string; error: boolean} | null}
   | {type: 'SET_NOTICE'; notice: BoxNoticeValue | null}
@@ -365,7 +369,8 @@ export function createInitialModelsPageState(setup?: SetupSnapshot): ModelsPageS
   return {
     endpointForm,
     keyForm: {kind: 'closed', seq: 0},
-    tuning: {kind: 'idle'},
+    autoTuningId: '',
+    bulkTuning: {kind: 'idle'},
     bulkAutoApply: true,
     bulkNotice: null,
     notice: null,
@@ -414,18 +419,18 @@ export function modelsPageReducer(state: ModelsPageState, action: ModelsPageActi
         keyForm: {kind: 'closed', seq: state.keyForm.seq + 1},
       };
     case 'AUTO_TUNE_START':
-      return {...state, tuning: {kind: 'auto', endpointId: action.endpointId}};
+      return {...state, autoTuningId: action.endpointId};
+    case 'AUTO_TUNE_END':
+      if (!state.autoTuningId) return state;
+      return {...state, autoTuningId: ''};
     case 'BULK_TUNE_PROGRESS':
-      return {...state, tuning: {kind: 'bulk', index: action.index, total: action.total, label: action.label}};
+      return {...state, bulkTuning: {kind: 'running', index: action.index, total: action.total, label: action.label}};
     case 'BULK_TUNE_FINISH':
       return {
         ...state,
-        tuning: {kind: 'idle'},
+        bulkTuning: {kind: 'idle'},
         ...(action.notice !== undefined ? {bulkNotice: action.notice} : {}),
       };
-    case 'TUNING_IDLE':
-      if (state.tuning.kind === 'idle') return state;
-      return {...state, tuning: {kind: 'idle'}};
     case 'SET_BULK_AUTO_APPLY':
       if (state.bulkAutoApply === action.value) return state;
       return {...state, bulkAutoApply: action.value};
