@@ -363,7 +363,7 @@ class RouteProxy:
             operation=call.operation[:128],
             arguments=arguments,
             outcome=outcome, failure=failure, audit_event=audit_event, grant=grant["handle"] if grant else None,
-            citation=citation if (outcome == "read" and status == 200 and citation is not None
+            citation=citation if (outcome == "read" and status in (200, 204) and citation is not None
                                   and len(citation) <= MAX_CITATION) else None)
 
     def _forward(self, match, headers, granted, call, done=None):
