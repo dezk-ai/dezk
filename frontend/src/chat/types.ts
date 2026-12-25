@@ -38,7 +38,7 @@ export type ChatPage = {
   skills?: HTMLElement | null;
   /** Opens skill management from the bot context panel. */
   openSkills?: () => void;
-  /** Opens Manage computer in the panel's Computer tab, where the member restarts the computer. */
+  /** Opens Manage computer in the Computer panel, where the member restarts the computer. */
   openComputers?: () => void;
   openModelKeys?: () => void;
   /** The bots section, shown once the bots are read unless it is a drawer. */

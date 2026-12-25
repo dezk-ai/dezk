@@ -96,11 +96,6 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
       const computer = document.getElementById('computer'), view = document.getElementById('panel-view-switch');
       if (computer) computer.hidden = false;
       if (view) view.hidden = false;
-      // The panel's own view switch decides which bot section shows.
-      for (const id of ['chat-bot-edit', 'chat-schedules', 'chat-bot-skills']) {
-        const element = document.getElementById(id), button = document.querySelector<HTMLButtonElement>(`#panel-view-switch [aria-controls="${id}"]`);
-        if (element) element.hidden = button ? button.getAttribute('aria-pressed') !== 'true' : false;
-      }
       targets.main.hidden = true; targets.panel.hidden = true;
       document.body.classList.remove('room-open');
     };

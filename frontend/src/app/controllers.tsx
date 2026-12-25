@@ -32,7 +32,7 @@ import {mountSecurity} from '../security';
 import {mountSessionWarning} from '../session-warning';
 import {slotText} from '../slots';
 import {mountVoiceSettings} from '../voice-settings';
-import {desktopNote, PEOPLE_TABS, type ExtensionPage, type Options, type ResolvedDrawer, type ResolvedRail} from './shell';
+import {desktopNote, isNonBotView, PEOPLE_TABS, type ExtensionPage, type Options, type ResolvedDrawer, type ResolvedRail} from './shell';
 
 function ModelSelectionDetails({detail}: {detail: ModelSelectionDetail}) {
   return <details><summary>Technical details</summary>{detail.default
@@ -294,9 +294,13 @@ export function useChatCommands(params: ChatCommandsParams) {
       return done('');
     });
     setCommandHandler('settings', () => {
-      if (paramsRef.current.simple) throw fullOnly('Agent settings');
       if (inRoom()) throw new CommandRefused('Close the room to edit an agent.');
-      document.getElementById('open-settings')?.click();
+      if (isNonBotView()) throw new CommandRefused('Close the assistant to edit an agent.');
+      window.dispatchEvent(new CustomEvent('platform:bot-edit'));
+      requestAnimationFrame(() => {
+        const pane = document.getElementById('chat-bot-edit');
+        pane?.querySelector<HTMLElement>('input:not([type=hidden]), select, textarea, button')?.focus();
+      });
       return 'Agent settings are open.';
     });
     setCommandHandler('model', () => {

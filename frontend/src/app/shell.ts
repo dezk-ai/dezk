@@ -7,7 +7,14 @@ import {slotText, useSlot, type SlotEntry} from '../slots';
 
 export type Shell = Bootstrap['shell'];
 export type Options = {bootstrap: string; loginUrl: string; csrf: string};
-export type PanelViewKey = 'computer' | 'skills' | 'routines' | 'edit';
+export type AgentSection = 'edit' | 'routines' | 'skills';
+export const AGENT_SECTIONS: readonly AgentSection[] = ['edit', 'routines', 'skills'];
+export const agentSectionOf = (section: string | null | undefined): AgentSection =>
+  section && (AGENT_SECTIONS as readonly string[]).includes(section) ? (section as AgentSection) : 'edit';
+export const isNonBotView = () =>
+  ['room-open', 'assistant-open', 'extension-assistant-open'].some(name => document.body.classList.contains(name));
+export const skillUpdatePhrase = (count: number) =>
+  count > 0 ? `, ${count === 1 ? '1 skill has' : `${count} skills have`} an update` : '';
 export type PanelState = '' | 'panel-hidden' | 'panel-shown';
 export type ExtensionPage = {id: string; render: SlotEntry['render']} & Extract<AccountPageEntry, {name: string}>;
 export type ResolvedDrawer = {id: Drawer} & ShellDrawer;

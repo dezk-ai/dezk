@@ -8,6 +8,7 @@ import {useEffect, useState} from 'react';
 import {editPersonalSkillDraft, listedSkillDigest, personalSkillDigest, savePersonalSkill, skillErrorText, skillFailure,
   SKILL_MESSAGES} from './personal-skills-api';
 import {readComputer, type ComputerStatus as FilesStatus} from './computer-state';
+import {skillBeside} from './skill-pane';
 
 export type SkillDraft = {id: string; name: string; description: string; text: string; created: number};
 export type SkillDraftActions = {
@@ -123,7 +124,7 @@ export function SkillDraftCard({id, conversation, actions}: {id: string; convers
       : <div className="app-actions">
         <button type="button" disabled={busy || place === 'checking'} onClick={() => void save(null)}>{busy ? 'Saving…' : 'Save'}</button>
         <button type="button" className="secondary" disabled={busy}
-          onClick={() => { editPersonalSkillDraft(draft.name, draft.text); actions.openSkills?.(); }}>Edit</button>
+          onClick={() => { if (!skillBeside()) actions.openSkills?.(); editPersonalSkillDraft(draft.name, draft.text); }}>Edit</button>
         <button type="button" className="secondary" disabled={busy} onClick={() => void close(CLOSED.canceled)}>Cancel</button>
       </div>}
     {error && place !== 'restart' && <p className="security-message error" role="alert">{error}</p>}

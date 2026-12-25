@@ -40,20 +40,23 @@ type Target = {label: string; group: string; open: () => void};
 function targets(companyPages: CompanyDestination[]): Target[] {
   const found: Target[] = [];
   const name = (element: HTMLElement) => (element.getAttribute('aria-label') || element.textContent || '').trim();
-  const add = (group: string, selector: string, clean: (text: string) => string = text => text, idempotent = false) => {
+  const add = (group: string, selector: string, clean: (text: string) => string = text => text, idempotent = false, closeAgentModal = false) => {
     for (const element of document.querySelectorAll<HTMLElement>(selector)) {
       if ((element as HTMLButtonElement).disabled) continue;
       const label = clean(name(element));
       if (label && !found.some(target => target.label === label && target.group === group)) found.push({label, group, open: () => {
         if (!element.isConnected || (element as HTMLButtonElement).disabled) return;
+        if (closeAgentModal && !document.getElementById('agent-settings')?.hidden) {
+          window.dispatchEvent(new CustomEvent('platform:close-drawer'));
+        }
         // Rail destination buttons toggle closed when already active; Go to stays idempotent.
         if (idempotent && element.getAttribute('aria-current') === 'page' && element.getAttribute('aria-haspopup') !== 'menu') return;
         element.click();
       }});
     }
   };
-  add('Agents', '#bot-list .bot-item, #assistant-rail .bot-item', text => text.replace(/ · .*$/, ''));
-  add('Rooms', '#room-list .bot-item[data-room]', text => text.replace(/^Room /, '').replace(/ · .*$/, ''));
+  add('Agents', '#bot-list .bot-item, #assistant-rail .bot-item', text => text.replace(/ · .*$/, ''), false, true);
+  add('Rooms', '#room-list .bot-item[data-room]', text => text.replace(/^Room /, '').replace(/ · .*$/, ''), false, true);
   add('My Work', '#files-button, #rail-menu [data-rail-group="work"] .rail-link', text => text.replace(/ · .*$/, ''), true);
   add('Company', '#rail-menu [data-rail-group="company"] .rail-link', text => text, true);
   for (const page of companyPages) {

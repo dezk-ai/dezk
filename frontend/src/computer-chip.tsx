@@ -143,7 +143,9 @@ export function ComputerChip({csrf, hidden = false, onOpen}: {csrf: string; hidd
     {phone && details && shown && <span id={popover} className={'computer-chip-popover ' + chip.kind}>
       <span className="computer-chip-popover-state"><ComputerIcon/>{chip.text}</span>
       {chip.reason && <span className="computer-chip-popover-reason">{chip.reason}</span>}
-      <button type="button" className="secondary small-button" onClick={act}>{action}</button></span>}
+      <button type="button" className="secondary small-button" onClick={act}>{action}</button>
+      {chip.start && <button type="button" className="quiet small-button"
+        onClick={() => { setDetails(false); window.dispatchEvent(new CustomEvent('platform:manage-computer')); }}>Manage computer</button>}</span>}
     {/* Once after the computer starts on a new system image, until the member closes it. */}
     {snapshot.updated && chip.kind === 'on' && shown && !details && <span className="computer-chip-popover on computer-updated" role="note">
       <span className="computer-chip-popover-state"><ComputerIcon/>Computer updated</span>

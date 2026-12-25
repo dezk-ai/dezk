@@ -661,16 +661,12 @@ pre, kbd, samp { font-family: var(--mono); }
   .app > .panel > .panel-top { align-items: center; gap: 2px; padding: 2px 4px 2px 10px; border: 1px solid var(--line); border-bottom: 0; background: var(--panel); }
   .app > .panel > .panel-top .cap { flex: 1; }
   .app > .panel > .panel-top .icon { width: 26px; height: 26px; font-size: 0.9375rem; }
-  /* Keep room for the selected bot panel when large text makes computer controls taller. */
-  .app > .panel > #computer { flex-shrink: 0; max-height: max(10rem, calc(100% - 15rem)); overflow-y: auto; margin-top: -8px; padding: 0 10px 10px; border: 1px solid var(--line); border-top: 0; background: var(--panel); }
-  /* The Computer tab shows only this card: it fills the panel, and its content scrolls inside it. The cap above kept
-   * room for the Routines and Skills panels, which had shown below it before the panel tabs. */
-  .app > .panel[data-panel-view="computer"] > #computer { max-height: none; flex: 1 1 auto; min-height: 0; }
+  /* The Computer card fills the right panel and scrolls inside it. */
+  .app > .panel > #computer { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; margin-top: -8px; padding: 0 10px 10px; border: 1px solid var(--line); border-top: 0; background: var(--panel); }
   .app > .panel > #computer .screen:has(#desktop-frame[hidden]):not(.expanded):not(.in-pane) { cursor: default; }
   .app > .panel > #computer .screen:has(#desktop-frame[hidden]) .monitor { display: none; }
   .app > .panel > #computer .screen:has(#desktop-frame[hidden]) .desktop-placeholder { position: static; padding: 10px; text-align: left; }
   .app > .panel > .panel-view-switch { position: static; margin: 0; padding: 0; gap: 0; grid-template-columns: repeat(3, auto); border: 1px solid var(--line); background: var(--panel); }
-  .app > .panel > .panel-view-switch.assistant-views { grid-template-columns: repeat(2, auto); }
   .app > .panel > .panel-view-switch button { padding: 7px 4px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 0.6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
   .app > .panel > .panel-view-switch button[aria-pressed="true"] { background: transparent; border-bottom-color: var(--run); color: var(--text); }
   .app > .panel > .panel-view-switch + section, .app > .panel > .panel-view-switch ~ section:not([hidden]) { margin-top: -8px; padding: 10px; border: 1px solid var(--line); border-top: 0; background: var(--panel); }
@@ -1505,16 +1501,16 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
   #app.split:not(.popout) .chat-head { flex-wrap: wrap; row-gap: 4px; }
   #app.split:not(.popout) .chat-head .chat-meta { margin-left: auto; }
   #app.split:not(.popout) #show-panel { display: inline-flex !important; }
-  #app.split.panel-shown:not(.popout) #show-panel { display: none !important; }
+  body:is(.room-open, .assistant-open, .extension-assistant-open) #app.split.panel-shown:not(.popout) #show-panel { display: none !important; }
   /* Owner 2026-11-16: a room's panel covered the files opened beside the room, or went away when one opened.
      With room for it, the panel stays until » hides it, in its own space at the right, and the chat and
      the panes lay out beside it. A skill beside the chat keeps the Skills panel beside it in the same way. */
   @media (min-width: 1101px) {
-    body.room-open #app.split:not(.popout):not(.panel-hidden), #app.split.skill-beside:not(.popout):not(.panel-hidden) {
+    body.room-open #app.split:not(.popout):not(.panel-hidden) {
       padding-right: calc(min(var(--panel-w, 380px), 100vw - 32px) + 16px); }
-    body.room-open #app.split:not(.popout):not(.panel-hidden) > .panel, #app.split.skill-beside:not(.popout):not(.panel-hidden) > .panel { display: flex; position: fixed; top: calc(var(--chrome-top) + 8px); right: 8px; bottom: 8px;
+    body.room-open #app.split:not(.popout):not(.panel-hidden) > .panel { display: flex; position: fixed; top: calc(var(--chrome-top) + 8px); right: 8px; bottom: 8px;
       z-index: 38; width: min(var(--panel-w, 380px), calc(100vw - 32px)); padding: 8px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line); box-shadow: none; }
-    body.room-open #app.split:not(.popout):not(.panel-hidden) #show-panel, #app.split.skill-beside:not(.popout):not(.panel-hidden) #show-panel {
+    body.room-open #app.split:not(.popout):not(.panel-hidden) #show-panel {
       display: none !important; }
   }
   #app.split:not(.popout) .mobile-navigation-control { display: inline-grid; flex-shrink: 0; }
@@ -1614,11 +1610,6 @@ body.room-open button.chat-bot-name { cursor: default; text-decoration: none; }
 @media (max-width: 700px) {
   .composer-line .composer-line-model { flex: none; overflow: visible; }
   .composer-line-model > :not(.composer-line-model), .composer-line-model > button { display: none; }
-}
-
-/* The owner's report (2026-10-18): at large text Routines was left a few pixels. The open bot view keeps a usable height. */
-@media (min-width: 701px) {
-  .app > .panel > :is(#chat-schedules, #chat-bot-skills, #chat-bot-edit):not([hidden]) { min-height: min(14rem, 45vh); }
 }
 
 /* ADR 0185: the owner-only, read-only cloud file browser.
@@ -2131,7 +2122,7 @@ html[data-theme="contrast"] .rail .bot-rail-row .bot-item:focus-visible, html[da
 html[data-interface-mode="simple"] .simple-only { display: inline-flex !important; }
 /* Owner, 2026-11-11: the Admin assistant stays in the agent list in Simple mode. */
 html[data-interface-mode="simple"] :is(.full-only, #go-to,
-  .bot-preview, #open-settings,
+  .bot-preview,
   .composer-line-sources, .composer-line-change, .chat-live-read,
   .chat-turn-status[data-state="done"],
   .live-state:has(.live-indicator.live)) { display: none !important; }
@@ -2139,53 +2130,58 @@ html[data-interface-mode="simple"] .run-strip.running .run-strip-state { display
 
 /* The owner (2026-10-23): an assistant's About and Routines views keep their switch in Simple mode. */
 html[data-interface-mode="simple"] body:is(.assistant-open) #panel > #panel-view-switch { display: flex !important; }
-/* The owner (2026-11-02): the agent panel shows one tab at a time; the tabs name the view, so the
- * Computer caption and the settings gear go. */
-#panel[data-panel-view]:not([data-panel-view="computer"]) :is(#computer, #expand-screen) { display: none; }
-/* Keep the computer screen rendered over its split pane even while the side panel shows Routines, Skills, or Edit agent. */
-#app.split.desktop-in-pane:not(.popout) > #panel[data-panel-view]:not([data-panel-view="computer"]) > #computer {
-  display: flex;
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 0;
-  height: 0;
-  padding: 0;
-  border: 0;
-  overflow: visible;
-  visibility: hidden;
-}
-#app.split.desktop-in-pane:not(.popout) > #panel[data-panel-view]:not([data-panel-view="computer"]) > #computer .screen.in-pane,
-#app.split.desktop-in-pane:not(.popout) > #panel[data-panel-view]:not([data-panel-view="computer"]) > #computer .screen.in-pane.expanded + #desktop-clipboard {
-  visibility: visible;
-}
+/* Assistant panel views keep their tab strip; Computer and Room keep the sticky panel header. */
 .pane-desktop-body { display: flex; flex-direction: column; padding: 0; gap: 0; overflow: hidden; }
 .pane-desktop-body > .pane-desktop-place { flex: 1 1 auto; min-height: 180px; padding: 0; }
 .pane-desktop-controls { flex: none; display: grid; gap: 8px; max-height: 45%; overflow-y: auto; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--panel); }
 .pane-desktop-clipboard { position: relative; }
-#panel[data-panel-view] :is(.panel-cap-computer, #open-settings) { display: none; }
+/* Side panel sticky header for Computer and Room; Assistant views keep their own tab strip. */
+#panel > .panel-top {
+  display: flex; position: sticky; z-index: 4; top: 0; align-items: center; gap: 6px;
+  padding: 6px 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line-soft);
+}
+#panel > .panel-top > .cap { flex: 1; min-width: 0; margin: 0; }
+#panel > .panel-top > #open-settings.panel-settings-btn {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: auto;
+  min-height: 28px; height: 28px; padding: 0 9px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 0.75rem; font-weight: 500;
+  white-space: nowrap; cursor: pointer;
+}
+#panel > .panel-top > #open-settings.panel-settings-btn .nav-icon { width: 14px; height: 14px; flex: none; }
+#panel > .panel-top > #open-settings.panel-settings-btn .setup-badge { flex: none; }
+#panel > .panel-top > #open-settings.panel-settings-btn:is(:hover, :focus-visible) {
+  background: var(--surface-hover, color-mix(in srgb, var(--text) 10%, transparent)); color: var(--text);
+}
+#panel > .panel-top > #open-settings.panel-settings-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+html[data-theme="contrast"] #panel > .panel-top > #open-settings.panel-settings-btn:focus-visible { outline-width: 3px; }
+body:not(.room-open) #panel > .panel-top > #expand-screen {
+  display: inline-grid; place-items: center; flex: none; width: 28px; min-width: 28px; height: 28px; min-height: 28px;
+  padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 0.875rem;
+}
+body:not(.room-open) #panel > .panel-top > #expand-screen:is(:hover, :focus-visible) {
+  background: var(--surface-hover, color-mix(in srgb, var(--text) 10%, transparent)); color: var(--text);
+}
+body.room-open #panel > .panel-top > .panel-hide { margin-left: auto; }
 /* Tabs fill one row; at large text they wrap to a second row instead of cutting their names. */
-.app > .panel > .panel-view-switch:is(.agent-views, .assistant-views) { display: flex; flex-wrap: wrap; }
-.app > .panel > .panel-view-switch:is(.agent-views, .assistant-views) button { flex: 1 0 auto; }
-/* The owner (2026-11-02): the panel has no row of its own above the tabs. Hide is an arrow at the
- * tab row's right end, and Expand sits on the screen's corner, so the tabs are the panel's top. */
+.app > .panel > .panel-view-switch.assistant-views { display: flex; flex-wrap: wrap; }
+.app > .panel > .panel-view-switch.assistant-views button { flex: 1 0 auto; }
+/* Assistant panel views keep the tab strip as the panel's top row. */
 @media (min-width: 701px) {
-  .app > #panel:is([data-panel-view], :has(> .assistant-views)) { position: relative; }
-  .app > #panel:is([data-panel-view], :has(> .assistant-views)) > .panel-top { display: contents; }
-  .app > #panel > .panel-view-switch:is(.agent-views, .assistant-views) { position: sticky; z-index: 4; top: 0; align-items: center; }
-  /* The owner (2026-11-02): the tab names in normal case, so they fit beside the arrow at any text size the row allows. */
-  .app > #panel > .panel-view-switch:is(.agent-views, .assistant-views) button { flex: 1 1 auto; padding-left: 4px; padding-right: 4px; letter-spacing: 0; text-transform: none; font-size: 0.75rem; }
-  /* A room shows its own panel, so the computer's expand control stays hidden there (owner, 2026-11-07). */
-  body:not(.room-open) .app > #panel[data-panel-view="computer"] #expand-screen { position: absolute; z-index: 5; top: 40px; right: 16px; width: auto; min-width: 26px; height: auto; min-height: 26px; display: inline-grid; place-items: center; padding: 2px 4px; font-size: 0.875rem; background: var(--panel); border: 1px solid var(--line); }
-  .app > #panel > .panel-view-switch:is(.agent-views, .assistant-views) > .panel-hide { flex: none; margin-left: auto; font-size: 0; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; gap: 0; justify-content: center; border: 0; background: transparent; color: var(--muted); }
-  .app > #panel > .panel-view-switch:is(.agent-views, .assistant-views) > .panel-hide > span { display: inline-flex; align-items: center; justify-content: center; }
-  /* The arrow keeps its colour on hover and focus; the accent fill made it vanish. */
-  .app > #panel > .panel-view-switch:is(.agent-views, .assistant-views) > .panel-hide:is(:hover, :focus-visible) { background: var(--surface-hover, color-mix(in srgb, var(--text) 10%, transparent)); color: var(--text); }
-  /* A room has no tab row, so its caption row stays a row and ends in the same Hide arrow (owner, 2026-11-07). */
-  body.room-open .app > #panel[data-panel-view] > .panel-top { display: flex; position: sticky; z-index: 4; top: 0; }
-  body.room-open .app > #panel[data-panel-view] > .panel-top > .panel-hide { flex: none; margin-left: auto; font-size: 0; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; gap: 0; justify-content: center; border: 0; background: transparent; color: var(--muted); }
-  body.room-open .app > #panel[data-panel-view] > .panel-top > .panel-hide > span { display: inline-flex; align-items: center; justify-content: center; }
-  body.room-open .app > #panel[data-panel-view] > .panel-top > .panel-hide:is(:hover, :focus-visible) { background: var(--surface-hover, color-mix(in srgb, var(--text) 10%, transparent)); color: var(--text); }
+  .app > #panel:has(> .assistant-views) { position: relative; }
+  .app > #panel > .panel-view-switch.assistant-views { position: sticky; z-index: 4; top: 0; align-items: center; }
+  .app > #panel > .panel-view-switch.assistant-views button { flex: 1 1 auto; padding-left: 4px; padding-right: 4px; letter-spacing: 0; text-transform: none; font-size: 0.75rem; }
+  .app > #panel > .panel-view-switch.assistant-views > .panel-hide,
+  #panel > .panel-top > .panel-hide {
+    flex: none; font-size: 0; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; gap: 0;
+    justify-content: center; border: 0; border-radius: 8px; background: transparent; color: var(--muted);
+  }
+  .app > #panel > .panel-view-switch.assistant-views > .panel-hide { margin-left: auto; }
+  .app > #panel > .panel-view-switch.assistant-views > .panel-hide > span,
+  #panel > .panel-top > .panel-hide > span { display: inline-flex; align-items: center; justify-content: center; }
+  .app > #panel > .panel-view-switch.assistant-views > .panel-hide:is(:hover, :focus-visible),
+  #panel > .panel-top > .panel-hide:is(:hover, :focus-visible) {
+    background: var(--surface-hover, color-mix(in srgb, var(--text) 10%, transparent)); color: var(--text);
+  }
 }
 .bot-search-toggle { flex: none; min-width: 44px; min-height: 44px; }
 html[data-interface-mode="simple"] .search input[hidden] { display: none !important; }
@@ -2354,7 +2350,7 @@ html[data-theme="sage"] { --code-bg: #f8faf7; --code-text: #1e2924; --code-faint
 @media (min-width: 701px) {
   /* The owner (2026-11-03): both modes hide the idle header; a run or a notice shows it. */
   /* 2026-11-03: the float carries the run, and a notice shows above the composer, so the header never comes back. */
-  body:not(.room-open, .assistant-open, .extension-assistant-open) .app:not(.split-top-bar) > .chat > .chat-head { display: none; }
+  body:not(.room-open, .assistant-open, .extension-assistant-open) .app:not(.split-top-bar, .chat-disabled) > .chat > .chat-head { display: none; }
   #show-panel { width: auto; padding: 0 10px; }
   #show-panel .panel-glyph { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem; }
   #show-panel .nav-icon { width: 18px; height: 18px; }
@@ -2430,7 +2426,7 @@ html[data-theme="sage"] { --code-bg: #f8faf7; --code-text: #1e2924; --code-faint
   .app > .rail > #rail-menu:not([data-phone]) :is(.alert-nav-count, .setup-badge) { position: absolute; top: 1px; right: 1px; margin: 0; min-width: 16px; height: 16px; padding: 0 4px; font-size: 0.625rem; line-height: 16px; }
 }
 /* The owner (2026-11-02): Simple mode's agent pill floats over the top of the chat while the chat
- * header is hidden; it opens the agent's panel. Rooms and assistants have their own headings. */
+ * header is hidden; it opens the Agent settings modal. Rooms and assistants have their own headings. */
 .agent-float, .new-chat-float { display: none; }
 @media (min-width: 701px) {
   .app > .chat { position: relative; }
@@ -2454,7 +2450,10 @@ html[data-theme="sage"] { --code-bg: #f8faf7; --code-text: #1e2924; --code-faint
   body:not(.room-open, .assistant-open, .extension-assistant-open) .app:not(.split-top-bar) > .chat .react-history:has(.history-older) .history-scroll { padding-top: 0; }
   .agent-pill .avatar { flex: none; border-radius: 999px !important; }
   .agent-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-pill .setup-badge { flex: none; min-width: 16px; height: 16px; padding: 0 4px; font-size: 0.625rem; line-height: 16px; }
 }
+#show-panel .setup-badge { flex: none; margin-left: 4px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 0.625rem; line-height: 16px; letter-spacing: 0; }
+.phone-dots .setup-badge { letter-spacing: 0; }
 .confirm-backdrop { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.55); }
 .room-confirm.confirm-modal { display: flex; flex-direction: column; align-items: stretch; gap: 10px; width: min(440px, 100%); margin: 0; padding: 20px 22px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 16px 48px #0009; text-align: left; }
 .confirm-modal-title { margin: 0; color: var(--text); font-size: 1rem; font-weight: 600; line-height: 1.3; }
@@ -2536,7 +2535,7 @@ button.console-product:disabled { cursor: default; opacity: 1; }
   html:not([data-interface-mode="simple"]) .app > .rail > #rail-menu:not([data-phone]) { max-height: calc(100% - 372px); }
   html:not(:has(#app.split-top-bar)) .console-top .live-indicator { letter-spacing: 0; }
   html:not(:has(#app.split-top-bar)) .console-top .review-queue-list { top: auto; bottom: calc(100% + 6px); left: 0; right: auto; }
-  .console-top .computer-chip-place { display: none; }
+  html:not(:has(#app.chat-disabled)) .console-top .computer-chip-place { display: none; }
 }
 /* The agent float carries the run state and details after the title. */
 .agent-float > .run-strip { flex: 0 1 auto; margin: 0 4px; }
@@ -3394,19 +3393,6 @@ body.resizing-panel { user-select: none; cursor: col-resize; }
 body.resizing-panel iframe { pointer-events: none; }
 @media (max-width: 700px) { .panel-splitter-anchor { display: none; } }
 
-/* Bot edit sticky save bar: symmetrical edge spacing + bottom-left status label */
-#chat-bot-edit .bot-save-bar {
-  position: sticky; bottom: 0; z-index: 5;
-  display: flex; align-items: flex-end; gap: 8px;
-  margin: 8px -10px -10px; padding: 12px;
-  background: var(--panel); border-top: 1px solid var(--line);
-}
-#chat-bot-edit .bot-save-bar > span {
-  flex: 1 1 auto; min-width: 0; margin: 0;
-  line-height: 1.25; align-self: flex-end;
-}
-#chat-bot-edit .bot-save-bar > button { flex: none; margin: 0; }
-
 /* Custom ModelSelect (Edit agent & New agent) */
 .model-select { position: relative; width: 100%; min-width: 0; }
 button.model-select-trigger {
@@ -4254,7 +4240,7 @@ html:is([data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [da
 }
 
 /* Dark and Light theme Phase 1 polish: monochrome primary actions, calm chat bubbles, and neutral active chrome. */
-:where(html:is([data-theme="dark"], [data-theme="light"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .recent-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"], .danger, .promptbar-action-btn, .agent-skill-switch, .account-row, .account-back, .account-action, .rail-strip-button, .new-chat-button, .files-tool, .panel-remove-trigger, .bot-icon-button, .chat-action-raw, .agent-skill-read, .console-product, .md-toc-link)) {
+:where(html:is([data-theme="dark"], [data-theme="light"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .recent-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"], .danger, .promptbar-action-btn, .agent-skill-switch, .account-row, .account-back, .account-action, .agent-row, .panel-settings-btn, .rail-strip-button, .new-chat-button, .files-tool, .panel-remove-trigger, .bot-icon-button, .chat-action-raw, .agent-skill-read, .console-product, .md-toc-link)) {
   background: var(--text);
   color: var(--bg);
 }
@@ -4433,7 +4419,7 @@ html:is([data-theme="dark"], [data-theme="light"]) #account .account-action span
 }
 
 /* Account settings modal: two-pane desktop dialog; drill-down phone sheet. */
-body:has(#account:not([hidden])) #scrim.scrim { z-index: 55; }
+body:has(:is(#account, #agent-settings):not([hidden])) #scrim.scrim { z-index: 55; }
 #account.drawer.account-modal { z-index: 60; padding: 0; background: var(--panel); color: var(--text); border-color: var(--line); }
 #account.drawer.account-modal[hidden] { display: none !important; }
 #account.account-modal > .account-modal-close { position: absolute; top: 14px; right: 16px; z-index: 6; display: grid; place-items: center; width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 1.25rem; line-height: 1; }
@@ -4491,22 +4477,22 @@ body:has(#account:not([hidden])) #scrim.scrim { z-index: 55; }
 #account.account-modal .files-preference > output { margin-top: 4px; }
 #account.account-modal .account-action { border-radius: 12px; padding: 14px 16px; }
 
-/* Shared pill toggle switch (Files, Voice, Announcements). */
-:is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label) > input[type="checkbox"] {
+/* Shared pill toggle switch (Files, Voice, Announcements, Agent browser). */
+:is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label, #agent-settings.agent-modal .bot-browser-field label.check) > input[type="checkbox"] {
   appearance: none; -webkit-appearance: none; position: relative; flex: none;
   width: 38px; height: 22px; margin: 0; padding: 0;
   border: 1px solid var(--line); border-radius: 999px; background: var(--surface-active);
   cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease;
 }
-:is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label) > input[type="checkbox"]::after {
+:is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label, #agent-settings.agent-modal .bot-browser-field label.check) > input[type="checkbox"]::after {
   content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
   border-radius: 999px; background: var(--panel); box-shadow: 0 1px 2px var(--appearance-shadow, #0004);
   transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
 }
-html:is([data-theme="dark"], [data-theme="graphite"], [data-theme="dusk"], [data-theme="contrast"]) #account.account-modal label.check.voice-toggle-row > input[type="checkbox"]:not(:checked)::after { background: var(--muted); }
-:is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label) > input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
-:is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label) > input[type="checkbox"]:checked::after { transform: translateX(16px); background: var(--on-accent); }
-:is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label) > input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html:is([data-theme="dark"], [data-theme="graphite"], [data-theme="dusk"], [data-theme="contrast"]) :is(#account.account-modal label.check.voice-toggle-row, #agent-settings.agent-modal .bot-browser-field label.check) > input[type="checkbox"]:not(:checked)::after { background: var(--muted); }
+:is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label, #agent-settings.agent-modal .bot-browser-field label.check) > input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+:is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label, #agent-settings.agent-modal .bot-browser-field label.check) > input[type="checkbox"]:checked::after { transform: translateX(16px); background: var(--on-accent); }
+:is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label, #agent-settings.agent-modal .bot-browser-field label.check) > input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Unified grouped-card layout for Account modal sections */
 #account.account-modal :is(.settings-page-stack, .voice-page) { display: grid; gap: 20px; margin-top: 4px; }
@@ -4684,6 +4670,256 @@ html:is([data-theme="dark"], [data-theme="graphite"], [data-theme="dusk"], [data
   #account.account-modal .activity-notice { grid-template-columns: 1fr; }
   #account.account-modal .activity-notice-col + .activity-notice-col { border-left: 0; border-top: 1px solid var(--line-soft); }
 }
+/* Agent settings modal: centered two-pane desktop dialog; top-strip phone sheet. */
+body:has(#app) #agent-settings.drawer.agent-modal { z-index: 60; padding: 0; background: var(--panel); color: var(--text); border-color: var(--line); will-change: auto; transition: none; }
+body:has(#app) #agent-settings.drawer.agent-modal[hidden] { display: none !important; }
+#agent-settings.agent-modal > .agent-modal-close { position: absolute; top: 14px; right: 16px; z-index: 6; display: grid; place-items: center; width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 8px !important; background: var(--panel); color: var(--muted); font-size: 1.25rem; line-height: 1; cursor: pointer; }
+#agent-settings.agent-modal > .agent-modal-close:hover { background: var(--surface-hover); color: var(--text); }
+#agent-settings.agent-modal > .agent-modal-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#agent-settings.agent-modal .agent-mobile-head { display: none; }
+#agent-settings.agent-modal .agent-sidebar { display: flex; flex-direction: column; min-height: 0; }
+#agent-settings.agent-modal .agent-nav-scroll { position: relative; flex: 1 1 auto; min-height: 0; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+#agent-settings.agent-modal .agent-nav-scroll:is(:hover, :has(:focus-visible)),
+#agent-settings.agent-modal .agent-main:is(:hover, :has(:focus-visible)) { scrollbar-color: var(--line) transparent; }
+#agent-settings.agent-modal :is(.agent-nav-scroll, .agent-main)::-webkit-scrollbar { width: 6px; background: transparent; }
+#agent-settings.agent-modal :is(.agent-nav-scroll, .agent-main)::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
+#agent-settings.agent-modal :is(.agent-nav-scroll, .agent-main):hover::-webkit-scrollbar-thumb { background: var(--line); }
+#agent-settings.agent-modal .agent-nav-icon { flex: none; width: 16px; height: 16px; color: var(--muted); }
+#agent-settings.agent-modal .agent-row:is(.active, :hover) .agent-nav-icon { color: var(--text); }
+#agent-settings.agent-modal .agent-row { display: flex; align-items: center; gap: 9px; border: 0; background: transparent; color: var(--text); font-weight: 500; text-align: left; text-decoration: none; box-shadow: none; white-space: nowrap; cursor: pointer; }
+#agent-settings.agent-modal .agent-row:disabled { opacity: 0.45; cursor: not-allowed; }
+#agent-settings.agent-modal .agent-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#agent-settings.agent-modal .agent-row-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#agent-settings.agent-modal .agent-row .setup-badge { flex: none; margin-left: auto; }
+#agent-settings.agent-modal .agent-other-note { margin: 8px 10px 0; line-height: 1.35; }
+#agent-settings.agent-modal .agent-page-head { display: flex; align-items: center; gap: 8px; padding: 0 36px 0 0; margin: 0 0 18px; }
+#agent-settings.agent-modal .agent-page-head :is(h2, h3) { margin: 0; font-size: 1.25rem; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; }
+#agent-settings.agent-modal .agent-main { min-width: 0; display: flex; flex-direction: column; }
+#agent-settings.agent-modal .bot-edit-panel,
+#agent-settings.agent-modal .routines,
+#agent-settings.agent-modal .bot-skills-panel { flex: 1 1 auto; min-width: 0; margin-top: 0; padding-top: 0; border-top: 0; }
+#agent-settings.agent-modal .bot-edit-panel[hidden],
+#agent-settings.agent-modal .routines[hidden],
+#agent-settings.agent-modal .bot-skills-panel[hidden] { display: none !important; }
+#agent-settings.agent-modal .agent-sidebar-foot { flex: none; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); }
+#agent-settings.agent-modal .agent-foot-action { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 6px 10px; border: 0; border-radius: 8px !important; background: transparent; color: var(--muted); font-size: 0.8125rem; font-weight: 500; text-align: left; cursor: pointer; box-shadow: none; }
+#agent-settings.agent-modal .agent-foot-action:hover { background: var(--surface-hover); color: var(--text); }
+#agent-settings.agent-modal .agent-foot-action:hover .agent-nav-icon { color: var(--text); }
+#agent-settings.agent-modal .agent-foot-action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html[data-theme="contrast"] #agent-settings.agent-modal > .agent-modal-close:focus-visible,
+html[data-theme="contrast"] #agent-settings.agent-modal .agent-row:focus-visible,
+html[data-theme="contrast"] #agent-settings.agent-modal .agent-foot-action:focus-visible,
+html[data-theme="contrast"] #agent-settings.agent-modal :focus-visible { outline-width: 3px; }
+
+/* Edit agent grouped cards inside Agent settings modal */
+#agent-settings.agent-modal #chat-bot-edit .bot-details-list .chat-bot { gap: 16px; }
+#agent-settings.agent-modal #chat-bot-edit .bot-details-heading { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); gap: 12px; }
+#agent-settings.agent-modal #chat-bot-edit .bot-icon-button { border-radius: 10px; padding: 4px 6px; }
+#agent-settings.agent-modal #chat-bot-edit .bot-icon-popover { border-radius: 12px; box-shadow: 0 12px 32px var(--appearance-shadow, #0006); }
+#agent-settings.agent-modal #chat-bot-edit .bot-edit-section {
+  gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+}
+#agent-settings.agent-modal #chat-bot-edit .bot-edit-section h4 {
+  margin: 0; font-size: 0.875rem; font-weight: 600; letter-spacing: -0.005em; text-transform: none; color: var(--text);
+}
+#agent-settings.agent-modal #chat-bot-edit input:not([type="checkbox"]):not([type="hidden"]),
+#agent-settings.agent-modal #chat-bot-edit textarea,
+#agent-settings.agent-modal #chat-bot-edit select {
+  padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px !important; background-color: var(--surface); color: var(--text);
+}
+#agent-settings.agent-modal #chat-bot-edit select:not([multiple]):not([size]) {
+  padding: 9px 30px 9px 12px;
+}
+#agent-settings.agent-modal select:not([multiple]):not([size]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a93a0' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+}
+html:is([data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"]) #agent-settings.agent-modal select:not([multiple]):not([size]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23515d6c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}
+html[data-theme="contrast"] #agent-settings.agent-modal select:not([multiple]):not([size]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23d8e0ea' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}
+#agent-settings.agent-modal #chat-bot-edit input:not([type="checkbox"]):not([type="hidden"]):focus-visible,
+#agent-settings.agent-modal #chat-bot-edit textarea:focus-visible,
+#agent-settings.agent-modal #chat-bot-edit select:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent);
+}
+html[data-theme="contrast"] #agent-settings.agent-modal #chat-bot-edit input:not([type="checkbox"]):not([type="hidden"]):focus-visible,
+html[data-theme="contrast"] #agent-settings.agent-modal #chat-bot-edit textarea:focus-visible,
+html[data-theme="contrast"] #agent-settings.agent-modal #chat-bot-edit select:focus-visible {
+  outline-width: 3px;
+}
+#agent-settings.agent-modal #chat-bot-edit .bot-browser-field label.check {
+  display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 16px;
+  margin: 0; padding: 2px 0; cursor: pointer; font-size: 0.84rem; font-weight: 500; color: var(--text);
+}
+#agent-settings.agent-modal #chat-bot-edit .bot-danger-zone {
+  margin-top: 0; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--line));
+  border-radius: 12px; background: var(--panel);
+}
+#agent-settings.agent-modal #chat-bot-edit .bot-danger-zone button.danger { border-radius: 8px; }
+#agent-settings.agent-modal #chat-bot-edit .bot-share button { border-radius: 8px; justify-self: start; }
+#agent-settings.agent-modal #chat-bot-edit .bot-recipient { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+#agent-settings.agent-modal #chat-bot-edit .bot-recipient button { border-radius: 8px; padding: 4px 10px; font-size: 0.78rem; }
+#agent-settings.agent-modal #chat-bot-edit .bot-save-bar {
+  position: sticky; bottom: -32px; z-index: 5; display: flex; align-items: center; gap: 10px;
+  margin: 8px -32px -32px; padding: 12px 32px;
+  background: var(--panel); border-top: 1px solid var(--line);
+}
+#agent-settings.agent-modal #chat-bot-edit .bot-save-bar > span { align-self: center; }
+#agent-settings.agent-modal #chat-bot-edit .bot-save-bar > button { border-radius: 8px; min-height: 34px; padding: 6px 14px; font-size: 0.8125rem; }
+
+/* Routines grouped cards inside Agent settings modal */
+#agent-settings.agent-modal #chat-schedules { display: grid; align-content: start; gap: 14px; }
+#agent-settings.agent-modal #chat-job-root:empty { display: none; }
+#agent-settings.agent-modal #chat-schedules .section-row { gap: 10px; }
+#agent-settings.agent-modal #chat-schedules .section-row h3 { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--text); }
+#agent-settings.agent-modal :is(#add-routine, #chat-schedules [id$="-add-routine"]) {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: auto; min-width: 44px; min-height: 32px; padding: 4px 14px;
+  border: 1px solid var(--line); border-radius: 999px !important;
+  background: var(--surface); color: var(--text);
+  font-size: 0.9375rem; font-weight: 500; line-height: 1;
+}
+#agent-settings.agent-modal :is(#add-routine, #chat-schedules [id$="-add-routine"]):hover:not(:disabled) { background: var(--surface-hover); }
+#agent-settings.agent-modal #chat-schedules .routine-list { display: grid; gap: 10px; margin: 10px 0 0; }
+#agent-settings.agent-modal #chat-schedules .chat-schedule:not(.muted) {
+  padding: 13px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+}
+#agent-settings.agent-modal #chat-schedules .chat-schedule.muted {
+  padding: 20px 16px; border: 1px dashed var(--line); border-radius: 12px; text-align: center;
+}
+#agent-settings.agent-modal #chat-schedules .routine-buttons button { border-radius: 8px; }
+
+/* Skills grouped cards inside Agent settings modal */
+#agent-settings.agent-modal #chat-bot-skills .skills { gap: 14px; }
+#agent-settings.agent-modal #chat-bot-skills .agent-skills { gap: 12px; }
+#agent-settings.agent-modal #chat-bot-skills .agent-skills-tools input[type="search"] {
+  height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--text); font-size: 0.8125rem;
+}
+#agent-settings.agent-modal #chat-bot-skills .agent-skills-tools input[type="search"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+html[data-theme="contrast"] #agent-settings.agent-modal #chat-bot-skills .agent-skills-tools input[type="search"]:focus-visible { outline-width: 3px; }
+#agent-settings.agent-modal #chat-bot-skills .agent-skills-filter button { border-radius: 999px !important; min-height: 32px; padding: 4px 12px; font-size: 0.78rem; font-weight: 500; }
+#agent-settings.agent-modal #chat-bot-skills .agent-skill-updates { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }
+#agent-settings.agent-modal #chat-bot-skills .agent-skill-updates .agent-skill-updates-text { flex: 1 1 180px; min-width: 0; }
+#agent-settings.agent-modal #chat-bot-skills .agent-skill-updates button { flex: none; margin-left: 0; }
+#agent-settings.agent-modal #chat-bot-skills .agent-skill-list {
+  list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden;
+}
+#agent-settings.agent-modal #chat-bot-skills .agent-skill-list > li { padding: 13px 16px; margin: 0; border: 0; }
+#agent-settings.agent-modal #chat-bot-skills .agent-skill-list > li + li { border-top: 1px solid var(--line-soft); }
+#agent-settings.agent-modal #chat-bot-skills .personal-skills {
+  padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+}
+#agent-settings.agent-modal #chat-bot-skills .personal-skills .eyebrow { margin: 0; }
+#agent-settings.agent-modal #chat-bot-skills .chat-skill .skill-main { border-radius: 10px; }
+
+@media (min-width: 701px) {
+  body:has(#app) #agent-settings.drawer.agent-modal {
+    position: fixed; top: 50%; left: 50%; right: auto; bottom: auto;
+    width: min(900px, calc(100vw - 32px)); height: min(650px, calc(100dvh - 48px));
+    max-width: calc(100vw - 32px); max-height: calc(100dvh - 48px);
+    border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
+    box-shadow: 0 24px 64px var(--appearance-shadow, #0006);
+    transform: translate3d(-50%, -50%, 0);
+  }
+  #agent-settings.agent-modal .agent-pane { display: grid; grid-template-columns: 236px minmax(0, 1fr); height: 100%; min-height: 0; }
+  #agent-settings.agent-modal .agent-sidebar { height: 100%; background: var(--rail); border-right: 1px solid var(--line); padding: 16px 10px 12px; gap: 14px; }
+  #agent-settings.agent-modal .agent-who { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; padding: 0 6px 12px; border-bottom: 1px solid var(--line); }
+  #agent-settings.agent-modal .agent-who .avatar { flex: none; width: 32px; height: 32px; border-radius: 999px !important; }
+  #agent-settings.agent-modal .agent-who-text { display: grid; gap: 1px; min-width: 0; }
+  #agent-settings.agent-modal .agent-who-text strong { font-size: 0.875rem; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #agent-settings.agent-modal .agent-who-role { font-size: 0.72rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #agent-settings.agent-modal .agent-nav-scroll { overflow-x: hidden; overflow-y: auto; }
+  #agent-settings.agent-modal .agent-nav-group { display: grid; gap: 2px; }
+  #agent-settings.agent-modal .agent-nav-heading { padding: 4px 10px 3px; font-size: 0.75rem; font-weight: 500; color: var(--faint); }
+  #agent-settings.agent-modal .agent-rows { display: grid; gap: 2px; }
+  #agent-settings.agent-modal .agent-row { width: 100%; min-height: 34px; padding: 6px 10px; border-radius: 8px; font-size: 0.83rem; }
+  #agent-settings.agent-modal .agent-row:hover:not(.active):not(:disabled) { background: var(--surface-hover); color: var(--text); }
+  #agent-settings.agent-modal .agent-row.active,
+  #agent-settings.agent-modal .agent-row[aria-selected="true"] { background: var(--surface-active); color: var(--text); }
+  #agent-settings.agent-modal .agent-main { height: 100%; min-height: 0; overflow-y: auto; padding: 26px 32px 32px; background: var(--panel); scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+}
+
+@media (min-width: 701px) and (max-width: 900px) {
+  #agent-settings.agent-modal .agent-pane { grid-template-columns: 196px minmax(0, 1fr); }
+  #agent-settings.agent-modal .agent-main { padding: 22px 20px 26px; }
+  #agent-settings.agent-modal #chat-bot-edit .bot-save-bar { bottom: -26px; margin: 8px -20px -26px; padding: 12px 20px; }
+  #agent-settings.agent-modal #chat-bot-skills .chat-skill.personal-skill { flex-direction: column; align-items: stretch; }
+}
+
+@media (max-width: 700px) {
+  body:has(#app) #agent-settings.drawer.agent-modal {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0; border-radius: 0; padding: 0;
+    transform: none;
+    overflow: hidden; box-shadow: none;
+  }
+  #agent-settings.agent-modal > .agent-modal-close { top: calc(8px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  #agent-settings.agent-modal .agent-pane { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  #agent-settings.agent-modal .agent-sidebar { flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding: calc(10px + env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left)); gap: 8px; }
+  #agent-settings.agent-modal .agent-mobile-head { min-height: 44px; display: flex; align-items: center; padding-right: 54px; }
+  #agent-settings.agent-modal .agent-mobile-head :is(h2, .agent-mobile-title) { display: block; margin: 0; font-size: 1.125rem; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #agent-settings.agent-modal :is(.agent-who, .agent-nav-heading, .agent-sidebar-foot) { display: none; }
+  #agent-settings.agent-modal .agent-nav-scroll { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding-right: 4px; }
+  #agent-settings.agent-modal .agent-nav-scroll::-webkit-scrollbar { display: none; }
+  #agent-settings.agent-modal .agent-nav-group { display: block; }
+  #agent-settings.agent-modal .agent-rows { display: flex; flex-direction: row; flex-wrap: nowrap; gap: 6px; }
+  #agent-settings.agent-modal .agent-row { flex: none; width: auto; min-height: 44px; padding: 6px 10px; gap: 5px; border-radius: 999px !important; background: var(--surface); color: var(--muted); font-size: 0.8125rem; }
+  #agent-settings.agent-modal .agent-row.active,
+  #agent-settings.agent-modal .agent-row[aria-selected="true"] { background: var(--surface-active); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+  #agent-settings.agent-modal .agent-other-note { margin: 8px 2px 0; }
+  #agent-settings.agent-modal .agent-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 14px max(16px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  #agent-settings.agent-modal .agent-page-head { padding-right: 0; margin-bottom: 14px; }
+  #agent-settings.agent-modal .agent-page-head :is(h2, h3) { font-size: 1.0625rem; }
+  #agent-settings.agent-modal #chat-bot-edit :is(input:not([type="checkbox"]):not([type="hidden"]), textarea, select),
+  #agent-settings.agent-modal #chat-schedules :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select),
+  #agent-settings.agent-modal #chat-bot-skills :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select),
+  .model-picker-search input { font-size: max(1rem, 16px); }
+  #agent-settings.agent-modal #chat-bot-edit .bot-save-bar { bottom: calc(-24px - env(safe-area-inset-bottom)); margin: 8px calc(-1 * max(16px, env(safe-area-inset-right))) calc(-24px - env(safe-area-inset-bottom)) calc(-1 * max(16px, env(safe-area-inset-left))); padding: 12px max(16px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  #agent-settings.agent-modal #chat-bot-edit .bot-save-bar > button,
+  #agent-settings.agent-modal #chat-bot-edit .bot-browser-field label.check,
+  #agent-settings.agent-modal #chat-bot-edit .bot-recipient button,
+  #agent-settings.agent-modal #chat-bot-edit .icon-picker button,
+  #agent-settings.agent-modal #chat-bot-edit .model-select-trigger,
+  #agent-settings.agent-modal #chat-bot-edit select,
+  #agent-settings.agent-modal #chat-schedules .routine-edit :is(input:not([type="checkbox"]):not([type="radio"]), select, button),
+  #agent-settings.agent-modal #chat-schedules .routine-edit :is(.routine-edit-days label, .routine-edit-check),
+  #agent-settings.agent-modal #chat-bot-edit .room-confirm button,
+  #agent-settings.agent-modal #chat-bot-edit .effort-fixed > summary,
+  #agent-settings.agent-modal #chat-bot-skills .agent-skill-updates button,
+  #agent-settings.agent-modal #chat-bot-edit .bot-danger-zone button.danger,
+  #agent-settings.agent-modal #chat-bot-edit .bot-share button,
+  #agent-settings.agent-modal #chat-bot-edit .bot-danger-zone > summary,
+  #agent-settings.agent-modal #chat-bot-edit .bot-browser-field details > summary,
+  #agent-settings.agent-modal #chat-bot-skills .agent-skill-read,
+  #agent-settings.agent-modal #chat-bot-skills .agent-skills-catalog,
+  #agent-settings.agent-modal #chat-skill-attached button,
+  .computer-chip-popover button,
+  .desktop-actions button,
+  #panel > .panel-top > :is(#open-settings, #expand-screen),
+  #manage-computer > summary,
+  #desktop-clipboard button { min-height: 44px; }
+  #panel > .panel-top > #open-settings.panel-settings-btn { min-height: 44px; height: auto; }
+  body:not(.room-open) #panel > .panel-top > #expand-screen { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  #agent-settings.agent-modal #chat-bot-edit .bot-danger-zone > summary,
+  #agent-settings.agent-modal #chat-bot-edit .bot-browser-field details > summary { box-sizing: border-box; padding: 10px 0; }
+  #agent-settings.agent-modal #chat-bot-edit .icon-picker button { min-width: 44px; }
+  #agent-settings.agent-modal #chat-bot-skills .chat-skill.personal-skill { flex-direction: column; align-items: stretch; }
+  #agent-settings.agent-modal #chat-bot-skills .agent-skills-tools input[type="search"] { min-height: 44px; height: 44px; }
+  #agent-settings.agent-modal #chat-bot-skills .agent-skills-filter button { min-height: 44px; }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  #agent-settings.agent-modal :is(#add-routine, #chat-schedules [id$="-add-routine"]) { min-width: 44px; min-height: 44px; padding: 0 14px; }
+}
+
 @media (max-width: 600px) {
   .ann-field-grid { grid-template-columns: 1fr; }
   :is(.ann-compact-btn, .ann-new-btn, .ann-editor-actions button, .ann-filter-btn, .ann-seg-btn) { min-height: 40px; }
@@ -4716,5 +4952,7 @@ html:is([data-theme="dark"], [data-theme="graphite"], [data-theme="dusk"], [data
   .t-icon-layer,
   .security-section-go,
   #account .account-row-go,
-  #account .account-action > span:last-child, :is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label) > input[type="checkbox"], :is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label) > input[type="checkbox"]::after { transition: none !important; filter: none !important; transform: none !important; }
+  #account .account-action > span:last-child { transition: none !important; filter: none !important; transform: none !important; }
+  :is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label, #agent-settings.agent-modal .bot-browser-field label.check) > input[type="checkbox"],
+  :is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label, #agent-settings.agent-modal .bot-browser-field label.check) > input[type="checkbox"]::after { transition: none !important; }
 }

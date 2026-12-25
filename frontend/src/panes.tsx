@@ -174,7 +174,7 @@ export function usePanes() {
 
 /** ADR 0178: the member's own computer in a pane. The one desktop view moves over
  * the pane, so its session is not opened again; the computer is the member's own (ADR 0110). */
-function DesktopPane() {
+function DesktopPane({onManage}: {onManage?: () => void}) {
   const place = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const screen = document.getElementById('screen'), app = document.getElementById('app');
@@ -211,7 +211,7 @@ function DesktopPane() {
   }, []);
   return <div className="pane-body pane-desktop-body">
     <div className="pane-desktop-place" ref={place} aria-label="Cloud computer"/>
-    <DesktopPaneControls/>
+    <DesktopPaneControls onManage={onManage}/>
   </div>;
 }
 
@@ -540,7 +540,7 @@ function ActivityPane() {
   return <div className="pane-body pane-activity"><ActivityView read={readActivity} stream={streamActivity}/></div>;
 }
 
-export type PaneChoices = {rooms: {id: string; name: string}[]; activity: boolean; desktop?: boolean; files?: boolean};
+export type PaneChoices = {rooms: {id: string; name: string}[]; activity: boolean; desktop?: boolean; files?: boolean; member?: boolean};
 
 function Chooser({choices, choose, artifacts}: {choices: PaneChoices; choose: (pane: PaneSpec) => void; artifacts: ConversationArtifact[]}) {
   return <div className="pane-body">
@@ -800,7 +800,10 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
         : pane.kind === 'room' ? <RoomPane room={pane.room} name={choices.rooms.find(room => room.id === pane.room)?.name}/>
         : pane.kind === 'roomfile' ? <RoomFilePane key={formatPane(pane)} room={pane.room} name={pane.name}/>
         : pane.kind === 'activity' ? <ActivityPane/>
-        : pane.kind === 'desktop' ? <DesktopPane/>
+        : pane.kind === 'desktop' ? <DesktopPane onManage={choices.member && !state.popout ? () => {
+            if (overlay || window.matchMedia('(max-width: 700px)').matches) state.close(index);
+            window.dispatchEvent(new CustomEvent('platform:manage-computer'));
+          } : undefined}/>
         : pane.kind === 'skill' ? <SkillPane key={formatPane(pane)} scope={pane.scope} name={pane.name} onClose={() => state.close(index)}/>
         : pane.kind === 'diagram' ? <DiagramPane id={pane.id}/>
         : pane.kind === 'notes' ? <div className="pane-body"><NotesView bot={pane.bot}/></div>

@@ -65,7 +65,7 @@ const shortcuts = [
   ['address', 'Address bar'], ['close-window', 'Close window'],
 ];
 
-function DesktopControls({state, actions, inPane = false}: {state: DesktopControlsState; actions: DesktopActions; inPane?: boolean}) {
+function DesktopControls({state, actions, inPane = false, onManage}: {state: DesktopControlsState; actions: DesktopActions; inPane?: boolean; onManage?: () => void}) {
   const openLabel = state.phase === 'busy' ? 'Try again' : state.phase === 'failed' ? 'Try opening again'
     : state.phase === 'ended' ? 'Reconnect desktop' : 'Open desktop';
   const starting = state.phase === 'starting' || state.phase === 'connecting';
@@ -103,6 +103,8 @@ function DesktopControls({state, actions, inPane = false}: {state: DesktopContro
         onClick={actions.watch}>Watch agent</button>}
       {state.canHide && <button id={id('hide-watch')} className="secondary" type="button"
         onClick={actions.hide}>Hide view</button>}
+      {inPane && onManage && <button type="button" className="secondary"
+        onClick={onManage}>Manage computer</button>}
       {!inPane && !desktopInPane && wideForPane && state.phase !== 'unavailable' && <button id="open-computer-beside" className="quiet small-button" type="button"
         onClick={() => openBeside({kind: 'desktop'})}>Open beside</button>}
     </div>
@@ -113,10 +115,10 @@ function DesktopControls({state, actions, inPane = false}: {state: DesktopContro
   </div>;
 }
 
-export function DesktopPaneControls() {
+export function DesktopPaneControls({onManage}: {onManage?: () => void}) {
   const snapshot = useSyncExternalStore(subscribeDesktop, () => desktopSnapshot, () => null);
   if (!snapshot) return null;
-  return <div className="pane-desktop-controls"><DesktopControls state={snapshot.state} actions={snapshot.actions} inPane/></div>;
+  return <div className="pane-desktop-controls"><DesktopControls state={snapshot.state} actions={snapshot.actions} inPane onManage={onManage}/></div>;
 }
 
 export function mountDesktopControls(container: HTMLElement, initial: DesktopControlsState, actions: DesktopActions) {

@@ -1,4 +1,4 @@
-/* The cloud computer of the panel's Computer tab. docs/editions.md (amendment of 2026-11-26): an extension adds cards to it
+/* The cloud computer in the Computer panel. docs/editions.md (amendment of 2026-11-26): an extension adds cards to it
  * (`computer.card`) and the choices of the Maintenance row (`computer.action`); the open edition adds none. */
 import {Fragment, useEffect, useState, type ReactNode} from 'react';
 import {MAINTENANCE_EVENT, RUNNING, runningRecovery, SystemUpdateNotice, systemUpdateOf, VmRecovery, type RecoveryMode} from './vm-recovery';
@@ -10,7 +10,7 @@ export const LOCKED_DESKTOP = 'Desktop access is turned off in the company secur
 
 type Resources = {profile: string; memory_mib: number; vcpus: number; disk_mib: number};
 type DesktopInfo = {configured: boolean; provisioned: boolean; locked_down: boolean; state: string; resources?: Resources | null};
-/** The props of a `computer.card` entry: the page (`cloud`, the Computer tab), the CSRF token, and whether the page is open. */
+/** The props of a `computer.card` entry: the page (`cloud`, the Computer panel), the CSRF token, and whether the page is open. */
 export type ComputerCard = {place: 'cloud'; csrf: string; open: boolean};
 /** What a `computer.action` entry's hook gives the Maintenance row. The hook takes {csrf, memberId, maintenance}. Its
  * button joins the row, a change of `dismiss` closes an open confirmation, and `close` closes its panel. */
@@ -23,7 +23,7 @@ function useComputerActions(props: {csrf: string; memberId: string; maintenance:
 }
 const size = (mib: number) => mib >= 1024 ? `${+(mib / 1024).toFixed(1)} GiB` : `${mib} MiB`;
 
-/** The cloud computer's status, an extension's cards and maintenance, under Manage computer in the panel's Computer tab. */
+/** The cloud computer's status, an extension's cards and maintenance, under Manage computer in the Computer panel. */
 export function CloudComputer({csrf, open, desktop, recovery}: {csrf: string; open: boolean; desktop: DesktopInfo;
     recovery: {url: string; memberId: string} | null}) {
   const resources = desktop.resources;

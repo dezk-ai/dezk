@@ -233,7 +233,7 @@ async function resetBotContext(ctx: ChatContext, botId: string): Promise<void> {
     const created = await ctx.transport.request<string>('create', body);
     if (botId && uuid(created)) ctx.cache.setBotConversation(botId, created);
     await openConversation(ctx, created);
-    composer.focus();
+    if (!document.querySelector('#agent-settings:not([hidden])')) composer.focus();
     if (state.currentBot) storage.remember('preview.' + state.currentBot, '');
     ctx.ops.renderRail();
   } catch (exc) {
