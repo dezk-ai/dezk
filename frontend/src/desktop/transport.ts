@@ -1,5 +1,7 @@
 /* Desktop iframe MessageChannel, WebSocket transport, expiry timer, and status polling. */
-import {desktopPost, LIMIT, REASONS, type DesktopSessionContext, type DesktopStatus} from './types';
+import type {DesktopSessionContext} from './context';
+import {currentBoundCsrf, currentEpoch, isClosing, isWatching} from './machine';
+import {desktopPost, LIMIT, REASONS, type DesktopStatus} from './types';
 
 export function displayExpiry(ctx: DesktopSessionContext, attempt: number, seconds: number) {
   if (ctx.expiryTimer) clearTimeout(ctx.expiryTimer);
@@ -8,15 +10,16 @@ export function displayExpiry(ctx: DesktopSessionContext, attempt: number, secon
   // the whole request duration again can close a freshly booted desktop.
   const remaining = Number.isFinite(seconds) ? Math.min(30, Math.max(0, seconds)) * 1000 : 0;
   ctx.expiryTimer = setTimeout(() => {
-    if (ctx.epoch === attempt && !ctx.closing) void ctx.stop(false, 'Session expired');
+    if (currentEpoch(ctx.machine) === attempt && !isClosing(ctx.machine)) void ctx.stop(false, 'Session expired');
   }, Math.max(0, remaining));
 }
 
 export async function pollDesktopStatus(ctx: DesktopSessionContext, attempt: number) {
-  if (ctx.epoch !== attempt || ctx.closing || !ctx.boundCsrf || !ctx.socket) return;
+  const token = currentBoundCsrf(ctx.machine);
+  if (currentEpoch(ctx.machine) !== attempt || isClosing(ctx.machine) || !token || !ctx.socket) return;
   try {
-    const current = await desktopPost<DesktopStatus>('/desktop/api/status', ctx.boundCsrf);
-    if (ctx.epoch !== attempt || ctx.closing) return;
+    const current = await desktopPost<DesktopStatus>('/desktop/api/status', token);
+    if (currentEpoch(ctx.machine) !== attempt || isClosing(ctx.machine)) return;
     if (!['attached', 'ready'].includes(current.state)) {
       await ctx.stop(false, REASONS[current.state] || 'Session ended');
       return;
@@ -28,20 +31,23 @@ export async function pollDesktopStatus(ctx: DesktopSessionContext, attempt: num
       else ctx.note(`Session time remaining: ${Math.ceil(current.session_in / 60)} minutes.`);
     } else ctx.note(`This session ends in ${Math.ceil(current.expires_in)} seconds.`);
   } catch (_) {
-    if (ctx.epoch !== attempt || ctx.closing) return;
+    if (currentEpoch(ctx.machine) !== attempt || isClosing(ctx.machine)) return;
     ctx.note('Couldn’t renew the session. It stays open until its current end time.');
   }
-  if (ctx.epoch === attempt && !ctx.closing) ctx.statusTimer = setTimeout(() => void pollDesktopStatus(ctx, attempt), 2000);
+  if (currentEpoch(ctx.machine) === attempt && !isClosing(ctx.machine)) {
+    ctx.statusTimer = setTimeout(() => void pollDesktopStatus(ctx, attempt), 2000);
+  }
 }
 
 export function sendDesktopShortcut(ctx: DesktopSessionContext, name: string) {
-  if (!ctx.channel || ctx.closing || ctx.page.frame.hidden) return;
+  if (!ctx.channel || isClosing(ctx.machine) || ctx.page.frame.hidden) return;
   ctx.page.frame.contentWindow!.focus();
   ctx.channel.postMessage({type: 'shortcut', name});
 }
 
 function handleSocketMessage(ctx: DesktopSessionContext, port: MessagePort, bytes: unknown) {
-  if (!ctx.watching && typeof bytes === 'string' && bytes.length <= 160) {
+  const watching = isWatching(ctx.machine);
+  if (!watching && typeof bytes === 'string' && bytes.length <= 160) {
     let value: {type?: unknown; held?: unknown; run?: unknown};
     try { value = JSON.parse(bytes); } catch { void ctx.stop(); return; }
     const run = value?.run;
@@ -50,18 +56,17 @@ function handleSocketMessage(ctx: DesktopSessionContext, port: MessagePort, byte
       void ctx.stop();
       return;
     }
-    ctx.sharedRun = value.held && run ? run : null;
-    if (value.held) {
-      ctx.announce('The agent is using the browser', 'ready');
-      ctx.note('Your typing and clicks wait while the agent takes this step. Take control stops the agent.');
-    } else {
-      ctx.announce('You have control', 'ready');
-      ctx.note('');
-    }
-    ctx.updateControls({canTake: !!ctx.sharedRun && !ctx.taking});
+    ctx.dispatch({
+      type: 'INPUT_LOCK',
+      epoch: currentEpoch(ctx.machine),
+      held: value.held,
+      run: typeof run === 'string' ? run : null,
+      status: value.held ? 'The agent is using the browser' : 'You have control',
+      note: value.held ? 'Your typing and clicks wait while the agent takes this step. Take control stops the agent.' : '',
+    });
     return;
   }
-  if (ctx.watching && typeof bytes === 'string' && bytes.length <= 128) {
+  if (watching && typeof bytes === 'string' && bytes.length <= 128) {
     let value: {type?: unknown; x?: unknown; y?: unknown};
     try { value = JSON.parse(bytes); } catch { void ctx.stop(); return; }
     const known = Number.isInteger(value?.x) && Number.isInteger(value?.y)
@@ -85,9 +90,10 @@ function handleSocketMessage(ctx: DesktopSessionContext, port: MessagePort, byte
 
 function openDesktopSocket(ctx: DesktopSessionContext, port: MessagePort, current: () => boolean) {
   if (ctx.socket) return;
+  const watching = isWatching(ctx.machine);
   const connection = new WebSocket(
-    `wss://${location.host}${ctx.watching ? '/desktop/watch-ws' : '/desktop/ws'}`,
-    ctx.watching ? ['binary.cursor-v1', 'binary'] : ['binary'],
+    `wss://${location.host}${watching ? '/desktop/watch-ws' : '/desktop/ws'}`,
+    watching ? ['binary.cursor-v1', 'binary'] : ['binary'],
   );
   ctx.socket = connection;
   const connected = () => current() && ctx.socket === connection;
@@ -95,10 +101,10 @@ function openDesktopSocket(ctx: DesktopSessionContext, port: MessagePort, curren
   connection.onopen = () => { if (connected()) port.postMessage({type: 'open'}); };
   connection.onmessage = event => { if (connected()) handleSocketMessage(ctx, port, event.data); };
   connection.onclose = event => {
-    if (connected()) void ctx.stop(false, REASONS[event.reason] || (ctx.watching ? 'Watch ended' : 'Session ended'));
+    if (connected()) void ctx.stop(false, REASONS[event.reason] || (isWatching(ctx.machine) ? 'Watch ended' : 'Session ended'));
   };
   connection.onerror = () => {
-    if (connected()) ctx.failure(ctx.watching
+    if (connected()) ctx.failure(isWatching(ctx.machine)
       ? 'The computer screen could not be reached. It may still be starting; try again in a moment.'
       : 'The desktop connection could not be maintained.');
   };
@@ -108,12 +114,12 @@ export function attachDesktopTransport(ctx: DesktopSessionContext) {
   const {frame} = ctx.page;
   window.addEventListener('message', event => {
     if (event.source !== frame.contentWindow || event.origin !== 'null' || event.data?.type !== 'desktop-frame-ready'
-        || !ctx.boundCsrf || ctx.channel || ctx.closing || frame.hidden) return;
+        || !currentBoundCsrf(ctx.machine) || ctx.channel || isClosing(ctx.machine) || frame.hidden) return;
     const ports = new MessageChannel();
-    const port = ports.port1, attempt = ctx.epoch;
+    const port = ports.port1, attempt = currentEpoch(ctx.machine);
     ctx.channel = port;
-    const current = () => ctx.channel === port && ctx.epoch === attempt && !ctx.closing;
-    frame.contentWindow!.postMessage({type: 'desktop-channel', view_only: ctx.watching}, '*', [ports.port2]);
+    const current = () => ctx.channel === port && currentEpoch(ctx.machine) === attempt && !isClosing(ctx.machine);
+    frame.contentWindow!.postMessage({type: 'desktop-channel', view_only: isWatching(ctx.machine)}, '*', [ports.port2]);
     port.onmessage = msg => {
       if (!current()) return;
       const data = msg.data;
@@ -130,22 +136,28 @@ export function attachDesktopTransport(ctx: DesktopSessionContext) {
         if (!Number.isInteger(data.size) || data.size < 0 || data.size > ctx.pending) { void ctx.stop(); return; }
         ctx.pending -= data.size;
       } else if (data?.type === 'ready') {
-        if (ctx.watching) {
-          ctx.announce(ctx.watchedMode === 'interactive' ? 'Watching your computer' : 'Watching the agent', 'watching');
-          ctx.updateControls({canHide: true});
-          ctx.note(ctx.watchedMode === 'interactive'
-            ? 'Watching only. Your other browser controls this computer. Use computer to take control here.'
-            : 'Watching only. The agent controls this computer. You can hide the view without stopping its work.');
+        if (isWatching(ctx.machine)) {
+          const watchedMode = ctx.machine.watch.watchedMode;
+          ctx.dispatch({
+            type: 'TRANSPORT_READY',
+            epoch: attempt,
+            status: watchedMode === 'interactive' ? 'Watching your computer' : 'Watching the agent',
+            note: watchedMode === 'interactive'
+              ? 'Watching only. Your other browser controls this computer. Use computer to take control here.'
+              : 'Watching only. The agent controls this computer. You can hide the view without stopping its work.',
+          });
           return;
         }
-        ctx.updateControls({shortcuts: true});
-        ctx.desktopOpening = false;
+        ctx.dispatch({
+          type: 'TRANSPORT_READY',
+          epoch: attempt,
+          status: 'You have control',
+          note: 'Paste keys use the computer clipboard in applications (Ctrl+V or Cmd+V). In the terminal, Shift+Insert or Ctrl+Shift+V pastes its native selection, which can differ from the copied clipboard. Use the paste buttons to import text from your device. Use Copy from computer to copy text out.',
+        });
         ctx.clipboard.show();
         ctx.page.expandScreen(true);
-        ctx.announce('You have control', 'ready');
-        ctx.note('Paste keys use the computer clipboard in applications (Ctrl+V or Cmd+V). In the terminal, Shift+Insert or Ctrl+Shift+V pastes its native selection, which can differ from the copied clipboard. Use the paste buttons to import text from your device. Use Copy from computer to copy text out.');
         void pollDesktopStatus(ctx, attempt);
-      } else if (data?.type === 'clipboard' && !ctx.watching && typeof data.text === 'string' && data.text.length <= 65536) {
+      } else if (data?.type === 'clipboard' && !isWatching(ctx.machine) && typeof data.text === 'string' && data.text.length <= 65536) {
         ctx.clipboard.onGuestClipboard(data.text);
       } else if (data?.type === 'close') {
         void ctx.stop();

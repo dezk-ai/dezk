@@ -6,8 +6,13 @@
  * application drive the same controller. It holds no desktop authority: the
  * gateway admits, renews and fences every session. */
 import {pageCsrf, retry, singleFlight, type ClientError} from './client';
-import {mountDesktopControls, type DesktopControlsState} from './desktop';
+import {mountDesktopControls} from './desktop';
 import {createDesktopClipboard} from './desktop/clipboard';
+import type {DesktopSessionContext} from './desktop/context';
+import {
+  createInitialDesktopMachine, currentBoundCsrf, currentEpoch, currentSharedRun, deriveDesktopControls,
+  desktopReducer, isClosing, isOpening, isTicketIssued, isWatching,
+} from './desktop/machine';
 import {attachDesktopTransport, displayExpiry, sendDesktopShortcut} from './desktop/transport';
 import {
   createLegacyControls,
@@ -16,7 +21,6 @@ import {
   type DesktopControlsActions,
   type DesktopControlsHandle,
   type DesktopPage,
-  type DesktopSessionContext,
   type DesktopTicket,
 } from './desktop/types';
 import {createWatchController, type WatchController} from './desktop/watch';
@@ -33,9 +37,6 @@ function clearDesktopDisplay(ctx: DesktopSessionContext) {
   ctx.clipboard.reset();
   ctx.page.frame.hidden = true; ctx.page.frame.removeAttribute('src');
   ctx.page.placeholder.hidden = false;
-  ctx.updateControls({canHide: false, shortcuts: false});
-  ctx.desktopOpening = false;
-  ctx.ticketIssued = false;
   ctx.pending = 0;
 }
 
@@ -45,13 +46,13 @@ async function stopDesktopSession(
   reason = 'Session ended',
   bestEffort = false,
 ) {
-  if (ctx.closing) return;
-  ctx.closing = true; ctx.updateControls({canOpen: false});
-  const attempt = ++ctx.epoch, token = ctx.boundCsrf, retired = ctx.socket, wasWatching = ctx.watching;
-  ctx.boundCsrf = null; ctx.socket = null; ctx.watching = false; ctx.sharedRun = null;
+  if (isClosing(ctx.machine)) return;
+  const token = currentBoundCsrf(ctx.machine), retired = ctx.socket, wasWatching = isWatching(ctx.machine);
+  ctx.socket = null;
+  ctx.dispatch({type: 'RELEASE_START', status: wasWatching ? 'Watch ended' : 'Releasing'});
+  const attempt = currentEpoch(ctx.machine);
   retired?.close();
   clearDesktopDisplay(ctx);
-  ctx.announce(wasWatching ? 'Watch ended' : 'Releasing', 'releasing');
   try {
     if (notify && token && !wasWatching) {
       if (bestEffort) {
@@ -59,81 +60,85 @@ async function stopDesktopSession(
         // server's existing expiry/fencing remains authoritative.
         if (typeof token === 'string' && token.length <= 256)
           desktopPost('/desktop/api/release', token, true).catch(() => {});
-        if (ctx.epoch === attempt) ctx.announce('Release not confirmed');
+        ctx.dispatch({type: 'RELEASE_UNCONFIRMED', epoch: attempt, status: 'Release not confirmed'});
         return;
       }
       await desktopPost('/desktop/api/release', token);
     }
-    if (ctx.epoch === attempt) ctx.announce(reason, ['Computer released', 'Watch ended', 'Computer off'].includes(reason) ? 'off' : 'ended');
+    ctx.dispatch({
+      type: 'RELEASE_FINISHED',
+      epoch: attempt,
+      reason,
+      outcome: ['Computer released', 'Watch ended', 'Computer off'].includes(reason) ? 'off' : 'ended',
+    });
   } catch (_) {
-    if (ctx.epoch === attempt) {
-      ctx.announce('Release not confirmed');
-      ctx.failure('We couldn’t confirm the computer was handed back. It is released automatically within a few minutes.');
-    }
-  } finally {
-    if (ctx.epoch === attempt) { ctx.updateControls({canOpen: ctx.page.available}); ctx.closing = false; }
+    ctx.dispatch({
+      type: 'RELEASE_UNCONFIRMED',
+      epoch: attempt,
+      status: 'Release not confirmed',
+      error: 'We couldn’t confirm the computer was handed back. It is released automatically within a few minutes.',
+    });
+    if (currentEpoch(ctx.machine) === attempt) ctx.failure('We couldn’t confirm the computer was handed back. It is released automatically within a few minutes.');
   }
 }
 
 async function openDesktopSession(ctx: DesktopSessionContext, afterBot = false) {
-  if (!ctx.desktopState.canOpen || ctx.closing) return;
-  if (ctx.watching) { ctx.autoWatch = false; await ctx.stop(false, 'Watch ended'); } // the desktop replaces the bot's screen
-  const attempt = ++ctx.epoch;
-  ctx.desktopOpening = true;
-  ctx.ticketIssued = false;
-  ctx.updateControls({canOpen: false, botAvailable: false, canTake: false, canUse: false});
-  ctx.clearFailure();
+  if (!ctx.desktopState.canOpen || isClosing(ctx.machine)) return;
+  if (isWatching(ctx.machine)) {
+    ctx.dispatch({type: 'WATCH_SET_AUTO', value: false});
+    await ctx.stop(false, 'Watch ended'); // the desktop replaces the bot's screen
+  }
+  ctx.dispatch({type: 'OPEN_START'});
+  const attempt = currentEpoch(ctx.machine);
+  if (currentEpoch(ctx.machine) !== attempt || ctx.machine.session.phase !== 'starting') return;
   const startedAt = performance.now();
   let progressTimer: ReturnType<typeof setTimeout> | null = null;
   function showStartupProgress() {
-    if (ctx.epoch !== attempt || ctx.closing) return;
+    if (currentEpoch(ctx.machine) !== attempt || isClosing(ctx.machine)) return;
     const seconds = Math.floor((performance.now() - startedAt) / 1000);
-    ctx.announce(seconds ? `Starting desktop… ${seconds}s elapsed` : 'Starting desktop…', 'starting');
+    ctx.dispatch({type: 'OPEN_PROGRESS', status: seconds ? `Starting desktop… ${seconds}s elapsed` : 'Starting desktop…'});
     progressTimer = setTimeout(showStartupProgress, 1000);
   }
   showStartupProgress();
   ctx.note('Starting or reopening the desktop can take about a minute. This page will connect automatically.');
   try {
     const authorization = await ctx.authorize();
-    if (ctx.epoch !== attempt) return;
-    ctx.boundCsrf = authorization.csrf;
+    if (currentEpoch(ctx.machine) !== attempt) return;
+    ctx.dispatch({type: 'OPEN_AUTHORIZED', epoch: attempt, csrf: authorization.csrf});
     // A retiring generation can need 30 seconds plus clock margin,
     // publication, and boot before the host can admit its successor.
     const admissionDeadline = performance.now() + (authorization.eligibility_pending || afterBot ? 60000 : 0);
-    const ticket = await retry(() => desktopPost<DesktopTicket>('/desktop/api/ticket', ctx.boundCsrf!, false, {takeover: true}), {
-      active: () => ctx.epoch === attempt && !ctx.closing && !ctx.pageHiding
+    const ticket = await retry(() => desktopPost<DesktopTicket>('/desktop/api/ticket', authorization.csrf, false, {takeover: true}), {
+      active: () => currentEpoch(ctx.machine) === attempt && !isClosing(ctx.machine) && !ctx.pageHiding
         && (!(authorization.eligibility_pending || afterBot) || performance.now() < admissionDeadline),
       delay: error => (authorization.eligibility_pending || afterBot) && [403, 503].includes(error.status!)
         && performance.now() < admissionDeadline ? Math.min(250, admissionDeadline - performance.now()) : null,
     });
-    if (ctx.epoch !== attempt) {
+    if (currentEpoch(ctx.machine) !== attempt) {
       // Canceled while the ticket call was in flight: release any lease the server just issued,
       // unless a newer session has taken over or pagehide already sent a release.
-      if (!ctx.pageHiding && !ctx.desktopOpening && !ctx.socket && !ctx.ticketIssued
+      if (!ctx.pageHiding && !isOpening(ctx.machine) && !ctx.socket && !isTicketIssued(ctx.machine)
           && typeof authorization.csrf === 'string' && authorization.csrf.length <= 256)
         desktopPost('/desktop/api/release', authorization.csrf, true).catch(() => {});
       return;
     }
-    ctx.ticketIssued = true;
+    ctx.dispatch({type: 'OPEN_TICKET_ISSUED', epoch: attempt});
     displayExpiry(ctx, attempt, ticket.expires_in);
-    if (ctx.epoch !== attempt) return;
+    if (currentEpoch(ctx.machine) !== attempt) return;
     ctx.page.frame.src = '/desktop/frame/';
     ctx.page.frame.hidden = false; ctx.page.placeholder.hidden = true;
-    ctx.announce('Connecting display…', 'connecting');
+    ctx.dispatch({type: 'OPEN_DISPLAY_CONNECTING', epoch: attempt});
   } catch (exc) {
     const error = exc as ClientError;
-    if (ctx.epoch === attempt) {
-      ctx.desktopOpening = false;
-      ctx.boundCsrf = null;
-      ctx.updateControls({
-        error: error.message,
-        status: error.status === 401 ? 'Signed out' : error.status === 409 ? 'Computer busy' : 'Unavailable',
-        note: '',
-        phase: error.status === 401 ? 'unavailable' : error.status === 409 ? 'busy' : 'failed',
-        canOpen: error.status !== 401 && ctx.page.available,
-      });
-      if (error.status === 401 && typeof window.dispatchEvent === 'function')
-        window.dispatchEvent(new Event('platform-signed-out'));
+    ctx.dispatch({
+      type: 'OPEN_FAILED',
+      epoch: attempt,
+      error: error.message,
+      status: error.status === 401 ? 'Signed out' : error.status === 409 ? 'Computer busy' : 'Unavailable',
+      phase: error.status === 401 ? 'unavailable' : error.status === 409 ? 'busy' : 'failed',
+    });
+    if (currentEpoch(ctx.machine) === attempt && error.status === 401 && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event('platform-signed-out'));
     }
   } finally {
     if (progressTimer) clearTimeout(progressTimer);
@@ -144,42 +149,26 @@ export function startDesktop(page: DesktopPage) {
   let watchController: WatchController | null = null;
   let controls: DesktopControlsHandle;
 
-  const initialState: DesktopControlsState = {
-    caption: page.initialCaption, status: page.initialStatus, note: page.initialNote, error: '',
-    phase: page.available ? 'off' : 'unavailable', canOpen: page.available, canWatch: false,
-    canHide: false, botAvailable: false, canTake: false, canUse: false, shortcuts: false,
-  } as DesktopControlsState;
+  const initialMachine = createInitialDesktopMachine({
+    available: page.available,
+    caption: page.initialCaption,
+    status: page.initialStatus,
+    note: page.initialNote,
+  });
+  const initialState = deriveDesktopControls(initialMachine);
 
   const ctx: DesktopSessionContext = {
     page,
+    machine: initialMachine,
     desktopState: initialState,
     socket: null,
     channel: null,
-    closing: false,
     pending: 0,
-    boundCsrf: null,
-    epoch: 0,
-    watching: false,
-    watchCsrf: null,
     watchTimer: null,
-    autoWatch: true,
-    watchedGeneration: null,
-    browserUsed: false,
-    activeRun: null,
-    watchedMode: null,
-    taking: false,
-    desktopOpening: false,
-    ticketIssued: false,
-    runAgent: null,
-    runAgentFor: null,
-    armedRun: null,
-    armedUntil: 0,
-    sharedRun: null,
     statusTimer: null,
     expiryTimer: null,
     pageHiding: false,
     watchParked: false,
-    watchState: '',
     clipboard: null!,
     authorize: singleFlight(() => retry(
       () => desktopPost<DesktopAuthorization>('/desktop/authorize', pageCsrf() || page.csrf),
@@ -188,17 +177,24 @@ export function startDesktop(page: DesktopPage) {
         delay: (error, attempts) => error.status === 429 && attempts < 5 ? 1000 : null,
       },
     )),
-    updateControls(changes) {
-      ctx.desktopState = {...ctx.desktopState, ...changes};
-      controls.update(changes);
+    dispatch(event) {
+      const prevControls = ctx.desktopState;
+      const nextMachine = desktopReducer(ctx.machine, event);
+      if (nextMachine === ctx.machine) return;
+      ctx.machine = nextMachine;
+      const nextControls = deriveDesktopControls(nextMachine);
+      ctx.desktopState = nextControls;
+      controls.update(nextControls);
       // Files starts the computer through this controller and shows its outcome (owner, 2026-10-19).
-      if ('error' in changes || 'phase' in changes)
-        window.dispatchEvent(new CustomEvent('platform-desktop-state', {detail: {phase: ctx.desktopState.phase, error: ctx.desktopState.error}}));
+      if ((nextControls.error !== prevControls.error || nextControls.phase !== prevControls.phase)
+          && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('platform-desktop-state', {detail: {phase: nextControls.phase, error: nextControls.error}}));
+      }
     },
-    announce(message, phase) { ctx.updateControls({status: message, ...(phase ? {phase} : {})}); },
-    failure(message) { ctx.updateControls({error: message, phase: 'failed'}); },
-    note(message) { ctx.updateControls({note: message}); },
-    clearFailure() { ctx.updateControls({error: ''}); },
+    announce(message, phase) { ctx.dispatch({type: 'ANNOUNCE', status: message, ...(phase ? {phase} : {})}); },
+    failure(message) { ctx.dispatch({type: 'FAILURE', error: message}); },
+    note(message) { ctx.dispatch({type: 'NOTE', note: message}); },
+    clearFailure() { ctx.dispatch({type: 'CLEAR_FAILURE'}); },
     stop(notify = true, reason = 'Session ended', bestEffort = false) {
       return stopDesktopSession(ctx, notify, reason, bestEffort);
     },
@@ -208,10 +204,10 @@ export function startDesktop(page: DesktopPage) {
   };
 
   async function cancelOpening() {
-    if (ctx.closing || !(ctx.desktopOpening || ctx.desktopState.phase === 'starting' || ctx.desktopState.phase === 'connecting')) return;
-    const shouldRelease = ctx.ticketIssued;
+    if (isClosing(ctx.machine) || !isOpening(ctx.machine)) return;
+    const shouldRelease = isTicketIssued(ctx.machine);
     await ctx.stop(shouldRelease, 'Computer off');
-    if (!ctx.closing && !ctx.desktopOpening && !ctx.socket) {
+    if (!isClosing(ctx.machine) && !isOpening(ctx.machine) && !ctx.socket) {
       ctx.note('');
       ctx.clearFailure();
       if (ctx.watchTimer !== null) { clearTimeout(ctx.watchTimer); ctx.watchTimer = null; }
@@ -224,7 +220,7 @@ export function startDesktop(page: DesktopPage) {
     cancel: () => cancelOpening(),
     watch: () => watchController?.startWatch(),
     hide: () => watchController?.hideWatch(),
-    take: () => (ctx.sharedRun ? watchController?.takeShared() : watchController?.takeControl()),
+    take: () => (currentSharedRun(ctx.machine) ? watchController?.takeShared() : watchController?.takeControl()),
     use: () => watchController?.useComputer(),
     release: () => ctx.stop(true, 'Computer released'),
     shortcut: (name: string) => sendDesktopShortcut(ctx, name),
@@ -236,15 +232,15 @@ export function startDesktop(page: DesktopPage) {
 
   ctx.clipboard = createDesktopClipboard(page, {
     getChannel: () => ctx.channel,
-    getEpoch: () => ctx.epoch,
-    isWatching: () => ctx.watching,
-    isClosing: () => ctx.closing,
+    getEpoch: () => currentEpoch(ctx.machine),
+    isWatching: () => isWatching(ctx.machine),
+    isClosing: () => isClosing(ctx.machine),
     note: ctx.note,
   });
 
   window.addEventListener('platform-desktop-caption', event => {
     const detail = (event as CustomEvent).detail;
-    if (typeof detail === 'string' && detail.length <= 256) ctx.updateControls({caption: detail});
+    if (typeof detail === 'string' && detail.length <= 256) ctx.dispatch({type: 'CAPTION', caption: detail});
   });
 
   attachDesktopTransport(ctx);
