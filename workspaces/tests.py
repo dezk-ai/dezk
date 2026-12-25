@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from tenancy.company_control_guards import denies
 from tenancy.models import Membership, Organization, User
@@ -51,7 +51,7 @@ class WorkspaceServiceTests(TestCase):
             self.alice_workspace.save()
 
     def test_workspace_state_transitions(self):
-        workspace = Workspace.objects.create(subject=self.bob_subject) if not hasattr(self, "bob_workspace") else self.bob_workspace
+        workspace = self.bob_workspace
         workspace.transition_desired(Workspace.State.AWAKE)
         workspace.transition_observed(Workspace.State.STOPPED)
         workspace.refresh_from_db()
@@ -138,3 +138,78 @@ class KvmPreflightTests(TestCase):
 
 
 # Create your tests here.
+
+
+class FirecrackerStateMachineTests(SimpleTestCase):
+    def test_explicit_vm_and_repair_state_machines(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from .firecracker import (
+            LocalWorkspaceStore,
+            ProviderDenied,
+            REPAIR_ACTIVE_PHASES,
+            REPAIR_PHASE_TRANSITIONS,
+            REPAIR_TERMINAL_PHASES,
+            REPAIR_UNCERTAIN_PHASES,
+            VM_STATES,
+            VM_TRANSITIONS,
+            _transition_repair_phase,
+            _transition_state,
+            _validate_repair_state,
+            _validate_state,
+        )
+
+        self.assertEqual(set(VM_TRANSITIONS), VM_STATES)
+        self.assertEqual(VM_TRANSITIONS["deleted"], frozenset())
+        self.assertEqual(REPAIR_ACTIVE_PHASES | REPAIR_TERMINAL_PHASES, set(REPAIR_PHASE_TRANSITIONS))
+        self.assertTrue(REPAIR_UNCERTAIN_PHASES <= REPAIR_ACTIVE_PHASES)
+
+        # Illegal outer transitions rejected by _transition_state.
+        for src, dst in (("deleted", "stopped"), ("stopped", "running"), ("provisioning", "running")):
+            with self.subTest(src=src, dst=dst), self.assertRaises(ProviderDenied):
+                _transition_state({"state": src}, dst)
+
+        # Idempotent retry/stop edges allowed.
+        self.assertEqual(_transition_state({"state": "starting"}, "starting")["state"], "starting")
+        self.assertEqual(_transition_state({"state": "stopped"}, "stopping")["state"], "stopping")
+
+        # Extension journal_states remain stoppable and startable.
+        with patch("workspaces.firecracker.journal_states", side_effect=lambda kind: ("hibernated",) if kind == "asleep" else ()):
+            self.assertEqual(_transition_state({"state": "hibernated"}, "stopping")["state"], "stopping")
+            self.assertEqual(_transition_state({"state": "hibernated"}, "starting")["state"], "starting")
+            with self.assertRaises(ProviderDenied):
+                _transition_state({"state": "unknown_ext_state"}, "stopping")
+
+        # Valid repair transitions and stale terminal='unknown' clearing.
+        state = {"state": "repairing", "repair": {"phase": "ready"}}
+        _transition_repair_phase(state, "candidate_fence_uncertain")
+        self.assertEqual(state["repair"]["terminal"], "unknown")
+        _transition_repair_phase(state, "candidate_fenced")
+        self.assertNotIn("terminal", state["repair"])
+        _validate_state(state)
+
+        # Illegal repair phase transitions and terminal mismatches rejected.
+        with self.assertRaises(ProviderDenied):
+            _transition_repair_phase({"state": "repairing", "repair": {"phase": "audit_reserved"}}, "completed")
+        with self.assertRaises(ProviderDenied):
+            _validate_repair_state("stopped", {"phase": "ready"})
+        with self.assertRaises(ProviderDenied):
+            _validate_repair_state("repairing", {"phase": "candidate_fenced", "terminal": "unknown"})
+
+        # Metadata-only records without 'state' stay valid (unless 'repair' is present).
+        _validate_state({"owner": {}, "image": "rev-1"})
+        with self.assertRaises(ProviderDenied):
+            _validate_state({"repair": {"phase": "completed", "terminal": "completed"}})
+
+        # Damaged journal files return None from _read_raw_state so _save can overwrite them.
+        with TemporaryDirectory() as tmp:
+            store = LocalWorkspaceStore.__new__(LocalWorkspaceStore)
+            store.root = Path(tmp)
+            owner = SimpleNamespace(fields=lambda: {"workspace": "ws-1"})
+            path = store._path(owner)
+            path.write_text("{not valid json")
+            self.assertIsNone(store._read_raw_state(owner))
+            path.write_text('{"state": "not-a-dict"}')
+            self.assertIsNone(store._read_raw_state(owner))
+

@@ -154,8 +154,8 @@ VM_STATES = frozenset({
 })
 VM_TRANSITIONS = {
     "provisioning": frozenset({"stopped"}),
-    "stopped": frozenset({"stopped", "starting", "repairing", "resetting", "deleting"}),
-    "starting": frozenset({"running", "stopping"}),
+    "stopped": frozenset({"stopped", "starting", "stopping", "repairing", "resetting", "deleting"}),
+    "starting": frozenset({"starting", "running", "stopping"}),
     "running": frozenset({"running", "stopping"}),
     "stopping": frozenset({"stopping", "stopped"}),
     "repairing": frozenset({"repairing", "stopped"}),
@@ -229,9 +229,18 @@ REPAIR_PHASE_TRANSITIONS = {
 
 
 def _transition_state(state, target):
-    """Advance ``state['state']`` along :data:`VM_TRANSITIONS`."""
+    """Advance ``state['state']`` along :data:`VM_TRANSITIONS`.
+
+    Extension-defined outer states from :func:`journal_states` may transition to
+    core lifecycle targets (``starting``, ``stopping``, ``stopped``, ``running``)
+    or another extension journal state so Enterprise records remain stoppable and startable.
+    """
     current = state.get("state")
     allowed = VM_TRANSITIONS.get(current)
+    if allowed is None:
+        extra = frozenset(journal_states("running")) | frozenset(journal_states("asleep"))
+        if current in extra:
+            allowed = frozenset({"starting", "stopping", "stopped", "running"}) | extra
     if allowed is None or target not in allowed:
         raise ProviderDenied(
             f"Invalid workspace state transition: {current!r} -> {target!r}."
@@ -643,16 +652,18 @@ class LocalWorkspaceStore:
         return self.root / f"{owner.fields()['workspace']}.json"
 
     def _read_raw_state(self, owner):
-        """Read raw persisted ``state``/``repair`` fields without full ``_load`` validation."""
+        """Read raw persisted ``state``/``repair`` fields without full ``_load`` validation.
+
+        Missing or unreadable/damaged records return ``None`` so ``_save`` keeps its
+        recovery path and can overwrite a corrupted journal file.
+        """
         path = self._path(owner)
         try:
             record = json.loads(path.read_text())
-        except FileNotFoundError:
+        except (FileNotFoundError, OSError, ValueError, TypeError):
             return None
-        except (OSError, ValueError, TypeError) as exc:
-            raise ProviderDenied("Workspace unavailable.") from exc
         if not isinstance(record, dict) or not isinstance(record.get("state"), dict):
-            raise ProviderDenied("Workspace unavailable.")
+            return None
         return record["state"]
 
     def _save(self, owner, state):

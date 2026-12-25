@@ -487,51 +487,7 @@ class LocalProviderTests(SimpleTestCase):
 class LauncherAPIModeTests(SimpleTestCase):
     def test_launcher_has_no_api_socket_and_the_diagnostic_file_bound(self):
         from .browser_provider import BrowserBackend
-        from .firecracker import (
-            REPAIR_ACTIVE_PHASES,
-            REPAIR_PHASE_TRANSITIONS,
-            REPAIR_TERMINAL_PHASES,
-            REPAIR_UNCERTAIN_PHASES,
-            VM_STATES,
-            VM_TRANSITIONS,
-            _transition_repair_phase,
-            _transition_state,
-            _validate_repair_state,
-            _validate_state,
-        )
         for backend in (JailerBackend.__new__(JailerBackend), BrowserBackend.__new__(BrowserBackend)):
             with self.subTest(backend=type(backend).__name__):
                 self.assertEqual(backend.api_arguments({}), ["--no-api"])
                 self.assertEqual(backend.file_size_limit(), 134217728)
-
-        with self.subTest("explicit_vm_and_repair_state_machines"):
-            self.assertEqual(set(VM_TRANSITIONS), VM_STATES)
-            self.assertEqual(VM_TRANSITIONS["deleted"], frozenset())
-            self.assertEqual(REPAIR_ACTIVE_PHASES | REPAIR_TERMINAL_PHASES, set(REPAIR_PHASE_TRANSITIONS))
-            self.assertTrue(REPAIR_UNCERTAIN_PHASES <= REPAIR_ACTIVE_PHASES)
-
-            # Illegal outer transitions rejected by _transition_state.
-            for src, dst in (("deleted", "stopped"), ("stopped", "running"), ("provisioning", "running")):
-                with self.assertRaises(ProviderDenied):
-                    _transition_state({"state": src}, dst)
-
-            # Valid repair transitions and stale terminal='unknown' clearing.
-            state = {"state": "repairing", "repair": {"phase": "ready"}}
-            _transition_repair_phase(state, "candidate_fence_uncertain")
-            self.assertEqual(state["repair"]["terminal"], "unknown")
-            _transition_repair_phase(state, "candidate_fenced")
-            self.assertNotIn("terminal", state["repair"])
-            _validate_state(state)
-
-            # Illegal repair phase transitions and terminal mismatches rejected.
-            with self.assertRaises(ProviderDenied):
-                _transition_repair_phase({"state": "repairing", "repair": {"phase": "audit_reserved"}}, "completed")
-            with self.assertRaises(ProviderDenied):
-                _validate_repair_state("stopped", {"phase": "ready"})
-            with self.assertRaises(ProviderDenied):
-                _validate_repair_state("repairing", {"phase": "candidate_fenced", "terminal": "unknown"})
-
-            # Metadata-only records without 'state' stay valid (unless 'repair' is present).
-            _validate_state({"owner": {}, "image": "rev-1"})
-            with self.assertRaises(ProviderDenied):
-                _validate_state({"repair": {"phase": "completed", "terminal": "completed"}})
