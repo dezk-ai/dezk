@@ -72,8 +72,11 @@ export const ChatStage = memo(function ChatStage({
     <header className="chat-head"><button id="open-navigation" className="icon mobile-navigation-control" type="button" aria-label="Open navigation" aria-controls="mobile-navigation" aria-expanded="false" aria-haspopup="dialog"><span className="nav-glyph" aria-hidden="true">☰</span><span className="phone-back" aria-hidden="true">‹ Agents</span></button><div className="chat-title">
       {/* The owner (2026-11-02): no My Work › Agents breadcrumb; the rail already shows the list. The bot's name opens Edit bot. */}
       <span className="avatar small" id="chat-bot-avatar" aria-hidden="true">◇</span><button type="button" id="chat-bot-line" className="chat-bot-name" hidden
-        title={nonBotPanel ? undefined : 'Edit this agent'} style={nonBotPanel ? {cursor: 'default'} : undefined}
-        onClick={event => { if (!isNonBotView()) window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {opener: event.currentTarget}})); }}></button>
+        title={roomOpen ? 'Room settings' : nonBotPanel ? undefined : 'Edit this agent'} style={nonBotPanel && !roomOpen ? {cursor: 'default'} : undefined}
+        onClick={event => {
+          if (roomOpen) { window.dispatchEvent(new CustomEvent('platform:room-settings', {detail: {opener: event.currentTarget}})); return; }
+          if (!isNonBotView()) window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {opener: event.currentTarget}}));
+        }}></button>
       {/* ADR 0202 amendment of 2026-10-21: the conversation's title and its Rename control. */}
       {/* The owner (2026-11-03): on a wide screen the conversation title rides in the agent's float. */}
       {shell.chat && phone && <ConversationTitle/>}
@@ -90,10 +93,13 @@ export const ChatStage = memo(function ChatStage({
         {/* The owner (2026-11-02): on a wide screen the model and reach pills share the header's one line. */}
         {/* The owner (2026-11-02): a gear and a word open the Agent settings modal (or the side panel for rooms/assistants). */}
         <button id="show-panel" className="icon" type="button"
-          title={roomOpen ? 'Show room panel' : (assistantOpen || extensionAssistantOpen) ? 'Show assistant panel' : !shell.chat ? 'Show cloud computer' : 'Agent settings: edit, routines and skills'}
-          aria-label={roomOpen ? 'Show room panel' : (assistantOpen || extensionAssistantOpen) ? 'Show assistant panel' : !shell.chat ? 'Show cloud computer' : (phone && !simple ? 'Agent menu: routines, skills and settings' : 'Agent settings') + updateSuffix}
-          onClick={event => (nonBotPanel || !shell.chat) ? onShowPanel() : onOpenAgentSettings('edit', event.currentTarget)}>
-          <span className="panel-glyph" aria-hidden="true"><NavIcon name={roomOpen ? 'rooms' : (assistantOpen || extensionAssistantOpen) ? 'bots' : !shell.chat ? 'computers' : 'settings'}/>{roomOpen ? 'Room' : (assistantOpen || extensionAssistantOpen) ? 'Assistant' : !shell.chat ? 'Computer' : 'Agent settings'}{!!showUpdates && <span className="setup-badge num">{showUpdates}</span>}</span>
+          title={roomOpen ? 'Room settings' : (assistantOpen || extensionAssistantOpen) ? 'Show assistant panel' : !shell.chat ? 'Show cloud computer' : 'Agent settings: edit, routines and skills'}
+          aria-label={roomOpen ? 'Room settings' : (assistantOpen || extensionAssistantOpen) ? 'Show assistant panel' : !shell.chat ? 'Show cloud computer' : (phone && !simple ? 'Agent menu: routines, skills and settings' : 'Agent settings') + updateSuffix}
+          onClick={event => {
+            if (roomOpen) { window.dispatchEvent(new CustomEvent('platform:room-settings', {detail: {opener: event.currentTarget}})); return; }
+            if (nonBotPanel || !shell.chat) onShowPanel(); else onOpenAgentSettings('edit', event.currentTarget);
+          }}>
+          <span className="panel-glyph" aria-hidden="true"><NavIcon name={roomOpen ? 'rooms' : (assistantOpen || extensionAssistantOpen) ? 'bots' : !shell.chat ? 'computers' : 'settings'}/>{roomOpen ? 'Room settings' : (assistantOpen || extensionAssistantOpen) ? 'Assistant' : !shell.chat ? 'Computer' : 'Agent settings'}{!!showUpdates && <span className="setup-badge num">{showUpdates}</span>}</span>
           <span className="phone-dots" aria-hidden="true">•••{!!showUpdates && <span className="setup-badge num">{showUpdates}</span>}</span></button></div></header>
     {/* The owner (2026-11-02): the pill opens the agent settings modal, and a second click closes it. */}
     {/* The owner (2026-11-03): Full mode floats the agent too; the float holds the agent, the conversation

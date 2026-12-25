@@ -243,11 +243,11 @@ export const NavigationRail = memo(function NavigationRail({
       * The My Work label moved to the menu heading, so the bots keep their own Bots heading. */}
     <div className="rail-top"><button id="close-navigation" className="icon mobile-navigation-control" type="button" aria-label="Close navigation">×</button></div>
     <div className="rail-bots-head"><h2 className="rail-bots-name">Agents</h2>
-      <span id="bot-search-action" className="simple-only"/>
+      <span id="bot-search-action" className="rail-search-action"/>
       <button id="new-bot" className="icon" type="button" title="Add an agent" aria-label="Add an agent" onClick={() => onOpen('chat-bots')}>+</button></div>
     {shell.rooms && <div className="rail-rooms-head"><h2 className="rail-bots-name">Rooms</h2>
+      <span id="room-search-action" className="rail-search-action"/>
       <button type="button" className="icon" title="New room" aria-label="New room" onClick={() => document.getElementById('new-room')?.click()}>+</button></div>}
-    <label className="search"><NavIcon name="search"/><input id="bot-search" type="search" placeholder={railView === 'rooms' ? 'Find a room' : 'Find an agent'} aria-label="Search agents" autoComplete="off"/></label>
     {/* ADR 0204: the results of a search of the member's own conversations. */}
     {shell.chat && <div id="conversation-search" className="conversation-search-host"></div>}
     {shell.admin_assistant && <div id="assistant-rail" className="assistant-rail" onClick={event => { if ((event.target as Element).closest('button')) onClose(); }}></div>}

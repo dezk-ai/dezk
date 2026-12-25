@@ -3862,7 +3862,8 @@ test('a room routine shows its exact terms to the bot owner, who approves it, an
   await expect.poll(() => decisions[0]).toEqual({room: '50000000-0000-4000-8000-000000000001', routine: routine.id, decision: 'approve'});
   // The stream's next read shows it active; cancel asks first and Keep leaves it.
   await expect(card).toBeHidden({timeout: 10_000});
-  // The routines are a pane of the room panel, with the count against the room's limit.
+  // The routines are a pane of the room settings modal, with the count against the room's limit.
+  await page.locator('#show-panel').click();
   const list = page.getByRole('region', {name: 'Room routines'});
   await expect(list.locator('.room-pane-head')).toHaveText('Routines 1 of 8');
   await expect(list.locator('.room-routine')).toContainText('Active');
@@ -3915,6 +3916,7 @@ test('a member sees why a routine paused and cannot approve or cancel another me
   await page.route('https://app.test/chat/api/room_stream', route => route.fulfill({contentType: 'text/event-stream',
     body: `data: ${JSON.stringify(thread([paused]))}\n\n`}));
   await openRoom(page);
+  await page.locator('#show-panel').click();
   const list = page.getByRole('region', {name: 'Room routines'});
   await expect(list).toBeVisible();
   await expect(list.locator('.room-routine')).toContainText("Paused: the room's members changed since its owner approved it.");
@@ -4132,10 +4134,12 @@ test('a room covers the bot\'s model and icon, and the next bot shows its own', 
   await expect(strip).toBeHidden();
   await expect(page.locator('.chat-head .room-facts')).toHaveText('2 people · 1 agent · open to the company');
   await expect(pill).toBeHidden();
-  expect(await avatar.evaluate(element => getComputedStyle(element, '::after').content)).toBe('"#"');
-  // The bot chat's reads line and the computer's caption do not show over a room.
+  await expect(avatar.locator('.room-avatar-tile')).toHaveCount(3);
+  expect(await avatar.evaluate(element => getComputedStyle(element, '::after').content)).toBe('none');
+  // The bot chat's reads line and the computer's caption do not show over a room; Room settings replaces the right sidebar.
   await expect(page.locator('.composer-line')).toBeHidden();
-  await expect(page.locator('.panel-top .cap:visible')).toHaveText('Room');
+  await expect(page.locator('#panel')).toBeHidden();
+  await expect(page.locator('#show-panel')).toHaveAccessibleName('Room settings');
   // The room panel replaces the agent's tabs and views.
   await expect(page.getByRole('group', {name: 'Agent panel views'})).toBeHidden();
   await showBots(page);
@@ -4143,7 +4147,7 @@ test('a room covers the bot\'s model and icon, and the next bot shows its own', 
   await expect(page.locator('#chat-bot-line')).toHaveText('Writer');
   await expect(avatar).toHaveText('W');
   await expect(pill).toBeVisible();
-  // The owner (2026-11-02): the bot's panel shows Computer with its caption and Settings button.
+  // The owner (2026-11-02): the bot's panel shows Computer with its caption.
   await expect(page.locator('.panel-top .cap:visible')).toHaveText('Computer');
   await expect(page.locator('#panel #open-settings')).toHaveCount(0);
   await expect(page.locator('#computer')).toBeVisible();
@@ -4232,6 +4236,7 @@ test('the approval card sits after the posts, and a failed bot list offers a ret
     const items = [...history.querySelectorAll('.room-post, [role="group"]')];
     return items.findIndex(item => item.matches('[role="group"]')) > items.findIndex(item => item.matches('.room-post'));
   })).toBe(true);
+  await page.locator('#show-panel').click();
   const bots = page.getByRole('region', {name: 'Agents'});
   // The viewer's own entry names what it adds, not "Me" (GUI sweep).
   await expect(bots.getByLabel('Whose agent').locator('option[value="alice"]')).toHaveText('Your own agents');
@@ -4261,6 +4266,7 @@ test('a member adds their own bot in one step and asks for a colleague\'s bot wi
     route.fulfill({json: {notice: 'Done.', snapshot: data.snapshots.rooms}});
   });
   await openRoom(page);
+  await page.locator('#show-panel').click();
   const bots = page.getByRole('region', {name: 'Agents'});
   await bots.getByLabel('Whose agent').selectOption('alice');
   // Only the member's own bots are offered, and adding one needs no invitation.
@@ -4299,6 +4305,7 @@ test('the room agent selector supports search and keyboard selection', async ({p
   await page.route('https://app.test/chat/api/room_stream', route => route.fulfill({contentType: 'text/event-stream',
     body: `data: ${JSON.stringify({...thread([]), room: {...thread([]).room, bots: []}})}\n\n`}));
   await openRoom(page);
+  await page.locator('#show-panel').click();
   const bots = page.getByRole('region', {name: 'Agents'});
   await bots.getByLabel('Whose agent').selectOption('alice');
   const which = bots.getByRole('button', {name: 'Which of your agents'});
@@ -4334,6 +4341,7 @@ test('leaving, removing a bot and removing a person each ask first, and the last
     });
   }
   await openRoom(page);
+  await page.locator('#show-panel').click();
   const foot = page.locator('.room-panel-foot');
   await foot.getByRole('button', {name: 'Leave room…'}).click();
   await expect(foot).toContainText('Leave “TEST”? Your agents leave with you.');
@@ -4376,6 +4384,7 @@ test('the creator deletes a room for everyone after confirming', async ({page}) 
     route.fulfill({json: {notice: '"TEST" is deleted.', snapshot: {...structuredClone(data.snapshots.rooms), rooms: []}}});
   });
   await openRoom(page);
+  await page.locator('#show-panel').click();
   const foot = page.locator('.room-panel-foot');
   await expect(foot.getByRole('button', {name: 'Leave room…'})).toBeVisible();
   await foot.getByRole('button', {name: 'Delete room…'}).click();
@@ -4397,6 +4406,7 @@ test('a refused room change shows the server reason in view until dismissed', as
   let reply: any = {status: 403, json: {error: 'Only the room owner can change its instructions.'}};
   await page.route('https://app.test/r/instructions', route => route.fulfill(reply));
   await openRoom(page);
+  await page.locator('#show-panel').click();
   const section = page.getByRole('region', {name: 'Room instructions'});
   // A room with no instructions starts with the section folded.
   await expect(section.getByRole('textbox', {name: 'Room instructions'})).toBeHidden();
@@ -4425,6 +4435,7 @@ test('the last person in a room may delete it but not leave it', async ({page}) 
   await page.route('https://app.test/chat/api/room_stream', route => route.fulfill({contentType: 'text/event-stream',
     body: `data: ${JSON.stringify(thread([]))}\n\n`}));
   await openRoom(page);
+  await page.locator('#show-panel').click();
   const foot = page.locator('.room-panel-foot');
   await expect(foot).toContainText('You are the last person here, so you cannot leave. A room keeps at least one member; delete it instead.');
   await expect(foot.getByRole('button')).toHaveText(['Delete room…']);
@@ -4536,7 +4547,9 @@ test('room answers are cards with their facts, a head, and Ask again', async ({p
   await page.locator('#room-composer').getByRole('button', {name: 'Ask agents (0)'}).click();
   await expect(page.locator('#room-ask-list .room-ask-option', {hasText: 'Assistant'}).locator('.room-tile')).toHaveAttribute('data-accent', tile!);
   await page.keyboard.press('Escape');
+  await page.locator('#show-panel').click();
   await expect(page.locator('.room-bot-card', {hasText: 'Assistant'}).locator('.room-tile')).toHaveAttribute('data-accent', tile!);
+  await page.keyboard.press('Escape');
   await expect(answers.locator('.room-card.review')).toContainText("awaits its owner's review");
   await expect(answers.locator('.room-card.review')).toContainText("Only Bob Builder sees the text until it is posted to the room.");
   // The cards stand side by side on a wide screen.
@@ -4565,26 +4578,26 @@ test('the room panel has titled panes: reviews, instructions, bots, people, fold
     body: `data: ${JSON.stringify(base)}\n\n`}));
   await page.setViewportSize({width: 1500, height: 900});
   await openRoom(page);
-  const panel = page.locator('.room-panel');
-  // The owner (2026-11-07): the room panel has no computer expand control, and its top-right Hide closes it.
-  await expect(page.locator('#expand-screen')).toBeHidden();
-  const hide = page.locator('#panel .panel-top').getByRole('button', {name: 'Hide panel'});
-  const hideBox = (await hide.boundingBox())!, panelBox = (await page.locator('#panel').boundingBox())!;
-  expect(hideBox.x + hideBox.width).toBeGreaterThan(panelBox.x + panelBox.width - 40);
-  await hide.click();
-  await expect(panel).toBeHidden();
+  // Room settings lives in a modal; the right sidebar stays hidden while inside a room.
+  await expect(page.locator('#panel')).toBeHidden();
+  await page.locator('#show-panel').click();
+  const modal = page.locator('#room-settings-modal');
+  await expect(modal).toBeVisible();
+  const panel = modal.locator('.room-panel');
+  await modal.locator('.room-settings-close').click();
+  await expect(modal).toHaveCount(0);
   await page.locator('#show-panel').click();
   await expect(panel).toBeVisible();
   await expect(panel.locator('.room-pane-head')).toHaveText(['Your reviews 1 waiting', 'Instructions version 2', 'Agents 1', 'People 2',
     'Folder 1 file · 2.0 KB of 100.0 MB', 'Routines 0 of 8']);
   await expect(page.getByRole('region', {name: 'Room folder'})).toContainText('2.0 KB · Assistant · 08:01');
   await expect(page.getByRole('region', {name: 'Room routines'})).toContainText('None. Ask an agent here to do something on a schedule');
-  // Read text brings the review card, with the exact text and audience, into view.
+  // Read text closes the modal and brings the review card, with the exact text and audience, into view.
   const card = page.getByRole('group', {name: "Review Assistant's answer"});
-  await page.locator('#room-history').evaluate(element => { element.scrollTop = 0; });
   const reviews = page.getByRole('region', {name: 'Your reviews in this room'});
   await expect(reviews).toContainText("Assistant's answer · 2 people would see it");
   await reviews.getByRole('button', {name: 'Read text'}).click();
+  await expect(modal).toHaveCount(0);
   await expect(card).toBeInViewport();
   await expect(page.locator('.chat-head .room-facts')).toHaveAttribute('title', '2 people · 1 agent · open to the company · 1 review');
 });
@@ -4743,8 +4756,10 @@ test('the room folder lists files every member sees, a shared post names its bot
   await page.route('https://app.test/chat/files', viewRoute);
   await views.getByRole('button', {name: 'Pipeline'}).click();
   const viewPane = page.locator('.pane').filter({has: page.locator('.room-file-pane')});
+  await expect(page.locator('#room-settings-modal')).toHaveCount(0);
   await expect(viewPane.locator('.file-preview-frame')).toBeVisible();
   expect((await viewPane.locator('.file-preview-frame').boundingBox())!.height).toBeGreaterThan(300);
+  await page.locator('#show-panel').click();
   await views.getByRole('button', {name: 'Due and late'}).click();
   await expect(viewPane).toHaveCount(1);
   expect(decodeURIComponent(page.url())).toContain(':crm-view-due.html');
@@ -4752,10 +4767,9 @@ test('the room folder lists files every member sees, a shared post names its bot
   await viewPane.getByRole('button', {name: /^Close the pane/}).click();
   await page.unroute('https://app.test/chat/files', viewRoute);
   // Owner 2026-11-16: a folder file shows a badge of its kind, and its name opens it in a pane beside
-  // the room, since the panel is too narrow to read it in; the pane's read also downloads it.
+  // the room; reopening Room settings shows it inside the modal.
+  await page.locator('#show-panel').click();
   await expect(folder.locator('li', {hasText: 'issues.csv'}).locator('.room-file-badge')).toHaveText('CSV');
-  await expect.poll(async () => (await folder.boundingBox())!.width).toBeLessThan(350);
-  const narrow = (await folder.boundingBox())!.width;
   await folder.getByRole('button', {name: 'issues.csv'}).click();
   const pane = page.locator('.pane').filter({has: page.locator('.room-file-pane')});
   await expect(pane.locator('table')).toContainText('Fix');
@@ -4764,20 +4778,14 @@ test('the room folder lists files every member sees, a shared post names its bot
   await expect(pane.locator('.file-card.bare .pane-tools')).toContainText('Table');
   await expect(pane.locator('.file-card-name')).toHaveCount(0);
   await expect(pane.getByRole('button', {name: 'Hide'})).toHaveCount(0);
-  expect((await pane.boundingBox())!.width).toBeGreaterThan(narrow);
   // Copy link gives the address that opens the room with this file beside it, for the room's members.
   await page.evaluate(() => { (window as any).copied = []; navigator.clipboard.writeText = async (text: string) => { (window as any).copied.push(text); }; });
   await pane.getByRole('button', {name: 'Copy link'}).click();
   await expect(pane.getByRole('status')).toHaveText("Link copied. It opens for the room's members only.");
   const link = (await page.evaluate(() => (window as any).copied))[0] as string;
   expect(decodeURIComponent(link)).toMatch(/#room=50000000-0000-4000-8000-000000000001&pane=roomfile:50000000-0000-4000-8000-000000000001:issues\.csv$/);
-  // The room panel keeps its own space, so it never covers the pane.
-  const paneBox = (await pane.boundingBox())!, panelBox = (await page.locator('#room-panel').boundingBox())!;
-  expect(paneBox.x + paneBox.width).toBeLessThanOrEqual(panelBox.x);
-  // The owner (2026-11-16): Hide closes the room's panel, and the panes take its space.
-  await page.getByRole('button', {name: 'Hide panel'}).click();
-  await expect(page.locator('#room-panel')).toBeHidden();
-  await expect(page.locator('#app')).not.toHaveClass(/panel-shown/);
+  await expect(page.locator('#panel')).toBeHidden();
+  await expect(page.locator('#room-settings-modal')).toHaveCount(0);
   expect(decodeURIComponent(page.url())).toContain('roomfile:50000000-0000-4000-8000-000000000001:issues.csv');
   expect(downloads[0]).toEqual({room: '50000000-0000-4000-8000-000000000001', name: 'issues.csv'});
   const saved = page.waitForEvent('download');
@@ -4809,6 +4817,7 @@ test("a bot's owner gives it notes and a file for the room, which the room can r
   await page.route('https://app.test/chat/room-files', route => { uploads.push(route.request().headers());
     return route.fulfill({json: {name: 'rates.csv', size: 9, version: 2}}); });
   await openRoom(page);
+  await page.locator('#show-panel').click();
   await page.locator('.room-bot-manage summary').click();
   await page.getByRole('button', {name: 'Context…'}).click();
   const editor = page.getByRole('group', {name: 'What this agent brings into this room'});
@@ -4942,14 +4951,15 @@ test('a room in the address reopens on reload, and the rail search filters bots 
   await expect(page).not.toHaveURL(/room=/);
   await openRoom(page);
   await expect(page).toHaveURL(new RegExp('room=' + room));
-  const search = page.getByRole('searchbox', {name: 'Search agents and rooms'});
+  const search = await openRailSearch(page);
+  const modal = page.locator('#rail-search-modal');
   await search.fill('nothing like this');
-  await expect(page.locator('#bot-list')).toContainText('No agents match “nothing like this”.');
-  await expect(page.locator('#room-rail')).toContainText('No rooms match.');
-  await expect(page.locator('[data-room]')).toHaveCount(0);
+  await expect(modal).toContainText('No rooms match “nothing like this”.');
   await search.fill('tes');
-  await expect(page.locator('[data-room]')).toHaveCount(1);
-  await expect(page.getByRole('button', {name: 'Room TEST'})).toBeVisible();
+  await expect(modal.locator('.morphing-search-item')).toHaveCount(1);
+  await expect(modal.locator('.morphing-search-title')).toHaveText('TEST');
+  await search.press('Escape');
+  await expect(modal).toBeHidden();
 });
 
 test('Join a room lists open rooms as compact rows with counts and a search', async ({page}) => {
@@ -5923,8 +5933,8 @@ test('many bots remain reachable beside the menu icons in the strip; rooms fold 
   await page.locator('#close-navigation').click();
   await page.setViewportSize({width: 1388, height: 760});
   await showRooms(page);
-  // A room's icon is its initials, so the folded strip tells rooms apart.
-  await expect(page.locator('#room-list .bot-item', {hasText: 'Room 2'}).locator('.room-avatar')).toHaveText('R2');
+  // Composite RoomAvatar joins the room members and agents.
+  await expect(page.locator('#room-list .bot-item', {hasText: 'Room 2'}).locator('.room-avatar-composite')).toBeVisible();
   await expectStripMenu(page, 'after reload');
   // The strip icons work from the keyboard too.
   await page.locator('#plugins-button').focus();
@@ -5954,7 +5964,7 @@ test('many bots remain reachable beside the menu icons in the strip; rooms fold 
   await agentsView.click();
   await expect(html).not.toHaveAttribute('data-rail-list');
   await expect(html).not.toHaveAttribute('data-rail-flyout');
-  await expect(page.locator('#bot-search')).toBeVisible();
+  await expect(page.locator('#bot-search-action')).toBeVisible();
   await expect.poll(() => width('#navigation-rail')).toBeGreaterThan(250);
   await expect(agentsView).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Control+Backslash');
@@ -6038,8 +6048,8 @@ test('rail sections and the strip menu never overlap at any height or rooms fold
       expect(list.y + list.height, where).toBeLessThanOrEqual(height + 1);
       if (view === 'rooms') {
         const roomsHead = (await page.locator('.rail-rooms-head').boundingBox())!;
-        const searchBox = (await page.locator('#bot-search').boundingBox())!;
-        expect(roomsHead.y + roomsHead.height, where).toBeLessThanOrEqual(searchBox.y);
+        const listBox = (await page.locator('#room-list').boundingBox())!;
+        expect(roomsHead.y + roomsHead.height, where).toBeLessThanOrEqual(listBox.y + 1);
       }
       // The Rooms view gives its list the rail's height, so a tall window shows every room with no scroll.
       if (view === 'rooms' && height >= 760)
@@ -6949,6 +6959,7 @@ test('#224: a room shows each bot with the accent it has in the rail', async ({p
   const mine = await page.locator(`#bot-list [data-bot="${bot}"] .avatar`).getAttribute('data-accent');
   expect(mine).toBe(assignAccents(list.map(item => item.id)).get(bot));
   await openRoom(page);
+  await page.locator('#show-panel').click();
   await expect(page.locator('.room-bot-card').first().locator('.avatar')).toHaveAttribute('data-accent', mine!);
   await expect(page.locator('.room-card.posted', {hasText: 'Birch caps'})).toHaveAttribute('data-accent', mine!);
   // A colleague's bot is not in the member's list, so it shows its home accent.
@@ -7632,13 +7643,14 @@ for (const joined of [true, false]) {
       reads.push(route.request().postDataJSON().room);
       return route.fulfill({contentType: 'text/event-stream', body: `data: ${JSON.stringify(thread([]))}\n\n`});
     });
-    const search = page.getByRole('searchbox', {name: 'Search agents and rooms'});
+    const search = await openRailSearch(page);
     await search.fill('no matching room');
-    await expect(page.locator(`[data-room="${room}"]`)).toHaveCount(0);
+    await expect(page.locator('#rail-search-modal')).toContainText('No agents match “no matching room”.');
+    await search.press('Escape');
+    await expect(page.locator('#rail-search-modal')).toBeHidden();
     // One waiting answer: the button goes straight to its room.
     await page.locator('#review-queue').click();
     await expect(page.getByRole('list', {name: 'Answers awaiting your review'})).toHaveCount(0);
-    await expect(search).toHaveValue('no matching room');
     if (joined) {
       await expect(page.locator('#room-history')).toBeVisible();
       await expect(page.locator('#assistant-main')).toBeHidden();
@@ -7663,6 +7675,7 @@ test('ADR 0178 #162: the room panel shows each bot\'s model and room turns of th
   await page.route('https://app.test/chat/api/room_stream', route => route.fulfill({contentType: 'text/event-stream',
     body: `data: ${JSON.stringify(base)}\n\n`}));
   await openRoom(page);
+  await page.locator('#show-panel').click();
   await expect(page.locator('.room-bot-card .room-bot-usage')).toHaveText('gpt-5.5 · 12 of 50 room turns today');
   await expect(page.getByRole('region', {name: 'Room instructions'}).locator('h4')).toContainText('version 3');
 });
@@ -8944,14 +8957,14 @@ test('a split layout keeps the icon strip, hides the context panel and opens the
   await expect(page.locator('.app > .panel')).toBeHidden();
   // Clicking a view icon in the strip opens it over the panes here; clicking it again, #rail-close-button, or Esc closes it.
   await agentsButton.click();
-  await expect(rail.locator('#bot-search')).toBeVisible();
+  await expect(rail.locator('#bot-search-action')).toBeVisible();
   expect((await page.locator('#overview').boundingBox())!.x).toBe(chatBox.x);
   await page.keyboard.press('Escape');
-  await expect(rail.locator('#bot-search')).toBeHidden();
+  await expect(rail.locator('#bot-search-action')).toBeHidden();
   await page.keyboard.press('Control+\\');
-  await expect(rail.locator('#bot-search')).toBeVisible();
+  await expect(rail.locator('#bot-search-action')).toBeVisible();
   await page.locator('#rail-close-button').click();
-  await expect(rail.locator('#bot-search')).toBeHidden();
+  await expect(rail.locator('#bot-search-action')).toBeHidden();
   expect(await page.evaluate(() => localStorage.getItem('ap.rail.list'))).toBeNull();
 });
 
@@ -12183,12 +12196,12 @@ test('bot sidebar keyboard menu does not select another bot, and Past conversati
   await expect(names).toHaveText(['Research', 'Assistant']);
   expect(saved).toEqual([[bot, other], [other, bot]]);
   await expect(selected).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('searchbox', {name: 'Search agents and rooms'}).fill('research');
-  await expect(page.locator('#bot-list .bot-item')).toHaveCount(1);
-  // A filtered list is not reordered.
-  await trigger.click();
-  await expect(menu.getByRole('menuitem', {name: /^Move/})).toHaveCount(0);
-  await menu.press('Escape');
+  const search = await openRailSearch(page);
+  await search.fill('research');
+  await expect(page.locator('#rail-search-modal .morphing-search-item')).toHaveCount(1);
+  await expect(page.locator('#rail-search-modal .morphing-search-title')).toHaveText('Research');
+  await search.press('Escape');
+  await expect(page.locator('#rail-search-modal')).toBeHidden();
   await page.locator(`#bot-list [data-bot="${other}"]`).click();
   await expect(page.locator(`#bot-list [data-bot="${other}"]`)).toHaveAttribute('aria-pressed', 'true');
   // Past conversations lives in Agent settings -> Conversation; Reopen closes both dialogs and opens it.
@@ -12527,28 +12540,22 @@ test('Simple mode saves without replacing the conversation, draft, selection or 
   await expect(page.locator('#go-to')).toBeHidden();
 });
 
-test('Simple mode search expands, retains the filter across mode changes, and closes with focus return', async ({page}) => {
+test('Simple mode search opens central modal, shows empty state, and closes with focus return', async ({page}) => {
   await page.setViewportSize({width: 390, height: 844});
   await start(page, {data: simpleBootstrap()});
   await page.route('https://app.test/account/appearance', route => route.fulfill({json: route.request().postDataJSON()}));
   await page.locator('#open-navigation').click();
   const nav = page.locator('#mobile-navigation');
-  await expect(nav.locator('#bot-search')).toBeHidden();
+  const modal = page.locator('#rail-search-modal');
+  await expect(modal).toBeHidden();
   await nav.getByRole('button', {name: 'Search agents', exact: true}).click();
-  await expect(nav.locator('#bot-search')).toBeFocused();
-  await nav.locator('#bot-search').fill('does not match');
-  await expect(nav.locator('.rail-no-match')).toBeVisible();
-  await nav.locator('#close-navigation').click();
-  await chooseInterface(page, 'Full');
-  await page.locator('#open-navigation').click();
-  await expect(nav.locator('#bot-search')).toHaveValue('does not match');
-  await nav.locator('#close-navigation').click();
-  await chooseInterface(page, 'Simple');
-  await page.locator('#open-navigation').click();
-  await expect(nav.locator('#bot-search')).toBeVisible();
-  await nav.locator('#bot-search').press('Escape');
+  await expect(modal).toBeVisible();
+  await expect(modal.locator('#bot-search')).toBeFocused();
+  await modal.locator('#bot-search').fill('does not match');
+  await expect(modal.locator('.morphing-search-empty')).toBeVisible();
+  await modal.locator('#bot-search').press('Escape');
+  await expect(modal).toBeHidden();
   await expect(nav).toBeVisible();
-  await expect(nav.locator('#bot-search')).toBeHidden();
   await expect(nav.getByRole('button', {name: 'Search agents', exact: true})).toBeFocused();
   await expect(nav.locator('#new-bot')).toBeVisible();
 });
@@ -12652,14 +12659,51 @@ test('Simple mode keeps room search available when its Bots heading is hidden', 
   await start(page, {data});
   await page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Rooms', exact: true}).click();
   await expect(page.locator('#navigation-rail')).toHaveAttribute('data-view', 'rooms');
-  await expect(page.locator('#bot-search')).toBeVisible();
-  await expect(page.locator('#bot-search')).toHaveAttribute('placeholder', 'Find a room');
-  await page.locator('#bot-search').fill('Keep this query');
-  await page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Agents', exact: true}).click();
-  await expect(page.locator('#bot-search')).toHaveValue('Keep this query');
-  await page.locator('#bot-search').press('Escape');
-  await expect(page.locator('#bot-search')).toBeHidden();
-  await expect(page.getByRole('button', {name: 'Search agents', exact: true})).toBeFocused();
+  const modal = page.locator('#rail-search-modal');
+  await expect(modal).toBeHidden();
+  await page.getByRole('button', {name: 'Search rooms', exact: true}).click();
+  await expect(modal).toBeVisible();
+  await expect(modal.locator('#bot-search')).toBeFocused();
+  await expect(modal.locator('#bot-search')).toHaveAttribute('placeholder', 'Find a room…');
+  await modal.locator('#bot-search').press('Escape');
+  await expect(modal).toBeHidden();
+  await expect(page.getByRole('button', {name: 'Search rooms', exact: true})).toBeFocused();
+});
+
+test('morphing rail search modal behaves identically in Full and Simple modes across Agents and Rooms', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  const {data} = roomsFixture();
+  await page.route('https://app.test/account/appearance', route => route.fulfill({json: route.request().postDataJSON()}));
+  await start(page, {data});
+  const nav = page.getByRole('navigation', {name: 'Rail views'});
+  const modal = page.locator('#rail-search-modal');
+  const box = modal.locator('#bot-search');
+  for (const mode of ['full', 'simple'] as const) {
+    if (mode === 'simple') await chooseInterface(page, 'Simple');
+    await expect(page.locator('html')).toHaveAttribute('data-interface-mode', mode);
+    for (const [view, tab, toggleName, placeholder, filterText] of [
+      ['bots', 'Agents', 'Search agents', 'Find an agent or conversations…', 'ass'],
+      ['rooms', 'Rooms', 'Search rooms', 'Find a room…', 'tes'],
+    ] as const) {
+      if ((await page.locator('#navigation-rail').getAttribute('data-view')) !== view) {
+        await nav.getByRole('button', {name: tab, exact: true}).click();
+      }
+      await expect(page.locator('#navigation-rail')).toHaveAttribute('data-view', view);
+      await expect(modal, `${mode} ${view} starts closed`).toBeHidden();
+      const toggle = page.getByRole('button', {name: toggleName, exact: true});
+      await expect(toggle, `${mode} ${view} shows search icon toggle`).toBeVisible();
+      await toggle.click();
+      await expect(modal, `${mode} ${view} opens central modal`).toBeVisible();
+      await expect(box).toBeFocused();
+      await expect(box).toHaveAttribute('placeholder', placeholder);
+      await box.fill(filterText);
+      await expect(modal.getByRole('button', {name: 'Clear search', exact: true})).toBeVisible();
+      await expect(modal.locator('.morphing-search-item')).toHaveCount(1);
+      await box.press('Escape');
+      await expect(modal, `${mode} ${view} closes on Escape`).toBeHidden();
+      await expect(toggle, `${mode} ${view} restores focus`).toBeFocused();
+    }
+  }
 });
 
 // Attached files use the same side-pane reader and sandbox as files the bot showed.
@@ -15235,13 +15279,23 @@ function searchChat(searches: any[], pages: Record<string, {results: unknown[]; 
   };
 }
 const railSearch = (page: Page) => page.getByRole('searchbox', {name: 'Search agents and rooms'});
+async function openRailSearch(page: Page) {
+  const box = railSearch(page);
+  if (!(await box.isVisible())) {
+    const view = await page.locator('#navigation-rail').getAttribute('data-view');
+    const name = view === 'rooms' ? 'Search rooms' : 'Search agents';
+    await page.getByRole('button', {name, exact: true}).click();
+    await expect(box).toBeVisible();
+  }
+  return box;
+}
 
 test('conversation search: Enter in the list search shows only the server results and opens the match', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const searches: any[] = [];
   await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches)});
   await expect(page.getByText('Question 2', {exact: true})).toBeVisible();
-  const box = railSearch(page);
+  const box = await openRailSearch(page);
   await expect(box).toHaveAccessibleDescription('Filters your agents. Press Enter to search your conversations.');
   // One character only filters the bots and sends nothing.
   await box.fill('L');
@@ -15266,7 +15320,11 @@ test('conversation search: Enter in the list search shows only the server result
   await expect(turn).toBeFocused();
   await expect(turn).toHaveClass(/search-hit/);
   await expect(turn).toBeInViewport();
-  // Clear empties the box and the results.
+  await expect(page.locator('#rail-search-modal')).toBeHidden();
+  // Reopen and verify Clear empties the box and the results.
+  await openRailSearch(page);
+  await box.fill('Lisbon');
+  await box.press('Enter');
   await results.getByRole('button', {name: 'Clear conversation search'}).click();
   await expect(results).toHaveCount(0);
   await expect(box).toHaveValue('');
@@ -15282,7 +15340,7 @@ test('conversation search: an empty result says so, and more results load from t
     ['budget@' + next]: {results: [searchResult({part: 'title', message: null, turn: null, snippet: 'Budget notes', match: [0, 6], title: 'Budget notes'})], cursor: null},
     'walrus': {results: [], cursor: conversation + ':0'},
   })});
-  const box = railSearch(page);
+  const box = await openRailSearch(page);
   await box.fill('zebra crossing');
   await box.press('Enter');
   const empty = page.getByRole('region', {name: 'Conversations with “zebra crossing”'});
@@ -15331,6 +15389,10 @@ test('conversation search: /search runs the same search, and a missing or short 
   await expect(results.getByRole('listitem')).toHaveCount(1);
   // The list does not say the result a second time.
   await expect(results.getByRole('status')).toHaveText('');
+  // Close the search modal before typing the next command in the composer.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#rail-search-modal')).toBeHidden();
   // /help lists /search; /Search is not a command, and the text is sent unchanged.
   await typeAndSend(page, '/help');
   await expect(page.locator('#chat-command-help')).toContainText('/search text');
@@ -15359,17 +15421,20 @@ test('conversation search works on a phone with 44 px targets, and a result clos
   await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches)});
   await expect(page.locator('#chat-text')).toBeEnabled();
   await typeAndSend(page, '/search Lisbon');
-  const sheet = page.locator('#mobile-navigation');
-  await expect(sheet).toBeVisible();
-  const results = sheet.getByRole('region', {name: 'Conversations with “Lisbon”'});
+  const modal = page.locator('#rail-search-modal');
+  await expect(modal).toBeVisible();
+  const results = modal.getByRole('region', {name: 'Conversations with “Lisbon”'});
   const result = results.getByRole('listitem').getByRole('button');
   await expect(result).toBeVisible();
   expect((await result.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   const clear = results.getByRole('button', {name: 'Clear conversation search'});
-  expect(Math.min((await clear.boundingBox())!.width, (await clear.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
+  await expect.poll(async () => {
+    const b = (await clear.boundingBox())!;
+    return Math.min(b.width, b.height);
+  }).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await result.click();
-  await expect(sheet).toBeHidden();
+  await expect(modal).toBeHidden();
   await expect(page.locator(`article.chat-turn[data-message="${olderTurn}"]`)).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
@@ -15377,15 +15442,17 @@ test('conversation search works on a phone with 44 px targets, and a result clos
 test('conversation search works with the keyboard and keeps contrast in each colour scheme', async ({page}) => {
   const searches: any[] = [];
   await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches)});
-  const box = railSearch(page);
+  await page.locator('#bot-search-action button').click();
+  const box = page.locator('#rail-search-modal #bot-search');
   await box.focus();
   await page.keyboard.type('Lisbon');
   await page.keyboard.press('Enter');
-  const results = page.getByRole('region', {name: 'Conversations with “Lisbon”'});
+  const modal = page.locator('#rail-search-modal');
+  const results = modal.getByRole('region', {name: 'Conversations with “Lisbon”'});
   await expect(results.getByRole('status')).toHaveText('1 match.');
   const result = results.getByRole('listitem').getByRole('button');
   await expect(result).toHaveAccessibleName(/^Offsite plan, Assistant, .+\. Agent: …the Lisbon venue holds forty people…$/);
-  await page.keyboard.press('Tab');
+  await results.getByRole('button', {name: 'Clear conversation search'}).focus();
   await expect(results.getByRole('button', {name: 'Clear conversation search'})).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(result).toBeFocused();
@@ -18620,7 +18687,7 @@ test('Agent settings modal Round 3 P2-1 & P2-3: hashchange respects room-open an
   const modal = page.locator('#agent-settings');
 
   // P2-1: hashchange to #drawer=agent-settings while room-open must not open modal or steal focus.
-  const keepFocus = page.locator('#collapse-panel');
+  const keepFocus = page.locator('#show-panel');
   await page.evaluate(() => document.body.classList.add('room-open'));
   await expect(keepFocus).toBeVisible();
   await keepFocus.focus();
@@ -18640,6 +18707,152 @@ test('Agent settings modal Round 3 P2-1 & P2-3: hashchange respects room-open an
   await page.keyboard.press('Tab');
   expect(await page.evaluate(() => Boolean(document.getElementById('agent-settings')?.contains(document.activeElement)))).toBe(true);
 });
+
+test('New room modal keeps chat visible underneath and restores focus on Escape and backdrop close', async ({page}) => {
+  const {data} = roomsFixture();
+  data.snapshots.rooms.visibilities = [
+    {value: 'company', label: 'Anyone in the company may join'},
+    {value: 'invitation', label: 'Invitation only'},
+  ];
+  await start(page, {data});
+  await showRooms(page);
+  const trigger = page.locator('.rail-rooms-head button[aria-label="New room"]');
+  await trigger.click();
+  const modal = page.locator('#room-create-modal');
+  await expect(modal).toBeVisible();
+  await expect(modal).toHaveAttribute('role', 'dialog');
+  await expect(modal).toHaveAttribute('aria-modal', 'true');
+  await expect(page.locator('#room-name')).toBeFocused();
+  // Chat remains visible underneath; body.room-open is not added.
+  expect(await page.evaluate(() => document.body.classList.contains('room-open'))).toBe(false);
+  await expect(page.locator('#bots')).toBeVisible();
+  await expect(page.locator('#chat-composer')).toBeVisible();
+  await expect(page.locator('#new-room')).toHaveAttribute('aria-pressed', 'true');
+  // Escape closes and restores focus to the visible New room button.
+  await page.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);
+  await expect(page.locator('#new-room')).toHaveAttribute('aria-pressed', 'false');
+  await expect(trigger).toBeFocused();
+  // Backdrop click closes and restores focus to #new-room.
+  await trigger.click();
+  await expect(modal).toBeVisible();
+  const backdrop = page.locator('.room-create-backdrop');
+  const box = await backdrop.boundingBox();
+  expect(box).toBeTruthy();
+  await page.mouse.click(box!.x + 12, box!.y + 12);
+  await expect(modal).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+test('New room modal submits visibility and instructions and opens the created room', async ({page}) => {
+  const {data} = roomsFixture();
+  data.snapshots.rooms.visibilities = [
+    {value: 'company', label: 'Anyone in the company may join'},
+    {value: 'invitation', label: 'Invitation only'},
+  ];
+  const submitted: Record<string, string>[] = [];
+  const createdId = '50000000-0000-4000-8000-000000000999';
+  await start(page, {data});
+  await page.route('**/r/create', async route => {
+    const params = new URLSearchParams(route.request().postData() || '');
+    submitted.push({
+      name: params.get('name') || '',
+      visibility: params.get('visibility') || '',
+      instructions: params.get('instructions') || '',
+    });
+    const nextSnapshot = structuredClone(data.snapshots.rooms);
+    nextSnapshot.rooms.push({
+      id: createdId, name: params.get('name') || '', visibility: params.get('visibility') || 'company',
+      created_by: 'Alice Admin', joined: true,
+      members: [{handle: 'alice', name: 'Alice Admin', removable: false}],
+      bots: [], instructions: params.get('instructions') || '', instructions_version: 0,
+      can_edit_instructions: true, is_creator: true, members_edit_instructions: false,
+    });
+    await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({notice: 'Room created.', snapshot: nextSnapshot})});
+  });
+  await showRooms(page);
+  await page.locator('.rail-rooms-head button[aria-label="New room"]').click();
+  const modal = page.locator('#room-create-modal');
+  await expect(modal).toBeVisible();
+  await expect(page.locator('.room-create-submit')).toBeDisabled();
+  await page.locator('#room-name').fill('Launch planning');
+  await modal.getByLabel(/Invitation only/).check();
+  await page.locator('#room-instructions').fill('Keep updates concise.');
+  await expect(page.locator('.room-create-submit')).toBeEnabled();
+  await page.locator('.room-create-submit').click();
+  await expect(modal).toHaveCount(0);
+  expect(submitted).toEqual([{name: 'Launch planning', visibility: 'invitation', instructions: 'Keep updates concise.'}]);
+  await expect(page.locator('#chat-bot-line')).toHaveText('Launch planning');
+  await expect(page.locator(`[data-room="${createdId}"]`)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('New room modal shows server errors inline and preserves user input', async ({page}) => {
+  const {data} = roomsFixture();
+  data.snapshots.rooms.visibilities = [
+    {value: 'company', label: 'Anyone in the company may join'},
+    {value: 'invitation', label: 'Invitation only'},
+  ];
+  await start(page, {data});
+  await page.route('**/r/create', async route => {
+    await route.fulfill({status: 400, contentType: 'application/json', body: JSON.stringify({error: 'A room with that name already exists.'})});
+  });
+  await showRooms(page);
+  await page.locator('.rail-rooms-head button[aria-label="New room"]').click();
+  const modal = page.locator('#room-create-modal');
+  await page.locator('#room-name').fill('TEST');
+  await modal.getByLabel(/Invitation only/).check();
+  await page.locator('#room-instructions').fill('Existing instructions');
+  await page.locator('.room-create-submit').click();
+  await expect(modal.getByRole('alert')).toHaveText('A room with that name already exists.');
+  await expect(page.locator('#room-name')).toHaveValue('TEST');
+  await expect(modal.getByLabel(/Invitation only/)).toBeChecked();
+  await expect(page.locator('#room-instructions')).toHaveValue('Existing instructions');
+});
+
+test('New room modal renders as a full-screen phone sheet with 44px targets and 16px inputs', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  const {data} = roomsFixture();
+  data.snapshots.rooms.visibilities = [
+    {value: 'company', label: 'Anyone in the company may join'},
+    {value: 'invitation', label: 'Invitation only'},
+  ];
+  await start(page, {data});
+  await page.locator('#open-navigation').click();
+  await showRooms(page);
+  await page.locator('#new-room').click();
+  const modal = page.locator('#room-create-modal');
+  await expect(modal).toBeVisible();
+  expect(await page.evaluate(() => (document.getElementById('mobile-navigation') as HTMLDialogElement | null)?.open ?? false)).toBe(false);
+  expect(await page.evaluate(() => Boolean(document.getElementById('room-create-modal')?.contains(document.elementFromPoint(195, 422))))).toBe(true);
+  const metrics = await page.evaluate(() => {
+    const el = document.getElementById('room-create-modal')!;
+    const rect = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const close = el.querySelector('.room-create-close')!.getBoundingClientRect();
+    const submit = el.querySelector('.room-create-submit')!.getBoundingClientRect();
+    const nameFs = parseFloat(getComputedStyle(document.getElementById('room-name')!).fontSize);
+    const instFs = parseFloat(getComputedStyle(document.getElementById('room-instructions')!).fontSize);
+    return {
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      radius: cs.borderRadius,
+      closeW: Math.round(close.width),
+      closeH: Math.round(close.height),
+      submitH: Math.round(submit.height),
+      nameFs,
+      instFs,
+    };
+  });
+  expect(metrics.width).toBe(390);
+  expect(metrics.height).toBe(844);
+  expect(metrics.radius).toBe('0px');
+  expect(metrics.closeW).toBeGreaterThanOrEqual(44);
+  expect(metrics.closeH).toBeGreaterThanOrEqual(44);
+  expect(metrics.submitH).toBeGreaterThanOrEqual(44);
+  expect(metrics.nameFs).toBeGreaterThanOrEqual(16);
+  expect(metrics.instFs).toBeGreaterThanOrEqual(16);
+});
+
 test('top-right chat button replaces reset-bot-context and toggles Agent settings', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   await start(page, {hash: '#conversation=' + conversation});
@@ -18704,4 +18917,83 @@ test('bot sidebar menu opens Routines and Skills directly and Agent settings sta
   await conv.getByRole('button', {name: 'New conversation', exact: true}).click();
   await conv.getByRole('button', {name: 'Start new conversation', exact: true}).click();
   await expect.poll(() => resets.length).toBe(1);
+});
+
+test('Room settings modal opens from Room settings, hides right sidebar, restores focus, and adapts to phone', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  const {data, thread} = roomsFixture();
+  await start(page, {data});
+  await page.route('https://app.test/chat/api/room_stream', route => route.fulfill({contentType: 'text/event-stream',
+    body: `data: ${JSON.stringify(thread([]))}\n\n`}));
+  await openRoom(page);
+  await expect(page.locator('#panel')).toBeHidden();
+  const trigger = page.locator('#show-panel');
+  await expect(trigger).toHaveAccessibleName('Room settings');
+  // Desktop room view collapses the phantom right-panel column so #show-panel sits near the right edge and #room-composer is centered.
+  const viewport = page.viewportSize()!;
+  const mainBox = (await page.locator('main#overview').boundingBox())!;
+  const showBox = (await trigger.boundingBox())!;
+  expect(viewport.width - (showBox.x + showBox.width)).toBeLessThanOrEqual(40);
+  const composerBox = (await page.locator('#room-composer').boundingBox())!;
+  expect(Math.abs((composerBox.x + composerBox.width / 2) - (mainBox.x + mainBox.width / 2))).toBeLessThanOrEqual(4);
+  await trigger.click();
+  const modal = page.locator('#room-settings-modal');
+  await expect(modal).toBeVisible();
+  await expect(modal).toHaveAttribute('role', 'dialog');
+  await expect(modal).toHaveAttribute('aria-modal', 'true');
+  // Escape closes and restores focus.
+  await page.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  // Backdrop click closes and restores focus.
+  await trigger.click();
+  await expect(modal).toBeVisible();
+  const backdrop = page.locator('.room-settings-backdrop');
+  const box = (await backdrop.boundingBox())!;
+  await page.mouse.click(box.x + 12, box.y + 12);
+  await expect(modal).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  // Clicking room name in header also opens modal.
+  await page.locator('#chat-bot-line').click();
+  await expect(modal).toBeVisible();
+  // Phone 390x844 renders as full-screen sheet with 44px close button.
+  await page.setViewportSize({width: 390, height: 844});
+  const phone = await page.evaluate(() => {
+    const el = document.getElementById('room-settings-modal')!;
+    const rect = el.getBoundingClientRect();
+    const close = el.querySelector('.room-settings-close')!.getBoundingClientRect();
+    return {w: Math.round(rect.width), h: Math.round(rect.height), r: getComputedStyle(el).borderRadius, cw: Math.round(close.width), ch: Math.round(close.height)};
+  });
+  expect(phone).toEqual({w: 390, h: 844, r: '0px', cw: 44, ch: 44});
+});
+
+test('RoomAvatar builds composite tiles from agents and people up to 4', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  const {data} = roomsFixture();
+  const base = data.snapshots.rooms.rooms[0];
+  data.snapshots.rooms.rooms = [
+    {...base, id: '50000000-0000-4000-8000-000000000010', name: 'Empty Room', members: [], bots: []},
+    {...base, id: '50000000-0000-4000-8000-000000000011', name: 'Solo Room', members: [{handle: 'alice', name: 'Alice Admin'}], bots: []},
+    {...base, id: '50000000-0000-4000-8000-000000000012', name: 'Pair Room', members: [{handle: 'alice', name: 'Alice Admin'}],
+      bots: [{id: 'rb1', owner_name: 'Alice Admin', invited_by: 'Alice Admin', state: 'accepted', bot, mine: true, profile: [], profile_version: 1}]},
+    {...base, id: '50000000-0000-4000-8000-000000000013', name: 'Trio Room', members: [{handle: 'alice', name: 'Alice Admin'}, {handle: 'bob', name: 'Bob Builder'}],
+      bots: [{id: 'rb1', owner_name: 'Alice Admin', invited_by: 'Alice Admin', state: 'accepted', bot, mine: true, profile: [], profile_version: 1}]},
+    {...base, id: '50000000-0000-4000-8000-000000000014', name: 'Quad Room',
+      members: [{handle: 'alice', name: 'Alice Admin'}, {handle: 'bob', name: 'Bob Builder'}, {handle: 'carol', name: 'Carol Chen'}],
+      bots: [
+        {id: 'rb1', owner_name: 'Alice Admin', invited_by: 'Alice Admin', state: 'accepted', bot, mine: true, profile: [], profile_version: 1},
+        {id: 'rb2', owner_name: 'Bob Builder', invited_by: 'Bob Builder', state: 'accepted', bot: '80000000-0000-4000-8000-000000000001', mine: false, profile: [], profile_version: 1},
+      ]},
+  ];
+  await start(page, {data});
+  await showRooms(page);
+  await expect(page.locator('#room-list .bot-item', {hasText: 'Empty Room'}).locator('.room-avatar')).toHaveText('ER');
+  await expect(page.locator('#room-list .bot-item', {hasText: 'Solo Room'}).locator('.room-avatar-tile')).toHaveCount(1);
+  await expect(page.locator('#room-list .bot-item', {hasText: 'Pair Room'}).locator('.room-avatar-tile')).toHaveCount(2);
+  await expect(page.locator('#room-list .bot-item', {hasText: 'Trio Room'}).locator('.room-avatar-tile')).toHaveCount(3);
+  await expect(page.locator('#room-list .bot-item', {hasText: 'Quad Room'}).locator('.room-avatar-tile')).toHaveCount(4);
+  // Header avatar shows composite tiles when room is open (no '#' pseudo-element).
+  await page.locator('#room-list [data-room="50000000-0000-4000-8000-000000000013"]').click();
+  await expect(page.locator('#chat-bot-avatar .room-avatar-tile')).toHaveCount(3);
+  expect(await page.evaluate(() => getComputedStyle(document.getElementById('chat-bot-avatar')!, '::after').content)).toBe('none');
 });

@@ -586,6 +586,7 @@ export function mountBots(actions: BotActions) {
   const rail = document.getElementById('bot-list');
   const search = document.getElementById('bot-search')?.parentElement;
   const searchAction = document.getElementById('bot-search-action');
+  const roomSearchAction = document.getElementById('room-search-action');
   // ADR 0204: the results of a conversation search, under the search box.
   const searchResults = document.getElementById('conversation-search');
   const editor = document.getElementById('bot-editor') || document.getElementById('bot-form');
@@ -596,21 +597,76 @@ export function mountBots(actions: BotActions) {
   for (const target of [rail, search, searchResults, editorTarget, avatar, editPane]) target?.replaceChildren();
   const root = createRoot(document.createElement('div'));
   function Bots({state}: {state: State}) {
-    const simple = useSimpleMode();
     const [filter, setFilter] = useState(''), [editId, setEditId] = useState<string | null>(null);
     const [searchOpen, setSearchOpen] = useState(false);
+    const [activeIndex, setActiveIndex] = useState(-1);
+    const [roomItems, setRoomItems] = useState<{id: string; name: string; meta: string; attention: boolean}[]>([]);
     const conversationSearch = useConversationSearch();
-    const searchButton = useRef<HTMLButtonElement>(null), searchInput = useRef<HTMLInputElement>(null);
+    const dialogRef = useRef<HTMLDialogElement>(null);
+    const searchButton = useRef<HTMLButtonElement>(null), roomSearchButton = useRef<HTMLButtonElement>(null), searchInput = useRef<HTMLInputElement>(null);
     const [intent, setIntent] = useState<BotIntent | null>(null);
     const sequence = useRef(0), view = useRailView(), phone = usePhone();
     // The status pills read the apps; the rail shows their copy.
     const runningApps = useRunningApps();
-    // The Rooms view has its own heading, so the Bots heading's search button is
-    // absent there. Keep its existing field available instead.
     const roomsView = view === 'rooms' && !!document.getElementById('room-rail');
     const roomSearch = roomsView && !phone;
-    const expandedSearch = !simple || roomSearch || searchOpen || !!filter;
-    useLayoutEffect(() => { if (search) search.dataset.searchOpen = String(expandedSearch); }, [expandedSearch]);
+    const collapsible = Boolean(searchAction || roomSearchAction);
+    const expandedSearch = !collapsible || searchOpen || !!filter;
+    useLayoutEffect(() => {
+      if (!collapsible && search) search.dataset.searchOpen = String(expandedSearch);
+    }, [collapsible, expandedSearch]);
+    useLayoutEffect(() => {
+      if (!collapsible) return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      if (searchOpen) {
+        if (!dialog.open) dialog.showModal();
+        requestAnimationFrame(() => searchInput.current?.focus());
+      } else if (dialog.open) {
+        dialog.close();
+      }
+    }, [collapsible, searchOpen]);
+    useEffect(() => {
+      if (!collapsible || !searchOpen || !roomSearch) return;
+      const readRooms = () => {
+        const nodes = [...document.querySelectorAll<HTMLButtonElement>('#room-list button[data-room]')];
+        setRoomItems(nodes.map(btn => ({
+          id: btn.dataset.room || '',
+          name: btn.querySelector('.bot-title')?.textContent?.trim() || 'Room',
+          meta: btn.querySelector('.bot-preview')?.textContent?.trim() || '',
+          attention: Boolean(btn.querySelector('.bot-attention-dot')),
+        })).filter(item => item.id));
+      };
+      readRooms();
+      const roomList = document.getElementById('room-list');
+      if (!roomList) return;
+      const observer = new MutationObserver(readRooms);
+      observer.observe(roomList, {childList: true, subtree: true, characterData: true});
+      return () => observer.disconnect();
+    }, [collapsible, searchOpen, roomSearch]);
+    const closeMobileNav = () => {
+      const mobileNav = document.getElementById('mobile-navigation') as HTMLDialogElement | null;
+      if (mobileNav?.open) mobileNav.close();
+    };
+    const openSearch = () => {
+      setActiveIndex(-1);
+      setSearchOpen(true);
+    };
+    const closeSearch = (restoreFocus = true) => {
+      clearSearch();
+      setFilter('');
+      setActiveIndex(-1);
+      setSearchOpen(false);
+      if (restoreFocus) requestAnimationFrame(() => (roomSearch ? roomSearchButton : searchButton).current?.focus());
+    };
+    const dismissSearch = () => {
+      if (dialogRef.current?.open) dialogRef.current.close();
+      clearSearch();
+      setFilter('');
+      setActiveIndex(-1);
+      setSearchOpen(false);
+      closeMobileNav();
+    };
     const prevCurrentRef = useRef<string | null>(state.current);
     useEffect(() => {
       const edit = (event: Event) => {
@@ -662,6 +718,7 @@ export function mountBots(actions: BotActions) {
         const text = (event as CustomEvent<{query?: unknown}>).detail?.query;
         if (typeof text !== 'string') return;
         setFilter(text); setSearchOpen(true);
+        requestAnimationFrame(() => searchInput.current?.focus());
       };
       window.addEventListener('platform:conversation-search', show);
       return () => window.removeEventListener('platform:conversation-search', show);
@@ -680,6 +737,19 @@ export function mountBots(actions: BotActions) {
       () => ordered.filter(bot => !query || (bot.name + ' ' + previewOf(bot)).toLowerCase().includes(query)),
       [ordered, query, state.previews],
     );
+    const matchingRooms = useMemo(
+      () => roomItems.filter(room => !query || (room.name + ' ' + room.meta).toLowerCase().includes(query)),
+      [roomItems, query],
+    );
+    const activeCount = roomSearch ? matchingRooms.length : matching.length;
+    const selectRoom = (roomId: string) => {
+      dismissSearch();
+      window.dispatchEvent(new CustomEvent('platform:open-room', {detail: {room: roomId}}));
+    };
+    const selectBot = (botId: string) => {
+      dismissSearch();
+      actions.choose(botId);
+    };
     // The member places their bots by drag and drop, or with Move up and Move down in a bot's menu.
     // A filtered list is not reordered, because a move among some bots has no clear place among the others.
     const [dragging, setDragging] = useState<string | null>(null), [drop, setDrop] = useState<{id: string; after: boolean} | null>(null);
@@ -721,28 +791,130 @@ export function mountBots(actions: BotActions) {
     const appsBy = new Map<string, RailApp[]>();
     for (const app of runningApps) if (app.bot) appsBy.set(app.bot, [...appsBy.get(app.bot) ?? [], app]);
     return <>
-      {simple && (searchAction || search) && createPortal(<button ref={searchButton} type="button" className="icon bot-search-toggle" aria-label={searchOpen || filter ? 'Close agent search' : 'Search agents'}
-          aria-expanded={searchOpen || !!filter} aria-controls="bot-search" disabled={state.disabled}
-          onClick={() => { const next = !(searchOpen || filter); setSearchOpen(next); if (!next) setFilter('');
-            else requestAnimationFrame(() => searchInput.current?.focus()); }}>{searchOpen || filter ? '×' : <NavIcon name="search"/>}</button>, searchAction || search!)}
-      {search && createPortal(<>
-        {!simple && <NavIcon name="search"/>}<input ref={searchInput} id="bot-search" type="search" hidden={!expandedSearch}
-          placeholder={phone ? 'Search agents and rooms' : roomsView ? 'Find a room' : 'Find an agent'} aria-label="Search agents and rooms" autoComplete="off" disabled={state.disabled} value={filter}
-          aria-describedby={roomSearch ? undefined : 'conversation-search-hint'} enterKeyHint="search"
-          onChange={e => { setFilter(e.target.value); if (!e.target.value.trim()) clearSearch(); }}
-          onKeyDown={event => {
-            if (event.key === 'Enter' && !roomSearch) { event.preventDefault(); searchFor(); return; }
-            if (event.key === 'Escape' && conversationSearch.status !== 'idle') { event.preventDefault(); event.stopPropagation(); clearSearch(); setFilter(''); return; }
-            if (simple && !roomSearch && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setFilter(''); setSearchOpen(false); searchButton.current?.focus(); } }}/>
-        <span id="conversation-search-hint" className="visually-hidden">Filters your agents. Press Enter to search your conversations.</span></>, search)}
-      {searchResults && createPortal(<ConversationSearchResults onClear={() => { setFilter(''); searchInput.current?.focus(); }}/>, searchResults)}
+      {searchAction && createPortal(<button ref={searchButton} type="button" className="icon bot-search-toggle"
+          aria-label="Search agents" title="Search agents" aria-haspopup="dialog"
+          aria-expanded={searchOpen} aria-controls="rail-search-modal"
+          disabled={state.disabled} onClick={openSearch}><NavIcon name="search"/></button>, searchAction)}
+      {roomSearchAction && createPortal(<button ref={roomSearchButton} type="button" className="icon bot-search-toggle"
+          aria-label="Search rooms" title="Search rooms" aria-haspopup="dialog"
+          aria-expanded={searchOpen} aria-controls="rail-search-modal"
+          disabled={state.disabled} onClick={openSearch}><NavIcon name="search"/></button>, roomSearchAction)}
+      {collapsible ? createPortal(<dialog ref={dialogRef} id="rail-search-modal" className="morphing-search-dialog"
+          aria-label={roomSearch ? 'Search rooms' : 'Search agents'}
+          onCancel={event => {
+            event.preventDefault();
+            if (conversationSearch.status !== 'idle') { clearSearch(); setFilter(''); setActiveIndex(-1); }
+            else closeSearch(true);
+          }}
+          onClick={event => { if (event.target === event.currentTarget) closeSearch(true); }}>
+          <div className="morphing-search-surface">
+            <div className="morphing-search-bar">
+              <NavIcon name="search"/>
+              <input ref={searchInput} id="bot-search" type="search"
+                placeholder={roomSearch ? 'Find a room…' : 'Find an agent or conversations…'}
+                aria-label="Search agents and rooms" autoComplete="off" disabled={state.disabled} value={filter}
+                aria-describedby={roomSearch ? undefined : 'conversation-search-hint'} enterKeyHint="search"
+                onChange={e => { setFilter(e.target.value); setActiveIndex(-1); if (!e.target.value.trim()) clearSearch(); }}
+                onKeyDown={event => {
+                  if (event.key === 'ArrowDown' && conversationSearch.status === 'idle' && activeCount > 0) {
+                    event.preventDefault(); setActiveIndex(index => (index + 1) % activeCount); return;
+                  }
+                  if (event.key === 'ArrowUp' && conversationSearch.status === 'idle' && activeCount > 0) {
+                    event.preventDefault(); setActiveIndex(index => (index <= 0 ? activeCount - 1 : index - 1)); return;
+                  }
+                  if (event.key === 'Enter') {
+                    if (conversationSearch.status === 'idle' && activeIndex >= 0) {
+                      event.preventDefault();
+                      if (roomSearch) { const target = matchingRooms[activeIndex]; if (target) selectRoom(target.id); }
+                      else { const target = matching[activeIndex]; if (target) selectBot(target.id); }
+                      return;
+                    }
+                    if (!roomSearch) { event.preventDefault(); searchFor(); return; }
+                    if (matchingRooms.length === 1) { event.preventDefault(); selectRoom(matchingRooms[0].id); return; }
+                  }
+                  if (event.key === 'Escape') {
+                    event.preventDefault(); event.stopPropagation();
+                    if (conversationSearch.status !== 'idle') { clearSearch(); setFilter(''); setActiveIndex(-1); }
+                    else closeSearch(true);
+                  }
+                }}/>
+              {filter && <button type="button" className="morphing-search-clear" aria-label="Clear search"
+                onClick={() => { clearSearch(); setFilter(''); setActiveIndex(-1); searchInput.current?.focus(); }}>×</button>}
+              <button type="button" className="morphing-search-close" aria-label="Close search" onClick={() => closeSearch(true)}>×</button>
+              <span id="conversation-search-hint" className="visually-hidden">Filters your agents. Press Enter to search your conversations.</span>
+            </div>
+            <div className="morphing-search-body" onClick={event => {
+              if ((event.target as Element).closest('.conversation-search-result')) dismissSearch();
+            }}>
+              {!roomSearch && conversationSearch.status !== 'idle' ? (
+                <ConversationSearchResults onClear={() => { setFilter(''); setActiveIndex(-1); searchInput.current?.focus(); }}/>
+              ) : roomSearch ? (
+                <>
+                  {matchingRooms.length > 0 && <ul className="morphing-search-list" role="listbox" aria-label="Rooms">
+                    {matchingRooms.map((room, index) => <li key={room.id} role="option" aria-selected={index === activeIndex}>
+                      <button type="button" className="morphing-search-item" data-active={index === activeIndex ? 'true' : undefined}
+                        onMouseMove={() => { if (activeIndex !== index) setActiveIndex(index); }}
+                        onClick={() => selectRoom(room.id)}>
+                        <span className="morphing-search-avatar morphing-search-room-avatar" aria-hidden="true">{room.name.slice(0, 1).toUpperCase()}</span>
+                        <span className="morphing-search-text">
+                          <span className="morphing-search-title">{room.name}{room.attention ? ' · needs review' : ''}</span>
+                          {room.meta && <span className="morphing-search-meta">{room.meta}</span>}
+                        </span>
+                      </button>
+                    </li>)}
+                  </ul>}
+                  {!matchingRooms.length && <p className="muted small morphing-search-empty" role="status">
+                    {query ? `No rooms match “${filter.trim()}”.` : 'No rooms yet.'}
+                  </p>}
+                </>
+              ) : (
+                <>
+                  {matching.length > 0 && <ul className="morphing-search-list" role="listbox" aria-label="Agents">
+                    {matching.map((bot, index) => <li key={bot.id} role="option" aria-selected={index === activeIndex}>
+                      <button type="button" className="morphing-search-item" data-active={index === activeIndex ? 'true' : undefined}
+                        onMouseMove={() => { if (activeIndex !== index) setActiveIndex(index); }}
+                        onClick={() => selectBot(bot.id)}>
+                        <span className="morphing-search-avatar" data-accent={accentOf(bot.id)} aria-hidden="true"><Icon icon={bot.icon} name={bot.name}/></span>
+                        <span className="morphing-search-text">
+                          <span className="morphing-search-title">{bot.name}</span>
+                          <span className="morphing-search-meta">{previewOf(bot)}</span>
+                        </span>
+                      </button>
+                    </li>)}
+                  </ul>}
+                  {query && !matching.length && <p className="muted small morphing-search-empty" role="status">No agents match “{filter.trim()}”.</p>}
+                  {searchable && conversationSearch.query !== filterQuery && <div className="morphing-search-convo-action">
+                    <button type="button" className="quiet" disabled={state.disabled} onClick={searchFor}>Search conversations for “{filter.trim()}”</button>
+                  </div>}
+                </>
+              )}
+            </div>
+            <div className="morphing-search-footer" aria-hidden="true">
+              <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+              <span><kbd>↵</kbd> {roomSearch ? 'Open room' : 'Search conversations'}</span>
+              <span><kbd>Esc</kbd> Close</span>
+            </div>
+          </div>
+        </dialog>, document.body) : <>
+        {search && createPortal(<>
+          <NavIcon name="search"/><input ref={searchInput} id="bot-search" type="search" hidden={!expandedSearch}
+            placeholder={phone ? 'Search agents and rooms' : roomsView ? 'Find a room' : 'Find an agent'} aria-label="Search agents and rooms" autoComplete="off" disabled={state.disabled} value={filter}
+            aria-describedby={roomSearch ? undefined : 'conversation-search-hint'} enterKeyHint="search"
+            onChange={e => { setFilter(e.target.value); if (!e.target.value.trim()) clearSearch(); }}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && !roomSearch) { event.preventDefault(); searchFor(); return; }
+              if (event.key === 'Escape' && conversationSearch.status !== 'idle') { event.preventDefault(); event.stopPropagation(); clearSearch(); setFilter(''); return; }
+            }}/>
+          <span id="conversation-search-hint" className="visually-hidden">Filters your agents. Press Enter to search your conversations.</span></>, search)}
+        {searchResults && createPortal(<ConversationSearchResults onClear={() => { setFilter(''); searchInput.current?.focus(); }}/>, searchResults)}
+      </>}
       {rail && createPortal(<>{matching.map(bot =>
         <BotRailRow key={bot.id} bot={bot} preview={previewOf(bot)} current={bot.id === state.current} mark={markOf(bot.id)}
           running={!!state.running?.includes(bot.id)} actions={actions} disabled={state.disabled} reorder={reorder(bot)} apps={appsBy.get(bot.id)}/>)}
         {moved && <li className="visually-hidden" role="status">{moved}</li>}
         {botOrder.failed && <li className="muted small rail-no-match" role="alert">The new order could not be saved. Refresh before trying again.</li>}
-        {query && !matching.length && conversationSearch.query !== filterQuery && <li className="muted small rail-no-match" role="status">No agents match “{filter.trim()}”.</li>}
-        {searchable && !roomSearch && conversationSearch.query !== filterQuery && <li className="rail-search-conversations">
+        {!collapsible && query && !matching.length && conversationSearch.query !== filterQuery && <li className="muted small rail-no-match" role="status">No agents match “{filter.trim()}”.</li>}
+        {!collapsible && searchable && !roomSearch && conversationSearch.query !== filterQuery && <li className="rail-search-conversations">
           <button type="button" className="quiet" disabled={state.disabled} onClick={searchFor}>Search conversations for “{filter.trim()}”</button></li>}</>, rail)}
       {editPane && createPortal(edited ? <ul className="bot-details-list"><BotRow key={edited.id} bot={edited} actions={actions} disabled={state.disabled} intent={intent}
         taken={state.bots.filter(other => !other.shared && other.id !== edited.id).map(other => other.name.trim().toLowerCase())}/></ul>

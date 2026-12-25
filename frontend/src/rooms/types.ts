@@ -53,7 +53,7 @@ export type Pending = {turn: string; bot_name: string; post: string; state: stri
   files?: string[]};
 export type Thread = {room: {id: string; name: string; members: {subject: string; name: string}[]; bots: ThreadBot[]}; posts: Post[]; pending: Pending[];
   routines?: Routine[]; folder?: Folder; contexts?: Record<string, Context>};
-export type Open = {kind: 'room'; id: string} | {kind: 'new'} | {kind: 'browse'} | null;
+export type Open = {kind: 'room'; id: string} | {kind: 'browse'} | null;
 export type Done = (snapshot: RoomsSnapshot, notice: string, room?: Room) => void;
 /** A refused change: the server's words, and the sign-in link when it asks for one. */
 export type OnError = (text: string) => void;
