@@ -222,6 +222,14 @@ class RouteProxyCases(SeparateConnectorRecords):
                 ProxyRequest("POST", "/mcp/tracker", (), body))
             self.assertEqual((response.status, self.body(response)), (200, b'{"result":{}}'))
         self.assertEqual((self.log.rows[-1]["outcome"], self.log.rows[-1]["citation"]), ("read", "mcp:/v1/mcp"))
+        # HTTP 204 No Content read records its citation (an empty partial-response read), whereas 304 does not.
+        for code, expected_citation in ((204, "mcp:/v1/mcp"), (304, None)):
+            FakeHTTP.statuses = [code]
+            response = self.proxy(None, mcp=MCPRoutes(FakeEndpoints(), connect=FakeHTTP)).handle(
+                ProxyRequest("POST", "/mcp/tracker", (), body))
+            self.assertEqual((response.status, self.body(response)), (code, b'{"result":{}}'))
+            self.assertEqual((self.log.rows[-1]["outcome"], self.log.rows[-1]["citation"]), ("read", expected_citation))
+        FakeHTTP.statuses = []
         self.credential_checks(body)
         # A server's refusal of a tool call reaches the model as a tool error with its
         # words, and the call log keeps the failure. Session and credential failures stay
