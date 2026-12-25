@@ -50,6 +50,33 @@ class WorkspaceServiceTests(TestCase):
         with self.assertRaises(ValidationError):
             self.alice_workspace.save()
 
+    def test_workspace_state_transitions(self):
+        workspace = Workspace.objects.create(subject=self.bob_subject) if not hasattr(self, "bob_workspace") else self.bob_workspace
+        workspace.transition_desired(Workspace.State.AWAKE)
+        workspace.transition_observed(Workspace.State.STOPPED)
+        workspace.refresh_from_db()
+        self.assertEqual((workspace.desired_state, workspace.observed_state), (Workspace.State.AWAKE, Workspace.State.STOPPED))
+
+        # Returning to ABSENT is forbidden.
+        for field in ("desired_state", "observed_state"):
+            with self.subTest(field=field):
+                setattr(workspace, field, Workspace.State.ABSENT)
+                with self.assertRaises(ValidationError):
+                    workspace.clean()
+                with self.assertRaises(ValidationError):
+                    workspace.save()
+                workspace.refresh_from_db()
+
+        # DELETED is strictly terminal on both desired_state and observed_state.
+        workspace.transition_desired(Workspace.State.DELETED)
+        workspace.transition_observed(Workspace.State.DELETED)
+        with self.assertRaises(ValidationError):
+            workspace.transition_desired(Workspace.State.AWAKE)
+        with self.assertRaises(ValidationError):
+            workspace.transition_observed(Workspace.State.STOPPED)
+        # Same-state save stays allowed.
+        workspace.save(update_fields=("last_error", "updated_at"))
+
     def test_database_allows_only_one_active_dispatch(self):
         Dispatch.objects.create(
             workspace=self.alice_workspace,

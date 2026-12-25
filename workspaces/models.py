@@ -16,6 +16,26 @@ class Workspace(models.Model):
         SUSPENDED = "suspended", "Suspended"
         DELETED = "deleted", "Deleted"
 
+    _LIVE_STATES = frozenset({
+        State.STOPPED, State.HIBERNATED, State.AWAKE, State.SUSPENDED, State.DELETED,
+    })
+    DESIRED_TRANSITIONS = {
+        State.ABSENT: frozenset({State.ABSENT}) | _LIVE_STATES,
+        State.STOPPED: _LIVE_STATES,
+        State.HIBERNATED: _LIVE_STATES,
+        State.AWAKE: _LIVE_STATES,
+        State.SUSPENDED: _LIVE_STATES,
+        State.DELETED: frozenset({State.DELETED}),
+    }
+    OBSERVED_TRANSITIONS = {
+        State.ABSENT: frozenset({State.ABSENT}) | _LIVE_STATES,
+        State.STOPPED: _LIVE_STATES,
+        State.HIBERNATED: _LIVE_STATES,
+        State.AWAKE: _LIVE_STATES,
+        State.SUSPENDED: _LIVE_STATES,
+        State.DELETED: frozenset({State.DELETED}),
+    }
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     subject = models.OneToOneField(
         Membership, on_delete=models.PROTECT, related_name="workspace"
@@ -46,13 +66,62 @@ class Workspace(models.Model):
     def __str__(self):
         return f"{self.subject}:workspace"
 
-    def save(self, *args, **kwargs):
-        if self.pk:
-            original_subject_id = (
-                type(self).objects.filter(pk=self.pk).values_list("subject_id", flat=True).first()
+    @classmethod
+    def _validate_transition(cls, field, previous, current, transitions):
+        if current not in transitions.get(previous, frozenset()):
+            raise ValidationError(
+                {field: f"Cannot transition {field} from {previous!r} to {current!r}."}
             )
-            if original_subject_id is not None and original_subject_id != self.subject_id:
-                raise ValidationError({"subject": "Workspace ownership is immutable."})
+
+    def _validate_states(self, *, previous=None):
+        if self.desired_state not in self.State.values:
+            raise ValidationError({"desired_state": f"Unsupported workspace state {self.desired_state!r}."})
+        if self.observed_state not in self.State.values:
+            raise ValidationError({"observed_state": f"Unsupported workspace state {self.observed_state!r}."})
+        if previous is not None:
+            prev_desired, prev_observed = previous
+            self._validate_transition("desired_state", prev_desired, self.desired_state, self.DESIRED_TRANSITIONS)
+            self._validate_transition("observed_state", prev_observed, self.observed_state, self.OBSERVED_TRANSITIONS)
+
+    def clean(self):
+        super().clean()
+        previous = None
+        if self.pk:
+            row = (
+                type(self).objects.filter(pk=self.pk)
+                .values_list("desired_state", "observed_state")
+                .first()
+            )
+            if row is not None:
+                previous = row
+        self._validate_states(previous=previous)
+
+    def transition_desired(self, target, *, save=True, using=None):
+        self._validate_transition("desired_state", self.desired_state, target, self.DESIRED_TRANSITIONS)
+        self.desired_state = target
+        if save:
+            self.save(update_fields=["desired_state", "updated_at"], using=using)
+        return self
+
+    def transition_observed(self, target, *, save=True, using=None):
+        self._validate_transition("observed_state", self.observed_state, target, self.OBSERVED_TRANSITIONS)
+        self.observed_state = target
+        if save:
+            self.save(update_fields=["observed_state", "updated_at"], using=using)
+        return self
+
+    def save(self, *args, **kwargs):
+        database = kwargs.get("using")
+        previous = None
+        if self.pk:
+            qs = type(self).objects.using(database) if database else type(self).objects
+            row = qs.filter(pk=self.pk).values_list("subject_id", "desired_state", "observed_state").first()
+            if row is not None:
+                original_subject_id, prev_desired, prev_observed = row
+                if original_subject_id != self.subject_id:
+                    raise ValidationError({"subject": "Workspace ownership is immutable."})
+                previous = (prev_desired, prev_observed)
+        self._validate_states(previous=previous)
         return super().save(*args, **kwargs)
 
 

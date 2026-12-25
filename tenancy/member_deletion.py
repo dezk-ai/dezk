@@ -125,7 +125,10 @@ def _record_workspace_state(workspace, field, *, member, composer, actor=None):
             return
         key = {'desired_state': 'desired', 'observed_state': 'observed'}[field]
         reserve('workspace_state', current, key)
-        Workspace.objects.filter(pk=current.pk, subject=member).update(**{field: Workspace.State.DELETED})
+        if field == 'desired_state':
+            current.transition_desired(Workspace.State.DELETED)
+        else:
+            current.transition_observed(Workspace.State.DELETED)
         if field == 'observed_state':
             audit_sink.reserve_then_record(audit_sink.composed('member.computer-deleted', {
                 'tenant': str(member.organization_id), 'member': str(member.pk),

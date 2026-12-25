@@ -161,8 +161,8 @@ class BootstrapTests(TestCase):
             self.assertEqual(fresh.session['_auth_user_id'], str(self.user.pk))
             self.assertFalse(Workspace.objects.filter(subject=self.member).exists())
             workspace = Workspace.objects.create(subject=self.member)
-            for state, chat in ((Workspace.State.SUSPENDED, False), (Workspace.State.DELETED, False),
-                                (Workspace.State.STOPPED, True)):
+            for state, chat in ((Workspace.State.SUSPENDED, False), (Workspace.State.STOPPED, True),
+                                (Workspace.State.DELETED, False)):
                 workspace.observed_state = state
                 workspace.save(update_fields=['observed_state'])
                 with self.subTest(state=state):

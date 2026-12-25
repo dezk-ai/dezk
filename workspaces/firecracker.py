@@ -147,6 +147,234 @@ def journal_states(kind):
     return value
 
 
+# Explicit outer VM state machine and nested 15-phase repair state machine.
+VM_STATES = frozenset({
+    "provisioning", "stopped", "starting", "running", "stopping",
+    "repairing", "resetting", "deleting", "deleted",
+})
+VM_TRANSITIONS = {
+    "provisioning": frozenset({"stopped"}),
+    "stopped": frozenset({"stopped", "starting", "repairing", "resetting", "deleting"}),
+    "starting": frozenset({"running", "stopping"}),
+    "running": frozenset({"running", "stopping"}),
+    "stopping": frozenset({"stopping", "stopped"}),
+    "repairing": frozenset({"repairing", "stopped"}),
+    "resetting": frozenset({"stopped"}),
+    "deleting": frozenset({"deleted"}),
+    "deleted": frozenset(),
+}
+REPAIR_ACTIVE_PHASES = frozenset({
+    "audit_reserved",
+    "candidate_staged",
+    "start_attempted",
+    "ready",
+    "candidate_fence_uncertain",
+    "candidate_fenced",
+    "committed",
+    "predecessor_retire_uncertain",
+    "predecessor_retired",
+    "candidate_cleanup_uncertain",
+    "candidate_cleanup_fenced",
+    "candidate_retire_uncertain",
+    "candidate_retired",
+})
+REPAIR_TERMINAL_PHASES = frozenset({"completed", "failed"})
+REPAIR_UNCERTAIN_PHASES = frozenset({
+    "candidate_fence_uncertain",
+    "predecessor_retire_uncertain",
+    "candidate_cleanup_uncertain",
+    "candidate_retire_uncertain",
+})
+REPAIR_PHASE_TRANSITIONS = {
+    "audit_reserved": frozenset({
+        "candidate_staged", "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
+    }),
+    "candidate_staged": frozenset({
+        "start_attempted", "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
+    }),
+    "start_attempted": frozenset({
+        "ready", "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
+    }),
+    "ready": frozenset({
+        "candidate_fence_uncertain", "candidate_fenced",
+        "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
+    }),
+    "candidate_fence_uncertain": frozenset({
+        "candidate_fence_uncertain", "candidate_fenced",
+    }),
+    "candidate_fenced": frozenset({
+        "candidate_fenced", "committed",
+        "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
+    }),
+    "committed": frozenset({
+        "committed", "predecessor_retire_uncertain", "predecessor_retired",
+    }),
+    "predecessor_retire_uncertain": frozenset({
+        "committed", "predecessor_retire_uncertain", "predecessor_retired",
+    }),
+    "predecessor_retired": frozenset({"completed"}),
+    "completed": frozenset(),
+    "candidate_cleanup_uncertain": frozenset({
+        "candidate_cleanup_uncertain", "candidate_cleanup_fenced",
+    }),
+    "candidate_cleanup_fenced": frozenset({
+        "candidate_cleanup_fenced", "candidate_retire_uncertain", "candidate_retired",
+    }),
+    "candidate_retire_uncertain": frozenset({
+        "candidate_retire_uncertain", "candidate_retired",
+    }),
+    "candidate_retired": frozenset({"failed"}),
+    "failed": frozenset(),
+}
+
+
+def _transition_state(state, target):
+    """Advance ``state['state']`` along :data:`VM_TRANSITIONS`."""
+    current = state.get("state")
+    allowed = VM_TRANSITIONS.get(current)
+    if allowed is None or target not in allowed:
+        raise ProviderDenied(
+            f"Invalid workspace state transition: {current!r} -> {target!r}."
+        )
+    state["state"] = target
+    return state
+
+
+def _transition_repair_phase(state, target, *, terminal=None):
+    """Advance ``state['repair']['phase']`` along :data:`REPAIR_PHASE_TRANSITIONS`.
+
+    Clears any stale ``terminal`` marker when leaving an uncertain phase for a
+    non-uncertain, non-terminal-ready phase.
+    """
+    repair = state.get("repair")
+    if not isinstance(repair, dict):
+        raise ProviderDenied("Workspace repair state unavailable.")
+    current = repair.get("phase")
+    allowed = REPAIR_PHASE_TRANSITIONS.get(current)
+    if allowed is None or target not in allowed:
+        raise ProviderDenied(
+            f"Invalid workspace repair phase transition: {current!r} -> {target!r}."
+        )
+    repair["phase"] = target
+    if target in REPAIR_UNCERTAIN_PHASES:
+        repair["terminal"] = "unknown" if terminal is None else terminal
+    elif target == "completed":
+        repair["terminal"] = "completed" if terminal is None else terminal
+    elif target in ("candidate_retired", "failed"):
+        if terminal is not None:
+            repair["terminal"] = terminal
+    else:
+        repair.pop("terminal", None)
+    return state
+
+
+def _validate_repair_state(outer, repair):
+    """Enforce outer/repair coupling and ``repair['terminal']`` invariants."""
+    if repair is None:
+        if outer == "repairing":
+            raise ProviderDenied("Repairing workspace state requires repair record.")
+        return None
+    if not isinstance(repair, dict):
+        raise ProviderDenied("Invalid workspace repair record.")
+    phase = repair.get("phase")
+    if not isinstance(phase, str) or phase not in REPAIR_PHASE_TRANSITIONS:
+        raise ProviderDenied(f"Invalid workspace repair phase: {phase!r}.")
+    if outer == "repairing":
+        if phase not in REPAIR_ACTIVE_PHASES:
+            raise ProviderDenied(
+                f"Repairing workspace state requires active repair phase, got {phase!r}."
+            )
+    elif outer == "provisioning" or phase not in REPAIR_TERMINAL_PHASES:
+        raise ProviderDenied(
+            f"Workspace state {outer!r} conflicts with repair phase {phase!r}."
+        )
+    terminal = repair.get("terminal")
+    if phase in REPAIR_UNCERTAIN_PHASES:
+        if terminal != "unknown":
+            raise ProviderDenied(
+                f"Repair phase {phase!r} requires terminal='unknown'."
+            )
+    elif phase == "completed":
+        if terminal != "completed":
+            raise ProviderDenied(
+                "Repair phase 'completed' requires terminal='completed'."
+            )
+    elif phase in ("candidate_retired", "failed"):
+        if type(terminal) is not str or not terminal or terminal == "unknown":
+            raise ProviderDenied(
+                f"Repair phase {phase!r} requires a non-empty failure reason terminal."
+            )
+    elif "terminal" in repair:
+        raise ProviderDenied(
+            f"Repair phase {phase!r} must not carry terminal={terminal!r}."
+        )
+    return phase
+
+
+def _validate_state(state, previous=None):
+    """Validate outer VM state, repair phase coupling, and repair phase transitions.
+
+    Direct ``_save()`` calls in bootstrap records or external tests may omit ``state``
+    (metadata-only) or jump outer state directly without ``retiring_disk``; production
+    code transitions outer state through ``_transition_state()``.
+    """
+    if not isinstance(state, dict):
+        raise ProviderDenied("Invalid workspace state.")
+    if "state" not in state:
+        if "repair" in state:
+            raise ProviderDenied("Workspace repair record requires outer state.")
+        return state
+    outer = state.get("state")
+    if type(outer) is not str:
+        raise ProviderDenied(f"Invalid workspace state: {outer!r}.")
+    outer_is_core = outer in VM_STATES
+    if not outer_is_core:
+        extra = frozenset(journal_states("running")) | frozenset(journal_states("asleep"))
+        if outer not in extra:
+            raise ProviderDenied(f"Invalid workspace state: {outer!r}.")
+
+    repair = state.get("repair") if "repair" in state else None
+    new_phase = _validate_repair_state(outer, repair)
+
+    if previous is None or not isinstance(previous, dict) or "state" not in previous:
+        return state
+    prev_outer = previous.get("state")
+    if type(prev_outer) is not str:
+        raise ProviderDenied(f"Invalid previous workspace state: {prev_outer!r}.")
+    if prev_outer not in VM_STATES:
+        extra = frozenset(journal_states("running")) | frozenset(journal_states("asleep"))
+        if prev_outer not in extra:
+            raise ProviderDenied(f"Invalid previous workspace state: {prev_outer!r}.")
+
+    prev_repair = previous.get("repair") if "repair" in previous else None
+    prev_phase = prev_repair.get("phase") if isinstance(prev_repair, dict) else None
+    if prev_outer != "repairing" and outer == "repairing":
+        if prev_phase is not None and prev_phase not in REPAIR_TERMINAL_PHASES:
+            raise ProviderDenied(
+                f"Cannot start repair from non-terminal repair phase {prev_phase!r}."
+            )
+        if new_phase != "audit_reserved":
+            raise ProviderDenied(
+                f"New repair must start in 'audit_reserved', got {new_phase!r}."
+            )
+    elif prev_outer == "repairing" and outer in ("repairing", "stopped"):
+        allowed = REPAIR_PHASE_TRANSITIONS.get(prev_phase)
+        if allowed is None or new_phase not in allowed:
+            raise ProviderDenied(
+                f"Invalid workspace repair phase transition: {prev_phase!r} -> {new_phase!r}."
+            )
+        if outer == "stopped" and new_phase not in REPAIR_TERMINAL_PHASES:
+            raise ProviderDenied(
+                f"Cannot leave repairing state in non-terminal phase {new_phase!r}."
+            )
+    elif prev_outer != "repairing" and outer != "repairing":
+        if new_phase != prev_phase:
+            raise ProviderDenied(
+                f"Repair phase changed outside repairing state: {prev_phase!r} -> {new_phase!r}."
+            )
+    return state
+
+
 def _require_no_lifecycle_marker(root):
     """Without the lifecycle part, a root that holds one of its markers refuses, so a root that another edition
     wrote fails closed; an unreadable marker path refuses too."""
@@ -414,7 +642,21 @@ class LocalWorkspaceStore:
     def _path(self, owner):
         return self.root / f"{owner.fields()['workspace']}.json"
 
+    def _read_raw_state(self, owner):
+        """Read raw persisted ``state``/``repair`` fields without full ``_load`` validation."""
+        path = self._path(owner)
+        try:
+            record = json.loads(path.read_text())
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, TypeError) as exc:
+            raise ProviderDenied("Workspace unavailable.") from exc
+        if not isinstance(record, dict) or not isinstance(record.get("state"), dict):
+            raise ProviderDenied("Workspace unavailable.")
+        return record["state"]
+
     def _save(self, owner, state):
+        _validate_state(state, previous=self._read_raw_state(owner))
         # docs/editions.md: an extension may add its records to the journal before the save (``computer.saving``).
         # Its failure marks the journal and never prevents the save.
         _tree_contribution('computer.saving', store=self, owner=owner, state=state)
@@ -566,7 +808,7 @@ class LocalWorkspaceStore:
                 state["storage_profile"] = self._storage_profile(state)
                 self._save(owner, state)
             state["disk_identity"] = self.backend.create_disk(state)
-            state["state"] = "stopped"
+            _transition_state(state, "stopped")
             self._save(owner, state)
             return state
 
@@ -664,7 +906,8 @@ class LocalWorkspaceStore:
                     state.pop('boot_mode', None)
                     if boot_mode is not None:
                         state['boot_mode'] = boot_mode
-                    state.update(state="starting", generation=expected_generation + 1, last_command=command)
+                    _transition_state(state, "starting")
+                    state.update(generation=expected_generation + 1, last_command=command)
                     # docs/editions.md: an extension may set its own fields of the starting record
                     # (``computer.starting``); a field that it gives as None leaves the record. A field of the core
                     # refuses, so an extension never replaces or removes one.
@@ -679,7 +922,7 @@ class LocalWorkspaceStore:
                 if preflight is not None:
                     preflight(deepcopy(state))
                 self.backend.start(state)
-                state["state"] = "running"
+                _transition_state(state, "running")
                 self._save(owner, state)
                 return state
 
@@ -899,11 +1142,12 @@ class LocalWorkspaceStore:
                         import logging
                         logging.getLogger(__name__).warning(
                             "Workspace pre-stop unavailable: %s", type(exc).__name__)
-            state["state"] = "stopping"
+            _transition_state(state, "stopping")
             self._save(owner, state)
             # This must fence even when start crashed before returning a PID.
             self.backend.fence(state)
-            state.update(state="stopped", last_fenced_generation=state["generation"],
+            _transition_state(state, "stopped")
+            state.update(last_fenced_generation=state["generation"],
                          generation=state["generation"] + 1)
             self._save(owner, state)
             retire = getattr(self.backend, "retire_jail", None)
@@ -984,10 +1228,10 @@ class LocalWorkspaceStore:
                     and existing.get("request_digest") == request_digest
                     and existing.get("expected_generation") == expected_generation
                     and existing.get("actor") == actor)
-            if same and existing.get("phase") in {"completed", "failed"}:
+            if same and existing.get("phase") in REPAIR_TERMINAL_PHASES:
                 return True
             if not same:
-                if (existing.get("phase") in {"completed", "failed"}
+                if (existing.get("phase") in REPAIR_TERMINAL_PHASES
                         and state["state"] == "stopped"
                         and state["generation"] == expected_generation):
                     state.pop("repair")
@@ -1094,8 +1338,8 @@ class LocalWorkspaceStore:
         }
         predecessor["repair_custody"] = custody
         candidate["repair_custody"] = custody
+        _transition_state(state, "repairing")
         state.update(
-            state="repairing",
             generation=candidate["generation"],
             disk_generation_high_watermark=candidate["disk_generation"],
             repair={
@@ -1155,7 +1399,7 @@ class LocalWorkspaceStore:
             binding, receipt, "unresolved", "unknown"
         )
         self._set_repair_custody_receipt(repair, receipt)
-        repair.update(phase=phase, terminal="unknown")
+        _transition_repair_phase(state, phase, terminal="unknown")
         self._save(owner, state)
         return state
 
@@ -1169,8 +1413,8 @@ class LocalWorkspaceStore:
         self._require_repair_audit_receipt(
             binding, receipt, "failed", repair["terminal"]
         )
-        state["state"] = "stopped"
-        repair["phase"] = "failed"
+        _transition_state(state, "stopped")
+        _transition_repair_phase(state, "failed")
         self._save(owner, state)
         return state
 
@@ -1187,17 +1431,17 @@ class LocalWorkspaceStore:
                 )
             except Exception:
                 return self._repair_failed(owner, state, audit, "replacement_failed")
-            repair["phase"] = "candidate_staged"
+            _transition_repair_phase(state, "candidate_staged")
             self._save(owner, state)
         if repair["phase"] == "candidate_staged":
             self._require_repair_audit_reservation(audit, binding)
-            repair["phase"] = "start_attempted"
+            _transition_repair_phase(state, "start_attempted")
             self._save(owner, state)
             try:
                 self.backend.start(candidate)
             except Exception:
                 return self._repair_failed(owner, state, audit, "readiness_failed")
-            repair["phase"] = "ready"
+            _transition_repair_phase(state, "ready")
             self._save(owner, state)
         if repair["phase"] == "start_attempted":
             return self._repair_failed(owner, state, audit, "readiness_failed")
@@ -1218,7 +1462,7 @@ class LocalWorkspaceStore:
             return self._repair_mark_unresolved(
                 owner, state, audit, "candidate_fence_uncertain"
             )
-        repair["phase"] = "candidate_fenced"
+        _transition_repair_phase(state, "candidate_fenced")
         self._save(owner, state)
         return None
 
@@ -1242,8 +1486,8 @@ class LocalWorkspaceStore:
             return self._repair_failed(owner, state, audit, "missing_authority")
         if allowed is not True:
             return self._repair_failed(owner, state, audit, "missing_authority")
+        _transition_state(state, "repairing")
         state.update(
-            state="repairing",
             image=candidate["image"],
             generation=candidate["generation"] + 1,
             last_fenced_generation=candidate["generation"],
@@ -1251,7 +1495,7 @@ class LocalWorkspaceStore:
             disk_identity=candidate["disk_identity"],
             storage_profile=candidate["storage_profile"],
         )
-        repair["phase"] = "committed"
+        _transition_repair_phase(state, "committed")
         self._save(owner, state)
         return None
 
@@ -1260,7 +1504,7 @@ class LocalWorkspaceStore:
         predecessor = repair["predecessor"]
         binding = repair["binding"]
         if repair["phase"] == "predecessor_retire_uncertain":
-            repair["phase"] = "committed"
+            _transition_repair_phase(state, "committed")
         receipt = self._require_repair_audit_reservation(
             audit, binding, allow_unresolved=True
         )
@@ -1272,7 +1516,7 @@ class LocalWorkspaceStore:
             return self._repair_mark_unresolved(
                 owner, state, audit, "predecessor_retire_uncertain"
             )
-        repair["phase"] = "predecessor_retired"
+        _transition_repair_phase(state, "predecessor_retired")
         self._save(owner, state)
         return None
 
@@ -1286,8 +1530,8 @@ class LocalWorkspaceStore:
         self._require_repair_audit_receipt(
             binding, receipt, "completed", "completed"
         )
-        state["state"] = "stopped"
-        repair.update(phase="completed", terminal="completed")
+        _transition_state(state, "stopped")
+        _transition_repair_phase(state, "completed", terminal="completed")
         self._save(owner, state)
 
     def _repair_failed(self, owner, state, audit, reason_code):
@@ -1307,16 +1551,14 @@ class LocalWorkspaceStore:
                     binding, receipt, "unresolved", "unknown"
                 )
                 self._set_repair_custody_receipt(repair, receipt)
-                repair.update(
-                    phase="candidate_cleanup_uncertain",
-                    terminal="unknown",
-                    failure_reason=reason_code,
+                _transition_repair_phase(
+                    state, "candidate_cleanup_uncertain", terminal="unknown"
                 )
+                repair["failure_reason"] = reason_code
                 self._save(owner, state)
                 return state
-            repair.update(
-                phase="candidate_cleanup_fenced", failure_reason=reason_code
-            )
+            _transition_repair_phase(state, "candidate_cleanup_fenced")
+            repair["failure_reason"] = reason_code
             self._save(owner, state)
         receipt = self._require_repair_audit_reservation(
             audit, binding, allow_unresolved=True
@@ -1334,16 +1576,15 @@ class LocalWorkspaceStore:
                 binding, receipt, "unresolved", "unknown"
             )
             self._set_repair_custody_receipt(repair, receipt)
-            repair.update(
-                phase="candidate_retire_uncertain",
-                terminal="unknown",
-                failure_reason=reason_code,
+            _transition_repair_phase(
+                state, "candidate_retire_uncertain", terminal="unknown"
             )
+            repair["failure_reason"] = reason_code
             self._save(owner, state)
             return state
         predecessor = repair["predecessor"]
+        _transition_state(state, "repairing")
         state.update(
-            state="repairing",
             image=predecessor["image"],
             generation=candidate["generation"] + 1,
             last_fenced_generation=candidate["generation"],
@@ -1351,7 +1592,7 @@ class LocalWorkspaceStore:
             disk_identity=predecessor["disk_identity"],
             storage_profile=predecessor["storage_profile"],
         )
-        repair.update(phase="candidate_retired", terminal=reason_code)
+        _transition_repair_phase(state, "candidate_retired", terminal=reason_code)
         self._save(owner, state)
         receipt = audit.finish(
             binding["event"], binding["request"],
@@ -1360,8 +1601,8 @@ class LocalWorkspaceStore:
         self._require_repair_audit_receipt(
             binding, receipt, "failed", reason_code
         )
-        state["state"] = "stopped"
-        repair["phase"] = "failed"
+        _transition_state(state, "stopped")
+        _transition_repair_phase(state, "failed")
         self._save(owner, state)
         return state
 
@@ -1465,13 +1706,14 @@ class LocalWorkspaceStore:
                     raise ProviderDenied("Backend does not support key retirement.")
                 old = {key: state[key] for key in ("owner", "uid", "image", "generation",
                        "disk_generation", "disk_identity", "storage_profile")}
-                state.update(state=transitional, retirement=request, retiring_disk=old,
+                _transition_state(state, transitional)
+                state.update(retirement=request, retiring_disk=old,
                              generation=state["generation"] + 1)
                 self._save(owner, state)
             # Retry from the journal after either retirement or allocation fails.
             self.backend.retire_disk(state["retiring_disk"])
             if deleting:
-                state["state"] = "deleted"
+                _transition_state(state, "deleted")
             else:
                 state["disk_generation"] = max(
                     state.get("disk_generation_high_watermark", 0),
@@ -1480,7 +1722,7 @@ class LocalWorkspaceStore:
                 state["disk_generation_high_watermark"] = state["disk_generation"]
                 state["storage_profile"] = self._storage_profile(state)
                 state["disk_identity"] = self.backend.create_disk(state)
-                state["state"] = "stopped"
+                _transition_state(state, "stopped")
             state.pop("retiring_disk")
             self._save(owner, state)
             return state

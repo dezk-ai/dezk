@@ -454,13 +454,26 @@ class ProviderRepairTests(ControllerAdmissionPostgreSQLFixture, SimpleTestCase):
         self.assertEqual(
             unresolved["repair"]["phase"], "candidate_fence_uncertain"
         )
+        self.assertEqual(unresolved["repair"]["terminal"], "unknown")
         self.assertEqual(
             self.audit.inspect(unresolved["repair"]["binding"]["event"])["status"],
             "unresolved",
         )
+        saved = []
+        original_save = self.store._save
+
+        def record_save(owner, state):
+            repair = state.get("repair")
+            if isinstance(repair, dict):
+                saved.append((repair.get("phase"), repair.get("terminal")))
+            original_save(owner, state)
+
         self.host.fail_fence = False
-        completed = self.repair(request)
+        with patch.object(self.store, "_save", side_effect=record_save):
+            completed = self.repair(request)
+        self.assertIn(("candidate_fenced", None), saved)
         self.assertEqual(completed["repair"]["phase"], "completed")
+        self.assertEqual(completed["repair"]["terminal"], "completed")
         self.assertEqual(
             self.audit.inspect(completed["repair"]["binding"]["event"])["status"],
             "completed",
