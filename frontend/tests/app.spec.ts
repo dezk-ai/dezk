@@ -4018,7 +4018,8 @@ test('a refused pick says why and keeps the current model', async ({page}) => {
     await expect(picker.getByRole('option', {name: /Haiku/})).toHaveAttribute('aria-selected', 'true');
     await expect(picker.getByRole('status')).toHaveText('Saving model choice…');
   } finally { release(); }
-  await expect(picker.getByRole('alert')).toHaveText('Choose one of the listed models.');
+  await expect(page.locator('#app-toast-stack .app-toast-error[role="alert"] .app-toast-text')).toHaveText('Choose one of the listed models.');
+  await expect(picker.getByRole('alert')).toHaveCount(0);
   await expect(picker.getByRole('option', {name: /Sonnet/})).toHaveAttribute('aria-selected', 'true');
   await expect(picker.getByRole('status')).toHaveCount(0);
   await expect(pill).toHaveText('Sonnet');
@@ -17523,7 +17524,8 @@ test(`issue 274: an unconfirmed model change in ${surface} shows an error and re
     await pill.click();
     const picker = page.getByRole('listbox', {name: 'Choose a model'});
     await picker.getByRole('option', {name: /Haiku/}).click();
-    await expect(picker.getByRole('alert')).toHaveText(error);
+    await expect(page.locator('#app-toast-stack .app-toast-error[role="alert"] .app-toast-text')).toHaveText(error);
+    await expect(picker.getByRole('alert')).toHaveCount(0);
     await expect(picker.getByRole('option', {name: /Sonnet/})).toHaveAttribute('aria-selected', 'true');
     await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
   } else {
@@ -17575,7 +17577,8 @@ test(`issue 274: successful model headers with ${failure} remain unconfirmed`, a
   await pill.click();
   const picker = page.getByRole('listbox', {name: 'Choose a model'});
   await picker.getByRole('option', {name: /Haiku/}).click();
-  await expect(picker.getByRole('alert')).toHaveText('The model change could not be confirmed. Check your connection and try again.');
+  await expect(page.locator('#app-toast-stack .app-toast-error[role="alert"] .app-toast-text')).toHaveText('The model change could not be confirmed. Check your connection and try again.');
+  await expect(picker.getByRole('alert')).toHaveCount(0);
   await expect(picker.getByRole('option', {name: /Sonnet/})).toHaveAttribute('aria-selected', 'true');
   await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
   await expect(pill).toHaveText('Sonnet');
@@ -17594,7 +17597,8 @@ test('issue 274: an unreadable HTTP refusal keeps the known refusal fallback', a
   await pill.click();
   const picker = page.getByRole('listbox', {name: 'Choose a model'});
   await picker.getByRole('option', {name: /Haiku/}).click();
-  await expect(picker.getByRole('alert')).toHaveText('The model was not changed.');
+  await expect(page.locator('#app-toast-stack .app-toast-error[role="alert"] .app-toast-text')).toHaveText('The model was not changed.');
+  await expect(picker.getByRole('alert')).toHaveCount(0);
   await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
   await expect(pill).toHaveText('Sonnet');
 });

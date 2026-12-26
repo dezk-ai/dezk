@@ -88,7 +88,7 @@ export function NewChatButton() {
 const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCreate: boolean; running?: RunningTurn}>(({actions, disabled, canCreate, running = null}, ref) => {
   const offline = useServiceUnavailable();
   const {value: modelPicker, busy: modelBusy, error: modelError, pick: pickModel, pending: modelPending} = useCurrentModelPicker();
-  useEffect(() => { if (modelError) showToast(modelError, {tone: 'error', dedupeKey: 'model-picker', announce: false}); }, [modelError]);
+  useEffect(() => { if (modelError) showToast(modelError, {tone: 'error', dedupeKey: 'model-picker'}); }, [modelError]);
   const [text, setText] = useState(''), [busy, setBusy] = useState(false), [creating, setCreating] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
@@ -533,7 +533,6 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       {modelPicker.choice_dropped && <p className="promptbar-model-note" role="status">The model you chose for this agent is no longer allowed, so it uses the default.</p>}
       {extensionText('model.picker-note') && <p className="promptbar-model-note">{extensionText('model.picker-note')}</p>}
       {modelPending && <p className="promptbar-model-note" role="status">Saving model choice…</p>}
-      {modelError && <p className="promptbar-model-note error" role="alert">{modelError}</p>}
     </div>}
     {notice && <p key={notice.text + notice.tone} className={'chat-command-notice ' + notice.tone} aria-hidden="true"><NoticeMark tone={notice.tone}/>{notice.text}</p>}
     {startNote && <p id="chat-computer-start" className={'chat-command-notice' + (startNote.refused ? ' refused' : '')} role="status">

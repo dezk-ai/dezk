@@ -29,12 +29,16 @@ export async function shell(page: BrowserPage) {
     <form id="chat-form" class="composer"><button type="button" id="new-conversation">+</button><textarea id="chat-text"></textarea><button id="send-chat">Send</button></form>
     <select id="chat-bot" hidden><option value="">Assistant</option></select><div id="chat-bots" class="drawer" hidden><div id="bot-editor"></div></div><div id="chat-job-root"></div><div id="chat-schedules"><ul id="chat-schedule-list"></ul></div></main>
     <aside class="panel"><section id="chat-bot-edit" aria-label="Edit agent"></section><iframe id="desktop-frame" src="about:blank"></iframe></aside></div>
-    <section id="approval-management" class="drawer" hidden><h2>Connections</h2><div id="saved-write-approvals-container"></div></section></body></html>`}));
+    <section id="approval-management" class="drawer" hidden><h2>Connections</h2><div id="saved-write-approvals-container"></div></section><div id="toast-root"></div></body></html>`}));
   await page.goto('https://chat.test/');
   await page.addStyleTag({content: script('home.css')});
   await page.addScriptTag({content: script('chat-assets/' + bundle)});
   // docs/editions.md (amendment of 2026-11-26): the fixture server offers the slot entries of an extension's specs (none in the open specs).
   await offerSlots(page);
+  await page.evaluate(() => {
+    const root = document.getElementById('toast-root');
+    if (root) (window as any).PlatformChatView.mountToastStack?.(root);
+  });
 }
 
 // The removed template page's wiring, kept as a test harness (ADR 0084 step 4b).

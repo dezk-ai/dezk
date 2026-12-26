@@ -464,7 +464,8 @@ test('Listen and Auto-read speak a reply with a local browser voice, silent code
   await expect(company).toHaveText('Listen');
   await page.evaluate(() => { (window as any).speechFails = 'The company voice is busy. Try again in a moment.'; });
   await company.click();
-  await expect(page.locator('.chat-listen-problem')).toHaveText('The company voice is busy. Try again in a moment.');
+  await expect(page.locator('#app-toast-stack .app-toast-error')).toContainText('The company voice is busy. Try again in a moment.');
+  await expect(page.locator('.chat-listen-problem')).toHaveCount(0);
   await expect(company).toHaveText('Listen');
   // Member-selected provider voice style: Account -> Read aloud selector passes `voice` in platformSpeechRead.
   await page.evaluate(() => {
@@ -690,7 +691,8 @@ test('React desktop controls present recovery, active shortcuts and a phone pane
   await expect(page.getByRole('button', {name: 'Try again', exact: true})).toBeVisible();
   await page.evaluate(() => (window as any).desktopControls.update({status: 'Unavailable', error: 'Desktop access is unavailable.', phase: 'failed', canOpen: true}));
   await expect(page.getByRole('button', {name: 'Try opening again'})).toBeVisible();
-  await expect(page.getByRole('alert')).toHaveText('Desktop access is unavailable.');
+  await expect(page.locator('#desktop-status')).toHaveText('Unavailable');
+  await expect(page.locator('.desktop-controls')).toHaveAttribute('data-phase', 'failed');
   await page.evaluate(() => (window as any).desktopControls.update({status: 'You have control', error: '', phase: 'ready', canOpen: false, shortcuts: true}));
   await page.getByRole('button', {name: 'Browser'}).click();
   // ADR 0110 amendment 2026-10-02: Send no longer hands the computer over, so
@@ -1986,19 +1988,23 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
   await page.waitForTimeout(450);
   await page.keyboard.up('Space');
-  await expect(status).toHaveText(/refused the company key/);
+  const toast = page.locator('#app-toast-stack .app-toast-error');
+  await expect(toast).toContainText(/refused the company key/);
+  await expect(status).toBeHidden();
   await expect(input).toHaveValue('Note: book the room for Friday ');
-  // The notice takes its own line above the message box, which keeps its width.
-  const [notice, field] = [(await status.boundingBox())!, (await input.boundingBox())!];
-  expect([notice.y + notice.height <= field.y, field.width > 200]).toEqual([true, true]);
   // A clip too short to hold speech, and a blocked microphone, send nothing and say what to do.
   await mic.click();
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
   await mic.click();
   await expect(status).toHaveText('Recording was too short. Click the microphone, speak, and click again to stop.');
+  const dismissNotice = status.locator('.composer-dictation-dismiss');
+  await expect(dismissNotice).toBeVisible();
+  await dismissNotice.click();
+  await expect(status).toBeHidden();
   await page.evaluate(() => { (window as any).micDenied = true; });
   await mic.click();
-  await expect(status).toHaveText(/The microphone is blocked/);
+  await expect(toast).toContainText(/The microphone is blocked/);
+  await expect(status).toBeHidden();
   expect(posts).toHaveLength(2);
   expect(await page.evaluate(() => (window as any).sent)).toEqual([]);
   await page.evaluate(() => { (window as any).micDenied = false; });
@@ -2355,7 +2361,8 @@ test('Hold to dictate puts the transcript in the message box and sends nothing b
   // Held with Enter: the panels mounted above cover the button for the mouse.
   await mic.focus();
   await page.keyboard.down('Enter');
-  await expect(status).toHaveText('The microphone could not start recording. Try again, or type your message.');
+  await expect(toast).toContainText('The microphone could not start recording. Try again, or type your message.');
+  await expect(status).toBeHidden();
   await page.keyboard.up('Enter');
   await input.fill('/voice'); await input.press('Enter');
   await expect(status).toHaveText('Voice mode is off: the microphone could not start recording. Try again, or type your message.');

@@ -243,7 +243,7 @@ function EffectiveSettings({data}: {data: GroupsSnapshot}) {
     }catch(reason){setError(reason instanceof Error?reason.message:'Effective settings could not be loaded.');}finally{setLoading(false);}}
   return <section className="effective-settings"><h3>Effective settings</h3><p className="muted small">What one member is allowed, combining all their groups. Changes reach their computer within a few minutes.</p>
     <label htmlFor="effective-member">Member</label><select id="effective-member" value={subject} onChange={event=>load(event.target.value)}><option value="">Choose a member</option>{data.people.map(person=><option key={person.id} value={person.id}>{person.name}</option>)}</select>
-    {loading&&<p role="status">Loading effective settings…</p>}{error&&<p role="alert">{error}</p>}
+    {loading&&<p role="status">Loading effective settings…</p>}{error&&<p className="error" role="alert">{error}</p>}
     {result&&<div className="effective-result"><h4>{result.subject.name}</h4><dl>{result.dimensions.map(row=><div key={row.name}><dt>{dimensionLabel(row.name)}</dt><dd>{plain(row.value)}</dd></div>)}</dl><h4>Model</h4><p>{result.model.available ? `${result.model.key} · ${result.model.source}` : result.model.reason}</p>{result.review&&<><h4>Automated review</h4><dl>{Object.entries(result.review.modes).map(([key,mode])=><div key={key}><dt>{reviewTitle(key)}</dt><dd>{mode} · {result.review!.sources[key].join(', ')}</dd></div>)}</dl></>}<details><summary>Policy sources and restrictions</summary><pre>{JSON.stringify(result.explanation,null,2)}</pre><p className="muted small">Raw values</p><pre>{JSON.stringify(Object.fromEntries(result.dimensions.map(row=>[row.name,row.value])),null,2)}</pre></details></div>}
   </section>;
 }

@@ -133,7 +133,7 @@ export {
 
 /* "Listen" on an agent reply; while that reply is spoken it is "Stop reading". It makes no request. */
 export const ListenButton = memo(function ListenButton({text, message, conversation = ''}: {text: string; message: string; conversation?: string}) {
-  const {offered, speaking: current, loading: pending, problem: failed} = useReadAloud();
+  const {offered, speaking: current, loading: pending} = useReadAloud();
   const hasSpeech = useMemo(() => Boolean(speechText(text)), [text]);
   if (!offered || !hasSpeech) return null;
   const mine = current === message, isLoading = pending === message;
@@ -144,7 +144,6 @@ export const ListenButton = memo(function ListenButton({text, message, conversat
     onClick={() => mine ? stopReading(true) : speak(text, message, conversation)}>
     {isLoading && <span className="chat-listen-spin" aria-hidden="true"/>}
     {isLoading ? 'Loading…' : mine ? 'Stop reading' : 'Listen'}</button>
-    {failed?.key === message && !mine && <small className="muted chat-listen-problem" role="status">{failed.text}</small>}
     {/* An online voice sends the text to the browser vendor; the member sees that at the control that starts it. */}
     {online && <small className="muted chat-listen-online" title="Your browser sends the reply text to the company that makes the browser. Account › Read aloud offers other voices.">
       online voice</small>}</>;

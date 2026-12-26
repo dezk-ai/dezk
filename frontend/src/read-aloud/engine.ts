@@ -59,7 +59,6 @@ function cancelSpeech() {
 function playStream(entry: StreamReply) {
   yieldHandsFreeListener(false);
   cancelSpeech();
-  if (readAloudState.problem) { readAloudState.problem = null; changed(); }
   if (readAloudState.provider) {
     const mine = readAloudState.generation;
     readAloudState.speaking = entry.key; readAloudState.loading = entry.key; readAloudState.activeStream = entry; changed();
@@ -79,7 +78,6 @@ function playStream(entry: StreamReply) {
 
 function play(reply: Reply, auto: boolean) {
   cancelSpeech();
-  if (readAloudState.problem) { readAloudState.problem = null; changed(); }
   if (!speechText(reply.text)) { if (auto || readAloudState.voiceOn) afterPlayback(auto); return; }
   if (readAloudState.provider) {
     const mine = readAloudState.generation;
@@ -195,7 +193,6 @@ export function speakWakeGreeting(): boolean {
     return false;
   }
   cancelSpeech();
-  if (readAloudState.problem) { readAloudState.problem = null; changed(); }
   if (readAloudState.provider) {
     const mine = readAloudState.generation;
     readAloudState.speaking = 'wake-greeting';

@@ -175,8 +175,14 @@ export function setEndedNotice(why: string) {
 
 export function clearDictationNotice() {
   clearEndedTimer();
-  if (!snapshot.ended) return;
-  updateVoiceSnapshot(prev => prev.ended ? {...prev, ended: ''} : prev);
+  const clearEnded = Boolean(snapshot.ended);
+  const clearUi = snapshot.ui.phase === 'notice' && !snapshot.ui.error;
+  if (!clearEnded && !clearUi) return;
+  updateVoiceSnapshot(prev => ({
+    ...prev,
+    ...(prev.ended ? {ended: ''} : {}),
+    ...(prev.ui.phase === 'notice' && !prev.ui.error ? {ui: {phase: 'idle'}} : {}),
+  }));
 }
 
 export function formatDuration(seconds: number): string {

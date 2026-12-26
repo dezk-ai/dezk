@@ -111,7 +111,6 @@ function DesktopControls({state, actions, inPane = false, onManage}: {state: Des
     {state.canOpen && ['off', 'busy', 'ended'].includes(state.phase) &&
       <p className="muted small">If another browser controls this computer, opening here transfers control after its session closes.</p>}
     {state.note && <p className="muted small" id={id('desktop-note')}>{state.note}</p>}
-    {state.error && <p className="error" id={id('desktop-error')} role="alert">{state.error}</p>}
   </div>;
 }
 

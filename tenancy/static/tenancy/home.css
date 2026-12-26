@@ -1424,7 +1424,7 @@ html[data-popout] .console-top{display:none}
 .setup-badge {display: inline-block; min-width: 1.4em; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 0.6875rem; font-weight: 700; line-height: 1.5; text-align: center;}
 /* The warning before an idle sign-out sits above the page like the ended dialog. */
 .session-warning {z-index: 101;}
-.session-maximum-notice {position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); margin: 0; padding: 10px 14px; border: 1px solid var(--line); background: var(--panel);}
+.session-maximum-notice {position: fixed; left: 50%; top: 56px; transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); margin: 0; padding: 10px 14px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 8px 24px #0006;}
 /* A citation's source card at the link, and the Sources pane. */
 .source-card {position: fixed; z-index: 80; display: flex; flex-direction: column; width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--accent); background: var(--panel); box-shadow: 0 8px 24px #0006; overflow-wrap: anywhere;}
 .source-card-content {overflow-y: auto; min-height: 0;}

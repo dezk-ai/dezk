@@ -138,6 +138,9 @@ async function openDesktopSession(ctx: DesktopSessionContext, afterBot = false) 
       status: error.status === 401 ? 'Signed out' : error.status === 409 ? 'Computer busy' : 'Unavailable',
       phase: error.status === 401 ? 'unavailable' : error.status === 409 ? 'busy' : 'failed',
     });
+    if (currentEpoch(ctx.machine) === attempt && error.status !== 401 && error.status !== 409) {
+      showToast(error.message, {tone: 'error', dedupeKey: 'desktop'});
+    }
     if (currentEpoch(ctx.machine) === attempt && error.status === 401 && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new Event('platform-signed-out'));
     }
@@ -195,7 +198,7 @@ export function startDesktop(page: DesktopPage) {
     announce(message, phase) { ctx.dispatch({type: 'ANNOUNCE', status: message, ...(phase ? {phase} : {})}); },
     failure(message) {
       ctx.dispatch({type: 'FAILURE', error: message});
-      showToast(message, {tone: 'error', dedupeKey: 'desktop', announce: false});
+      showToast(message, {tone: 'error', dedupeKey: 'desktop'});
     },
     note(message) { ctx.dispatch({type: 'NOTE', note: message}); },
     clearFailure() { ctx.dispatch({type: 'CLEAR_FAILURE'}); },

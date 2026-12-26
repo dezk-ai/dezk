@@ -10,6 +10,7 @@ import {
   sendsDictation, setAutoRead, setModeReading, speakWakeGreeting, stopReading, wakePhrase, wakeWordEnabled,
 } from '../read-aloud';
 import {bargeInSupported, terminateVadWorker} from '../vad-worker-client';
+import {showToast} from '../toast';
 import {playVoiceWakeCue} from './cues';
 import {
   createVoiceMachineState,
@@ -549,10 +550,14 @@ class VoiceController {
     transcribe(blob, Math.min(seconds, MAX_SECONDS))
       .then(raw => this.deliverTranscript(raw, auto, stripWake, fromWake, fromBarge))
       .catch(error => {
+        const message = error instanceof Error ? error.message : String(error);
+        const standby = getVoiceSnapshot().mode === 'standby';
         this.dispatch({
           type: 'CLIP_SUBMIT_ERROR',
-          message: error instanceof Error ? error.message : String(error),
+          message,
+          standby,
         });
+        if (!standby) showToast(message, {tone: 'error', dedupeKey: 'dictation'});
       });
   }
 

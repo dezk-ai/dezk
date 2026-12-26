@@ -10,6 +10,7 @@ import {pollVisible} from './polling';
 import {accountInterval, onAccountChange} from './feed';
 import {EFFORT_NAMES} from './run-usage';
 import {useSlot, extensionText} from './slots';
+import {showToast} from './toast';
 
 /** The server may send more entries for a model and for a picker; only an extension reads them, through the
  * `model.badge` entries below. */
@@ -330,6 +331,7 @@ export const OPEN_MODEL_PICKER = 'platform:open-model-picker';
 export function ModelPill() {
   const bot = currentBot.use();
   const {value, busy, error, pick, pending} = usePicker(bot);
+  useEffect(() => { if (error) showToast(error, {tone: 'error', dedupeKey: 'model-picker'}); }, [error]);
   const [open, setOpen] = useState(false);
   const holder = useRef<HTMLSpanElement>(null);
   useEffect(() => setOpen(false), [bot]);
@@ -380,7 +382,6 @@ export function ModelPill() {
         </label>;
       })}</div>
       {pending && <p role="status">Saving model choice…</p>}
-      {error && <p role="alert">{error}</p>}
       {/* docs/editions.md (amendment of 2026-11-26): an extension may add a note under the choices; the open edition has none. */}
       {extensionText('model.picker-note') && <p className="muted">{extensionText('model.picker-note')}</p>}
     </div>}

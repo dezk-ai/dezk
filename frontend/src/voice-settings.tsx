@@ -34,7 +34,7 @@ function openManagedSetupTab(manageTab: string) {
 }
 
 function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) {
-  const [data, setData] = useState(initial), [busy, setBusy] = useState(false), [status, setStatus] = useState({text: '', row: ''});
+  const [data, setData] = useState(initial), [busy, setBusy] = useState(false), [status, setStatus] = useState<{text: string; row: string; error?: boolean}>({text: '', row: ''});
   const initialSaved = initial.keys.find(item => item.id === initial.key);
   const initialProviderId = initial.key || initial.base_url
     ? voiceProviderOf(initialSaved?.provider, initial.base_url, initial.provider_urls)
@@ -107,7 +107,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
       const response = await fetch('/company/voice-settings', {method: 'POST', credentials: 'same-origin',
         headers: {'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRFToken': csrf}, body: JSON.stringify(change)});
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) { setStatus({text: body.error || 'The setting was not saved. Try again.', row}); return false; }
+      if (!response.ok) { setStatus({text: body.error || 'The setting was not saved. Try again.', row, error: true}); return false; }
       setData(body);
       syncReadAloudCompany(body.browser_voices, Boolean(body.provider_voice && body.voice_working),
         body.voice_name || '', Array.isArray(body.voice_choices) ? body.voice_choices : []);
@@ -125,7 +125,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
       setStatus({text: done, row});
       return true;
     } catch {
-      setStatus({text: 'The setting was not saved. Check your connection and try again.', row});
+      setStatus({text: 'The setting was not saved. Check your connection and try again.', row, error: true});
       return false;
     } finally { setBusy(false); }
   }
@@ -137,7 +137,9 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   const canEnable = Boolean(chosen && model.trim() && destination);
   const dictationStatus: Status = !data.dictation ? {text: 'Off', tone: 'off'}
     : data.working ? {text: `On · ${saved?.name ?? 'key'} · ${data.model}`, tone: 'ok'} : {text: 'On, but cannot work now', tone: 'warn'};
-  const notice = (row: string) => status.row === row && status.text ? <p role="status" className="muted small">{status.text}</p> : null;
+  const notice = (row: string) => status.row === row && status.text
+    ? <p role={status.error ? 'alert' : 'status'} className={status.error ? 'field-error small' : 'muted small'}>{status.text}</p>
+    : null;
 
   return <section className="voice-settings connector-list" aria-label="Voice">
     <ConnectorRow id="voice-dictation" list={list} name="Dictation" glyph="D" status={dictationStatus}>
