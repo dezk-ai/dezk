@@ -74,7 +74,7 @@ export function DictationStatusBar({snapshot, voiceRead, interrupt, turnRunning,
   const onStatusRef = useRef(onStatus);
   onStatusRef.current = onStatus;
   useEffect(() => { onStatusRef.current?.(status); }, [status]);
-  const dismissible = Boolean(!enrolling && !capturing && !handsFree && ui.phase === 'idle' && ended);
+  const dismissible = Boolean(!enrolling && !capturing && !handsFree && (ui.phase === 'notice' || (ui.phase === 'idle' && ended)));
   const showReadAloudBar = Boolean(!enrolling && !handsFree && voiceRead.auto && voiceRead.offered && ui.phase === 'idle' && !status);
   const node = <>
     <p id="dictation-status"

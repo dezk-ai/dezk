@@ -64,8 +64,7 @@ async function uploadAttachments(
     const error = exc as ClientError;
     if (error.signedOut) { ctx.ops.signedOut(); return {ok: false}; }
     if (error.status === 403) { await ctx.transport.authorize(); }
-    failure(error.message);
-    showToast(error.message, {tone: 'error', dedupeKey: 'chat-submission', announce: false});
+    showToast(error.message, {tone: 'error', dedupeKey: 'chat-submission'});
     return {ok: false};
   }
 }
@@ -122,7 +121,7 @@ export function createSubmissionController(ctx: ChatContext) {
         ctx.transport.request('cancel', {run})
           .then(() => ctx.ops.readHistory(owner))
           .then(refreshed => { if (!state.machine.stopped && state.conversation === owner) render(refreshed); })
-          .catch(exc => { closing.delete(run); failure(exc.message); showToast(exc.message, {tone: 'error', dedupeKey: 'chat-submission', announce: false}); });
+          .catch(exc => { closing.delete(run); showToast(exc.message, {tone: 'error', dedupeKey: 'chat-submission'}); });
       }
     }
     ctx.views.view.update(state.conversation!, turns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name);

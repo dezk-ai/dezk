@@ -33,8 +33,8 @@ export async function startRecordingSession(params: {
     runtime.setHeld(false);
     if (!auto) holdReading(false);
     const text = 'The microphone is blocked. Allow it in your browser settings, or type your message.';
-    runtime.setUi({phase: 'notice', error: true, text});
-    showToast(text, {tone: 'error', dedupeKey: 'dictation', announce: false});
+    runtime.setUi({phase: 'idle'});
+    showToast(text, {tone: 'error', dedupeKey: 'dictation'});
     if (auto) setVoiceMode(false);
     return;
   }
@@ -96,8 +96,8 @@ export async function startRecordingSession(params: {
       runtime.setUi({phase: 'idle'});
       setVoiceMode(false, 'Voice mode is off: ' + text.charAt(0).toLowerCase() + text.slice(1));
     } else {
-      runtime.setUi({phase: 'notice', error: true, text});
-      showToast(text, {tone: 'error', dedupeKey: 'dictation', announce: false});
+      runtime.setUi({phase: 'idle'});
+      showToast(text, {tone: 'error', dedupeKey: 'dictation'});
       holdReading(false);
     }
   };

@@ -162,7 +162,7 @@ export type VoiceEvent =
   | {type: 'SET_NOISE_FLOORS'; ambientFloor?: number; noiseGateThreshold?: number; lastClipFloor?: number}
   | {type: 'UI_PHASE_SYNCED'; ui: VoiceUiPhase}
   | {type: 'CLIP_SUBMIT_START'}
-  | {type: 'CLIP_SUBMIT_ERROR'; message: string}
+  | {type: 'CLIP_SUBMIT_ERROR'; message: string; standby?: boolean}
   | {type: 'PENDING_EXPIRED'; words: string; currentText: string; canSend: boolean}
   | {type: 'PENDING_CANCELLED'}
   | {type: 'WAKE_DETECTED'}
@@ -703,7 +703,7 @@ export function voiceReducer(
         effects: [
           {
             type: 'SET_UI',
-            updater: state.originDraft !== state.shownDraft
+            updater: state.originDraft !== state.shownDraft || !event.standby
               ? {phase: 'idle'}
               : {phase: 'notice', error: true, text: event.message},
           },

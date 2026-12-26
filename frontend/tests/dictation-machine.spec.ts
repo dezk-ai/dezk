@@ -70,6 +70,12 @@ test('deriveCapturePhase maps every UI phase cleanly', () => {
   expect(deriveCapturePhase({phase: 'recording', source: 'auto', seconds: 3, heard: true})).toBe('recording');
   expect(deriveCapturePhase({phase: 'sending'})).toBe('sending');
   expect(deriveCapturePhase({phase: 'pending', text: 'hello', seconds: 2})).toBe('pending-send');
+
+  const s = createVoiceMachineState();
+  const nonStandbyErr = voiceReducer(s, {type: 'CLIP_SUBMIT_ERROR', message: '424 refused', standby: false});
+  expect(nonStandbyErr.effects[0]).toEqual({type: 'SET_UI', updater: {phase: 'idle'}});
+  const standbyErr = voiceReducer(s, {type: 'CLIP_SUBMIT_ERROR', message: '424 refused', standby: true});
+  expect(standbyErr.effects[0]).toEqual({type: 'SET_UI', updater: {phase: 'notice', error: true, text: '424 refused'}});
 });
 
 test('MODE_TRANSITION respects skip-initial-arm and cleans up prior sessions', () => {

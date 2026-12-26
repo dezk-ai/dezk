@@ -1,3 +1,4 @@
+import {createRoot} from 'react-dom/client';
 import {dismissToast, useToasts} from './toast';
 
 export function ToastStack() {
@@ -24,4 +25,10 @@ export function ToastStack() {
       </div>
     ))}
   </div>;
+}
+
+export function mountToastStack(container: HTMLElement) {
+  const root = createRoot(container);
+  root.render(<ToastStack/>);
+  return {unmount: () => root.unmount()};
 }

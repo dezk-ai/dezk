@@ -134,18 +134,17 @@ function useProgressPulse(signal: string) {
   return pulse;
 }
 function ActionButton({children, action, offline}: {children: ReactNode; action: () => Promise<void>; offline: boolean}) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  return <><button className="secondary" disabled={busy || offline} onClick={async () => {
+  return <button className="secondary" disabled={busy || offline} onClick={async () => {
     if (pending.current) return;
-    pending.current = true; setBusy(true); setError('');
+    pending.current = true; setBusy(true);
     try { await action(); } catch {
       const msg = 'We couldn\u2019t confirm that. Refresh the page to see whether it worked before trying again.';
-      setError(msg);
-      showToast(msg, {tone: 'error', dedupeKey: 'turn-action', announce: false});
+      showToast(msg, {tone: 'error', dedupeKey: 'turn-action'});
     }
     finally { pending.current = false; setBusy(false); }
-  }}>{children}</button>{error && <p role="alert">{error}</p>}</>;
+  }}>{children}</button>;
 }
 /* A turn is retried or continued once: the button goes after its first use, so
  * repeated clicks cannot queue duplicate turns (GUI sweep). The set

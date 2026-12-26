@@ -166,7 +166,7 @@ export function Announcements({config, csrf}: {config: AnnouncementConfig; csrf:
       <p className="eyebrow">{heading(popup)}</p><h2 id="announcement-popup-title">{popup.title}</h2>{content(popup)}
       <p className="small">Dismissal keeps the banner available. A changed announcement can show a new popup.</p>
       <p className="small">Dismiss is saved across refreshes. Close for this tab can show the popup again after reload.</p>
-      {error && <p role="alert">{error}</p>}<button type="button" disabled={busy} autoFocus onClick={() => {void dismiss();}}>Dismiss announcement</button>
+      {error && <p className="error" role="alert">{error}</p>}<button type="button" disabled={busy} autoFocus onClick={() => {void dismiss();}}>Dismiss announcement</button>
       <button type="button" onClick={closeForTab}>Close for this tab</button>
     </dialog>}
   </>;

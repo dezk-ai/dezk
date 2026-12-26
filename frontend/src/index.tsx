@@ -51,3 +51,5 @@ export {mountVmRecovery} from './vm-recovery';
 export {wireMobileNavigation} from './navigation';
 
 export {mountAssistantShell} from './admin-assistant';
+export {mountToastStack} from './toast-stack';
+export {clearToasts} from './toast';
