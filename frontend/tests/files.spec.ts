@@ -201,10 +201,6 @@ test('the rail strip switches between Bots and Rooms, Files opens from the menu,
   await expect(page.locator('#files-button')).toHaveAttribute('aria-current', 'page');
   // The viewer's choice holds after a reload; Bots shows the bots again and ends the Files session.
   await page.reload();
-  await page.addStyleTag({content: asset('home.css')});
-  await page.addStyleTag({content: asset('appearance.css')});
-  await page.addScriptTag({content: asset('chat-assets/' + bundle)});
-  await page.addScriptTag({content: asset('app.js')});
   await expect(page.getByRole('region', {name: 'Files on your computer'})).toBeVisible();
   await strip.getByRole('button', {name: 'Agents', exact: true}).click();
   await expect(page.locator('#rail-files')).toHaveCount(0);

@@ -29,7 +29,24 @@ export const offeredWithout = (entries: Record<string, string[]>) =>
 export const offerSlots = (page: Page) => page.evaluate(value => (window as any).PlatformChatView.offerSlots(value), offered);
 const include = readFileSync(resolve(root, 'tenancy/templates/tenancy/chat_assets.html'), 'utf8');
 export const bundle = include.match(/chat-assets\/([^']+)/)![1];
-export const asset = (name: string) => readFileSync(resolve(root, 'tenancy/static/tenancy', name), 'utf8');
+const assetCache = new Map<string, string>();
+const assetBufferCache = new Map<string, Buffer>();
+export const asset = (name: string) => {
+  let cached = assetCache.get(name);
+  if (cached === undefined) {
+    cached = readFileSync(resolve(root, 'tenancy/static/tenancy', name), 'utf8');
+    assetCache.set(name, cached);
+  }
+  return cached;
+};
+const assetBuffer = (name: string) => {
+  let cached = assetBufferCache.get(name);
+  if (cached === undefined) {
+    cached = readFileSync(resolve(root, 'tenancy/static/tenancy', name));
+    assetBufferCache.set(name, cached);
+  }
+  return cached;
+};
 export const conversation = '20000000-0000-4000-8000-000000000001';
 export const bot = '30000000-0000-4000-8000-000000000001';
 
@@ -75,6 +92,10 @@ export async function start(page: Page, {data = bootstrap() as unknown, status =
   const requests: string[] = [];
   await page.route('https://app.test/**', async route => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/__harness/home.css') return route.fulfill({contentType: 'text/css; charset=utf-8', body: assetBuffer('home.css')});
+    if (url.pathname === '/__harness/appearance.css') return route.fulfill({contentType: 'text/css; charset=utf-8', body: assetBuffer('appearance.css')});
+    if (url.pathname === '/static/tenancy/chat-assets/' + bundle) return route.fulfill({contentType: 'application/javascript; charset=utf-8', body: assetBuffer('chat-assets/' + bundle)});
+    if (url.pathname === '/__harness/app.js') return route.fulfill({contentType: 'application/javascript; charset=utf-8', body: assetBuffer('app.js')});
     if (url.pathname.startsWith('/api/announcements') || url.pathname.startsWith('/api/alerts/') || url.pathname.startsWith('/api/session/')
         || SPEC_ROUTES.has(url.pathname)) return route.fallback();
     if (url.pathname === '/api/service-health') {
@@ -131,16 +152,17 @@ export async function start(page: Page, {data = bootstrap() as unknown, status =
       organization: {name: 'Fixture Company', /* then the policy of the page */ sign_in_policy: 'password', sign_in_policy_label: 'Passwords allowed'},
       roles: [{key: 'member', label: 'Member'}], logo_url: '/company/logo?v=abc', history: [],
       ...structuredClone(SECURITY_FIELDS)}});
-    return route.fulfill({contentType: 'text/html', body: `<!doctype html><html><head>
-      <meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+    return route.fulfill({contentType: 'text/html; charset=utf-8', body: `<!doctype html><html><head>
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <link rel="stylesheet" href="/__harness/home.css">
+      <link rel="stylesheet" href="/__harness/appearance.css">
+      <script src="/static/tenancy/chat-assets/${bundle}" defer></script>
+      <script src="/__harness/app.js" defer></script></head><body>
       <form id="csrf-source" hidden><input name="csrfmiddlewaretoken" value="page-csrf"></form>
       <div id="app-root" data-bootstrap="/api/bootstrap" data-login-url="/accounts/login/"><p>Loading your workspace…</p></div></body></html>`});
   });
+  if (page.url().startsWith('https://app.test/')) await page.goto('about:blank');
   await page.goto('https://app.test/' + hash);
-  await page.addStyleTag({content: asset('home.css')});
-  await page.addStyleTag({content: asset('appearance.css')});
-  await page.addScriptTag({content: asset('chat-assets/' + bundle)});
-  await page.addScriptTag({content: asset('app.js')});
   return requests;
 }
 
@@ -752,23 +774,15 @@ export async function setHidden(page: Page, hidden: boolean) {
   }, hidden);
 }
 
-/** Reload the shell page and re-attach stylesheet/bundle scripts. */
+/** Reload the shell page; assets load automatically from the harness HTML. */
 export async function reloadShell(page: Page) {
   await page.reload();
-  await page.addStyleTag({content: asset('home.css')});
-  await page.addStyleTag({content: asset('appearance.css')});
-  await page.addScriptTag({content: asset('chat-assets/' + bundle)});
-  await page.addScriptTag({content: asset('app.js')});
 }
 
-/** Navigate through about:blank to `https://app.test/<hash>` and re-attach stylesheet/bundle scripts. */
+/** Navigate through about:blank to `https://app.test/<hash>`; assets load automatically from the harness HTML. */
 export async function reopen(page: Page, hash: string) {
   await page.goto('about:blank');
   await page.goto('https://app.test/' + hash);
-  await page.addStyleTag({content: asset('home.css')});
-  await page.addStyleTag({content: asset('appearance.css')});
-  await page.addScriptTag({content: asset('chat-assets/' + bundle)});
-  await page.addScriptTag({content: asset('app.js')});
 }
 
 /** Track finite app.test fixture reads (excluding stream_page) and return an async settle barrier. */
