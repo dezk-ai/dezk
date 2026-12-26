@@ -207,6 +207,17 @@ function resolveScreenView(
       busy: true,
     };
   }
+  if (phase === 'releasing') {
+    return {state: 'releasing', title: 'Releasing…', detail: '', busy: true};
+  }
+  if (phase === 'busy' || phase === 'failed' || phase === 'unavailable') {
+    return {
+      state: 'error',
+      title: desktopState?.status || 'Computer unavailable',
+      detail: desktopState?.error || computer.startError || '',
+      busy: false,
+    };
+  }
   if (computer.maintenance) {
     return {
       state: 'starting',
@@ -218,14 +229,11 @@ function resolveScreenView(
   if (computer.starting || computer.status?.state === 'starting') {
     return {state: 'starting', title: 'Starting computer…', detail: '', busy: true};
   }
-  if (phase === 'releasing') {
-    return {state: 'releasing', title: 'Releasing…', detail: '', busy: true};
-  }
-  if (phase === 'busy' || phase === 'failed' || phase === 'unavailable' || Boolean(computer.startError)) {
+  if (computer.startError) {
     return {
       state: 'error',
-      title: desktopState?.status || 'Computer unavailable',
-      detail: desktopState?.error || computer.startError || '',
+      title: 'Computer unavailable',
+      detail: computer.startError,
       busy: false,
     };
   }

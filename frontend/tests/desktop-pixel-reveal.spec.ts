@@ -95,14 +95,43 @@ test('desktop.js runs a one-shot pixelated reveal when live pixels arrive withou
   await expect(frame.locator('canvas')).toHaveCount(1);
   await expect(frame.locator('.pixel-reveal')).toHaveCount(0);
 
+  // Record overlay properties synchronously on insertion so slow CI runners cannot race cleanup.
+  const screen = frame.locator('#screen');
+  await screen.evaluate(el => {
+    const win = window as any;
+    win.__revealSeen = null;
+    const obs = new MutationObserver(() => {
+      const img = el.querySelector('.pixel-reveal') as HTMLImageElement | null;
+      if (!img || win.__revealSeen) return;
+      const style = getComputedStyle(img);
+      win.__revealSeen = {
+        overlayCount: el.querySelectorAll('.pixel-reveal').length,
+        canvasCount: el.querySelectorAll('canvas').length,
+        src: img.getAttribute('src') || '',
+        pointerEvents: style.pointerEvents,
+        imageRendering: style.imageRendering,
+      };
+      obs.disconnect();
+    });
+    obs.observe(el, {childList: true});
+  });
+
   await page.evaluate(() => (window as any).paint());
 
+  const seen = await screen.evaluate(async () => {
+    const win = window as any;
+    const deadline = Date.now() + 2000;
+    while (!win.__revealSeen && Date.now() < deadline) await new Promise(r => setTimeout(r, 15));
+    return win.__revealSeen;
+  });
+  expect(seen).not.toBeNull();
+  expect(seen.overlayCount).toBe(1);
+  expect(seen.canvasCount).toBe(1);
+  expect(seen.src).toMatch(/^data:image\/png;base64,/);
+  expect(seen.pointerEvents).toBe('none');
+  expect(seen.imageRendering).toBe('pixelated');
+
   const overlay = frame.locator('.pixel-reveal');
-  await expect(overlay).toHaveCount(1);
-  await expect(frame.locator('canvas')).toHaveCount(1);
-  await expect(overlay).toHaveAttribute('src', /^data:image\/png;base64,/);
-  await expect(overlay).toHaveCSS('pointer-events', 'none');
-  await expect(overlay).toHaveCSS('image-rendering', 'pixelated');
   await expect(overlay).toHaveCount(0, {timeout: 2000});
 
   // Subsequent display updates do not replay the reveal.

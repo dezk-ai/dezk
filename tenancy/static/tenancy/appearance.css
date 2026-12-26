@@ -6052,12 +6052,14 @@ body:not(.room-open) #app > #panel > .panel-top > #expand-screen,
 #app > #panel > #computer::-webkit-scrollbar { width: 6px; background: transparent; }
 #app > #panel > #computer::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
 #app > #panel > #computer:is(:hover, :focus-within)::-webkit-scrollbar-thumb { background: var(--line); }
-#app > #panel > #computer .screen:not(.expanded):not(.in-pane) {
-  position: relative;
+#app > #panel > #computer .screen:not(.expanded) {
   border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--surface);
   overflow: hidden;
+}
+#app > #panel > #computer .screen:not(.expanded):not(.in-pane) {
+  position: relative;
 }
 #app > #panel > #computer .screen .desktop-placeholder {
   position: absolute;
