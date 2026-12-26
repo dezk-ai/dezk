@@ -50,6 +50,14 @@ export function useDesktopInPane() {
   return useSyncExternalStore(subscribeInPane, () => inPaneState, () => false);
 }
 
+export function subscribeDesktopState(listener: () => void) {
+  return subscribeDesktop(listener);
+}
+
+export function getDesktopState(): DesktopControlsState | null {
+  return desktopSnapshot?.state ?? null;
+}
+
 function useWideForPane() {
   const [wide, setWide] = useState(() => typeof window !== 'undefined' && paneRoom(window.innerWidth) > 0);
   useEffect(() => {

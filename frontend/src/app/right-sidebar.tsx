@@ -1,11 +1,12 @@
 /* Unified right sidebar: docked Computer / Room / Assistant panel and slide-over Alerts / Connections drawers.
  * All right-sidebar surfaces read from the centralized right-sidebar store so overlapping states are impossible. */
-import {memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {AlertCenter} from '../alert-center';
 import type {Bootstrap} from '../app-types';
 import {PANEL_EVENT, type PanelDetail} from '../assistant-about';
 import {CloudComputer, LOCKED_DESKTOP} from '../computers';
-import {useDesktopInPane} from '../desktop';
+import {computerState, subscribeComputer, type ComputerState} from '../computer-state';
+import {getDesktopState, subscribeDesktopState, useDesktopInPane, type DesktopControlsState} from '../desktop';
 import {
   closeRightSidebarOverlay,
   consumeOverlayOpenedByKeyboard,
@@ -22,7 +23,7 @@ import {extensionPages} from './shell';
 
 const COMPUTER_PULSE_MS = 1050;
 
-function ScreenPulse({pulse, visible}: {pulse: number; visible: boolean}) {
+const ScreenPulse = memo(function ScreenPulse({pulse, visible}: {pulse: number; visible: boolean}) {
   const [active, setActive] = useState(false);
   const [runId, setRunId] = useState(0);
   useEffect(() => {
@@ -41,7 +42,7 @@ function ScreenPulse({pulse, visible}: {pulse: number; visible: boolean}) {
       <rect className="screen-pulse-beam" x="0" y="0" width="100%" height="100%" pathLength={100}/>
     </svg>}
   </div>;
-}
+});
 
 function PanelTabIndicator({active}: {active: string}) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -159,6 +160,162 @@ export type RightSidebarProps = {
   onUnreadChange: (count: number) => void;
 };
 
+type ScreenVisualState = 'live' | 'connecting' | 'starting' | 'releasing' | 'idle' | 'error' | 'unavailable';
+type ScreenView = {state: ScreenVisualState; title: string; detail: string; busy: boolean};
+
+const MAINTENANCE_TITLES: Record<string, string> = {
+  restart: 'Restarting computer…',
+  repair: 'Repairing system…',
+  reset: 'Resetting computer…',
+};
+
+function resolveScreenView(
+  desktop: Bootstrap['shell']['desktop'],
+  desktopState: DesktopControlsState | null,
+  computer: ComputerState,
+): ScreenView {
+  // Always prioritize locked_down and unconfigured tenants over any stale starting state.
+  if (desktop.locked_down) {
+    return {
+      state: 'unavailable',
+      title: '',
+      detail: slotText('desktop.locked-placeholder', LOCKED_DESKTOP),
+      busy: false,
+    };
+  }
+  if (!desktop.configured) {
+    return {
+      state: 'unavailable',
+      title: '',
+      detail: "The desktop isn't set up for your company yet. Ask whoever runs Dezk for your company.",
+      busy: false,
+    };
+  }
+  const phase = desktopState?.phase;
+  if (phase === 'ready' || phase === 'watching') {
+    return {state: 'live', title: '', detail: '', busy: false};
+  }
+  if (phase === 'connecting') {
+    return {state: 'connecting', title: 'Connecting…', detail: '', busy: true};
+  }
+  if (phase === 'starting') {
+    const match = desktopState?.status?.match(/(\d+s\s+elapsed)/i);
+    return {
+      state: 'starting',
+      title: 'Starting desktop…',
+      detail: match ? match[1] : '',
+      busy: true,
+    };
+  }
+  if (computer.maintenance) {
+    return {
+      state: 'starting',
+      title: MAINTENANCE_TITLES[computer.maintenance] || 'Starting computer…',
+      detail: '',
+      busy: true,
+    };
+  }
+  if (computer.starting || computer.status?.state === 'starting') {
+    return {state: 'starting', title: 'Starting computer…', detail: '', busy: true};
+  }
+  if (phase === 'releasing') {
+    return {state: 'releasing', title: 'Releasing…', detail: '', busy: true};
+  }
+  if (phase === 'busy' || phase === 'failed' || phase === 'unavailable' || Boolean(computer.startError)) {
+    return {
+      state: 'error',
+      title: desktopState?.status || 'Computer unavailable',
+      detail: desktopState?.error || computer.startError || '',
+      busy: false,
+    };
+  }
+  return {
+    state: 'idle',
+    title: '',
+    detail: 'No desktop is connected in this browser.',
+    busy: false,
+  };
+}
+
+const ScreenStage = memo(function ScreenStage({view}: {view: ScreenView}) {
+  if (view.busy) {
+    return <div className="screen-stage" data-state={view.state}>
+      <svg className="screen-spinner" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+        <circle className="screen-spinner-track" cx="12" cy="12" r="9"/>
+        <circle className="screen-spinner-arc" cx="12" cy="12" r="9"/>
+      </svg>
+      <span className="screen-status-label">{view.title}</span>
+      {view.detail && <span className="screen-status-detail">{view.detail}</span>}
+    </div>;
+  }
+  return <div className="screen-stage" data-state={view.state}>
+    {view.title && <span className="screen-status-label">{view.title}</span>}
+    {view.detail && <p className="screen-status-detail">{view.detail}</p>}
+  </div>;
+});
+
+function subscribeScreenView(listener: () => void) {
+  const unsubDesktop = subscribeDesktopState(listener);
+  const unsubComputer = subscribeComputer(listener);
+  return () => { unsubDesktop(); unsubComputer(); };
+}
+
+function useScreenView(desktop: Bootstrap['shell']['desktop']): ScreenView {
+  const key = useSyncExternalStore(
+    subscribeScreenView,
+    () => {
+      const v = resolveScreenView(desktop, getDesktopState(), computerState());
+      return `${v.state}\0${v.title}\0${v.detail}\0${v.busy ? '1' : '0'}`;
+    },
+    () => {
+      const v = resolveScreenView(desktop, null, {status: null, starting: false, startError: '', maintenance: null, startingSince: null, updated: false});
+      return `${v.state}\0${v.title}\0${v.detail}\0${v.busy ? '1' : '0'}`;
+    },
+  );
+  const [state, title, detail, busy] = key.split('\0');
+  return {state: state as ScreenVisualState, title, detail, busy: busy === '1'};
+}
+
+const ScreenViewport = memo(function ScreenViewport({desktop, screenExpanded, computerPulse, assistantOpen, desktopInPane}: {
+  desktop: Bootstrap['shell']['desktop'];
+  screenExpanded: boolean;
+  computerPulse: number;
+  assistantOpen: boolean;
+  desktopInPane: boolean;
+}) {
+  const screenView = useScreenView(desktop);
+
+  return <div className={'screen' + (screenExpanded ? ' expanded' : '')} id="screen" data-screen-state={screenView.state} onClick={event => {
+    if ((event.target as Element).closest('button')) return;
+    if (!(document.getElementById('desktop-frame') as HTMLIFrameElement).hidden) {
+      dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: !screenExpanded});
+    }
+  }}>
+    <button id="shrink-screen" className="icon shrink" type="button" title="Back to the panel" aria-label="Back to the panel"
+      hidden={!screenExpanded} onClick={() => dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: false})}>×</button>
+    {/* The panel's Release computer control sits under the expanded screen; this one
+        forwards to it and shows only while it exists (ADR 0110 amendment 2026-10-02). */}
+    <button id="release-desktop-expanded" className="secondary release-expanded" type="button" hidden={!screenExpanded}
+      onClick={() => {
+        (document.getElementById('release-desktop') as HTMLButtonElement | null)?.click();
+        dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: false});
+      }}>Release computer</button>
+    {/* ADR 0110 (2026-11-14): while an agent browser step holds the input, the strip says so and
+        forwards to the panel's Take control, which shows only during the step. */}
+    <button id="take-control-expanded" className="secondary take-expanded" type="button" hidden={!screenExpanded}
+      onClick={() => (document.getElementById('take-control') as HTMLButtonElement | null)?.click()}>The agent is using the browser · Take control</button>
+    <div className="desktop-placeholder" id="desktop-placeholder"><ScreenStage view={screenView}/></div>
+    <iframe
+      id="desktop-frame"
+      title="Your virtual computer desktop"
+      sandbox="allow-scripts"
+      hidden
+    ></iframe>
+    {screenView.state === 'connecting' && <div className="screen-connecting-overlay" aria-hidden="true"><ScreenStage view={screenView}/></div>}
+    <ScreenPulse pulse={computerPulse} visible={!assistantOpen || desktopInPane}/>
+  </div>;
+});
+
 export const RightSidebar = memo(function RightSidebar({
   data, csrf, assistantsOn, roomOpen, extensionAssistantOpen = false, approvalRoutes, onUnreadChange,
 }: RightSidebarProps) {
@@ -242,29 +399,7 @@ export const RightSidebar = memo(function RightSidebar({
         <PanelTabIndicator active={assistantView}/>
       </div>}
       <section id="computer" className="screen-card"><h2 className="visually-hidden">Your own cloud desktop.</h2>
-        <div className={'screen' + (screenExpanded ? ' expanded' : '')} id="screen" onClick={event => {
-          if ((event.target as Element).closest('button')) return;
-          if (!(document.getElementById('desktop-frame') as HTMLIFrameElement).hidden) {
-            dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: !screenExpanded});
-          }
-        }}>
-          <button id="shrink-screen" className="icon shrink" type="button" title="Back to the panel" aria-label="Back to the panel"
-            hidden={!screenExpanded} onClick={() => dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: false})}>×</button>
-          {/* The panel's Release computer control sits under the expanded screen; this one
-              forwards to it and shows only while it exists (ADR 0110 amendment 2026-10-02). */}
-          <button id="release-desktop-expanded" className="secondary release-expanded" type="button" hidden={!screenExpanded}
-            onClick={() => {
-              (document.getElementById('release-desktop') as HTMLButtonElement | null)?.click();
-              dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: false});
-            }}>Release computer</button>
-          {/* ADR 0110 (2026-11-14): while an agent browser step holds the input, the strip says so and
-              forwards to the panel's Take control, which shows only during the step. */}
-          <button id="take-control-expanded" className="secondary take-expanded" type="button" hidden={!screenExpanded}
-            onClick={() => (document.getElementById('take-control') as HTMLButtonElement | null)?.click()}>The agent is using the browser · Take control</button>
-          <div className="desktop-placeholder" id="desktop-placeholder"><span className="monitor" aria-hidden="true">▤</span>
-            <p>{desktop.locked_down ? slotText('desktop.locked-placeholder', LOCKED_DESKTOP) : !desktop.configured ? 'The desktop isn\'t set up for your company yet. Ask whoever runs Dezk for your company.' : 'No desktop is connected in this browser.'}</p></div>
-          <iframe id="desktop-frame" title="Your virtual computer desktop" sandbox="allow-scripts" hidden></iframe>
-          <ScreenPulse pulse={computerPulse} visible={!assistantOpen || desktopInPane}/></div>
+        <ScreenViewport desktop={desktop} screenExpanded={screenExpanded} computerPulse={computerPulse} assistantOpen={assistantOpen} desktopInPane={desktopInPane}/>
         <div id="desktop-clipboard" className="desktop-actions" role="group" aria-label="Computer clipboard" hidden>
           <button id="copy-from-desktop" className="secondary" type="button" disabled>Copy from computer</button>
           <button id="paste-to-desktop" className="secondary" type="button">Paste to computer</button>

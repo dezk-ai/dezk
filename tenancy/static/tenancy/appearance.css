@@ -6052,22 +6052,82 @@ body:not(.room-open) #app > #panel > .panel-top > #expand-screen,
 #app > #panel > #computer::-webkit-scrollbar { width: 6px; background: transparent; }
 #app > #panel > #computer::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
 #app > #panel > #computer:is(:hover, :focus-within)::-webkit-scrollbar-thumb { background: var(--line); }
-#app > #panel > #computer .screen:not(.expanded) {
+#app > #panel > #computer .screen:not(.expanded):not(.in-pane) {
+  position: relative;
   border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--surface);
+  overflow: hidden;
 }
 #app > #panel > #computer .screen .desktop-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+  text-align: center;
+}
+.screen-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 24px 18px;
-  text-align: center;
-  font-size: 0.84rem;
-  line-height: 1.5;
+  padding: 14px 16px;
+  box-sizing: border-box;
+  background: var(--surface);
+}
+.screen-spinner {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  animation: screen-spin 0.75s linear infinite;
+}
+.screen-spinner-track {
+  stroke: var(--line);
+  stroke-width: 2;
+}
+.screen-spinner-arc {
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 18 44;
+}
+.screen-status-label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text);
+}
+.screen-status-detail {
+  margin: 0;
+  max-width: 26ch;
+  font-size: 0.75rem;
+  line-height: 1.45;
   color: var(--muted);
+}
+.screen-connecting-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  pointer-events: none;
+}
+@keyframes screen-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .screen-spinner {
+    animation: none !important;
+  }
 }
 #app > #panel > #computer .screen .desktop-placeholder p {
   margin: 0;
