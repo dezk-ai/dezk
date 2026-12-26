@@ -170,7 +170,7 @@
           "name": "a routine posting to a room shows what runs, how often, and who reads it, and runs only after approval"
         },
         {
-          "path": "frontend/tests/chat.spec.ts",
+          "path": "frontend/tests/routines.spec.ts",
           "name": "the owner edits a routine after a host preview; Cancel sends nothing (issue #201)"
         },
         {
