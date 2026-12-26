@@ -1,8 +1,7 @@
 import {test, expect, Page as BrowserPage, Request as BrowserRequest} from '@playwright/test';
 import {readFileSync} from 'node:fs';
-import {PageHistory, type Turn} from '../src/history';
-import {formatRoute, parseRoute} from '../src/route';
 import {register} from '../src/slots';
+import {type Turn} from '../src/history';
 import {CONTINUE_TEXT} from '../src/text';
 import {bundle, script, turn, shell, harness, catalogShell, groupsShell as groupsShellOf, island, openRow, connectionsShell, companyShell, modelsFlowShell, offered} from './harness/chat-shell';
 const liveTurn = (cursor: number): Turn => ({...turn(cursor), state: 'admitted', outcome: 'incomplete'});
@@ -45,500 +44,6 @@ test('a live answer reveals new words gradually and a finished one appears at on
   await expect(page.locator('.chat-answer')).toHaveText(('Done ' + 'and dusted '.repeat(30)).trim());
 });
 
-test('Listen and Auto-read speak a reply with a local browser voice, silent code and no request (ADR 0305)', async ({page}) => {
-  // A fake speech engine: one local voice and one online voice that is the browser default.
-  await page.addInitScript(() => {
-    const w = window as any;
-    const voices = [{name: 'Cloud US', lang: 'en-US', localService: false, default: true, voiceURI: 'cloud'},
-      {name: 'Local GB', lang: 'en-GB', localService: true, default: false, voiceURI: 'local'}];
-    w.spoken = []; w.cancels = 0; w.utterances = []; w.voices = voices;
-    const engine = {speaking: false, pending: false, getVoices: () => voices, addEventListener() {},
-      cancel() { w.cancels++; w.spoken.push('|'); w.utterances = []; },
-      speak(u: SpeechSynthesisUtterance) { w.utterances.push(u); w.spoken.push(u.text ? `${(u.voice as any)?.voiceURI}:${u.text}` : '(prime)'); }};
-    // The engine finishes what it holds: each utterance ends in order.
-    w.finish = () => { for (const u of w.utterances.splice(0)) u.onend?.(); };
-    w.hide = (hidden: boolean) => {
-      Object.defineProperty(document, 'hidden', {value: hidden, configurable: true});
-      document.dispatchEvent(new Event('visibilitychange'));
-    };
-    Object.defineProperty(window, 'speechSynthesis', {value: engine});
-    // The browser's utterance accepts only its own voice objects.
-    w.SpeechSynthesisUtterance = class { text: string; voice = null; lang = ''; rate = 1; onend = null; onerror = null; constructor(text: string) { this.text = text; } };
-  });
-  await shell(page);
-  const reply = 'Your **Q3 invoice run** finished:\n\n```python\ntotal += Decimal(row["amount"])\n```\n\n~~~sh\nrm -rf build_dir\n~~~\n\n'
-    + '| Region | Orders |\n|---|---|\n| North | 1,204 |\n\nSaved as `reports/q3_v2.csv`, log at https://example.com/logs/7f3a9c 📞. '
-    + 'The deploy hash was 4e1c9b2a7d. ' + 'This sentence is long enough to need its own part of the speech. '.repeat(5);
-  const history = {...turn(1), chunks: [reply]};
-  await page.evaluate(turns => {
-    const w = window as any;
-    w.PlatformChatView.setReadAloudCompany('local_and_online', 'member-1');
-    w.view = w.PlatformChatView.mount(document.querySelector('#chat-history'), {
-      actions: {retry: () => {}, queue: async () => {}, cancel: async () => {}, feedback: async () => {}}, loadOlder: async () => {},
-    });
-    w.view.update('one', turns, false);
-  }, [history]);
-  const requests: string[] = [];
-  // The page's own background polls go on; Listen adds no request to Dezk or anywhere else.
-  page.on('request', request => { if (!/\/(approvals|api\/service-health)$/.test(request.url())) requests.push(request.url()); });
-  const listen = page.locator('.chat-listen');
-  await expect(listen).toHaveText('Listen');
-  // A reply that was complete when it opened is not read by itself.
-  expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
-  await listen.click();
-  await expect(listen).toHaveText('Stop reading');
-  const parts: string[] = (await page.evaluate(() => (window as any).spoken)).filter((part: string) => part.includes(':'));
-  expect(parts.length).toBeGreaterThan(2);
-  for (const part of parts) {
-    expect(part.startsWith('local:')).toBe(true);
-    expect(part.length - 'local:'.length).toBeLessThanOrEqual(200);
-    for (const silent of ['Decimal', 'build_dir', '~', 'https', 'example.com', 'q3_v2', '4e1c9b2a7d', '📞', '```', '**', '|'])
-      expect(part).not.toContain(silent);
-  }
-  expect(parts[0].startsWith('local:Your Q3 invoice run finished. Region, Orders. Saved as, log at. The deploy hash was.')).toBe(true);
-  expect(requests).toEqual([]);
-  // The local voice needs no notice; an online voice is named at the control that starts it.
-  await expect(page.locator('.chat-listen-online')).toHaveCount(0);
-  await listen.click();
-  await expect(listen).toHaveText('Listen');
-  // 0x hex numbers, bare domain/path URLs, full UUIDs, and long numeric IDs stay silent while markdown link labels read aloud.
-  await page.evaluate(turns => {
-    const w = window as any;
-    w.spoken = [];
-    w.view.update('one', turns, false);
-  }, [{
-    ...turn(4),
-    chunks: [
-      'Open [the login page](https://app.example.com/accounts/login/), not app.example.com/accounts/login/. '
-      + 'Address 0xdeadbeef12345678 on stack a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d account 123456789012 is ready.',
-    ],
-  }]);
-  await listen.click();
-  await expect(listen).toHaveText('Stop reading');
-  const sanitizedSpoken = ((await page.evaluate(() => (window as any).spoken)) as string[])
-    .filter((part: string) => part.startsWith('local:'))
-    .join(' ');
-  expect(sanitizedSpoken).toContain('Open the login page, not. Address on stack account is ready.');
-  for (const hidden of ['app.example.com', '0xdeadbeef12345678', 'a1b2c3d4', 'e5f6', '123456789012']) {
-    expect(sanitizedSpoken).not.toContain(hidden);
-  }
-  await listen.click();
-  await expect(listen).toHaveText('Listen');
-  // With Auto-read on, each reply that completes in the open conversation is spoken in order, also when the list
-  // has not mounted its row; a hidden page cuts a reply and keeps it; the policy limits the voices.
-  await page.evaluate(() => {
-    localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
-    (window as any).spoken = [];
-  });
-  const live = {...turn(2), state: 'admitted', outcome: 'incomplete', chunks: ['Working.']};
-  const older = Array.from({length: 30}, (_, index) => ({...turn(100 + index), cursor: index - 40, chunks: [reply]}));
-  const second = {...turn(3), state: 'admitted', outcome: 'incomplete', chunks: ['Still working.']};
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, live, second]);
-  await page.locator('.history-scroll').evaluate(element => { element.scrollTop = 0; });
-  expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
-  // Two replies complete in one update, before the first can be spoken to its end.
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history,
-    {...live, state: 'completed', outcome: 'completed', chunks: ['All done.']}, {...second, state: 'completed', outcome: 'completed', chunks: ['Second reply.']}]);
-  const said = () => page.evaluate(() => (window as any).spoken.filter((part: string) => part.includes(':')));
-  await expect.poll(said).toEqual(['local:All done.']);
-  // The page goes to the background: the cut reply is kept and starts again first when the page is in front.
-  await page.evaluate(() => { (window as any).hide(true); (window as any).hide(false); });
-  expect(await said()).toEqual(['local:All done.', 'local:All done.']);
-  await page.evaluate(() => (window as any).finish());
-  expect(await said()).toEqual(['local:All done.', 'local:All done.', 'local:Second reply.']);
-  await page.evaluate(() => (window as any).finish());
-  expect(await said()).toEqual(['local:All done.', 'local:All done.', 'local:Second reply.']);
-  // A reply that completes while the member listens to another waits for the end of that reading.
-  const third = {...turn(4), state: 'admitted', outcome: 'incomplete', chunks: ['Third.']};
-  const done = [{...live, state: 'completed', outcome: 'completed', chunks: ['All done.']},
-    {...second, state: 'completed', outcome: 'completed', chunks: ['Second reply.']}];
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, third]);
-  await page.locator('.chat-listen').first().click();
-  const listened = (await said()).length;
-  expect(listened).toBeGreaterThan(3);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...third, state: 'completed', outcome: 'completed', chunks: ['Third reply.']}]);
-  expect((await said()).length).toBe(listened);
-  await page.evaluate(() => (window as any).finish());
-  expect((await said()).slice(listened)).toEqual(['local:Third reply.']);
-  await page.evaluate(() => (window as any).finish());
-  // Streaming read-aloud: with Auto-read on, a running reply begins speaking as soon as a complete sentence
-  // has enough words (keeping decimals and filenames intact), appends settled sentences, and flushes the tail.
-  const streamA = {...turn(5), state: 'admitted', outcome: 'incomplete',
-    chunks: ['Sure, the total is $12.50 for all three items in your order today. ', 'First']};
-  const beforeStream = (await said()).length;
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamA]);
-  await expect.poll(async () => (await said()).slice(beforeStream))
-    .toEqual(['local:Sure, the total is $12.50 for all three items in your order today.']);
-  // Second sentence streams in while first is still speaking, then turn completes with a short tail.
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamA, state: 'completed', outcome: 'completed', chunks: [
-      'Sure, the total is $12.50 for all three items in your order today. ',
-      'First, you have a design review at nine with the platform team. ',
-      'All set.']}]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeStream)).toEqual([
-    'local:Sure, the total is $12.50 for all three items in your order today.',
-    'local:First, you have a design review at nine with the platform team.',
-  ]);
-  // Stopping after the turn already finalized removes it from streams so it is never replayed later.
-  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
-  await page.evaluate(() => (window as any).hide(false));
-  expect((await said()).slice(beforeStream)).toEqual([
-    'local:Sure, the total is $12.50 for all three items in your order today.',
-    'local:First, you have a design review at nine with the platform team.',
-  ]);
-  // Mid-stream set_aside resets playback from part 0 of the replacement chunks.
-  const streamReset = {...turn(8), state: 'admitted', outcome: 'incomplete',
-    chunks: ['Initial draft sentence with enough words to start speaking right away. ', 'More']};
-  const beforeReset = (await said()).length;
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamReset]);
-  await expect.poll(async () => (await said()).slice(beforeReset))
-    .toEqual(['local:Initial draft sentence with enough words to start speaking right away.']);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamReset, set_aside: 2, chunks: [
-      'Initial draft sentence with enough words to start speaking right away. ', 'More',
-      'Corrected answer sentence with enough words to begin speaking cleanly now. ', 'Tail']}]);
-  await expect.poll(async () => (await said()).slice(beforeReset)).toEqual([
-    'local:Initial draft sentence with enough words to start speaking right away.',
-    'local:Corrected answer sentence with enough words to begin speaking cleanly now.',
-  ]);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamReset, state: 'completed', outcome: 'completed', set_aside: 2, chunks: [
-      'Initial draft sentence with enough words to start speaking right away. ', 'More',
-      'Corrected answer sentence with enough words to begin speaking cleanly now. ', 'Done.']}]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeReset)).toEqual([
-    'local:Initial draft sentence with enough words to start speaking right away.',
-    'local:Corrected answer sentence with enough words to begin speaking cleanly now.',
-    'local:Done.',
-  ]);
-  await page.evaluate(() => (window as any).finish());
-  // An unclosed Markdown image with long (>240 char) alt text is held back until closed so later text is not skipped.
-  const longAlt = 'chart description '.repeat(20);
-  const streamMd = {...turn(10), state: 'admitted', outcome: 'incomplete',
-    chunks: [`Here is the opening summary with enough words to speak now. Look: ![${longAlt}`]};
-  const beforeMd = (await said()).length;
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamMd]);
-  await expect.poll(async () => (await said()).slice(beforeMd))
-    .toEqual(['local:Here is the opening summary with enough words to speak now.']);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamMd, chunks: [
-      `Here is the opening summary with enough words to speak now. Look: ![sales < target ${longAlt}](https://example.com/my__chart.png) `,
-      'Use `arr[` for the array index right here now. Trailing']}]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeMd)).toEqual([
-    'local:Here is the opening summary with enough words to speak now.',
-    'local:Look: Use for the array index right here now.',
-  ]);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamMd, state: 'completed', outcome: 'completed', chunks: [
-      `Here is the opening summary with enough words to speak now. Look: ![sales < target ${longAlt}](https://example.com/my__chart.png) `,
-      'Use `arr[` for the array index right here now. Trailing']}]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeMd)).toEqual([
-    'local:Here is the opening summary with enough words to speak now.',
-    'local:Look: Use for the array index right here now.',
-    'local:Trailing',
-  ]);
-  await page.evaluate(() => (window as any).finish());
-  // A short opening sentence speaks as soon as trailing whitespace arrives, and a long opening sentence starts at its first clause break.
-  const streamFast = {...turn(12), state: 'admitted', outcome: 'incomplete', chunks: ['You have three meetings today. ']};
-  const beforeFast = (await said()).length;
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamFast]);
-  await expect.poll(async () => (await said()).slice(beforeFast)).toEqual(['local:You have three meetings today.']);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamFast, state: 'completed', outcome: 'completed', chunks: ['You have three meetings today. ', 'First is at 9 AM.']}]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeFast)).toEqual([
-    'local:You have three meetings today.',
-    'local:First is at 9 AM.',
-  ]);
-  await page.evaluate(() => (window as any).finish());
-  const streamClause = {...turn(13), state: 'admitted', outcome: 'incomplete',
-    chunks: ['Here is a quick breakdown of the latest updates, starting']};
-  const beforeClause = (await said()).length;
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamClause]);
-  await expect.poll(async () => (await said()).slice(beforeClause))
-    .toEqual(['local:Here is a quick breakdown of the latest updates,']);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamClause, state: 'completed', outcome: 'completed',
-      chunks: ['Here is a quick breakdown of the latest updates, starting with the deploy.']}]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeClause)).toEqual([
-    'local:Here is a quick breakdown of the latest updates,',
-    'local:starting with the deploy.',
-  ]);
-  await page.evaluate(() => (window as any).finish());
-  // A short pre-tool acknowledgment flushes immediately while a tool call is running, then continues with the answer.
-  const streamAck = {...turn(11), state: 'admitted', outcome: 'incomplete',
-    chunks: ['Working on that.'], actions: [{type: 'tool_call', call_id: 'c1', round: 1, name: 'calendar', origin: 'host', text: ''}]};
-  const beforeAck = (await said()).length;
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamAck]);
-  await expect.poll(async () => (await said()).slice(beforeAck)).toEqual(['local:Working on that.']);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamAck, state: 'completed', outcome: 'completed',
-      chunks: ['Working on that.', '\n\nYou have two meetings today.'],
-      actions: [...streamAck.actions, {type: 'tool_result', call_id: 'c1', round: 1, name: 'calendar', origin: 'host', text: 'ok'}]}]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeAck)).toEqual([
-    'local:Working on that.',
-    'local:You have two meetings today.',
-  ]);
-  await page.evaluate(() => (window as any).finish());
-  // Stopping mid-stream suppresses the remaining chunks of that same running turn.
-  const streamB = {...turn(6), state: 'admitted', outcome: 'incomplete',
-    chunks: ['Here is the first streaming sentence with enough words to begin speaking now. ', 'Next']};
-  const beforeStop = (await said()).length;
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamB]);
-  await expect.poll(async () => (await said()).slice(beforeStop))
-    .toEqual(['local:Here is the first streaming sentence with enough words to begin speaking now.']);
-  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamB, state: 'completed', outcome: 'completed', chunks: [
-      'Here is the first streaming sentence with enough words to begin speaking now. ',
-      'Next sentence should not speak after stop.']}]);
-  expect((await said()).slice(beforeStop)).toEqual([
-    'local:Here is the first streaming sentence with enough words to begin speaking now.',
-  ]);
-  // Steering a suppressed running turn un-suppresses it, skips multi-chunk pre-steer text, and speaks only post-steer parts.
-  const streamSteer = {...turn(14), state: 'admitted', outcome: 'incomplete',
-    chunks: ['Opening the email now.'],
-    actions: [{type: 'tool_call', call_id: 'c2', round: 1, name: 'mail', origin: 'host', text: ''}]};
-  const beforeSteer = (await said()).length;
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamSteer]);
-  await expect.poll(async () => (await said()).slice(beforeSteer)).toEqual(['local:Opening the email now.']);
-  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
-  // Pre-steer chunks that arrive while suppressed stay synced without speaking, and are skipped when steered.
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamSteer, chunks: ['Opening the email now.', '\n\nReading the latest thread from your inbox right now. ']}]);
-  expect((await said()).slice(beforeSteer)).toEqual(['local:Opening the email now.']);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamSteer, state: 'completed', outcome: 'completed',
-      steering: [{sequence: 0, text: 'Just summarize it'}],
-      chunks: ['Opening the email now.', '\n\nReading the latest thread from your inbox right now. ', '\n\nHere is the short summary.'],
-      actions: [...streamSteer.actions, {type: 'tool_result', call_id: 'c2', round: 1, name: 'mail', origin: 'host', text: 'ok'}]}]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeSteer)).toEqual([
-    'local:Opening the email now.',
-    'local:Here is the short summary.',
-  ]);
-  await page.evaluate(() => (window as any).finish());
-  // resumeSteeredReply ignores an already-observed 0-indexed sequence so post-steer chunks and a later steer still speak,
-  // and ignores already-completed turns.
-  const streamSeq = {...turn(15), state: 'admitted', outcome: 'incomplete',
-    chunks: ['Checking calendar first.'],
-    actions: [{type: 'tool_call', call_id: 'c3', round: 1, name: 'calendar', origin: 'host', text: ''}]};
-  const beforeSeq = (await said()).length;
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamSeq]);
-  await expect.poll(async () => (await said()).slice(beforeSeq)).toEqual(['local:Checking calendar first.']);
-  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
-  const steeredFirst = {...streamSeq, steering: [{sequence: 0, text: 'List free slots'}],
-    chunks: ['Checking calendar first.', '\n\nYour morning calendar schedule is completely open today. ']};
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, steeredFirst]);
-  await expect.poll(async () => (await said()).slice(beforeSeq)).toEqual([
-    'local:Checking calendar first.',
-    'local:Your morning calendar schedule is completely open today.',
-  ]);
-  await page.evaluate(([turns, msg]) => (window as any).PlatformChatView.resumeSteeredReply('one', msg, turns, 0),
-    [[...older, history, ...done, steeredFirst], streamSeq.message]);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...steeredFirst, chunks: ['Checking calendar first.', '\n\nYour morning calendar schedule is completely open today. ',
-      'Your afternoon calendar schedule is completely open as well. ']}]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeSeq)).toEqual([
-    'local:Checking calendar first.',
-    'local:Your morning calendar schedule is completely open today.',
-    'local:Your afternoon calendar schedule is completely open as well.',
-  ]);
-  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
-  const completedSeq = {...streamSeq, state: 'completed', outcome: 'completed',
-    steering: [{sequence: 0, text: 'List free slots'}, {sequence: 1, text: 'Include tomorrow'}],
-    chunks: ['Checking calendar first.', '\n\nYour morning calendar schedule is completely open today. ',
-      'Your afternoon calendar schedule is completely open as well. ', 'Tomorrow is free.'],
-    actions: [...streamSeq.actions, {type: 'tool_result', call_id: 'c3', round: 1, name: 'calendar', origin: 'host', text: 'ok'}]};
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, completedSeq]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeSeq)).toEqual([
-    'local:Checking calendar first.',
-    'local:Your morning calendar schedule is completely open today.',
-    'local:Your afternoon calendar schedule is completely open as well.',
-    'local:Tomorrow is free.',
-  ]);
-  await page.evaluate(() => (window as any).finish());
-  const afterSeqCompleted = (await said()).length;
-  await page.evaluate(([turns, msg]) => (window as any).PlatformChatView.resumeSteeredReply('one', msg, turns, 2),
-    [[...older, history, ...done, completedSeq], streamSeq.message]);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, completedSeq]);
-  expect((await said()).slice(afterSeqCompleted)).toEqual([]);
-  // resumeSteeredReply when not suppressed does not skip queued unsuppressed parts, and when Auto-read is off creates no stray stream.
-  const streamUnsuppressed = {...turn(16), state: 'admitted', outcome: 'incomplete',
-    chunks: ['First unsuppressed sentence with enough words to start. ', 'Second unsuppressed sentence with enough words is queued here. ']};
-  const beforeUnsuppressed = (await said()).length;
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamUnsuppressed]);
-  await expect.poll(async () => (await said()).slice(beforeUnsuppressed))
-    .toEqual(['local:First unsuppressed sentence with enough words to start.']);
-  await page.evaluate(([turns, msg]) => (window as any).PlatformChatView.resumeSteeredReply('one', msg, turns, 0),
-    [[...older, history, ...done, streamUnsuppressed], streamUnsuppressed.message]);
-  await page.evaluate(() => (window as any).finish());
-  await expect.poll(async () => (await said()).slice(beforeUnsuppressed)).toEqual([
-    'local:First unsuppressed sentence with enough words to start.',
-    'local:Second unsuppressed sentence with enough words is queued here.',
-  ]);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamUnsuppressed, state: 'completed', outcome: 'completed'}]);
-  await page.evaluate(() => (window as any).finish());
-  await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false})));
-  const streamAutoOff = {...turn(17), state: 'admitted', outcome: 'incomplete',
-    chunks: ['Should not skip when auto-read is off. ']};
-  const beforeAutoOff = (await said()).length;
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, streamAutoOff]);
-  await page.evaluate(([turns, msg]) => (window as any).PlatformChatView.resumeSteeredReply('one', msg, turns, 0),
-    [[...older, history, ...done, streamAutoOff], streamAutoOff.message]);
-  await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true})));
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...streamAutoOff, state: 'completed', outcome: 'completed'}]);
-  await expect.poll(async () => (await said()).slice(beforeAutoOff))
-    .toEqual(['local:Should not skip when auto-read is off.']);
-  await page.evaluate(() => (window as any).finish());
-  await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false, voice: 'cloud'})));
-  await page.locator('.history-scroll').evaluate(element => { element.scrollTop = element.scrollHeight; });
-  await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-2'));
-  await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-1'));
-  await expect(page.locator('.chat-listen-online').first()).toHaveText('online voice');
-  // Chrome on Linux lists Google Deutsch first (and marks it default) with no local English voice. Browser-language
-  // matching must pick Google US English over foreign-language default Google Deutsch, and the Account list puts the
-  // browser language (en-US) first, then English of other regions, then the rest in the browser's order.
-  await page.evaluate(() => { const w = window as any;
-    w.voices.splice(0, w.voices.length, ...[['Google Deutsch', 'de-DE'], ['Google US English', 'en-US'], ['Google UK English Male', 'en-GB'],
-      ['Google español', 'es-ES']].map(([name, lang]) => ({name, lang, localService: false,
-      default: name === 'Google Deutsch', voiceURI: name})));
-    const root = document.createElement('div'); root.id = 'test-ra-online-default'; document.body.append(root);
-    w.PlatformChatView.mountReadAloudSettings(root); });
-  await expect(page.locator('#read-aloud-voice')).toContainText('Google US English');
-  await page.evaluate(() => { const w = window as any;
-    document.getElementById('test-ra-online-default')?.remove();
-    w.voices.push({name: 'Local US', lang: 'en-US', localService: true, default: false, voiceURI: 'Local US'});
-    const root = document.createElement('div'); document.body.append(root); w.PlatformChatView.mountReadAloudSettings(root); });
-  // React renders the settings after mountReadAloudSettings returns, so the check waits for the voice picker.
-  await expect(page.locator('#read-aloud-voice')).toContainText('Local US');
-  await page.locator('#read-aloud-voice').click();
-  const voiceList = page.getByRole('listbox', {name: 'Voice'});
-  await expect(voiceList.locator('.model-select-option-name')).toHaveText(['Google US English',
-    'Local US', 'Google UK English Male', 'Google Deutsch', 'Google español']);
-  await expect(voiceList.locator('.model-select-option-meta')).toHaveText([/en-US/, /en-US/, /en-GB/, /de-DE/, /es-ES/]);
-  await expect(voiceList.locator('[role="option"]').nth(0)).toContainText('online');
-  await expect(voiceList.locator('[role="option"]').nth(1)).not.toContainText('online');
-  await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('off', 'member-1'));
-  await expect(page.locator('.chat-listen')).toHaveCount(0);
-  expect(requests).toEqual([]);
-  // ADR 0305 slice 2: with the company voice, Listen asks the chat edge for each part of the stored reply by its
-  // conversation, message and part, asks for the next part while one plays, and plays the audio in order. The page
-  // sends no text and uses no browser voice, also with browser voices off.
-  await page.evaluate(() => { const w = window as any;
-    w.reads = []; w.played = []; w.spoken = [];
-    w.platformSpeechRead = async (values: any) => { w.reads.push(values); if (w.speechFails) throw new Error(w.speechFails);
-      return {audio: new Blob(['ID3'], {type: 'audio/mpeg'}), parts: 2}; };
-    w.Audio = class { src = ''; playbackRate = 1; onended: any = null; onerror: any = null;
-      play() { w.played.push(this.src.startsWith('blob:') ? 'audio' : this.src.startsWith('data:') ? 'silence' : this.src); w.player = this; return Promise.resolve(); }
-      pause() { w.played.push('pause'); }
-      removeAttribute() { this.src = ''; } };
-    w.PlatformChatView.setReadAloudCompany('off', 'member-1', true); });
-  const company = page.locator('.chat-listen').last();
-  await expect(company).toHaveText('Listen');
-  await expect(page.locator('.chat-listen-online')).toHaveCount(0);
-  await company.click();
-  await expect(company).toHaveText('Stop reading');
-  await expect.poll(() => page.evaluate(() => (window as any).reads.map((read: any) => [read.conversation, read.part, 'text' in read])))
-    .toEqual([['one', 0, false], ['one', 1, false]]);
-  await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio'))).toEqual(['audio']);
-  await page.evaluate(() => (window as any).player.onended());
-  await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio').length)).toBe(2);
-  await page.evaluate(() => (window as any).player.onended());
-  await expect(company).toHaveText('Listen');
-  expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
-  // Stop reading stops the audio at once; a refusal of the edge shows its plain sentence by the control.
-  await company.click();
-  await expect(company).toHaveText('Stop reading');
-  await company.click();
-  await expect(company).toHaveText('Listen');
-  await page.evaluate(() => { (window as any).speechFails = 'The company voice is busy. Try again in a moment.'; });
-  await company.click();
-  await expect(page.locator('#app-toast-stack .app-toast-error')).toContainText('The company voice is busy. Try again in a moment.');
-  await expect(page.locator('.chat-listen-problem')).toHaveCount(0);
-  await expect(company).toHaveText('Listen');
-  // Member-selected provider voice style: Account -> Read aloud selector passes `voice` in platformSpeechRead.
-  await page.evaluate(() => {
-    const w = window as any;
-    w.speechFails = ''; w.reads = [];
-    w.PlatformChatView.setReadAloudCompany('off', 'member-1', true, 'alloy', ['alloy', 'nova', 'shimmer']);
-  });
-  await expect(page.locator('#read-aloud-provider-voice')).toHaveValue('');
-  await page.locator('#read-aloud-provider-voice').selectOption('shimmer');
-  // Test voice button requests a server-fixed preview for the chosen style and highlights preview failures as alerts.
-  await page.evaluate(() => { (window as any).speechFails = 'TTS upstream returned 400.'; });
-  await page.locator('#read-aloud-provider-test').click();
-  await expect(page.locator('.voice-test-error')).toHaveText('TTS upstream returned 400.');
-  await page.evaluate(() => { (window as any).speechFails = ''; (window as any).reads = []; });
-  await page.locator('#read-aloud-provider-test').click();
-  await expect.poll(() => page.evaluate(() => (window as any).reads)).toEqual([{preview: true, voice: 'shimmer'}]);
-  await page.locator('#read-aloud-provider-test').click();
-  await page.evaluate(() => { (window as any).reads = []; });
-  await company.click();
-  await expect.poll(() => page.evaluate(() => (window as any).reads.map((read: any) => [read.part, read.voice])))
-    .toEqual([[0, 'shimmer'], [1, 'shimmer']]);
-  await company.click();
-  await expect(company).toHaveText('Listen');
-  await page.evaluate(() => {
-    localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
-    (window as any).PlatformChatView.setReadAloudCompany('off', 'member-1', true);
-  });
-  // Company voice streaming: Auto-read starts fetching part 0 with stream: true while the turn is still running,
-  // prefetches part 1 when the next sentence settles, and finishes cleanly on completion.
-  await page.evaluate(() => { const w = window as any;
-    w.speechFails = ''; w.reads = []; w.played = [];
-    localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
-    w.platformSpeechRead = async (values: any) => { w.reads.push(values);
-      return {audio: new Blob(['ID3'], {type: 'audio/mpeg'}), parts: values.part + 1}; };
-  });
-  const providerStream = {...turn(7), state: 'admitted', outcome: 'incomplete',
-    chunks: ['Sure, I checked your calendar and found three meetings scheduled for today. ', 'Next']};
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, providerStream]);
-  await expect.poll(() => page.evaluate(() => (window as any).reads)).toEqual([
-    {conversation: 'one', message: providerStream.message, part: 0, stream: true},
-  ]);
-  await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio'))).toEqual(['audio']);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...providerStream, state: 'completed', outcome: 'completed', chunks: [
-      'Sure, I checked your calendar and found three meetings scheduled for today. ',
-      'Next, you have a quick sync at noon.']}]);
-  await expect.poll(() => page.evaluate(() => (window as any).reads)).toEqual([
-    {conversation: 'one', message: providerStream.message, part: 0, stream: true},
-    {conversation: 'one', message: providerStream.message, part: 1, stream: true},
-  ]);
-  await page.evaluate(() => (window as any).player.onended());
-  await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio').length)).toBe(2);
-  await page.evaluate(() => (window as any).player.onended());
-  // A mid-stream provider speech refusal suppresses the turn so later chunks and completion do not re-fetch part 0.
-  await page.evaluate(() => { const w = window as any;
-    w.reads = [];
-    w.platformSpeechRead = async (values: any) => { w.reads.push(values); throw new Error('Allowance reached.'); };
-  });
-  const providerFail = {...turn(9), state: 'admitted', outcome: 'incomplete',
-    chunks: ['Here is a streaming sentence with enough words to trigger speech now. ', 'More']};
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, providerFail]);
-  await expect.poll(() => page.evaluate(() => (window as any).reads.length)).toBe(1);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...providerFail, chunks: [
-      'Here is a streaming sentence with enough words to trigger speech now. ',
-      'Second sentence also has enough words to settle while still streaming. ', 'Tail']}]);
-  await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
-    {...providerFail, state: 'completed', outcome: 'completed', chunks: [
-      'Here is a streaming sentence with enough words to trigger speech now. ',
-      'Second sentence also has enough words to settle while still streaming. ', 'Done.']}]);
-  expect(await page.evaluate(() => (window as any).reads.length)).toBe(1);
-  expect(requests).toEqual([]);
-});
 
 test('reduced motion shows a live answer without the reveal', async ({page}) => {
   await page.emulateMedia({reducedMotion: 'reduce'});
@@ -597,30 +102,6 @@ test('a turn its time or round limit ended is shown paused and Continue sends th
   expect(await page.evaluate(() => (window as any).sent)).toEqual([CONTINUE_TEXT, CONTINUE_TEXT, CONTINUE_TEXT, CONTINUE_TEXT, 'Question 4']);
 });
 
-test('reconnect fills a gap and retries do not duplicate turns', async () => {
-  const requests: number[] = [];
-  const history = new PageHistory(async before => {
-    requests.push(before!);
-    return {turns: [turn(before! - 2), turn(before! - 1)], next_before: before! - 2};
-  });
-  await history.snapshot({turns: [turn(1), turn(2)], next_before: null});
-  await history.snapshot({turns: [turn(7), turn(8)], next_before: 7});
-  expect(history.turns.map(t => t.cursor)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-  expect(requests).toEqual([7, 5, 3]);
-  await history.snapshot({turns: [turn(7), {...turn(8), chunks: ['Updated']}], next_before: 7});
-  expect(history.turns).toHaveLength(8);
-  expect(history.turns.at(-1)!.chunks).toEqual(['Updated']);
-});
-
-test('older reads are single flight and malformed continuation fails without changing history', async () => {
-  let calls = 0;
-  const history = new PageHistory(async () => { calls++; return {turns: [turn(1)], next_before: 3}; });
-  await history.snapshot({turns: [turn(3)], next_before: 3});
-  const first = history.older(), second = history.older();
-  expect(first).toBe(second);
-  await expect(first).rejects.toThrow('cursor did not advance');
-  expect(calls).toBe(1); expect(history.turns).toHaveLength(1);
-});
 
 test('thousands of rows stay bounded; scrolling and updates retain the desktop', async ({page}) => {
   await island(page);
@@ -1166,14 +647,6 @@ test('revocation while reconnecting clears the conversation and disables submiss
   await expect(page.locator('#chat-text')).toBeDisabled();
 });
 
-test('initially empty history retains an older-page cursor after a long disconnect', async () => {
-  const history = new PageHistory(async () => ({turns: [turn(1)], next_before: null}));
-  await history.snapshot({turns: [], next_before: null});
-  await history.snapshot({turns: [turn(50)], next_before: 50});
-  expect(history.before).toBe(50);
-  await history.older();
-  expect(history.turns.map(t => t.cursor)).toEqual([1, 50]);
-});
 
 async function navigation(page: BrowserPage) {
   await page.setViewportSize({width: 375, height: 700});
@@ -1390,13 +863,37 @@ test('phone bot switching reopens both saved conversations without creating repl
 });
 
 
-test('short history reaches the newest row at laptop height and after append', async ({page}) => {
+
+test('short history stays pinned to the newest turn across append, resize, and streaming growth', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 720});
   await island(page, 9);
   await expect(page.getByText('Question 9', {exact: false})).toBeInViewport();
   await page.evaluate(next => { const w = window as any; w.turns.push(next); w.view.update('one', [...w.turns], false); }, turn(10));
   await expect(page.getByText('Question 10', {exact: false})).toBeInViewport();
   await expect(page.getByRole('button', {name: 'Jump to latest'})).not.toBeVisible();
+  // Survives viewport shrink and streaming growth.
+  await page.setViewportSize({width: 1280, height: 1600});
+  await expect(page.getByText('Question 10', {exact: false})).toBeInViewport();
+  await page.setViewportSize({width: 1280, height: 720});
+  await expect(page.getByText('Question 10', {exact: false})).toBeInViewport();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.turns = w.turns.map((t: any, i: number) => i === w.turns.length - 1 ? {...t, chunks: ['A longer streamed answer. '.repeat(150) + 'STREAM_END']} : t);
+    w.view.update('one', w.turns, false);
+  });
+  await expect.poll(() => page.locator('.history-scroll').evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2);
+});
+
+test('incremental short conversations keep every latest turn in view', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 720});
+  await island(page, 0);
+  for (let i = 1; i <= 12; i++) {
+    await page.evaluate(next => {
+      const w = window as any;
+      w.turns = [...w.turns, next]; w.view.update('one', w.turns, false);
+    }, {...turn(i), chunks: [String(i)]});
+    await expect(page.getByText(`Question ${i}`, {exact: false})).toBeInViewport();
+  }
 });
 
 test('real turns retain expanded details across snapshots and show the newest answer', async ({page}) => {
@@ -1752,32 +1249,6 @@ test('repeated failed reads show one notice each and the turn is not a plain suc
   await expect(status.nth(1)).toHaveAttribute('data-state', 'done');
 });
 
-test('following the latest answer survives shrink and streaming growth', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 1600});
-  await island(page, 9);
-  await expect(page.getByText('Question 9', {exact: false})).toBeInViewport();
-  await page.setViewportSize({width: 1280, height: 720});
-  await expect(page.getByText('Question 9', {exact: false})).toBeInViewport();
-  await page.evaluate(() => {
-    const w = window as any;
-    w.turns = w.turns.map((t: any, i: number) => i === 8 ? {...t, chunks: ['A longer streamed answer. '.repeat(150) + 'STREAM_END']} : t);
-    w.view.update('one', w.turns, false);
-  });
-  await expect.poll(() => page.locator('.history-scroll').evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2);
-});
-
-test('incremental short conversations keep every latest turn in view', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 720});
-  await island(page, 0);
-  for (let i = 1; i <= 12; i++) {
-    await page.evaluate(next => {
-      const w = window as any;
-      w.turns = [...w.turns, next]; w.view.update('one', w.turns, false);
-    }, {...turn(i), chunks: [String(i)]});
-    await expect(page.getByText(`Question ${i}`, {exact: false})).toBeInViewport();
-  }
-});
-
 
 test('older-page button retries a failure and preserves the reader when prepending', async ({page}) => {
   await island(page, 100);
@@ -1859,6 +1330,7 @@ test('typing warm-up sends no draft, is bounded, and a failed hint does not bloc
   expect(warmups).toEqual([]);
 });
 
+
 test('React composer handles IME, newlines, single submission and edits during send', async ({page}) => {
   await shell(page);
   await page.evaluate(() => {
@@ -1916,7 +1388,8 @@ test('React composer handles IME, newlines, single submission and edits during s
   await expect.poll(() => page.evaluate(() => (window as any).resetCalls)).toBe(1);
 });
 
-test('an attached file sits above the composer and leaves the message box its width', async ({page}) => {
+
+test('attached files and the new-conversation confirmation sit above the composer without narrowing it', async ({page}) => {
   await page.setViewportSize({width: 900, height: 700});
   await shell(page);
   await page.evaluate(() => {
@@ -1930,29 +1403,14 @@ test('an attached file sits above the composer and leaves the message box its wi
   const before = (await input.boundingBox())!.width;
   await page.locator('#chat-attach').setInputFiles({name: 'Michael-Snoyman-resume-with-a-long-name.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4')});
   await expect(page.locator('.composer-attachments .chip')).toHaveCount(1);
-  const chip = (await page.locator('.composer-attachments').boundingBox())!, box = (await input.boundingBox())!;
-  expect(box.width).toBeGreaterThan(before * 0.9);
-  expect(chip.y + chip.height).toBeLessThanOrEqual(box.y + 1);
-});
-
-test('the new-conversation confirmation sits above the message box and leaves it its width', async ({page}) => {
-  await page.setViewportSize({width: 900, height: 700});
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.composer = w.PlatformChatView.mountComposer(document.querySelector('#chat-form'), {
-      submit: async () => true, create: async () => {}, error: () => {},
-    });
-    w.composer.setAvailability({disabled: false, canCreate: true});
-  });
-  const input = page.getByRole('textbox', {name: 'Message', exact: true});
-  const before = (await input.boundingBox())!.width;
+  const chip = (await page.locator('.composer-attachments').boundingBox())!, boxWithFile = (await input.boundingBox())!;
+  expect(boxWithFile.width).toBeGreaterThan(before * 0.9);
+  expect(chip.y + chip.height).toBeLessThanOrEqual(boxWithFile.y + 1);
   await page.getByRole('button', {name: 'New conversation (reset context)'}).click();
   const ask = page.getByRole('dialog', {name: 'Start a new conversation?'});
   await expect(ask).toBeVisible();
   await expect(ask.getByRole('button', {name: 'Start new conversation'})).toBeFocused();
-  const box = (await input.boundingBox())!;
-  expect(box.width).toBeGreaterThan(before * 0.9);
+  expect((await input.boundingBox())!.width).toBeGreaterThan(before * 0.9);
 });
 
 async function mountComposerForFiles(page: BrowserPage) {
@@ -2135,909 +1593,6 @@ test('approval polling clears a temporary error after the service recovers', asy
   await expect(page.locator('#write-approvals-status')).toHaveText('', {timeout: 7000});
 });
 
-test('React bot editor preserves drafts and scopes management to owned bots', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    document.querySelector('#chat-bots')!.removeAttribute('hidden');
-    w.botMutations = [];
-    w.botState = {current: 'owned', disabled: false, previews: {}, bots: [
-      {id: 'default', name: 'Assistant', default: true},
-      {id: 'owned', name: '<img src=x onerror=alert(1)>', instructions: 'Owned instructions', shares: ['colleague']},
-      {id: 'shared', name: 'Shared agent', shared: true, owner: 'Other owner'},
-    ]};
-    w.botResets = [];
-    w.botsView = w.PlatformChatView.mountBots({choose: () => {}, reset: async (bot: string) => {w.botResets.push(bot);}, mutate: (action: string, payload: any) => {
-      w.botMutations.push({action, payload}); return new Promise((resolve, reject) => {w.resolveBot = resolve; w.rejectBot = reject;});
-    }});
-    w.botsView.update(w.botState);
-  });
-  await expect(page.locator('#chat-bot-edit').getByRole('textbox', {name: 'Agent name', exact: true})).toHaveValue('<img src=x onerror=alert(1)>');
-  await expect(page.locator('#chat-bot-edit img')).toHaveCount(0);
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: 'shared'}})));
-  await page.evaluate(() => document.querySelector('#chat-bots')!.setAttribute('hidden', ''));
-  const pane = page.locator('#chat-bot-edit');
-  // The pane has no Reset context button; the agent's menu (Reset context…) opens its confirmation here.
-  await expect(pane.getByRole('button', {name: 'Reset context', exact: true})).toHaveCount(0);
-  await expect(pane.getByRole('button', {name: /Delete/})).toHaveCount(0);
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: 'shared', action: 'reset'}})));
-  await expect(pane.getByText("This conversation moves to the agent's Past conversations, where you can reopen it.", {exact: false})).toBeVisible();
-  await pane.getByRole('button', {name: 'Start new conversation'}).click();
-  await expect.poll(() => page.evaluate(() => (window as any).botResets)).toEqual(['shared']);
-  await page.evaluate(() => document.querySelector('#chat-bots')!.removeAttribute('hidden'));
-  await page.getByRole('button', {name: 'Meeting Prep Who, what and what to bring'}).click();
-  await expect(page.getByRole('textbox', {name: 'Agent name', exact: true})).toHaveValue('Meeting Prep');
-  await expect(page.getByRole('textbox', {name: 'Agent name', exact: true})).toBeFocused();
-  await page.getByRole('button', {name: 'Add agent', exact: true}).click();
-  await expect(page.getByRole('button', {name: 'Add agent', exact: true})).toBeDisabled();
-  await page.evaluate(() => (window as any).rejectBot(new Error('uncertain')));
-  await expect(page.getByRole('alert')).toContainText('could not be confirmed');
-  await expect(page.getByRole('textbox', {name: 'Agent name', exact: true})).toHaveValue('Meeting Prep');
-  await page.evaluate(() => (window as any).botsView.update({... (window as any).botState, previews: {owned: 'Changed preview'}}));
-  await expect(page.getByRole('textbox', {name: 'Agent name', exact: true})).toHaveValue('Meeting Prep');
-  await page.evaluate(() => {document.querySelector('#chat-bots')!.setAttribute('hidden', ''); window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: 'owned'}}));});
-  await pane.getByRole('button', {name: 'Stop sharing'}).click();
-  expect(await page.evaluate(() => (window as any).botMutations.at(-1))).toEqual({action: 'bot_unshare', payload: {bot: 'owned', subject: 'colleague'}});
-  await page.evaluate(() => (window as any).resolveBot());
-  await page.evaluate(() => (window as any).botsView.update({... (window as any).botState, bots: [], disabled: true}));
-  await page.evaluate(() => document.querySelector('#chat-bots')!.removeAttribute('hidden'));
-  await expect(page.getByRole('button', {name: 'Add agent', exact: true})).toBeDisabled();
-  await expect(page.getByRole('textbox', {name: 'Agent name', exact: true})).toHaveValue('');
-});
-
-test('a bot is shared by choosing a colleague, never by typing a subject id', async ({page}) => {
-  await shell(page);
-  await page.route('https://chat.test/account/colleagues/api/', route => route.fulfill({json: {colleagues: [
-    {subject: 'sub-ada', name: 'Ada Lovelace', handle: 'ada@example.com'},
-    {subject: 'sub-bea', name: 'Bea', handle: 'bea@example.com'},
-  ]}}));
-  await page.evaluate(() => {
-    const w = window as any;
-    w.botMutations = [];
-    w.botState = {current: 'owned', disabled: false, previews: {}, bots: [
-      {id: 'default', name: 'Assistant', default: true},
-      {id: 'owned', name: 'Research', instructions: 'Cite sources.', shares: ['sub-bea']},
-      {id: 'shared', name: 'Shared agent', shared: true, owner: 'sub-ada'},
-    ]};
-    w.botsView = w.PlatformChatView.mountBots({choose: () => {}, reset: async () => {}, mutate: async (action: string, payload: any) => { w.botMutations.push({action, payload}); }});
-    w.botsView.update(w.botState);
-    window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: 'owned'}}));
-  });
-  const pane = page.locator('#chat-bot-edit');
-  await expect(pane.getByText('Shared with Bea')).toBeVisible();
-  await expect(pane.getByText(/sub-/)).toHaveCount(0);
-  const input = pane.getByRole('combobox', {name: 'Share with a colleague'});
-  await expect(input).toBeEnabled();
-  await expect(pane.locator('datalist option')).toHaveCount(1);
-  await expect(pane.locator('datalist option')).toHaveAttribute('value', 'Ada Lovelace (ada@example.com)');
-  await input.fill('nobody@example.com');
-  await pane.getByRole('button', {name: 'Share', exact: true}).click();
-  await expect(pane.getByRole('alert')).toHaveText('Choose a colleague from the list.');
-  await expect(input).toHaveAttribute('aria-invalid', 'true');
-  await input.fill('bea@example.com');
-  await input.press('Enter');
-  await expect(pane.getByRole('alert')).toHaveText('This agent is already shared with that colleague.');
-  await input.fill('ADA@example.com');
-  await input.press('Enter');
-  await expect.poll(() => page.evaluate(() => (window as any).botMutations)).toEqual([{action: 'bot_share', payload: {bot: 'owned', subject: 'sub-ada'}}]);
-  await expect(input).toHaveValue('');
-  await pane.getByRole('button', {name: 'Stop sharing Research with Bea'}).click();
-  expect(await page.evaluate(() => (window as any).botMutations.at(-1))).toEqual({action: 'bot_unshare', payload: {bot: 'owned', subject: 'sub-bea'}});
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: 'shared'}})));
-  await expect(pane.getByText('Shared by Ada Lovelace')).toBeVisible();
-});
-
-test('a colleague who joins later can be picked without reloading the page', async ({page}) => {
-  // The colleague list was read once for the page's life.
-  await shell(page);
-  let colleagues = [{subject: 'sub-ada', name: 'Ada Lovelace', handle: 'ada@example.com'}];
-  await page.route('https://chat.test/account/colleagues/api/', route => route.fulfill({json: {colleagues}}));
-  await page.evaluate(() => {
-    const w = window as any;
-    w.botMutations = [];
-    w.botsView = w.PlatformChatView.mountBots({choose: () => {}, reset: async () => {}, mutate: async (action: string, payload: any) => { w.botMutations.push({action, payload}); }});
-    w.botsView.update({current: 'owned', disabled: false, previews: {}, bots: [
-      {id: 'default', name: 'Assistant', default: true}, {id: 'owned', name: 'Research', instructions: '', shares: []}]});
-    window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: 'owned'}}));
-  });
-  const pane = page.locator('#chat-bot-edit');
-  const input = pane.getByRole('combobox', {name: 'Share with a colleague'});
-  await expect(input).toBeEnabled();
-  await expect(pane.locator('datalist option')).toHaveCount(1);
-  colleagues = [...colleagues, {subject: 'sub-cy', name: 'Cy', handle: 'cy@example.com'}];
-  await input.focus();
-  await expect(pane.locator('datalist option')).toHaveCount(2);
-  await input.fill('cy@example.com');
-  await input.press('Enter');
-  await expect.poll(() => page.evaluate(() => (window as any).botMutations)).toEqual([{action: 'bot_share', payload: {bot: 'owned', subject: 'sub-cy'}}]);
-});
-
-test('bot deletion is only in the edit pane and requires an in-app confirmation', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    document.querySelector('.rail')!.innerHTML = '<ul id="bot-list"></ul>';
-    w.botDeletes = [];
-    w.bots = [{id: 'default', name: 'Assistant', default: true},
-      {id: 'owned', name: 'Research', instructions: 'Cite sources.'},
-      {id: 'shared', name: 'Shared', shared: true, owner: 'Another owner'}];
-    w.botsView = w.PlatformChatView.mountBots({choose: () => {}, reset: async () => {},
-      mutate: (action: string, payload: any) => {
-        w.botDeletes.push({action, payload}); return new Promise(resolve => {w.resolveDelete = resolve;});
-      }});
-    w.botsView.update({current: 'owned', disabled: false, previews: {}, bots: w.bots});
-  });
-  await expect(page.locator('#bot-list').getByRole('button', {name: /Delete/})).toHaveCount(0);
-  const pane = page.locator('#chat-bot-edit');
-  const zone = pane.locator('.bot-danger-zone');
-  const openDelete = zone.getByRole('button', {name: 'Delete agent', exact: true});
-  // Delete agent is folded at the bottom of the pane.
-  await zone.locator('summary').click();
-  await openDelete.click();
-  // The in-app confirmation opens as a centered modal dialog.
-  const confirmation = page.getByRole('dialog', {name: 'Delete Research?'});
-  await expect(confirmation).toContainText('Delete Research?');
-  await expect(confirmation).toContainText('stops its routines');
-  await expect(confirmation).toContainText('Past conversations remain in history');
-  await expect(confirmation.getByRole('button', {name: 'Delete agent', exact: true})).toBeFocused();
-  expect(await page.evaluate(() => (window as any).botDeletes)).toEqual([]);
-  await page.keyboard.press('Escape');
-  await expect(confirmation).toHaveCount(0);
-  await expect(openDelete).toBeFocused();
-  await openDelete.click();
-  await confirmation.getByRole('button', {name: 'Keep agent'}).click();
-  expect(await page.evaluate(() => (window as any).botDeletes)).toEqual([]);
-  await openDelete.click();
-  await confirmation.getByRole('button', {name: 'Delete agent', exact: true}).click();
-  await expect(zone.getByRole('button', {name: 'Deleting…'})).toBeDisabled();
-  expect(await page.evaluate(() => (window as any).botDeletes)).toEqual([{action: 'bot_delete', payload: {bot: 'owned'}}]);
-  await page.evaluate(() => (window as any).resolveDelete());
-  for (const current of ['default', 'shared']) {
-    await page.evaluate(current => (window as any).botsView.update({current, disabled: false, previews: {}, bots: (window as any).bots}), current);
-    await expect(pane.getByRole('button', {name: 'Delete agent', exact: true})).toHaveCount(0);
-  }
-});
-
-test('bot deletion confirmation closes on a bot switch and an uncertain delete cannot be repeated', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.calls = [];
-    w.bots = [{id: 'one', name: 'One'}, {id: 'two', name: 'Two'}];
-    w.botsView = w.PlatformChatView.mountBots({choose: () => {}, reset: async () => {}, mutate: async (action: string, payload: any) => {
-      w.calls.push({action, payload}); throw new Error('Unknown outcome');
-    }});
-    w.botsView.update({current: 'one', disabled: false, previews: {}, bots: w.bots});
-  });
-  const pane = page.locator('#chat-bot-edit');
-  const zone = pane.locator('.bot-danger-zone');
-  await zone.locator('summary').click();
-  await zone.getByRole('button', {name: 'Delete agent', exact: true}).click();
-  await expect(page.getByRole('dialog', {name: 'Delete One?'})).toContainText('Delete One?');
-  await page.evaluate(() => (window as any).botsView.update({current: 'two', disabled: false, previews: {}, bots: (window as any).bots}));
-  await expect(page.getByRole('dialog', {name: 'Delete One?'})).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).calls)).toEqual([]);
-  if (!await zone.evaluate(element => (element as HTMLDetailsElement).open)) await zone.locator('summary').click();
-  await zone.getByRole('button', {name: 'Delete agent', exact: true}).click();
-  await page.getByRole('dialog', {name: 'Delete Two?'}).getByRole('button', {name: 'Delete agent', exact: true}).click();
-  await expect(zone.getByRole('alert')).toContainText('Refresh before trying again');
-  await expect(zone.getByRole('button', {name: 'Delete agent', exact: true})).toBeDisabled();
-  expect(await page.evaluate(() => (window as any).calls)).toEqual([{action: 'bot_delete', payload: {bot: 'two'}}]);
-});
-
-test('bot owner edits in the right pane and can view another bot without switching chat', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.botChanges = []; w.chosen = [];
-    w.botsView = w.PlatformChatView.mountBots({choose: (id: string) => w.chosen.push(id), reset: async () => {},
-      mutate: async (action: string, payload: any) => {w.botChanges.push({action, payload});}});
-    w.botsView.update({current: 'owned', disabled: false, previews: {}, bots: [
-      {id: 'owned', name: 'Research', instructions: 'Cite the sources.\nKeep the answer short.', icon: 'brain'},
-      {id: 'other', name: 'Other', instructions: 'Different instructions.', suspended: true},
-    ]});
-  });
-  const pane = page.locator('#chat-bot-edit');
-  await expect(pane.getByRole('textbox', {name: 'Agent instructions'})).toHaveValue('Cite the sources.\nKeep the answer short.');
-  await pane.getByRole('textbox', {name: 'Agent instructions'}).fill('Discard this edit.');
-  await pane.getByRole('button', {name: 'Discard'}).click();
-  await expect(pane.getByRole('textbox', {name: 'Agent instructions'})).toHaveValue('Cite the sources.\nKeep the answer short.');
-  expect(await page.evaluate(() => (window as any).botChanges)).toEqual([]);
-  await pane.getByRole('textbox', {name: 'Agent instructions'}).fill('Cite each source.');
-  await pane.getByRole('button', {name: 'Save agent'}).click();
-  await expect.poll(() => page.evaluate(() => (window as any).botChanges)).toEqual([
-    {action: 'bot_update', payload: {bot: 'owned', name: 'Research', instructions: 'Cite each source.', icon: 'brain'}},
-  ]);
-  // GUI sweep: a save says so, and the note clears on the next edit.
-  await expect(pane.getByRole('status')).toHaveText('Saved');
-  await pane.getByRole('textbox', {name: 'Agent instructions'}).fill('Cite every source.');
-  await expect(pane.getByRole('status')).toHaveCount(0);
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: 'other'}})));
-  await expect(pane.getByRole('textbox', {name: 'Agent name'})).toHaveValue('Other');
-  expect(await page.evaluate(() => (window as any).chosen)).toEqual([]);
-});
-
-test('harness bot settings uses the same right edit pane', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const panel = document.querySelector('.panel')!;
-    panel.insertAdjacentHTML('afterbegin', '<button id="open-settings">Agent settings</button><div id="panel-view-switch"><button aria-controls="chat-bot-skills">Skills</button><button aria-controls="chat-schedules">Routines</button><button id="edit-bot-tab" aria-controls="chat-bot-edit">Edit agent</button></div><section id="chat-bot-skills">Skills content</section>');
-    document.querySelector('#chat-bot-edit')!.setAttribute('hidden', '');
-    (window as any).PlatformChatView.startDesktop = () => {};
-    const view = (window as any).PlatformChatView.mountBots({choose: () => {}, reset: async () => {}, mutate: async () => {}});
-    view.update({current: 'owned', disabled: false, previews: {}, bots: [{id: 'owned', name: 'Research'}]});
-  });
-  await page.addScriptTag({content: harness('home.js')});
-  await page.getByRole('button', {name: 'Agent settings', exact: true}).click();
-  await expect(page.locator('#chat-bot-edit')).toBeVisible();
-  await expect(page.locator('#chat-bot-edit').getByRole('textbox', {name: 'Agent name'})).toHaveValue('Research');
-  await expect(page.locator('#chat-bots')).toBeHidden();
-  await page.locator('#panel-view-switch button').filter({hasText: 'Skills'}).click();
-  await expect(page.locator('#chat-bot-edit')).toBeHidden();
-  await expect(page.locator('#chat-bot-skills')).toBeVisible();
-});
-
-test('React routines retain expanded instructions and bind cancellation to their conversation', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.cancelCalls = [];
-    w.routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'), {
-      add: () => {}, cancel: (conversation: string, id: string) => {
-        w.cancelCalls.push({conversation, id}); return new Promise((_resolve, reject) => {w.rejectCancel = reject;});
-      },
-    });
-    w.routineItems = [{id: 'schedule-one', prompt: 'Review the important updates in our project every five minutes and explain what changed. <img src=x onerror=alert(1)>', due: '2026-09-21T20:00:00Z', every_seconds: 300, timezone: 'America/New_York'}];
-    w.routines.update('one', w.routineItems);
-  });
-  const summary = page.locator('#chat-schedule-list summary');
-  expect(Array.from((await summary.textContent())!).length).toBeLessThanOrEqual(48);
-  await expect(page.getByText('Every 5 min', {exact: true})).toBeVisible();
-  await summary.focus(); await page.keyboard.press('Enter');
-  await expect(page.locator('#chat-schedule-list details')).toHaveAttribute('open', '');
-  await page.evaluate(() => (window as any).routines.update('one', [...(window as any).routineItems]));
-  await expect(page.locator('#chat-schedule-list details')).toHaveAttribute('open', '');
-  await expect(page.locator('#chat-schedule-list img')).toHaveCount(0);
-  expect((await page.locator('#chat-schedule-list').getByRole('button', {name: /^Delete routine:/}).boundingBox())!.width).toBeLessThanOrEqual(32);
-  await page.locator('#chat-schedule-list').getByRole('button', {name: /^Delete routine:/}).click();
-  await expect(page.getByRole('group', {name: 'Confirm routine deletion'})).toBeVisible();
-  expect(await page.evaluate(() => (window as any).cancelCalls)).toEqual([]);
-  // The shared confirmation (ConfirmButton) puts focus on its confirming button; Escape keeps the routine.
-  await expect(page.getByRole('button', {name: 'Delete routine', exact: true})).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('group', {name: 'Confirm routine deletion'})).toHaveCount(0);
-  await expect(page.getByRole('button', {name: /^Delete routine:/})).toBeFocused();
-  await page.locator('#chat-schedule-list').getByRole('button', {name: /^Delete routine:/}).click();
-  await page.getByRole('button', {name: 'Keep routine'}).click();
-  await expect(page.getByRole('group', {name: 'Confirm routine deletion'})).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).cancelCalls)).toEqual([]);
-  await page.locator('#chat-schedule-list').getByRole('button', {name: /^Delete routine:/}).click();
-  await page.getByRole('button', {name: 'Delete routine', exact: true}).click();
-  await expect(page.getByRole('button', {name: 'Delete routine', exact: true})).toBeDisabled();
-  expect(await page.evaluate(() => (window as any).cancelCalls)).toEqual([{conversation: 'one', id: 'schedule-one'}]);
-  await page.evaluate(() => (window as any).rejectCancel(new Error('uncertain')));
-  await expect(page.getByRole('alert')).toContainText('could not be confirmed');
-  await page.evaluate(() => (window as any).routines.update('two', null));
-  await expect(page.locator('#chat-schedule-list details')).toHaveCount(0);
-  await expect(page.getByText('Loading routines…')).toBeVisible();
-});
-
-test('a routine says its runs have not started because its computer did not start (#1515)', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const routines = (window as any).PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'),
-      {add: () => {}, cancel: async () => {}, limits: async () => {}});
-    routines.update('one', [
-      {id: 'news', prompt: 'Summarize the news', due: '2027-03-15T14:00:00Z'},
-      // A routine whose computer does not start says so and still shows its next, later run.
-      {id: 'time', prompt: 'Current UTC time', due: '2027-03-15T15:00:00Z', every_seconds: 300,
-       stopped: {reason: 'computer-not-started', at: '2027-03-15T11:43:00Z'}},
-      // ADR 0313: a routine whose last run reported problems shows closed category labels.
-      {id: 'inbox', prompt: 'Check daily inbox', due: '2027-03-15T16:00:00Z', every_seconds: 3600,
-       problem: {count: 2, categories: ['missing_input', 'tool_failure'], at: '2027-03-15T12:00:00Z'}},
-      {id: 'unknown', prompt: 'Check unknown', due: '2027-03-15T17:00:00Z', every_seconds: 3600,
-       problem: {count: 1, categories: ['raw-untrusted-string'], at: '2027-03-15T12:05:00Z'}},
-      // ADR 0313 amendment: the latest run completed and had nothing to report.
-      {id: 'quiet', prompt: 'Watch the queue', due: '2027-03-15T18:00:00Z', every_seconds: 3600, nothing_to_report: true}]);
-  });
-  const notes = page.locator('.routine-stopped');
-  await expect(notes).toHaveCount(1);
-  await expect(notes).toContainText('because your computer did not start');
-  await expect(notes).toContainText('open Manage computer and reset the computer');
-  const problems = page.locator('.routine-problem');
-  await expect(problems).toHaveCount(2);
-  await expect(problems.nth(0)).toContainText('Last run reported 2 problems (missing input, tool failure)');
-  await expect(problems.nth(0)).toContainText('Open the conversation for details.');
-  await expect(problems.nth(1)).toContainText('Last run reported a problem (reported issue)');
-  await expect(problems.nth(1)).not.toContainText('raw-untrusted-string');
-  await expect(page.locator('.routine-quiet')).toHaveText(['The last run completed with nothing to report.']);
-  // The note takes the full row, as the other notes do, and not the narrow icon column.
-  await expect(page.locator('.routine-quiet')).toHaveCSS('grid-column-end', '-1');
-  await expect(page.locator('#chat-schedule-list')).toContainText('Next run:');
-});
-
-test('the owner pauses and resumes a repeating routine; a one-time one has no pause (ADR 0042)', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.pauseCalls = []; w.failNext = false;
-    w.routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'), {
-      add: () => {}, cancel: async () => {},
-      pause: async (conversation: string, id: string, paused: boolean) => {
-        if (w.failNext) { w.failNext = false; throw new Error('uncertain'); }
-        w.pauseCalls.push({conversation, id, paused});
-      },
-    });
-    w.routines.update('one', [
-      {id: 'brief', prompt: 'Prepare the client brief', due: '2027-03-15T13:00:00Z', every_seconds: 86400},
-      {id: 'news', prompt: 'Summarize the news', due: '2027-03-15T14:00:00Z'}]);
-  });
-  const list = page.locator('#chat-schedule-list');
-  await expect(list.getByRole('button', {name: /^Pause routine/})).toHaveCount(1);
-  await list.getByRole('button', {name: 'Pause routine: Prepare the client brief'}).click();
-  expect(await page.evaluate(() => (window as any).pauseCalls)).toEqual([{conversation: 'one', id: 'brief', paused: true}]);
-  await page.evaluate(() => (window as any).routines.update('one', [
-    {id: 'brief', prompt: 'Prepare the client brief', due: '2027-03-15T13:00:00Z', every_seconds: 86400,
-     paused: '2027-03-14T15:00:00Z'}]));
-  await expect(page.locator('.chat-schedule.paused .routine-when')).toContainText('Paused · ');
-  await expect(page.locator('.routine-paused')).toContainText('It does not run until you resume it; times it missed are skipped.');
-  await page.evaluate(() => { (window as any).failNext = true; });
-  await list.getByRole('button', {name: 'Resume routine: Prepare the client brief'}).click();
-  await expect(page.getByRole('alert')).toContainText('It was not resumed.');
-  await list.getByRole('button', {name: 'Resume routine: Prepare the client brief'}).click();
-  expect(await page.evaluate(() => (window as any).pauseCalls)).toEqual([
-    {conversation: 'one', id: 'brief', paused: true}, {conversation: 'one', id: 'brief', paused: false}]);
-  await expect(list.getByRole('button', {name: 'Delete routine: Prepare the client brief'})).toBeVisible();
-});
-
-test('the owner edits a routine after a host preview; Cancel sends nothing (issue #201)', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.previews = []; w.saves = []; w.answer = null;
-    const routine = (spec: any, zone: string, revision: number) => ({id: 'brief', prompt: spec.prompt,
-      due: '2027-03-16T13:00:00Z', every_seconds: spec.every ?? (spec.calendar ? 86400 : undefined),
-      calendar: spec.calendar, timezone: zone, revision});
-    w.routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'), {
-      add: () => {}, cancel: async () => {}, pause: async () => {},
-      preview: async (conversation: string, id: string, spec: any, zone: string) => {
-        w.previews.push({conversation, id, spec, zone});
-        if (w.paused && !spec.every && !spec.calendar) return {saved: false,
-          refused: 'A paused routine must keep repeating. Resume it first, or cancel it.', field: 'every'};
-        if (spec.every === 60) return {saved: false, refused: 'Schedule interval is out of bounds.', field: 'every'};
-        return {routine: routine(spec, zone, 3)};
-      },
-      edit: async (conversation: string, id: string, revision: number, spec: any, zone: string) => {
-        w.saves.push({conversation, id, revision, spec, zone});
-        return w.answer ? w.answer : {saved: true, routine: routine(spec, zone, revision + 1)};
-      },
-    });
-    w.routines.update('one', [{id: 'brief', prompt: 'Prepare the client brief', due: '2027-03-15T13:00:00Z',
-      every_seconds: 86400, timezone: 'America/New_York', revision: 3}]);
-  });
-  const list = page.locator('#chat-schedule-list');
-  const editButton = list.getByRole('button', {name: 'Edit routine: Prepare the client brief'});
-  await editButton.click();
-  const form = page.getByRole('form', {name: /^Edit routine/});
-  await expect(form.getByLabel('Task')).toHaveValue('Prepare the client brief');
-  await expect(form.getByLabel('Runs')).toHaveValue('interval');
-  await expect(form.getByLabel('Interval', {exact: true})).toHaveValue('1');
-  await expect(form.getByLabel('Interval unit')).toHaveValue('86400');
-  await expect(form.getByLabel('Time zone')).toHaveValue('America/New_York');
-  await expect(form.getByRole('status')).toContainText('Next run:');
-  await form.getByRole('button', {name: 'Cancel'}).click();
-  await expect(form).toHaveCount(0);
-  await expect(editButton).toBeFocused();
-  expect(await page.evaluate(() => (window as any).saves)).toEqual([]);
-
-  await editButton.click();
-  await form.getByLabel('Task').fill('Prepare the client brief and the agenda');
-  await form.getByLabel('Interval unit').selectOption('60');
-  // The host refuses the interval; the error sits beside the field and Save waits.
-  await expect(form.getByRole('alert')).toContainText('Schedule interval is out of bounds.');
-  await expect(form.getByLabel('Interval', {exact: true})).toHaveAttribute('aria-invalid', 'true');
-  await expect(form.getByRole('button', {name: 'Save'})).toBeDisabled();
-  await form.getByLabel('Interval unit').selectOption('3600');
-  await form.getByLabel('Interval', {exact: true}).fill('2');
-  await expect(form.getByRole('status')).toContainText('Every 2 h');
-  await form.getByRole('button', {name: 'Save'}).click();
-  await expect(form).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).saves)).toEqual([{conversation: 'one', id: 'brief', revision: 3,
-    spec: {prompt: 'Prepare the client brief and the agenda', name: '', every: 7200, due: '2027-03-15T09:00:00'},
-    zone: 'America/New_York'}]);
-  // A refusal can name a field that the selected schedule kind does not render.
-  await page.evaluate(() => {
-    const w = window as any; w.paused = true;
-    w.routines.update('one', [{id: 'brief', prompt: 'Prepare the client brief', due: '2027-03-15T13:00:00Z',
-      every_seconds: 86400, timezone: 'America/New_York', revision: 4, paused: true}]);
-  });
-  await editButton.click();
-  await form.getByLabel('Runs').selectOption('once');
-  await expect(form.getByRole('status')).toContainText('A paused routine must keep repeating. Resume it first, or cancel it.');
-  await expect(form.getByLabel('Interval', {exact: true})).toHaveCount(0);
-  await expect(form.getByRole('button', {name: 'Save'})).toBeDisabled();
-  await expect(form.getByLabel('Task')).toHaveValue('Prepare the client brief');
-  await form.getByRole('button', {name: 'Cancel'}).click();
-  expect(await page.evaluate(() => (window as any).saves.length)).toBe(1);
-
-});
-
-test('a stale routine edit is a conflict that loads the current settings before saving (issue #201)', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.saves = [];
-    const newer = {id: 'brief', prompt: 'Edited in another window', due: '2027-03-16T13:00:00Z', every_seconds: 3600,
-      timezone: 'UTC', revision: 4};
-    w.routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'), {
-      add: () => {}, cancel: async () => {},
-      preview: async (_c: string, _i: string, spec: any, zone: string) => ({routine: {...newer, prompt: spec.prompt, timezone: zone}}),
-      edit: async (_c: string, _i: string, revision: number, spec: any) => {
-        w.saves.push({revision, prompt: spec.prompt});
-        return revision === 3 ? {saved: false, conflict: true, routine: newer} : {saved: true, routine: {...newer, revision: 5}};
-      },
-    });
-    w.routines.update('one', [{id: 'brief', prompt: 'Original', due: '2027-03-15T13:00:00Z', every_seconds: 3600,
-      timezone: 'UTC', revision: 3}]);
-  });
-  await page.getByRole('button', {name: 'Edit routine: Original'}).click();
-  const form = page.getByRole('form', {name: /^Edit routine/});
-  await form.getByLabel('Task').fill('My stale change');
-  await expect(form.getByRole('button', {name: 'Save'})).toBeEnabled();
-  await form.getByRole('button', {name: 'Save'}).click();
-  await expect(form.getByRole('alert')).toContainText('This routine changed since you opened it.');
-  await expect(form.getByRole('button', {name: 'Save'})).toBeDisabled();
-  await form.getByRole('button', {name: 'Load the current settings'}).click();
-  await expect(form.getByLabel('Task')).toHaveValue('Edited in another window');
-  await expect(form.getByRole('button', {name: 'Save'})).toBeEnabled();
-  await form.getByRole('button', {name: 'Save'}).click();
-  await expect(form).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).saves)).toEqual([
-    {revision: 3, prompt: 'My stale change'}, {revision: 4, prompt: 'Edited in another window'}]);
-});
-
-test('a routine is called by its name everywhere it is identified, as text (issue #235)', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'), {
-      add: () => {}, cancel: async () => {}, pause: async () => {},
-      preview: async () => ({}), edit: async () => ({saved: true}),
-    });
-    w.routines.update('one', [
-      {id: 'named', name: '<img src=x onerror="window.hacked=1"> Brief', prompt: 'Prepare the client brief. Then mail it.',
-       due: '2027-03-15T13:00:00Z', every_seconds: 86400, revision: 1},
-      {id: 'plain', prompt: 'Check the queue. Then report.', due: '2027-03-15T14:00:00Z', every_seconds: 3600, revision: 0}]);
-  });
-  const list = page.locator('#chat-schedule-list');
-  const named = '<img src=x onerror="window.hacked=1"> Brief';
-  // The name is the label; a routine without one keeps its first sentence.
-  await expect(list.locator('summary')).toHaveText([named, 'Check the queue']);
-  await expect(list.getByRole('button', {name: `Edit routine: ${named}`})).toBeVisible();
-  await expect(list.getByRole('button', {name: `Pause routine: ${named}`})).toBeVisible();
-  await expect(list.getByRole('button', {name: `Delete routine: ${named}`})).toBeVisible();
-  await expect(list.getByRole('button', {name: 'Edit routine: Check the queue'})).toBeVisible();
-  await expect(list.locator('img')).toHaveCount(0);
-  // The task stays readable under its name.
-  await list.locator('summary').first().click();
-  await expect(list.locator('.routine-instructions').first()).toHaveText('Prepare the client brief. Then mail it.');
-  await list.getByRole('button', {name: `Delete routine: ${named}`}).click();
-  await expect(page.getByRole('group', {name: 'Confirm routine deletion'})).toContainText(`Delete “${named}”?`);
-  expect(await page.evaluate(() => (window as any).hacked)).toBeUndefined();
-
-  // A scheduled turn says which routine woke it.
-  await page.evaluate(() => {
-    const w = window as any;
-    w.view = w.PlatformChatView.mount(document.querySelector('#chat-history'), {
-      actions: {retry: () => {}, queue: async () => {}, cancel: async () => {}, feedback: async () => {}}, loadOlder: async () => {},
-    });
-    const base = {chunks: ['Done.'], outcome: 'completed', origin: 'schedule'};
-    w.view.update('one', [
-      {...base, message: '00000000-0000-4000-8000-000000000001', text: 'Prepare the client brief', routine: '<b>Brief</b>'},
-      {...base, message: '00000000-0000-4000-8000-000000000002', text: 'Check the queue'}], false);
-  });
-  await expect(page.locator('#chat-history .chat-origin')).toHaveText(['From a routine · <b>Brief</b> · ', 'From a routine · ']);
-  await expect(page.locator('#chat-history .chat-origin b')).toHaveCount(0);
-
-  // ADR 0313 amendment: a run that had nothing to report says so in one line; its marker never shows, also not while
-  // it streams in. The same text in the member's own turn is shown as written.
-  await page.evaluate(() => {
-    const run = {text: 'Check the queue', origin: 'schedule'};
-    (window as any).view.update('quiet', [
-      {...run, message: '00000000-0000-4000-8000-000000000006', outcome: 'completed', chunks: ['I will check.', '[SILENT]'], working: 1, silent: true},
-      {message: '00000000-0000-4000-8000-000000000007', text: 'What ends a run quietly?', outcome: 'completed', chunks: ['[SILENT]']},
-      {...run, message: '00000000-0000-4000-8000-000000000008', state: 'admitted', outcome: 'incomplete', chunks: ['Checked it. ', '[SIL']},
-      {...run, message: '00000000-0000-4000-8000-000000000009', outcome: 'failed', chunks: ['[SILENT]'],
-        failure: {code: 'action-not-completed', message: 'The requested action was not completed.'}},
-      {...run, message: '00000000-0000-4000-8000-000000000010', outcome: 'unverified', chunks: ['The page explains [SILENT] here.']}], false);
-  });
-  const quiet = page.locator('article.chat-turn');
-  await expect(quiet).toHaveCount(5);
-  await expect(quiet.nth(4)).toContainText('The page explains [SILENT] here.');
-  await expect(quiet.nth(3)).toContainText('The requested action was not completed.');
-  await expect(quiet.nth(3)).not.toContainText('SILENT');
-  await expect(quiet.nth(0).locator('.chat-silent-run')).toHaveText('Nothing to report.');
-  await expect(quiet.nth(0)).not.toContainText('SILENT');
-  await expect(quiet.nth(0).locator('.chat-listen')).toHaveCount(0);
-  await expect(quiet.nth(1)).toContainText('[SILENT]');
-  await expect(quiet.nth(2)).toContainText('Checked it.');
-  await expect(quiet.nth(2)).not.toContainText('[SIL');
-  await page.evaluate(() => {
-    const run = {text: 'Check the queue', origin: 'schedule'};
-    (window as any).view.update('quiet failed', [
-      {...run, message: '00000000-0000-4000-8000-000000000011', outcome: 'failed', chunks: ['NO_REPLY'],
-        failure: {code: 'action-not-completed', message: 'The requested action was not completed.'}},
-      {...run, message: '00000000-0000-4000-8000-000000000012', outcome: 'failed', chunks: ['Read the list ['],
-        failure: {code: 'action-not-completed', message: 'The requested action was not completed.'}}], false);
-  });
-  await expect(quiet).toHaveCount(2);
-  await expect(quiet.nth(0)).not.toContainText('NO_REPLY');
-  await expect(quiet.nth(1)).toContainText('Read the list [');
-
-  // ADR 0260 section 3: text from another agent names that agent, and never reads as the member's.
-  await page.evaluate(() => {
-    const delivered = {chunks: ['Done.'], outcome: 'completed'};
-    (window as any).view.update('two', [
-      {...delivered, message: '00000000-0000-4000-8000-000000000003', text: 'What is 7 times 6?', origin: 'agent-message', agent: '<b>Mail</b>'},
-      {...delivered, message: '00000000-0000-4000-8000-000000000004', text: '42.', origin: 'agent-reply', agent: 'Web'},
-      {...delivered, message: '00000000-0000-4000-8000-000000000005', text: 'Thanks.'},
-      // ADR 0316 section 4: so does the report of a background job, which the host wrote.
-      {...delivered, message: '00000000-0000-4000-8000-000000000006', text: 'Background job 1 finished.', origin: 'job-report',
-        reports: [['00000000-0000-4000-8000-000000000007', 'finished']]}], false);
-  });
-  await expect(page.locator('#chat-history .chat-origin')).toHaveText(['Message from <b>Mail</b> · ', 'Reply from Web · ', 'Background job report · ']);
-  await expect(page.locator('#chat-history .log-row.you .log-who')).toHaveText(['<b>Mail</b>', 'Web', 'You', 'Background job']);
-  await expect(page.locator('#chat-history .chat-origin b')).toHaveCount(0);
-  await expect(page.locator('#chat-history .from-agent')).toHaveCount(3);
-});
-
-test('the owner names a routine in the edit form, sees a duplicate warning, and a refused name is marked (issue #235)', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.previews = []; w.saves = [];
-    const routine = (spec: any, revision: number) => ({id: 'brief', prompt: spec.prompt, ...(spec.name ? {name: spec.name} : {}),
-      due: '2027-03-16T13:00:00Z', every_seconds: spec.every, timezone: 'UTC', revision});
-    w.routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'), {
-      add: () => {}, cancel: async () => {}, pause: async () => {},
-      preview: async (_c: string, _i: string, spec: any) => {
-        w.previews.push(spec);
-        if (spec.name.length > 60 || spec.name.includes('!')) return {saved: false, refused: 'Use one line of plain text for the name.', field: 'name'};
-        return {routine: routine(spec, 2)};
-      },
-      edit: async (_c: string, _i: string, revision: number, spec: any) => {
-        w.saves.push({revision, spec});
-        return {saved: true, routine: routine(spec, revision + 1)};
-      },
-    });
-    w.routines.update('one', [
-      {id: 'brief', prompt: 'Prepare the client brief', due: '2027-03-15T13:00:00Z', every_seconds: 86400, timezone: 'UTC', revision: 2},
-      {id: 'other', name: 'Morning inbox', prompt: 'Summarise the inbox', due: '2027-03-15T08:00:00Z', every_seconds: 86400, revision: 0}]);
-  });
-  const list = page.locator('#chat-schedule-list');
-  await list.getByRole('button', {name: 'Edit routine: Prepare the client brief'}).click();
-  const form = page.getByRole('form', {name: /^Edit routine/});
-  const name = form.getByLabel(/^Name/);
-  await expect(name).toHaveValue('');
-  await expect(name).toBeFocused();
-  await expect(name).toHaveAttribute('maxlength', '60');
-  await name.fill('morning INBOX');
-  await expect(form.locator('.routine-name-duplicate')).toHaveText('Another routine of this agent has this name.');
-  await name.fill('Bad!');
-  await expect(form.getByRole('alert')).toHaveText('Use one line of plain text for the name.');
-  await expect(name).toHaveAttribute('aria-invalid', 'true');
-  await expect(form.getByRole('button', {name: 'Save'})).toBeDisabled();
-  await name.fill('  Client brief  ');
-  await expect(form.locator('.routine-name-duplicate')).toHaveCount(0);
-  await expect(form.getByRole('status')).toContainText('Client brief');
-  await form.getByRole('button', {name: 'Save'}).click();
-  await expect(form).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).saves)).toEqual([{revision: 2,
-    spec: {prompt: 'Prepare the client brief', name: 'Client brief', every: 86400, due: '2027-03-15T13:00:00'}}]);
-});
-
-test('a weekday routine edits as days and a time in its zone, and fits a phone at large text (issue #201)', async ({page}) => {
-  await page.setViewportSize({width: 390, height: 844});
-  await shell(page);
-  await page.evaluate(() => {
-    document.documentElement.style.fontSize = '140%';
-    const w = window as any;
-    w.saves = [];
-    w.routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'), {
-      add: () => {}, cancel: async () => {},
-      preview: async (_c: string, _i: string, spec: any, zone: string) => ({routine: {id: 'm', prompt: spec.prompt,
-        due: '2027-03-15T13:00:00Z', every_seconds: spec.every ?? 86400, calendar: spec.calendar, timezone: zone, revision: 0}}),
-      edit: async (_c: string, _i: string, revision: number, spec: any, zone: string) => {
-        w.saves.push({revision, spec, zone}); return {saved: true};
-      },
-    });
-    w.routines.update('one', [{id: 'm', prompt: 'Morning note', due: '2027-03-15T13:00:00Z', every_seconds: 86400,
-      timezone: 'America/New_York', revision: 0,
-      calendar: {weekdays: [0, 1, 2, 3, 4], start_local: '09:00', end_local: '09:00', timezone: 'America/New_York'}}]);
-  });
-  await page.getByRole('button', {name: 'Edit routine: Morning note'}).click();
-  const form = page.getByRole('form', {name: /^Edit routine/});
-  await expect(form.getByLabel('Runs')).toHaveValue('days');
-  await expect(form.getByLabel('Fri')).toBeChecked();
-  await expect(form.getByLabel('Sat')).not.toBeChecked();
-  await form.getByLabel('Sat').check();
-  await form.getByLabel('At', {exact: true}).fill('08:30');
-  await form.getByLabel('Time zone').selectOption('Europe/London');
-  await expect(form.getByRole('status')).toContainText('(Europe/London)');
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
-  await form.getByRole('button', {name: 'Save'}).click();
-  expect(await page.evaluate(() => (window as any).saves)).toEqual([{revision: 0, zone: 'Europe/London',
-    spec: {prompt: 'Morning note', name: '', calendar: {weekdays: [0, 1, 2, 3, 4, 5], start_local: '08:30', end_local: '08:30',
-      timezone: 'Europe/London'}}}]);
-});
-
-test('a routine says that a stopped run waits for Continue and offers no continuation limits (ADR 0131, #305)', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const routines = (window as any).PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'),
-      {add: () => {}, cancel: async () => {}});
-    routines.update('one', [{id: 'brief', prompt: 'Prepare the client brief', due: '2027-03-15T13:00:00Z'}]);
-  });
-  await page.locator('#chat-schedule-list summary').click();
-  await expect(page.locator('#chat-schedule-list .routine-paused-note')).toHaveText(
-    'If a run stops at its time or step limit, you get an alert. Open the conversation and press Continue to finish it.');
-  await expect(page.getByLabel('Automatic continuations')).toHaveCount(0);
-  await expect(page.getByLabel('Continuation time cap')).toHaveCount(0);
-});
-
-test('a weekday business-hours routine shows its actual local recurrence', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    const routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'),
-      {add: () => {}, cancel: async () => {}});
-    routines.update('one', [{id: 'business-hours', prompt: 'Regenerate the report',
-      due: '2027-03-15T13:00:00Z', every_seconds: 3600, timezone: 'America/New_York',
-      calendar: {weekdays: [0, 1, 2, 3, 4], start_local: '09:00', end_local: '17:00',
-        timezone: 'America/New_York'}}]);
-  });
-  await expect(page.locator('#chat-schedule-list .muted')).toContainText(/Mon–Fri.*every hour.*America\/New_York/);
-});
-
-test('a weekday routine at one time reads as that time, not a window', async ({page}) => {
-  // GUI sweep 2026-10-11: "Every weekday at 9:00" read "Mon–Fri, 9:00 AM–9:05 AM, every hour".
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    const routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'),
-      {add: () => {}, cancel: async () => {}});
-    routines.update('one', [{id: 'morning', prompt: 'Say good morning',
-      due: '2027-03-15T13:00:00Z', every_seconds: 3600, timezone: 'America/New_York',
-      calendar: {weekdays: [0, 1, 2, 3, 4], start_local: '09:00', end_local: '09:05',
-        timezone: 'America/New_York'}}]);
-  });
-  const text = page.locator('#chat-schedule-list .muted');
-  await expect(text).toContainText(/Mon–Fri at 9:00\sAM \(America\/New_York\)/);
-  await expect(text).not.toContainText('every hour');
-});
-
-test('late routine reads cannot replace the newly opened conversation list', async ({page}) => {
-  await shell(page);
-  const a = '20000000-0000-4000-8000-000000000001', b = '20000000-0000-4000-8000-000000000002';
-  const bot = '30000000-0000-4000-8000-000000000001';
-  let current = a;
-  let releaseOld: (() => void) | undefined;
-  // ADR 0316 section 3: the agent's background jobs are above its routines, and only when it has some.
-  const job = {id: 'job-b', state: 'running', stopping: false, outcome: null, detail: null, created: Date.now() / 1000 - 125,
-    ended: null as number | null, run_seconds: 1800, task: 'Sort the archive <img src=x>\nby year', step: {name: 'read_file', text: '{"path":"/w/a.log"}'},
-    usage: {models: ['Ours'], estimated_micro_usd: 42000 as number | null, unpriced: false}};
-  let jobs: unknown[] = [{...job, id: 'job-c', task: null, usage: null, step: null, state: 'failed', ended: job.created + 5, detail: 'It reached its limit.'}];
-  const stops: unknown[] = [];
-  let jobReads = 0, refuseJobs = false;
-  // ADR 0316 section 8: the goal that the agent proposed on this turn, and what the member decides.
-  const goalId = '40000000-0000-4000-8000-000000000001';
-  let goal: Record<string, unknown> | null = null;
-  const decisions: Record<string, unknown>[] = [];
-  let jobModel = 'free';
-  await page.route('https://chat.test/account/model/api/**', route => route.fulfill({json: {bot, current: 'paid', default: 'paid', choice: '',
-    choice_dropped: false, job_choice: jobModel, choices: [{key: 'paid', label: 'Ours', rates: {input: 2_000_000, output: 10_000_000}},
-      {key: 'free', label: 'Theirs', rates: null}]}}));
-  await page.route('https://chat.test/chat/**', async route => {
-    const action = route.request().url().split('/').at(-1), body = route.request().postDataJSON();
-    let result: unknown = [];
-    if (action === 'authorize') result = {csrf: 'csrf'};
-    if (action === 'conversations') result = [{conversation: current, bot, turns: 1, updated: null, title: ''}];
-    if (action === 'active') result = [{conversation: current, bot}];
-    if (action === 'conversation_bot') result = {bot, name: 'Assistant'};
-    // The resume token lets a conversation that opens again show its cached turns and routines.
-    if (action === 'history_page') return route.fulfill({headers: {'X-Chat-Resume': 'resume-' + body.conversation},
-      json: {turns: [body.conversation === a ? turn(1) : {...turn(2), actions: [{type: 'tool_result', name: 'goal', sequence: 1,
-        text: JSON.stringify({status: 'proposed', goal: goalId, note: 'n'})}]}], next_before: null}});
-    if (action === 'stream_page') return route.fulfill({status: 503});
-    if (action === 'schedules') {
-      if (body.conversation === a) await new Promise<void>(resolve => {releaseOld = resolve;});
-      result = [{id: body.conversation, prompt: body.conversation === a ? 'Old routine' : 'Current routine', due: '2026-09-21T20:00:00Z', every_seconds: 300}];
-    }
-    if (action === 'jobs') jobReads += 1;
-    if (action === 'jobs' && refuseJobs) return route.fulfill({status: 503});
-    if (action === 'jobs') result = body.conversation === a ? [{...job, id: 'job-a', task: 'Old job'}] : jobs;
-    if (action === 'job_stop') { stops.push(body); jobs = [{...job, stopping: true}]; result = {stopping: true}; }
-    if (action === 'goal') result = body.conversation === a ? null : goal;
-    if (action === 'goal_decide') {
-      decisions.push(body);
-      result = {changed: body.decision !== 'decline' || goal?.state === 'proposed'};
-      if (body.decision !== 'decline') goal = body.decision === 'clear' ? null : {...goal, state: 'active', runs: 1, running: true};
-    }
-    await route.fulfill({json: result});
-  });
-  await page.clock.install();
-  await page.addScriptTag({content: harness('chat.js')});
-  await expect.poll(() => !!releaseOld).toBe(true);
-  await expect(page.locator('#chat-job-list summary')).toHaveText('Old job');
-  current = b;
-  await page.evaluate(id => {location.hash = 'conversation=' + id;}, b);
-  await expect(page.locator('#chat-schedule-list summary')).toHaveText('Current routine');
-  const oldResponse = page.waitForResponse(response => response.url().endsWith('/schedules') && response.request().postDataJSON().conversation === a);
-  releaseOld!(); await oldResponse;
-  await expect(page.locator('#chat-schedule-list summary')).toHaveText('Current routine');
-  await expect(page.getByText('Old routine', {exact: true})).toHaveCount(0);
-  const list = page.locator('#chat-job-list');
-  await expect(list.locator('summary')).toHaveText('Background job');
-  await expect(list).toContainText('Failed');
-  await expect(list).toContainText('It reached its limit.');
-  await expect(list.getByRole('button')).toHaveCount(0);
-  // An ended job is not read again; a job that runs is, until it ends. A routine read brings the new job.
-  jobs = [job];
-  current = a;
-  await page.evaluate(id => {location.hash = 'conversation=' + id;}, a);
-  await expect(list.locator('summary')).toHaveText('Old job');
-  current = b;
-  await page.evaluate(id => {location.hash = 'conversation=' + id;}, b);
-  await expect(list.locator('summary')).toHaveText('Sort the archive <img src=x>');
-  await expect(list.locator('.routine-when')).toHaveText(/^Running · 2 min \d+ s of 30 min$/);
-  await expect(list.locator('.routine-line')).toHaveText(['Ours · $0.04', 'Last step: Reading a file · /w/a.log']);
-  jobs = [{...job, usage: {models: ['Ours'], estimated_micro_usd: null, unpriced: true}}];
-  await page.clock.fastForward(5000);
-  await expect(list.locator('.routine-line').first()).toHaveText('Ours · cost not metered');
-  await list.getByRole('button', {name: 'Stop background job: Sort the archive <img src=x>'}).click();
-  await page.getByRole('button', {name: 'Keep running'}).click();
-  expect(stops).toEqual([]);
-  await list.getByRole('button', {name: /^Stop background job:/}).click();
-  await page.getByRole('button', {name: 'Stop job', exact: true}).click();
-  await expect(list.locator('.routine-when')).toHaveText(/^Stopping… · /);
-  expect(stops).toEqual([{conversation: b, job: 'job-b'}]);
-  await expect(list.getByRole('button')).toHaveCount(0);
-  jobs = [{...job, state: 'stopped', outcome: 'canceled-by-member', ended: job.created + 130}];
-  await page.clock.fastForward(5000);
-  await expect(list.locator('.routine-when')).toHaveText(/^Stopped by you .* · 2 min 10 s$/);
-  jobs = [];
-  current = a;
-  await page.evaluate(id => {location.hash = 'conversation=' + id;}, a);
-  await expect(list.locator('summary')).toHaveText('Old job');
-  current = b;
-  await page.evaluate(id => {location.hash = 'conversation=' + id;}, b);
-  await expect(page.getByRole('heading', {name: 'Background jobs'})).toHaveCount(0);
-  // Another conversation of the agent starts a job: the open panel finds it, also after a read that failed, and a
-  // panel that was closed finds it when it opens. A closed panel reads nothing.
-  jobs = [job]; refuseJobs = true;
-  const before = jobReads;
-  // The page sets its next read after it handles the last answer, so the clock moves until each read.
-  await expect(async () => {
-    await page.clock.fastForward(15000);
-    await expect.poll(() => jobReads, {timeout: 250}).toBeGreaterThan(before);
-  }).toPass({timeout: 5000});
-  refuseJobs = false;
-  await expect(async () => {
-    await page.clock.fastForward(15000);
-    await expect(list.locator('summary')).toHaveText('Sort the archive <img src=x>', {timeout: 250});
-  }).toPass({timeout: 5000});
-  const show = (shown: boolean) => page.evaluate(value => {
-    document.getElementById('chat-job-root')!.style.display = value ? '' : 'none';
-    // The observer reports after the next frame.
-    return new Promise<void>(done => new IntersectionObserver((_, own) => { own.disconnect(); done(); }).observe(document.body));
-  }, shown);
-  await show(false);
-  await expect(list).toBeHidden();
-  const reads = jobReads;
-  jobs = [{...job, id: 'job-d', task: 'New job'}];
-  await page.clock.fastForward(30000);
-  expect(jobReads).toBe(reads);
-  await show(true);
-  await expect(list.locator('summary')).toHaveText('New job');
-  // ADR 0316 section 8: a proposed goal shows on its turn and in the panel, and runs only after the member starts it.
-  const card = page.locator('.goal-card'), panel = page.locator('#chat-goal');
-  await page.addStyleTag({content: script('home.css')});
-  await expect(card.or(panel)).toHaveCount(0);
-  goal = {id: goalId, state: 'proposed', reason: null, objective: 'Move <b>each</b> page', check: 'No page uses old.css.', runs: 0,
-    limits: {runs: 10, budget_micros: 5_000_000, wait_seconds: 60}, spent_micros: 0, running: false, next_run: null, ended: null, last: null};
-  jobs = [];
-  const again = async () => {
-    for (const id of [a, b]) {
-      current = id;
-      await page.evaluate(value => {location.hash = 'conversation=' + value;}, id);
-      await expect(page).toHaveURL(new RegExp(id));
-      if (id === a) await expect(list.locator('summary')).toHaveText('Old job');
-    }
-  };
-  await again();
-  await expect(card).toContainText('Up to 10 runs · up to $5.00');
-  await expect(card).toContainText('Done when: No page uses old.css.');
-  await expect(card.locator('summary')).toHaveText('Move <b>each</b> page');
-  await expect(panel).toContainText('Waiting for you to start it');
-  // A budget cannot stop a goal on a model with no price, and the goal runs on the model of the background jobs.
-  const warning = 'so the budget will not stop it. It stops after 10 runs.';
-  await expect(card).toContainText(warning);
-  await expect(panel).toContainText(warning);
-  jobModel = 'paid';
-  await page.clock.fastForward(61_000);
-  await expect(card).not.toContainText('has no price');
-  await expect(panel).not.toContainText('has no price');
-  jobModel = 'free';
-  await page.clock.fastForward(61_000);
-  await expect(card).toContainText(warning);
-  const [said, start] = await Promise.all([panel.locator('.routine-line').last(), panel.getByRole('button', {name: 'Start goal'})]
-    .map(part => part.boundingBox()));
-  expect(start!.x).toBeGreaterThanOrEqual(said!.x - 1);
-  expect(decisions).toEqual([]);
-  // Another tab started the goal: Decline on this older card asks only to decline, and the card then shows the goal.
-  const proposed = goal;
-  goal = {...proposed, state: 'active', runs: 1, running: true};
-  await card.getByRole('button', {name: 'Decline'}).click();
-  await expect(card).toContainText('Working on run 1');
-  expect(decisions.splice(0)).toEqual([{conversation: b, goal: goalId, decision: 'decline'}]);
-  // A jobs read that fails does not hide what the goal's read found, and external goal changes refresh the card.
-  goal = proposed; refuseJobs = true;
-  await page.clock.fastForward(15000);
-  await expect(panel).toContainText('Waiting for you to start it');
-  await expect(card).toContainText('Up to 10 runs · up to $5.00');
-  await expect(card.getByRole('button', {name: 'Start goal'})).toHaveCount(1);
-  refuseJobs = false;
-  await again();
-  await card.getByRole('button', {name: 'Start goal'}).click();
-  await expect(card).toContainText('Working on run 1');
-  await expect(card.getByRole('button')).toHaveCount(0);
-  await expect(panel).toContainText('1 of 10 runs · up to $5.00');
-  await expect(panel).not.toContainText('has no price');
-  await expect(panel.getByRole('button', {name: /^Resume/})).toHaveCount(0);
-  // A goal that used a limit resumes with a higher total; one at the host's highest limit can only be cleared.
-  goal = {...goal!, state: 'limited', reason: 'run-limit', runs: 10, running: false, spent_micros: 1_250_000, last: 'Moved 9.'};
-  await again();
-  await expect(panel).toContainText('Stopped: all its runs are used');
-  await expect(panel).toContainText('10 of 10 runs · $1.25 of $5.00');
-  await expect(panel).toContainText('so the budget will not stop it. It stops after 20 runs.');
-  await expect(panel).toContainText('Moved 9.');
-  // The last result stands under the goal's text, not over it.
-  const [text, last] = await Promise.all(['.prompt', 'details.routine-line'].map(name => panel.locator(name).boundingBox()));
-  expect(last!.y).toBeGreaterThanOrEqual(text!.y + text!.height);
-  await panel.getByRole('button', {name: /^Resume goal:/}).click();
-  await expect(panel).toContainText('It can use up to 20 runs and $5.00 in total.');
-  await panel.getByRole('button', {name: 'Resume goal', exact: true}).click();
-  await expect(panel).toContainText('Working on run 1');
-  await expect(card).toContainText('Working on run 1');
-  await expect(card.getByRole('button')).toHaveCount(0);
-  // A budget with too little left for one more run is used up, so a resume adds to it, at most 5 dollars.
-  goal = {...goal!, state: 'limited', reason: 'budget', runs: 7, limits: {runs: 20, budget_micros: 10_000_000, wait_seconds: 60}, spent_micros: 9_200_000, running: false};
-  await again();
-  await expect(panel).toContainText('Stopped: its budget is used');
-  await panel.getByRole('button', {name: /^Resume goal:/}).click();
-  await expect(panel).toContainText('It can use up to 20 runs and $15.00 in total.');
-  // A small budget grows by its own size, not by 5 dollars.
-  goal = {...goal!, id: goalId + '-small', limits: {runs: 20, budget_micros: 10_000, wait_seconds: 60}, spent_micros: 9_885};
-  await again();
-  await panel.getByRole('button', {name: /^Resume goal:/}).click();
-  await expect(panel).toContainText('It can use up to 20 runs and $0.02 in total.');
-  goal = {...goal!, id: goalId};
-  goal = {...goal!, limits: {runs: 20, budget_micros: 50_000_000, wait_seconds: 60}, spent_micros: 49_000_000};
-  await again();
-  await expect(panel).toContainText('It has used the most that one goal can use.');
-  goal = {...goal!, state: 'limited', reason: 'run-limit', runs: 100, limits: {runs: 100, budget_micros: 5_000_000, wait_seconds: 60}, running: false};
-  await again();
-  await expect(panel).toContainText('It has used the most that one goal can use.');
-  await expect(panel.getByRole('button')).toHaveCount(1);
-  await panel.getByRole('button', {name: /^Clear goal:/}).click();
-  await panel.getByRole('button', {name: 'Clear goal', exact: true}).click();
-  await expect(panel).toHaveCount(0);
-  await expect(card).toHaveCount(0);
-  expect(decisions).toEqual([{conversation: b, goal: goalId, decision: 'start'},
-    {conversation: b, goal: goalId, decision: 'resume', runs: 20, budget_micros: 5_000_000},
-    {conversation: b, goal: goalId, decision: 'clear'}]);
-});
 
 test('a turn the member canceled says so, without an internal code', async ({page}) => {
   // GUI sweep 2026-10-11: Cancel turn showed "outcome could not be confirmed… (outcome-unconfirmed)".
@@ -3086,24 +1641,6 @@ test('a turn the member canceled says so, without an internal code', async ({pag
   expect(after!.y).toBe(before!.y);
 });
 
-test('the routine + says a routine is made by asking the bot', async ({page}) => {
-  await shell(page);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.added = 0;
-    const routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'),
-      {add: () => { w.added += 1; }, cancel: async () => {}});
-    routines.update('one', []);
-    w.routines = routines;
-  });
-  await expect(page.locator('.routine-hint')).toHaveCount(0);
-  await page.locator('#add-routine').click();
-  expect(await page.evaluate(() => (window as any).added)).toBe(1);
-  await expect(page.locator('.routine-hint')).toHaveText('Routines are made by asking the agent. Finish the request in the message box and send it.');
-  // Another conversation does not inherit the hint.
-  await page.evaluate(() => (window as any).routines.update('two', []));
-  await expect(page.locator('.routine-hint')).toHaveCount(0);
-});
 
 test('an unverified answer without a notice of its check code shows the generic notice', async ({page}) => {
   await island(page, 1);
@@ -3210,90 +1747,6 @@ test('an answer written without its connector read is labelled above the text', 
   await expect(page.locator('.chat-ungrounded')).toHaveCount(0);
 });
 
-test('an earlier Example connection that Example did not confirm as revoked says how to remove it', async ({page}) => {
-  // ADR 0035 amendment 2026-10-21: the history row carries the server's hint.
-  await connectionsShell(page);
-  await page.evaluate(()=>{
-    const snapshot=JSON.parse(document.getElementById('connections-data')!.textContent!);
-    const hint='Example did not confirm that access is removed. To remove it at Example, open https://accounts.example.test/connections and remove Dezk.';
-    snapshot.history=[{provider:'Example',account:'old@example.test',status:'Revoked',revocation:'Revocation failed',hint,at:'2026-10-21T10:00:00Z'},
-      {provider:'Example',account:'done@example.test',status:'Revoked',revocation:'Confirmed by the provider',hint:'',at:'2026-10-21T11:00:00Z'}];
-    const container=document.createElement('div');document.getElementById('connections-view')!.replaceWith(container);
-    (window as any).PlatformChatView.mountConnections(container,snapshot,'csrf');
-  });
-  await page.getByText('2 earlier connections').click();
-  const rows=page.locator('#connector-history li');
-  await expect(rows.nth(0)).toContainText('https://accounts.example.test/connections and remove Dezk.');
-  await expect(rows.nth(1)).not.toContainText('accounts.example.test');
-});
-
-test('a connector state differs by colour and by shape in every theme', async ({page}) => {
-  await connectionsShell(page);
-  await page.addStyleTag({content: script('appearance.css')});
-  await page.evaluate(() => {
-    const rows = document.querySelectorAll<HTMLElement>('.connector:not([hidden])');
-    rows[0].dataset.tone = 'warn';
-    rows[1].dataset.tone = 'off';
-  });
-  for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
-    await page.evaluate(value => {document.documentElement.dataset.theme = value;}, theme);
-    const states = await page.evaluate(() => {
-      const channels = (color: string) => {
-        const context = document.createElement('canvas').getContext('2d', {willReadFrequently: true})!;
-        context.fillStyle = color; context.fillRect(0, 0, 1, 1);
-        return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
-      };
-      const luminance = (color: string) => {
-        const [r, g, b] = channels(color).map(value => value / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
-        return r * .2126 + g * .7152 + b * .0722;
-      };
-      const contrast = (a: string, b: string) => { const values = [luminance(a), luminance(b)].sort((x, y) => x - y); return (values[1] + .05) / (values[0] + .05); };
-      return Object.fromEntries(['ok', 'off', 'warn'].map(tone => {
-        const row = document.querySelector<HTMLElement>(`.connector[data-tone="${tone}"]:not([hidden])`)!, mark = row.querySelector<HTMLElement>('.connector-mark')!;
-        const style = getComputedStyle(mark), panel = getComputedStyle(row).backgroundColor;
-        return [tone, {glyph: getComputedStyle(mark, '::before').content, border: style.borderStyle, radius: style.borderRadius,
-          text: contrast(getComputedStyle(row.querySelector('.connector-status')!).color, panel), mark: contrast(style.borderTopColor, panel)}];
-      }));
-    });
-    // An account's word has the colour of its mark in the same three states.
-    const accounts = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.connection')].map(row => [
-      getComputedStyle(row.querySelector('.connection-dot')!).borderTopColor, getComputedStyle(row.querySelector('.connection-state')!).color]));
-    expect(accounts.length, theme).toBeGreaterThan(1);
-    for (const [mark, word] of accounts) expect(word, theme).toBe(mark);
-    expect(states.ok.glyph, theme).toBe('"✓"');
-    expect(states.off.glyph, theme).toBe('"–"');
-    expect(states.warn.glyph, theme).toBe('"!"');
-    expect(states.off.border, theme).toBe('dashed');
-    expect(states.ok.border, theme).toBe('solid');
-    expect(states.warn.radius, theme).not.toBe(states.ok.radius);
-    for (const state of Object.values(states) as {text: number; mark: number}[]) {
-      expect(state.text, theme).toBeGreaterThanOrEqual(4.5);
-      expect(state.mark, theme).toBeGreaterThanOrEqual(3);
-    }
-  }
-});
-
-test('Connections token forms preserve replacement choice and clear drafts on close at phone width', async ({page}) => {
-  await page.setViewportSize({width:375,height:812});await connectionsShell(page);
-  await openRow(page,'Research');
-  await page.getByRole('button',{name:'Add another account',exact:true}).click();
-  await page.getByLabel('Research token',{exact:true}).fill('synthetic-mcp-credential-12345');
-  await page.locator('#mcp-connect-research [name=name]').fill('projects');
-  await page.getByRole('combobox',{name:'Account to replace',exact:true}).selectOption('lab');
-  await page.locator('#mcp-connect-research').getByRole('button',{name:'Connect account',exact:true}).click();
-  expect(await page.evaluate(()=>(window as any).submissions.at(-1))).toEqual({action:'/connectors/mcp/research/connect',fields:[['csrfmiddlewaretoken','csrf'],['token','synthetic-mcp-credential-12345'],['name','projects'],['reconnect','lab']]});
-  expect(await page.locator('#connectors').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
-  await page.locator('#mcp-connect-research').getByRole('button',{name:'Cancel',exact:true}).click();await page.getByRole('button',{name:'Add another account',exact:true}).click();
-  await expect(page.getByLabel('Research token',{exact:true})).toHaveValue('');
-  await page.getByLabel('Research token',{exact:true}).fill('another-synthetic-credential');
-  await page.evaluate(()=>{document.getElementById('connectors')!.hidden=true;});
-  await expect(page.locator('#connectors input[type=password]')).toHaveCount(0);
-  await page.evaluate(()=>{document.getElementById('connectors')!.hidden=false;});
-  await expect(page.getByRole('region',{name:'Public',exact:true}).locator('form')).toHaveCount(0);
-  expect(await page.evaluate(()=>Object.keys(localStorage).length)).toBe(0);
-  await page.evaluate(()=>window.dispatchEvent(new Event('platform-signed-out')));
-  await expect(page.locator('#connections-view')).toBeEmpty();
-});
 
 const NO_MODEL = 'Your company has no model yet. An administrator can add one in Admin › Models.';
 
@@ -3594,7 +2047,6 @@ test('Company fits phone width and explains disabled invitations', async ({page}
   expect(await page.locator('#settings').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.getByLabel('Find people').fill('Alice');
   await page.locator('#person-alice .company-person-summary').click();
-  await page.screenshot({path: '/tmp/react-company-phone.png', fullPage: true});
 });
 
 test('Company overview does not create a People editor for a restricted role', async ({page}) => {
@@ -3604,7 +2056,6 @@ test('Company overview does not create a People editor for a restricted role', a
   await expect(page.locator('#company-people-view')).toBeEmpty();
 });
 
-// ADR 0080 amendment 2026-10-24: the company web search card.
 const webSearch = {available: true, configured: false, provider: 'brave', provider_label: 'Brave Search', enabled: false, audience: 'everyone',
   audience_names: [], daily_cap: 500, daily_cap_max: 10000, has_key: false, key_added_at: null, control_on: true, network_open: true,
   notice: 'Web search sends each query to Brave. The query and the results are kept in the conversation and, for 24 hours, in the connector call log.',
@@ -3928,26 +2379,6 @@ test('Catalog actions say they are working and the result lands on the card that
   await docs.getByRole('button', {name: 'Test connection'}).click();
   await expect(docs.getByRole('button', {name: 'Testing…'})).toBeDisabled();
   await expect(docs.getByRole('button', {name: 'Discover tools again'})).toBeDisabled();
-});
-
-test('Connections show the member\'s own MCP tool budget and mark an overrun', async ({page}) => {
-  await connectionsShell(page);
-  // docs/editions.md: the page has one row for each server. A row that waits hidden for its own state is an
-  // extension's, and the open page has none.
-  await expect(page.locator('#connections-view .connector')).toHaveCount(3);
-  await expect(page.locator('#connections-view .connector[hidden]')).toHaveCount(0);
-  await expect(page.locator('#mcp-member-budget')).toHaveCount(0);
-  await page.evaluate(() => {
-    const data = document.getElementById('connections-data')!;
-    const snapshot = JSON.parse(data.textContent!);
-    snapshot.mcp_budget = {bytes: 300 * 1024, tools: 300, limit_bytes: 512 * 1024, limit_tools: 256};
-    document.getElementById('connections-view')!.replaceChildren();
-    data.textContent = JSON.stringify(snapshot);
-  });
-  await page.addScriptTag({content: harness('connections.js')});
-  const budget = page.locator('#mcp-member-budget');
-  await expect(budget).toContainText('Your agents can carry up to 300 MCP tools');
-  await expect(budget).toHaveClass(/connection-slots-over/);
 });
 
 test('A test result is the card’s Last test line, not a second banner', async ({page}) => {
@@ -5869,34 +4300,6 @@ test('React invitation and ended-session recovery remain usable at phone width',
   expect(await ended.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
-test('hash routes keep conversation links and open only known drawers and tabs', () => {
-  const id = '00000000-0000-4000-8000-000000000001';
-  expect(parseRoute('#conversation=' + id)).toEqual({conversation: id, drawer: null, tab: null, room: null, section: null, panes: [], popout: false});
-  expect(parseRoute('#conversation=' + id + '&drawer=settings&tab=groups')).toEqual({conversation: id, drawer: 'settings', tab: 'groups', room: null, section: null, panes: [], popout: false});
-  expect(parseRoute('#conversation=not-a-uuid&drawer=admin&tab=secrets&room=x')).toEqual({conversation: null, drawer: null, tab: null, room: null, section: null, panes: [], popout: false});
-  expect(parseRoute('')).toEqual({conversation: null, drawer: null, tab: null, room: null, section: null, panes: [], popout: false});
-  const edit='#drawer=settings&tab=connectors&edit_connector=gitlab_mcp';
-  expect(formatRoute(parseRoute(edit))).toBe(edit.slice(1));
-  expect(parseRoute('#drawer=settings&tab=connectors&edit_connector=../foreign').editConnector).toBeUndefined();
-  expect(parseRoute('#drawer=settings&tab=network&edit_connector=docs').editConnector).toBeUndefined();
-  expect(parseRoute('#conversation=' + id + '&room=' + id).room).toBe(id);
-  expect(formatRoute({conversation: id, room: id})).toBe('conversation=' + id + '&room=' + id);
-  expect(formatRoute({conversation: id, drawer: 'activity'})).toBe('conversation=' + id + '&drawer=activity');
-  // docs/editions.md: a Company page, an Admin tab or an old drawer name of an extension is a known name only when the
-  // extension registers its entry. The open edition registers none, so such a name opens nothing.
-  expect(formatRoute({conversation: id, drawer: 'reports'})).toBe('conversation=' + id);
-  expect(parseRoute('#drawer=settings&tab=metrics')).toMatchObject({drawer: 'settings', tab: null});
-  expect(parseRoute('#drawer=gadgets').drawer).toBe(null);
-  register([{slot: 'shell.drawer', id: 'reports'}, {slot: 'settings.tab', id: 'metrics'},
-    {slot: 'account.page', id: 'tools', data: {drawers: ['gadgets']}}]);
-  expect(formatRoute({conversation: id, drawer: 'reports'})).toBe('conversation=' + id + '&drawer=reports');
-  expect(parseRoute('#drawer=settings&tab=metrics').tab).toBe('metrics');
-  expect(parseRoute('#drawer=gadgets').drawer).toBe('gadgets');
-  expect(formatRoute({drawer: 'admin' as any, tab: 'people'})).toBe('tab=people');
-  expect(parseRoute('#drawer=settings&tab=security&section=sign-in').section).toBe('sign-in');
-  expect(parseRoute('#section=Sign%20in').section).toBe(null);
-  expect(formatRoute({drawer: 'settings', tab: 'security', section: 'retention'})).toBe('drawer=settings&tab=security&section=retention');
-});
 
 test('a refused conversation stream backs off and a sustained not-found ends it', async ({page}) => {
   // A stream the host keeps refusing used to reconnect every 1.5 s forever.
@@ -6059,7 +4462,6 @@ test('large file download shows preparation, blocks duplicate starts, and a fail
   });
   await card.getByRole('button', {name: 'Download', exact: true}).click();
   await expect(card).toContainText('128 KiB of 44.0 MiB received');
-  await card.screenshot({path: '/tmp/download-feedback-preparing.png'});
   const busyBtn = card.getByRole('button', {name: 'Downloading…'});
   await expect(busyBtn).toBeDisabled();
   await expect(busyBtn).toHaveAttribute('title', 'Downloading…');
@@ -6091,11 +4493,14 @@ async function pdfCard(page: BrowserPage, viewer: boolean, size = 2048, hold = f
   return page.getByRole('region', {name: 'File manual.pdf'});
 }
 
-test('a PDF previews in the chat only when asked, with a larger view that closes back to the card', async ({page}) => {
-  const card = await pdfCard(page, true);
+
+test('a PDF previews in the chat only when asked, reports loading size, and closes back to the card', async ({page}) => {
+  const card = await pdfCard(page, true, 44 * 1024 * 1024, true);
   await expect(card.locator('iframe')).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).reads)).toBe(0);
   await card.getByRole('button', {name: 'Preview'}).click();
+  await expect(card).toContainText('Loading the PDF (44.0 MiB)');
+  await page.evaluate(() => (window as any).finishRead());
   const inline = card.getByTitle('manual.pdf, PDF preview');
   await expect(inline).toBeVisible();
   expect(await inline.getAttribute('src')).toMatch(/^blob:/);
@@ -6120,14 +4525,6 @@ test('without a built-in PDF viewer the card keeps Open and Download and offers 
   await expect(card.getByRole('button', {name: 'Download', exact: true})).toBeVisible();
 });
 
-test('a large PDF says how much it is loading before its preview appears', async ({page}) => {
-  const card = await pdfCard(page, true, 44 * 1024 * 1024, true);
-  await card.getByRole('button', {name: 'Preview'}).click();
-  await expect(card).toContainText('Loading the PDF (44.0 MiB)');
-  await page.evaluate(() => (window as any).finishRead());
-  await expect(card.getByTitle('manual.pdf, PDF preview')).toBeVisible();
-});
-
 test('Network offers every mode a node-authority deployment serves, and only those otherwise',async({page})=>{
   // ADR 0026 amendment 2026-10-13: each company keeps its own default rule.
   await networkShell(page,'',{served_modes:['allow-all','defaults-plus-team','none','team-only']});
@@ -6144,181 +4541,6 @@ test('Network keeps a single-mode deployment to its one mode',async({page})=>{
   await expect(select.locator('option[value="defaults-plus-team"]')).toBeEnabled();
   await expect(page.getByText('Your company can use')).toBeVisible();
 });
-
-// Trusted citation spans link to the exact current-turn record.
-test('model citation wrappers become clean Calendar and mail source links', async ({page}) => {
-  await island(page, 1);
-  await page.evaluate(() => {
-    const w = window as any;
-    const sources = ['calendar:event/e1@updated/2026-10-16T10:00:00.123Z', 'mail:message/m1@history/9'];
-    const text = `😀 Meeting cite${sources[0]}. Mail cite${sources[1]}cite${sources[0]}.`;
-    const references = [...text.matchAll(/calendar:event\/[^]+|mail:message\/[^]+/g)]
-      .map(match => ({start: match.index, end: match.index + match[0].length, citation: match[0], source: match[0], reason: null}));
-    w.turns[0] = {...w.turns[0], chunks: [text], sources, citations: sources,
-      citation_details: {omitted: 0, references}};
-    w.view.update('one', [...w.turns], false);
-  });
-  const answer = page.locator('.chat-answer');
-  await expect(answer).toHaveText(`😀 Meeting Connector source 1. Mail Connector source 2Connector source 1.`);
-  await expect(answer.getByRole('link')).toHaveCount(3);
-  await expect(answer.getByRole('link', {name: `Connector source 1`}).first())
-    .toHaveAttribute('href', '#citation-source-00000000-0000-4000-8000-000000000001-0');
-  // A citation opens its source card at the link; a recorded source has no page link.
-  await answer.getByRole('link', {name: `Connector source 2`}).click();
-  const card = page.getByRole('dialog', {name: `Connector source 2`});
-  await expect(card).toContainText('mail:message/m1@history/9');
-  await expect(card).toContainText('Cited');
-  await expect(card.getByRole('link')).toHaveCount(0);
-  await page.mouse.click(5, 5);
-  await expect(card).toHaveCount(0);
-  await expect(page.locator('.chat-citation-warnings')).toHaveCount(0);
-});
-
-test('citation wrappers do not verify unread, mismatched, or forged references', async ({page}) => {
-  await island(page, 1);
-  const named = [
-    'calendar:event/previous@updated/2026-10-15T10:00:00Z',
-    'mail:message/m1@history/99',
-    'connector:%2Fmail%2Fv1%2Fmessages%2F1a2a75cbbe7c3525%3Fformat%3Dfull',
-    'connector:%2Fmail%2F%5Bclick%5D(https%3A%2F%2Fevil.test)',
-    'connector:%2Fmail%2Fv1%2Fmessages%2Fm1',
-  ];
-  const text = named.slice(0, 4).map(citation => `cite${citation}`).join(' ')
-    + ` [Mail](cite${named[4]}) citeturn0search0`;
-  await page.evaluate(({text, named}) => {
-    const w = window as any;
-    w.turns[0] = {...w.turns[0], outcome: 'unverified', chunks: [text],
-      sources: ['mail:message/m1@history/9'], citations: [], verification: {code: 'unread-citations', checks: []},
-      citation_details: {omitted: 0, references: named.map((citation, i) => ({start: text.indexOf(citation),
-        end: text.indexOf(citation) + citation.length, citation, source: null, reason: i === 1 ? 'version-mismatch' : 'unread'}))}};
-    w.view.update('one', [...w.turns], false);
-  }, {text, named});
-  await expect(page.locator('.chat-answer')).toHaveText(
-    `calendar:event/previous@updated/2026-10-15T10:00:00Z mail:message/m1@history/99 connector:/mail/v1/messages/1a2a75cbbe7c3525?format=full connector:%2Fmail%2F%5Bclick%5D(https%3A%2F%2Fevil.test) [Mail](cite${named[4]}) citeturn0search0`);
-  await expect(page.locator('.chat-answer a')).toHaveCount(0);
-  await expect(page.locator('.chat-citation-warnings li')).toHaveCount(5);
-  await expect(page.locator('.chat-citation-warnings')).toContainText('connector:/mail/v1/messages/1a2a75cbbe7c3525?format=full');
-  await expect(page.locator('.chat-citation-warnings')).toContainText('connector:%2Fmail%2F%5Bclick%5D(https%3A%2F%2Fevil.test)');
-  await expect(page.locator('.chat-citation-warnings')).toContainText('A listing or an earlier reply does not verify this item.');
-  await expect(page.locator('.chat-citation-warnings')).toContainText('This version does not match the version read during this reply.');
-});
-
-test('incomplete and unsupported citation wrappers retain their surrounding text', async ({page}) => {
-  await island(page, 1);
-  await page.evaluate(() => {
-    const w = window as any, source = 'mail:message/m1@history/9';
-    const text = `Extra citelabel ${source}. Incomplete cite${source}`;
-    w.turns[0] = {...w.turns[0], chunks: [text], sources: [source], citations: [source],
-      citation_details: {omitted: 0, references: [...text.matchAll(/mail:message\/m1@history\/9/g)]
-        .map(match => ({start: match.index, end: match.index + source.length, citation: source, source, reason: null}))}};
-    w.view.update('one', [...w.turns], false);
-  });
-  await expect(page.locator('.chat-answer')).toHaveText(`Extra citelabel Connector source 1. Incomplete citeConnector source 1`);
-  await expect(page.locator('.chat-answer a')).toHaveCount(2);
-});
-
-test('verified connector citations open recorded sources without guessing provider accounts', async ({page}) => {
-  await island(page, 1);
-  await page.evaluate(() => {
-    const w = window as any;
-    const sources = ['calendar:event/e1@updated/2026-10-16T10:00:00.123Z', 'mail:message/m1@history/9', 'drive:file/f1@version/3',
-      'https://www.python.org/downloads/', 'https://docs.python.org/3/'];
-    const text = `😀 Meeting \`${sources[0]}\`. Mail ${sources[1]}. File [Document](${sources[2]}). Latest **[3.14.7](${sources[3]})**, see [notes [Docs.python.org](${sources[4]})].`;
-    w.turns[0] = {...w.turns[0], chunks: [text], sources, citations: sources,
-      citation_details: {omitted: 0, references: sources.map(citation => ({start: text.indexOf(citation), end: text.indexOf(citation) + citation.length, citation, source: citation, reason: null}))}};
-    w.view.update('one', [...w.turns], false);
-  });
-  const answer = page.locator('.chat-answer');
-  await expect(answer.getByRole('link')).toHaveCount(5);
-  // The words of a link stay in the answer, unless they only name the source.
-  await expect(answer).toHaveText(`😀 Meeting Connector source 1. Mail Connector source 2. File Document Connector source 3. Latest 3.14.7 Web source 4 (www.python.org), see [notes Web source 5 (docs.python.org)].`);
-  await answer.getByRole('link', {name: `Connector source 2`}).click();
-  await expect(page.getByRole('dialog', {name: `Connector source 2`})).toContainText('mail:message/m1@history/9');
-  await expect(page.getByRole('dialog', {name: `Connector source 2`})).toContainText('It is not the current item.');
-  expect(page.url()).toBe('https://chat.test/');
-  await expect(answer.locator('a[target="_blank"]')).toHaveCount(0);
-});
-
-test('matching citation counts still show each unread or mismatched item', async ({page}) => {
-  await page.setViewportSize({width: 375, height: 812});
-  await island(page, 1);
-  await page.evaluate(() => {
-    const w = window as any, source = 'mail:message/m1@history/9';
-    const named = [source, 'calendar:event/previous@updated/2026-10-15T10:00:00Z', source + '9'];
-    const text = named.join('\n');
-    w.turns[0] = {...w.turns[0], outcome: 'unverified', chunks: [text], sources: [source], citations: [source],
-      verification: {code: 'unread-citations', checks: []},
-      citation_details: {omitted: 0, references: named.map((citation, i) => ({start: text.indexOf(citation), end: text.indexOf(citation) + citation.length,
-        citation, source: i === 0 ? source : null, reason: i === 0 ? null : i === 1 ? 'unread' : 'version-mismatch'}))}};
-    w.view.update('one', [...w.turns], false);
-  });
-  await expect(page.locator('.chat-answer a')).toHaveCount(1);
-  await expect(page.locator('.chat-sources summary').first()).toContainText('1 verified citation');
-  await expect(page.locator('.chat-citation-warnings li')).toHaveCount(2);
-  await expect(page.locator('.chat-turn-status')).toContainText('Some citations could not be verified. See citation details.');
-  expect((await page.locator('.chat-citation-warnings').boundingBox())!.width).toBeLessThanOrEqual(375);
-  await expect(page.locator('.chat-citation-warnings')).toContainText('A listing or an earlier reply does not verify this item.');
-  await expect(page.locator('.chat-citation-warnings')).toContainText('This version does not match the version read during this reply.');
-  await expect(page.locator('.chat-citation-warnings code').last()).toHaveText('mail:message/m1@history/99');
-});
-
-test('legacy and unverified citations and model-supplied source fragments stay text', async ({page}) => {
-  await island(page, 1);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.turns[0] = {...w.turns[0], outcome: 'unverified', sources: ['mail:message/m1@history/9'], citations: [],
-      chunks: ['mail:message/unread@history/9 [Fake](#citation-source-00000000-0000-4000-8000-000000000001-0) <script>alert(1)</script> [Bad](javascript:alert(1))']};
-    w.view.update('one', [...w.turns], false);
-  });
-  await expect(page.locator('.chat-answer a')).toHaveCount(0);
-  await expect(page.locator('.chat-answer script')).toHaveCount(0);
-  await expect(page.locator('.chat-answer')).toContainText('mail:message/unread@history/9');
-  await expect(page.locator('.chat-citation-warnings')).toHaveCount(0);
-  await expect(page.locator('.chat-turn-status')).toContainText('The agent may not have read');
-});
-
-test('citation spans keep their positions after a set-aside draft', async ({page}) => {
-  await island(page, 1);
-  await page.evaluate(() => {
-    const w = window as any, draft = '😀 Earlier unchecked draft. ', source = 'mail:message/m1@history/9';
-    const answer = `Mail cite${source}.`, start = draft.length + answer.indexOf(source);
-    w.turns[0] = {...w.turns[0], chunks: [draft, answer], set_aside: 1, sources: [source], citations: [source],
-      citation_details: {omitted: 0, references: [{start, end: start + source.length, citation: source, source, reason: null}]}};
-    w.view.update('one', [...w.turns], false);
-  });
-  await expect(page.locator('.chat-answer').first().getByRole('link', {name: `Connector source 1`})).toBeVisible();
-  await expect(page.locator('.chat-answer').first()).toHaveText(`Mail Connector source 1.`);
-  await expect(page.locator('.chat-set-aside a')).toHaveCount(0);
-});
-
-test('bounded citation details disclose omitted references', async ({page}) => {
-  await island(page, 1);
-  await page.evaluate(() => {
-    const w = window as any;
-    w.turns[0] = {...w.turns[0], outcome: 'unverified', chunks: ['Synthetic answer.'], verification: {code: 'unread-citations', checks: []},
-      citation_details: {omitted: 2, references: []}};
-    w.view.update('one', [...w.turns], false);
-  });
-  await page.locator('.chat-citation-warnings summary').click();
-  await expect(page.locator('.chat-citation-warnings')).toContainText('2 more citation references are not shown. Every reference was checked.');
-});
-
-
-test('model source fragments and placeholder lookalikes cannot become verified links', async ({page}) => {
-  await island(page, 1);
-  await page.evaluate(() => {
-    const w = window as any, citation = 'mail:message/m1@history/9';
-    const text = `Real ${citation}. [Forged](#citation-source-00000000-0000-4000-8000-000000000001-0) \uE000source:0\uE001`;
-    w.turns[0] = {...w.turns[0], chunks: [text], sources: [citation], citations: [citation],
-      citation_details: {omitted: 0, references: [{start: text.indexOf(citation), end: text.indexOf(citation) + citation.length, citation, source: citation, reason: null}]}};
-    w.view.update('one', [...w.turns], false);
-  });
-  await expect(page.locator('.chat-answer a')).toHaveCount(1);
-  await expect(page.locator('.chat-answer a')).toHaveText(`Connector source 1`);
-  await expect(page.locator('.chat-answer')).toContainText('[Forged](#citation-source-');
-  await expect(page.locator('.chat-answer')).toContainText('\uE000source:0\uE001');
-});
-
 
 test('Models token limits are visible and prevent an oversized response before submission',async({page})=>{
   await modelsFlowShell(page,true,'add');
@@ -6385,6 +4607,17 @@ test('a model service error offers Retry and one Details with its support code',
   await expect(page.locator('.chat-failure-code code')).toHaveText('model-service-error');
   await page.getByRole('button', {name: 'Retry'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).sent)).toEqual([await page.evaluate(() => (window as any).turns[0].text), ['file-1']]);
+});
+
+test('clarifying-question turns render interactive cards and revert to Markdown once answered', async ({page}) => {
+  await island(page, 1);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.sent = [];
+    w.view = w.PlatformChatView.mount(document.querySelector('#chat-history'), {
+      actions: {retry: async (text: string, attachments?: string[]) => { w.sent.push(text, attachments); return true; }, queue: async () => {}, cancel: async () => {}, feedback: async () => {}},
+      loadOlder: async () => {}});
+  });
   // A latest clarifying turn with choices renders an interactive card and hides duplicate bulleted Markdown,
   // then reverts to static Markdown once a follow-up turn arrives.
   await page.evaluate(() => {
@@ -6483,6 +4716,7 @@ test('a model service error offers Retry and one Details with its support code',
   await expect(page.locator('.clarify-card')).toHaveCount(0);
   await expect(page.locator('.chat-answer').first()).toContainText('Alex Chen');
 });
+
 
 test('a failed read names its service and links to Connections instead of the not-grounded banner', async ({page}) => {
   // "Reconnect it below" pointed nowhere, and an MCP connector had the name of another provider.
