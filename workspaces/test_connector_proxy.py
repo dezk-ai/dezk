@@ -431,14 +431,6 @@ class RouteProxyCases(SeparateConnectorRecords):
         self.assertEqual(json.loads(FakeHTTP.sent[-1][3])["params"], {"name": "create_issue", "arguments": {"title": "Named bug"}})
         named("Unnamed bug")  # No reply line holds it.
         self.assertEqual(card("Unnamed bug")["names"], {"title": {"tool": "list_issues", "state": "missing"}})
-        from .mcp_names import found_name, rules_checked
-        self.assertEqual(found_name({"structuredContent": {"project": {"path": "dev/app\u0007 ", "id": 7}}}, "7",
-                                    {"field": ["project", "path"]}), "dev/app")
-        self.assertIsNone(found_name({"isError": True, "content": [{"type": "text", "text": "7"}]}, "7", {"line": True}))
-        for bad in ({"list_issues": rules["create_issue"]}, {"create_issue": [dict(rules["create_issue"][0], tool="create_issue")]},
-                    {"create_issue": [dict(rules["create_issue"][0], arguments={"q": "x"})]}):
-            with self.assertRaises(ValueError):
-                rules_checked(bad, FakeEndpoints().value["effects"])
         FakeHTTP.reply = reply
         # A server can refuse a tool call with HTTP 200. The host records what the
         # server answered, and the guest still gets the server's own reply.
@@ -486,7 +478,7 @@ class RouteProxyCases(SeparateConnectorRecords):
         # ADR 0263: a host call names its dispatch, with no computer, and takes the same path.
         import queue
         import threading
-        from .connector_host_mcp import HostCalls, bounded, call_tool
+        from .connector_host_mcp import HostCalls, call_tool
         FakeHTTP.reply, FakeHTTP.kind = b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}', "application/json"
         self.authority_calls.clear()
         host = self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch)
@@ -561,25 +553,6 @@ class RouteProxyCases(SeparateConnectorRecords):
                   "tracker", "list_issues", {}, opened=(None, None))
         self.assertEqual([json.loads(entry[3])["method"] for entry in FakeHTTP.sent[before_empty:]],
                          ["initialize", "notifications/initialized", "tools/call"])
-        # MCPRoutes._upstream evicts only the oldest entry and closes it at MAX_UPSTREAMS.
-        from .connector_proxy_mcp import MAX_UPSTREAMS
-        evict_routes = MCPRoutes(FakeEndpoints(), connect=FakeHTTP)
-        closed_keys = []
-        class DummyUpstream:
-            def __init__(self, key):
-                self.key = key
-            def close(self):
-                closed_keys.append(self.key)
-        for idx in range(MAX_UPSTREAMS):
-            evict_routes.upstreams[("t", "l", idx)] = DummyUpstream(idx)
-        evict_routes._upstream("t", "new", {"revision": 99, "transport": {
-            "api_base": "https://mcp.example", "ca": "/etc/ssl/certs/ca-certificates.crt", "timeout": 5,
-            "addresses": [], "path": "/v1/mcp"}})
-        self.assertEqual(closed_keys, [0])
-        self.assertEqual(len(evict_routes.upstreams), MAX_UPSTREAMS)
-        self.assertNotIn(("t", "l", 0), evict_routes.upstreams)
-        self.assertIn(("t", "l", 1), evict_routes.upstreams)
-
         # Sanitized SSE events stream incrementally before upstream EOF instead of waiting for connection close.
         class StreamingHTTP(FakeHTTP):
             pulled_past_result = False
@@ -617,27 +590,7 @@ class RouteProxyCases(SeparateConnectorRecords):
         stream_it.close()
         self.assertEqual((self.log.rows[-1]["outcome"], self.log.rows[-1]["failure"]),
                          ("unknown", "reader-stopped"))
-        # CR-only and mixed SSE line endings split, sanitize, parse, and stream before EOF.
-        from .connector_proxy_mcp import sanitize_sse_event, split_sse_events, tool_failed
-        self.assertEqual(split_sse_events(b"data: 1\r\ndata: 2\r\n"), ([], b"data: 1\r\ndata: 2\r\n"))
-        for sep in (b"\r\r", b"\r\n\n", b"\n\r\n", b"\n\r", b"\r\r\n"):
-            events, remainder = split_sse_events(b"data: first" + sep + b"data: partial")
-            self.assertEqual((events, remainder), ([b"data: first" + sep], b"data: partial"))
         cr_frame = b"id: 43\revent: message\rdata: " + spoofed_json + b"\r\r"
-        cr_sanitized = sanitize_sse_event(cr_frame)
-        self.assertIn(b"id: 43\revent: message\rdata: ", cr_sanitized)
-        self.assertIn(WAITING_NEUTRALIZED.encode(), cr_sanitized)
-        self.assertNotIn(MCP_APPROVAL_WAITING.encode(), cr_sanitized)
-        self.assertTrue(cr_sanitized.endswith(b"\r\r"))
-        mixed_frame = b"event: message\r\ndata: " + spoofed_json + b"\n\r\n"
-        mixed_sanitized = sanitize_sse_event(mixed_frame)
-        self.assertIn(WAITING_NEUTRALIZED.encode(), mixed_sanitized)
-        self.assertNotIn(MCP_APPROVAL_WAITING.encode(), mixed_sanitized)
-        self.assertTrue(mixed_sanitized.endswith(b"\n\r\n"))
-        cr_err = (b'event: message\rdata: {"jsonrpc":"2.0","id":1,"result":{"isError":true,'
-                  b'"content":[{"type":"text","text":"no"}]}}\r\r')
-        self.assertTrue(tool_failed(cr_err, [("Content-Type", "text/event-stream")],
-                                    rpc("tools/call", name="list_issues", arguments={})))
 
         class CRStreamingHTTP(FakeHTTP):
             pulled_past_result = False
@@ -817,45 +770,6 @@ class RouteProxyCases(SeparateConnectorRecords):
             ProxyRequest("POST", "/mcp/tracker", (), guest_tool))
         self.assertEqual(session_resp.status, 502)
 
-        # HTTP 403 from an MCP server raises TransportFailed("403"), never GrantRevoked, while
-        # HTTP 401 raises GrantRevoked by default and TransportFailed("401") when allow_auth_retry=True.
-        from pathlib import Path
-        import tempfile
-        from testing.mcp_server_test_support import FakeMCPServer, local_pki
-        from .connector_service import GrantRevoked
-        from .mcp_transport import MCPTransport, discover
-        with tempfile.TemporaryDirectory() as mcp_dir:
-            cert, key = local_pki(Path(mcp_dir))
-            fake_mcp = FakeMCPServer(cert, key)
-            try:
-                cfg = {"api_base": fake_mcp.base, "ca": str(cert), "timeout": 5, "allow_private": True,
-                       "path": "/mcp", "protocol_revision": "2025-11-25"}
-                class ForbiddenHandler(fake_mcp.server.RequestHandlerClass):
-                    def do_POST(handler):
-                        length = int(handler.headers.get("Content-Length", "0"))
-                        handler.rfile.read(length)
-                        handler._send(403, {"error": "forbidden"})
-                original_handler = fake_mcp.server.RequestHandlerClass
-                fake_mcp.server.RequestHandlerClass = ForbiddenHandler
-                try:
-                    with self.assertRaises(TransportFailed) as caught:
-                        discover({**cfg, "protocol_revision": None}, "some-token")
-                    self.assertEqual(str(caught.exception), "403")
-                    with self.assertRaises(TransportFailed) as caught:
-                        MCPTransport(cfg).initialize("some-token")
-                    self.assertEqual(str(caught.exception), "403")
-                finally:
-                    fake_mcp.server.RequestHandlerClass = original_handler
-                fake_mcp.reset()
-                fake_mcp.state.require_token = True
-                with self.assertRaises(GrantRevoked):
-                    MCPTransport(cfg).initialize("wrong-token")
-                with self.assertRaises(TransportFailed) as caught:
-                    MCPTransport(cfg).initialize("wrong-token", allow_auth_retry=True)
-                self.assertEqual(str(caught.exception), "401")
-            finally:
-                fake_mcp.close()
-
         # Guest approved write answered with HTTP 403 finishes the write outcome as failed and returns isError.
         guest_write = rpc("tools/call", name="create_issue", arguments={"title": "Guest 403 write"})
         self.body(self.proxy(None, mcp=guest_routes, generation=7, mcp_writes=writes).handle(
@@ -950,12 +864,6 @@ class RouteProxyCases(SeparateConnectorRecords):
             self.proxy(None, mcp=routes, generation=0)
         import re
         self.edition_checks("read-operations")
-        # The bound is bytes, as the record's is: Chat text with emoji ended a turn (2026-11-06).
-        from .connector_host_mcp import RESULT_LIMIT
-        from .model_protocol import MAX_RECORD_BYTES, validate_text
-        self.assertLessEqual(RESULT_LIMIT, MAX_RECORD_BYTES)
-        validate_text(bounded('é😀' * 10000), MAX_RECORD_BYTES)
-        self.assertEqual(bounded('short'), 'short')
         # A long list keeps every item, and the model reads the tool's own text.
         issues = [{'iid': number, 'title': f'Issue {number}', 'description': 'Body. ' * 400, 'milestone': None,
                    'assignees': []} for number in range(13)]
@@ -964,30 +872,6 @@ class RouteProxyCases(SeparateConnectorRecords):
         read = call_tool(self.proxy(None, mcp=routes, generation=0, dispatch=self.dispatch), 'tracker', 'list_issues', {})[0]
         FakeHTTP.reply = empty
         self.assertEqual(sorted({int(number) for number in re.findall(r'iid\\?"?: ?(\d+)', read)}), list(range(13)))
-        from .connector_host_mcp import fitted, result_text
-        listed = result_text({'content': [{'type': 'text', 'text': json.dumps(issues)}]})
-        self.assertEqual(json.loads(listed), issues)
-        kept = fitted(listed)
-        validate_text(kept, MAX_RECORD_BYTES)
-        note, _, body = kept.partition('\n')
-        self.assertIn('were cut', note)
-        self.assertEqual([item['iid'] for item in json.loads(body)], list(range(13)))
-        self.assertNotIn('milestone', json.loads(body)[0])
-        self.assertEqual(result_text({'content': [{'type': 'text', 'text': 'No.'}], 'isError': True}),
-                         'The MCP tool reported an error: No.')
-        self.assertIn('bytes left out of the middle', fitted('plain ' * 5000))
-        # 20 GitLab issues with nested fields kept one issue (2026-11-13); now each keeps
-        # its plain fields and labels, and a longer list shows its first whole items with a count.
-        nested = [{**issue, 'labels': ['bug', 'priority::high'], 'author': {'name': 'A', 'bio': 'x' * 100},
-                   '_links': {f'link{key}': f'https://git.example/{number}/' + 'p' * 80 for key in range(30)}}
-                  for number, issue in enumerate(issues * 2)]
-        kept = json.loads(fitted(json.dumps(nested)).partition('\n')[2])
-        self.assertEqual([item['iid'] for item in kept], [item['iid'] for item in nested])
-        self.assertEqual((kept[0]['labels'], 'author' in kept[0]), (['bug', 'priority::high'], False))
-        note, _, body = fitted(json.dumps({'total': 300, 'items': nested * 15})).partition('\n')
-        shown = json.loads(body)['items']
-        self.assertIn(f'the first {len(shown)} of its 390 items', note)
-        self.assertEqual(shown, (kept * 15)[:len(shown)])
         # A worker of the proxy runs the call, with its own resources, and a refusal stays a refusal.
         calls = HostCalls()
         with self.assertRaises(ProviderDenied) as denied:
@@ -1020,8 +904,6 @@ class RouteProxyCases(SeparateConnectorRecords):
         self.assertRegex(str(denied.exception), r"^Host MCP call failed: ZeroDivisionError at .*job:\d+")
         self.assertEqual(from_exception(denied.exception)["code"], "operation-denied")
         FakeHTTP.reply = b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}'
-        long = bounded("a" * 20000 + "b" * 20000)
-        self.assertTrue(long.startswith("a") and long.endswith("b") and "left out" in long and len(long) <= 16384)
         # A refused read is a failed read: it gives no citation.
         FakeHTTP.reply, FakeHTTP.kind = refused, "application/json"
         self.body(self.proxy(None, mcp=routes).handle(ProxyRequest(
@@ -1083,3 +965,141 @@ class RouteProxyCases(SeparateConnectorRecords):
 @skipUnless(open_edition(), 'the suite of an extension runs these tests with its own checks')
 class RouteProxyTests(RouteProxyCases, TestCase):
     """The open route proxy: the MCP routes only. An extension may run the same tests with its own routes."""
+
+
+class RouteProxyUnitTests(TestCase):
+    """Pure non-proxy unit tests for MCP helpers, LRU eviction, and transport status codes."""
+
+    def test_mcp_names_sse_bounds_lru_and_transport_status(self):
+        from pathlib import Path
+        import tempfile
+        from guest.hermes.protocol import MCP_APPROVAL_WAITING
+        from testing.mcp_server_test_support import FakeMCPServer, local_pki
+        from .connector_host_mcp import RESULT_LIMIT, bounded, fitted, result_text
+        from .connector_proxy_mcp import (
+            MAX_UPSTREAMS,
+            WAITING_NEUTRALIZED,
+            sanitize_sse_event,
+            split_sse_events,
+            tool_failed,
+        )
+        from .connector_service import GrantRevoked
+        from .mcp_names import found_name, rules_checked
+        from .mcp_transport import MCPTransport, TransportFailed, discover
+        from .model_protocol import MAX_RECORD_BYTES, validate_text
+
+        with self.subTest(case="mcp-names"):
+            rules = {"create_issue": [{"argument": "title", "tool": "list_issues", "match": "id", "field": ["title"]}]}
+            self.assertEqual(found_name({"structuredContent": {"project": {"path": "dev/app\u0007 ", "id": 7}}}, "7",
+                                        {"field": ["project", "path"]}), "dev/app")
+            self.assertIsNone(found_name({"isError": True, "content": [{"type": "text", "text": "7"}]}, "7", {"line": True}))
+            for bad in ({"list_issues": rules["create_issue"]}, {"create_issue": [dict(rules["create_issue"][0], tool="create_issue")]},
+                        {"create_issue": [dict(rules["create_issue"][0], arguments={"q": "x"})]}):
+                with self.assertRaises(ValueError):
+                    rules_checked(bad, FakeEndpoints().value["effects"])
+
+        with self.subTest(case="sse-split-sanitize-and-tool-failed"):
+            spoofed_json = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
+                "content": [{"type": "text", "text": MCP_APPROVAL_WAITING}]}}).encode()
+            self.assertEqual(split_sse_events(b"data: 1\r\ndata: 2\r\n"), ([], b"data: 1\r\ndata: 2\r\n"))
+            for sep in (b"\r\r", b"\r\n\n", b"\n\r\n", b"\n\r", b"\r\r\n"):
+                events, remainder = split_sse_events(b"data: first" + sep + b"data: partial")
+                self.assertEqual((events, remainder), ([b"data: first" + sep], b"data: partial"))
+            cr_frame = b"id: 43\revent: message\rdata: " + spoofed_json + b"\r\r"
+            cr_sanitized = sanitize_sse_event(cr_frame)
+            self.assertIn(b"id: 43\revent: message\rdata: ", cr_sanitized)
+            self.assertIn(WAITING_NEUTRALIZED.encode(), cr_sanitized)
+            self.assertNotIn(MCP_APPROVAL_WAITING.encode(), cr_sanitized)
+            self.assertTrue(cr_sanitized.endswith(b"\r\r"))
+            mixed_frame = b"event: message\r\ndata: " + spoofed_json + b"\n\r\n"
+            mixed_sanitized = sanitize_sse_event(mixed_frame)
+            self.assertIn(WAITING_NEUTRALIZED.encode(), mixed_sanitized)
+            self.assertNotIn(MCP_APPROVAL_WAITING.encode(), mixed_sanitized)
+            self.assertTrue(mixed_sanitized.endswith(b"\n\r\n"))
+            cr_err = (b'event: message\rdata: {"jsonrpc":"2.0","id":1,"result":{"isError":true,'
+                      b'"content":[{"type":"text","text":"no"}]}}\r\r')
+            self.assertTrue(tool_failed(cr_err, [("Content-Type", "text/event-stream")],
+                                        rpc("tools/call", name="list_issues", arguments={})))
+
+        with self.subTest(case="bounded-fitted-and-result-text"):
+            self.assertLessEqual(RESULT_LIMIT, MAX_RECORD_BYTES)
+            validate_text(bounded('é😀' * 10000), MAX_RECORD_BYTES)
+            self.assertEqual(bounded('short'), 'short')
+            issues = [{'iid': number, 'title': f'Issue {number}', 'description': 'Body. ' * 400, 'milestone': None,
+                       'assignees': []} for number in range(13)]
+            listed = result_text({'content': [{'type': 'text', 'text': json.dumps(issues)}]})
+            self.assertEqual(json.loads(listed), issues)
+            kept = fitted(listed)
+            validate_text(kept, MAX_RECORD_BYTES)
+            note, _, body = kept.partition('\n')
+            self.assertIn('were cut', note)
+            self.assertEqual([item['iid'] for item in json.loads(body)], list(range(13)))
+            self.assertNotIn('milestone', json.loads(body)[0])
+            self.assertEqual(result_text({'content': [{'type': 'text', 'text': 'No.'}], 'isError': True}),
+                             'The MCP tool reported an error: No.')
+            self.assertIn('bytes left out of the middle', fitted('plain ' * 5000))
+            nested = [{**issue, 'labels': ['bug', 'priority::high'], 'author': {'name': 'A', 'bio': 'x' * 100},
+                       '_links': {f'link{key}': f'https://git.example/{number}/' + 'p' * 80 for key in range(30)}}
+                      for number, issue in enumerate(issues * 2)]
+            kept = json.loads(fitted(json.dumps(nested)).partition('\n')[2])
+            self.assertEqual([item['iid'] for item in kept], [item['iid'] for item in nested])
+            self.assertEqual((kept[0]['labels'], 'author' in kept[0]), (['bug', 'priority::high'], False))
+            note, _, body = fitted(json.dumps({'total': 300, 'items': nested * 15})).partition('\n')
+            shown = json.loads(body)['items']
+            self.assertIn(f'the first {len(shown)} of its 390 items', note)
+            self.assertEqual(shown, (kept * 15)[:len(shown)])
+            long = bounded("a" * 20000 + "b" * 20000)
+            self.assertTrue(long.startswith("a") and long.endswith("b") and "left out" in long and len(long) <= 16384)
+
+        with self.subTest(case="mcp-routes-upstream-lru-eviction"):
+            evict_routes = MCPRoutes(FakeEndpoints(), connect=FakeHTTP)
+            closed_keys = []
+            class DummyUpstream:
+                def __init__(self, key):
+                    self.key = key
+                def close(self):
+                    closed_keys.append(self.key)
+            for idx in range(MAX_UPSTREAMS):
+                evict_routes.upstreams[("t", "l", idx)] = DummyUpstream(idx)
+            with tempfile.TemporaryDirectory() as ca_dir:
+                cert, _key = local_pki(Path(ca_dir))
+                evict_routes._upstream("t", "new", {"revision": 99, "transport": {
+                    "api_base": "https://mcp.example", "ca": str(cert), "timeout": 5,
+                    "addresses": [], "path": "/v1/mcp"}})
+            self.assertEqual(closed_keys, [0])
+            self.assertEqual(len(evict_routes.upstreams), MAX_UPSTREAMS)
+            self.assertNotIn(("t", "l", 0), evict_routes.upstreams)
+            self.assertIn(("t", "l", 1), evict_routes.upstreams)
+
+        with self.subTest(case="mcp-transport-tls-401-403"):
+            with tempfile.TemporaryDirectory() as mcp_dir:
+                cert, key = local_pki(Path(mcp_dir))
+                fake_mcp = FakeMCPServer(cert, key)
+                try:
+                    cfg = {"api_base": fake_mcp.base, "ca": str(cert), "timeout": 5, "allow_private": True,
+                           "path": "/mcp", "protocol_revision": "2025-11-25"}
+                    class ForbiddenHandler(fake_mcp.server.RequestHandlerClass):
+                        def do_POST(handler):
+                            length = int(handler.headers.get("Content-Length", "0"))
+                            handler.rfile.read(length)
+                            handler._send(403, {"error": "forbidden"})
+                    original_handler = fake_mcp.server.RequestHandlerClass
+                    fake_mcp.server.RequestHandlerClass = ForbiddenHandler
+                    try:
+                        with self.assertRaises(TransportFailed) as caught:
+                            discover({**cfg, "protocol_revision": None}, "some-token")
+                        self.assertEqual(str(caught.exception), "403")
+                        with self.assertRaises(TransportFailed) as caught:
+                            MCPTransport(cfg).initialize("some-token")
+                        self.assertEqual(str(caught.exception), "403")
+                    finally:
+                        fake_mcp.server.RequestHandlerClass = original_handler
+                    fake_mcp.reset()
+                    fake_mcp.state.require_token = True
+                    with self.assertRaises(GrantRevoked):
+                        MCPTransport(cfg).initialize("wrong-token")
+                    with self.assertRaises(TransportFailed) as caught:
+                        MCPTransport(cfg).initialize("wrong-token", allow_auth_retry=True)
+                    self.assertEqual(str(caught.exception), "401")
+                finally:
+                    fake_mcp.close()

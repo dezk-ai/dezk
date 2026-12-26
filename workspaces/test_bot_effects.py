@@ -140,59 +140,7 @@ def install_node_document(test):
     test.node.install(document.encode(), Enforcer())
 
 
-@current
-class BotEffectsTests(ContentServiceFixture, TestCase):
-
-    def test_agent_context_ignores_old_company_sidecars(self):
-        from .test_skill_store import bundle
-        conversation = self.context['conversation']
-        attached = bundle(**{'tool-preload.json': json.dumps({'schema': 1, 'tools': ['device.file.read']})})
-        self.user('skill_attach', conversation=conversation, bundle=attached)
-        content = self.services['content']
-        fetched = []
-
-        class Registry:
-            def company_skills(_, tenant, subject):
-                self.assertEqual((tenant, subject), (self.owner['tenant'], self.owner['subject']))
-                return [{'name': name, 'revision': 1, 'digest': 'a' * 64} for name in ('question', 'questions', 'unmentioned')]
-
-            def company_skill(_, tenant, name, revision):
-                fetched.append(name)
-                return {'digest': 'a' * 64, 'files': {'SKILL.md': 'Skill instructions',
-                        'tool-preload.json': json.dumps({'schema': 1, 'tools': ['connector.mail']})}}
-
-        content.company_skill_client = Registry()
-        grant = self.model.authorize(self.model)
-        context = self.model.agent_context(grant)
-        self.assertEqual(context['preload_tools'], ['attached_skills.list', 'attached_skills.view', 'device.file.read'])
-        self.assertEqual(fetched, [])
-        self.assertNotIn('tool-preload.json', json.dumps(context))
-
-    def delivery_decisions(self):
-        """The delivery permission decisions, in reservation order."""
-        return list(self.delivery_policy.records.rows.values())
-
-    def stored_entries(self, grant):
-        """ADR 0275: the delivery entries of the grant's turn, as the content store committed them."""
-        store = self.current_conversations(self.owner['tenant'], authorize=lambda *args: False,
-                                           resolve_key=lambda *args: None)
-        try:
-            return store.delivery_entries(turn_request(grant))
-        finally:
-            store.close()
-
-    def audited_entries(self, grant, row):
-        """The entries that the turn's finish gave the sink: the entries of the finish requests that the broker's
-        own record composer (``content_delivery.finish_requests``) makes of the stored entries, for the sink row
-        ``row``. An open tree's finish names only the event and the outcome."""
-        from .content_delivery import finish_requests
-        requests = finish_requests(self.delivery_broker.records, row['event'], row['outcome'],
-                                   lambda: self.stored_entries(grant))
-        return [entry for request in requests for entry in request.get('entries', ())]
-
-    def ledger_outcomes(self, grant):
-        return [entry['outcome'] for entry in self.ledger.delivery_entries(turn_request(grant))]
-
+class BotEffectsFixtureMixin:
     def setUp(self):
         """The composed content effects behind one shared node
         authority and its node dispatch service. The node document has
@@ -310,6 +258,89 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             statement={'published': True, 'version': 2,
                        'guidance': 'Protect customer trust and escalate uncertainty.'})
 
+    def user(self, action, **values):
+        return self.services['content'].handle({'action': action, 'cookie': self.cookie, **values}, 300)
+
+    def session_of(self, grant, targets, call, **kwargs):
+        return NodeModelSession(grant, targets, call, dispatch=self.client, **kwargs)
+
+    def sign_in(self, digest, *, subject=None, workspace=None, operations=NODE_OPERATIONS, **fields):
+        """Publish a node login, or a schedule's standing authority, under ``digest``."""
+        subject = subject or self.owner['subject']
+        values = {'session_digest': digest, 'subject': subject, 'workspace': workspace or self.owner['workspace'],
+                  'session_epoch': 1, 'permission_revision': 0, 'expires_at_ms': int(self.now * 1000) + 600_000,
+                  'csrf': 'synthetic-csrf-value', 'interactive': True, **fields}
+        from .node_authority import SessionEligibility, SubjectAuthority
+        self.node_sessions = [item for item in self.node_sessions if item.session_digest != digest]
+        self.node_sessions.append(SessionEligibility(**values))
+        self.node_policies = [item for item in self.node_policies if item.subject != subject]
+        self.node_policies.append(SubjectAuthority(subject, tuple(sorted(operations)), (), (), ()))
+        install_node_document(self)
+
+    def sign_out(self, digest):
+        self.node_sessions = [item for item in self.node_sessions if item.session_digest != digest]
+        install_node_document(self)
+
+    def authority_session(self, digest, revision=1):
+        """The control plane's published standing authority of a schedule
+        (ADR 0053): a node session under a digest no cookie reproduces, with
+        no interactive login mark."""
+        self.sign_in(digest, csrf='synthetic-schedule-csrf', interactive=None)
+
+
+@current
+class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
+    def test_agent_context_ignores_old_company_sidecars(self):
+        from .test_skill_store import bundle
+        conversation = self.context['conversation']
+        attached = bundle(**{'tool-preload.json': json.dumps({'schema': 1, 'tools': ['device.file.read']})})
+        self.user('skill_attach', conversation=conversation, bundle=attached)
+        content = self.services['content']
+        fetched = []
+
+        class Registry:
+            def company_skills(_, tenant, subject):
+                self.assertEqual((tenant, subject), (self.owner['tenant'], self.owner['subject']))
+                return [{'name': name, 'revision': 1, 'digest': 'a' * 64} for name in ('question', 'questions', 'unmentioned')]
+
+            def company_skill(_, tenant, name, revision):
+                fetched.append(name)
+                return {'digest': 'a' * 64, 'files': {'SKILL.md': 'Skill instructions',
+                        'tool-preload.json': json.dumps({'schema': 1, 'tools': ['connector.mail']})}}
+
+        content.company_skill_client = Registry()
+        grant = self.model.authorize(self.model)
+        context = self.model.agent_context(grant)
+        self.assertEqual(context['preload_tools'], ['attached_skills.list', 'attached_skills.view', 'device.file.read'])
+        self.assertEqual(fetched, [])
+        self.assertNotIn('tool-preload.json', json.dumps(context))
+
+    def delivery_decisions(self):
+        """The delivery permission decisions, in reservation order."""
+        return list(self.delivery_policy.records.rows.values())
+
+    def stored_entries(self, grant):
+        """ADR 0275: the delivery entries of the grant's turn, as the content store committed them."""
+        store = self.current_conversations(self.owner['tenant'], authorize=lambda *args: False,
+                                           resolve_key=lambda *args: None)
+        try:
+            return store.delivery_entries(turn_request(grant))
+        finally:
+            store.close()
+
+    def audited_entries(self, grant, row):
+        """The entries that the turn's finish gave the sink: the entries of the finish requests that the broker's
+        own record composer (``content_delivery.finish_requests``) makes of the stored entries, for the sink row
+        ``row``. An open tree's finish names only the event and the outcome."""
+        from .content_delivery import finish_requests
+        requests = finish_requests(self.delivery_broker.records, row['event'], row['outcome'],
+                                   lambda: self.stored_entries(grant))
+        return [entry for request in requests for entry in request.get('entries', ())]
+
+    def ledger_outcomes(self, grant):
+        return [entry['outcome'] for entry in self.ledger.delivery_entries(turn_request(grant))]
+
+
     def test_model_session_refuses_a_statement_version_other_than_the_dispatch_pin(self):
         with self.assertRaisesRegex(ProviderDenied, 'version conflicts'):
             self.session_of(
@@ -317,12 +348,6 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 lambda target, req: self.services[target['id']].handle(req, 400),
                 statement={'published': True, 'version': 3,
                            'guidance': 'Different published guidance.'})
-    def user(self, action, **values):
-        return self.services['content'].handle({'action': action, 'cookie': self.cookie, **values}, 300)
-
-    def session_of(self, grant, targets, call, **kwargs):
-        return NodeModelSession(grant, targets, call, dispatch=self.client, **kwargs)
-
     def test_active_conversation_routes_through_content_effects(self):
         current = self.user('create')
         self.assertEqual([row['conversation'] for row in self.user('active')], [current])
@@ -1156,8 +1181,92 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         # Only a company that turned public hub install on gives the turn the flag.
         service.consumer.hub_skill_install = lambda owner: True
         self.assertIs(self.model.agent_context(grant)['guest_hub_skills'], True)
-        # ADR 0260 section 6: the stored origin of the turn, not the guest, makes it read-only.
+        service.consumer.hub_skill_install = lambda owner: (_ for _ in ()).throw(ProviderDenied('No read.'))
+        self.assertNotIn('guest_hub_skills', self.model.agent_context(grant))
+        vars(service.consumer).pop('hub_skill_install')
+        # ADR 0243 section 4: without the launcher's default, the open edition defers no agent; the default defers
+        # every agent. A consumer that reads no published policy defers none.
+        from unittest import mock
+        from .skill_store import deferred_turn_selected
+        service.consumer.owner_policy = lambda owner: {}
+        self.assertFalse(deferred_turn_selected(service.consumer, {}, 'other'))
+        with mock.patch.dict('os.environ', {'DEZK_DEFER_DEFAULT': '1'}):
+            self.assertTrue(deferred_turn_selected(service.consumer, {}, 'other'))
+            self.assertFalse(deferred_turn_selected(object(), {}, 'other'))
+        vars(service.consumer).pop('owner_policy')
+        for answer in (False, ProviderDenied('Current node unavailable.'), None):
+            with self.subTest(answer=answer):
+                hub['answer'] = answer
+                self.assertEqual(self.model.content(grant, 'skill.list'),
+                                 [{'name': 'pdf', 'description': 'Library PDF.', 'scope': 'platform',
+                                   'untrusted': True}])
+                self.assertIn('Library PDF procedure', self.model.content(
+                    grant, 'skill.view', name='pdf', file_path=None, offset=0)['content'])
+                self.assertIn('Skill not available.', self.model.content(
+                    grant, 'skill.view', name='notes', file_path=None, offset=0)['refused'])
+                # The verified library skill is still offered, so its tools stay first.
+                self.assertEqual(self.model.agent_context(grant)['preload_tools'],
+                                 ['attached_skills.list', 'attached_skills.view', 'catalog_skills.search', 'catalog_skills.view', 'connector.mail'])
+                self.assertEqual(self.user('skill_attach', conversation=conversation, bundle=bundle('sheets')),
+                                 {'refused': HUB_SKILLS_OFF})
+                self.assertEqual(self.user('bot_skill_select', bot=bot, conversation=conversation, name='pdf'),
+                                 {'refused': HUB_SKILLS_OFF})
+        self.assertEqual([item['name'] for item in self.user('skills', conversation=conversation)], ['pdf'])
+        hub['answer'] = True
+        self.assertEqual([item['name'] for item in self.model.content(grant, 'skill.list')], ['pdf', 'notes'])
+
+    def _agent_world(self, *, bind_authority=True):
+        from types import SimpleNamespace
         from .conversations import ConversationStore
+        service = self.services['content']
+        conversation = self.context['conversation']
+        bot = self.user('turn_bot', conversation=conversation)['bot']
+        grant = self.model.authorize(self.model)
+        subject = grant['owner']['subject']
+        mail = self.user('bot_create', name='Mail', instructions='')['id']
+        web = self.user('bot_create', name='Web', instructions='')['id']
+        send = lambda target, text='Please check.', call=None: self.model.content(
+            grant, 'agent.message', schema=1, round=1, call=call or str(uuid4()), target=target, text=text)
+        host = lambda action, **values: service.handle({'action': action, **values}, 300)
+        states = lambda: {row[0]: row[1] for row in self.content_rows('SELECT id,state FROM agent_messages')}
+        ended = lambda message: host('schedule.continue', message=message)
+        authority = hashlib.sha256(b'message-authority:synthetic-token').hexdigest()
+        if bind_authority:
+            self.authority_session(authority)
+        def bind(identifier):
+            service.handle({'action': 'schedule.bind', 'schedule': identifier, 'authority_digest': authority,
+                            'conversation': conversation}, 200)
+        def finished(turn, outcome, text=None):
+            """The target's turn ends in the real store, as a real turn does."""
+            access = service.content.access(authority)[1]
+            store = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
+                                                      resolve_key=access.resolve_key)
+            try:
+                if text is not None:
+                    store.append(grant['owner']['subject'], turn['conversation'], turn['message'], 0, text)
+                store.finish(grant['owner']['subject'], turn['conversation'], turn['message'], outcome)
+            finally:
+                store.close()
+            ended(turn['message'])
+        agent = service.content.bots.default(grant['owner'], platform_version=self.context['bot_version'])
+        job_rows = lambda: {row[0]: tuple(row[1:]) for row in self.content_rows(
+            'SELECT id,state,job_conversation,job_turn,outcome FROM agent_jobs')}
+        tasks = [{'goal': 'Read the logs.'}, {'goal': 'Count the files.', 'context': 'In /w.'}]
+        start = lambda call=None, tasks=tasks: self.model.content(
+            grant, 'agent.job', schema=1, round=1, call=call or str(uuid4()), tasks=tasks)
+        return SimpleNamespace(
+            ConversationStore=ConversationStore, service=service, conversation=conversation, bot=bot,
+            grant=grant, subject=subject, mail=mail, web=web, send=send, host=host, states=states,
+            ended=ended, authority=authority, bind=bind, finished=finished, agent=agent,
+            job_rows=job_rows, tasks=tasks, start=start,
+        )
+
+    def test_agent_messaging_enforces_roster_hops_and_standing_authority(self):
+        from .conversations import ConversationStore
+        w = self._agent_world(bind_authority=False)
+        service, conversation, bot, grant = w.service, w.conversation, w.bot, w.grant
+        mail, web, send, host, states, ended = w.mail, w.web, w.send, w.host, w.states, w.ended
+        # ADR 0260 section 6: the stored origin of the turn, not the guest, makes it read-only.
         service.company_plugins_for = Mock(return_value=[])
         self.addCleanup(lambda: vars(service).pop('company_plugins_for', None))
         self.assertNotIn('read_only', self.model.agent_context(grant)['bot'])
@@ -1179,10 +1288,6 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         framed = context['prefix']['messages'][-1]['content']
         self.assertIn('It is not the member', framed)
         # ADR 0260: the member's other active agents.
-        send = lambda target, text='Please check.', call=None: self.model.content(
-            grant, 'agent.message', schema=1, round=1, call=call or str(uuid4()), target=target, text=text)
-        mail = self.user('bot_create', name='Mail', instructions='')['id']
-        web = self.user('bot_create', name='Web', instructions='')['id']
         # An agent that a colleague shares is neither a target nor, used here, a sender.
         colleague = {**grant['owner'], 'subject': str(uuid4())}
         shared = service.content.bots.create(colleague, name='Shared')['id']
@@ -1230,40 +1335,6 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             {}, {'origin': 'schedule'}, {'origin': 'room'}, {'origin': 'agent-message'},
             {'origin': 'agent-reply', 'hop': 1}, {'origin': 'agent-reply', 'hop': 2}, {'origin': 'agent-reply', 'hop': 3},
             {'origin': 'agent-reply', 'hop': '1'})], [True, True, False, False, True, True, False, False])
-        # The content service gives a room turn only the agent's own note, and only where its owner
-        # shares that note with the room; a member's turn reads and writes its notes as before. The stored
-        # origin of the turn decides, and a room turn with no room record fails closed.
-        self.model.note_write(grant, 'user', 'Prefers short answers.')
-        origins = service.__dict__.setdefault('_turn_origins', {})
-        key = (grant['owner']['subject'], self.context['conversation'], self.context['message'])
-        rooms = service.content.rooms
-        for room_record, allowed in ((None, ()), ({'profile': []}, ()), ({'profile': ['memory']}, ('memory',))):
-            with self.subTest(room_record=room_record), patch.dict(origins, {key: 'room'}), patch.object(
-                    rooms, 'turn_for', return_value=room_record):
-                for target in ('memory', 'user', 'shared', 'project_context', 'skills_list'):
-                    if target in allowed:
-                        self.model.note_write(grant, target, 'Room entry.')
-                        self.assertEqual(self.model.note_read(grant, target), 'Room entry.')
-                        continue
-                    with self.assertRaises(ProviderDenied):
-                        self.model.note_read(grant, target)
-                with self.assertRaises(ProviderDenied):
-                    self.model.note_write(grant, 'user', 'Changed in a room.')
-                with self.assertRaises(ProviderDenied):
-                    self.model.note_import(grant, [])
-        # With no origin kept for the turn, the service reads the turn's own request. A member's turn reads no
-        # room record, and a room turn with no room record is refused.
-        origins.pop(key, None)
-        with patch.object(rooms, 'turn_for', side_effect=AssertionError('A member turn reads no room record.')):
-            self.assertEqual(self.model.note_read(grant, 'user'), 'Prefers short answers.')
-            # dezk-ai/dezk#363: the profile and the own note keep the conversation of each entry; no other note.
-            text, (date,) = self.model.note_dated(grant, 'user')
-            self.assertEqual((text, date[1]), ('Prefers short answers.', self.context['conversation']))
-            with self.assertRaises(ProviderDenied):
-                self.model.content(grant, 'agent.note.read', schema=1, target='shared', dated=True)
-        with patch.object(ConversationStore, 'history_turn', lambda *args, **values: {'origin': 'room'}), \
-                patch.object(rooms, 'turn_for', return_value=None), self.assertRaises(ProviderDenied):
-            self.model.note_read(grant, 'user')
         # A failed reservation stores nothing and refuses, and a send reserves its delivery first.
         before = dict(self.delivery_rows)
         with patch.object(service.delivery_broker, '_reserve', side_effect=ProviderDenied('No capacity.')):
@@ -1287,11 +1358,7 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         self.assertEqual([row[:2] for row in rows], [(mail, 'pending')])
         self.assertNotIn(b'Please', bytes(rows[0][2]))
         # ADR 0260 slice 3: the message takes its own standing authority, as a routine does.
-        host = lambda action, **values: service.handle({'action': action, **values}, 300)
-        states = lambda: {row[0]: row[1] for row in self.content_rows('SELECT id,state FROM agent_messages')}
         delivery = answer['delivery']
-        conversation = self.context['conversation']
-        ended = lambda message: host('schedule.continue', message=message)
         def finished(turn, outcome, text=None):
             """The target's turn ends in the real store, as a real turn does."""
             access = service.content.access(authority)[1]
@@ -1386,535 +1453,564 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             self.assertEqual(host('message.due'), [])
             self.assertEqual(states()[expiring], 'expired')
             vars(service.content).pop('wall')
-            # ADR 0316 section 3: a background delegation queues one job for each task. Each job has a hidden
-            # conversation and a task turn, and takes its own standing authority; the same call again changes nothing.
-            service.content.wall = time.time
-            job_call, tasks = str(uuid4()), [{'goal': 'Read the logs.'}, {'goal': 'Count the files.', 'context': 'In /w.'}]
-            start = lambda call=job_call, tasks=tasks: self.model.content(
-                grant, 'agent.job', schema=1, round=1, call=call, tasks=tasks)
-            # The jobs keep the spend limit that the agent had at the call; a later change is for later jobs.
-            agent = service.content.bots.default(grant['owner'], platform_version=self.context['bot_version'])
-            service.content.bots.set_job_spend(grant['owner'], agent, 2_000_000)
-            queued = start()
-            self.assertEqual((queued['status'], [item['task_index'] for item in queued['jobs']]), ('queued', [0, 1]))
-            service.content.bots.set_job_spend(grant['owner'], agent, None)
-            self.assertEqual(start(), queued)
-            jobs = [item['job'] for item in queued['jobs']]
-            job_rows = lambda: {row[0]: tuple(row[1:]) for row in self.content_rows(
-                'SELECT id,state,job_conversation,job_turn,outcome FROM agent_jobs')}
-            self.assertEqual(job_rows(), dict.fromkeys(jobs, ('pending', None, None, None)))
-            self.assertNotIn(b'Count the files', b''.join(bytes(row[0]) for row in self.content_rows(
-                'SELECT ciphertext FROM agent_jobs')))
-            self.assertEqual(host('job.due'), [])
-            for job in jobs:
-                self.assertIn(job, [item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)])
-                bind(job)
-            self.assertEqual([(item['id'], item['state']) for item in host('job.due')], [(job, 'pending') for job in jobs])
-            woken = host('job.wake', id=jobs[1])
-            self.assertEqual(host('job.wake', id=jobs[1]), woken)
-            self.assertEqual((woken['conversation'], woken['message']), job_rows()[jobs[1]][1:3])
-            self.assertEqual((woken['origin_conversation'], woken['session_digest'], woken['limits']['run_seconds'],
-                              woken['limits']['spend_micros']), (conversation, authority, 1800, 2_000_000))
-            self.assertNotEqual(woken['conversation'], conversation)
-            # The host reads from the run's conversation that it is a job's, and selects the model of the agent's jobs.
-            facts = lambda item: service.handle({'action': 'run.bot', 'owner': grant['owner'], 'conversation': item}, 300)
-            self.assertEqual((facts(woken['conversation']).get('job'), facts(conversation).get('job')), (True, None))
-            # The job's turn context names its spend limit and the end of its run time, counted from the content
-            # service's creation, which the wake gives the host; another member's turn has none.
-            self.assertEqual(service._job_bounds(grant['owner'], woken['message']),
-                             {'job_deadline': woken['created'] + 1800, 'job_spend': 2_000_000})
-            self.assertEqual(service._job_bounds({**grant['owner'], 'subject': str(uuid4())}, woken['message']), {})
-            self.assertNotIn(woken['conversation'], [item.get('id', item.get('conversation')) for item in self.user('conversations')])
-            # The member's history refuses the hidden conversation; the store holds the job's task turn.
-            with self.assertRaisesRegex(ProviderDenied, 'not found'):
-                self.user('history', conversation=woken['conversation'])
-            access = service.content.access(authority)[1]
-            hidden = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
-                                                       resolve_key=access.resolve_key)
-            try:
-                shown = hidden.history(grant['owner']['subject'], woken['conversation'])
-            finally:
-                hidden.close()
-            self.assertEqual([(turn['origin'], turn['message']) for turn in shown], [('job', woken['message'])])
-            self.assertEqual(shown[0]['text'], 'Count the files.\n\nContext from the main agent:\nIn /w.')
-            # The host's copy of its state; an ended job keeps its end, and job.due no longer names it.
-            for state in ('queued', 'running', 'finished', 'running'):
-                host('job.state', id=jobs[1], state=state)
-            self.assertEqual((job_rows()[jobs[1]][0], [item['id'] for item in host('job.due')]), ('finished', jobs[:1]))
-            with self.assertRaises(ProviderDenied):
-                host('job.state', id=jobs[0], state='pending')
-            # A busy agent refuses a new job; a job that never started expires after its run time.
-            with patch.object(ConversationStore, 'AGENT_JOBS_UNENDED', 1):
-                self.assertEqual(start(call=str(uuid4())), {'status': 'refused', 'reason': 'busy'})
-            with patch.object(service.content, 'wall', lambda: time.time() + 1801):
-                self.assertEqual(host('job.due'), [])
-            self.assertEqual((job_rows()[jobs[0]][0], job_rows()[jobs[0]][3]), ('expired', 'job-time-limit'))
-            # A job that the host took and never settled fails at the end of its authority.
-            taken = start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job']
-            host('job.state', id=taken, state='running')
-            for late, listed in ((1801, [taken]), (1800 + 3601, [])):
-                with patch.object(service.content, 'wall', lambda late=late: time.time() + late):
-                    self.assertEqual([item['id'] for item in host('job.due')], listed)
-            self.assertEqual((job_rows()[taken][0], job_rows()[taken][3]), ('failed', 'job-time-limit'))
-            # Slice 4: the agent lists, steers and stops the jobs that it started, and no other job. The list shows a
-            # task only in the conversation that started the job. A note goes to the job's own turn, once for a call.
-            control = lambda operation, job=None, text=None, call=None: self.model.content(
-                grant, 'agent.jobs', schema=1, round=1, call=call or str(uuid4()), operation=operation, job=job, text=text)
-            refusal = lambda reason: {'status': 'refused', 'reason': reason}
-            steered = start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job']
-            listed = control('list')
-            self.assertEqual((listed['status'], {item['job'] for item in listed['jobs']}), ('listed', {*jobs, taken, steered}))
-            self.assertEqual({name: value for name, value in listed['jobs'][0].items() if name != 'age_seconds'}, {
-                'job': steered, 'state': 'pending', 'stopping': False, 'outcome': None, 'run_seconds': 1800,
-                'task': 'Read the logs.'})
-            self.assertEqual(next(item['outcome'] for item in listed['jobs'] if item['job'] == taken), 'job-time-limit')
-            self.content_rows('UPDATE agent_jobs SET conversation=? WHERE id=?', (str(uuid4()), taken))
-            self.assertIsNone(next(item['task'] for item in control('list')['jobs'] if item['job'] == taken))
-            self.content_rows('UPDATE agent_jobs SET conversation=? WHERE id=?', (conversation, taken))
-            self.assertEqual(control('steer', steered, 'Only today.'), refusal('not-started'))
-            bind(steered)
-            running = host('job.wake', id=steered)
-
-            def notes():
-                hidden = service.content.open_conversation(
-                    grant['owner']['tenant'], authorize=lambda *args: True,
-                    resolve_key=service.content.access(authority)[1].resolve_key)
-                try:
-                    return [item['text'] for item in hidden.steering_notes(
-                        grant['owner']['subject'], running['conversation'], running['message'])]
-                finally:
-                    hidden.close()
-            once = str(uuid4())
-            for _ in range(2):
-                self.assertEqual(control('steer', steered, 'Only today.', call=once), {'status': 'steered'})
-            self.assertEqual(notes(), ['Only today.'])
-            with patch.object(ConversationStore, 'MAX_STEERING_NOTES', 1):
-                self.assertEqual(control('steer', steered, 'And short.'), refusal('note-limit'))
-            for column, other in (('agent', web), ('subject', str(uuid4()))):
-                kept = self.content_rows(f'SELECT {column} FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0]
-                self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (other, steered))
-                for operation, text in (('steer', 'Only today.'), ('stop', None)):
-                    self.assertEqual(control(operation, steered, text), refusal('not-found'))
-                self.assertNotIn(steered, [item['job'] for item in control('list')['jobs']])
-                self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (kept, steered))
-            for job in (str(uuid4()), 'job-1'):
-                self.assertEqual(control('stop', job), refusal('not-found'))
-            self.assertEqual(control('stop', taken), refusal('ended'))
-            # The member sees the same jobs in the agent panel, with the latest step of one that runs and the reason of
-            # one that failed, and stops one there; the first request keeps its code. A job of another agent or another
-            # member appears not to exist, and a conversation of another member shows nothing.
-            seen = lambda: {item['id']: item for item in self.user('jobs', conversation=conversation)['jobs']}
-            self.assertIsNone(seen()[steered]['step'])
-            store = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
-                                                      resolve_key=service.content.access(authority)[1].resolve_key)
-            try:
-                store.begin_agent_turn(grant['owner']['subject'], running['conversation'], running['message'])
-                for index, path in enumerate(('/w/a.log', '/w/' + 'b' * 600)):
-                    store.append_agent_record(grant['owner']['subject'], running['conversation'], running['message'], index, 1,
-                                              'host-observed', {
-                                                  'type': 'tool_call', 'id': str(uuid4()), 'name': 'read_file',
-                                                  'arguments': {'path': path}})
-            finally:
-                store.close()
-            listed = self.user('jobs', conversation=conversation)
-            self.assertEqual((listed['agent'], list(seen())[0], set(seen())), (bot, steered, {*jobs, taken, steered}))
-            shown = dict(seen()[steered])
-            self.assertEqual((shown.pop('step'), shown.pop('created') > 0), (
-                {'name': 'read_file', 'text': ('{"path":"/w/' + 'b' * 600)[:500]}, True))
-            self.assertEqual(shown, {
-                'id': steered, 'state': 'pending', 'stopping': False, 'outcome': None, 'detail': None, 'ended': None,
-                'run_seconds': 1800, 'task': 'Read the logs.', 'turn': running['message']})
-            self.assertEqual((seen()[taken]['outcome'], seen()[taken]['step']), ('job-time-limit', None))
-            # Content that cannot be read is left out: the member still sees the job and can stop it.
-            with patch.object(ConversationStore, 'actions', side_effect=ProviderDenied('No.')), patch.object(
-                    ConversationStore, 'agent_job_task', side_effect=ProviderDenied('No.')):
-                self.assertEqual((seen()[steered]['step'], seen()[steered]['task']), (None, None))
-            self.assertIn('run time limit', seen()[taken]['detail'])
-            self.assertIsNone(seen()[jobs[1]]['detail'])
-            for column, other in (('agent', web), ('subject', str(uuid4()))):
-                kept = self.content_rows(f'SELECT {column} FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0]
-                self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (other, steered))
-                self.assertNotIn(steered, seen())
-                with self.assertRaisesRegex(ProviderDenied, 'not found'):
-                    self.user('job_stop', conversation=conversation, job=steered)
-                self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (kept, steered))
-            with self.assertRaises(ProviderDenied):
-                self.user('jobs', conversation=str(uuid4()))
-            self.assertEqual(self.user('job_stop', conversation=conversation, job=taken), {'stopping': False})
-            for _ in range(2):
-                self.assertEqual(self.user('job_stop', conversation=conversation, job=steered), {'stopping': True})
-            self.assertEqual((seen()[steered]['stopping'], [item.get('stop') for item in host('job.due')]),
-                             (True, ['canceled-by-member']))
-            # A turn that may start no job controls none.
-            with patch('workspaces.bot_effects.may_message', lambda turn: False):
-                self.assertEqual(control('stop', steered), refusal('background-unavailable'))
-            # A stop is a request that the owner's host carries out; the first one keeps its code.
-            for first in ('agent-unavailable', None):
-                self.content_rows('UPDATE agent_jobs SET outcome=? WHERE id=?', (first, steered))
-                self.assertEqual(control('stop', steered), {'status': 'stopping'})
-                self.assertEqual([(item['id'], item.get('stop')) for item in host('job.due')],
-                                 [(steered, first or 'stopped-by-agent')])
-            self.assertIs(next(item['stopping'] for item in control('list')['jobs'] if item['job'] == steered), True)
-            self.assertEqual(control('steer', steered, 'Too late.'), refusal('ended'))
-            # The turn's audit holds an entry for each write: the note, once for its call, the refused note and the two
-            # stops. A request that wrote nothing has none.
-            self.assertEqual(Counter(entry['outcome'] for entry in self.stored_entries(grant)
-                                     if entry['operation'] == 'agent.jobs'), {'confirmed': 3, 'denied': 1})
-            host('job.state', id=steered, state='stopped', outcome='stopped-by-agent')
-            self.assertEqual(control('stop', steered), refusal('ended'))
-            self.content_rows('DELETE FROM agent_jobs WHERE id=?', (steered,))
-            # A suspended or deleted agent: each unended job gets a stop request that job.due names, also a pending
-            # one with no bound authority. The wake refuses it, and the host's copy of the stop ends it.
-            stopping = start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job']
-            service.content.schedules.expire_bot(grant['owner'], bot, 'bot-suspended')
-            self.assertEqual([(item['id'], item.get('stop')) for item in host('job.due')],
-                             [(stopping, 'agent-unavailable')])
-            bind(stopping)
-            with self.assertRaisesRegex(ProviderDenied, 'not due'):
-                host('job.wake', id=stopping)
-            host('job.state', id=stopping, state='queued')  # A copy that does not end the job keeps the request.
-            # No time limit ends a stopped job's row before the host has its stop: a host that comes back late
-            # still cancels the job's turn.
-            with patch.object(service.content, 'wall', lambda: time.time() + 1800 + 3601):
-                self.assertEqual([item.get('stop') for item in host('job.due')], ['agent-unavailable'])
-            # ADR 0316 retention: the ended job of a suspended agent keeps its 7 days.
-            with patch.object(service.content.bots, 'state', lambda owner, agent: 'suspended'):
-                host('job.state', id=stopping, state='stopped', outcome='agent-unavailable')
-            self.assertEqual((job_rows()[stopping][0], job_rows()[stopping][3], host('job.due')),
-                             ('stopped', 'agent-unavailable', []))
-            # ADR 0316 section 4: each ended job's report waits, and the job keeps its authority for it. The waiting
-            # reports of one origin conversation go as one turn there, at most 3, oldest end first, with each job's
-            # state and code, its answer and the files that it wrote; a retry returns the same turn. The turn's end
-            # delivers its reports, and the next report goes in the next turn. A report with a job that did not
-            # finish stays shown, also as [SILENT].
-            subject = grant['owner']['subject']
-            store = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
-                                                      resolve_key=service.content.access(authority)[1].resolve_key)
-            try:
-                store.append(subject, woken['conversation'], woken['message'], 0, 'Counted 12 files.')
-                store.finish(subject, woken['conversation'], woken['message'], 'completed', work={
-                    'tools': [['write_file', 1]], 'more_tools': 0, 'files': ['/w/count.md'], 'more_files': 0})
-            finally:
-                store.close()
-            reports = lambda: {row[0]: row[1] for row in self.content_rows('SELECT id,report FROM agent_jobs')}
-            self.assertEqual(reports(), dict.fromkeys((*jobs, taken, stopping), 'pending'))
-            self.assertLessEqual({*jobs, taken, stopping},
-                                 {item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)})
-            self.assertEqual(host('job.reports'), [{'id': jobs[1], 'owner': grant['owner']}])
-            report = host('job.report', id=jobs[1])
-            self.assertEqual(host('job.report', id=jobs[1]), report)
-            # A retry after a link was lost, of one job or of all, links each report that the written turn carries.
-            for lost in ((stopping,), (jobs[1], stopping, jobs[0])):
-                for job in lost:
-                    self.content_rows('UPDATE agent_jobs SET report_turn=NULL WHERE id=?', (job,))
-                self.assertEqual(host('job.report', id=jobs[1]), report)
-                self.assertEqual({row[0] for row in self.content_rows(
-                    'SELECT id FROM agent_jobs WHERE report_turn=?', (report['message'],))}, {jobs[1], stopping, jobs[0]})
-            # So does a retry whose waiting reports changed after the turn was written.
-            self.content_rows("UPDATE agent_jobs SET report_turn=NULL, report='delivered' WHERE id=?", (stopping,))
-            self.content_rows('UPDATE agent_jobs SET report_turn=NULL WHERE id IN (?, ?)', (jobs[1], jobs[0]))
-            self.assertEqual(host('job.report', id=jobs[1]), report)
-            self.content_rows("UPDATE agent_jobs SET report_turn=?, report='pending' WHERE id=?",
-                              (report['message'], stopping))
-            self.assertEqual((report['conversation'], report['session_digest']), (conversation, authority))
-            shown = lambda message: next(turn for turn in self.user('history', conversation=conversation)
-                                         if turn['message'] == message)
-            self.assertEqual((shown(report['message'])['origin'], shown(report['message'])['reports']),
-                             ('job-report', [[jobs[1], 'finished'], [stopping, 'stopped'], [jobs[0], 'expired']]))
-            self.assertEqual(shown(report['message'])['text'], (
-                f'Background job {jobs[1]} finished.\nSummary:\nCounted 12 files.\nFiles written: /w/count.md.\n\n'
-                f'Background job {stopping} was stopped because its agent was suspended or deleted.\n\n'
-                f'Background job {jobs[0]} reached its time limit before it finished.'))
-            from .job_reports import GOAL_NOTE, QUIET_NOTE, report_prompt, report_text
-            other = {'job': taken, 'state': 'failed', 'outcome': 'model-unavailable', 'summary': None, 'files': []}
-            self.assertEqual(report_text([other]), f'Background job {taken} failed (model-unavailable).')
-            self.assertNotIn(QUIET_NOTE, report_prompt(shown(report['message'])))
-            self.assertIn(QUIET_NOTE, report_prompt({'origin': 'job-report', 'text': '', 'reports': [[taken, 'finished']]}))
-            finished(report, 'completed', '[SILENT]')
-            self.assertNotIn('silent', shown(report['message']))
-            self.assertEqual(reports(), {**dict.fromkeys((*jobs, stopping), 'delivered'), taken: 'pending'})
-            self.assertEqual(host('job.reports'), [])  # A report waits for a bound authority, as a job does.
-            bind(taken)
-            self.assertEqual(host('job.reports'), [{'id': taken, 'owner': grant['owner']}])
-            later = host('job.report', id=taken)
-            self.assertEqual(shown(later['message'])['text'], f'Background job {taken} reached its time limit before it finished.')
-            # When the origin conversation is gone, the report goes to no other conversation.
-            with patch.object(ConversationStore, 'owned', lambda *args: False):
-                self.assertEqual(host('job.report', id=taken), {'undeliverable': 1})
-            self.assertEqual((reports()[taken], host('job.reports')), ('undeliverable', []))
-            # So does a report that cannot go within its job's standing time.
-            self.content_rows("UPDATE agent_jobs SET report='pending' WHERE id=?", (taken,))
-            with patch.object(service.content, 'wall', lambda: time.time() + 1800 + 3601):
-                self.assertEqual(host('job.reports'), [])
-            self.assertEqual(reports()[taken], 'undeliverable')
-            # An ended job keeps its row and hidden turn for 7 days. After 7 days each ended job goes, its hidden
-            # turn first.
-            live = lambda message: self.content_rows(
-                'SELECT count(*) FROM conversation_turns WHERE message=? AND expired_at IS NULL', (message,)).fetchone()[0]
-            self.assertEqual(live(woken['message']), 1)
-            for late, rows in ((7 * 86400 - 60, {jobs[0], jobs[1], taken, stopping}), (7 * 86400 + 5402, set())):
-                with patch.object(service.content, 'wall', lambda late=late: time.time() + late):
-                    host('job.due')
-                self.assertEqual(set(job_rows()), rows)
-            self.assertEqual(live(woken['message']), 0)
-            # ADR 0316 section 8: a goal is a chain of background jobs. A proposed goal runs nothing.
-            from .conversation_validators import AgentJobBusy
-            schedules, clock = service.content.schedules, [time.time()]
-            service.content.wall = lambda: clock[0]
-            store = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
-                                                      resolve_key=service.content.access(authority)[1].resolve_key)
-            self.addCleanup(store.close)
-            goal_row = lambda goal: schedules.agent_goal(goal)
-            runs_of = lambda goal: [row[0] for row in self.content_rows(
-                'SELECT id FROM agent_jobs WHERE goal=? ORDER BY created', (goal,))]
-
-            def propose(call='goal', objective='Move each page to the theme.', **limits):
-                return store.agent_goal_propose(
-                    subject, conversation, grant['message'], call,
-                    {'objective': objective, 'check': 'No page uses old.css.'}, agent=agent,
-                    workspace=grant['owner']['workspace'], run=grant['run'], session_digest=grant['session_digest'],
-                    permission_revision=grant['permission_revision'], limits={
-                        'runs': 10, 'budget_micros': 5_000_000, 'wait_seconds': 60, **limits})
-
-            def confirmed(call, **limits):
-                goal = propose(call, **limits)
-                self.assertTrue(schedules.agent_goal_confirm(grant['owner'], goal, now=clock[0]))
-                self.assertIn(goal, [item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)])
-                bind(goal)
-                return goal
-
-            def run_ends(goal, result=None, state='finished', cost=10, **end):
-                host('job.due')
-                job = runs_of(goal)[-1]
-                self.assertEqual(goal_row(goal)['job'], job)
-                # The run reports with its own turn's grant, which names the goal; a turn of no goal records nothing.
-                note = lambda **values: self.model.content(grant, 'agent.goal', schema=1, **{'result': None, 'cost': None, **values})
-                self.assertEqual(note(result='complete'), {'recorded': False, 'reason': 'not-a-goal-run'})
-                place = 'UPDATE agent_jobs SET job_conversation=?, job_turn=? WHERE id=?'
-                self.content_rows(place, (conversation, grant['message'], job))
-                self.assertIs(service._job_bounds(grant['owner'], grant['message'])['goal_run'], True)
-                for wrong in ({}, {'result': 'done'}, {'cost': -1}, {'cost': 1.5}, {'result': 'progress', 'cost': 1}):
-                    with self.assertRaises(ProviderDenied):
-                        note(**wrong)
-                if result is not None:
-                    note(result='blocked')  # The last report of the run stands, and the cost keeps it.
-                    self.assertEqual(note(result=result), {'recorded': True})
-                if cost is not None:
-                    self.assertEqual(note(cost=cost), {'recorded': True})
-                host('job.state', id=job, state=state, **end)
-                self.assertEqual(note(result='complete'), {'recorded': False, 'reason': 'not-a-goal-run'})
-                self.content_rows(place, (None, None, job))
-                return job
-            # The agent proposes with its turn's own grant. Only a turn that the member's own message started can.
-            limits = {'runs': 10, 'budget_micros': 5_000_000, 'wait_seconds': 60}
-            wanted = {'objective': 'Move each page to the theme.', 'check': 'No page uses old.css.'}
-            offer = lambda call='goal', **values: self.model.content(grant, 'agent.goal.propose', **{
-                'schema': 1, 'round': 1, 'call': call, 'goal': wanted, 'limits': limits, **values})
-            whole = store.history
-            for origin in ('schedule', 'job', 'room', 'job-report', 'agent-reply'):
-                with patch.object(ConversationStore, 'history', lambda self, *args, origin=origin, **options: [
-                        {**item, 'origin': origin} for item in whole(*args, **options)]):
-                    self.assertEqual(offer(), {'status': 'refused', 'reason': 'not-a-member-turn'})
-            for wrong in ({'goal': {'objective': 'x'}}, {'goal': 'x'}, {'call': ''}):
-                with self.assertRaises(ProviderDenied):
-                    offer(**wrong)
-            self.assertEqual(offer('over', limits={**limits, 'runs': 101}), {'status': 'refused', 'reason': 'unavailable'})
-            first = offer()['goal']
-            self.assertEqual((offer(), propose()), ({'status': 'proposed', 'goal': first}, first))
-            self.assertNotIn(b'theme', bytes(self.content_rows('SELECT ciphertext FROM agent_goals').fetchone()[0]))
-            host('job.due')
-            self.assertEqual((runs_of(first), goal_row(first)['state']), ([], 'proposed'))
-            for changed in ({'runs': 0}, {'budget_micros': None}, {'objective': 'x' * 4001}, {'objective': ' '}):
-                with self.assertRaises(ProviderDenied):
-                    propose('refused', **changed)
-            # A new proposal takes the place of one that the member did not confirm; only the owner confirms.
-            goal = propose('second')
-            self.assertIsNone(goal_row(first))
-            self.assertFalse(schedules.agent_goal_confirm({**grant['owner'], 'subject': str(uuid4())}, goal))
-            goal = confirmed('second')
-            with self.assertRaises(AgentJobBusy):
-                propose('third')
-            self.assertEqual(offer('third'), {'status': 'refused', 'reason': 'busy'})
-            # The confirmed goal starts one run, also when the pass repeats, and the next one after the wait.
-            host('job.due')
-            host('job.due')
-            self.assertEqual(len(runs_of(goal)), 1)
-            task = store.agent_job_task(schedules.agent_job(runs_of(goal)[0]))
-            self.assertIn('run 1 of at most 10', task)
-            self.assertIn('Move each page to the theme.', task)
-            stale = goal_row(goal)
-            bind(runs_of(goal)[0])
-            self.assertEqual((host('job.wake', id=runs_of(goal)[0])['kind'], woken['kind']), ('goal', 'background'))
-            ended_job = run_ends(goal, 'progress')
-            self.assertIsNone(store.agent_goal_run({**stale, 'runs': 0}, 'x', '{}', now=clock[0]))
-            self.assertIsNone(reports()[ended_job])  # A run that made progress reports nothing.
-            clock[0] = goal_row(goal)['next_run'] - 1
-            host('job.due')
-            self.assertEqual(len(runs_of(goal)), 1)
-            clock[0] += 2
-            host('job.due')
-            self.assertEqual(len(runs_of(goal)), 2)
-            # An end that was copied and not counted is counted by the next pass, once.
-            with patch.object(service.content, 'settle_goal'):
-                last = run_ends(goal, 'complete')
-            self.assertFalse(goal_row(goal)['settled'])
-            host('job.due')
-            host('job.due')
-            self.assertEqual([goal_row(goal)[name] for name in ('state', 'runs', 'spent_micros')], ['complete', 2, 20])
-            self.assertEqual((reports()[last], len(runs_of(goal))), ('pending', 2))
-            bind(last)
-            message = host('job.report', id=last)['message']
-            self.assertEqual(shown(message)['reports'], [[last, 'goal']])
-            self.assertTrue(shown(message)['text'].startswith('The goal is complete. It used 2 runs.\n'))
-            self.assertIn('It used 1 run. The user can resume or clear it in the agent panel.', agent_goals.report_line('run-limit', 1))
-            most = {'runs': 100, 'spent_micros': 0, 'reason': 'run-limit', 'limits': {'budget_micros': 50_000_000}}
-            self.assertEqual([agent_goals.resumable({**most, **change}) for change in (
-                {}, {'runs': 99}, {'runs': 1, 'spent_micros': 50_000_000}, {'runs': 1, 'reason': 'budget'},
-                {'runs': 1, 'reason': 'budget', 'limits': {'budget_micros': 5}})], [False, True, False, False, True])
-            self.assertTrue(agent_goals.report_line('run-limit', 100, False).endswith('runs. The user can clear it in the agent panel.'))
-            self.assertTrue(report_prompt(shown(message)).endswith(GOAL_NOTE))
-            finished(host('job.report', id=last), 'completed', 'The goal is complete.')
-            # Each other end of the chain. A run with no recorded cost counts its whole spend limit.
-            for case, limits, results, end in (
-                    ('blocked', {}, [('blocked', 'finished', 10)], ('blocked', 'blocked')),
-                    ('idle', {}, [(None, 'finished', 10), (None, 'failed', 10), (None, 'expired', 10)],
-                     ('blocked', 'no-progress')),
-                    ('runs', {'runs': 1}, [('progress', 'finished', 10)], ('limited', 'run-limit')),
-                    ('budget', {'budget_micros': 1_000_000}, [('progress', 'finished', None)], ('limited', 'budget')),
-                    # The rest of the budget has no room for one more run like the last one, which did not report.
-                    ('rest', {'budget_micros': 100}, [('progress', 'finished', 40), (None, 'finished', 35)], ('limited', 'budget')),
-                    ('stopped', {}, [(None, 'stopped', 10)], ('paused', 'run-stopped'))):
-                with self.subTest(case=case):
-                    goal = confirmed(case, **limits)
-                    for result, state, cost in results:
-                        self.assertEqual(goal_row(goal)['state'], 'active')
-                        last = run_ends(goal, result, state, cost)
-                        clock[0] += 61
-                    host('job.due')
-                    self.assertEqual((goal_row(goal)['state'], goal_row(goal)['reason'], len(runs_of(goal))),
-                                     (*end, len(results)))
-                    self.assertEqual(reports()[last], None if case == 'stopped' else 'pending')
-                    self.content_rows('DELETE FROM agent_jobs WHERE goal=?', (goal,))
-                    self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
-            # The member decides on the page: start, resume with new totals under a new authority, and clear.
-            seen = lambda: self.user('goal', conversation=conversation)
-            decide = lambda decision, **values: self.user('goal_decide', conversation=conversation, **{
-                'goal': goal, 'decision': decision, **values})['changed']
-            standing = lambda: {item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)}
-            goal = propose('declined', runs=1)
-            self.assertEqual((seen()['state'], decide('decline'), seen()), ('proposed', True, None))
-            goal = propose('decided', runs=1)
-            self.assertEqual({name: seen()[name] for name in ('id', 'state', 'objective', 'check', 'runs', 'running')}, {
-                'id': goal, 'state': 'proposed', **wanted, 'runs': 0, 'running': False})
-            for wrong in ({'decision': 'pause'}, {'decision': 'resume'}, {'decision': 'start', 'runs': 5, 'budget_micros': 5},
-                          {'decision': 'start', 'goal': str(uuid4())}):
-                with self.assertRaises(ProviderDenied):
-                    decide(**wrong)
-            with patch.object(service.content, 'conversation_bot', lambda *args: str(uuid4())), self.assertRaises(ProviderDenied):
-                decide('start')  # Another agent's goal appears not to exist.
-            self.assertFalse(decide('resume', runs=5, budget_micros=5_000_000))
-            self.assertEqual((decide('start'), decide('start'), standing() & {goal}), (True, False, {goal}))
-            self.assertEqual((decide('decline'), goal_row(goal)['state']), (False, 'active'))  # From a page out of date.
-            bind(goal)
-            run_ends(goal, 'progress')
-            self.assertEqual((seen()['state'], seen()['reason'], standing() & {goal}), ('limited', 'run-limit', set()))
-            for runs, budget in ((1, 5_000_000), (101, 5_000_000), (5, 10), (5, 51_000_000)):
-                with self.assertRaises(ProviderDenied):
-                    decide('resume', runs=runs, budget_micros=budget)
-            earlier = standing()
-            self.assertEqual((decide('resume', runs=5, budget_micros=5_000_000), seen()['limits']['runs']), (True, 5))
-            # The ended authority never stands again, so its late binding is not the resumed goal's.
-            (resumed,) = standing() - earlier
-            self.assertNotEqual(resumed, goal)
-            with self.assertRaises(ProviderDenied):
-                bind(goal)
-            host('job.due')
-            self.assertEqual(len(runs_of(goal)), 1)
-            bind(resumed)
-            host('job.due')
-            self.assertEqual((len(runs_of(goal)), seen()['running']), (2, True))
-            active = goal_row(goal)['job']
-            self.assertEqual((decide('clear'), decide('clear'), seen()), (True, False, None))
-            self.assertEqual(schedules.agent_job(active)['outcome'], 'canceled-by-member')
-            self.assertNotIn(resumed, standing())
-            host('job.state', id=active, state='stopped')
-            self.assertEqual((goal_row(goal)['state'], goal_row(goal)['settled'], reports()[active]),
-                             ('cleared', True, None))
-            self.content_rows('DELETE FROM agent_jobs WHERE goal=?', (goal,))
-            self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
-            # A suspended agent's goal pauses and loses its authority; one whose conversation is gone is cleared.
-            goal = confirmed('suspended')
-            schedules.expire_bot(grant['owner'], agent)
-            host('job.due')
-            self.assertEqual((goal_row(goal)['state'], runs_of(goal)), ('paused', []))
-            self.assertNotIn(goal, [item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)])
-            self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
-            goal = confirmed('gone')
-            with patch.object(ConversationStore, 'owned', lambda *args: False):
-                host('job.due')
-            self.assertEqual((goal_row(goal)['state'], runs_of(goal)), ('cleared', []))
-            clock[0] += 7 * 86400 + 5402
-            host('job.due')
-            self.assertEqual((self.content_rows('SELECT count(*) FROM agent_goals').fetchone()[0], job_rows()), (0, {}))
-            service.content.wall = time.time
-            # A deleted agent's ended jobs go at once: a job that its wake ends, at the deletion also a job that
-            # finished before, and a job that ends after the deletion. The next pass retries a removal that failed.
-            waking, done, late = (start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job'] for _ in range(3))
-            bind(waking)
-            with patch.object(service.content.bots, 'state', lambda owner, agent: 'deleted'), patch.object(
-                    service.content.bots, 'current', side_effect=ProviderDenied('Agent not found.')):
-                with self.assertRaises(ProviderDenied):
-                    host('job.wake', id=waking)
-            host('job.state', id=done, state='finished')
-            self.assertEqual(set(job_rows()), {done, late})
-            mark = lambda deleted: self.content_rows('UPDATE bots SET deleted=? WHERE id=?', (deleted, bot))
-            with patch.object(service.content.bots, 'delete', lambda owner, agent: mark(time.time()).rowcount):
-                self.user('bot_delete', bot=bot)
-            self.assertEqual(set(job_rows()), {late})
-            with patch.object(service.content.schedules, 'remove_agent_job',
-                              side_effect=ProviderDenied('Content operation denied.')):
-                host('job.state', id=late, state='stopped', outcome='agent-unavailable')
-            self.assertEqual(job_rows()[late][0], 'stopped')
-            host('job.due')
-            self.assertEqual(job_rows(), {})
-            mark(None)
             # Stop on the starting turn cancels a message that has not started.
             stopped = send(web)['delivery']
             self.user('cancel', conversation=conversation, message=self.context['message'])
             self.assertEqual(states()[stopped], 'canceled')
-        service.consumer.hub_skill_install = lambda owner: (_ for _ in ()).throw(ProviderDenied('No read.'))
-        self.assertNotIn('guest_hub_skills', self.model.agent_context(grant))
-        vars(service.consumer).pop('hub_skill_install')
-        # ADR 0243 section 4: without the launcher's default, the open edition defers no agent; the default defers
-        # every agent. A consumer that reads no published policy defers none.
-        from unittest import mock
-        from .skill_store import deferred_turn_selected
-        service.consumer.owner_policy = lambda owner: {}
-        self.assertFalse(deferred_turn_selected(service.consumer, {}, 'other'))
-        with mock.patch.dict('os.environ', {'DEZK_DEFER_DEFAULT': '1'}):
-            self.assertTrue(deferred_turn_selected(service.consumer, {}, 'other'))
-            self.assertFalse(deferred_turn_selected(object(), {}, 'other'))
-        vars(service.consumer).pop('owner_policy')
-        for answer in (False, ProviderDenied('Current node unavailable.'), None):
-            with self.subTest(answer=answer):
-                hub['answer'] = answer
-                self.assertEqual(self.model.content(grant, 'skill.list'),
-                                 [{'name': 'pdf', 'description': 'Library PDF.', 'scope': 'platform',
-                                   'untrusted': True}])
-                self.assertIn('Library PDF procedure', self.model.content(
-                    grant, 'skill.view', name='pdf', file_path=None, offset=0)['content'])
-                self.assertIn('Skill not available.', self.model.content(
-                    grant, 'skill.view', name='notes', file_path=None, offset=0)['refused'])
-                # The verified library skill is still offered, so its tools stay first.
-                self.assertEqual(self.model.agent_context(grant)['preload_tools'],
-                                 ['attached_skills.list', 'attached_skills.view', 'catalog_skills.search', 'catalog_skills.view', 'connector.mail'])
-                self.assertEqual(self.user('skill_attach', conversation=conversation, bundle=bundle('sheets')),
-                                 {'refused': HUB_SKILLS_OFF})
-                self.assertEqual(self.user('bot_skill_select', bot=bot, conversation=conversation, name='pdf'),
-                                 {'refused': HUB_SKILLS_OFF})
-        self.assertEqual([item['name'] for item in self.user('skills', conversation=conversation)], ['pdf'])
-        hub['answer'] = True
-        self.assertEqual([item['name'] for item in self.model.content(grant, 'skill.list')], ['pdf', 'notes'])
+
+
+    def test_room_notes_follow_stored_turn_origin_and_room_share(self):
+        from .conversations import ConversationStore
+        service = self.services['content']
+        grant = self.model.authorize(self.model)
+        # The content service gives a room turn only the agent's own note, and only where its owner
+        # shares that note with the room; a member's turn reads and writes its notes as before. The stored
+        # origin of the turn decides, and a room turn with no room record fails closed.
+        self.model.note_write(grant, 'user', 'Prefers short answers.')
+        origins = service.__dict__.setdefault('_turn_origins', {})
+        key = (grant['owner']['subject'], self.context['conversation'], self.context['message'])
+        rooms = service.content.rooms
+        for room_record, allowed in ((None, ()), ({'profile': []}, ()), ({'profile': ['memory']}, ('memory',))):
+            with self.subTest(room_record=room_record), patch.dict(origins, {key: 'room'}), patch.object(
+                    rooms, 'turn_for', return_value=room_record):
+                for target in ('memory', 'user', 'shared', 'project_context', 'skills_list'):
+                    if target in allowed:
+                        self.model.note_write(grant, target, 'Room entry.')
+                        self.assertEqual(self.model.note_read(grant, target), 'Room entry.')
+                        continue
+                    with self.assertRaises(ProviderDenied):
+                        self.model.note_read(grant, target)
+                with self.assertRaises(ProviderDenied):
+                    self.model.note_write(grant, 'user', 'Changed in a room.')
+                with self.assertRaises(ProviderDenied):
+                    self.model.note_import(grant, [])
+        # With no origin kept for the turn, the service reads the turn's own request. A member's turn reads no
+        # room record, and a room turn with no room record is refused.
+        origins.pop(key, None)
+        with patch.object(rooms, 'turn_for', side_effect=AssertionError('A member turn reads no room record.')):
+            self.assertEqual(self.model.note_read(grant, 'user'), 'Prefers short answers.')
+            # dezk-ai/dezk#363: the profile and the own note keep the conversation of each entry; no other note.
+            text, (date,) = self.model.note_dated(grant, 'user')
+            self.assertEqual((text, date[1]), ('Prefers short answers.', self.context['conversation']))
+            with self.assertRaises(ProviderDenied):
+                self.model.content(grant, 'agent.note.read', schema=1, target='shared', dated=True)
+        with patch.object(ConversationStore, 'history_turn', lambda *args, **values: {'origin': 'room'}), \
+                patch.object(rooms, 'turn_for', return_value=None), self.assertRaises(ProviderDenied):
+            self.model.note_read(grant, 'user')
+
+
+    def test_background_jobs_run_under_standing_authority_and_retain_reports(self):
+        from .conversations import ConversationStore
+        w = self._agent_world()
+        service, conversation, bot, grant = w.service, w.conversation, w.bot, w.grant
+        authority, bind, host, finished, web = w.authority, w.bind, w.host, w.finished, w.web
+        # ADR 0316 section 3: a background delegation queues one job for each task. Each job has a hidden
+        # conversation and a task turn, and takes its own standing authority; the same call again changes nothing.
+        service.content.wall = time.time
+        job_call, tasks = str(uuid4()), [{'goal': 'Read the logs.'}, {'goal': 'Count the files.', 'context': 'In /w.'}]
+        start = lambda call=job_call, tasks=tasks: self.model.content(
+            grant, 'agent.job', schema=1, round=1, call=call, tasks=tasks)
+        # The jobs keep the spend limit that the agent had at the call; a later change is for later jobs.
+        agent = service.content.bots.default(grant['owner'], platform_version=self.context['bot_version'])
+        service.content.bots.set_job_spend(grant['owner'], agent, 2_000_000)
+        queued = start()
+        self.assertEqual((queued['status'], [item['task_index'] for item in queued['jobs']]), ('queued', [0, 1]))
+        service.content.bots.set_job_spend(grant['owner'], agent, None)
+        self.assertEqual(start(), queued)
+        jobs = [item['job'] for item in queued['jobs']]
+        job_rows = lambda: {row[0]: tuple(row[1:]) for row in self.content_rows(
+            'SELECT id,state,job_conversation,job_turn,outcome FROM agent_jobs')}
+        self.assertEqual(job_rows(), dict.fromkeys(jobs, ('pending', None, None, None)))
+        self.assertNotIn(b'Count the files', b''.join(bytes(row[0]) for row in self.content_rows(
+            'SELECT ciphertext FROM agent_jobs')))
+        self.assertEqual(host('job.due'), [])
+        for job in jobs:
+            self.assertIn(job, [item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)])
+            bind(job)
+        self.assertEqual([(item['id'], item['state']) for item in host('job.due')], [(job, 'pending') for job in jobs])
+        woken = host('job.wake', id=jobs[1])
+        self.assertEqual(host('job.wake', id=jobs[1]), woken)
+        self.assertEqual((woken['conversation'], woken['message']), job_rows()[jobs[1]][1:3])
+        self.assertEqual(woken['kind'], 'background')
+        self.assertEqual((woken['origin_conversation'], woken['session_digest'], woken['limits']['run_seconds'],
+                          woken['limits']['spend_micros']), (conversation, authority, 1800, 2_000_000))
+        self.assertNotEqual(woken['conversation'], conversation)
+        # The host reads from the run's conversation that it is a job's, and selects the model of the agent's jobs.
+        facts = lambda item: service.handle({'action': 'run.bot', 'owner': grant['owner'], 'conversation': item}, 300)
+        self.assertEqual((facts(woken['conversation']).get('job'), facts(conversation).get('job')), (True, None))
+        # The job's turn context names its spend limit and the end of its run time, counted from the content
+        # service's creation, which the wake gives the host; another member's turn has none.
+        self.assertEqual(service._job_bounds(grant['owner'], woken['message']),
+                         {'job_deadline': woken['created'] + 1800, 'job_spend': 2_000_000})
+        self.assertEqual(service._job_bounds({**grant['owner'], 'subject': str(uuid4())}, woken['message']), {})
+        self.assertNotIn(woken['conversation'], [item.get('id', item.get('conversation')) for item in self.user('conversations')])
+        # The member's history refuses the hidden conversation; the store holds the job's task turn.
+        with self.assertRaisesRegex(ProviderDenied, 'not found'):
+            self.user('history', conversation=woken['conversation'])
+        access = service.content.access(authority)[1]
+        hidden = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
+                                                   resolve_key=access.resolve_key)
+        try:
+            shown = hidden.history(grant['owner']['subject'], woken['conversation'])
+        finally:
+            hidden.close()
+        self.assertEqual([(turn['origin'], turn['message']) for turn in shown], [('job', woken['message'])])
+        self.assertEqual(shown[0]['text'], 'Count the files.\n\nContext from the main agent:\nIn /w.')
+        # The host's copy of its state; an ended job keeps its end, and job.due no longer names it.
+        for state in ('queued', 'running', 'finished', 'running'):
+            host('job.state', id=jobs[1], state=state)
+        self.assertEqual((job_rows()[jobs[1]][0], [item['id'] for item in host('job.due')]), ('finished', jobs[:1]))
+        with self.assertRaises(ProviderDenied):
+            host('job.state', id=jobs[0], state='pending')
+        # A busy agent refuses a new job; a job that never started expires after its run time.
+        with patch.object(ConversationStore, 'AGENT_JOBS_UNENDED', 1):
+            self.assertEqual(start(call=str(uuid4())), {'status': 'refused', 'reason': 'busy'})
+        with patch.object(service.content, 'wall', lambda: time.time() + 1801):
+            self.assertEqual(host('job.due'), [])
+        self.assertEqual((job_rows()[jobs[0]][0], job_rows()[jobs[0]][3]), ('expired', 'job-time-limit'))
+        # A job that the host took and never settled fails at the end of its authority.
+        taken = start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job']
+        host('job.state', id=taken, state='running')
+        for late, listed in ((1801, [taken]), (1800 + 3601, [])):
+            with patch.object(service.content, 'wall', lambda late=late: time.time() + late):
+                self.assertEqual([item['id'] for item in host('job.due')], listed)
+        self.assertEqual((job_rows()[taken][0], job_rows()[taken][3]), ('failed', 'job-time-limit'))
+        # Slice 4: the agent lists, steers and stops the jobs that it started, and no other job. The list shows a
+        # task only in the conversation that started the job. A note goes to the job's own turn, once for a call.
+        control = lambda operation, job=None, text=None, call=None: self.model.content(
+            grant, 'agent.jobs', schema=1, round=1, call=call or str(uuid4()), operation=operation, job=job, text=text)
+        refusal = lambda reason: {'status': 'refused', 'reason': reason}
+        steered = start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job']
+        listed = control('list')
+        self.assertEqual((listed['status'], {item['job'] for item in listed['jobs']}), ('listed', {*jobs, taken, steered}))
+        self.assertEqual({name: value for name, value in listed['jobs'][0].items() if name != 'age_seconds'}, {
+            'job': steered, 'state': 'pending', 'stopping': False, 'outcome': None, 'run_seconds': 1800,
+            'task': 'Read the logs.'})
+        self.assertEqual(next(item['outcome'] for item in listed['jobs'] if item['job'] == taken), 'job-time-limit')
+        self.content_rows('UPDATE agent_jobs SET conversation=? WHERE id=?', (str(uuid4()), taken))
+        self.assertIsNone(next(item['task'] for item in control('list')['jobs'] if item['job'] == taken))
+        self.content_rows('UPDATE agent_jobs SET conversation=? WHERE id=?', (conversation, taken))
+        self.assertEqual(control('steer', steered, 'Only today.'), refusal('not-started'))
+        bind(steered)
+        running = host('job.wake', id=steered)
+
+        def notes():
+            hidden = service.content.open_conversation(
+                grant['owner']['tenant'], authorize=lambda *args: True,
+                resolve_key=service.content.access(authority)[1].resolve_key)
+            try:
+                return [item['text'] for item in hidden.steering_notes(
+                    grant['owner']['subject'], running['conversation'], running['message'])]
+            finally:
+                hidden.close()
+        once = str(uuid4())
+        for _ in range(2):
+            self.assertEqual(control('steer', steered, 'Only today.', call=once), {'status': 'steered'})
+        self.assertEqual(notes(), ['Only today.'])
+        with patch.object(ConversationStore, 'MAX_STEERING_NOTES', 1):
+            self.assertEqual(control('steer', steered, 'And short.'), refusal('note-limit'))
+        for column, other in (('agent', web), ('subject', str(uuid4()))):
+            kept = self.content_rows(f'SELECT {column} FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0]
+            self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (other, steered))
+            for operation, text in (('steer', 'Only today.'), ('stop', None)):
+                self.assertEqual(control(operation, steered, text), refusal('not-found'))
+            self.assertNotIn(steered, [item['job'] for item in control('list')['jobs']])
+            self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (kept, steered))
+        for job in (str(uuid4()), 'job-1'):
+            self.assertEqual(control('stop', job), refusal('not-found'))
+        self.assertEqual(control('stop', taken), refusal('ended'))
+        # The member sees the same jobs in the agent panel, with the latest step of one that runs and the reason of
+        # one that failed, and stops one there; the first request keeps its code. A job of another agent or another
+        # member appears not to exist, and a conversation of another member shows nothing.
+        seen = lambda: {item['id']: item for item in self.user('jobs', conversation=conversation)['jobs']}
+        self.assertIsNone(seen()[steered]['step'])
+        store = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
+                                                  resolve_key=service.content.access(authority)[1].resolve_key)
+        try:
+            store.begin_agent_turn(grant['owner']['subject'], running['conversation'], running['message'])
+            for index, path in enumerate(('/w/a.log', '/w/' + 'b' * 600)):
+                store.append_agent_record(grant['owner']['subject'], running['conversation'], running['message'], index, 1,
+                                          'host-observed', {
+                                              'type': 'tool_call', 'id': str(uuid4()), 'name': 'read_file',
+                                              'arguments': {'path': path}})
+        finally:
+            store.close()
+        listed = self.user('jobs', conversation=conversation)
+        self.assertEqual((listed['agent'], list(seen())[0], set(seen())), (bot, steered, {*jobs, taken, steered}))
+        shown = dict(seen()[steered])
+        self.assertEqual((shown.pop('step'), shown.pop('created') > 0), (
+            {'name': 'read_file', 'text': ('{"path":"/w/' + 'b' * 600)[:500]}, True))
+        self.assertEqual(shown, {
+            'id': steered, 'state': 'pending', 'stopping': False, 'outcome': None, 'detail': None, 'ended': None,
+            'run_seconds': 1800, 'task': 'Read the logs.', 'turn': running['message']})
+        self.assertEqual((seen()[taken]['outcome'], seen()[taken]['step']), ('job-time-limit', None))
+        # Content that cannot be read is left out: the member still sees the job and can stop it.
+        with patch.object(ConversationStore, 'actions', side_effect=ProviderDenied('No.')), patch.object(
+                ConversationStore, 'agent_job_task', side_effect=ProviderDenied('No.')):
+            self.assertEqual((seen()[steered]['step'], seen()[steered]['task']), (None, None))
+        self.assertIn('run time limit', seen()[taken]['detail'])
+        self.assertIsNone(seen()[jobs[1]]['detail'])
+        for column, other in (('agent', web), ('subject', str(uuid4()))):
+            kept = self.content_rows(f'SELECT {column} FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0]
+            self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (other, steered))
+            self.assertNotIn(steered, seen())
+            with self.assertRaisesRegex(ProviderDenied, 'not found'):
+                self.user('job_stop', conversation=conversation, job=steered)
+            self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (kept, steered))
+        with self.assertRaises(ProviderDenied):
+            self.user('jobs', conversation=str(uuid4()))
+        self.assertEqual(self.user('job_stop', conversation=conversation, job=taken), {'stopping': False})
+        for _ in range(2):
+            self.assertEqual(self.user('job_stop', conversation=conversation, job=steered), {'stopping': True})
+        self.assertEqual((seen()[steered]['stopping'], [item.get('stop') for item in host('job.due')]),
+                         (True, ['canceled-by-member']))
+        # A turn that may start no job controls none.
+        with patch('workspaces.bot_effects.may_message', lambda turn: False):
+            self.assertEqual(control('stop', steered), refusal('background-unavailable'))
+        # A stop is a request that the owner's host carries out; the first one keeps its code.
+        for first in ('agent-unavailable', None):
+            self.content_rows('UPDATE agent_jobs SET outcome=? WHERE id=?', (first, steered))
+            self.assertEqual(control('stop', steered), {'status': 'stopping'})
+            self.assertEqual([(item['id'], item.get('stop')) for item in host('job.due')],
+                             [(steered, first or 'stopped-by-agent')])
+        self.assertIs(next(item['stopping'] for item in control('list')['jobs'] if item['job'] == steered), True)
+        self.assertEqual(control('steer', steered, 'Too late.'), refusal('ended'))
+        # The turn's audit holds an entry for each write: the note, once for its call, the refused note and the two
+        # stops. A request that wrote nothing has none.
+        self.assertEqual(Counter(entry['outcome'] for entry in self.stored_entries(grant)
+                                 if entry['operation'] == 'agent.jobs'), {'confirmed': 3, 'denied': 1})
+        host('job.state', id=steered, state='stopped', outcome='stopped-by-agent')
+        self.assertEqual(control('stop', steered), refusal('ended'))
+        self.content_rows('DELETE FROM agent_jobs WHERE id=?', (steered,))
+        # A suspended or deleted agent: each unended job gets a stop request that job.due names, also a pending
+        # one with no bound authority. The wake refuses it, and the host's copy of the stop ends it.
+        stopping = start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job']
+        service.content.schedules.expire_bot(grant['owner'], bot, 'bot-suspended')
+        self.assertEqual([(item['id'], item.get('stop')) for item in host('job.due')],
+                         [(stopping, 'agent-unavailable')])
+        bind(stopping)
+        with self.assertRaisesRegex(ProviderDenied, 'not due'):
+            host('job.wake', id=stopping)
+        host('job.state', id=stopping, state='queued')  # A copy that does not end the job keeps the request.
+        # No time limit ends a stopped job's row before the host has its stop: a host that comes back late
+        # still cancels the job's turn.
+        with patch.object(service.content, 'wall', lambda: time.time() + 1800 + 3601):
+            self.assertEqual([item.get('stop') for item in host('job.due')], ['agent-unavailable'])
+        # ADR 0316 retention: the ended job of a suspended agent keeps its 7 days.
+        with patch.object(service.content.bots, 'state', lambda owner, agent: 'suspended'):
+            host('job.state', id=stopping, state='stopped', outcome='agent-unavailable')
+        self.assertEqual((job_rows()[stopping][0], job_rows()[stopping][3], host('job.due')),
+                         ('stopped', 'agent-unavailable', []))
+        # ADR 0316 section 4: each ended job's report waits, and the job keeps its authority for it. The waiting
+        # reports of one origin conversation go as one turn there, at most 3, oldest end first, with each job's
+        # state and code, its answer and the files that it wrote; a retry returns the same turn. The turn's end
+        # delivers its reports, and the next report goes in the next turn. A report with a job that did not
+        # finish stays shown, also as [SILENT].
+        subject = grant['owner']['subject']
+        store = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
+                                                  resolve_key=service.content.access(authority)[1].resolve_key)
+        try:
+            store.append(subject, woken['conversation'], woken['message'], 0, 'Counted 12 files.')
+            store.finish(subject, woken['conversation'], woken['message'], 'completed', work={
+                'tools': [['write_file', 1]], 'more_tools': 0, 'files': ['/w/count.md'], 'more_files': 0})
+        finally:
+            store.close()
+        reports = lambda: {row[0]: row[1] for row in self.content_rows('SELECT id,report FROM agent_jobs')}
+        self.assertEqual(reports(), dict.fromkeys((*jobs, taken, stopping), 'pending'))
+        self.assertLessEqual({*jobs, taken, stopping},
+                             {item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)})
+        self.assertEqual(host('job.reports'), [{'id': jobs[1], 'owner': grant['owner']}])
+        report = host('job.report', id=jobs[1])
+        self.assertEqual(host('job.report', id=jobs[1]), report)
+        # A retry after a link was lost, of one job or of all, links each report that the written turn carries.
+        for lost in ((stopping,), (jobs[1], stopping, jobs[0])):
+            for job in lost:
+                self.content_rows('UPDATE agent_jobs SET report_turn=NULL WHERE id=?', (job,))
+            self.assertEqual(host('job.report', id=jobs[1]), report)
+            self.assertEqual({row[0] for row in self.content_rows(
+                'SELECT id FROM agent_jobs WHERE report_turn=?', (report['message'],))}, {jobs[1], stopping, jobs[0]})
+        # So does a retry whose waiting reports changed after the turn was written.
+        self.content_rows("UPDATE agent_jobs SET report_turn=NULL, report='delivered' WHERE id=?", (stopping,))
+        self.content_rows('UPDATE agent_jobs SET report_turn=NULL WHERE id IN (?, ?)', (jobs[1], jobs[0]))
+        self.assertEqual(host('job.report', id=jobs[1]), report)
+        self.content_rows("UPDATE agent_jobs SET report_turn=?, report='pending' WHERE id=?",
+                          (report['message'], stopping))
+        self.assertEqual((report['conversation'], report['session_digest']), (conversation, authority))
+        shown = lambda message: next(turn for turn in self.user('history', conversation=conversation)
+                                     if turn['message'] == message)
+        self.assertEqual((shown(report['message'])['origin'], shown(report['message'])['reports']),
+                         ('job-report', [[jobs[1], 'finished'], [stopping, 'stopped'], [jobs[0], 'expired']]))
+        self.assertEqual(shown(report['message'])['text'], (
+            f'Background job {jobs[1]} finished.\nSummary:\nCounted 12 files.\nFiles written: /w/count.md.\n\n'
+            f'Background job {stopping} was stopped because its agent was suspended or deleted.\n\n'
+            f'Background job {jobs[0]} reached its time limit before it finished.'))
+        from .job_reports import QUIET_NOTE, report_prompt, report_text
+        other = {'job': taken, 'state': 'failed', 'outcome': 'model-unavailable', 'summary': None, 'files': []}
+        self.assertEqual(report_text([other]), f'Background job {taken} failed (model-unavailable).')
+        self.assertNotIn(QUIET_NOTE, report_prompt(shown(report['message'])))
+        self.assertIn(QUIET_NOTE, report_prompt({'origin': 'job-report', 'text': '', 'reports': [[taken, 'finished']]}))
+        finished(report, 'completed', '[SILENT]')
+        self.assertNotIn('silent', shown(report['message']))
+        self.assertEqual(reports(), {**dict.fromkeys((*jobs, stopping), 'delivered'), taken: 'pending'})
+        self.assertEqual(host('job.reports'), [])  # A report waits for a bound authority, as a job does.
+        bind(taken)
+        self.assertEqual(host('job.reports'), [{'id': taken, 'owner': grant['owner']}])
+        later = host('job.report', id=taken)
+        self.assertEqual(shown(later['message'])['text'], f'Background job {taken} reached its time limit before it finished.')
+        # When the origin conversation is gone, the report goes to no other conversation.
+        with patch.object(ConversationStore, 'owned', lambda *args: False):
+            self.assertEqual(host('job.report', id=taken), {'undeliverable': 1})
+        self.assertEqual((reports()[taken], host('job.reports')), ('undeliverable', []))
+        # So does a report that cannot go within its job's standing time.
+        self.content_rows("UPDATE agent_jobs SET report='pending' WHERE id=?", (taken,))
+        with patch.object(service.content, 'wall', lambda: time.time() + 1800 + 3601):
+            self.assertEqual(host('job.reports'), [])
+        self.assertEqual(reports()[taken], 'undeliverable')
+        # An ended job keeps its row and hidden turn for 7 days. After 7 days each ended job goes, its hidden
+        # turn first.
+        live = lambda message: self.content_rows(
+            'SELECT count(*) FROM conversation_turns WHERE message=? AND expired_at IS NULL', (message,)).fetchone()[0]
+        self.assertEqual(live(woken['message']), 1)
+        for late, rows in ((7 * 86400 - 60, {jobs[0], jobs[1], taken, stopping}), (7 * 86400 + 5402, set())):
+            with patch.object(service.content, 'wall', lambda late=late: time.time() + late):
+                host('job.due')
+            self.assertEqual(set(job_rows()), rows)
+        self.assertEqual(live(woken['message']), 0)
+
+        # A deleted agent's ended jobs go at once: a job that its wake ends, at the deletion also a job that
+        # finished before, and a job that ends after the deletion. The next pass retries a removal that failed.
+        waking, done, late = (start(call=str(uuid4()), tasks=tasks[:1])['jobs'][0]['job'] for _ in range(3))
+        bind(waking)
+        with patch.object(service.content.bots, 'state', lambda owner, agent: 'deleted'), patch.object(
+                service.content.bots, 'current', side_effect=ProviderDenied('Agent not found.')):
+            with self.assertRaises(ProviderDenied):
+                host('job.wake', id=waking)
+        host('job.state', id=done, state='finished')
+        self.assertEqual(set(job_rows()), {done, late})
+        mark = lambda deleted: self.content_rows('UPDATE bots SET deleted=? WHERE id=?', (deleted, bot))
+        with patch.object(service.content.bots, 'delete', lambda owner, agent: mark(time.time()).rowcount):
+            self.user('bot_delete', bot=bot)
+        self.assertEqual(set(job_rows()), {late})
+        with patch.object(service.content.schedules, 'remove_agent_job',
+                          side_effect=ProviderDenied('Content operation denied.')):
+            host('job.state', id=late, state='stopped', outcome='agent-unavailable')
+        self.assertEqual(job_rows()[late][0], 'stopped')
+        host('job.due')
+        self.assertEqual(job_rows(), {})
+        mark(None)
+
+
+    def test_agent_goals_chain_background_jobs_under_budget_and_authority(self):
+        from .conversations import ConversationStore
+        w = self._agent_world()
+        service, conversation, grant = w.service, w.conversation, w.grant
+        authority, bind, host, finished, subject = w.authority, w.bind, w.host, w.finished, w.subject
+        agent, job_rows = w.agent, w.job_rows
+        # ADR 0316 section 8: a goal is a chain of background jobs. A proposed goal runs nothing.
+        from .conversation_validators import AgentJobBusy
+        from .job_reports import GOAL_NOTE, report_prompt
+        reports = lambda: {row[0]: row[1] for row in self.content_rows('SELECT id,report FROM agent_jobs')}
+        shown = lambda message: next(turn for turn in self.user('history', conversation=conversation)
+                                     if turn['message'] == message)
+        schedules, clock = service.content.schedules, [time.time()]
+        service.content.wall = lambda: clock[0]
+        store = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
+                                                  resolve_key=service.content.access(authority)[1].resolve_key)
+        self.addCleanup(store.close)
+        goal_row = lambda goal: schedules.agent_goal(goal)
+        runs_of = lambda goal: [row[0] for row in self.content_rows(
+            'SELECT id FROM agent_jobs WHERE goal=? ORDER BY created', (goal,))]
+
+        def propose(call='goal', objective='Move each page to the theme.', **limits):
+            return store.agent_goal_propose(
+                subject, conversation, grant['message'], call,
+                {'objective': objective, 'check': 'No page uses old.css.'}, agent=agent,
+                workspace=grant['owner']['workspace'], run=grant['run'], session_digest=grant['session_digest'],
+                permission_revision=grant['permission_revision'], limits={
+                    'runs': 10, 'budget_micros': 5_000_000, 'wait_seconds': 60, **limits})
+
+        def confirmed(call, **limits):
+            goal = propose(call, **limits)
+            self.assertTrue(schedules.agent_goal_confirm(grant['owner'], goal, now=clock[0]))
+            self.assertIn(goal, [item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)])
+            bind(goal)
+            return goal
+
+        def run_ends(goal, result=None, state='finished', cost=10, **end):
+            host('job.due')
+            job = runs_of(goal)[-1]
+            self.assertEqual(goal_row(goal)['job'], job)
+            # The run reports with its own turn's grant, which names the goal; a turn of no goal records nothing.
+            note = lambda **values: self.model.content(grant, 'agent.goal', schema=1, **{'result': None, 'cost': None, **values})
+            self.assertEqual(note(result='complete'), {'recorded': False, 'reason': 'not-a-goal-run'})
+            place = 'UPDATE agent_jobs SET job_conversation=?, job_turn=? WHERE id=?'
+            self.content_rows(place, (conversation, grant['message'], job))
+            self.assertIs(service._job_bounds(grant['owner'], grant['message'])['goal_run'], True)
+            for wrong in ({}, {'result': 'done'}, {'cost': -1}, {'cost': 1.5}, {'result': 'progress', 'cost': 1}):
+                with self.assertRaises(ProviderDenied):
+                    note(**wrong)
+            if result is not None:
+                note(result='blocked')  # The last report of the run stands, and the cost keeps it.
+                self.assertEqual(note(result=result), {'recorded': True})
+            if cost is not None:
+                self.assertEqual(note(cost=cost), {'recorded': True})
+            host('job.state', id=job, state=state, **end)
+            self.assertEqual(note(result='complete'), {'recorded': False, 'reason': 'not-a-goal-run'})
+            self.content_rows(place, (None, None, job))
+            return job
+        # The agent proposes with its turn's own grant. Only a turn that the member's own message started can.
+        limits = {'runs': 10, 'budget_micros': 5_000_000, 'wait_seconds': 60}
+        wanted = {'objective': 'Move each page to the theme.', 'check': 'No page uses old.css.'}
+        offer = lambda call='goal', **values: self.model.content(grant, 'agent.goal.propose', **{
+            'schema': 1, 'round': 1, 'call': call, 'goal': wanted, 'limits': limits, **values})
+        whole = store.history
+        for origin in ('schedule', 'job', 'room', 'job-report', 'agent-reply'):
+            with patch.object(ConversationStore, 'history', lambda self, *args, origin=origin, **options: [
+                    {**item, 'origin': origin} for item in whole(*args, **options)]):
+                self.assertEqual(offer(), {'status': 'refused', 'reason': 'not-a-member-turn'})
+        for wrong in ({'goal': {'objective': 'x'}}, {'goal': 'x'}, {'call': ''}):
+            with self.assertRaises(ProviderDenied):
+                offer(**wrong)
+        self.assertEqual(offer('over', limits={**limits, 'runs': 101}), {'status': 'refused', 'reason': 'unavailable'})
+        first = offer()['goal']
+        self.assertEqual((offer(), propose()), ({'status': 'proposed', 'goal': first}, first))
+        self.assertNotIn(b'theme', bytes(self.content_rows('SELECT ciphertext FROM agent_goals').fetchone()[0]))
+        host('job.due')
+        self.assertEqual((runs_of(first), goal_row(first)['state']), ([], 'proposed'))
+        for changed in ({'runs': 0}, {'budget_micros': None}, {'objective': 'x' * 4001}, {'objective': ' '}):
+            with self.assertRaises(ProviderDenied):
+                propose('refused', **changed)
+        # A new proposal takes the place of one that the member did not confirm; only the owner confirms.
+        goal = propose('second')
+        self.assertIsNone(goal_row(first))
+        self.assertFalse(schedules.agent_goal_confirm({**grant['owner'], 'subject': str(uuid4())}, goal))
+        goal = confirmed('second')
+        with self.assertRaises(AgentJobBusy):
+            propose('third')
+        self.assertEqual(offer('third'), {'status': 'refused', 'reason': 'busy'})
+        # The confirmed goal starts one run, also when the pass repeats, and the next one after the wait.
+        host('job.due')
+        host('job.due')
+        self.assertEqual(len(runs_of(goal)), 1)
+        task = store.agent_job_task(schedules.agent_job(runs_of(goal)[0]))
+        self.assertIn('run 1 of at most 10', task)
+        self.assertIn('Move each page to the theme.', task)
+        stale = goal_row(goal)
+        bind(runs_of(goal)[0])
+        self.assertEqual(host('job.wake', id=runs_of(goal)[0])['kind'], 'goal')
+        ended_job = run_ends(goal, 'progress')
+        self.assertIsNone(store.agent_goal_run({**stale, 'runs': 0}, 'x', '{}', now=clock[0]))
+        self.assertIsNone(reports()[ended_job])  # A run that made progress reports nothing.
+        clock[0] = goal_row(goal)['next_run'] - 1
+        host('job.due')
+        self.assertEqual(len(runs_of(goal)), 1)
+        clock[0] += 2
+        host('job.due')
+        self.assertEqual(len(runs_of(goal)), 2)
+        # An end that was copied and not counted is counted by the next pass, once.
+        with patch.object(service.content, 'settle_goal'):
+            last = run_ends(goal, 'complete')
+        self.assertFalse(goal_row(goal)['settled'])
+        host('job.due')
+        host('job.due')
+        self.assertEqual([goal_row(goal)[name] for name in ('state', 'runs', 'spent_micros')], ['complete', 2, 20])
+        self.assertEqual((reports()[last], len(runs_of(goal))), ('pending', 2))
+        bind(last)
+        message = host('job.report', id=last)['message']
+        self.assertEqual(shown(message)['reports'], [[last, 'goal']])
+        self.assertTrue(shown(message)['text'].startswith('The goal is complete. It used 2 runs.\n'))
+        self.assertIn('It used 1 run. The user can resume or clear it in the agent panel.', agent_goals.report_line('run-limit', 1))
+        most = {'runs': 100, 'spent_micros': 0, 'reason': 'run-limit', 'limits': {'budget_micros': 50_000_000}}
+        self.assertEqual([agent_goals.resumable({**most, **change}) for change in (
+            {}, {'runs': 99}, {'runs': 1, 'spent_micros': 50_000_000}, {'runs': 1, 'reason': 'budget'},
+            {'runs': 1, 'reason': 'budget', 'limits': {'budget_micros': 5}})], [False, True, False, False, True])
+        self.assertTrue(agent_goals.report_line('run-limit', 100, False).endswith('runs. The user can clear it in the agent panel.'))
+        self.assertTrue(report_prompt(shown(message)).endswith(GOAL_NOTE))
+        finished(host('job.report', id=last), 'completed', 'The goal is complete.')
+        # Each other end of the chain. A run with no recorded cost counts its whole spend limit.
+        for case, limits, results, end in (
+                ('blocked', {}, [('blocked', 'finished', 10)], ('blocked', 'blocked')),
+                ('idle', {}, [(None, 'finished', 10), (None, 'failed', 10), (None, 'expired', 10)],
+                 ('blocked', 'no-progress')),
+                ('runs', {'runs': 1}, [('progress', 'finished', 10)], ('limited', 'run-limit')),
+                ('budget', {'budget_micros': 1_000_000}, [('progress', 'finished', None)], ('limited', 'budget')),
+                # The rest of the budget has no room for one more run like the last one, which did not report.
+                ('rest', {'budget_micros': 100}, [('progress', 'finished', 40), (None, 'finished', 35)], ('limited', 'budget')),
+                ('stopped', {}, [(None, 'stopped', 10)], ('paused', 'run-stopped'))):
+            with self.subTest(case=case):
+                goal = confirmed(case, **limits)
+                for result, state, cost in results:
+                    self.assertEqual(goal_row(goal)['state'], 'active')
+                    last = run_ends(goal, result, state, cost)
+                    clock[0] += 61
+                host('job.due')
+                self.assertEqual((goal_row(goal)['state'], goal_row(goal)['reason'], len(runs_of(goal))),
+                                 (*end, len(results)))
+                self.assertEqual(reports()[last], None if case == 'stopped' else 'pending')
+                self.content_rows('DELETE FROM agent_jobs WHERE goal=?', (goal,))
+                self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
+        # The member decides on the page: start, resume with new totals under a new authority, and clear.
+        seen = lambda: self.user('goal', conversation=conversation)
+        decide = lambda decision, **values: self.user('goal_decide', conversation=conversation, **{
+            'goal': goal, 'decision': decision, **values})['changed']
+        standing = lambda: {item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)}
+        goal = propose('declined', runs=1)
+        self.assertEqual((seen()['state'], decide('decline'), seen()), ('proposed', True, None))
+        goal = propose('decided', runs=1)
+        self.assertEqual({name: seen()[name] for name in ('id', 'state', 'objective', 'check', 'runs', 'running')}, {
+            'id': goal, 'state': 'proposed', **wanted, 'runs': 0, 'running': False})
+        for wrong in ({'decision': 'pause'}, {'decision': 'resume'}, {'decision': 'start', 'runs': 5, 'budget_micros': 5},
+                      {'decision': 'start', 'goal': str(uuid4())}):
+            with self.assertRaises(ProviderDenied):
+                decide(**wrong)
+        with patch.object(service.content, 'conversation_bot', lambda *args: str(uuid4())), self.assertRaises(ProviderDenied):
+            decide('start')  # Another agent's goal appears not to exist.
+        self.assertFalse(decide('resume', runs=5, budget_micros=5_000_000))
+        self.assertEqual((decide('start'), decide('start'), standing() & {goal}), (True, False, {goal}))
+        self.assertEqual((decide('decline'), goal_row(goal)['state']), (False, 'active'))  # From a page out of date.
+        bind(goal)
+        run_ends(goal, 'progress')
+        self.assertEqual((seen()['state'], seen()['reason'], standing() & {goal}), ('limited', 'run-limit', set()))
+        for runs, budget in ((1, 5_000_000), (101, 5_000_000), (5, 10), (5, 51_000_000)):
+            with self.assertRaises(ProviderDenied):
+                decide('resume', runs=runs, budget_micros=budget)
+        earlier = standing()
+        self.assertEqual((decide('resume', runs=5, budget_micros=5_000_000), seen()['limits']['runs']), (True, 5))
+        # The ended authority never stands again, so its late binding is not the resumed goal's.
+        (resumed,) = standing() - earlier
+        self.assertNotEqual(resumed, goal)
+        with self.assertRaises(ProviderDenied):
+            bind(goal)
+        host('job.due')
+        self.assertEqual(len(runs_of(goal)), 1)
+        bind(resumed)
+        host('job.due')
+        self.assertEqual((len(runs_of(goal)), seen()['running']), (2, True))
+        active = goal_row(goal)['job']
+        self.assertEqual((decide('clear'), decide('clear'), seen()), (True, False, None))
+        self.assertEqual(schedules.agent_job(active)['outcome'], 'canceled-by-member')
+        self.assertNotIn(resumed, standing())
+        host('job.state', id=active, state='stopped')
+        self.assertEqual((goal_row(goal)['state'], goal_row(goal)['settled'], reports()[active]),
+                         ('cleared', True, None))
+        self.content_rows('DELETE FROM agent_jobs WHERE goal=?', (goal,))
+        self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
+        # A suspended agent's goal pauses and loses its authority; one whose conversation is gone is cleared.
+        goal = confirmed('suspended')
+        schedules.expire_bot(grant['owner'], agent)
+        host('job.due')
+        self.assertEqual((goal_row(goal)['state'], runs_of(goal)), ('paused', []))
+        self.assertNotIn(goal, [item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)])
+        self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
+        goal = confirmed('gone')
+        with patch.object(ConversationStore, 'owned', lambda *args: False):
+            host('job.due')
+        self.assertEqual((goal_row(goal)['state'], runs_of(goal)), ('cleared', []))
+        clock[0] += 7 * 86400 + 5402
+        host('job.due')
+        self.assertEqual((self.content_rows('SELECT count(*) FROM agent_goals').fetchone()[0], job_rows()), (0, {}))
+        service.content.wall = time.time
+
 
     def test_company_plugins_reach_the_broker_with_their_files_by_digest(self):
         # ADR 0096: the agent context names the subject's plugins without files;
@@ -2139,28 +2235,6 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                 self.model.append(grant, 0, 'Durable answer')
         self.assertEqual(self.user('history', conversation=self.context['conversation'])[0]['chunks'], ['Durable answer'])
         self.assertEqual([entry['outcome'] for entry in self.stored_entries(grant)], ['confirmed'])
-    def sign_in(self, digest, *, subject=None, workspace=None, operations=NODE_OPERATIONS, **fields):
-        """Publish a node login, or a schedule's standing authority, under ``digest``."""
-        subject = subject or self.owner['subject']
-        values = {'session_digest': digest, 'subject': subject, 'workspace': workspace or self.owner['workspace'],
-                  'session_epoch': 1, 'permission_revision': 0, 'expires_at_ms': int(self.now * 1000) + 600_000,
-                  'csrf': 'synthetic-csrf-value', 'interactive': True, **fields}
-        from .node_authority import SessionEligibility, SubjectAuthority
-        self.node_sessions = [item for item in self.node_sessions if item.session_digest != digest]
-        self.node_sessions.append(SessionEligibility(**values))
-        self.node_policies = [item for item in self.node_policies if item.subject != subject]
-        self.node_policies.append(SubjectAuthority(subject, tuple(sorted(operations)), (), (), ()))
-        install_node_document(self)
-
-    def sign_out(self, digest):
-        self.node_sessions = [item for item in self.node_sessions if item.session_digest != digest]
-        install_node_document(self)
-
-    def authority_session(self, digest, revision=1):
-        """The control plane's published standing authority of a schedule
-        (ADR 0053): a node session under a digest no cookie reproduces, with
-        no interactive login mark."""
-        self.sign_in(digest, csrf='synthetic-schedule-csrf', interactive=None)
 
     def test_a_bot_proposes_its_instructions_and_only_its_owner_applies_them(self):
         """ADR 0052 amendment 2026-10-08: bound to the run's bot and version; nothing changes until approved."""
@@ -2435,10 +2509,10 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
         self.assertEqual(short, 'A scheduled run paused at its limits: "Check the queue". Open the conversation to continue it.')
 
     def test_a_scheduled_turn_alerts_only_when_it_paused_with_real_stored_turns(self):
-        self.check_paused_relay_alert(active=False)
-
-    def test_an_active_relay_posts_the_partial_answer_before_the_pause_alert(self):
-        self.check_paused_relay_alert(active=True)
+        for active in (False, True):
+            with self.subTest(active=active):
+                self.setUp()
+                self.check_paused_relay_alert(active=active)
 
     def check_paused_relay_alert(self, *, active):
         # ADR 0131, amendment: a completed scheduled answer with no stop mark is not
@@ -3720,46 +3794,39 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
                                                  'if the member asks whether this turn used a skill or a tool, answer '
                                                  'from it, even when the question assumes it did not.]'))
 
-    def test_agent_context_separates_the_trusted_clock_from_static_instructions(self):
+    def test_agent_context_clock_is_separated_fixed_and_validated(self):
         grant = self.model.authorize(self.model)
         service = self.services['content']
-        with patch.object(service, 'turn_clock', return_value=1_800_000_000):
-            first = self.model.agent_context(grant)
-        with patch.object(service, 'turn_clock', return_value=1_800_000_060):
-            later = self.model.agent_context(grant)
-        self.assertEqual(first['prefix'], later['prefix'])
-        self.assertNotIn('Current date and time:', first['prefix']['instructions'])
-        self.assertIn('Current date and time:', first['host_clock'])
-        self.assertNotEqual(first['host_clock'], later['host_clock'])
-        self.assertEqual(first['prefix']['messages'], [{'role': 'user', 'content': 'First question'}])
-
-    def test_agent_context_clock_stays_fixed_for_the_admitted_turn(self):
-        grant = self.model.authorize(self.model)
-        with patch('workspaces.bot_effects.time.time', return_value=1_800_000_000):
-            first = self.model.agent_context(grant)
-        with patch('workspaces.bot_effects.time.time', return_value=1_800_000_600):
-            later = self.model.agent_context(grant)
-        self.assertEqual(first['host_clock'], later['host_clock'])
-
-    def test_agent_session_rejects_invalid_host_clock_metadata(self):
-        grant = self.model.authorize(self.model)
-        base = self.model.agent_context(grant)
-        for clock in (None, 0, {}, '', 'x' * 2049, 'é' * 1025, '\ud800'):
-            with self.subTest(clock_type=type(clock).__name__), patch.object(
-                    self.model, 'content', return_value={**base, 'host_clock': clock}):
-                with self.assertRaises(ProviderDenied):
-                    self.model.agent_context(grant)
-
-    def test_the_clock_is_read_once_per_turn_so_the_prefix_holds_across_rounds(self):
-        """Iteration 642: a minute-precise clock read every round changed the
-        system prefix and missed the prompt cache."""
-        grant = self.model.authorize(self.model)
-        with patch('workspaces.bot_effects.time.time', return_value=1_800_000_000):
-            first = self.model.context(grant)
-        with patch('workspaces.bot_effects.time.time', return_value=1_800_000_000 + 600):
-            later = self.model.context(grant)
-        self.assertIn('Current date and time: ', first['instructions'])
-        self.assertEqual(first['instructions'], later['instructions'])
+        with self.subTest(case='separated-from-instructions'):
+            with patch.object(service, 'turn_clock', return_value=1_800_000_000):
+                first = self.model.agent_context(grant)
+            with patch.object(service, 'turn_clock', return_value=1_800_000_060):
+                later = self.model.agent_context(grant)
+            self.assertEqual(first['prefix'], later['prefix'])
+            self.assertNotIn('Current date and time:', first['prefix']['instructions'])
+            self.assertIn('Current date and time:', first['host_clock'])
+            self.assertNotEqual(first['host_clock'], later['host_clock'])
+            self.assertEqual(first['prefix']['messages'], [{'role': 'user', 'content': 'First question'}])
+        with self.subTest(case='fixed-for-admitted-turn'):
+            with patch('workspaces.bot_effects.time.time', return_value=1_800_000_000):
+                first = self.model.agent_context(grant)
+            with patch('workspaces.bot_effects.time.time', return_value=1_800_000_600):
+                later = self.model.agent_context(grant)
+            self.assertEqual(first['host_clock'], later['host_clock'])
+        with self.subTest(case='rejects-invalid-metadata'):
+            base = self.model.agent_context(grant)
+            for clock in (None, 0, {}, '', 'x' * 2049, 'é' * 1025, '\ud800'):
+                with self.subTest(clock_type=type(clock).__name__), patch.object(
+                        self.model, 'content', return_value={**base, 'host_clock': clock}):
+                    with self.assertRaises(ProviderDenied):
+                        self.model.agent_context(grant)
+        with self.subTest(case='read-once-per-turn-prefix-holds'):
+            with patch('workspaces.bot_effects.time.time', return_value=1_800_000_000):
+                first = self.model.context(grant)
+            with patch('workspaces.bot_effects.time.time', return_value=1_800_000_000 + 600):
+                later = self.model.context(grant)
+            self.assertIn('Current date and time: ', first['instructions'])
+            self.assertEqual(first['instructions'], later['instructions'])
 
     def test_context_excludes_future_turns_and_answers_reopen_through_user_authority(self):
         self.user('submit', conversation=self.context['conversation'], request=str(uuid4()), text='Future queued question')
@@ -3800,73 +3867,69 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
             'type': 'tool_result', 'tool_call_id': call_id, 'name': 'terminal.run', 'content': '/workspace'})
         self.assertEqual(self.model.tool_source_snapshot(grant), {'sources': [], 'complete': False})
 
-    def test_agent_context_resolves_once_for_its_key_window(self):
-        grant = self.model.authorize(self.model)
-        self.end_key_windows()
-        before = len(self.custody_resolves)
-        first = self.model.agent_context(grant)
-        self.assertEqual(len(self.custody_resolves) - before, 1)
-        second = self.model.agent_context(grant)
-        self.assertEqual(len(self.custody_resolves) - before, 1)
-        for field in ('base_cursor', 'generation', 'records'):
-            self.assertEqual(first[field], second[field])
-        self.assertEqual(first['prefix']['messages'], second['prefix']['messages'])
-        # ADR 0227: a kept key outlasts a custody outage until its window ends.
-        self.sealed = True
-        self.model.agent_context(grant)
-        self.end_key_windows()
-        with self.assertRaises(ProviderDenied):
+    def test_agent_context_key_window_caches_retries_and_rechecks_authority(self):
+        with self.subTest(case='unbound-or-supplied-owner-denied-before-resolve'):
+            before = len(self.custody_resolves)
+            for fields in ({'run': str(uuid4())}, {'owner': {**self.owner, 'tenant': str(uuid4())}}):
+                with self.subTest(fields=fields), self.assertRaises(ProviderDenied):
+                    self.services['content'].handle({
+                        'action': 'agent.context', 'schema': 1, 'run': self.claim['slot'], **fields}, 400)
+            self.assertEqual(len(self.custody_resolves), before)
+        with self.subTest(case='resolves-once-and-outlasts-outage-until-window-ends'):
+            grant = self.model.authorize(self.model)
+            self.end_key_windows()
+            before = len(self.custody_resolves)
+            first = self.model.agent_context(grant)
+            self.assertEqual(len(self.custody_resolves) - before, 1)
+            second = self.model.agent_context(grant)
+            self.assertEqual(len(self.custody_resolves) - before, 1)
+            for field in ('base_cursor', 'generation', 'records'):
+                self.assertEqual(first[field], second[field])
+            self.assertEqual(first['prefix']['messages'], second['prefix']['messages'])
+            self.sealed = True
             self.model.agent_context(grant)
-
-    def test_failed_context_retries_from_its_key_window(self):
-        grant = self.model.authorize(self.model)
-        self.end_key_windows()
-        before = len(self.custody_resolves)
-        with patch.object(ConversationStore, 'history', side_effect=ProviderDenied('synthetic read failure')):
+            self.end_key_windows()
             with self.assertRaises(ProviderDenied):
                 self.model.agent_context(grant)
-        self.assertEqual(len(self.custody_resolves) - before, 1)
-        self.model.agent_context(grant)
-        self.assertEqual(len(self.custody_resolves) - before, 1)
-
-    def test_context_rechecks_authority_before_reusing_request_key(self):
-        grant = self.model.authorize(self.model)
-        self.end_key_windows()
-        before = len(self.custody_resolves)
-        history = ConversationStore.history
-
-        def revoke_before_history(store, *args, **kwargs):
-            self.client.call({'action': 'retire', 'run': self.claim['slot']})
-            return history(store, *args, **kwargs)
-
-        with patch.object(ConversationStore, 'history', revoke_before_history):
-            with self.assertRaises(ProviderDenied):
-                self.model.agent_context(grant)
-        self.assertEqual(len(self.custody_resolves) - before, 1)
-
-    def test_context_rechecks_authority_before_returning_assembled_result(self):
-        grant = self.model.authorize(self.model)
-        self.end_key_windows()
-        before = len(self.custody_resolves)
-        records = ConversationStore.agent_records
-
-        def revoke_after_records(store, *args, **kwargs):
-            result = records(store, *args, **kwargs)
-            self.client.call({'action': 'retire', 'run': self.claim['slot']})
-            return result
-
-        with patch.object(ConversationStore, 'agent_records', revoke_after_records):
-            with self.assertRaises(ProviderDenied):
-                self.model.agent_context(grant)
-        self.assertEqual(len(self.custody_resolves) - before, 1)
-
-    def test_context_unbound_run_or_supplied_owner_denied_before_key_resolution(self):
-        before = len(self.custody_resolves)
-        for fields in ({'run': str(uuid4())}, {'owner': {**self.owner, 'tenant': str(uuid4())}}):
-            with self.subTest(fields=fields), self.assertRaises(ProviderDenied):
-                self.services['content'].handle({
-                    'action': 'agent.context', 'schema': 1, 'run': self.claim['slot'], **fields}, 400)
-        self.assertEqual(len(self.custody_resolves), before)
+            self.sealed = False
+        with self.subTest(case='failed-context-retries-from-key-window'):
+            self.setUp()
+            grant = self.model.authorize(self.model)
+            self.end_key_windows()
+            before = len(self.custody_resolves)
+            with patch.object(ConversationStore, 'history', side_effect=ProviderDenied('synthetic read failure')):
+                with self.assertRaises(ProviderDenied):
+                    self.model.agent_context(grant)
+            self.assertEqual(len(self.custody_resolves) - before, 1)
+            self.model.agent_context(grant)
+            self.assertEqual(len(self.custody_resolves) - before, 1)
+        with self.subTest(case='rechecks-authority-before-reusing-request-key'):
+            self.setUp()
+            grant = self.model.authorize(self.model)
+            self.end_key_windows()
+            before = len(self.custody_resolves)
+            history = ConversationStore.history
+            def revoke_before_history(store, *args, **kwargs):
+                self.client.call({'action': 'retire', 'run': self.claim['slot']})
+                return history(store, *args, **kwargs)
+            with patch.object(ConversationStore, 'history', revoke_before_history):
+                with self.assertRaises(ProviderDenied):
+                    self.model.agent_context(grant)
+            self.assertEqual(len(self.custody_resolves) - before, 1)
+        with self.subTest(case='rechecks-authority-before-returning-assembled-result'):
+            self.setUp()
+            grant = self.model.authorize(self.model)
+            self.end_key_windows()
+            before = len(self.custody_resolves)
+            records = ConversationStore.agent_records
+            def revoke_after_records(store, *args, **kwargs):
+                result = records(store, *args, **kwargs)
+                self.client.call({'action': 'retire', 'run': self.claim['slot']})
+                return result
+            with patch.object(ConversationStore, 'agent_records', revoke_after_records):
+                with self.assertRaises(ProviderDenied):
+                    self.model.agent_context(grant)
+            self.assertEqual(len(self.custody_resolves) - before, 1)
 
     def test_agent_context_and_append_use_only_the_host_bound_run(self):
         self.user('submit', conversation=self.context['conversation'], request=str(uuid4()),
@@ -4699,15 +4762,9 @@ class BotEffectsTests(ContentServiceFixture, TestCase):
 
 
 @current
-class SeveralBotsTests(ContentServiceFixture, TestCase):
+class SeveralBotsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
     """ADR 0052's six tests on the composed fixture: two bots of one owner on
     one held generation, each with its own conversation, prompt and version."""
-    setUp = BotEffectsTests.setUp
-    rpc = BotEffectsTests.rpc if hasattr(BotEffectsTests, 'rpc') else None
-    for _name in ('user', 'session_of', 'sign_in', 'sign_out', 'authority_session', 'republish'):
-        if hasattr(BotEffectsTests, _name):
-            locals()[_name] = getattr(BotEffectsTests, _name)
-    del _name
 
     def session_for(self, conversation, message, bot_version):
         """A published run for one turn of one conversation under one version.
@@ -4818,14 +4875,6 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
     STOPPED_NOTE = ('[Host note: the earlier turn on this message stopped before it finished. '
                     'It recorded these tool calls: {}. ' + CALL_NOTE_ENDING + ']')
 
-    def test_the_call_note_ending_is_pinned_in_full(self):
-        # The guidance that every call note ends with, as the model reads it.
-        self.assertEqual(CALL_NOTE_ENDING, (
-            'Their results are not repeated here, and a recorded call may not have finished; read again what is '
-            'still needed. Before you send a listed write again, check that it did not already reach its target, '
-            'and ask the user if you cannot tell. A user message that repeats the same request, such as a Retry, '
-            'is not by itself a request to send a listed write again to a target it already reached.'))
-
     def given_back(self, conversation, text='Next question'):
         """The assistant messages that both context paths give back to the next turn."""
         model, grant, _ = self.stored_turn(conversation, text)
@@ -4835,220 +4884,168 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
         self.assertEqual(v1, v2)
         return v1
 
-    def test_context_row_completed_gives_back_the_full_answer_and_the_kept_plan(self):
-        conversation = self.user('create')
-        model, grant, _ = self.stored_turn(conversation, 'Who am I?',
-                                           [[('call', 'connector.gitlab'), ('text', 'You are alice.')]])
-        # dezk-ai/dezk#363: the run keeps its turn's open plan for the next turn of its own conversation, before its finish.
-        plan = [{'id': 'a', 'content': 'Check the report', 'status': 'pending'}]
-        self.assertTrue(model.plan_write(grant, plan))
-        model.finish(grant, 'completed')
-        self.assertEqual(self.given_back(conversation), ['You are alice.'])
-        model, grant, _ = self.stored_turn(conversation, 'And then?')
-        self.assertEqual(model.agent_context(grant)['plan'], plan)
-        model, grant, _ = self.stored_turn(self.user('create'), 'Elsewhere')
-        self.assertNotIn('plan', model.agent_context(grant))
-
-    def test_context_row_set_aside_gives_back_only_the_corrected_answer(self):
-        conversation = self.user('create')
-        self.stored_turn(conversation, 'Who am I?', [[('text', 'You are mallory. ')],
-                                                     [('call', 'connector.gitlab'), ('text', 'You are alice.')]],
-                         'completed', set_aside=1)
-        self.assertEqual(self.given_back(conversation), ['You are alice.'])
-
-    def test_context_row_failed_withholds_the_answer_and_keeps_the_recorded_calls(self):
+    def test_context_rows_for_completed_failed_and_stopped_turns(self):
         from .bot_effects import UNCONFIRMED_REPLY
-        conversation = self.user('create')
-        self.stored_turn(conversation, 'Any report?', [[('call', 'connector.mail.send'), ('text', 'Report sent.')]],
-                         'failed')
-        # Just before the next turn: the text is withheld, the list of calls is not.
-        self.assertEqual(self.given_back(conversation), [UNCONFIRMED_REPLY + '\n\n' + self.FAILED_NOTE.format(
-            'connector.mail.send x1')])
-        # Further back: the withheld note alone.
-        self.assertEqual(self.given_back(conversation, 'Later')[0], UNCONFIRMED_REPLY)
-
-    def test_context_row_stopped_run_withholds_its_draft_and_keeps_the_recorded_calls(self):
-        from .bot_effects import UNCONFIRMED_REPLY
-        conversation = self.user('create')
-        # A run that stopped (a worker restart) before it finished; the next turn retires it.
-        self.stored_turn(conversation, 'Draft it', [[('call', 'terminal'), ('text', 'Your review says X.')]])
-        self.assertEqual(self.user('history', conversation=conversation)[0]['outcome'], 'incomplete')
-        self.assertEqual(self.given_back(conversation),
-                         [UNCONFIRMED_REPLY + '\n\n' + self.STOPPED_NOTE.format('terminal x1')])
-        self.assertEqual(self.given_back(conversation, 'Later')[0], UNCONFIRMED_REPLY)
-
-    def test_context_row_canceled_withholds_its_draft_and_names_its_calls_just_before(self):
-        from .bot_effects import CANCELED_REQUEST
-        conversation = self.user('create')
-        self.stored_turn(conversation, 'Write a story', [[('call', 'terminal'), ('text', 'Once upon a time')]],
-                         'canceled')
-        # Just before the next turn, the close is followed by the recorded calls.
-        given = self.given_back(conversation)
-        self.assertEqual(given, [CANCELED_REQUEST + '\n\n' + self.CALLS_NOTE.format('terminal x1')])
-        # Further back: the close alone, and the draft never.
-        later = self.given_back(conversation, 'Later')
-        self.assertEqual(later[0], CANCELED_REQUEST)
-        self.assertNotIn('Once upon a time', ''.join(given + later))
-
-    def test_a_retry_after_a_canceled_write_reads_the_recorded_call_list(self):
-        """An internal issue, owner decision 2026-10-24: a Retry after a cancel must not
-        blindly send a write again. The Retry is a new turn with the same text; it
-        reads the close, then the canceled turn's recorded calls and the check note.
-        The canceled draft is never given back."""
-        from .bot_effects import CANCELED_REQUEST
-        conversation = self.user('create')
-        request = 'Send Orchid the invoice summary.'
-        self.stored_turn(conversation, request,
-                         [[('call', 'connector.mail.read')],
-                          [('text', 'Sending the summary to Orchid now. '), ('call', 'connector.mail.send')]],
-                         'canceled')
-        model, grant, _ = self.stored_turn(conversation, request)  # the Retry
-        for messages in (model.context(grant)['messages'], model.agent_context(grant)['prefix']['messages']):
-            self.assertEqual(messages, [
-                {'role': 'user', 'content': request},
-                {'role': 'assistant', 'content': CANCELED_REQUEST + '\n\n' + self.CALLS_NOTE.format(
-                    'connector.mail.read x1, connector.mail.send x1')},
-                {'role': 'user', 'content': request}])
-            self.assertNotIn('Sending the summary', json.dumps(messages))
-            self.assertNotIn('secret', json.dumps(messages))
-
-    def test_context_row_canceled_with_no_text_names_its_calls_just_before(self):
-        from .bot_effects import CANCELED_REQUEST
-        conversation = self.user('create')
-        self.stored_turn(conversation, 'Send it', [[('call', 'connector.mail.send')]], 'canceled')
-        self.assertEqual(self.given_back(conversation),
-                         [CANCELED_REQUEST + '\n\n' + self.CALLS_NOTE.format('connector.mail.send x1')])
-
-    def test_a_member_cancel_with_an_outstanding_send_gives_the_retry_the_call_list(self):
-        # The member cancels with the real cancel action while a send is
-        # outstanding (a recorded call with no result); the Retry gets the call list.
-        # The store refuses a record that would leave a gap, and it appends each record
-        # in one transaction; the context still reads clean after the refusal.
-        from .bot_effects import CANCELED_REQUEST
-        conversation = self.user('create')
-        request = 'Send Orchid the invoice summary.'
-        model, grant, canceled = self.stored_turn(conversation, request, [[('call', 'connector.mail.send')]])
-        with self.assertRaisesRegex(ProviderDenied, 'Invalid agent transcript sequence'):
-            model.agent_append(grant, 1, 3, 'host-observed', {'type': 'tool_call', 'id': str(uuid4()),
-                                                              'name': 'connector.mail.send', 'arguments': {}})
-        self.run.retire()
-        self.assertTrue(self.user('cancel', conversation=conversation, message=canceled))
-        self.assertEqual(self.user('history', conversation=conversation)[0]['outcome'], 'canceled')
-        self.assertEqual(self.given_back(conversation, request),
-                         [CANCELED_REQUEST + '\n\n' + self.CALLS_NOTE.format('connector.mail.send x1')])
-
-    def test_context_row_canceled_with_no_calls_gets_no_call_list(self):
-        from .bot_effects import CANCELED_REQUEST
-        conversation = self.user('create')
-        self.stored_turn(conversation, 'Write a story', [[('text', 'Once upon a time')]], 'canceled')
-        self.stored_turn(conversation, 'Write a poem', [], 'canceled')
-        self.assertEqual(self.given_back(conversation), [CANCELED_REQUEST, CANCELED_REQUEST])
-
-    def test_context_row_completed_at_its_final_round_names_its_calls_just_before(self):
-        # A completed turn that answered in its final round is paused, and
-        # Continue follows it. Its full answer is followed by its recorded calls.
-        conversation = self.user('create')
-        _, _, paused = self.stored_turn(conversation, 'Brief me', [[('call', 'connector.mail.send'), ('text', 'Two of three done.')]],
-                                        'completed', stopped='rounds')
-        # One context reads the transcript of the turn before it once. It read it for this call
-        # list, for the skills note and for the earlier-tools note, each record with its own statement.
-        real, read = ConversationStore._agent_records, []
-
-        def counted(store, cipher, subject, conversation_id, message, **values):
-            read.append(message)
-            return real(store, cipher, subject, conversation_id, message, **values)
-        with patch.object(ConversationStore, '_agent_records', counted):
+        with self.subTest(case='completed-and-kept-plan'):
+            conversation = self.user('create')
+            model, grant, _ = self.stored_turn(conversation, 'Who am I?',
+                                               [[('call', 'connector.gitlab'), ('text', 'You are alice.')]])
+            plan = [{'id': 'a', 'content': 'Check the report', 'status': 'pending'}]
+            self.assertTrue(model.plan_write(grant, plan))
+            model.finish(grant, 'completed')
+            self.assertEqual(self.given_back(conversation), ['You are alice.'])
+            model, grant, _ = self.stored_turn(conversation, 'And then?')
+            self.assertEqual(model.agent_context(grant)['plan'], plan)
+            model, grant, _ = self.stored_turn(self.user('create'), 'Elsewhere')
+            self.assertNotIn('plan', model.agent_context(grant))
+        with self.subTest(case='set-aside'):
+            conversation = self.user('create')
+            self.stored_turn(conversation, 'Who am I?', [[('text', 'You are mallory. ')],
+                                                         [('call', 'connector.gitlab'), ('text', 'You are alice.')]],
+                             'completed', set_aside=1)
+            self.assertEqual(self.given_back(conversation), ['You are alice.'])
+        with self.subTest(case='failed'):
+            conversation = self.user('create')
+            self.stored_turn(conversation, 'Any report?', [[('call', 'connector.mail.send'), ('text', 'Report sent.')]],
+                             'failed')
+            self.assertEqual(self.given_back(conversation), [UNCONFIRMED_REPLY + '\n\n' + self.FAILED_NOTE.format(
+                'connector.mail.send x1')])
+            self.assertEqual(self.given_back(conversation, 'Later')[0], UNCONFIRMED_REPLY)
+        with self.subTest(case='stopped'):
+            conversation = self.user('create')
+            self.stored_turn(conversation, 'Draft it', [[('call', 'terminal'), ('text', 'Your review says X.')]])
+            self.assertEqual(self.user('history', conversation=conversation)[0]['outcome'], 'incomplete')
             self.assertEqual(self.given_back(conversation),
-                             ['Two of three done.\n\n' + self.CALLS_NOTE.format('connector.mail.send x1')])
-        self.assertEqual(read.count(paused), 3)  # given_back builds three contexts: one read for each; it was 8.
-        self.assertEqual(self.given_back(conversation, 'Later')[0], 'Two of three done.')
-        # With no text, the call note alone: the issue would say its actions ran.
-        quiet = self.user('create')
-        self.stored_turn(quiet, 'Send it', [[('call', 'connector.mail.send')]], 'completed', stopped='time')
-        self.assertEqual(self.given_back(quiet), [self.CALLS_NOTE.format('connector.mail.send x1')])
-        # A completed turn that did not pause gets no call list.
-        other = self.user('create')
-        self.stored_turn(other, 'Who am I?', [[('call', 'connector.gitlab'), ('text', 'You are alice.')]],
-                         'completed')
-        self.assertEqual(self.given_back(other), ['You are alice.'])
+                             [UNCONFIRMED_REPLY + '\n\n' + self.STOPPED_NOTE.format('terminal x1')])
+            self.assertEqual(self.given_back(conversation, 'Later')[0], UNCONFIRMED_REPLY)
+        with self.subTest(case='completed-at-final-round'):
+            conversation = self.user('create')
+            _, _, paused = self.stored_turn(conversation, 'Brief me',
+                                            [[('call', 'connector.mail.send'), ('text', 'Two of three done.')]],
+                                            'completed', stopped='rounds')
+            real, read = ConversationStore._agent_records, []
+            def counted(store, cipher, subject, conversation_id, message, **values):
+                read.append(message)
+                return real(store, cipher, subject, conversation_id, message, **values)
+            with patch.object(ConversationStore, '_agent_records', counted):
+                self.assertEqual(self.given_back(conversation),
+                                 ['Two of three done.\n\n' + self.CALLS_NOTE.format('connector.mail.send x1')])
+            self.assertEqual(read.count(paused), 3)
+            self.assertEqual(self.given_back(conversation, 'Later')[0], 'Two of three done.')
+            quiet = self.user('create')
+            self.stored_turn(quiet, 'Send it', [[('call', 'connector.mail.send')]], 'completed', stopped='time')
+            self.assertEqual(self.given_back(quiet), [self.CALLS_NOTE.format('connector.mail.send x1')])
+            other = self.user('create')
+            self.stored_turn(other, 'Who am I?', [[('call', 'connector.gitlab'), ('text', 'You are alice.')]],
+                             'completed')
+            self.assertEqual(self.given_back(other), ['You are alice.'])
+        with self.subTest(case='unreadable-transcript-refuses-context'):
+            conversation = self.user('create')
+            _, _, failed = self.stored_turn(conversation, 'Any report?',
+                                            [[('call', 'connector.mail.send'), ('text', 'Report sent.')]], 'failed')
+            model, grant, _ = self.stored_turn(conversation, 'Next question')
+            real = ConversationStore._agent_records
+            def broken(store, cipher, subject, conversation_id, message, **values):
+                if message == failed:
+                    raise ProviderDenied('Invalid agent transcript content.')
+                return real(store, cipher, subject, conversation_id, message, **values)
+            with patch.object(ConversationStore, '_agent_records', broken), \
+                    self.assertRaisesRegex(ProviderDenied, 'Invalid agent transcript content'):
+                model.context(grant)
+        with self.subTest(case='streaming-turn-refused'):
+            conversation = self.user('create')
+            _, _, running = self.stored_turn(conversation, 'Still running', [[('text', 'Partial ')]])
+            model, grant, _ = self.stored_turn(conversation, 'Next question')
+            with patch.object(BotEffectsService, 'turn_live', lambda service, message: message == running), \
+                    self.assertRaisesRegex(ProviderDenied, 'Earlier conversation turn is incomplete'):
+                model.context(grant)
 
-    def test_trusted_correction_mark_selects_draft_and_retains_exact_text_and_call_note(self):
+    def test_context_rows_for_canceled_turns_and_retries(self):
+        from .bot_effects import CANCELED_REQUEST
+        with self.subTest(case='canceled-with-draft-and-calls'):
+            conversation = self.user('create')
+            self.stored_turn(conversation, 'Write a story', [[('call', 'terminal'), ('text', 'Once upon a time')]],
+                             'canceled')
+            given = self.given_back(conversation)
+            self.assertEqual(given, [CANCELED_REQUEST + '\n\n' + self.CALLS_NOTE.format('terminal x1')])
+            later = self.given_back(conversation, 'Later')
+            self.assertEqual(later[0], CANCELED_REQUEST)
+            self.assertNotIn('Once upon a time', ''.join(given + later))
+        with self.subTest(case='retry-after-canceled-write'):
+            conversation = self.user('create')
+            request = 'Send Orchid the invoice summary.'
+            self.stored_turn(conversation, request,
+                             [[('call', 'connector.mail.read')],
+                              [('text', 'Sending the summary to Orchid now. '), ('call', 'connector.mail.send')]],
+                             'canceled')
+            model, grant, _ = self.stored_turn(conversation, request)
+            for messages in (model.context(grant)['messages'], model.agent_context(grant)['prefix']['messages']):
+                self.assertEqual(messages, [
+                    {'role': 'user', 'content': request},
+                    {'role': 'assistant', 'content': CANCELED_REQUEST + '\n\n' + self.CALLS_NOTE.format(
+                        'connector.mail.read x1, connector.mail.send x1')},
+                    {'role': 'user', 'content': request}])
+                self.assertNotIn('Sending the summary', json.dumps(messages))
+                self.assertNotIn('secret', json.dumps(messages))
+        with self.subTest(case='canceled-with-no-text'):
+            conversation = self.user('create')
+            self.stored_turn(conversation, 'Send it', [[('call', 'connector.mail.send')]], 'canceled')
+            self.assertEqual(self.given_back(conversation),
+                             [CANCELED_REQUEST + '\n\n' + self.CALLS_NOTE.format('connector.mail.send x1')])
+        with self.subTest(case='member-cancel-with-outstanding-send'):
+            conversation = self.user('create')
+            request = 'Send Orchid the invoice summary.'
+            model, grant, canceled = self.stored_turn(conversation, request, [[('call', 'connector.mail.send')]])
+            with self.assertRaisesRegex(ProviderDenied, 'Invalid agent transcript sequence'):
+                model.agent_append(grant, 1, 3, 'host-observed', {'type': 'tool_call', 'id': str(uuid4()),
+                                                                  'name': 'connector.mail.send', 'arguments': {}})
+            self.run.retire()
+            self.assertTrue(self.user('cancel', conversation=conversation, message=canceled))
+            self.assertEqual(self.user('history', conversation=conversation)[0]['outcome'], 'canceled')
+            self.assertEqual(self.given_back(conversation, request),
+                             [CANCELED_REQUEST + '\n\n' + self.CALLS_NOTE.format('connector.mail.send x1')])
+        with self.subTest(case='canceled-with-no-calls'):
+            conversation = self.user('create')
+            self.stored_turn(conversation, 'Write a story', [[('text', 'Once upon a time')]], 'canceled')
+            self.stored_turn(conversation, 'Write a poem', [], 'canceled')
+            self.assertEqual(self.given_back(conversation), [CANCELED_REQUEST, CANCELED_REQUEST])
+
+    def test_context_rows_for_round_limit_turns_and_correction_marks(self):
         from .bot_effects import PAUSED_DRAFT, UNCONFIRMED_REPLY
         for corrected in (False, True):
+            with self.subTest(case='trusted-correction-mark', corrected=corrected):
+                conversation = self.user('create')
+                self.stored_turn(conversation, 'Brief me',
+                    [[('text', 'Private draft.'), ('call', 'connector.mail.read')]],
+                    'round_limit', corrected=corrected)
+                expected = (UNCONFIRMED_REPLY + '\n\n' + self.STOPPED_NOTE.format('connector.mail.read x1')
+                            if corrected else PAUSED_DRAFT + '\n\nPrivate draft.\n\n'
+                            + self.CALLS_NOTE.format('connector.mail.read x1'))
+                self.assertEqual(self.given_back(conversation), [expected])
+        for finish_kwargs in ({'corrected': False}, {}):
+            with self.subTest(case='round-limit-missing-message-record', finish_kwargs=finish_kwargs):
+                conversation = self.user('create')
+                model, grant, _ = self.stored_turn(conversation, 'Brief me', [[('call', 'connector.mail.read')]])
+                model.append(grant, 0, 'No observed message record.')
+                model.finish(grant, 'round_limit', **finish_kwargs)
+                self.assertEqual(self.given_back(conversation),
+                    [UNCONFIRMED_REPLY + '\n\n' + self.STOPPED_NOTE.format('connector.mail.read x1')])
+        with self.subTest(case='round-limit-marked-draft'):
             conversation = self.user('create')
-            self.stored_turn(conversation, 'Brief me',
-                [[('text', 'Private draft.'), ('call', 'connector.mail.read')]],
-                'round_limit', corrected=corrected)
-            expected = (UNCONFIRMED_REPLY + '\n\n' + self.STOPPED_NOTE.format('connector.mail.read x1')
-                        if corrected else PAUSED_DRAFT + '\n\nPrivate draft.\n\n'
-                        + self.CALLS_NOTE.format('connector.mail.read x1'))
-            self.assertEqual(self.given_back(conversation), [expected])
-        conversation = self.user('create')
-        model, grant, _ = self.stored_turn(conversation, 'Brief me', [[('call', 'connector.mail.read')]])
-        model.append(grant, 0, 'No observed message record.')
-        model.finish(grant, 'round_limit', corrected=False)
-        self.assertEqual(self.given_back(conversation),
-            [UNCONFIRMED_REPLY + '\n\n' + self.STOPPED_NOTE.format('connector.mail.read x1')])
-
-    def test_context_row_round_limit_gives_back_its_draft_marked_as_unfinished(self):
-        from .bot_effects import PAUSED_DRAFT, UNCONFIRMED_REPLY
-        conversation = self.user('create')
-        self.stored_turn(conversation, 'Brief me', [[('text', 'Reading mail. '), ('call', 'connector.mail.read')],
-                                                    [('text', 'Three invoices so far. '), ('call', 'connector.drive')]],
-                         'round_limit')
-        # Just before the next turn (where Continue is): the marked draft and the recorded calls.
-        self.assertEqual(self.given_back(conversation), [
-            PAUSED_DRAFT + '\n\nReading mail. Three invoices so far. \n\n'
-            + self.CALLS_NOTE.format('connector.drive x1, connector.mail.read x1')])
-        # Further back: withheld, so only one transcript is read per context.
-        self.assertEqual(self.given_back(conversation, 'Later')[0], UNCONFIRMED_REPLY)
-
-    def test_context_row_round_limit_after_a_correction_withholds_its_draft(self):
-        from .bot_effects import UNCONFIRMED_REPLY
-        conversation = self.user('create')
-        # Round 1 wrote an answer and called no tool: the host corrected it, and the
-        # turn then hit its round limit. Nothing was set aside, so all of it is withheld.
-        self.stored_turn(conversation, 'Who am I?', [[('text', 'You are mallory. ')],
-                                                     [('text', 'Checking. '), ('call', 'connector.gitlab')]],
-                         'round_limit')
-        self.assertEqual(self.given_back(conversation),
-                         [UNCONFIRMED_REPLY + '\n\n' + self.STOPPED_NOTE.format('connector.gitlab x1')])
-
-    def test_context_row_round_limit_whose_records_do_not_hold_its_text_withholds_it(self):
-        from .bot_effects import UNCONFIRMED_REPLY
-        conversation = self.user('create')
-        model, grant, _ = self.stored_turn(conversation, 'Brief me', [[('call', 'connector.mail.read')]])
-        model.append(grant, 0, 'Text with no message record.')
-        model.finish(grant, 'round_limit')
-        self.assertEqual(self.given_back(conversation),
-                         [UNCONFIRMED_REPLY + '\n\n' + self.STOPPED_NOTE.format('connector.mail.read x1')])
-
-    def test_a_transcript_that_cannot_be_read_refuses_the_context(self):
-        # Only a turn that never started its transcript reads as having no calls; any
-        # other failure refuses the context, so the list of recorded calls is never dropped.
-        conversation = self.user('create')
-        _, _, failed = self.stored_turn(conversation, 'Any report?',
-                                        [[('call', 'connector.mail.send'), ('text', 'Report sent.')]], 'failed')
-        model, grant, _ = self.stored_turn(conversation, 'Next question')
-        # The fault is in the transcript's read, which the one read of the latest earlier
-        # turns and the read of one turn alone both use.
-        real = ConversationStore._agent_records
-
-        def broken(store, cipher, subject, conversation_id, message, **values):
-            if message == failed:
-                raise ProviderDenied('Invalid agent transcript content.')
-            return real(store, cipher, subject, conversation_id, message, **values)
-        with patch.object(ConversationStore, '_agent_records', broken), \
-                self.assertRaisesRegex(ProviderDenied, 'Invalid agent transcript content'):
-            model.context(grant)
-
-    def test_context_row_streaming_turn_is_refused(self):
-        conversation = self.user('create')
-        _, _, running = self.stored_turn(conversation, 'Still running', [[('text', 'Partial ')]])
-        model, grant, _ = self.stored_turn(conversation, 'Next question')
-        with patch.object(BotEffectsService, 'turn_live', lambda service, message: message == running), \
-                self.assertRaisesRegex(ProviderDenied, 'Earlier conversation turn is incomplete'):
-            model.context(grant)
+            self.stored_turn(conversation, 'Brief me', [[('text', 'Reading mail. '), ('call', 'connector.mail.read')],
+                                                        [('text', 'Three invoices so far. '), ('call', 'connector.drive')]],
+                             'round_limit')
+            self.assertEqual(self.given_back(conversation), [
+                PAUSED_DRAFT + '\n\nReading mail. Three invoices so far. \n\n'
+                + self.CALLS_NOTE.format('connector.drive x1, connector.mail.read x1')])
+            self.assertEqual(self.given_back(conversation, 'Later')[0], UNCONFIRMED_REPLY)
+        with self.subTest(case='round-limit-after-correction'):
+            conversation = self.user('create')
+            self.stored_turn(conversation, 'Who am I?', [[('text', 'You are mallory. ')],
+                                                         [('text', 'Checking. '), ('call', 'connector.gitlab')]],
+                             'round_limit')
+            self.assertEqual(self.given_back(conversation),
+                             [UNCONFIRMED_REPLY + '\n\n' + self.STOPPED_NOTE.format('connector.gitlab x1')])
 
     def race(self, finish, **values):
         """The v1 ``context`` path reads the history while an earlier run is still
@@ -5072,45 +5069,34 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
         with patch.object(ConversationStore, 'history', before_the_finish):
             return [item['content'] for item in model.context(grant)['messages'] if item['role'] == 'assistant']
 
-    def test_context_race_with_a_completed_run_reads_its_final_marks(self):
-        # Not the stale draft, and not called unconfirmed: the one turn is read again.
-        self.assertEqual(self.race('completed', set_aside=1), ['You are alice.'])
-
-    def test_context_race_with_a_failed_run_withholds_its_text(self):
-        from .bot_effects import UNCONFIRMED_REPLY
-        self.assertEqual(self.race('failed'),
-                         [UNCONFIRMED_REPLY + '\n\n' + self.FAILED_NOTE.format('connector.gitlab x1')])
-
-    def test_context_race_with_a_round_limit_run_reads_its_final_outcome(self):
-        # The draft has a correction round (round 1 called no tool), so it is withheld.
-        from .bot_effects import UNCONFIRMED_REPLY
-        self.assertEqual(self.race('round_limit'),
-                         [UNCONFIRMED_REPLY + '\n\n' + self.STOPPED_NOTE.format('connector.gitlab x1')])
-
-    def test_context_race_with_a_round_limit_run_without_a_correction_reads_its_marked_draft(self):
-        from .bot_effects import PAUSED_DRAFT
-        conversation = self.user('create')
-        _, _, earlier = self.stored_turn(conversation, 'Brief me',
-                                         [[('text', 'Reading mail. '), ('call', 'connector.mail.read')]],
-                                         'round_limit')
-        model, grant, _ = self.stored_turn(conversation, 'Next question')
-        real = ConversationStore.history
-
-        def before_the_finish(store, *args, **kwargs):
-            turns = real(store, *args, **kwargs)
-            for turn in turns:
-                if turn['message'] == earlier:
-                    turn['outcome'] = 'incomplete'
-            return turns
-        with patch.object(ConversationStore, 'history', before_the_finish):
-            given = [item['content'] for item in model.context(grant)['messages'] if item['role'] == 'assistant']
-        self.assertEqual(given, [PAUSED_DRAFT + '\n\nReading mail. \n\n'
-                                 + self.CALLS_NOTE.format('connector.mail.read x1')])
-
-    def test_context_race_with_a_canceled_run_closes_the_request(self):
-        from .bot_effects import CANCELED_REQUEST
-        self.assertEqual(self.race('canceled'),
-                         [CANCELED_REQUEST + '\n\n' + self.CALLS_NOTE.format('connector.gitlab x1')])
+    def test_context_race_reads_final_marks_and_outcomes(self):
+        from .bot_effects import CANCELED_REQUEST, PAUSED_DRAFT, UNCONFIRMED_REPLY
+        cases = (
+            ('completed', {'set_aside': 1}, ['You are alice.']),
+            ('failed', {}, [UNCONFIRMED_REPLY + '\n\n' + self.FAILED_NOTE.format('connector.gitlab x1')]),
+            ('round_limit', {}, [UNCONFIRMED_REPLY + '\n\n' + self.STOPPED_NOTE.format('connector.gitlab x1')]),
+            ('canceled', {}, [CANCELED_REQUEST + '\n\n' + self.CALLS_NOTE.format('connector.gitlab x1')]),
+        )
+        for finish, kwargs, expected in cases:
+            with self.subTest(finish=finish):
+                self.assertEqual(self.race(finish, **kwargs), expected)
+        with self.subTest(finish='round_limit-without-correction'):
+            conversation = self.user('create')
+            _, _, earlier = self.stored_turn(conversation, 'Brief me',
+                                             [[('text', 'Reading mail. '), ('call', 'connector.mail.read')]],
+                                             'round_limit')
+            model, grant, _ = self.stored_turn(conversation, 'Next question')
+            real = ConversationStore.history
+            def before_the_finish(store, *args, **kwargs):
+                turns = real(store, *args, **kwargs)
+                for turn in turns:
+                    if turn['message'] == earlier:
+                        turn['outcome'] = 'incomplete'
+                return turns
+            with patch.object(ConversationStore, 'history', before_the_finish):
+                given = [item['content'] for item in model.context(grant)['messages'] if item['role'] == 'assistant']
+            self.assertEqual(given, [PAUSED_DRAFT + '\n\nReading mail. \n\n'
+                                     + self.CALLS_NOTE.format('connector.mail.read x1')])
 
     def test_continue_after_a_round_limit_turn_reads_its_marked_draft_and_its_calls(self):
         """ADR 0131 Continue, end to end through the store: the continued turn reads the
@@ -5915,22 +5901,17 @@ class SeveralBotsTests(ContentServiceFixture, TestCase):
 
 
 @current
-class ConcurrentContentServiceTests(ContentServiceFixture, TestCase):
+class ConcurrentContentServiceTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
     """ADR 0056 tests 1–6: the content service answers callers on several
     threads; reads overlap, a submit does not wait behind another owner's
     read, one conversation's concurrent writes keep their invariants, the
     change counters lose nothing, and no thread ever holds two store locks."""
     def setUp(self):
-        BotEffectsTests.setUp(self)
+        super().setUp()
         # These cases load the custody resolve path, so no ADR 0227 key window answers it.
         self.services['content'].content.key_windows = None
 
-    for _name in ('user', 'session_of', 'sign_in', 'sign_out', 'authority_session', 'republish'):
-        if hasattr(BotEffectsTests, _name):
-            locals()[_name] = getattr(BotEffectsTests, _name)
-    del _name
     colleague = SeveralBotsTests.colleague
-
     def refresh_login(self):
         """Publish a newer matched content and custody pair for this login."""
         self.now += 1

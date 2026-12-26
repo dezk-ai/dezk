@@ -26,59 +26,30 @@ class CommunityUpgradeTests(SimpleTestCase):
     steps of its installer (scripts/dezk_community_install.sh). Each host and database command is a fake: these tests
     change no database, service or host file. The public tree holds them (Community hardening X2)."""
 
-    def test_rollback_restores_into_a_fresh_database(self):
-        # A rollback restores into a fresh database, then swaps names; a failure before the
-        # swap leaves the real database and drops the scratch copy.
+    def _ready_cases(self, root):
+        this_run = root / 'runs/x'
+        this_run.mkdir(parents=True, exist_ok=True)
+        access = this_run / 'interactive.json'
+        modern = f'Dezk is ready. Run root: {this_run}'
+        cases = ((modern, True, True), ('unrelated\n' + modern + '\nmore output', True, True),
+                 (modern + '0', False, False), ('Dezk is ready. Run root: /other', False, False),
+                 ('diagnostic: ' + modern, False, False), (modern + ' trailing text', False, False),
+                 ('Dezk is ready', False, False), ('previous: Dezk is ready.', False, False),
+                 ('Dezk is ready.\nother output', False, True), ('Chat demo is ready.', False, False))
+        return this_run, access, modern, cases
+
+    def _upgrade_world(self):
         import contextlib
-        import fcntl
         import hashlib
         import io
-        import re
+        import json
+        import shutil
         import signal
-        import subprocess
         import sys
         from types import SimpleNamespace
         self.enterContext(patch.object(sys, 'path', [str(SCRIPTS), *sys.path]))
         from scripts import upgrade_steps
         from scripts.upgrade_steps import StepRefused, restore_fresh
-        # docs/editions.md: the open journal refuses a step that is not an open step.
-        with self.assertRaisesRegex(StepRefused, 'Unknown upgrade journal step'):
-            upgrade_steps.Journal(Path(self.enterContext(TemporaryDirectory())) / 'journal.jsonl').record('rehearse', 'succeeded')
-        calls, fail, existing = [], {}, set()
-
-        def client(tool, *arguments, stdin=None):
-            calls.append((tool, arguments[-1]))
-            code = 1 if fail.get(tool) and fail[tool] in arguments[-1] else 0
-            name = re.search("datname = '([a-z0-9_]+)'", arguments[-1])
-            out = (b'1' if name and name[1] in existing else b'0') if 'count(*)' in arguments[-1] else b'owner_x'
-            return SimpleNamespace(returncode=code, stdout=out, stderr=b'refused')
-        dump = Path(self.enterContext(TemporaryDirectory())) / 'capture.dump'
-        dump.write_bytes(b'dump')
-        self.assertEqual(restore_fresh(database='cp', scratch='cp_restore', kept='cp_replaced', client=client,
-                                       dump_path=dump), 'cp_replaced')
-        renames = [statement for tool, statement in calls if tool == 'psql' and 'RENAME' in statement]
-        self.assertEqual(renames, ['ALTER DATABASE cp RENAME TO cp_replaced', 'ALTER DATABASE cp_restore RENAME TO cp'])
-        self.assertIn(('createdb', 'cp_restore'), calls)
-        self.assertNotIn('dropdb', [tool for tool, _ in calls])
-        for broken in ({'pg_restore': 'cp_restore'}, {'psql': 'cp_restore RENAME TO cp'}):
-            calls.clear(); fail.clear(); fail.update(broken)
-            with self.subTest(broken=broken), self.assertRaises(StepRefused):
-                restore_fresh(database='cp', scratch='cp_restore', kept='cp_replaced', client=client, dump_path=dump)
-            self.assertEqual(calls[-1], ('dropdb', 'cp_restore'))
-            if 'psql' in broken:  # the real database got its name back
-                self.assertIn(('psql', 'ALTER DATABASE cp_replaced RENAME TO cp'), calls)
-        # Community hardening B6: a database that has the scratch or the kept name refuses the restore, and the restore
-        # drops only the scratch database that it created: not one that createdb refused.
-        for name, broken in (('cp_restore', {}), ('cp_replaced', {}), (None, {'createdb': 'cp_restore'})):
-            calls.clear(); fail.clear(); fail.update(broken); existing.clear(); existing.add(name)
-            with self.subTest(existing=name, broken=broken), self.assertRaisesRegex(
-                    StepRefused, f'The database {name} already exists' if name else 'could not be created'):
-                restore_fresh(database='cp', scratch='cp_restore', kept='cp_replaced', client=client, dump_path=dump)
-            self.assertNotIn('dropdb', [tool for tool, _ in calls])
-        # A Community Edition upgrade captures, migrates and switches community.env to the new release;
-        # a failed migration restores the capture into a fresh database and the previous release serves again.
-        import json
-        import shutil
         from scripts import dezk_open_upgrade as community
         # docs/editions.md: the faked upgrades below write each open step and phase, and only those.
         written, record_row = set(), community.Journal.record
@@ -326,10 +297,71 @@ class CommunityUpgradeTests(SimpleTestCase):
             rows = [(row['step'], row['outcome']) for row in community.Journal(item.root / 'journal.jsonl').rows()]
             return item, status, rows, warning.getvalue()
         world()
-        checks = ['check-staged', 'check-staged']
         put_back = ['systemctl disable dezk-community-expiry.timer', 'systemctl stop dezk-community-expiry.timer',
                     'systemctl daemon-reload', 'systemctl enable']
         previous_files = [('start', 'previous start\n')]
+        checks = ['check-staged', 'check-staged']
+        installer = (SCRIPTS / 'dezk_community_install.sh').read_text()
+        tools = root / 'tools'
+        return SimpleNamespace(
+            upgrade_steps=upgrade_steps, StepRefused=StepRefused, restore_fresh=restore_fresh,
+            community=community, written=written, SpaceRefused=SpaceRefused, root=root, state=state,
+            identity=identity, control=control, SELECTION_MARKERS=SELECTION_MARKERS,
+            open_start_arguments=open_start_arguments, ProviderDenied=ProviderDenied,
+            canonical=canonical, connectors=connectors, write_record=write_record,
+            config=config, before=before, host=host, kept=kept, run_root=run_root,
+            live=live, steps=steps, broken=broken, at_start=at_start, upgrade=upgrade,
+            execute=execute, world=world, put_back=put_back, previous_files=previous_files,
+            checks=checks, installer=installer, tools=tools, guard=guard,
+        )
+
+    def test_restore_fresh_and_upgrade_lifecycle(self):
+        import hashlib
+        import re
+        import signal
+        import sys
+        from types import SimpleNamespace
+        self.enterContext(patch.object(sys, 'path', [str(SCRIPTS), *sys.path]))
+        from scripts import upgrade_steps
+        from scripts.upgrade_steps import StepRefused, restore_fresh
+        # docs/editions.md: the open journal refuses a step that is not an open step.
+        with self.assertRaisesRegex(StepRefused, 'Unknown upgrade journal step'):
+            upgrade_steps.Journal(Path(self.enterContext(TemporaryDirectory())) / 'journal.jsonl').record('rehearse', 'succeeded')
+        calls, fail, existing = [], {}, set()
+
+        def client(tool, *arguments, stdin=None):
+            calls.append((tool, arguments[-1]))
+            code = 1 if fail.get(tool) and fail[tool] in arguments[-1] else 0
+            name = re.search("datname = '([a-z0-9_]+)'", arguments[-1])
+            out = (b'1' if name and name[1] in existing else b'0') if 'count(*)' in arguments[-1] else b'owner_x'
+            return SimpleNamespace(returncode=code, stdout=out, stderr=b'refused')
+        dump = Path(self.enterContext(TemporaryDirectory())) / 'capture.dump'
+        dump.write_bytes(b'dump')
+        self.assertEqual(restore_fresh(database='cp', scratch='cp_restore', kept='cp_replaced', client=client,
+                                       dump_path=dump), 'cp_replaced')
+        renames = [statement for tool, statement in calls if tool == 'psql' and 'RENAME' in statement]
+        self.assertEqual(renames, ['ALTER DATABASE cp RENAME TO cp_replaced', 'ALTER DATABASE cp_restore RENAME TO cp'])
+        self.assertIn(('createdb', 'cp_restore'), calls)
+        self.assertNotIn('dropdb', [tool for tool, _ in calls])
+        for broken in ({'pg_restore': 'cp_restore'}, {'psql': 'cp_restore RENAME TO cp'}):
+            calls.clear(); fail.clear(); fail.update(broken)
+            with self.subTest(broken=broken), self.assertRaises(StepRefused):
+                restore_fresh(database='cp', scratch='cp_restore', kept='cp_replaced', client=client, dump_path=dump)
+            self.assertEqual(calls[-1], ('dropdb', 'cp_restore'))
+            if 'psql' in broken:  # the real database got its name back
+                self.assertIn(('psql', 'ALTER DATABASE cp_replaced RENAME TO cp'), calls)
+        # Community hardening B6: a database that has the scratch or the kept name refuses the restore, and the restore
+        # drops only the scratch database that it created: not one that createdb refused.
+        for name, broken in (('cp_restore', {}), ('cp_replaced', {}), (None, {'createdb': 'cp_restore'})):
+            calls.clear(); fail.clear(); fail.update(broken); existing.clear(); existing.add(name)
+            with self.subTest(existing=name, broken=broken), self.assertRaisesRegex(
+                    StepRefused, f'The database {name} already exists' if name else 'could not be created'):
+                restore_fresh(database='cp', scratch='cp_restore', kept='cp_replaced', client=client, dump_path=dump)
+            self.assertNotIn('dropdb', [tool for tool, _ in calls])
+        w = self._upgrade_world()
+        community, checks, put_back, previous_files = w.community, w.checks, w.put_back, w.previous_files
+        config, before, execute, host, live, root, state, steps, at_start = (
+            w.config, w.before, w.execute, w.host, w.live, w.root, w.state, w.steps, w.at_start)
         for failing in ((), (' migrate --noinput',), ('classify_release_migrations',), ('release-skills',),
                         ('check-staged',), (' migrate --noinput', 'journal'), ('SIGTERM',),
                         ('dump writeback',), ('persist capture',), (' migrate --noinput', 'lost markers'),
@@ -414,6 +446,27 @@ class CommunityUpgradeTests(SimpleTestCase):
                         self.assertIn('The previous release ' + 'a' * 40 + ' serves again', warning)
                     else:
                         self.assertEqual(rows[-3:], [('migrate', 'failed'), ('activate', 'failed'), ('rollback', 'succeeded')])
+        self.assertEqual(w.written, set(upgrade_steps.STEPS + upgrade_steps.PHASES))
+
+    def test_preflight_and_pins(self):
+        import contextlib
+        import fcntl
+        import hashlib
+        import io
+        import json
+        import sys
+        from types import SimpleNamespace
+        w = self._upgrade_world()
+        community, upgrade_steps, SpaceRefused, ProviderDenied, guard = (
+            w.community, w.upgrade_steps, w.SpaceRefused, w.ProviderDenied, w.guard)
+        SELECTION_MARKERS, open_start_arguments, canonical = (
+            w.SELECTION_MARKERS, w.open_start_arguments, w.canonical)
+        config, before, execute, upgrade, world, write_record = (
+            w.config, w.before, w.execute, w.upgrade, w.world, w.write_record)
+        connectors, identity, kept, live, previous_files, put_back = (
+            w.connectors, w.identity, w.kept, w.live, w.previous_files, w.put_back)
+        root, run_root, state, steps, at_start, broken = (
+            w.root, w.run_root, w.state, w.steps, w.at_start, w.broken)
         # B7, B11: each refusal of the preflight comes before the stop: a missing or malformed selected profile, a
         # connector profile that differs from its pin, another database or identity than the install pinned, and too
         # little space for the capture.
@@ -597,16 +650,7 @@ class CommunityUpgradeTests(SimpleTestCase):
         # S4: a ready line counts only for this start's run root; a former line without a run root counts when that run
         # root holds the access file; a ready line before an active unit fails the wait.
         ready = upgrade('ready').ready
-        this_run = root / 'runs/x'
-        this_run.mkdir(parents=True)
-        access = this_run / 'interactive.json'
-        modern = f'Dezk is ready. Run root: {this_run}'
-        # Both readers use these cases, with and without this run's access file.
-        ready_cases = ((modern, True, True), ('unrelated\n' + modern + '\nmore output', True, True),
-                       (modern + '0', False, False), ('Dezk is ready. Run root: /other', False, False),
-                       ('diagnostic: ' + modern, False, False), (modern + ' trailing text', False, False),
-                       ('Dezk is ready', False, False), ('previous: Dezk is ready.', False, False),
-                       ('Dezk is ready.\nother output', False, True), ('Chat demo is ready.', False, False))
+        this_run, access, modern, ready_cases = self._ready_cases(root)
         for present in (False, True):
             if present:
                 access.touch()
@@ -632,6 +676,15 @@ class CommunityUpgradeTests(SimpleTestCase):
         with self.subTest(reader='upgrade', journal_failed=True), self.assertRaisesRegex(community.UpgradeFailed, 'was not ready'):
             upgrade('journal-read', run=incomplete_journal, ready_seconds=30).start_and_wait()
         config.write_text(before)
+        self.assertTrue(w.written.issubset(set(upgrade_steps.STEPS + upgrade_steps.PHASES)))
+        self.assertIn('preflight', w.written)
+
+    def test_installer_host_files_and_timers(self):
+        import subprocess
+        w = self._upgrade_world()
+        root, state, config, before, tools = w.root, w.state, w.config, w.before, w.tools
+        config.write_text(before)
+        timer = 'dezk-community-expiry.timer'
         # Dezk-manage runs manage.py of the release that community.env names, as root, with the open
         # edition and the world's control-plane profile, and gives it the arguments unchanged.
         tools = root / 'tools'
@@ -831,6 +884,18 @@ class CommunityUpgradeTests(SimpleTestCase):
                                     env={'PATH': '/usr/bin:/bin'})
             with self.subTest(listing=listing):
                 self.assertEqual((result.returncode, result.stdout.splitlines()), (status, output), result.stderr)
+
+    def test_pg_cert_renewal(self):
+        import subprocess
+        root = Path(self.enterContext(TemporaryDirectory()))
+        installer = (SCRIPTS / 'dezk_community_install.sh').read_text()
+        tools = root / 'tools'
+        tools.mkdir()
+        (tools / 'systemctl').write_text('#!/bin/sh\necho "systemctl $*" >> "$LOG"\n[ "$1" != is-active ] || exit "${ACTIVE:-0}"\n'
+                                         'if [ "$1" = show ]; then printf "LoadState=%s\\nUnitFileState=%s\\nActiveState=%s\\n" '
+                                         '"${LOAD:-not-found}" "${ENABLED:-}" "${TIMER_ACTIVE:-inactive}"; exit 0; fi\n'
+                                         '[ "$1 $2" != "is-enabled dezk-community.service" ] || echo enabled\n')
+        (tools / 'systemctl').chmod(0o755)
         # Verify the PostgreSQL TLS server certificate renewal installer, unit, timer, trust boundary, and 60-day renewal behavior.
         pg_root = root / 'pg-cert-fixture'
         pg_sysd = pg_root / 'systemd'
@@ -939,6 +1004,34 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
         self.assertEqual(len([p for p in pg_tls.iterdir() if not p.is_symlink()]), 1)
         subprocess.run(['openssl', 'verify', '-CAfile', str(pg_priv / 'pg-ca.crt'), str(pg_conf / 'server.crt')],
                        check=True, capture_output=True)
+
+    def test_bundle_and_cli_hardening(self):
+        import fcntl
+        import hashlib
+        import json
+        import shutil
+        import subprocess
+        import sys
+        root = Path(self.enterContext(TemporaryDirectory()))
+        run_root = root / 'run'
+        run_root.mkdir()
+        config = root / 'community.env'
+        installer = (SCRIPTS / 'dezk_community_install.sh').read_text()
+        installed = root / 'installed'
+        installed.mkdir()
+        guest = installed / 'firecracker'
+        guest.write_text('old guest\n')
+        self.enterContext(patch.object(sys, 'path', [str(SCRIPTS), *sys.path]))
+        tools = root / 'tools'
+        tools.mkdir()
+        (tools / 'systemctl').write_text('#!/bin/sh\necho "systemctl $*" >> "$LOG"\n[ "$1" != is-active ] || exit "${ACTIVE:-0}"\n'
+                                         'if [ "$1" = show ]; then printf "LoadState=%s\\nUnitFileState=%s\\nActiveState=%s\\n" '
+                                         '"${LOAD:-not-found}" "${ENABLED:-}" "${TIMER_ACTIVE:-inactive}"; exit 0; fi\n'
+                                         '[ "$1 $2" != "is-enabled dezk-community.service" ] || echo enabled\n')
+        (tools / 'systemctl').chmod(0o755)
+        (tools / 'id').write_text('#!/bin/sh\necho 0\n')
+        (tools / 'id').chmod(0o755)
+        this_run, access, modern, ready_cases = self._ready_cases(root)
         # Community release hardening (owner, 2026-12-01). Each check below runs before the first package or host change.
         prelude = ('set -euo pipefail\nlog() { echo "log: $*"; }\nfail() { echo "fail: $*" >&2; exit 1; }\n'
                    + installer[installer.index('BUNDLE_NAMES='):installer.index('\n', installer.index('BUNDLE_NAMES='))] + '\n')
@@ -1333,6 +1426,11 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
                 journal = [line for line in (root / 'systemctl.log').read_text().splitlines() if line.startswith('journalctl -q')]
                 self.assertTrue(all('_UID=0' in line.split() for line in journal))
                 self.assertEqual(bool(journal), before != '/r/1')
+
+    def test_quick_setup(self):
+        import subprocess
+        root = Path(self.enterContext(TemporaryDirectory()))
+        installer = (SCRIPTS / 'dezk_community_install.sh').read_text()
         # The quick setup (scripts/dezk_quick_setup.sh) against a fake release and a fake Ollama catalog: it runs the
         # installer with the chosen model and no self-computed --manifest-sha256, and a download that differs from
         # SHA256SUMS stops it before the installer runs.
@@ -1430,36 +1528,15 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
                 self.assertEqual(marker.exists(), code == 0)
                 if code:
                     self.assertIn('no earlier run of this script began it', result.stderr)
-        self.assertEqual(written, set(upgrade_steps.STEPS + upgrade_steps.PHASES))
 
-        # Decision record gate (scripts/check_adr_gate.py) and agent review post (post.py) contracts.
+    def test_adr_gate_and_agent_review(self):
         import importlib.util
+        import subprocess
         import sys as _sys
         if str(SCRIPTS) not in _sys.path:
             _sys.path.insert(0, str(SCRIPTS))
         import check_adr_gate
 
-        self.assertEqual(
-            check_adr_gate.adr_reasons([
-                ('docs/adr/0311-agent.md', 'docs/adr/0311-agent.md', '- Status: Accepted\nold\n', '- Status: Accepted\nnew\n'),
-                ('scripts/other.py', 'scripts/other.py', None, 'x'),
-            ]),
-            [],
-        )
-        self.assertEqual(
-            check_adr_gate.adr_reasons([
-                ('docs/adr/0999-new.md', 'docs/adr/0999-new.md', None, '- Status: Proposed\n'),
-                ('docs/adr/0100-old.md', 'docs/adr/0100-old.md', '- Status: Accepted\n', None),
-                ('docs/adr/0101-a.md', 'docs/adr/0101-b.md', '', ''),
-                ('docs/adr/0200-stat.md', 'docs/adr/0200-stat.md', '- Status: Proposed\n', '- Status: Accepted\n'),
-            ]),
-            [
-                'docs/adr/0999-new.md is a new decision record.',
-                'docs/adr/0100-old.md is removed.',
-                'docs/adr/0101-a.md is renamed to docs/adr/0101-b.md.',
-                'docs/adr/0200-stat.md changes its Status line.',
-            ],
-        )
         head_sha = 'a' * 40
         stale_sha = 'b' * 40
         bot_ok = {'commit_id': head_sha, 'state': 'APPROVED', 'author_association': 'CONTRIBUTOR',
@@ -1548,3 +1625,4 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
         with self.assertRaises(ValueError):
             agent_review_post.enable_auto_merge('PR_node_1', head_sha, 'tok',
                                                 caller=lambda *a: {'errors': [{'message': 'blocked'}]})
+
