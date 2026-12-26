@@ -91,15 +91,15 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/chat.spec.ts",
+          "path": "frontend/tests/admin-models.spec.ts",
           "name": "Models Manage edits a registered model as a prefilled replacement revision"
         },
         {
-          "path": "frontend/tests/chat.spec.ts",
+          "path": "frontend/tests/admin-models.spec.ts",
           "name": "Models use one picker and post only the chosen model fields with CSRF"
         },
         {
-          "path": "frontend/tests/chat.spec.ts",
+          "path": "frontend/tests/admin-models.spec.ts",
           "name": "Models token limits are visible and prevent an oversized response before submission"
         },
         {
