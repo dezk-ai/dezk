@@ -81,7 +81,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     initRightSidebarStore({
       overlay: initialOverlay,
       context: {simple, phone, desktopInPane, roomOpen, extensionAssistantOpen, alertsAvailable},
-    });
+    }, {notify: false});
   });
   const rightSidebar = useRightSidebar();
   const {assistantOpen, activeOverlay, anyOverlayOpen, panelClass} = rightSidebar.derived;
@@ -272,7 +272,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         railTabs={railTabs} drawers={drawers} rails={rails} alertUnread={alertUnread}
         onOpen={open} onToggleDrawer={toggleDrawer} onClose={close} onSetTab={setTab} onOpenFiles={openFiles}/>
       <ChatStage shell={shell} member={member} organization={organization} phone={phone} simple={simple}
-        agentSettingsOpen={drawer === 'agent-settings'} drawerOpen={Boolean(drawer)} roomOpen={roomOpen} assistantOpen={assistantOpen}
+        agentSettingsOpen={drawer === 'agent-settings'} drawerOpen={Boolean(drawer || anyOverlayOpen)} roomOpen={roomOpen} assistantOpen={assistantOpen}
         extensionAssistantOpen={extensionAssistantOpen}
         headerControls={headerControls} showComputer={showComputer} computerChip={computerChip}
         skillUpdates={skillUpdates}

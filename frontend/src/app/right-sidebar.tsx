@@ -222,7 +222,7 @@ export const RightSidebar = memo(function RightSidebar({
   const panelLabel = roomOpen ? 'Room' : (assistantOpen || extensionAssistantOpen) ? 'Assistant' : 'Cloud computer';
 
   return <>
-    <aside className="panel" id="panel" aria-label={panelLabel} aria-hidden={anyOverlayOpen || undefined}>
+    <aside className="panel" id="panel" aria-label={panelLabel} aria-hidden={(anyOverlayOpen && !desktopInPane) || undefined}>
       <PanelSplitter width={panelWidth}/>
       {!assistantOpen && <div className="panel-top">
         <span className="cap panel-cap-computer">Computer</span>

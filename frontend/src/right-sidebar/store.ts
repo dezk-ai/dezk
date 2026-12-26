@@ -56,7 +56,7 @@ function notify() {
   listeners.forEach(listener => listener());
 }
 
-export function initRightSidebarStore(overrides: Partial<RightSidebarState> = {}) {
+export function initRightSidebarStore(overrides: Partial<RightSidebarState> = {}, {notify: shouldNotify = true}: {notify?: boolean} = {}) {
   overlayOpener = null;
   overlayOpenedByKeyboard = false;
   state = createInitialRightSidebarState({
@@ -64,7 +64,7 @@ export function initRightSidebarStore(overrides: Partial<RightSidebarState> = {}
     ...overrides,
   });
   snapshot = {state, derived: deriveRightSidebar(state)};
-  notify();
+  if (shouldNotify) notify();
 }
 
 export function getRightSidebarState(): RightSidebarState {
