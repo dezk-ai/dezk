@@ -131,7 +131,7 @@ function Editor({initial, editing, data, csrf, close, submit, busy, focusAccess=
   const save = async (event: FormEvent<HTMLFormElement>) => {
     const label = String(new FormData(event.currentTarget).get('label') || initial.label);
     const outcome = await submit(event, label, 'save');
-    // Extension hook: private-network setup listens for platform:connector-saved to refresh setup status.
+    // Extension hook: connector extensions listen for platform:connector-saved to refresh status.
     if (outcome.result?.ok) {window.dispatchEvent(new Event('platform:connector-saved'));close();}
     else setError(outcome.result?.text || outcome.failure);
   };
