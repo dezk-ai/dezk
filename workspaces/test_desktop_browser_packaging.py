@@ -67,6 +67,12 @@ class DesktopBrowserPackagingTests(TestCase):
         self.assertRegex(source, r'for\s+program\s+in\s+[^;\n]*/usr/sbin/sshd\b')
         self.assertRegex(source, r'(?m)^kernel_sha256=[0-9a-f]{64}$')
         self.assertRegex(source, r'\bSOURCE_DATE_EPOCH=')
+        # Supply-chain checksum and open-edition Chrome/Chromium exclusion guards.
+        self.assertRegex(source, r'\$uv_archive"?\s*\|\s*sha256sum\s+--check\s+--quiet\s+--strict\b')
+        self.assertRegex(source, r'\bdone\s*\|\s*sha256sum\s+--check\s+--quiet\b')
+        self.assertNotIn('chrome_version=', source)
+        self.assertRegex(source, r'must not have Chrome\b')
+        self.assertRegex(source, r'must not have Chromium\b')
         pins = re.findall(r'^ "(\S+\.deb) ([0-9a-f]{64})"$', source, re.M)
         self.assertEqual([name.split('_')[0] for name, _ in pins],
                          ['chromium', 'chromium-common', 'libjpeg62-turbo'])
