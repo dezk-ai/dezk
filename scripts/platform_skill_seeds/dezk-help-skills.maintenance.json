@@ -21,7 +21,7 @@
           "name": "skills drawer: one list has one switch for each skill of an owned agent"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "the bot panel removes a curated Hub skill through the catalog action"
         }
       ]
@@ -34,7 +34,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "skill commands: /daily-brief sends the fixed wording, and other names are plain text"
         }
       ]
@@ -60,7 +60,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "ADR 0202: the draft card shows the full text and only Save writes the skill"
         }
       ]
@@ -73,7 +73,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "ADR 0202: Your skills creates, edits, selects, and deletes a personal skill"
         }
       ]

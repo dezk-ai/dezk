@@ -23,7 +23,7 @@
           "name": "no answer carries a no-tools label, with or without steps"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "bot settings opens the right edit pane and its confirmation fits a narrow webview"
         },
         {
