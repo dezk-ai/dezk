@@ -36,7 +36,7 @@
           "name": "a refused pick says why and keeps the current model"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/models-and-polling.spec.ts",
           "name": "the model picker, Edit bot and the composer line name each model"
         }
       ]
