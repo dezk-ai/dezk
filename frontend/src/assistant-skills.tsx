@@ -42,8 +42,9 @@ type SkillListing = {skills: HeldSkill[]; available: {name: string; description:
 
 /** ADR 0241 amendment: an assistant's default skills, which its member can add to or remove.
  * The server checks each change, and a skill grants nothing. */
-export function AssistantSkillsPanel({api, open}: {api: string; open: boolean}) {
-  const host = usePanelHost(open, 'skills');
+export function AssistantSkillsPanel({api, open, target}: {api: string; open: boolean; target?: HTMLElement | null}) {
+  const panelHost = usePanelHost(open && target === undefined, 'skills');
+  const host = target === undefined ? panelHost : open ? target : null;
   const [listing, setListing] = useState<SkillListing | null>(null);
   const [choice, setChoice] = useState('');
   const [error, setError] = useState('');

@@ -2,13 +2,34 @@
 // The Admin assistant runs as a built-in bot in the normal agent chat UI (frontend/src/assistant-bots.tsx).
 // Its rail entry selects the admin_assistant bot, and deep links (#assistant=admin, #assistant=admin&routine=<id>)
 // open the bot and its inline routine results inside Agent settings.
-import {useEffect} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {NavIcon} from './nav-icons';
 import {chooseAssistantBot, useAssistantBot} from './assistant-about';
-import {firstHash, linkedAssistant, linkedRoutine} from './assistant-routines';
+import {firstHash, linkedAssistant, linkedRoutine, type Listing} from './assistant-routines';
 import {slotText, useSlot} from './slots';
+
+export type AdminAssistantMeta = {areas: AdminArea[]; model: string; routineCost?: Listing['cost']};
+let latestAdminMeta: AdminAssistantMeta = {areas: [], model: ''};
+if (typeof window !== 'undefined') {
+  window.addEventListener('platform:admin-assistant-meta', event => {
+    const detail = (event as CustomEvent<Partial<AdminAssistantMeta>>).detail;
+    if (detail) latestAdminMeta = {...latestAdminMeta, ...detail};
+  });
+}
+export function useAdminAssistantMeta() {
+  const [meta, setMeta] = useState<AdminAssistantMeta>(() => latestAdminMeta);
+  useEffect(() => {
+    const onMeta = (event: Event) => {
+      const detail = (event as CustomEvent<Partial<AdminAssistantMeta>>).detail;
+      if (detail) setMeta(prev => ({...prev, ...detail}));
+    };
+    window.addEventListener('platform:admin-assistant-meta', onMeta);
+    return () => window.removeEventListener('platform:admin-assistant-meta', onMeta);
+  }, []);
+  return meta;
+}
 
 // The areas the server says the administrator's current capabilities admit, for the starter prompts.
 // docs/editions.md (amendment of 2026-11-26): an area of an extension comes from its `assistant.starter` entry, with its starter and its name.
@@ -67,6 +88,7 @@ type Targets = {rail: HTMLElement};
 
 function AssistantShell({targets}: {targets: Targets}) {
   const bot = useAssistantBot('admin');
+  const followedInitial = useRef(false);
   useEffect(() => {
     if (!bot.id) return;
     const follow = (hash: string) => {
@@ -79,7 +101,10 @@ function AssistantShell({targets}: {targets: Targets}) {
         chooseAssistantBot(bot.id!);
       }
     };
-    follow(firstHash('admin'));
+    if (!followedInitial.current) {
+      followedInitial.current = true;
+      follow(firstHash('admin'));
+    }
     const changed = (event: HashChangeEvent) => follow(new URL(event.newURL).hash);
     window.addEventListener('hashchange', changed);
     return () => window.removeEventListener('hashchange', changed);

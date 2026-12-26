@@ -26,6 +26,7 @@ import {ProposalCard, type Proposal} from './proposal-review';
 import {poll, type Poll} from './polling';
 import {readWithTimeout} from './read-timeout';
 import {AssistantRoutines, RoutineDraftCard, RoutineResults, type Listing, type Prefill, type SuggestedRoutine} from './assistant-routines';
+import {AssistantSkillsPanel} from './assistant-skills';
 import {PANEL_EVENT, type PanelDetail} from './assistant-about';
 import {ADMIN_INTRO, ADMIN_NAME, adminAreaNames, adminHint, type AdminArea} from './admin-assistant';
 import type {Bootstrap} from './app-types';
@@ -355,6 +356,7 @@ function AssistantBots({target, topTarget, shell}: {target: HTMLElement | null; 
   const bot = extensionBot();
   const admin = current.kind === 'admin_assistant', which = admin ? 'admin' : bot?.page ?? '';
   const routinesTarget = document.getElementById('assistant-bot-routines');
+  const skillsTarget = document.getElementById('assistant-bot-skills');
   const openDraft = (draft: SuggestedRoutine, focus: 'save' | 'edit') => {
     setAdminResults(null);
     setPrefill({draft, focus, key: Date.now()});
@@ -367,6 +369,7 @@ function AssistantBots({target, topTarget, shell}: {target: HTMLElement | null; 
       <RoutineResults api="/company/assistant/routines/" assistant="admin" id={adminResults} name={ADMIN_NAME} onBack={() => setAdminResults(null)}/>,
       routinesTarget,
     )}
+    {admin && <AssistantSkillsPanel api="/company/assistant/skills/" open={!pages.includes('admin')} target={skillsTarget}/>}
     {createPortal(<div className="assistant-bot-side">
       {/* The owner (2026-11-25): the routines are in the agent panel's Routines view, as an agent's are.
         * Admin routine results render inline inside the Routines tab; extension records open on their page until migrated. */}

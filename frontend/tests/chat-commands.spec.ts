@@ -729,7 +729,7 @@ test('a command waits for the computer only until its time limit, then offers St
   expect(calls.map(call => call.route)).toEqual(['start']);
 });
 
-test('the Admin assistant composer never starts the computer', async ({page}) => {
+test('sign-in starts the computer once, and typing in the Admin assistant bot composer starts it when off', async ({page}) => {
   // The first page after a sign-in starts the computer once, with no click.
   // The server clears its mark, so a reload asks nothing (tenancy.test_bootstrap).
   const signedIn = bootstrap() as any;

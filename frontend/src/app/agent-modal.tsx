@@ -282,7 +282,8 @@ export const AgentModal = memo(function AgentModal({
         {assistantBotsEnabled && <div id="assistant-bot-routines" hidden={!assistantBot}></div>}
       </section>
       <section id="chat-bot-skills" className="bot-skills-panel" role="tabpanel" aria-labelledby="agent-tab-skills" hidden={!open || effectiveSection !== 'skills'} aria-hidden={!open || effectiveSection !== 'skills' || undefined}>
-        <div id="chat-skills-root"></div>
+        <div id="chat-skills-root" hidden={assistantBot}></div>
+        {assistantBotsEnabled && <div id="assistant-bot-skills" hidden={!assistantBot}></div>}
       </section>
     </div>
   </div>;

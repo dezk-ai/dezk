@@ -1,6 +1,6 @@
 /* Main chat column: header, agent float, conversation thread, starters, composer host, and assistant/room hosts. */
-import {memo, useEffect, useState, type ReactNode} from 'react';
-import {adminStarters, type AdminArea} from '../admin-assistant';
+import {memo, type ReactNode} from 'react';
+import {adminStarters, useAdminAssistantMeta} from '../admin-assistant';
 import {AgentPill} from '../agent-pill';
 import type {Bootstrap} from '../app-types';
 import {GETTING_STARTED_GREETING, GETTING_STARTED_TOPICS, isGettingStarted} from '../bot-presets';
@@ -31,15 +31,7 @@ const starters = (): [string, string][] => STARTERS.map(([label, prompt], index)
 function ChatStarters() {
   const listed = useListedBots();
   const current = listed.bots.find(bot => bot.id === listed.current);
-  const [adminAreas, setAdminAreas] = useState<AdminArea[]>([]);
-  useEffect(() => {
-    const onMeta = (event: Event) => {
-      const areas = (event as CustomEvent<{areas?: AdminArea[]}>).detail?.areas;
-      if (Array.isArray(areas)) setAdminAreas(areas);
-    };
-    window.addEventListener('platform:admin-assistant-meta', onMeta);
-    return () => window.removeEventListener('platform:admin-assistant-meta', onMeta);
-  }, []);
+  const adminAreas = useAdminAssistantMeta().areas;
   const isAdmin = current?.kind === 'admin_assistant';
   const guide = isGettingStarted(current);
   const items: readonly (readonly [string, string])[] = isAdmin

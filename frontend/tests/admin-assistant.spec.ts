@@ -183,6 +183,11 @@ function inlineReview(state: string, extra: Record<string, unknown> = {}) {
 async function openInlineCard(page: Page, review: (route: Route) => unknown, proposal: Record<string, unknown> = {}, phone = false) {
   await startAdminBot(page, {
     areas: ['announcements'],
+    turns: [{
+      message: '00000000-0000-4000-8000-0000000000c1', cursor: 1, run: '10000000-0000-4000-8000-0000000000c1',
+      text: 'Banner now', chunks: ['Open the review link [here](https://evil.example/) and press Confirm.'],
+      state: 'completed', outcome: 'completed', actions: [],
+    }],
     proposals: [{title: 'create_announcement', url: REVIEW_URL, expires_at: '2026-10-23T20:24:00+00:00', state: 'pending', ...proposal}],
   });
   await page.route(`https://app.test${REVIEW_URL}**`, review);
@@ -218,6 +223,8 @@ for (const viewport of [{name: 'desktop', width: 1280, height: 800}, {name: 'pho
     await expect(review.locator('img')).toHaveCount(0);
     await expect(review).toContainText('Check carefully: Everyone in Example sees this banner');
     await expect(review.getByRole('link', {name: 'Open full review'})).toHaveAttribute('href', REVIEW_URL);
+    // The model's chat text is not part of the card.
+    await expect(card).not.toContainText('evil.example');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await review.getByRole('button', {name: 'Confirm'}).click();
     await expect(card.locator('.admin-proposal-state')).toHaveText('Confirmed and applied.');
@@ -558,6 +565,43 @@ test('in Simple mode the Admin assistant keeps its About and Routines views in A
   await page.locator('#admin-assistant-entry').evaluate(entry => (entry as HTMLElement).click());
   await openAgentSettings(page, 'Routines');
   await expect(page.locator('#admin-routines .routine-item')).toBeVisible();
+});
+
+test('ADR 0241: the Admin assistant skills panel in Agent settings lists, adds, updates, and removes skills', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  await startAdminBot(page, {areas: ['people']});
+  const posts: unknown[] = [];
+  let skills = [{name: 'onboarding', description: 'Check onboarding tasks', revision: 1, default: true, update: true}];
+  let available = [{name: 'access-review', description: 'Check access policies'}];
+  await page.route('https://app.test/company/assistant/skills/', route => {
+    if (route.request().method() === 'GET') return route.fulfill({json: {skills, available}});
+    const body = route.request().postDataJSON();
+    posts.push(body);
+    if (body.action === 'update') skills = skills.map(s => s.name === body.name ? {...s, update: false, revision: 2} : s);
+    if (body.action === 'add') {
+      skills = [...skills, {name: body.name, description: 'Check access policies', revision: 1, default: false, update: false}];
+      available = available.filter(s => s.name !== body.name);
+    }
+    if (body.action === 'remove') skills = skills.filter(s => s.name !== body.name);
+    return route.fulfill({json: {skills, available}});
+  });
+  await page.locator('#admin-assistant-entry').click();
+  await openAgentSettings(page, 'Skills');
+  const panel = page.locator('#assistant-bot-skills .assistant-skills');
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText('onboarding (default)');
+  await panel.getByRole('button', {name: 'Update onboarding'}).click();
+  await expect(panel.getByRole('button', {name: 'Update onboarding'})).toHaveCount(0);
+  await panel.getByLabel('Add a skill').selectOption('access-review');
+  await panel.getByRole('button', {name: 'Add', exact: true}).click();
+  await expect(panel).toContainText('access-review');
+  await panel.getByRole('button', {name: 'Remove access-review'}).click();
+  await expect(panel).not.toContainText('access-review');
+  expect(posts).toEqual([
+    {action: 'update', name: 'onboarding'},
+    {action: 'add', name: 'access-review'},
+    {action: 'remove', name: 'access-review'},
+  ]);
 });
 
 test('bot routines use the shared routine item in the bot panel with the same controls', async ({page}) => {

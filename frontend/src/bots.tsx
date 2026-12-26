@@ -23,8 +23,8 @@ import {parseRoute} from './route';
 import {isNavIconName, NavIcon} from './nav-icons';
 import {slotText, extensionText, useSlot} from './slots';
 import {modelSentence} from './assistant-about';
-import {routinesAbout, type Listing} from './assistant-routines';
-import {ADMIN_RETENTION_DAYS, adminAreaNames, type AdminArea} from './admin-assistant';
+import {routinesAbout} from './assistant-routines';
+import {ADMIN_RETENTION_DAYS, adminAreaNames, useAdminAssistantMeta} from './admin-assistant';
 import {checkQuery, clearSearch, ConversationSearchResults, searchConversations, useConversationSearch} from './conversation-search';
 export type Bot = {id: string; name: string; bot_version?: string; instructions?: string; icon?: string; default?: boolean; shared?: boolean; suspended?: boolean; owner?: string; shares?: string[];
   // The skills the bot reads at the start of every turn, as Hermes skills.auto_load.
@@ -60,26 +60,6 @@ function Avatar({bot}: {bot: Pick<Bot, 'id' | 'name' | 'icon' | 'kind'>}) {
 function IconPicker({value, change, label, disabled}: {value: string; change: (icon: string) => void; label: string; disabled: boolean}) {
   return <div className="icon-picker" role="radiogroup" aria-label={label}>{['', ...ICONS].map(icon =>
     <button key={icon} type="button" role="radio" aria-checked={value === icon} aria-label={icon || 'Initial'} title={icon || 'Initial'} data-icon={icon} disabled={disabled} onClick={() => change(icon)}>{icon ? <Icon icon={icon}/> : 'Aa'}</button>)}</div>;
-}
-type AdminMeta = {areas: AdminArea[]; model: string; routineCost?: Listing['cost']};
-let latestAdminMeta: AdminMeta = {areas: [], model: ''};
-if (typeof window !== 'undefined') {
-  window.addEventListener('platform:admin-assistant-meta', event => {
-    const detail = (event as CustomEvent<Partial<AdminMeta>>).detail;
-    if (detail) latestAdminMeta = {...latestAdminMeta, ...detail};
-  });
-}
-function useAdminAssistantMeta() {
-  const [meta, setMeta] = useState<AdminMeta>(() => latestAdminMeta);
-  useEffect(() => {
-    const onMeta = (event: Event) => {
-      const detail = (event as CustomEvent<Partial<AdminMeta>>).detail;
-      if (detail) setMeta(prev => ({...prev, ...detail}));
-    };
-    window.addEventListener('platform:admin-assistant-meta', onMeta);
-    return () => window.removeEventListener('platform:admin-assistant-meta', onMeta);
-  }, []);
-  return meta;
 }
 function AdminAboutDetails() {
   const meta = useAdminAssistantMeta();
@@ -758,7 +738,9 @@ export function mountBots(actions: BotActions) {
     }, [state.bots]);
     useEffect(() => {
       if (!avatar) return;
-      if (state.current) avatar.dataset.accent = accentOf(state.current); else delete avatar.dataset.accent;
+      const currentBot = state.bots.find(item => item.id === state.current);
+      avatar.classList.toggle('assistant-head-avatar', Boolean(currentBot?.kind));
+      if (state.current && !currentBot?.kind) avatar.dataset.accent = accentOf(state.current); else delete avatar.dataset.accent;
     }, [state.current, state.bots]);
     // docs/editions.md: each `bot.state` entry's hook gives the agents that it marks; the open rail marks none.
     const marks = useSlot('bot.state').filter(entry => entry.hook)

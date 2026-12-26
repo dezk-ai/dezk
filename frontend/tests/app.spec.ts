@@ -1834,7 +1834,21 @@ test('#224: the admin assistant keeps its own neutral icon, not a bot accent', a
   const data = bootstrap();
   data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
   await page.setViewportSize({width: 1440, height: 900});
-  await start(page, {data, hash: '#conversation=' + conversation, chat: accentChat()});
+  const baseChat = accentChat();
+  const adminBotId = '30000000-0000-4000-8000-0000000000a1';
+  const adminChatId = '20000000-0000-4000-8000-0000000000a1';
+  await start(page, {data, hash: '#conversation=' + conversation, chat: (action, body) => {
+    if (action === 'bots') {
+      const res = baseChat(action) as {json: object[]};
+      return {json: [...res.json, {id: adminBotId, name: 'Admin assistant', kind: 'admin_assistant'}]};
+    }
+    if (action === 'ensure' && body.bot === adminBotId) return {json: adminChatId};
+    if (action === 'conversation_bot' && body.conversation === adminChatId) return {json: {bot: adminBotId, bot_version: adminBotId, name: 'Admin assistant'}};
+    if (action === 'history_page' && body.conversation === adminChatId) return {json: {turns: [], next_before: null}};
+    return baseChat(action);
+  }});
+  await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [], proposals: [], pending: []}}));
+  await page.route('https://app.test/company/assistant/bot-state/**', route => route.fulfill({json: {proposals: [], drafts: []}}));
   const accents = await railAccents(page);
   const entry = page.locator('#admin-assistant-entry .avatar');
   await expect(entry).not.toHaveAttribute('data-accent', /.*/);
