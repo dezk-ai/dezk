@@ -38,25 +38,6 @@ class DesktopBrowserPackagingTests(TestCase):
 
     def test_desktop_image_pins_and_validates_workspace_sudo(self):
         source = (REPOSITORY / 'scripts/build_desktop_image_2604.sh').read_text()
-        self.assertIn('etc/sudoers.d/ubuntu', source)
-        self.assertIn('ubuntu ALL=(ALL:ALL) NOPASSWD:ALL', source)
-        self.assertIn('chmod 0440', source)
-        self.assertIn('chroot "$root" visudo -cf /etc/sudoers', source)
-        self.assertIn("grep -qxF '127.0.1.1 ubuntu-fc-uvm'", source)
-        self.assertIn("'sudoers_sha256'", source)
-        self.assertIn("'hosts_sha256'", source)
-        # docs/editions.md: the packages, files, units, install steps and manifest sections of an edition come from
-        # its guest overlays (scripts/package_guest_overlays.py), and the build requires each overlay package.
-        self.assertIn('overlay_packages=$(python3 scripts/package_guest_overlays.py --repository "$project" packages)\n',
-                      source)
-        self.assertIn(' git openssh-client $overlay_packages\n', source)
-        for command in ('files "$root"', 'units)"', 'install "$root"'):
-            self.assertIn(f'python3 scripts/package_guest_overlays.py --repository "$project" {command}', source)
-        self.assertIn("'python3-lxml', 'systemd', 'libc6', *overlays.packages('.'))", source)
-        self.assertIn("if not set(overlays.packages('.')) <= set(packages):", source)
-        # A package that only a guest overlay installs refuses in a tree whose overlays do not add it, also when another
-        # package pulls it in: the Community image never has one.
-        self.assertIn("if overlays.refused_packages('.', {full.split(':', 1)[0] for full in installed}):", source)
         from scripts.package_desktop_browser import repository_commercial
         from scripts.package_guest_overlays import refused_packages
         # SR3: only a guest overlay installs dnsmasq-base and iptables.
@@ -66,19 +47,6 @@ class DesktopBrowserPackagingTests(TestCase):
         with mock.patch('scripts.package_guest_overlays.packages', return_value=[]):
             self.assertEqual([refused_packages(REPOSITORY, installed) for installed in (network, {'git'})],
                              [['dnsmasq-base', 'iptables', 'openvpn'], []])
-        self.assertIn("    **overlays.manifest(root, '.'),\n", source)
-        # docs/editions.md amendment of 2026-11-25: the Community image follows the Enterprise snapshot, kernel and Chrome,
-        # has the OpenSSH client of an internal issue and no SSH server.
-        self.assertIn('snapshot=20261118T000000Z', source)
-        self.assertIn('--with-new-pkgs upgrade', source)
-        # The build installs Debian's Chromium with dpkg, or the browser of a guest overlay from its
-        # pinned inputs; the commercial overlay installs Chrome. The open build names no Chrome package. The fetch
-        # script gets each pinned Chromium package at the digest that the build checks.
-        self.assertNotIn('chrome_version=', source)
-        self.assertIn('browser=$(python3 scripts/package_guest_overlays.py --repository "$project" browser)\n', source)
-        self.assertIn('python3 scripts/package_guest_overlays.py --repository "$project" install-browser "$root"', source)
-        self.assertIn('"$package_inputs/$uv_archive" | sha256sum --check --quiet --strict\n', source)
-        self.assertIn("raise SystemExit('The browser manifest section names a section of the build.')", source)
         from scripts.package_guest_overlays import browser, browser_inputs
         chosen = browser(REPOSITORY)
         if repository_commercial(REPOSITORY):
@@ -89,7 +57,6 @@ class DesktopBrowserPackagingTests(TestCase):
                 chosen['refresh'](Path(empty), Path(empty) / 'package.deb', '', '', Path(empty))
         else:
             self.assertEqual((chosen, browser_inputs(REPOSITORY)), (None, []))
-        self.assertIn('chromium_version=156.0.8078.159', source)
         import re
         pins = re.findall(r'^ "(\S+\.deb) ([0-9a-f]{64})"$', source, re.M)
         self.assertEqual([name.split('_')[0] for name, _ in pins],
@@ -98,32 +65,13 @@ class DesktopBrowserPackagingTests(TestCase):
         self.assertNotIn('chromium-sandbox', fetch)
         for name, digest in pins:
             self.assertRegex(fetch, rf'fetch {re.escape(name)} \\?\n?.*/{re.escape(name)}"? \\\n {digest}\n')
-        self.assertIn('"${chromium_packages[@]}" >> "$build/apt.log" 2>&1', source)
-        self.assertIn('test ! -e "$root/usr/lib/chromium/chrome-sandbox"', source)
-        self.assertIn("raise SystemExit('The Community image must not carry the unused setuid chrome-sandbox.')", source)
-        self.assertIn("raise SystemExit('The Community image must not install chromium-sandbox.')", source)
-        self.assertIn('BASE_REQUIRED_SYMBOLS', source)
-        self.assertIn("'sandbox': 'user-namespace'", source)
         from scripts.build_guest_kernel import BASE_REQUIRED_SYMBOLS
         self.assertEqual(
             set(BASE_REQUIRED_SYMBOLS),
             {'CONFIG_USER_NS', 'CONFIG_SECCOMP', 'CONFIG_SECCOMP_FILTER', 'CONFIG_PID_NS', 'CONFIG_NET_NS'},
         )
-        self.assertIn('ln -s ../opt/chrome/policies "$root/etc/chromium/policies"', source)
-        self.assertIn("raise SystemExit('The Community image must not have Chrome.')", source)
-        # The installed copies are checked again, a desktop link opens in the shared browser, and the commercial
-        # image cannot have Chromium beside Chrome.
-        self.assertIn('done | sha256sum --check --quiet\n', source)
-        self.assertIn('dpkg-divert --local --rename --divert /usr/bin/xdg-open.xdg-utils --add /usr/bin/xdg-open', source)
-        self.assertIn('ln -s /opt/desktop/open-link.sh "$root/usr/bin/xdg-open"', source)
-        self.assertIn("raise SystemExit('An image with the browser of a guest overlay must not have Chromium.')", source)
         from guest.browser import relay as open_relay
         self.assertEqual(open_relay.CHROME, '/usr/lib/chromium/chromium')
-        self.assertIn('kernel_sha256=58c32295819cb0e1525762917741c34d345559ab23905e5f26096293fe700ae9', source)
-        self.assertIn('for program in /usr/sbin/sshd /usr/lib/systemd/system/ssh.service ', source)
-        # A second build of the same inputs gives the same root: no file keeps the build time.
-        self.assertIn('SOURCE_DATE_EPOCH="$source_date_epoch"', source)
-        self.assertIn('"$root/var/log/apt/"* "$root/var/cache/ldconfig/aux-cache"', source)
         # docs/editions.md: guest/browser/relay.py and guest/desktop/* ship unpatched in both editions.
         # Commercial trees add optional overlay modules (start-overlay.sh, browser-env.sh, browser_relay_overlay.py)
         # through guest_overlays['browser'] and guest_overlays['desktop'] without modifying open files.

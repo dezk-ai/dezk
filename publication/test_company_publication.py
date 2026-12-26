@@ -442,7 +442,7 @@ class RestartRecoveryTests(TestCase):
         self.assertEqual(statement_companies([world], [], lookup), [world])
 
 
-class RestartKeyTests(TestCase):
+class RestartKeyTests(SimpleTestCase):
     """ADR 0107 slice 17f: a restart reuses a runtime-admitted member's key."""
 
     def setUp(self):

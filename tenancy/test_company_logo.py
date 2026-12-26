@@ -2,7 +2,7 @@
 import struct
 import zlib
 
-from django.test import TestCase
+from django.test import SimpleTestCase
 
 
 from .company_logo import LogoDenied, checked
@@ -22,7 +22,7 @@ def jpeg(width=40, height=20):
     return b'\xff\xd8' + app0 + sof0 + b'\xff\xd9'
 
 
-class CheckedTests(TestCase):
+class CheckedTests(SimpleTestCase):
 
     def test_other_formats_sizes_and_truncations_are_refused(self):
         svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'

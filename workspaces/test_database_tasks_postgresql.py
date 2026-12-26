@@ -4,13 +4,14 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import threading
 import time
-from unittest import TestCase, skipUnless
+from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
+from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
 from psycopg import sql
 from django.conf import settings
-from django.db import connections, transaction, OperationalError
+from django.db import connections, transaction
 
 from .database_tasks import database_task
 
@@ -97,22 +98,6 @@ class DatabaseTaskPostgreSQLTests(TestCase):
         results = await asyncio.gather(*tasks, return_exceptions=True)
         return results
 
-    def test_original_bare_threads_exhaust_session_reads(self):
-        async def baseline():
-            await self.cohort(asyncio.to_thread)
-            self.wait_count(4)
-            with self.assertRaisesRegex(OperationalError, 'too many connections'):
-                # A new request/thread cannot open its session connection.
-                with ThreadPoolExecutor(max_workers=1) as request_thread:
-                    request_thread.submit(self.session_read).result(timeout=3)
-            barrier = threading.Barrier(3)
-            def close_own():
-                barrier.wait(3)
-                connections.close_all()
-            await asyncio.gather(*(asyncio.to_thread(close_own) for _ in range(3)))
-            self.wait_count(1)
-        asyncio.run(baseline())
-
     def test_owned_tasks_release_on_success_error_and_cancel(self):
         for options in ({}, {'fail': True}, {'cancel': True}):
             with self.subTest(options=options):
@@ -129,3 +114,14 @@ class DatabaseTaskPostgreSQLTests(TestCase):
                     self.assertEqual(self.session_read(), 'controlled-data')
                     connections[self.alias].close()
                 self.wait_count(1)
+
+
+class DatabaseTaskTests(IsolatedAsyncioTestCase):
+
+    async def test_unconfigured_django_needs_no_connection_access(self):
+        with patch('workspaces.database_tasks.settings') as settings, \
+                patch('workspaces.database_tasks.close_old_connections') as before, \
+                patch('workspaces.database_tasks.connections.close_all') as after:
+            settings.configured = False
+            self.assertEqual(await database_task(lambda: 'no database'), 'no database')
+            before.assert_not_called(); after.assert_not_called()

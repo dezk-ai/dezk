@@ -280,14 +280,14 @@ class SkillFrontmatterTests(TestCase):
             if copies:
                 with self.subTest(seed=seed.name, cell='read'):
                     self.assertEqual(run_read_cell(seed)[:2], ([('catalog_skills.view', seed.name)], []))
+            if copies and (seed / 'tool-preload.json').exists():
+                self.assertIn('execute_code', json.loads((seed / 'tool-preload.json').read_text())['tools'], seed.name)
         # A name that is not a file of the skill, or a path out of it, copies nothing, and the cell prints one
         # line that tells the model to stop.
         for names in (['missing.py'], ['../project-plan/plan.py']):
             with self.subTest(names=names):
                 reads, differ, printed = run_read_cell(SEEDS / 'diagrams', names)
                 self.assertEqual((differ, printed.startswith('Stop: ProviderDenied:')), (['nothing copied'], True))
-            if copies and (seed / 'tool-preload.json').exists():
-                self.assertIn('execute_code', json.loads((seed / 'tool-preload.json').read_text())['tools'], seed.name)
         locks = {}
         for group in ('core', 'mesh', 'training'):
             pins = {}

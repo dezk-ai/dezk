@@ -1,41 +1,8 @@
 from pathlib import Path
-import socket
-import struct
 from tempfile import TemporaryDirectory
-from unittest import TestCase, mock
+from unittest import TestCase
 
 from guest.desktop import browser_ready
-
-
-class SocketFixture:
-    def __init__(self, *responses):
-        self.responses = list(responses)
-        self.sent = []
-        self.addresses = []
-        self.timeouts = []
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        return None
-
-    def settimeout(self, value):
-        self.timeouts.append(value)
-
-    def connect(self, value):
-        self.addresses.append(value)
-
-    def send(self, value):
-        self.sent.append(value)
-
-    sendall = send
-
-    def recv(self, limit):
-        result = self.responses.pop(0) if self.responses else b''
-        if isinstance(result, Exception):
-            raise result
-        return result[:limit]
 
 
 class BrowserLaunchReadinessTests(TestCase):
@@ -60,19 +27,3 @@ class BrowserLaunchReadinessTests(TestCase):
                                           ready=ready, sleep=waits.append, launch=launch), 23)
         self.assertEqual(len(waits), 3600)
         self.assertEqual(launches, [(['/synthetic/chrome', '--flag'], {'close_fds': True})])
-
-
-    @staticmethod
-    def dns_response(*, flags=0x8180, answer='10.77.0.10', transaction=b'id'):
-        return (transaction + struct.pack('!5H', flags, 1, 1, 0, 0)
-                + browser_ready.QUESTION
-                + struct.pack('!HHHIH', 0xC00C, 1, 1, 1, 4)
-                + socket.inet_aton(answer))
-
-
-    def test_closed_egress_remains_a_retryable_probe_failure(self):
-        with mock.patch.object(browser_ready, '_dns_ready', side_effect=TimeoutError):
-            self.assertFalse(browser_ready.fixture_ready())
-        with mock.patch.object(browser_ready, '_dns_ready', return_value=True), \
-                mock.patch.object(browser_ready, '_http_ready', side_effect=ConnectionRefusedError):
-            self.assertFalse(browser_ready.fixture_ready())

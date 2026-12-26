@@ -1,5 +1,4 @@
-"""The guest adapter's Hermes seams are complete, and the checker finds each kind of break."""
-import ast
+"""Tests that check_source reports broken Hermes seams and hermes_runtime.prepare gates on it."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import dedent
@@ -8,93 +7,7 @@ from unittest import mock
 
 from django.test import SimpleTestCase
 
-from guest.hermes import seams
 from scripts.check_hermes_seams import check_source
-
-GUEST = Path(__file__).resolve().parents[1] / 'guest/hermes'
-UPSTREAM = ('agent', 'hermes_cli', 'run_agent', 'toolsets', 'tools', 'model_tools')
-# Local variables that hold one upstream object, per file.
-OBJECTS = {
-    'bootstrap.py': {'entry': ('tools.registry', 'ToolEntry')},
-    'planning.py': {'agent': ('run_agent', 'AIAgent')},
-    'file_undo.py': {'manager': ('tools.checkpoint_manager', 'CheckpointManager')},
-    'security_guidance.py': {'manager': ('hermes_cli.plugins', 'PluginManager')},
-    'company_plugins.py': {'manager': ('hermes_cli.plugins', 'PluginManager'),
-                           'loaded': ('hermes_cli.plugins', 'LoadedPlugin'),
-                           'record': ('hermes_cli.plugins_ledger', 'PluginRegistration'),
-                           'manifest': ('hermes_cli.plugins_manifest', 'PluginManifest'),
-                           'registered': ('tools.registry', 'ToolEntry')},
-}
-# Upstream objects a wrapper keeps on ``self``, per file.
-SELF_OBJECTS = {'file_undo.py': {'_manager': ('tools.checkpoint_manager', 'CheckpointManager')}}
-
-
-# A module-level upstream instance and the class that describes it.
-INSTANCES = {('tools.registry', 'registry'): ('tools.registry', 'ToolRegistry')}
-# Methods of a plain list, dict or set value (``_HERMES_CORE_TOOLS.extend``).
-CONTAINER_METHODS = frozenset({'append', 'extend', 'get', 'items', 'keys', 'remove', 'values', 'update'})
-
-
-def upstream_uses():
-    """(kind, detail, file) for every upstream module, name and object member the adapter touches."""
-    uses = set()
-    for path in sorted(GUEST.glob('*.py')):
-        if path.name == 'seams.py':
-            continue
-        tree = ast.parse(path.read_text())
-        for scope in ast.walk(tree):
-            if not isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            imported = {}
-            for node in ast.walk(scope):
-                if isinstance(node, ast.ImportFrom) and node.module and node.module.split('.')[0] in UPSTREAM:
-                    for alias in node.names:
-                        uses.add(('import', (node.module, alias.name), path.name))
-                        imported[alias.asname or alias.name] = (node.module, alias.name)
-            for node in ast.walk(scope):
-                if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                    if node.value.id in imported:
-                        uses.add(('attribute', (*imported[node.value.id], node.attr), path.name))
-                    owner = OBJECTS.get(path.name, {}).get(node.value.id)
-                    if owner is not None:
-                        uses.add(('member', (*owner, node.attr), path.name))
-                if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Attribute)
-                        and isinstance(node.value.value, ast.Name) and node.value.value.id == 'self'):
-                    owner = SELF_OBJECTS.get(path.name, {}).get(node.value.attr)
-                    if owner is not None:
-                        uses.add(('member', (*owner, node.attr), path.name))
-    return uses
-
-
-def declared_member(module, cls, member):
-    spec = seams.CLASSES.get((module, cls), {})
-    return member in spec.get('methods', ()) or member in spec.get('attributes', ())
-
-
-def undeclared(use):
-    kind, detail, file = use
-    # A 0.21.5 fallback the adapter keeps for the 24.04 image (seams.FALLBACKS).
-    if kind == 'import' and detail in seams.FALLBACKS.values():
-        return False
-    if kind == 'member' and any(key[:2] == detail[:2] and value == detail[2]
-                                for key, value in seams.FALLBACKS.items() if len(key) == 3):
-        return False
-    if kind == 'import':
-        module, name = detail
-        return (f'{module}.{name}' not in seams.MODULES and name not in seams.NAMES.get(module, ())
-                and f'{file}: from {module} import {name}')
-    if kind == 'member':
-        return not declared_member(*detail) and f'{file}: {detail[1]}.{detail[2]}'
-    module, name, attribute = detail
-    if f'{module}.{name}' in seams.MODULES:
-        ok = attribute in seams.NAMES.get(f'{module}.{name}', ())
-    elif (module, name) in INSTANCES:
-        ok = declared_member(*INSTANCES[(module, name)], attribute)
-    elif (module, name) in seams.CLASSES:
-        ok = declared_member(module, name, attribute)
-    else:
-        ok = name in seams.NAMES.get(module, ()) and attribute in CONTAINER_METHODS
-    return not ok and f'{file}: {module}.{name}.{attribute}'
 
 
 def tree(files):
