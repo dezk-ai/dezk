@@ -1,6 +1,6 @@
 import {test} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {resolve, join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {buildCallers, buildPills, measureCaller, measurePill} from './harness/polling-measure';
@@ -27,9 +27,12 @@ let bundles: Map<string, string>;
 let pillBundles: Map<string, string>;
 let temporary: string;
 test.beforeAll(async () => {
+  test.setTimeout(120_000);
   temporary = mkdtempSync(join(tmpdir(), 'bw262-callers-'));
+  const pillsDir = join(temporary, 'pills');
+  mkdirSync(pillsDir, {recursive: true});
   bundles = await buildCallers(temporary, versions, comparing);
-  pillBundles = await buildPills(join(temporary, 'pills'), pillVersions, pillBaseline);
+  pillBundles = await buildPills(pillsDir, pillVersions, pillBaseline);
 });
 test.afterAll(() => { if (temporary) rmSync(temporary, {recursive: true}); });
 

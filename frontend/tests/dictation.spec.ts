@@ -662,13 +662,71 @@ test('Talk-back interruption (barge-in) handles grace window, backchannels, canc
     await expect(page.locator('#voice-mode-off')).toHaveCount(0);
     await expect(status).toHaveText('Voice mode is off. Type /voice to start it again.');
   }
-  // Turning voice mode off mid-capture releases holdReading; a worker that hangs on init times out at 15 s.
+  // Turning voice mode off mid-capture releases holdReading; idle "Stop." during read-aloud stops playback,
+  // /voice on resumes paused listening, a suppressed turn re-arms the mic, and a worker hanging on init times out at 15 s.
   await input.fill('/voice on'); await input.press('Enter');
   answers.push({status: 200, body: {text: 'read something aloud'}});
   await page.evaluate(() => { (window as any).level = 0.2; });
   await page.clock.runFor(600);
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(2200);
+  await expect(input).toHaveValue('read something aloud');
+  await input.fill('');
+  await page.evaluate(([running, done]) => {
+    const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false);
+  }, [{...turn(18), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(18), state: 'completed', outcome: 'completed', chunks: ['Reply 18 to stop reading by voice.']}]);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  await emitBargeIn(page);
+  await expect(status).toContainText('Listening…');
+  const cancelsBeforeStopRead = await page.evaluate(() => (window as any).cancels);
+  answers.push({status: 200, body: {text: 'Stop.'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('');
+  await expect.poll(() => page.evaluate(() => (window as any).cancels)).toBeGreaterThan(cancelsBeforeStopRead);
+  await expect(status).toContainText('Listening');
+  await expect(page.locator('#voice-mode-off')).toHaveCount(1);
+  // /voice on while paused on a draft resumes listening immediately.
+  answers.push({status: 200, body: {text: 'pause before voice on'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(input).toHaveValue('pause before voice on');
+  await expect(input).toHaveAttribute('placeholder', 'Message your agent');
+  const openedBeforeVoiceOn = await page.evaluate(() => (window as any).opened);
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeVoiceOn + 1);
+  await expect(status).toContainText('Listening');
+  // A suppressed non-canceled turn (muted by barge-in backchannel) still re-arms voice mode on completion.
+  await input.fill('');
+  await page.evaluate(() => { (window as any).vadMessages = []; });
+  const suppressedRun = {...turn(19), state: 'admitted', outcome: 'incomplete',
+    chunks: ['Streaming part before backchannel barge-in.'],
+    actions: [{type: 'tool_call', call_id: 'c-suppressed', round: 1, name: 'logs', origin: 'host', text: ''}]};
+  await page.evaluate(running => {
+    (window as any).composer.setAvailability({running: 'admitted'});
+    (window as any).view.update('one', [running], false);
+  }, suppressedRun);
+  await expect(status).toContainText('Reading · speak to interrupt');
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('reset'))).toBe(true);
+  await emitBargeIn(page);
+  answers.push({status: 200, body: {text: 'uh-huh.'}});
+  await page.clock.runFor(2200);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(status).toContainText('Working · speak to steer, or say "stop"');
+  const openedBeforeSuppressedDone = await page.evaluate(() => (window as any).opened);
+  await page.evaluate(done => {
+    (window as any).composer.setAvailability({running: null});
+    (window as any).view.update('one', [done], false);
+  }, {
+    ...suppressedRun, state: 'completed', outcome: 'completed',
+    chunks: ['Streaming part before backchannel barge-in. Finished silently.'],
+    actions: [...suppressedRun.actions, {type: 'tool_result', call_id: 'c-suppressed', round: 1, name: 'logs', origin: 'host', text: 'ok'}],
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeSuppressedDone + 1);
+  await expect(status).toContainText('Listening');
+  // Turning voice mode off mid-capture drops the clip and releases holdReading for subsequent replies.
   await page.evaluate(([running, done]) => {
     const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false);
   }, [{...turn(8), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(8), state: 'completed', outcome: 'completed', chunks: ['Reply 8.']}]);
@@ -681,6 +739,13 @@ test('Talk-back interruption (barge-in) handles grace window, backchannels, canc
   await page.locator('#voice-mode-off').click();
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('Queued during barge-in.');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  // Read-aloud is no longer held after mid-capture cancel.
+  await page.evaluate(() => { (window as any).spoken = []; });
+  await page.evaluate(([running, done]) => {
+    const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false);
+  }, [{...turn(9), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(9), state: 'completed', outcome: 'completed', chunks: ['After cancel reply 9.']}]);
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('After cancel reply 9.');
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
   await page.evaluate(() => {
     const w = window as any; w.vadMessages = []; w.hangWorkerInit = true;
@@ -727,6 +792,7 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await page.evaluate(() => (window as any).flushWorkerReady());
   await expect(status).toContainText('Listening for "Hey Dezk"');
   await expect(page.locator('#voice-wake-off')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).initMeta.at(-1)?.preload)).toEqual({needOww: true, needHeyDezk: true, needAsr: false});
   expect(await page.evaluate(() => (window as any).wakeInitCalls.at(-1))).toEqual({needOww: true, needHeyDezk: true, needAsr: false});
   // Falling back from OWW failure to Moonshine extends the deadline past 125 s.
   await input.fill('/voice wake off'); await input.press('Enter');
@@ -748,7 +814,12 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
       && files.every(name => /^[0-9a-f]{16}$/.test(m?.fileHashes?.[name] || '')));
   })).toBe(true);
   // Non-wake phrases stay in standby without false-waking or sending requests.
-  for (const nonWake of ['just talking about my desk later', 'Okay, does the meeting start at 3?', 'A disk is full', 'Hey, does it work?']) {
+  for (const nonWake of [
+    'just talking about my desk later', 'Okay, does the meeting start at 3?', 'Okay, test the build',
+    'A test of the build', 'A dev build failed', 'A disk is full', 'A desk lamp fell over',
+    'Hi Dev, how are you?', 'He put a desk in the corner', 'They desk is messy', 'I said hey test',
+    'Hey, does it work?',
+  ]) {
     await page.evaluate(text => { (window as any).wakeNextText = text; }, nonWake);
     await emitVadUtterance(page);
     await expect(status).toContainText('Listening for "Hey Dezk"');
@@ -774,6 +845,16 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
   await page.clock.runFor(31_000);
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  await input.fill('/voice read off'); await input.press('Enter');
+  for (const wakeOnly of ['Hey. Desk.', 'A desk.', 'Um, hey desk.', 'So, hey desk.', 'Wait, hey desk.']) {
+    await page.evaluate(text => { (window as any).wakeNextText = text; (window as any).cueTones = []; }, wakeOnly);
+    await emitVadUtterance(page);
+    await expect(status).toContainText('Listening…');
+    expect(await page.evaluate(() => (window as any).cueTones)).toEqual([587.33, 880]);
+    await page.clock.runFor(5200);
+    await expect(status).toContainText('Listening for "Hey Dezk"');
+  }
+  await input.fill('/voice read on'); await input.press('Enter');
   await input.fill('/voice delay 3'); await input.press('Enter');
   await input.fill('/voice send on'); await input.press('Enter');
   answers.push({status: 200, body: {text: 'Hey, Dezk, check my calendar'}});
@@ -786,6 +867,29 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
     return msgs.indexOf('capture-start:wake') >= 0 && msgs.indexOf('capture-start:wake') < msgs.indexOf('wake-mode:false');
   })).toBe(true);
   expect(posts).toHaveLength(1);
+  // Closing phrases return follow-up voice mode to wake standby; "No thanks" stays a normal reply.
+  const sentBeforeClosing = await page.evaluate(() => (window as any).sent.length);
+  await input.fill('/voice send off'); await input.press('Enter');
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening…');
+  answers.push({status: 200, body: {text: 'No thanks'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(input).toHaveValue('No thanks');
+  await input.fill('');
+  await input.fill('/voice off'); await input.press('Enter');
+  await input.fill('/voice on'); await input.press('Enter');
+  await expect(status).toContainText('Listening…');
+  answers.push({status: 200, body: {text: 'Okay, thanks.'}});
+  await page.evaluate(() => { (window as any).level = 0.2; });
+  await page.clock.runFor(600);
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(2200);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(input).toHaveValue('');
+  expect(await page.evaluate(() => (window as any).sent.length)).toBe(sentBeforeClosing);
   // Return to wake-word standby before testing custom wake phrases.
   await input.fill('/voice off'); await input.press('Enter');
   await input.fill('/voice wake on'); await input.press('Enter');
@@ -795,20 +899,27 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await page.evaluate(() => { (window as any).wakeNextText = 'A café-1 crashed today'; });
   await emitVadUtterance(page);
   await expect(status).toContainText('Listening for "Hey café-1"');
-  await input.fill('');
-  answers.push({status: 200, body: {text: 'Hey, café-1, open my notes'}});
-  await page.evaluate(() => { (window as any).wakeNextText = 'Hey, café-1, open my notes'; });
-  await emitVadUtterance(page);
-  await expect(input).toHaveValue('open my notes');
+  for (const customWake of ['Hey, café-1, open my notes', 'A café-1, open my notes', 'Sorry, hey café-1, open my notes']) {
+    await input.fill('');
+    answers.push({status: 200, body: {text: customWake}});
+    await page.evaluate(text => { (window as any).wakeNextText = text; }, customWake);
+    await emitVadUtterance(page);
+    await expect(input).toHaveValue('open my notes');
+    await expect(status).toContainText('Listening for "Hey café-1"');
+  }
   await input.fill('/voice wake phrase Yo Baby'); await input.press('Enter');
-  await page.evaluate(() => { (window as any).wakeNextText = 'Your baby is sleeping'; });
-  await emitVadUtterance(page);
-  await expect(status).toContainText('Listening for "Yo Baby"');
-  await input.fill('');
-  answers.push({status: 200, body: {text: "You're baby, open my notes"}});
-  await page.evaluate(() => { (window as any).wakeNextText = "You're baby, open my notes"; });
-  await emitVadUtterance(page);
-  await expect(input).toHaveValue('open my notes');
+  for (const nonYo of ['Your baby is sleeping', "You're baby is sleeping"]) {
+    await page.evaluate(text => { (window as any).wakeNextText = text; }, nonYo);
+    await emitVadUtterance(page);
+    await expect(status).toContainText('Listening for "Yo Baby"');
+  }
+  for (const yoWake of ["You're baby, open my notes", 'Your baby, open my notes']) {
+    await input.fill('');
+    answers.push({status: 200, body: {text: yoWake}});
+    await page.evaluate(text => { (window as any).wakeNextText = text; }, yoWake);
+    await emitVadUtterance(page);
+    await expect(input).toHaveValue('open my notes');
+  }
   await input.fill('/voice wake phrase OK Computer'); await input.press('Enter');
   await page.evaluate(() => { (window as any).wakeNextText = "That's okay, computer crashed again"; });
   await emitVadUtterance(page);
@@ -826,6 +937,11 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await emitVadUtterance(page, {pauseMs: 650});
   await expect(status).toContainText('Listening · “Can you check my calendar and”');
   expect(posts).toHaveLength(postsBeforePreview);
+  // An unpunctuated multi-word fragment also stays open past 550 ms.
+  await page.evaluate(() => { (window as any).previewNextText = 'Set a timer for five'; });
+  await emitVadUtterance(page, {pauseMs: 650});
+  await expect(status).toContainText('Listening · “Set a timer for five”');
+  expect(posts).toHaveLength(postsBeforePreview);
   // Stale pause preview after speaker resumed does not cut off capture.
   await page.evaluate(() => { (window as any).vadMessages = []; (window as any).deferPreview = true; (window as any).previewNextText = 'Check my calendar today.'; });
   await emitVadUtterance(page, {pauseMs: 650});
@@ -835,6 +951,13 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await page.evaluate(() => { (window as any).flushPreview?.(); });
   await expect(status).toContainText('Listening · “Check my calendar today.”');
   expect(posts).toHaveLength(postsBeforePreview);
+  // Worker-flagged resumed pause preview (msg.resumed === true) also stays open.
+  await page.evaluate(() => { (window as any).vadMessages = []; (window as any).previewNextResumed = true; (window as any).previewNextText = 'Check my calendar now.'; });
+  await emitVadUtterance(page, {pauseMs: 650});
+  expect(await page.evaluate(() => (window as any).vadMessages)).toContain('capture-preview:pause');
+  await expect(status).toContainText('Listening · “Check my calendar now.”');
+  expect(posts).toHaveLength(postsBeforePreview);
+  await page.evaluate(() => { (window as any).previewNextResumed = false; });
   // Punctuated preview finishes early without waiting 2000 ms.
   answers.push({status: 200, body: {text: 'Can you check my calendar and email today?'}});
   await page.evaluate(() => { (window as any).previewNextText = 'Can you check my calendar and email today?'; });
@@ -950,6 +1073,66 @@ test('Tier-2 openWakeWord, frame replay, custom enrollment, and lifecycle teardo
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(input).toHaveValue('Summarize my inbox now.');
   expect(posts).toHaveLength(0);
+  // Post-pause ASR follow-up keeps a mid-sentence wake phrase intact (startSeq).
+  await input.fill('');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.deferWake = false; w.wakeNextText = 'Hey desk.'; w.wakeNextStartSeq = 1; w.wakeNextEndSeq = 10;
+    w.streamCommitSegments = ['write hey desk', 'on the sign'];
+    for (let i = 0; i < 4; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true, seq: i + 1}});
+  });
+  await page.clock.runFor(300);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true, seq: 10}}); });
+  await expect(status).toContainText('Listening…');
+  await page.evaluate(() => {
+    const w = window as any;
+    for (let i = 0; i < 4; i++) w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
+    for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(2100);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('write hey desk on the sign');
+  // Single-breath continuous wake (650 ms mid-utterance check) streams and strips wake prefix.
+  await input.fill('');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.vadMessages = []; w.streamSentBinary = 0;
+    w.wakeNextText = 'Hey desk, check'; w.wakeNextStartSeq = 1; w.wakeNextEndSeq = 3;
+    w.streamCommitSegments = ['Hey desk, check my', 'calendar today.'];
+    for (let i = 0; i < 4; i++) w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
+    for (let i = 0; i < 3; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(700);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}}); });
+  await expect(status).toContainText('Listening · “check”');
+  await expect.poll(() => page.evaluate(() => (window as any).streamSentBinary)).toBe(4 * 768 * 2);
+  await page.evaluate(() => {
+    (window as any).streamSockets.at(-1).onmessage({data: JSON.stringify({type: 'delta', item_id: 's1', text: 'Hey desk, check my'})});
+  });
+  await expect(status).toContainText('Listening (live) · “check my”');
+  await page.clock.runFor(2100);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
+  await expect(input).toHaveValue('check my calendar today.');
+  // Frames with seq <= checkedEndSeq drained during checking do not count as command speech.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.deferWake = true; w.wakeNextText = 'Hey desk.'; w.wakeNextStartSeq = 1; w.wakeNextEndSeq = 15;
+    for (let i = 0; i < 4; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true, seq: i + 1}});
+  });
+  await page.clock.runFor(300);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true, seq: 10}}); });
+  await page.evaluate(() => {
+    const w = window as any;
+    for (let seq = 12; seq <= 14; seq++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true, seq}});
+    w.flushWake?.();
+  });
+  await expect(status).toContainText('Listening…');
+  await page.clock.runFor(1600);
+  await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('How can I help you today?');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await page.evaluate(() => { const w = window as any; w.wakeNextStartSeq = undefined; w.wakeNextEndSeq = undefined; w.deferWake = false; });
+  await input.fill('/voice off'); await input.press('Enter');
+  expect(posts).toHaveLength(0);
   // Tier-2 openWakeWord neural spotting, leading-only strip, and 3-sample custom phrase enrollment.
   await input.fill('/voice wake off'); await input.press('Enter');
   await page.evaluate(() => { const w = window as any; w.fakeOwwReady = true; w.vadMessages = []; w.deferWake = false; w.wakeNextEndSeq = undefined; });
@@ -969,6 +1152,24 @@ test('Tier-2 openWakeWord, frame replay, custom enrollment, and lifecycle teardo
   await expect(status).toContainText('Listening…');
   await emitVadUtterance(page, {speechFrames: 3, pauseMs: 2100});
   await expect(input).toHaveValue('write hey desk on the sign');
+  // Bare "Hey Dezk." transcript strips to empty and enters Voice mode.
+  await input.fill('');
+  const spokenBeforeBareText = await page.evaluate(() => (window as any).spoken.length);
+  answers.push({status: 200, body: {text: 'Hey Dezk.'}});
+  await page.evaluate(() => {
+    const w = window as any;
+    w.streamCommitSegments = ['Hey Dezk.', ''];
+    w.vadWorker.onmessage({data: {type: 'wake-spot', seq: 35, score: 0.99, source: 'hey_dezk'}});
+  });
+  await page.clock.runFor(300);
+  await emitVadUtterance(page, {speechFrames: 3, pauseMs: 2100});
+  await expect.poll(() => page.evaluate(before => {
+    const w = window as any; return w.spoken.length > before ? w.spoken.at(-1) : null;
+  }, spokenBeforeBareText)).toBe('How can I help you today?');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  await input.fill('/voice off'); await input.press('Enter');
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await input.fill('/voice send off'); await input.press('Enter');
   // Training refused for built-in "Hey Dezk"; custom phrase enrolls 3 samples locally and handles storage quota error.
   await input.fill('/voice wake train'); await input.press('Enter');
   await expect(cmdNotice).toContainText('built-in neural wake model');
@@ -1006,6 +1207,24 @@ test('Tier-2 openWakeWord, frame replay, custom enrollment, and lifecycle teardo
   await input.fill('/voice send off'); await input.press('Enter');
   await input.fill('/voice read on'); await input.press('Enter');
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Bare neural wake with trailing frames below MIN_COMMAND_SPEECH_FRAMES enters Voice mode without uploads.
+  const postsBeforeBareFrames = posts.length;
+  const spokenBeforeBareFrames = await page.evaluate(() => (window as any).spoken.length);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.vadWorker.onmessage({data: {type: 'wake-spot', seq: 40, score: 0.99, source: 'hey_dezk'}});
+    w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+    w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true}});
+  });
+  await page.clock.runFor(1600);
+  await expect.poll(() => page.evaluate(before => {
+    const w = window as any; return w.spoken.length > before ? w.spoken.at(-1) : null;
+  }, spokenBeforeBareFrames)).toBe('How can I help you today?');
+  await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+  expect(posts).toHaveLength(postsBeforeBareFrames);
+  await input.fill('/voice off'); await input.press('Enter');
+  await input.fill('/voice wake on'); await input.press('Enter');
+  await input.fill('/voice send off'); await input.press('Enter');
   // Bare neural wake with empty STT fallback enters Voice mode instead of stalling standby.
   answers.push({status: 200, body: {text: ''}});
   const spokenBeforeEmpty = await page.evaluate(() => (window as any).spoken.length);
@@ -1045,18 +1264,62 @@ test('Tier-2 openWakeWord, frame replay, custom enrollment, and lifecycle teardo
   await expect(wakeBtn).toHaveAttribute('aria-pressed', 'false');
   await wakeBtn.click();
   await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
-  // Noise gate setting updates both /voice status and Account selector.
+  // Noise gate setting updates /voice status, mic EQ meter, and Account selector.
   await input.fill('/voice on'); await input.press('Enter');
+  const voiceMeter = status.locator('.voice-live-meter');
+  const micEq = page.locator('#dictate .promptbar-eq');
+  await expect(voiceMeter).toBeVisible();
+  await expect(micEq).toBeVisible();
   await page.evaluate(() => { (window as any).level = 0.015; });
   await page.clock.runFor(500);
+  await expect(voiceMeter).toHaveAttribute('data-audio', 'noise');
+  await expect(micEq).toHaveAttribute('data-audio', 'noise');
+  await input.fill('/voice status'); await input.press('Enter');
+  await expect(cmdNotice).toContainText('Noise gate: normal, floor 0.015, trigger 0.054');
   await input.fill('/voice noise noisy'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Noisy room (stricter)');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).noiseFilter)).toBe('noisy');
   await input.fill('/voice status'); await input.press('Enter');
   await expect(cmdNotice).toContainText('Noise gate: noisy, floor 0.015, trigger 0.070');
-  await input.fill('/voice noise normal'); await input.press('Enter');
+  await mountAccountDictation(page);
+  await page.locator('.voice-advanced > summary').click();
+  const noiseSelect = page.locator('#voice-noise-filter');
+  await expect(noiseSelect).toHaveValue('noisy');
+  for (const mode of ['quiet', 'normal'] as const) {
+    await noiseSelect.selectOption(mode);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).noiseFilter)).toBe(mode);
+  }
+  await page.evaluate(() => document.querySelector('#account')?.remove());
   await page.evaluate(() => { (window as any).level = 0; });
   await page.clock.runFor(31_000);
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  // Wake-invoked voice mode returns to wake standby after idle timeout, conversation switch, or hidden tab.
+  const triggerBareWake = async (seq: number) => {
+    const before = await page.evaluate(() => (window as any).spoken.length);
+    await page.evaluate(s => { (window as any).vadWorker.onmessage({data: {type: 'wake-spot', seq: s, score: 0.99, source: 'hey_dezk'}}); }, seq);
+    await page.clock.runFor(1600);
+    await expect.poll(() => page.evaluate(b => { const w = window as any; return w.spoken.length > b ? w.spoken.at(-1) : null; }, before)).toBe('How can I help you today?');
+    await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
+    await expect(status).toContainText('Listening…');
+  };
+  await triggerBareWake(60);
+  await page.evaluate(() => { (window as any).vadWorker.onmessage?.({data: {type: 'wake-ready', sessionId: 0, ok: false, owwReady: false, heyDezkReady: false, asrReady: false}}); });
+  await page.evaluate(() => { (window as any).level = 0; });
+  await page.clock.runFor(31_000);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
+  await triggerBareWake(65);
+  await page.evaluate(() => { (window as any).composer.showDraft(''); });
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
+  await triggerBareWake(70);
+  await page.evaluate(() => { (window as any).vadMessages = []; (window as any).hiddenPage = true; document.dispatchEvent(new Event('visibilitychange')); });
+  await expect(status).toBeHidden();
+  await expect.poll(() => page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
+  expect(await page.evaluate(() => (window as any).opened - (window as any).tracksStopped)).toBe(0);
+  await page.evaluate(() => { (window as any).hiddenPage = false; document.dispatchEvent(new Event('visibilitychange')); });
+  await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
   // Company policy off stops active standby immediately and refuses re-activation.
   await page.evaluate(() => { (window as any).vadMessages = []; (window as any).PlatformChatView.setWakeWordPolicy(false); });
   await expect(status).toContainText('Wake-word standby is off: disabled by your company.');

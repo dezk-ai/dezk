@@ -29,7 +29,9 @@ from tenancy.admin_proposal_views import _page  # noqa: E402
 from tenancy.models import Membership, Organization, User  # noqa: E402
 
 now = datetime(2026, 10, 23, 12, 0, tzinfo=timezone.utc)
-mode = sys.argv[1] if len(sys.argv) > 1 else 'announcement'
+if len(sys.argv) < 2:
+    raise SystemExit('usage: admin_proposal_page.py <marked|unmarked|announcement <json>|<json>>')
+mode = sys.argv[1]
 if mode in ('marked', 'unmarked'):
     preview = {'action': 'set_member_roles', 'capability': 'roles.manage', 'target': {'name': 'Bob Example'},
                'before': {'roles': ['member']}, 'after': {'roles': ['company_admin']}}
@@ -38,7 +40,13 @@ if mode in ('marked', 'unmarked'):
     receipt = {'action': 'set_member_roles', 'state': 'pending', 'outcome': None,
                'expires_at': (now + timedelta(minutes=15)).isoformat(), 'preview': preview}
 else:
-    arguments = json.loads(sys.argv[2] if mode == 'announcement' else mode)
+    if mode == 'announcement':
+        if len(sys.argv) < 3:
+            raise SystemExit('usage: admin_proposal_page.py announcement <json>')
+        raw_args = sys.argv[2]
+    else:
+        raw_args = mode
+    arguments = json.loads(raw_args)
     company = Organization(name='Page Co')
     member = Membership(organization=company, user=User(username='page-admin', first_name='Ada', last_name='Admin'))
     call = checked_call(command('propose_announcement', arguments))
