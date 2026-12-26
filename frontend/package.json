@@ -6,7 +6,6 @@
     "build": "node check-architecture.mjs && tsc --noEmit && vite build --config vite.workers.config.ts --mode mermaid && vite build --config vite.workers.config.ts --mode office && vite build --config vite.workers.config.ts --mode code && vite build --config vite.workers.config.ts --mode vad && vite build && vite build --config vite.security.config.ts && vite build --config vite.page.config.ts && node stage-page-compiler.mjs",
     "pretest": "npm run build",
     "test": "playwright test",
-    "test:unit": "playwright test tests/chat-machine.spec.ts tests/client.spec.ts tests/desktop-machine.spec.ts tests/dictation-machine.spec.ts tests/history.spec.ts tests/model-setup-model.spec.ts tests/panes.spec.ts tests/sidebar-model.spec.ts tests/toast.spec.ts tests/update-notice.spec.ts tests/workspace-files-model.spec.ts",
     "prescreenshots": "npm run build",
     "screenshots": "playwright test -c playwright.screenshots.config.ts"
   },
