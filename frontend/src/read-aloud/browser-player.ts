@@ -60,7 +60,7 @@ export function playBrowserStream(
       if (readAloudState.generation !== mine) return;
       const code = event?.error;
       if (code && code !== 'canceled' && code !== 'interrupted') {
-        reportReadAloudProblem(entry.key, BROWSER_PLAY_ERROR, false);
+        reportReadAloudProblem(BROWSER_PLAY_ERROR);
         finish();
         return;
       }
@@ -82,7 +82,7 @@ export function playBrowserReply(
   const voice = chosenVoice(), parts = speechParts(speechText(reply.text)), speech = synth;
   if (!speech || !voice || !parts.length) {
     if (!auto && (!speech || !voice)) {
-      reportReadAloudProblem(reply.key, NO_VOICE_ERROR, false);
+      reportReadAloudProblem(NO_VOICE_ERROR);
     }
     if (auto || readAloudState.voiceOn) onDone(auto);
     return;
@@ -97,7 +97,7 @@ export function playBrowserReply(
     if (finished || readAloudState.generation !== mine) return;
     finished = true;
     if (cancelFirst) speech.cancel();
-    if (failure) reportReadAloudProblem(reply.key, failure, false);
+    if (failure) reportReadAloudProblem(failure);
     readAloudState.speaking = null; readAloudState.automatic = null; changed();
     // The end of any reading, the member's Listen too, lets the next automatic reply start.
     onDone(auto);

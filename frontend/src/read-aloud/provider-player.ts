@@ -97,7 +97,7 @@ export function playProvider(
     : Promise.reject(new Error('Listen is unavailable. Reload this page.'));
   const finish = (failure?: string) => {
     if (readAloudState.generation !== mine) return;
-    if (failure) reportReadAloudProblem(reply.key, failure, true);
+    if (failure) reportReadAloudProblem(failure);
     fetching = null; readAloudState.speaking = null; readAloudState.loading = null; readAloudState.automatic = null; changed();
     onDone(auto);
   };
@@ -138,7 +138,7 @@ export function playProviderGreeting(
       element.onended = null;
       element.onerror = null;
     }
-    if (failure) reportReadAloudProblem('wake-greeting', failure, true);
+    if (failure) reportReadAloudProblem(failure);
     fetching = null; readAloudState.speaking = null; readAloudState.loading = null; readAloudState.automatic = null; changed();
     onDone(true);
   };
@@ -223,7 +223,7 @@ export function playProviderStream(
       inFlight = null;
       controller.abort();
     }
-    if (failure) reportReadAloudProblem(entry.key, failure, true);
+    if (failure) reportReadAloudProblem(failure);
     if (entry.final) readAloudState.streams.delete(entry.key);
     else entry.suppressed = true;
     fetching = null; readAloudState.speaking = null; readAloudState.loading = null; readAloudState.activeStream = null; changed();

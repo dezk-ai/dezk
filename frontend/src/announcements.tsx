@@ -174,7 +174,7 @@ export function Announcements({config, csrf}: {config: AnnouncementConfig; csrf:
       <div className="announcement-popup-actions">
         <button type="button" className="secondary" onClick={closeForTab}
           title="Hides this popup until you reload this tab.">Close for this tab</button>
-        <button type="button" ref={dismissBtn} disabled={busy} autoFocus onClick={() => {void dismiss();}}
+        <button type="button" ref={dismissBtn} disabled={busy} onClick={() => {void dismiss();}}
           title="Hides this popup across refreshes. The banner stays visible.">Dismiss announcement</button>
       </div>
     </dialog>}
