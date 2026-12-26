@@ -213,28 +213,54 @@ def _resolved(name, folder, table):
     return None
 
 
-def _references(path, text, table):
+def _walk_nodes(tree):
+    """Iterative DFS yielding AST nodes with lower overhead than ast.walk."""
+    stack = [tree]
+    append = stack.append
+    pop = stack.pop
+    AST = ast.AST
+    while stack:
+        node = pop()
+        yield node
+        for field in node._fields:
+            value = getattr(node, field, None)
+            if isinstance(value, AST):
+                append(value)
+            elif type(value) is list:
+                for item in value:
+                    if isinstance(item, AST):
+                        append(item)
+
+
+def _references(path, text, table, *, _tree=None):
     """The shipped module paths that one Python file names: its imports (at module level, in a function, or
     relative) and each string constant that is a dotted module name (``importlib`` arguments, ``preload`` lists,
     ``commercial()`` names, ``-m`` arguments, ``module:attribute`` entry points)."""
     folder = path.rsplit('/', 1)[0] if '/' in path else ''
     package = folder.split('/')
-    tree = parse(path, text)
+    tree = parse(path, text) if _tree is None else _tree
     found = set()
-    for node in ast.walk(tree):
+    Import = ast.Import
+    ImportFrom = ast.ImportFrom
+    Constant = ast.Constant
+    findall_dotted = DOTTED.findall
+    for node in _walk_nodes(tree):
+        node_type = type(node)
         names = []
-        if isinstance(node, ast.Import):
+        if node_type is Import:
             names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
+        elif node_type is ImportFrom:
             base = node.module or ''
             if node.level:
                 base = '.'.join(package[:len(package) - node.level + 1] + ([base] if base else []))
             names = [base] + [f'{base}.{alias.name}' if base else alias.name for alias in node.names]
-        elif isinstance(node, ast.Constant) and type(node.value) is str and len(node.value) < 200:
-            names = [match.replace('/', '.') for match in DOTTED.findall(node.value.replace(':', ' '))]
-            if re.fullmatch(r'\.[A-Za-z_][A-Za-z0-9_]*', node.value):    # import_module('.name', __package__)
-                names.append(node.value[1:])
-            names += [name[:-3].replace('/', '.') for name in re.findall(r'[\w/]+\.py\b', node.value)]
+        elif node_type is Constant and type(node.value) is str and len(node.value) < 200:
+            val = node.value
+            names = [match.replace('/', '.') for match in findall_dotted(val.replace(':', ' '))]
+            if val.startswith('.') and val[1:].isidentifier():
+                names.append(val[1:])
+            if '.py' in val:
+                names += [name[:-3].replace('/', '.') for name in re.findall(r'[\w/]+\.py\b', val)]
         for name in names:
             target = _resolved(name, folder, table) if name else None
             if target is not None and target != path:
@@ -242,7 +268,232 @@ def _references(path, text, table):
     return found
 
 
-def unreferenced(root, files, entry_points):
+def _analyze_python_file(path, text, table, composition, lookups):
+    """Parse one Python file once and extract facts, refs, and public names."""
+    tree = parse(path, text)
+    tested = not test_code(path)
+    folder = path.rsplit('/', 1)[0] if '/' in path else ''
+    package = folder.split('/')
+    in_composition = path in composition
+    in_lookups = path in lookups
+
+    found, defined, used = {}, set(), []
+    refs = set()
+    words = {}
+    pub_names = []
+    if tested:
+        if not path.startswith(CONTENT_FOLDER + '/') and path != CONTENT:
+            for word in SYMBOL_WORD.findall(text):
+                words[word] = words.get(word, 0) + 1
+        if not fixture_code(path) and not CONVENTION.search(path):
+            pub_names = list(_public_names(tree))
+        # Role literals check (top-level body only)
+        for statement in tree.body:
+            targets = statement.targets if isinstance(statement, ast.Assign) else [
+                statement.target] if isinstance(statement, ast.AnnAssign) and statement.value is not None else []
+            if any(isinstance(target, ast.Name) and ROLE_SET.search(target.id) for target in targets):
+                for item in _walk_nodes(statement.value):
+                    if isinstance(item, ast.Constant) and item.value in KEPT_ROLE_NAMES:
+                        found['role_literals'] = found.get('role_literals', 0) + 1
+        editions = {alias.asname or alias.name for node in tree.body if isinstance(node, ast.ImportFrom)
+                    and (node.module or '').endswith('edition') for alias in node.names if alias.name in EDITION_NAMES}
+    else:
+        editions = set()
+        # Fast path for test files: after parse() succeeds, only path/re_path name= kwargs matter.
+        if 'path' not in text:
+            return path, found, defined, used, refs, words, pub_names
+
+    # Single iterative AST walk collecting imports and rule-relevant nodes
+    names = {'plugins', 'require'} if (tested and path.endswith('/plugins.py')) else set()
+    modules = set()
+    part_names = {}
+    part_modules = set()
+    groups = set()
+    calls = []
+    compares = []
+    class_defs = []
+    func_defs = []
+
+    Import = ast.Import
+    ImportFrom = ast.ImportFrom
+    Call = ast.Call
+    Compare = ast.Compare
+    ClassDef = ast.ClassDef
+    FunctionDef = ast.FunctionDef
+    AsyncFunctionDef = ast.AsyncFunctionDef
+    Constant = ast.Constant
+    findall_dotted = DOTTED.findall
+
+    for node in _walk_nodes(tree):
+        nt = type(node)
+        if nt is Call:
+            calls.append(node)
+        elif not tested:
+            continue
+        elif nt is Import:
+            for alias in node.names:
+                aname = alias.name
+                asname = alias.asname or aname
+                if aname.endswith('.plugins'):
+                    modules.add(asname)
+                if aname.endswith('.extensions'):
+                    part_modules.add(asname)
+                target = _resolved(aname, folder, table)
+                if target is not None and target != path:
+                    refs.add(target)
+        elif nt is ImportFrom:
+            mod = node.module or ''
+            source = mod.rsplit('.', 1)[-1]
+            is_plugins = source == 'plugins'
+            is_extensions = source == 'extensions'
+            is_ed_features = mod.endswith('edition_features')
+            base = '.'.join(package[:len(package) - node.level + 1] + ([mod] if mod else [])) if node.level else mod
+            if base:
+                target = _resolved(base, folder, table)
+                if target is not None and target != path:
+                    refs.add(target)
+            for alias in node.names:
+                aname = alias.name
+                asname = alias.asname or aname
+                if aname == 'provider_hooks' or (is_plugins and aname in LOOKUPS):
+                    names.add(asname)
+                elif aname == 'plugins' and not is_plugins:
+                    modules.add(asname)
+                if is_extensions and aname in PART_LOOKUPS:
+                    part_names[asname] = aname
+                elif aname == 'extensions':
+                    part_modules.add(asname)
+                if is_ed_features and aname == 'enabled':
+                    groups.add(asname)
+                full_name = f'{base}.{aname}' if base else aname
+                if full_name:
+                    target = _resolved(full_name, folder, table)
+                    if target is not None and target != path:
+                        refs.add(target)
+        elif nt is Constant and type(node.value) is str and len(node.value) < 200:
+            val = node.value
+            if '.' in val:
+                for match in findall_dotted(val.replace(':', ' ')):
+                    target = _resolved(match.replace('/', '.'), folder, table)
+                    if target is not None and target != path:
+                        refs.add(target)
+            if val.startswith('.') and val[1:].isidentifier():
+                target = _resolved(val[1:], folder, table)
+                if target is not None and target != path:
+                    refs.add(target)
+            if '.py' in val:
+                for py_name in re.findall(r'[\w/]+\.py\b', val):
+                    target = _resolved(py_name[:-3].replace('/', '.'), folder, table)
+                    if target is not None and target != path:
+                        refs.add(target)
+        elif nt is Compare:
+            if not in_composition:
+                compares.append(node)
+        elif nt is ClassDef:
+            class_defs.append(node)
+        elif nt is FunctionDef or nt is AsyncFunctionDef:
+            func_defs.append(node)
+
+    def add(check):
+        found[check] = found.get(check, 0) + 1
+
+    for node in calls:
+        func, called = node.func, _name(node.func)
+        if called in ('path', 're_path'):
+            defined |= {item.value.value for item in node.keywords if item.arg == 'name'
+                        and isinstance(item.value, ast.Constant) and type(item.value.value) is str}
+        if not tested:
+            continue
+        if not in_composition and node.args and isinstance(node.args[0], ast.Constant) and type(
+                node.args[0].value) is str and ((isinstance(func, ast.Name) and func.id in groups) or (
+                isinstance(func, ast.Attribute) and func.attr == 'enabled' and _name(func.value) == 'edition_features')):
+            add('group_branches')
+        if called in EDITION_READERS and not in_composition:
+            add('edition_branches')
+        if not in_composition and _environment_edition(node):
+            add('environment_editions')
+        if not in_composition and environment_lookup(node, part_names, part_modules):
+            add('environment_lookups')
+        if not in_lookups and ((isinstance(func, ast.Name) and func.id in names) or (
+                isinstance(func, ast.Attribute) and (func.attr == 'provider_hooks' or (
+                    func.attr in LOOKUPS and _name(func.value) in modules)))):
+            add('plugin_lookups')
+        if called in URL_CALLS | {'NotOffered'} and node.args and isinstance(node.args[0], ast.Constant) \
+                and type(node.args[0].value) is str and re.fullmatch(r'[\w:-]+', node.args[0].value) \
+                and (called != 'redirect' or ':' in node.args[0].value or '-' in node.args[0].value):
+            used.append(node.args[0].value)
+
+    for node in compares:
+        operands = [node.left, *node.comparators]
+        strings = {item.value for item in operands if isinstance(item, ast.Constant)}
+        if not any(isinstance(item, ast.Call) and _name(item.func) in EDITION_READERS for item in operands) and (
+                any((isinstance(item, ast.Name) and item.id in editions) or (
+                    isinstance(item, ast.Attribute) and item.attr in EDITION_NAMES
+                    and _name(item.value) == 'edition') for item in operands) or (
+                strings & {'open', 'commercial'} and any(_edition_read(item) for item in operands))):
+            add('edition_branches')
+
+    for node in class_defs:
+        if re.match(r'No[A-Z]', node.name):
+            add('stand_ins')
+
+    for node in func_defs:
+        body = node.body[1:] if node.body and isinstance(node.body[0], ast.Expr) and isinstance(
+            node.body[0].value, ast.Constant) else node.body
+        if len(body) == 1 and isinstance(body[0], ast.Raise) and body[0].exc is not None and _name(
+                body[0].exc.func if isinstance(body[0].exc, ast.Call) else body[0].exc) in REFUSALS:
+            add('stand_ins')
+
+    return path, found, defined, used, refs, words, pub_names
+
+
+def _analyze_python_batch(args):
+    items, table, composition, lookups = args
+    return [_analyze_python_file(path, text, table, composition, lookups) for path, text in items]
+
+
+def _build_py_cache(root, files, content):
+    """Single-pass parse + analysis of every shipped Python file, shared by unreferenced() and structure()."""
+    table = module_names(files)
+    composition = set(content.get('composition', ()))
+    lookups = set(content.get('lookup_modules', ()))
+    texts = {}
+    py_items = []
+    for path in files:
+        if path.endswith(('.py', '.html', *FRONTEND)) or TEXT.search(path):
+            try:
+                text = (root / path).read_text()
+            except (OSError, UnicodeDecodeError) as error:
+                if path.endswith('.py'):
+                    unreadable(path, error)
+                continue
+            texts[path] = text
+            if path.endswith('.py'):
+                py_items.append((path, text))
+    results = []
+    if len(py_items) >= 100 and hasattr(os, 'fork'):
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
+            size = (len(py_items) + workers - 1) // workers
+            batches = [(py_items[i:i + size], table, composition, lookups)
+                       for i in range(0, len(py_items), size)]
+            try:
+                ctx = multiprocessing.get_context('fork')
+                with ProcessPoolExecutor(max_workers=len(batches), mp_context=ctx) as pool:
+                    for batch_res in pool.map(_analyze_python_batch, batches):
+                        results.extend(batch_res)
+            except (OSError, PermissionError):
+                results = []
+    if not results:
+        for path, text in py_items:
+            results.append(_analyze_python_file(path, text, table, composition, lookups))
+    by_path = {res[0]: res for res in results}
+    return {'table': table, 'texts': texts, 'py': by_path}
+
+
+def unreferenced(root, files, entry_points, *, _cache=None):
     """``(findings, unused)``: the shipped non-test Python modules that no shipped module names and that are not
     reviewed entry points, and the ``entry_points`` entries that name no such module. A named fixture
     (``fixture_code``) names the modules that it imports, and it needs a reference as each other module does.
@@ -251,24 +502,32 @@ def unreferenced(root, files, entry_points):
     script under ``scripts/`` or ``guest/``, or its dotted name, makes it an entry point too. A test module names
     nothing: a module that only tests import is unreferenced. A static check: it does not see a name built at run
     time, and it is a review aid, not a security boundary."""
-    table = module_names(files)
+    if _cache is not None:
+        table = _cache['table']
+        texts = {path: text for path, text in _cache['texts'].items()
+                 if not test_code(path) and TEXT.search(path)
+                 and path != CONTENT and not path.startswith(CONTENT_FOLDER + '/')}
+        py_cache = _cache['py']
+    else:
+        table = module_names(files)
+        texts = {}
+        for path in files:
+            if test_code(path) or not TEXT.search(path) or path == CONTENT or path.startswith(CONTENT_FOLDER + '/'):
+                continue
+            try:
+                texts[path] = (root / path).read_text()
+            except (OSError, UnicodeDecodeError) as error:
+                if path.endswith('.py'):
+                    unreadable(path, error)
+                continue
+        py_cache = None
     # GT2c: a fixture is a candidate too, so a fixture that only commercial code or a test names fails.
     candidates = {path for path in table.values() if path.endswith('.py') and not test_code(path)
                   and not CONVENTION.search(path)}
     named = set()
-    texts = {}
-    for path in files:
-        if test_code(path) or not TEXT.search(path) or path == CONTENT or path.startswith(CONTENT_FOLDER + '/'):
-            continue
-        try:
-            texts[path] = (root / path).read_text()
-        except (OSError, UnicodeDecodeError) as error:
-            if path.endswith('.py'):
-                unreadable(path, error)
-            continue
     for path, text in texts.items():
         if path.endswith('.py'):
-            named |= _references(path, text, table)
+            named |= py_cache[path][4] if (py_cache is not None and path in py_cache) else _references(path, text, table)
     rest = '\n'.join(text for path, text in texts.items() if not path.endswith('.py'))
     # A unit, CI or a shell script names any module by its dotted name (``python -m``) or its path; a document
     # names only a script of ``scripts/`` or ``guest/`` that an operator runs.
@@ -536,31 +795,36 @@ def _public_names(tree):
                     yield target.id
 
 
-def unreferenced_symbols(files, texts):
+def unreferenced_symbols(files, texts, *, _cache=None):
     """{path: [name]} of the public top-level functions, classes and assigned names of shipped non-test modules that
     no shipped non-test file names other than at their definition (H4 of the fourth audit). GT2: the check
     resolves each name per module. A name counts as named only in its own module (more than once) or in a file that
     names that module (an import, a dotted module name or a script path, as ``_references`` reads them), so a symbol of
     the same name in another module does not hide a dead one. A word check: a name built at run time is not seen, and
     a name that is also an ordinary word in a referring file counts as named."""
-    table = module_names(files)
+    table = _cache['table'] if _cache is not None else module_names(files)
+    py_cache = _cache['py'] if _cache is not None else None
     referrers, words = {}, {}
     for path, text in texts.items():
         # GT3: the reason of an entry in the content data does not name its own symbol. A document names no
         # symbol for the interpreter.
         if test_code(path) or path == CONTENT or path.startswith(CONTENT_FOLDER + '/') or path.endswith('.md'):
             continue
-        found = {}
-        for word in SYMBOL_WORD.findall(text):
-            found[word] = found.get(word, 0) + 1
-        words[path] = found
-        if path.endswith('.py'):
-            named = _references(path, text, table)
+        if py_cache is not None and path in py_cache:
+            words[path] = py_cache[path][5]
+            named = py_cache[path][4]
         else:
-            folder = path.rsplit('/', 1)[0] if '/' in path else ''
-            dotted = [match for match in DOTTED.findall(text.replace(':', ' '))]
-            dotted += [name[:-3].replace('/', '.') for name in re.findall(r'[\w/]+\.py\b', text)]
-            named = {target for name in dotted if (target := _resolved(name, folder, table)) is not None}
+            found = {}
+            for word in SYMBOL_WORD.findall(text):
+                found[word] = found.get(word, 0) + 1
+            words[path] = found
+            if path.endswith('.py'):
+                named = _references(path, text, table)
+            else:
+                folder = path.rsplit('/', 1)[0] if '/' in path else ''
+                dotted = [match for match in DOTTED.findall(text.replace(':', ' '))]
+                dotted += [name[:-3].replace('/', '.') for name in re.findall(r'[\w/]+\.py\b', text)]
+                named = {target for name in dotted if (target := _resolved(name, folder, table)) is not None}
         for target in named:
             referrers.setdefault(target, set()).add(path)
     found = {}
@@ -569,7 +833,8 @@ def unreferenced_symbols(files, texts):
         if text is None or not path.endswith('.py') or test_code(path) or fixture_code(path) or CONVENTION.search(path):
             continue
         own = words.get(path, {})
-        for name in _public_names(parse(path, text)):
+        pub_names = py_cache[path][6] if (py_cache is not None and path in py_cache) else _public_names(parse(path, text))
+        for name in pub_names:
             if name.startswith('_') or name in FRAMEWORK_NAMES or own.get(name, 0) > 1 or any(
                     name in words.get(other, {}) for other in referrers.get(path, ())):
                 continue
@@ -577,20 +842,25 @@ def unreferenced_symbols(files, texts):
     return found
 
 
-def structure(root, files, content, symbols=None):
+def structure(root, files, content, symbols=None, *, _cache=None):
     """{check: {path: count}} of the structural checks over the shipped ``files``. GT2: ``symbols``, a dict,
     receives {path: [name]} of the ``unreferenced_symbols`` findings."""
     composition = set(content.get('composition', ()))
     lookups = set(content.get('lookup_modules', ()))
-    texts = {}
-    for path in files:
-        if path.endswith(('.py', '.html', *FRONTEND)) or TEXT.search(path):
-            try:
-                texts[path] = (root / path).read_text()
-            except (OSError, UnicodeDecodeError) as error:
-                if path.endswith('.py'):
-                    unreadable(path, error)
-                continue
+    if _cache is not None:
+        texts = _cache['texts']
+        py_cache = _cache['py']
+    else:
+        texts = {}
+        for path in files:
+            if path.endswith(('.py', '.html', *FRONTEND)) or TEXT.search(path):
+                try:
+                    texts[path] = (root / path).read_text()
+                except (OSError, UnicodeDecodeError) as error:
+                    if path.endswith('.py'):
+                        unreadable(path, error)
+                    continue
+        py_cache = None
     result = {check: {} for check in ('extension_imports', 'plugin_lookups', 'edition_branches', 'group_branches',
                                       'stand_ins', 'url_names', 'unreferenced_symbols', 'environment_editions',
                                       'environment_lookups', 'role_literals')}
@@ -606,7 +876,10 @@ def structure(root, files, content, symbols=None):
             if path.endswith('/no-extensions.ts') and EMPTY_FORM.search(plain):
                 add('extension_imports', path)
         elif path.endswith('.py'):
-            counts, names, uses = python_facts(path, text, composition, lookups)
+            if py_cache is not None and path in py_cache:
+                _, counts, names, uses = py_cache[path][:4]
+            else:
+                counts, names, uses = python_facts(path, text, composition, lookups)
             for check, hits in counts.items():
                 add(check, path, hits)
             defined |= names
@@ -619,7 +892,7 @@ def structure(root, files, content, symbols=None):
     for path, uses in used.items():
         add('url_names', path, sum(1 for name in uses if name.rsplit(':', 1)[-1] not in defined
                                    and not ADMIN_PAGE.match(name)))
-    names = unreferenced_symbols(files, texts)
+    names = unreferenced_symbols(files, texts, _cache=_cache)
     result['unreferenced_symbols'] = {path: len(found) for path, found in names.items()}
     if symbols is not None:
         symbols.update(names)
@@ -1008,9 +1281,14 @@ def main(argv=None, env=None):
               f'it from the baseline (--update-baseline)')
     for entry in unused:
         print(f'{listed}: keep_open {entry} names no shipped file of a commercial family; remove it')
+    # Share one parse and AST analysis across unreferenced() and structure().
+    need_unreferenced = 'entry_points' in content
+    need_structure = 'structure' in content or strict
+    py_cache = _build_py_cache(root, files, content) if (need_unreferenced or need_structure) else None
     # A shipped module that nothing names. A content file with no entry_points list (an older base) has no
     # unreferenced module check.
-    orphans, idle = ([], []) if 'entry_points' not in content else unreferenced(root, files, content['entry_points'])
+    orphans, idle = ([], []) if not need_unreferenced else unreferenced(
+        root, files, content['entry_points'], _cache=py_cache)
     for name in orphans:
         print(f'{name}: an unreferenced module: no shipped module names it and entry_points does not list it; leave '
               f'it out of the export, move it to the extension package, or list it with its reason')
@@ -1020,9 +1298,9 @@ def main(argv=None, env=None):
     # The registry change of 2026-11-26: a content file without the structure baseline (an older base) has no structural check.
     # S4.8: a strict content file has no baseline, so its structure entry may be absent.
     structural = False
-    if 'structure' in content or strict:
+    if need_structure:
         symbols = {}
-        found = structure(root, files, content, symbols)
+        found = structure(root, files, content, symbols, _cache=py_cache)
         print(json.dumps({'structure': {check: sum(entries.values()) for check, entries in found.items()}}))
         more, structural, kept = structure_lines(root, found, content.get('structure', {}), base, update, strict,
                                                  content.get('allow', ()), symbols)
