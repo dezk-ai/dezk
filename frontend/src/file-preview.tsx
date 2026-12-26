@@ -487,18 +487,21 @@ function FileCardMenu({caption, items, busy = false}: {caption: string; items: F
     const next = place();
     if (next) setPos(next);
   };
+  const focusMenu = (last = false) => {
+    const menuItems = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+    if (menuItems.length) (last ? menuItems.at(-1) : menuItems[0])?.focus({preventScroll: true});
+    else box.current?.focus({preventScroll: true});
+  };
   useLayoutEffect(() => {
     if (!pos) return;
     const next = place();
     if (next && (Math.abs(pos.top - next.top) > 1 || Math.abs(pos.left - next.left) > 1)) {
       setPos(next);
     }
-  }, [Boolean(pos)]);
+  }, [Boolean(pos), items.length]);
   useEffect(() => {
     if (!pos) return;
-    const menuItems = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
-    if (menuItems.length) (focusLast.current ? menuItems.at(-1) : menuItems[0])?.focus({preventScroll: true});
-    else box.current?.focus({preventScroll: true});
+    focusMenu(focusLast.current);
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (target && (box.current?.contains(target) || trigger.current?.contains(target))) return;
@@ -508,10 +511,10 @@ function FileCardMenu({caption, items, busy = false}: {caption: string; items: F
       const target = event.target as Node | null;
       if (target && (target === box.current || box.current?.contains(target))) return;
       const next = place();
-      if (!next) { close(); return; }
+      if (!next) { close(Boolean(box.current?.contains(document.activeElement))); return; }
       setPos(cur => cur && (Math.abs(cur.top - next.top) > 1 || Math.abs(cur.left - next.left) > 1) ? next : cur);
     };
-    const onResize = () => close();
+    const onResize = () => close(Boolean(box.current?.contains(document.activeElement)));
     window.addEventListener('pointerdown', onPointer, true);
     window.addEventListener('resize', onResize);
     window.addEventListener('scroll', onScroll, true);
@@ -526,7 +529,12 @@ function FileCardMenu({caption, items, busy = false}: {caption: string; items: F
       aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded={!!pos} aria-busy={busy}
       onClick={event => { event.stopPropagation(); open(); }}
       onKeyDown={event => {
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open(event.key === 'ArrowUp'); }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const last = event.key === 'ArrowUp';
+          if (pos) focusMenu(last);
+          else open(last);
+        }
         else if (event.key === 'Escape' && pos) { event.preventDefault(); close(true); }
       }}>
       <ControlIcon name={busy ? 'spinner' : 'more'}/>
