@@ -24,13 +24,16 @@ export function LiveIndicator({lost}: {lost: boolean}) {
   const started = useFeedStarted();
   // It renders only when the state turns, and needs no tick before a stream starts or while offline.
   const stale = useClock(at => !lost && started && at - feedAt() >= STALE_MS && !document.hidden, started && !lost);
-  if (!lost && !stale) return null;
-  const state = lost ? 'lost' : 'stale';
-  return <span className="live-state" id="live-state" title={LIVE_TIP[state]}>
-    <span id="live-indicator" className={'live-indicator ' + state} role="status">
-      <span className="live-mark" aria-hidden="true"></span>{lost ? 'Offline' : 'Reconnecting…'}</span>
-    {stale && <span id="live-detail" className="live-detail stale visually-hidden">No update came for {STALE_MS / 1000} seconds.</span>}
-  </span>;
+  const state = lost ? 'lost' : stale ? 'stale' : null;
+  // Keep a mounted status live region so screen readers reliably announce transitions into Offline/Reconnecting….
+  return <>
+    <span className="visually-hidden" role="status">{state ? (lost ? 'Offline' : 'Reconnecting…') : ''}</span>
+    {state && <span className="live-state" id="live-state" title={LIVE_TIP[state]}>
+      <span id="live-indicator" className={'live-indicator ' + state} aria-hidden="true">
+        <span className="live-mark" aria-hidden="true"></span>{lost ? 'Offline' : 'Reconnecting…'}</span>
+      {stale && <span id="live-detail" className="live-detail stale visually-hidden">No update came for {STALE_MS / 1000} seconds.</span>}
+    </span>}
+  </>;
 }
 
 export type CompanyDestination = {label: string; open: () => void};

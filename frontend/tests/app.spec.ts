@@ -6796,7 +6796,7 @@ function quietLiveStream() {
 
 // Console v2: My Work comes first with the bots under Bots, the rail runs edge to edge,
 // and the top bar turns stale when updates stop; since 2026-10-23 it then says "Reconnecting…".
-test('#188 the rail puts My Work first and its footer shows LIVE without a counter and the stale state', async ({page}) => {
+test('#188 the rail puts My Work first and its footer shows Reconnecting… when stale', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   await page.clock.install({time: new Date('2026-10-18T13:05:30Z')});
   await page.clock.pauseAt(new Date('2026-10-18T13:05:31Z'));
@@ -17311,7 +17311,7 @@ test('the computer chip and the live indicator keep their contrast in every them
   expect(results).toHaveLength(56);
 });
 
-test('the live indicator explains Live in a tooltip and shows Reconnecting… beside the computer chip', async ({page}) => {
+test('the live indicator stays hidden when healthy and shows Reconnecting… beside the computer chip', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   await page.clock.install({time: new Date('2026-10-23T13:05:30Z')});
   await page.clock.pauseAt(new Date('2026-10-23T13:05:31Z'));

@@ -1847,7 +1847,6 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
   .files-standalone .files-path-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
 }
 
-/* The owner (2026-10-19): the line above the composer is smaller, and its sources are pills. */
 .composer-line { font-size: 0.6875rem; align-items: center; gap: 2px 6px; }
 
 /* Console v2: the phone chat header. "‹ Bots" opens the rail, the bot's name is in the
@@ -1984,8 +1983,6 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
 .activity-person-nav { display: flex; align-items: center; gap: 12px; margin: 0; }
 .activity-person-page .activity-lanes .activity-axis { margin-top: 2px; }
 
-/* Console v2: a turn's steps are a short monospaced table of number, tool and arguments,
-   and the steps pane uses the same table. The thumbs take the palette's colours. */
 .chat-turn-read a { color: var(--text); }
 .chat-turn-read a:hover { color: var(--run); }
 
@@ -2601,7 +2598,6 @@ body:is(.room-open) .chat-notices { display: none; }
 .chat-notice[data-tone="error"] { color: var(--fail); }
 .chat-notice::before { content: "● "; font-size: 0.625rem; vertical-align: 1px; }
 .chat-notices .pill-details, .composer-line .pill-details { top: auto; bottom: calc(100% + 6px); }
-/* On the composer line the model pill reads as the model's name; its picker opens upward. */
 /* Owner, 2026-11-03: rating and sharing show when the pointer is over the answer or the keyboard is
  * in it; a touch screen always shows them. Opacity keeps the row still. */
 @media (hover: hover) and (pointer: fine) {
@@ -6149,6 +6145,7 @@ body:not(.room-open) #app > #panel > .panel-top > #expand-screen,
   color: var(--muted);
 }
 #app > #panel #manage-computer {
+  flex: none;
   margin: 2px 0 0;
   padding: 0;
   border: 1px solid var(--line);
@@ -6163,6 +6160,7 @@ body:not(.room-open) #app > #panel > .panel-top > #expand-screen,
   justify-content: space-between;
   gap: 10px;
   padding: 12px 14px;
+  border-radius: 9px;
   font-size: 0.84rem;
   font-weight: 600;
   color: var(--text);
@@ -6188,6 +6186,7 @@ body:not(.room-open) #app > #panel > .panel-top > #expand-screen,
   outline-offset: -2px;
 }
 #app > #panel #manage-computer[open] > summary {
+  border-radius: 9px 9px 0 0;
   border-bottom: 1px solid var(--line-soft);
 }
 #app > #panel #manage-computer .bot-computer-pane {

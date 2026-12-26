@@ -49,6 +49,7 @@ code{font-family:var(--mono);font-size:0.75rem;background:var(--surface);padding
 .bot-item .dot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none;margin-top:8px}
 .avatar{width:36px;height:36px;border-radius:0;display:grid;place-items:center;font-size:0.9375rem;font-weight:600;color:var(--text);background:var(--surface);border:1px solid var(--line)}.avatar.small{width:26px;height:26px;font-size:0.75rem}
 .rail-bottom{border-top:1px solid var(--line-soft);padding:10px 8px;display:grid;gap:4px}
+.rail-link{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px;border-radius:0;background:transparent;color:var(--text);font-weight:500}.rail-link:hover{background:var(--surface);filter:none}
 .rail-link.account .avatar{width:26px;height:26px;font-size:0.75rem}.account-details{min-width:0;display:grid}.account-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Center: the conversation */
