@@ -253,11 +253,17 @@ def _parsed(path, text, trees):
 
 
 def _cached_references(path, text, table, trees=None, refs_cache=None):
-    if refs_cache is not None and path in refs_cache:
-        return refs_cache[path]
+    if refs_cache is None:
+        return _references(path, text, table, _parsed(path, text, trees))
+    # Scope the cache to the exact module table so callers with different tables never cross-contaminate.
+    if refs_cache.get('table') != table:
+        refs_cache['table'] = table
+        refs_cache['refs'] = {}
+    refs_by_path = refs_cache['refs']
+    if path in refs_by_path:
+        return refs_by_path[path]
     refs = _references(path, text, table, _parsed(path, text, trees))
-    if refs_cache is not None:
-        refs_cache[path] = refs
+    refs_by_path[path] = refs
     return refs
 
 
@@ -402,11 +408,11 @@ def _tree_environment(node, top=True):
         and _tree_edition(value) for key, value in zip(node.keys, node.values, strict=True)))
 
 
-def _part_lookup_names(tree):
+def _part_lookup_names(tree, nodes=None):
     """``(names, modules)``: the local names of the part lookups that one module imports from an ``extensions``
     module, and the local names of such a module."""
     names, modules = {}, set()
-    for node in ast.walk(tree):
+    for node in ast.walk(tree) if nodes is None else nodes:
         if isinstance(node, ast.ImportFrom):
             source = (node.module or '').rsplit('.', 1)[-1]
             for alias in node.names:
@@ -436,10 +442,10 @@ def environment_lookup(node, names, modules):
         item.arg is None for item in node.keywords)
 
 
-def _lookup_names(tree, path):
+def _lookup_names(tree, path, nodes=None):
     """The local names that call the plugin lookups in one module, and the names of the plugin module itself."""
     names, modules = set(), set()
-    for node in ast.walk(tree):
+    for node in ast.walk(tree) if nodes is None else nodes:
         if isinstance(node, ast.ImportFrom):
             source = (node.module or '').rsplit('.', 1)[-1]
             for alias in node.names:
@@ -476,33 +482,11 @@ def python_facts(path, text, composition, lookups, tree=None):
         found[check] = found.get(check, 0) + 1
     editions = {alias.asname or alias.name for node in tree.body if isinstance(node, ast.ImportFrom)
                 and (node.module or '').endswith('edition') for alias in node.names if alias.name in EDITION_NAMES}
-    names, modules = set(), set()
-    part_names, part_modules = {}, set()
-    groups = set()
-    calls, compares, class_defs, func_defs = [], [], [], []
-    # Collect imports and candidate nodes in a single AST walk instead of five separate walks.
+    imports, calls, compares, class_defs, func_defs = [], [], [], [], []
+    # Collect relevant nodes in one AST walk, then delegate import detection to the shared helpers.
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            source = (node.module or '').rsplit('.', 1)[-1]
-            for alias in node.names:
-                local = alias.asname or alias.name
-                if source == 'extensions' and alias.name in PART_LOOKUPS:
-                    part_names[local] = alias.name
-                elif alias.name == 'extensions':
-                    part_modules.add(local)
-                if alias.name == 'provider_hooks' or (source == 'plugins' and alias.name in LOOKUPS):
-                    names.add(local)
-                elif alias.name == 'plugins' and source != 'plugins':
-                    modules.add(local)
-                if (node.module or '').endswith('edition_features') and alias.name == 'enabled':
-                    groups.add(local)
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                local = alias.asname or alias.name
-                if alias.name.endswith('.extensions'):
-                    part_modules.add(local)
-                if alias.name.endswith('.plugins'):
-                    modules.add(local)
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            imports.append(node)
         elif isinstance(node, ast.Call):
             calls.append(node)
         elif isinstance(node, ast.Compare):
@@ -511,8 +495,10 @@ def python_facts(path, text, composition, lookups, tree=None):
             class_defs.append(node)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             func_defs.append(node)
-    if path.endswith('/plugins.py'):
-        names |= {'plugins', 'require'}
+    names, modules = _lookup_names(tree, path, imports)
+    part_names, part_modules = _part_lookup_names(tree, imports)
+    groups = {alias.asname or alias.name for node in imports if isinstance(node, ast.ImportFrom)
+              and (node.module or '').endswith('edition_features') for alias in node.names if alias.name == 'enabled'}
     for statement in tree.body:
         targets = statement.targets if isinstance(statement, ast.Assign) else [
             statement.target] if isinstance(statement, ast.AnnAssign) and statement.value is not None else []

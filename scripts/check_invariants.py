@@ -106,9 +106,11 @@ def _iter_file_entries(files):
             yield path, path.as_posix()
 
 
-def _read_python_ast(path, rel):
+def _read_python_ast(path, rel, *, prefilter=None):
     try:
         source = path.read_text(encoding='utf-8')
+        if prefilter is not None and not prefilter(source):
+            return source, None
         tree = ast.parse(source, filename=rel)
     except (OSError, UnicodeDecodeError, SyntaxError):
         return None, None
@@ -119,15 +121,8 @@ def check_membership_scalar_role(files):
     """Flag scalar membership.role comparisons and Membership ORM role= filters."""
     hits = []
     for path, rel in _iter_file_entries(files):
-        try:
-            source = path.read_text(encoding='utf-8')
-        except (OSError, UnicodeDecodeError):
-            continue
-        if 'role' not in source:
-            continue
-        try:
-            tree = ast.parse(source, filename=rel)
-        except SyntaxError:
+        _source, tree = _read_python_ast(path, rel, prefilter=lambda src: 'role' in src)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.Compare):
@@ -191,6 +186,10 @@ def check_fake_in_product_package(roots, *, base_root=None, skip_dirs=SKIP_DIRS)
     return hits
 
 
+# Keep in sync with _file_uses_raw_tcp below.
+_RAW_TCP_TOKENS = ('socket', 'create_connection', 'create_server', 'TCPServer')
+
+
 def _file_uses_raw_tcp(tree):
     """Return True when AST opens or serves a raw TCP socket (AF_INET/AF_INET6 SOCK_STREAM or TCPServer)."""
     for node in ast.walk(tree):
@@ -217,16 +216,12 @@ def check_tcp_missing_nodelay(files):
         rel_path = Path(rel)
         if rel_path.name.startswith('test_') or 'testing' in rel_path.parts:
             continue
-        try:
-            source = path.read_text(encoding='utf-8')
-        except (OSError, UnicodeDecodeError):
-            continue
-        if 'TCP_NODELAY' in source or not any(
-                token in source for token in ('socket', 'create_connection', 'create_server', 'TCPServer')):
-            continue
-        try:
-            tree = ast.parse(source, filename=rel)
-        except SyntaxError:
+        _source, tree = _read_python_ast(
+            path,
+            rel,
+            prefilter=lambda src: 'TCP_NODELAY' not in src and any(tok in src for tok in _RAW_TCP_TOKENS),
+        )
+        if tree is None:
             continue
         if _file_uses_raw_tcp(tree):
             hits.append((
