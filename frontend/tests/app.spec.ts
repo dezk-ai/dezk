@@ -3092,3 +3092,52 @@ test('Computer panel and Alerts/Connections enforce strict XOR', async ({page}) 
   await expect(alerts).toBeHidden();
   await expect(panel).toBeVisible();
 });
+
+test('Computer #screen shows minimal spinner and label while starting and connecting, and honors reduced motion', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  const data = bootstrap();
+  (data.shell.desktop as any).configured = true;
+  (data.shell.desktop as any).provisioned = true;
+  await start(page, {data});
+  let releaseTicket!: () => void;
+  let markTicketEntered!: () => void;
+  const ticketEntered = new Promise<void>(resolve => { markTicketEntered = resolve; });
+  await page.route('https://app.test/desktop/authorize', route => route.fulfill({json: {csrf: 'desk-csrf', eligibility_pending: false}}));
+  await page.route('https://app.test/desktop/api/ticket', async route => {
+    markTicketEntered();
+    await new Promise<void>(resolve => { releaseTicket = resolve; });
+    await route.fulfill({json: {expires_in: 120}});
+  });
+  await page.route('https://app.test/desktop/frame/**', route => route.fulfill({contentType: 'text/html', body: '<!doctype html><title>desk</title>'}));
+
+  const screen = page.locator('#screen');
+  await expect(screen).toHaveAttribute('data-screen-state', 'idle');
+  await expect(screen.locator('.screen-spinner')).toHaveCount(0);
+  await expect(screen.locator('#desktop-placeholder')).toContainText('No desktop is connected in this browser.');
+  expect(await screen.evaluate(el => el.getAnimations({subtree: true}).length)).toBe(0);
+
+  // Start desktop -> minimal spinner + status label inside #screen, zero duplicate role="status".
+  await page.locator('#connect-desktop').click();
+  await expect(screen).toHaveAttribute('data-screen-state', 'starting');
+  await expect(screen.locator('#desktop-placeholder')).toBeVisible();
+  await expect(screen.locator('.screen-spinner')).toBeVisible();
+  await expect(screen.locator('.screen-status-label')).toHaveText('Starting desktop…');
+  await expect(screen.locator('[role="status"]')).toHaveCount(0);
+
+  // Reduced motion disables spinner animation even while starting.
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  const reduced = await page.evaluate(() => ({
+    screenAnims: [...document.querySelectorAll('#screen, #screen *')].filter(el => getComputedStyle(el).animationName !== 'none').length,
+    subtreeAnims: document.getElementById('screen')!.getAnimations({subtree: true}).length,
+  }));
+  expect(reduced).toEqual({screenAnims: 0, subtreeAnims: 0});
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+
+  // Ticket resolves -> connecting overlay renders minimal spinner + Connecting… label over #desktop-frame.
+  await ticketEntered;
+  releaseTicket();
+  await expect(screen).toHaveAttribute('data-screen-state', 'connecting');
+  await expect(screen.locator('.screen-connecting-overlay .screen-spinner')).toBeVisible();
+  await expect(screen.locator('.screen-connecting-overlay .screen-status-label')).toHaveText('Connecting…');
+  await expect(screen.locator('[role="status"]')).toHaveCount(0);
+});

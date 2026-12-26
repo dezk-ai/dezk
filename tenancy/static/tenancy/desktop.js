@@ -28,6 +28,88 @@ window.addEventListener('message', event => {
     let cleanupCursor = () => {};
     const cursor = watching ? document.createElement('img') : null;
     const canvas = screen.querySelector('canvas');
+    // One-shot pixelation reveal when live framebuffer pixels first paint.
+    // All sampling canvases stay detached so locator('canvas') stays strict (1 node).
+    const REVEAL_WIDTHS = [24, 40, 68, 112, 184, 300];
+    const REVEAL_STEP_MS = 65;
+    let connected = false, revealed = false, revealRaf = 0;
+    let revealTimers = [], revealImg = null, revealResize = null;
+    let probeCanvas = null, probeCtx = null;
+    const cleanupReveal = () => {
+        if (revealRaf) { cancelAnimationFrame(revealRaf); revealRaf = 0; }
+        for (const id of revealTimers) clearTimeout(id);
+        revealTimers = [];
+        revealResize?.disconnect();
+        revealResize = null;
+        revealImg?.remove();
+        revealImg = null;
+    };
+    const hasPixels = () => {
+        if (!canvas || !canvas.width || !canvas.height) return false;
+        try {
+            if (!probeCanvas) {
+                probeCanvas = document.createElement('canvas');
+                probeCanvas.width = 8;
+                probeCanvas.height = 6;
+                probeCtx = probeCanvas.getContext('2d', {willReadFrequently: true}) || probeCanvas.getContext('2d');
+            }
+            if (!probeCtx) return false;
+            probeCtx.imageSmoothingEnabled = true;
+            probeCtx.clearRect(0, 0, 8, 6);
+            probeCtx.drawImage(canvas, 0, 0, 8, 6);
+            const data = probeCtx.getImageData(0, 0, 8, 6).data;
+            for (let i = 3; i < data.length; i += 4) if (data[i] > 0) return true;
+        } catch (_) { return false; }
+        return false;
+    };
+    const syncRevealBox = () => {
+        if (!revealImg || !canvas) return;
+        const box = canvas.getBoundingClientRect(), base = screen.getBoundingClientRect();
+        revealImg.style.left = `${box.left - base.left}px`;
+        revealImg.style.top = `${box.top - base.top}px`;
+        revealImg.style.width = `${box.width}px`;
+        revealImg.style.height = `${box.height}px`;
+    };
+    const startPixelReveal = () => {
+        if (revealed || !canvas || !canvas.width || !canvas.height) return;
+        revealed = true;
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+        const sampler = document.createElement('canvas');
+        const ctx = sampler.getContext('2d');
+        if (!ctx) return;
+        revealImg = document.createElement('img');
+        revealImg.className = 'pixel-reveal';
+        revealImg.alt = '';
+        revealImg.setAttribute('aria-hidden', 'true');
+        screen.append(revealImg);
+        revealResize = new ResizeObserver(syncRevealBox);
+        revealResize.observe(canvas);
+        const renderStep = targetWidth => {
+            if (!revealImg || !canvas.width || !canvas.height) { cleanupReveal(); return; }
+            try {
+                const sw = Math.max(1, Math.min(targetWidth, canvas.width));
+                const sh = Math.max(1, Math.round(sw * canvas.height / canvas.width));
+                sampler.width = sw;
+                sampler.height = sh;
+                ctx.imageSmoothingEnabled = false;
+                ctx.drawImage(canvas, 0, 0, sw, sh);
+                revealImg.src = sampler.toDataURL('image/png');
+                syncRevealBox();
+            } catch (_) { cleanupReveal(); }
+        };
+        renderStep(REVEAL_WIDTHS[0]);
+        for (let i = 1; i < REVEAL_WIDTHS.length; i++)
+            revealTimers.push(setTimeout(() => renderStep(REVEAL_WIDTHS[i]), i * REVEAL_STEP_MS));
+        revealTimers.push(setTimeout(cleanupReveal, REVEAL_WIDTHS.length * REVEAL_STEP_MS));
+    };
+    const checkReveal = () => {
+        if (!connected || revealed) return;
+        if (hasPixels()) startPixelReveal();
+        else if (!revealRaf) revealRaf = requestAnimationFrame(() => {
+            revealRaf = 0;
+            if (connected && !revealed && hasPixels()) startPixelReveal();
+        });
+    };
     if (cursor) {
         screen.dataset.watching = 'true';
         cursor.className = 'watch-cursor';
@@ -66,8 +148,16 @@ window.addEventListener('message', event => {
     rfb.scaleViewport = true;
     rfb.resizeSession = false;
     rfb.focusOnClick = true;
-    rfb.addEventListener('connect', () => port.postMessage({type: 'ready'}));
-    rfb.addEventListener('disconnect', () => port.postMessage({type: 'close'}));
+    rfb.addEventListener('connect', () => {
+        connected = true;
+        port.postMessage({type: 'ready'});
+        checkReveal();
+    });
+    rfb.addEventListener('disconnect', () => {
+        connected = false;
+        cleanupReveal();
+        port.postMessage({type: 'close'});
+    });
     // Wayvnc gives and takes selection text as UTF-8 bytes in the ordinary cut text messages, and
     // noVNC has one character for each byte there. Without these two conversions "café" copied out of the
     // computer as "cafÃ©", and "é" pasted in as one byte that is not UTF-8.
@@ -127,6 +217,7 @@ window.addEventListener('message', event => {
         } else if (data?.type === 'display' && raw.readyState === 1 && data.bytes instanceof ArrayBuffer && data.bytes.byteLength <= LIMIT) {
             try { raw.onmessage?.({data: data.bytes}); }
             finally { port.postMessage({type: 'ack', size: data.bytes.byteLength}); }
+            if (connected && !revealed) checkReveal();
         } else if (data?.type === 'pointer-position' && watching) {
             const known = Number.isInteger(data.x) && Number.isInteger(data.y)
                 && data.x >= 0 && data.x < 1024 && data.y >= 0 && data.y < 768;
@@ -144,6 +235,8 @@ window.addEventListener('message', event => {
             // Let wayvnc publish the new selection before the guest app reads it.
             setTimeout(() => pasteSelection(data.mode || 'application'), 80);
         } else if (data?.type === 'closed') {
+            connected = false;
+            cleanupReveal();
             raw.readyState = 3;
             raw.onclose?.({code: 1000, wasClean: true});
             cleanupCursor();
