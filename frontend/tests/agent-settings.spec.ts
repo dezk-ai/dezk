@@ -824,4 +824,3 @@ test('Agent settings modal: skill updates badge, room/assistant guards, hashchan
   await expect(page.locator('#agent-settings')).toBeHidden();
   await expect(page.locator('#panes').getByRole('article', {name: 'Pane: weekly-report'}).getByRole('status')).toContainText('Saved and added to Assistant.');
 });
-
