@@ -139,7 +139,7 @@ class AdminAssistantTests(AdminAssistantFixture):
         self.assertEqual(self.client.post(url, {'message': 'Hi', 'actor': 'x'},
                                           content_type='application/json').status_code, 400)
         from workspaces.models import Workspace
-        Workspace.objects.create(organization=self.company, subject=self.admin, observed_state=Workspace.State.ACTIVE)
+        Workspace.objects.create(subject=self.admin, observed_state=Workspace.State.AWAKE)
         with override_settings(ASSISTANT_BOTS_ENABLED=True, BOT_CHAT_CONFIGURED=True):
             home = self.client.get('/api/bootstrap').json()['shell']
             self.assertTrue(home['admin_assistant'])

@@ -340,7 +340,7 @@ def _admin_answer(principal, member, event, rows, state):
             if current is None:
                 raise AdminCommandError(Failure.NOT_PERMITTED, reason=Reason.AUTHORITY_CHANGED)
             result = suggestion_result(current, AssistantRoutine.Assistant.ADMIN, arguments)
-            if 'draft' in result:
+            if 'draft' in result and not any(m.get('tool_call_id') == event['call'] for m in state.messages):
                 state.messages = [*state.messages, {'role': 'tool', 'name': SUGGEST_TOOL,
                                                     'tool_call_id': event['call'], 'content': json.dumps(result)}]
                 state.save(update_fields=['messages', 'updated_at'])
