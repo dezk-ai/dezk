@@ -248,7 +248,7 @@
           "name": "reset warns before sending and retries one command after an uncertain reply"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/computer-and-panes.spec.ts",
           "name": "the computer chip in the agent float names each computer state with an icon, a short word, and an accessible name"
         },
         {
