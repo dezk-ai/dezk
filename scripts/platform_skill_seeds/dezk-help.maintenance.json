@@ -84,7 +84,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/files-preview.spec.ts",
           "name": "a corrupt Word file in the Files viewer says it cannot be previewed, and Download stays"
         },
         {
@@ -118,15 +118,15 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "ADR 0202: /learn asks the bot for a draft and the command list offers it"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "ADR 0202: the draft card shows the full text and only Save writes the skill"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "ADR 0269: the one list shows a selected personal skill without the computer and removes only the selection"
         },
         {
@@ -138,11 +138,11 @@
           "name": "test_a_message_with_files_has_them_fetched_in_the_opening_round"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "skill commands: selected skills show in suggestions and /help, marked as skills, after built-ins"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "skill commands: /daily-brief sends the fixed wording, and other names are plain text"
         }
       ]

@@ -147,15 +147,15 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "ADR 0202: /learn asks the bot for a draft and the command list offers it"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "ADR 0202: the draft card shows the full text and only Save writes the skill"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/app-skills.spec.ts",
           "name": "ADR 0269: the one list shows a selected personal skill without the computer and removes only the selection"
         },
         {
