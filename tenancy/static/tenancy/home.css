@@ -888,12 +888,21 @@ body:is(.assistant-open) #status-pills{display:none}
 .file-card-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .file-card-icon{display:inline-flex;align-items:center;color:var(--muted);flex:none}
 .file-card-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40ch}
-.file-card-actions{display:flex;gap:6px;margin-left:auto}
-.file-card-actions button{padding:4px 10px;font-size:0.8125rem}
-.file-card-actions button.file-card-icon-action{display:inline-flex;align-items:center;justify-content:center;padding:4px 7px}
-.file-card-actions button.file-card-icon-action[aria-busy="true"] .control-icon{animation:file-card-spin .9s linear infinite}
+.file-card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:auto}
+.file-card-actions button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:28px;padding:4px 10px;border-radius:6px;font-size:0.78125rem;font-weight:500;line-height:1;white-space:nowrap;transition:background-color .12s ease,box-shadow .12s ease,color .12s ease}
+.file-card-actions button .control-icon{flex:none;display:block;color:var(--muted);transition:color .12s ease}
+.file-card-actions button:hover:not(:disabled) .control-icon,.file-card-actions button:focus-visible .control-icon,.file-card-actions button[aria-expanded="true"] .control-icon{color:currentColor}
+.file-card-actions button[aria-expanded="true"]{background:var(--surface-active)}
+.file-card-actions button.file-card-icon-action{min-width:28px;padding:4px 6px}
+.file-card-actions button.file-card-icon-action[aria-busy="true"] .control-icon,.file-card-menu [role="menuitem"][aria-busy="true"] .control-icon{animation:file-card-spin .9s linear infinite}
+.file-card-menu{position:fixed;z-index:85;display:flex;flex-direction:column;gap:2px;min-width:11rem;max-width:min(16rem,calc(100vw - 16px));padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 8px 24px #0004}
+.file-card-menu [role="menuitem"]{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:6px 10px;border:0;border-radius:6px;background:transparent;color:var(--text);font-size:0.8125rem;font-weight:500;text-align:left;cursor:pointer;white-space:nowrap}
+.file-card-menu [role="menuitem"] .control-icon{flex:none;display:block;color:var(--muted)}
+.file-card-menu [role="menuitem"]:hover:not(:disabled),.file-card-menu [role="menuitem"]:focus-visible{background:var(--surface-hover);color:var(--text);filter:none;outline:none}
+.file-card-menu [role="menuitem"]:hover:not(:disabled) .control-icon,.file-card-menu [role="menuitem"]:focus-visible .control-icon{color:currentColor}
+.file-card-menu [role="menuitem"]:disabled{opacity:.5;cursor:not-allowed}
 @keyframes file-card-spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.file-card-actions button.file-card-icon-action[aria-busy="true"] .control-icon{animation:none}}
+@media(prefers-reduced-motion:reduce){.file-card-actions button.file-card-icon-action[aria-busy="true"] .control-icon,.file-card-menu [role="menuitem"][aria-busy="true"] .control-icon{animation:none}}
 .file-preview{margin-top:8px}
 .file-preview-image-wrap{display:flex;flex-direction:column;gap:6px}
 .file-preview-image-bar{display:flex;justify-content:flex-end}
