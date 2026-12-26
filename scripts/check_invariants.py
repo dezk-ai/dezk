@@ -152,7 +152,7 @@ def check_membership_scalar_role(files):
     Constant = ast.Constant
     for path, rel in _iter_file_entries(files):
         raw = _read_python_text(path)
-        if raw is None or 'role' not in raw or 'membership' not in raw.lower():
+        if raw is None or (raw.isascii() and ('role' not in raw or 'membership' not in raw.lower())):
             continue
         _source, tree = _read_python_ast(path, rel, raw)
         if tree is None:
@@ -252,8 +252,8 @@ def check_tcp_missing_nodelay(files):
         raw = _read_python_text(path)
         if raw is None or 'TCP_NODELAY' in raw:
             continue
-        # Matches the exact symbol names checked in _file_uses_raw_tcp().
-        if not any(tok in raw for tok in _RAW_TCP_SOURCE_TOKENS):
+        # Matches the exact symbol names checked in _file_uses_raw_tcp(); skip pre-filter for non-ASCII (NFKC).
+        if raw.isascii() and not any(tok in raw for tok in _RAW_TCP_SOURCE_TOKENS):
             continue
         source, tree = _read_python_ast(path, rel, raw)
         if tree is None or 'TCP_NODELAY' in source:

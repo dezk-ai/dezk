@@ -147,18 +147,6 @@ def imports(data, relative):
 def _scan_file(args):
     root_str, relative, table, roots, open_only = args
     data = (Path(root_str) / relative).read_bytes()
-    # In open-only mode (no MANIFEST means every file is shipped), only PACKAGE can be a finding.
-    # Also scan files inside PACKAGE/ or containing backslash escapes (e.g. 'dezk\x5fenterprise').
-    if (open_only and PACKAGE.encode() not in data and b'\\' not in data
-            and not relative.startswith(PACKAGE + '/')):
-        try:
-            ast.parse(data, relative)
-        except (SyntaxError, ValueError) as error:
-            raise SystemExit(
-                f'check_open_imports: cannot parse {relative} with Python {sys.version.split()[0]}: '
-                f'{error}; a file that the check cannot read fails it (run the check with Python 3.14)'
-            ) from None
-        return []
     package = relative[:-3].split('/')[:-1]
     file_found = []
     for line, level, module, aliases in imports(data, relative):
@@ -172,6 +160,7 @@ def _scan_file(args):
             if name == PACKAGE or name.startswith(PACKAGE + '.'):
                 file_found.append((Path(relative), line, name))
                 continue
+            # When no MANIFEST exists (open dezk tree), every module ships so only PACKAGE can fail.
             if open_only:
                 continue
             # A string names a module only from the repository root: scripts/ by its full name.

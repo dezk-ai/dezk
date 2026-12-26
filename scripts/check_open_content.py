@@ -452,7 +452,7 @@ def _analyze_python_batch(args):
     return [_analyze_python_file(path, text, table, composition, lookups) for path, text in items]
 
 
-def _build_py_cache(root, files, content):
+def _build_py_cache(root, files, content, *, include_tests=True):
     """Single-pass parse + analysis of every shipped Python file, shared by unreferenced() and structure()."""
     table = module_names(files)
     composition = set(content.get('composition', ()))
@@ -460,6 +460,8 @@ def _build_py_cache(root, files, content):
     texts = {}
     py_items = []
     for path in files:
+        if not include_tests and test_code(path):
+            continue
         if path.endswith(('.py', '.html', *FRONTEND)) or TEXT.search(path):
             try:
                 text = (root / path).read_text()
@@ -1285,7 +1287,8 @@ def main(argv=None, env=None):
     # Share one parse and AST analysis across unreferenced() and structure().
     need_unreferenced = 'entry_points' in content
     need_structure = 'structure' in content or strict
-    py_cache = _build_py_cache(root, files, content) if (need_unreferenced or need_structure) else None
+    py_cache = (_build_py_cache(root, files, content, include_tests=need_structure)
+                if (need_unreferenced or need_structure) else None)
     # A shipped module that nothing names. A content file with no entry_points list (an older base) has no
     # unreferenced module check.
     orphans, idle = ([], []) if not need_unreferenced else unreferenced(
