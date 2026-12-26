@@ -80,6 +80,7 @@ jobs:
           POSTGRES_USER: dezk_ci
           POSTGRES_PASSWORD: dezk-ci-only
         options: >-
+          --tmpfs /var/lib/postgresql:rw,size=2g
           --health-cmd "pg_isready -U dezk_ci -d dezk_ci"
           --health-interval 5s --health-timeout 5s --health-retries 20
     env:
@@ -142,7 +143,7 @@ jobs:
         run: |
           export DEZK_TEST_POSTGRESQL_CA="$PWD/.ci-postgresql/ca.crt"
           apt-get update --quiet=2
-          apt-get install --quiet=2 --yes --no-install-recommends socat postgresql-common
+          apt-get install --quiet=2 --yes --no-install-recommends socat postgresql-common eatmydata
           /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           apt-get install --quiet=2 --yes --no-install-recommends postgresql-client-18
           uv_dir=$(mktemp -d)
@@ -169,7 +170,7 @@ jobs:
           mapfile -t shard_modules < shard-modules.txt
           echo "Running ${#shard_modules[@]} test modules on shard ${{ matrix.shard }}/6"
           set -o pipefail
-          runuser -u ci -- .venv/bin/python manage.py test --noinput --parallel 4 --durations 0 "${shard_modules[@]}" 2>&1 | tee "test-logs/open-tests-shard-${{ matrix.shard }}.log"
+          runuser -u ci -- eatmydata .venv/bin/python manage.py test --noinput --parallel 4 --durations 0 "${shard_modules[@]}" 2>&1 | tee "test-logs/open-tests-shard-${{ matrix.shard }}.log"
       - name: Upload shard test log
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -263,7 +264,7 @@ jobs:
           npm --prefix frontend ci --no-audit --no-fund
           npm --prefix frontend run build
           cd frontend
-          npx playwright test --workers=2 --shard=${{ matrix.shard }}/4
+          npx playwright test --workers=4 --shard=${{ matrix.shard }}/4
 
   browser:
     name: Browser tests
