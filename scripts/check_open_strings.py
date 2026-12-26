@@ -73,17 +73,33 @@ def bundle_name(path):
     return 'bundle:' + HASH.sub('', path)
 
 
-def built(root):
-    """{``bundle:NAME``: text} of every built chunk under ``chat-assets/``: the entry bundles and each lazy chunk,
-    worker and page bundle. The generated includes must exist, so that a tree that was not built fails."""
+def active_entries(root):
+    """Return the active top-level entry bundle filenames referenced by chat/security templates."""
+    entries = set()
     for _, include in BUNDLES.values():
         listed = root / INCLUDES / include
         if not listed.is_file():
             raise SystemExit(f'check_open_strings: {listed} is missing; run npm --prefix frontend run build first.')
+        text = listed.read_text(errors='replace')
+        entries.update(re.findall(r'chat-assets/((?:chat|security)-[A-Za-z0-9_-]{8}\.js)', text))
+    return entries
+
+
+ENTRY_BUNDLE_FILE = re.compile(r'^(?:chat|security)-[A-Za-z0-9_-]{8}\.js$')
+
+
+def built(root):
+    """{``bundle:NAME``: text} of every built chunk under ``chat-assets/``: the entry bundles and each lazy chunk,
+    worker and page bundle. The generated includes must exist, so that a tree that was not built fails."""
+    active = active_entries(root)
     texts = {}
     folder = root / CHUNKS
     for chunk in sorted(folder.rglob('*.js')):
-        name = bundle_name(chunk.relative_to(folder).as_posix())
+        rel = chunk.relative_to(folder).as_posix()
+        # Skip stale top-level chat/security entry bundles retained for rollback when an active include exists.
+        if active and '/' not in rel and ENTRY_BUNDLE_FILE.match(rel) and rel not in active:
+            continue
+        name = bundle_name(rel)
         texts[name] = (texts[name] + '\n' if name in texts else '') + chunk.read_text(errors='replace')
     return texts
 
@@ -92,6 +108,21 @@ def builds(root):
     """The (config, mode) pairs of ``npm run build``, in order (None is the default)."""
     script = json.loads((root / 'frontend/package.json').read_text())['scripts']['build']
     return [(found.group(1), found.group(2)) for found in VITE.finditer(script)]
+
+
+def _uses_extensions(frontend_dir, config):
+    cfg = frontend_dir / (config or 'vite.config.ts')
+    if not cfg.is_file():
+        return True
+    return 'extensionModules' in cfg.read_text(errors='replace')
+
+
+def _non_extension_subdir(config, mode):
+    if mode in ('mermaid', 'office', 'code', 'vad'):
+        return mode
+    if config == 'vite.page.config.ts':
+        return 'page'
+    return None
 
 
 def open_build(root, files):
@@ -112,6 +143,12 @@ def open_build(root, files):
         (scratch / INCLUDES).mkdir(parents=True)
         (scratch / CHUNKS).mkdir(parents=True, exist_ok=True)
         for config, mode in builds(scratch):
+            subdir = _non_extension_subdir(config, mode)
+            if subdir and not _uses_extensions(scratch / 'frontend', config):
+                existing = root / CHUNKS / subdir
+                if existing.is_dir() and any(existing.glob('*.js')):
+                    shutil.copytree(existing, scratch / CHUNKS / subdir, dirs_exist_ok=True)
+                    continue
             command = [str(modules / '.bin/vite'), 'build', '--logLevel', 'error']
             if config:
                 command += ['--config', config]
