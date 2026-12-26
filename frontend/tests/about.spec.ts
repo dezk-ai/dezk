@@ -1,20 +1,10 @@
-import {test, expect, Page} from '@playwright/test';
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {test, expect, type Page, bootstrap as shellBootstrap, start as shellStart, openAccount} from './harness/app-shell';
 
 // The About box. Synthetic shell; no Django, model, guest or credentials.
-const root = resolve(import.meta.dirname, '../..');
-const include = readFileSync(resolve(root, 'tenancy/templates/tenancy/chat_assets.html'), 'utf8');
-const bundle = include.match(/chat-assets\/([^']+)/)![1];
-const asset = (name: string) => readFileSync(resolve(root, 'tenancy/static/tenancy', name), 'utf8');
-
 const BUILD = {version: '0.1.0', build: '10280', commit: '2e98a16f8', built_at: '2026-10-20T13:03:46Z'};
 
-function bootstrap(overrides: Record<string, unknown> = {}) {
-  return {
-    schema: 1, bundle,
-    member: {display_name: 'Pat Member', role: 'Member', organization: 'Fixture Company', timezone: 'Europe/London',
-      appearance: {theme: 'dark', layout: 'workspace', url: '/account/appearance'}},
+function bootstrap(overrides: Record<string, unknown> = {}): any {
+  return shellBootstrap({
     account: {email: 'pat@example.com', memberships: [
       {id: 'm1', organization: 'Fixture Company', role: 'Member', selected: true},
       {id: 'm2', organization: 'Other Private Company', role: 'Security administrator', selected: false}],
@@ -25,10 +15,8 @@ function bootstrap(overrides: Record<string, unknown> = {}) {
     shell: {chat: false, desktop: {configured: false, renewable: false, locked_down: false, provisioned: false, state: ''},
       settings: false, company_tabs: [], company_tab_labels: {},
       company_tab: 'overview', models_task: 'choose', models_current_label: '', model_selection_available: true},
-    notices: {connector: null, settings: null, network: null, connector_result: null},
-    snapshots: {},
     ...overrides,
-  };
+  });
 }
 
 async function start(page: Page, data: unknown, {clipboard = true} = {}) {
@@ -38,30 +26,10 @@ async function start(page: Page, data: unknown, {clipboard = true} = {}) {
       value: {writeText: async (value: string) => { (window as any).copiedText = value; }}});
     else Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined});
   }, clipboard);
-  await page.route('https://app.test/**', async route => {
-    const url = new URL(route.request().url());
-    if (url.pathname === '/api/bootstrap') return route.fulfill({json: data});
-    if (url.pathname === '/api/service-health') return route.fulfill({status: 204, body: ''});
-    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/chat/') || url.pathname.startsWith('/desktop/')
-        || url.pathname.startsWith('/company/') || url.pathname.startsWith('/account/')) return route.fulfill({status: 503, json: {}});
-    return route.fulfill({contentType: 'text/html', body: `<!doctype html><html><head>
-      <meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
-      <form id="csrf-source" hidden><input name="csrfmiddlewaretoken" value="page-csrf"></form>
-      <div id="app-root" data-bootstrap="/api/bootstrap" data-login-url="/accounts/login/"><p>Loading your workspace…</p></div></body></html>`});
-  });
-  await page.goto('https://app.test/');
-  await page.addStyleTag({content: asset('home.css')});
-  await page.addStyleTag({content: asset('appearance.css')});
-  await page.addScriptTag({content: asset('chat-assets/' + bundle)});
-  await page.addScriptTag({content: asset('app.js')});
+  await shellStart(page, {data});
   await expect(page.locator('#account-button')).toBeAttached();
 }
 
-// The owner (2026-11-03): the account button opens a short menu; its Settings item opens the Account drawer.
-async function openAccount(page: Page) {
-  await page.locator('#account-button').click();
-  await page.locator('#account-menu-settings').click();
-}
 async function openFromAccount(page: Page) {
   await openAccount(page);
   // About Dezk is on the Account pane's Help and about page.

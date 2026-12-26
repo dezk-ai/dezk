@@ -3,7 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {resolve, join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {buildCallers, measureCaller} from './harness/polling-measure';
+import {buildCallers, buildPills, measureCaller, measurePill} from './harness/polling-measure';
 
 const root = resolve(import.meta.dirname, '../..');
 const comparing = process.env.BW262_COMPARE === '1';
@@ -18,16 +18,29 @@ const callers = {
   rooms: 60_000, reviews: 60_000, maintenance: 5000,
   // docs/editions.md: an extension's specs measure the callers of its own modules.
 };
+// docs/editions.md: an extension's specs measure the status pills of its own modules.
+const pillBaseline = '22b3ddc2cf98efb6e7c301ab5288ce3bfeae0ba4';
+// Historical comparison is local evidence; current-source assertions always run.
+// Ordinary CI must not need an old commit outside its shallow checkout.
+const pillVersions = process.env.BW274_COMPARE === '1' ? ['baseline', 'current'] : ['current'];
 let bundles: Map<string, string>;
+let pillBundles: Map<string, string>;
 let temporary: string;
 test.beforeAll(async () => {
   temporary = mkdtempSync(join(tmpdir(), 'bw262-callers-'));
   bundles = await buildCallers(temporary, versions, comparing);
+  pillBundles = await buildPills(join(temporary, 'pills'), pillVersions, pillBaseline);
 });
 test.afterAll(() => { if (temporary) rmSync(temporary, {recursive: true}); });
 
 for (const [label, ref] of versions) for (const [caller, interval] of Object.entries(callers)) {
   test(`actual polling caller ${label}: ${caller}`, async ({page}, testInfo) => {
     await measureCaller(page, testInfo, bundles.get(label)!, label, ref, caller, interval);
+  });
+}
+
+for (const label of pillVersions) for (const kind of ['status', 'model'] as const) {
+  test(`actual global pill ${label}: ${kind}`, async ({page}, testInfo) => {
+    await measurePill(page, testInfo, pillBundles.get(label)!, label, kind, pillBaseline);
   });
 }

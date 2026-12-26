@@ -176,11 +176,9 @@ test('Word and Excel chat previews fit a phone', async ({page}) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const box = await card.getByRole('region', {name: 'Sheet Budget'}).boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(390);
-  await card.screenshot({path: '../.artifacts/member-files-ui/office-chat-xlsx-phone.png'});
   const word = await chatFile(page, {name: 'report.docx', type: DOCX_TYPE, data: await normalDocx()}, {width: 390});
   await expect(word.card.locator('.office-doc h1').first()).toHaveText('Quarterly report');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await word.card.screenshot({path: '../.artifacts/member-files-ui/office-chat-docx-phone.png'});
   // A legacy Excel 97-2003 workbook shows in the same sheet view.
   const legacy = await chatFile(page, {name: 'budget.xls', type: XLS_TYPE, data: await budgetXls()}, {width: 390});
   await expect(legacy.card).toContainText('Excel workbook');
