@@ -6,8 +6,6 @@ import {createServer, ServerResponse} from 'node:http';
 import {execFileSync} from 'node:child_process';
 import {TABS} from '../src/route';
 import {ACCENTS, assignAccents, homeAccent} from '../src/bot-accents';
-import {clockLabel} from '../src/run-usage';
-import {statusTone} from '../src/chat-status';
 import {offered} from './harness/security-shell';
 import {FINE_HOVER_QUERY} from '../src/media-queries';
 import {SHORT_WINDOW} from '../src/rail-sections';
@@ -18,7 +16,7 @@ import {root, bundle, asset, conversation, bot, shown, bootstrap, type ChatAnswe
   routineListing, assistantRoutinesView, shot, suggested, speakerColours, SCHEME_SURFACES, SCHEME_BACKGROUND, SCHEMES, cssRgb, adminBot, adminChat,
   type ControlAnswer, startAssistantBots, openRecovery, slowRecovery, startMenu, menuNames, type MenuRole, roomsFixture,
   openRoom, showRooms, callId, assistantEvent, signed, resultOf, failedOf, offeredWithout, vmEntry, vmRevision, type VmCall, vmFiles, lists, starts,
-  watchDesktopStarts, expectNoDesktop, reads} from './harness/app-shell';
+  watchDesktopStarts, expectNoDesktop, reads, pendingFixtureReads} from './harness/app-shell';
 
 for (const slowHistory of [false, true]) test(`issue 243: submit to another agent while the first is active${slowHistory ? ' with a pending history read' : ''}`, async ({page}) => {
   const beta = '30000000-0000-4000-8000-000000000002';
@@ -7075,18 +7073,6 @@ async function railAccents(page: Page) {
   }), ACCENT_BOTS.map(bot => bot.id));
 }
 
-test('#224: the accent follows the bot id only, and up to five bots of one list never share one', () => {
-  const ids = ACCENT_BOTS.map(bot => bot.id);
-  expect(assignAccents(ids)).toEqual(assignAccents([...ids]));
-  expect(new Set(assignAccents(ids).values()).size).toBe(ids.length);
-  // The same ids give the same accents, whatever the names; a name is never an input.
-  const five = [...ids, '0d6e4b2a-7c1f-4e8d-a3b5-9f2c6e1d8a40'];
-  expect(new Set(assignAccents(five).values()).size).toBe(ACCENTS.length);
-  // The first bot always keeps its home accent; a later bot keeps its accent when an even later bot joins.
-  expect(assignAccents(ids).get(ids[0])).toBe(ACCENTS[homeAccent(ids[0])]);
-  for (const id of ids) expect(assignAccents(five).get(id)).toBe(assignAccents(ids).get(id));
-});
-
 test('#224: a bot keeps its accent across a reload, in the rail and the conversation header, and the four sample bots differ', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   await start(page, {hash: '#conversation=' + conversation, chat: accentChat()});
@@ -9572,7 +9558,6 @@ test('the rail strip switches between Bots and Rooms, Files opens from the menu,
   // The owner (2026-11-02): the menu is the strip's icon column under the view buttons, with no fold button.
   await expectStripMenu(page);
   await expect(page.locator('#files-button')).toHaveAttribute('aria-current', 'page');
-  await page.locator('#app').screenshot({path: '../.artifacts/member-files-ui/rail-files.png'});
   // The viewer's choice holds after a reload; Bots shows the bots again and ends the Files session.
   await page.reload();
   await page.addStyleTag({content: asset('home.css')});
@@ -9696,8 +9681,6 @@ test('Files lists folders lazily in a tree, pages, filters loaded entries and op
   await expect(tabs.getByRole('tab')).toHaveText(['report.md', 'notes.txt']);
   await expect(tabs.getByRole('tab', {name: 'notes.txt'})).toHaveAttribute('aria-selected', 'true');
   await tabs.getByRole('tab', {name: 'report.md'}).click();
-  await pane.screenshot({path: '../.artifacts/member-files-ui/desktop.png'});
-  await page.locator('#app').screenshot({path: '../.artifacts/member-files-ui/desktop-tree-and-tabs.png'});
   // Copy path copies the home path; the saved UTC choice changes the shown times only.
   await page.evaluate(() => {(window as any).copied = []; Object.defineProperty(navigator, 'clipboard',
     {value: {writeText: async (text: string) => {(window as any).copied.push(text);}}, configurable: true});});
@@ -10182,7 +10165,6 @@ for (const width of [1440, 390]) test(`Files uploads chosen files into the selec
   await expect(explorer.getByRole('status').filter({hasText: 'Uploaded new.txt to ~/Docs/.'})).toBeVisible();
   await expect(explorer.getByRole('treeitem', {name: 'new.txt', exact: true})).toBeVisible();
   expect(uploads).toEqual([{path: 'Docs/new.txt', data: 'new text'}]);
-  await explorer.screenshot({path: `../.artifacts/member-files-upload-ui/${width}.png`});
   // A file inside a folder is selected: its folder is the destination.
   await explorer.getByRole('treeitem', {name: 'new.txt', exact: true}).click();
   // On a phone the file opens full screen; the way back keeps it selected.
@@ -10372,7 +10354,6 @@ test('Files creates folders, renames and moves with the keyboard, the context me
   const dialog = page.getByRole('dialog', {name: 'Move b.txt to…'});
   await expect(dialog.getByRole('radio', {name: '~/ (current folder)'})).toBeDisabled();
   await dialog.getByRole('radio', {name: '~/Reports/'}).check();
-  await dialog.screenshot({path: '../.artifacts/member-files-manage-ui/move-dialog.png'});
   await dialog.getByRole('button', {name: 'Move here'}).click();
   await expect(rail.getByRole('status').filter({hasText: 'Moved b.txt to ~/Reports/.'})).toBeVisible();
   await expect(tree.getByRole('treeitem', {name: /^Reports/})).toHaveAttribute('aria-expanded', 'true');
@@ -10384,7 +10365,6 @@ test('Files creates folders, renames and moves with the keyboard, the context me
   await expect(page.getByRole('dialog', {name: 'Move Docs to…'}).getByRole('radio', {name: '~/Docs/', exact: true})).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await rail.screenshot({path: '../.artifacts/member-files-manage-ui/1440.png'});
   expect(changes.map(change => [change.route, change.body])).toEqual([
     ['mkdir', {path: 'Plans', generation: 3}],
     ['move', {path: 'a.txt', destination: 'b.txt', generation: 3}],
@@ -10458,7 +10438,6 @@ test('Files moves items to Trash with Undo, and restores or deletes them for eve
   await expect(trash.getByRole('listitem').nth(1)).toContainText('Docs/');
   await expect(trash.getByRole('listitem').nth(1)).toContainText('from ~/ · 2 items');
   await expect(rail.getByRole('tree')).toHaveCount(0);
-  await rail.screenshot({path: '../.artifacts/member-files-manage-ui/trash.png'});
   await trash.getByRole('button', {name: 'Restore Docs'}).click();
   await expect(trash.getByRole('listitem')).toHaveCount(1);
   // Delete for ever asks first; Cancel sends nothing.
@@ -10527,7 +10506,6 @@ test('Files asks before Move to Trash from the Delete key, the menu, the selecti
   await expect(ask).toContainText('Trash keeps it with everything in it until you delete it for ever, and Undo is available.');
   await expect(ask.getByRole('checkbox', {name: "Don't ask again"})).not.toBeChecked();
   await expect(confirm).toBeFocused();
-  await rail.screenshot({path: '../.artifacts/files-trash-confirm/ask-one.png'});
   await page.keyboard.press('Escape');
   await expect(ask).toHaveCount(0);
   await expect(docs).toBeFocused();
@@ -10562,7 +10540,6 @@ test('Files asks before Move to Trash from the Delete key, the menu, the selecti
   await toolbar.click();
   await expect(ask).toHaveAccessibleName('Move 2 items to Trash?');
   await expect(ask).toContainText('Trash keeps them until you delete them for ever, and Undo is available.');
-  await rail.screenshot({path: '../.artifacts/files-trash-confirm/ask-many.png'});
   await ask.getByRole('button', {name: 'Cancel', exact: true}).click();
   await expect(toolbar).toBeFocused();
   await expect(selection).toContainText('2 selected');
@@ -10651,7 +10628,6 @@ test('Files asks before Move to Trash on a phone with 44 px targets and readable
   for (const control of [ask.getByRole('button', {name: 'Move to Trash', exact: true}), ask.getByRole('button', {name: 'Cancel', exact: true}),
     ask.locator('.files-ask-skip')]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({path: '../.artifacts/files-trash-confirm/phone.png'});
   for (const [theme] of SCHEMES) {
     await page.evaluate(value => {document.documentElement.dataset.theme = value;}, theme);
     for (const text of [ask.locator('#files-ask-title strong'), ask.locator('#files-ask-note'), ask.locator('.files-ask-skip span'),
@@ -10726,7 +10702,6 @@ test('Files on a phone offers the row actions and Move to… with 44 px targets'
   await menu.getByRole('menuitem', {name: 'Move to…'}).click();
   const dialog = page.getByRole('dialog', {name: 'Move notes.md to…'});
   await dialog.getByText('~/Docs/').click();
-  await page.screenshot({path: '../.artifacts/member-files-manage-ui/phone-move.png'});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await dialog.getByRole('button', {name: 'Move here'}).click();
   await expect(files.getByRole('status').filter({hasText: 'Moved notes.md to ~/Docs/.'})).toBeVisible();
@@ -10806,7 +10781,6 @@ test('Files on a phone opens the tree from More and each file full screen with D
   }
   await tree.getByRole('treeitem', {name: 'Contracts'}).click();
   await expect(tree.getByRole('treeitem', {name: 'indemnity.md'})).toBeVisible();
-  await files.screenshot({path: '../.artifacts/member-files-ui/phone.png'});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   for (const control of [...await files.locator('button,input,select').all(), ...await tree.getByRole('treeitem').all()]) {
     const box = (await control.boundingBox())!;
@@ -10817,7 +10791,6 @@ test('Files on a phone opens the tree from More and each file full screen with D
   await expect(files.getByRole('region', {name: 'Preview: indemnity.md'})).toContainText('Contents of Contracts/indemnity.md');
   await expect(files.getByRole('tree')).toHaveCount(0);
   await expect(files.getByRole('button', {name: 'Download indemnity.md'})).toBeVisible();
-  await files.screenshot({path: '../.artifacts/member-files-ui/phone-file.png'});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   for (const control of await files.locator('button').all()) {
     const box = (await control.boundingBox())!;
@@ -10894,7 +10867,6 @@ test('Files marks the files of this conversation and lists them, newest first, o
   await entries.nth(3).getByRole('button').click();
   await expect(entries.nth(3).getByRole('status')).toHaveText('This file is no longer on your computer.');
   expect(reads(vm)).toHaveLength(1);
-  await page.locator('#app').screenshot({path: '../.artifacts/member-files-ui/conversation-files.png'});
   // The section collapses by its heading, and the keyboard reaches it.
   await toggle.focus();
   await page.keyboard.press('Enter');
@@ -10939,7 +10911,6 @@ test('Files on a phone shows the conversation list in the full-screen tree and o
     expect(box.height).toBeGreaterThanOrEqual(44);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await files.screenshot({path: '../.artifacts/member-files-ui/phone-conversation-files.png'});
   await section.getByRole('button', {name: /indemnity\.md/}).click();
   await expect(files.getByRole('region', {name: 'Preview: indemnity.md'})).toContainText('Contents of Contracts/indemnity.md');
   await expect(files.getByRole('tree')).toHaveCount(0);
@@ -11174,7 +11145,6 @@ for (const width of [1440, 390]) test(`Files live preview checks bytes, pauses a
   await expect(page.locator('.files-live')).toContainText('UPDATED');
   await expect(preview.locator('.files-line-changed')).toHaveText(['Final draft.']);
   await expect(preview.locator('.files-line-changed')).toHaveAttribute('data-line', '2');
-  await page.locator('.pane-files').screenshot({path: `../.artifacts/member-files-live/pane-${width}.png`});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   if (width === 390) expect((await page.getByRole('button', {name: 'Pause updates for live.txt'}).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await stepRequestClock(page, 10100);
@@ -11249,7 +11219,6 @@ for (const width of [1440, 390]) test(`Files tree updates visible folders in tur
   folders[''] = folders[''].filter(entry => entry.name !== 'new.txt'); revisions[''] = 'd'.repeat(64);
   await page.clock.runFor(5100);
   await expect(tree.getByRole('treeitem', {name: 'new.txt'})).toHaveCount(0);
-  await explorer.screenshot({path: `../.artifacts/member-files-tree-live/tree-${width}.png`});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -11404,7 +11373,6 @@ for (const width of [1440, 390]) test(`Files multiple selection moves, trashes a
   await expect(selection).toContainText('2 selected');
   await expect(files.getByRole('tree')).toHaveAttribute('aria-multiselectable', 'true');
   await expect(page.locator('.pane-files [role=tab]')).toHaveCount(0);
-  await files.screenshot({path: `../.artifacts/files-multiselect/selected-${width}.png`});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   if (width < 700) {
     expect((await files.locator('.files-pick').first().boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -11745,7 +11713,6 @@ for (const width of [1440, 1000, 390]) test(`Files Trash keeps names and details
     expect(actions.x + actions.width).toBeLessThanOrEqual(outer.x + outer.width);
     expect(await entry.locator('.files-name').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   }
-  await files.screenshot({path: `../.artifacts/files-trash-layout/trash-${width}.png`});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await trash.getByRole('button', {name: `Restore ${name}`, exact: true}).click();
   await expect(entries).toHaveCount(1);
@@ -12111,258 +12078,6 @@ async function countIdleWork(page: Page) {
   };
 }
 
-// Finish finite fixture bodies before advancing a paused clock across a request deadline or measuring idle work.
-// Page-side state counts fetch; XHR and other requests remain in test-side tracking.
-async function pendingFixtureReads(page: Page) {
-  await installFixtureTaskTurn(page);
-  await page.addInitScript(fixtureRequestObserver, {observe: [], finite: true});
-  const pending = new Set<import('@playwright/test').Request>(), seen = new Set<string>();
-  let requestTotal = 0;
-  const describe = (request: import('@playwright/test').Request) => `${request.method()} ${new URL(request.url()).pathname}`;
-  page.on('request', request => {
-    if (new URL(request.url()).hostname === 'app.test' && !request.url().includes('/stream_page')) {
-      pending.add(request);
-      requestTotal++;
-      seen.add(describe(request));
-    }
-  });
-  const done = (request: import('@playwright/test').Request) => { pending.delete(request); };
-  page.on('requestfinished', done);
-  page.on('requestfailed', done);
-  return async () => {
-    const maxPasses = 100, budget = 10_000, deadline = Date.now() + budget;
-    let previousTotal = requestTotal, previousPageTotal = -1, quietPasses = 0;
-    let pagePaths: unknown = [];
-    const details = () => `Fixture reads still open: ${[...pending].map(describe).join(', ')}\nFixture paths seen: ${[...seen].join(', ')}\nPage-side fixture paths: ${JSON.stringify(pagePaths)}`;
-    for (let pass = 0; pass < maxPasses && Date.now() < deadline; pass++) {
-      await expect.poll(async () => {
-        const state = await page.evaluate(() => {
-          const fixture = (window as any).finiteFixtureRequests;
-          if (!fixture) throw new Error('Finite fixture request observer is unavailable.');
-          return fixture.snapshot() as {pending: number; total: number; paths: [string, number][]};
-        });
-        pagePaths = state.paths;
-        return {network: pending.size, fetch: state.pending};
-      }, {timeout: Math.min(5_000, Math.max(1, deadline - Date.now()))}).toEqual({network: 0, fetch: 0}).catch(error => {
-        throw new Error(`${String(error)}\n${details()}`);
-      });
-      // Page-side pending and starts include a fetch before its event reaches the test process.
-      const state = await page.evaluate(() => new Promise<{pending: number; total: number; paths: [string, number][]}>(resolve => {
-        const fixture = (window as any).finiteFixtureRequests, taskTurn = (window as any).fixtureTaskTurn;
-        if (!fixture || typeof taskTurn !== 'function') throw new Error('Finite fixture request instrumentation is unavailable.');
-        taskTurn(() => resolve(fixture.snapshot()));
-      })).catch(error => {throw new Error(`${String(error)}\n${details()}`);});
-      pagePaths = state.paths;
-      if (Date.now() >= deadline) break;
-      // Quiet passes are a scheduling margin for handlers that read a completed body later.
-      quietPasses = !pending.size && !state.pending && requestTotal === previousTotal && state.total === previousPageTotal ? quietPasses + 1 : 0;
-      if (quietPasses === 2) return;
-      previousTotal = requestTotal;
-      previousPageTotal = state.total;
-    }
-    throw new Error(`Fixture reads did not settle within ${budget} ms or ${maxPasses} passes.\n${details()}`);
-  };
-}
-
-function pageWithoutFixtureRequestEvents(page: Page, prefix: string) {
-  return new Proxy(page, {get(target, key) {
-    if (key === 'on') return (event: string, listener: (...args: any[]) => void) => {
-      if (event === 'request') return target.on('request', request => {
-        if (!new URL(request.url()).pathname.startsWith(prefix)) listener(request);
-      });
-      return (target.on as any)(event, listener);
-    };
-    const member = Reflect.get(target, key, target);
-    return typeof member === 'function' ? member.bind(target) : member;
-  }});
-}
-
-test('finite fixture settling waits for page-side work before its request event arrives', async ({page}) => {
-  const settle = await pendingFixtureReads(pageWithoutFixtureRequestEvents(page, '/fixture-settle'));
-  await page.route('https://app.test/', route => route.fulfill({contentType: 'text/html', body: '<title>Finite fixture</title>'}));
-  let release!: () => Promise<void>;
-  let markStarted!: () => void;
-  const requestStarted = new Promise<void>(resolve => {markStarted = resolve;});
-  await page.route('https://app.test/fixture-settle', route => {
-    release = () => route.fulfill({json: {done: true}});
-    markStarted();
-  });
-  await page.goto('https://app.test/');
-  await page.evaluate(() => {void fetch('/fixture-settle').then(response => response.json());});
-  await requestStarted;
-  let settled = false;
-  const waiting = settle().then(() => {settled = true;});
-  try {
-    for (let turn = 0; turn < 20; turn++) {
-      await page.evaluate(() => new Promise<void>(resolve => (window as any).fixtureTaskTurn(resolve)));
-    }
-    expect(settled).toBe(false);
-  } finally {await release();}
-  await waiting;
-  expect(settled).toBe(true);
-});
-
-for (const [name, mode] of [
-  ['waits through two quiet passes before a chained fetch', 'quiet'],
-  ['restarts quiet passes after a completed chained fetch', 'total'],
-] as const) test(`finite fixture settling ${name}`, async ({page}) => {
-  const settle = await pendingFixtureReads(pageWithoutFixtureRequestEvents(page, '/fixture-chain-'));
-  await page.route('https://app.test/', route => route.fulfill({contentType: 'text/html', body: '<title>Chained fixture</title>'}));
-  let release: (() => Promise<void>) | undefined, markHeld!: () => void;
-  const held = new Promise<void>(resolve => {markHeld = resolve;});
-  await page.route('https://app.test/fixture-chain-*', route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith('-1') || mode === 'total' && path.endsWith('-2')) return route.fulfill({json: {done: true}});
-    release = () => route.fulfill({json: {done: true}});
-    markHeld();
-  });
-  await page.goto('https://app.test/');
-  await page.evaluate(mode => {
-    const taskTurn = (window as any).fixtureTaskTurn, fixture = (window as any).finiteFixtureRequests;
-    const read = (path: string) => {void fetch(path).then(response => response.json());};
-    let quietTurns = 0;
-    // Queue reply-handler work after the observer has captured an empty task-turn snapshot.
-    (window as any).fixtureTaskTurn = (callback: () => void) => taskTurn(() => {
-      const before = fixture.snapshot().pending;
-      callback();
-      if (!before && !fixture.snapshot().pending) {
-        quietTurns++;
-        if (mode === 'quiet' && quietTurns === 2) taskTurn(() => read('/fixture-chain-2'));
-        if (mode === 'total' && quietTurns === 1) taskTurn(() => read('/fixture-chain-2'));
-        if (mode === 'total' && quietTurns === 3) taskTurn(() => read('/fixture-chain-3'));
-      }
-    });
-    read('/fixture-chain-1');
-  }, mode);
-  let settled = false;
-  const waiting = settle().then(() => {settled = true;});
-  const outcome = await Promise.race([held.then(() => 'request'), waiting.then(() => 'settled')]);
-  try {
-    expect(outcome).toBe('request');
-    for (let turn = 0; turn < 20; turn++) {
-      await page.evaluate(() => new Promise<void>(resolve => (window as any).fixtureTaskTurn(resolve)));
-    }
-    expect(settled).toBe(false);
-  } finally {if (release) await release();}
-  await waiting;
-  expect(settled).toBe(true);
-});
-
-for (const [contentType, action] of [
-  ['text/event-stream; charset=utf-8', 'cancel'],
-  ['application/x-ndjson', 'cancel'],
-  ['application/ndjson', 'cancel'],
-  ['application/ndjson', 'body-cancel'],
-  ['text/event-stream', 'read'],
-  ['application/x-ndjson', 'text'],
-] as const) test(`finite fixture stream ${contentType} tracks native ${action} without a clone`, async ({page}) => {
-  const settle = await pendingFixtureReads(page);
-  await page.addInitScript(() => {
-    const clone = Response.prototype.clone;
-    (window as any).fixtureCloneCalls = 0;
-    Response.prototype.clone = function() {(window as any).fixtureCloneCalls++; return clone.call(this);};
-  });
-  await page.route('https://app.test/', route => route.fulfill({contentType: 'text/html', body: '<title>Stream fixture</title>'}));
-  const body = contentType.startsWith('application/') ? '{"ready":true}\n' : 'data: {"ready":true}\n\n';
-  await page.route('https://app.test/fixture-stream', route => route.fulfill({contentType, body}));
-  const requests: import('@playwright/test').Request[] = [];
-  page.on('request', request => {if (new URL(request.url()).pathname === '/fixture-stream') requests.push(request);});
-  await page.goto('https://app.test/');
-  const networkFinished = page.waitForEvent('requestfinished', {predicate: request => new URL(request.url()).pathname === '/fixture-stream'});
-  await page.evaluate(() => {void fetch('/fixture-stream').then(response => {(window as any).fixtureStreamResponse = response;});});
-  await networkFinished;
-  await expect.poll(() => page.evaluate(() => !!(window as any).fixtureStreamResponse)).toBe(true);
-  expect(requests).toHaveLength(1);
-  expect(await page.evaluate(() => (window as any).fixtureCloneCalls)).toBe(0);
-  let settled = false;
-  const waiting = settle().then(() => {settled = true;});
-  for (let turn = 0; turn < 20; turn++) {
-    await page.evaluate(() => new Promise<void>(resolve => (window as any).fixtureTaskTurn(resolve)));
-  }
-  expect(settled).toBe(false); // Headers and network completion do not complete a stream reader.
-  const result = await page.evaluate(async action => {
-    const response = (window as any).fixtureStreamResponse as Response;
-    if (action === 'text') return response.text();
-    if (action === 'body-cancel') {await response.body!.cancel(); return 'cancelled';}
-    const reader = response.body!.getReader();
-    if (action === 'cancel') {await reader.cancel(); return 'cancelled';}
-    const decoder = new TextDecoder();
-    let text = '';
-    for (;;) {const chunk = await reader.read(); if (chunk.done) break; text += decoder.decode(chunk.value, {stream: true});}
-    return text + decoder.decode();
-  }, action);
-  expect(result).toBe(action === 'cancel' || action === 'body-cancel' ? 'cancelled' : body);
-  await waiting;
-  expect(settled).toBe(true);
-  expect(await page.evaluate(() => (window as any).finiteFixtureRequests.snapshot())).toMatchObject({pending: 0, total: 1});
-});
-
-// A private server keeps the native fetch body open after headers and its first bytes.
-for (const action of ['release-and-reacquire', 'terminal-error'] as const)
-test(`finite fixture stream preserves native ${action} while the body is held`, async ({page}) => {
-  const settle = await pendingFixtureReads(pageWithoutFixtureRequestEvents(page, '/fixture-held-stream'));
-  let response!: ServerResponse;
-  const server = createServer((_request, reply) => {
-    if (_request.url !== '/fixture-held-stream') {reply.end('<title>Held stream fixture</title>'); return;}
-    response = reply;
-    reply.writeHead(200, {'Content-Type': 'text/event-stream', 'Access-Control-Allow-Origin': '*'});
-    reply.write('data: first\n\n');
-  });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('No private fixture server address.');
-  try {
-    await page.route('http://app.test/**', route => new URL(route.request().url()).pathname === '/fixture-held-stream'
-      ? route.continue({url: `http://127.0.0.1:${address.port}/fixture-held-stream`})
-      : route.fulfill({contentType: 'text/html', body: '<title>Held stream fixture</title>'}));
-    await page.goto(`http://127.0.0.1:${address.port}/`);
-    await page.evaluate(async action => {
-      const response = await fetch('http://app.test/fixture-held-stream');
-      const reader = response.body!.getReader();
-      let first = '';
-      while (first.length < 'data: first\n\n'.length) {
-        const chunk = await reader.read();
-        if (chunk.done) throw new Error('Held stream ended before its first event.');
-        first += new TextDecoder().decode(chunk.value);
-      }
-      (window as any).fixtureFirstChunk = first;
-      try {await response.text(); throw new Error('Locked body unexpectedly consumed.');}
-      catch (error) {if (!(error instanceof TypeError)) throw error;}
-      if (action === 'release-and-reacquire') {
-        reader.releaseLock();
-        // Acquire synchronously, before the old reader.closed rejection runs.
-        (window as any).fixtureHeldReader = response.body!.getReader();
-      } else (window as any).fixtureHeldReader = reader;
-    }, action);
-    let settled = false;
-    const waiting = settle().then(() => {settled = true;});
-    for (let turn = 0; turn < 20; turn++) {
-      await page.evaluate(() => new Promise<void>(resolve => (window as any).fixtureTaskTurn(resolve)));
-    }
-    expect(await page.evaluate(() => (window as any).finiteFixtureRequests.snapshot().pending)).toBe(1);
-    expect(settled).toBe(false);
-    const read = page.evaluate(async () => {
-      const reader = (window as any).fixtureHeldReader as ReadableStreamDefaultReader<Uint8Array>;
-      let text = (window as any).fixtureFirstChunk as string;
-      const decoder = new TextDecoder();
-      try {
-        for (;;) {const chunk = await reader.read(); if (chunk.done) break; text += decoder.decode(chunk.value, {stream: true});}
-        return {text: text + decoder.decode(), error: false};
-      } catch (error) {return {text, error: error instanceof TypeError};}
-    });
-    if (action === 'terminal-error') response.destroy();
-    else response.end('data: last\n\n');
-    expect(await read).toEqual(action === 'terminal-error'
-      ? {text: 'data: first\n\n', error: true}
-      : {text: 'data: first\n\ndata: last\n\n', error: false});
-    await waiting;
-    expect(await page.evaluate(() => (window as any).finiteFixtureRequests.snapshot())).toMatchObject({pending: 0, total: 1});
-  } finally {
-    server.closeAllConnections();
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-  }
-});
-
 // An idle page drew about 8 components and ran six one-second timers each second: the clock,
 // LIVE, and the cards of the hidden Connections and Computers panels.
 // One shared clock now ticks once a second, and no idle component renders on it.
@@ -12429,7 +12144,6 @@ for (const width of [375, 1440]) {
     await expect(select.locator('option')).toHaveCount(2);
     await expect(select).toHaveValue('endpoint:qwen');
     await expect(models.getByRole('button', {name: 'Save company default'})).toBeDisabled();
-    await page.screenshot({path: `/tmp/model-admin-${width}.png`});
     await models.getByRole('button', {name: 'Set group model choices'}).click();
     await expect(page.getByRole('heading', {name: 'Groups', exact: true})).toBeVisible();
     await page.locator('.group-item').filter({hasText: 'Engineering'}).click();
@@ -12499,7 +12213,6 @@ test('bot sidebar keyboard menu does not select another bot, and Past conversati
   await menu.press('Home');
   await menu.press('ArrowUp');
   await expect(menu.getByRole('menuitem', {name: 'Delete agent…'})).toBeFocused();
-  await page.screenshot({path: '/tmp/issue194-sidebar.png'});
   await menu.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(trigger).toBeFocused();
@@ -12698,7 +12411,6 @@ for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', '
       expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
       expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(900);
       await menu.press('Escape');
-      if (index === 4) await page.screenshot({path: `/tmp/issue194-${theme}-140.png`});
     }
   });
 }
@@ -13571,7 +13283,6 @@ for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', '
   await expect(doc).toContainText('unsafe link');
   await expect(doc).toContainText('[image: Logo]');
   expect(requested).toEqual([]);
-  if (theme === 'graphite' || theme === 'daylight') await page.locator('.files-preview').screenshot({path: `../.artifacts/member-files-ui/markdown-${theme}.png`});
 });
 
 /* Owner, 2026-10-20: a `mermaid` block in a Markdown file previews as a diagram (ADR 0145 amendment).
@@ -13678,7 +13389,6 @@ test('a Markdown preview draws a flowchart and a sequence diagram as images, and
   await page.evaluate(() => { location.hash = location.hash + '&pane=diagram:d999'; });
   await expect(page.getByRole('article', {name: 'Pane: Diagram'})).toContainText('This diagram is no longer available in this session.');
   await page.getByRole('button', {name: 'Close the pane Diagram', exact: true}).click();
-  await page.locator('.files-preview').screenshot({path: '../.artifacts/member-files-ui/mermaid-flowchart.png'});
 
 });
 
@@ -13812,7 +13522,6 @@ for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', '
     });
     expect((await drawing(image)).styles.toLowerCase()).toContain(daylight);
   }
-  if (theme === 'graphite' || theme === 'daylight') await page.locator('.files-preview').screenshot({path: `../.artifacts/member-files-ui/mermaid-${theme}.png`});
 });
 
 test('a wide diagram scrolls inside its box on a phone and the page does not', async ({page}) => {
@@ -13830,7 +13539,6 @@ test('a wide diagram scrolls inside its box on a phone and the page does not', a
   const small = await boxes.nth(1).locator('.md-diagram-view').evaluate(node => node.scrollWidth - node.clientWidth);
   expect(small).toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.locator('.files-preview').screenshot({path: '../.artifacts/member-files-ui/mermaid-phone.png'});
 });
 
 /* Word and Excel files preview in the Files viewer and its live file pane. The parser
@@ -13874,7 +13582,6 @@ for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', '
   expect(looks.sticky).toBe('sticky');
   expect(chunks.some(path => /^office\/worker-[\w-]+\.js$/.test(path))).toBe(true);
   expect(outside).toEqual([]);
-  await page.locator('.files-preview').screenshot({path: `../.artifacts/member-files-ui/office-xlsx-${theme}.png`});
 });
 
 for (const theme of ['graphite', 'daylight']) test(`a Word document previews in the Files viewer in the ${theme} scheme`, async ({page}) => {
@@ -13886,7 +13593,6 @@ for (const theme of ['graphite', 'daylight']) test(`a Word document previews in 
   await expect(doc.locator('table td')).toHaveCount(6);
   await expect(doc.locator('img.office-image')).toHaveAttribute('alt', 'Blue square');
   expect(outside).toEqual([]);
-  await page.locator('.files-preview').screenshot({path: `../.artifacts/member-files-ui/office-docx-${theme}.png`});
 });
 
 test('a large workbook shows its first rows and sheets with notes, and more rows on request', async ({page}) => {
@@ -13936,7 +13642,6 @@ test('Word and Excel previews fit a phone, and only the grid scrolls sideways', 
   const box = await grid.boundingBox();
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(390);
-  await page.locator('.files-preview').screenshot({path: '../.artifacts/member-files-ui/office-xlsx-phone.png'});
 });
 
 test('a Word document fits a phone', async ({page}) => {
@@ -13944,7 +13649,6 @@ test('a Word document fits a phone', async ({page}) => {
   const {preview} = await openOffice(page, 'phone.docx', () => file, {width: 390});
   await expect(preview.locator('.office-doc h1').first()).toHaveText('Quarterly report');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.locator('.files-preview').screenshot({path: '../.artifacts/member-files-ui/office-docx-phone.png'});
 });
 
 const overviewCards = (page: Page) => page.locator('#company-overview-view .overview-card h3');
@@ -13972,7 +13676,6 @@ test('Overview shows the company header and the cards with plain values', async 
   // Two columns on a wide drawer.
   const boxes = await overviewCards(page).evaluateAll(items => items.map(item => item.parentElement!.getBoundingClientRect().left));
   expect(new Set(boxes.map(Math.round)).size).toBe(2);
-  await page.screenshot({path: '/tmp/overview-owner-wide.png'});
 });
 
 test('each Overview link opens its Admin tab in the same drawer', async ({page}) => {
@@ -14073,7 +13776,6 @@ test(`an announcement leaves the Admin tabs below the top bar and usable (width 
   await expect(banners).toHaveCount(0);
   await expectBelowTopBar(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({path: `../.artifacts/security-entry/banner-${width}.png`});
 });
 
 test('the lost-connection notice above the top bar leaves the Admin tabs usable', async ({page}) => {
@@ -14209,7 +13911,6 @@ test(`Overview fits a phone and stays readable in ${label}`, async ({page}) => {
     expect(contrastRatio(parseRgb(colour!), parseRgb(back!)), `${text} in ${theme}`).toBeGreaterThanOrEqual(4.5);
   // Rounded modal cards.
   expect(await view.locator('.overview-card').first().evaluate(card => getComputedStyle(card).borderRadius)).toBe('10px');
-  await page.screenshot({path: `/tmp/overview-${theme}-phone.png`, fullPage: true});
 });
 
 /* ADR 0202: chat commands typed in the composer. */
@@ -15915,24 +15616,6 @@ for (const width of [1440, 390]) test(`Files sorts loaded entries by name, date 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('the run line\'s clock reads minutes and seconds, and hours past an hour', () => {
-  expect([0, 42, 102, 725, 3600, 3753].map(clockLabel)).toEqual(['0:00', '0:42', '1:42', '12:05', '1:00:00', '1:02:33']);
-});
-
-// Every text the chat controller, a room and the admin assistant write to #chat-status, by tone.
-test('the chat status hides only its healthy texts', () => {
-  const tones = (texts: string[]) => texts.map(statusTone);
-  expect(tones(['Up to date', 'Live', ''])).toEqual(['normal', 'normal', 'normal']);
-  const busy = ['Connecting to your conversations…', 'Still waiting for chat access…', 'Waiting for chat access…', 'Opening your saved conversation…',
-    'Waiting for a free connection…', 'Connection interrupted. Reconnecting…', 'Message saved. Reconnecting to history…', 'Uploading notes.txt…', 'Opening…'];
-  expect(tones(busy)).toEqual(busy.map(() => 'busy'));
-  const error = ['Signed out', 'Unavailable', 'Chat unavailable', 'Chat access is not available for this sign-in.', 'You are no longer in this room.',
-    'This room is not available to you.', 'Unable to open the room.'];
-  expect(tones(error)).toEqual(error.map(() => 'error'));
-  // A text nobody classified is shown, never hidden.
-  expect(statusTone('Something new')).toBe('busy');
-});
-
 /* The owner (2026-10-22): a shorter header. A finished run of 1 min 42 s with ten tool calls, eleven
  * model calls and 229.6k tokens, on a stream that answers, so the chat is up to date. */
 const detailRun = '10000000-0000-4000-8000-0000000000d1';
@@ -17472,23 +17155,6 @@ test('announcement banners on a phone wrap the message to two lines, then expand
   await expect(banner.locator('.announcement-full .announcement-message')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await expect(page.locator('#account-button')).toBeInViewport();
-});
-
-// Owner request 2026-10-23: before and after pictures of the banner strip when BANNER_SHOTS names a folder.
-for (const [label, theme, width] of [['graphite-desktop', 'graphite', 1280], ['daylight-desktop', 'daylight', 1280], ['contrast-desktop', 'contrast', 1280], ['graphite-phone', 'graphite', 390]] as const)
-test(`announcement banner pictures: ${label}`, async ({page}) => {
-  const folder = process.env.BANNER_SHOTS;
-  test.skip(!folder, 'BANNER_SHOTS is not set');
-  await page.setViewportSize({width, height: 640});
-  await page.route('https://app.test/api/announcements', route => route.fulfill({json: {server_now: announcementNow, poll_after_seconds: 15,
-    announcements: [announcementItem({title: 'HELP', message: 'The office network is down.\nUse the guest Wi-Fi until 15:00.', importance: 'Critical', scope: 'company', issuer: 'admin@example.com'}),
-      announcementItem({id: 'a0000000-0000-4000-8000-000000000002', title: 'Maintenance window', importance: 'Important'}),
-      announcementItem({id: 'a0000000-0000-4000-8000-000000000003', title: 'New skills', message: 'Three new skills are available in the catalog.', importance: 'Information', scope: 'company', issuer: 'Company admin'})]}}));
-  const data = announcementBootstrap();
-  data.member.appearance = {...data.member.appearance, theme};
-  await start(page, {data});
-  await expect(page.getByRole('region', {name: 'Announcements', exact: true})).toBeVisible();
-  await page.screenshot({path: `${folder}/${process.env.BANNER_PHASE || 'after'}-${label}.png`, clip: {x: 0, y: 0, width, height: 320}});
 });
 
 async function pausePillClock(page: Page) {

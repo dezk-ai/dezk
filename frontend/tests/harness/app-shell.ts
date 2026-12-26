@@ -717,3 +717,276 @@ export async function expectNoDesktop(page: Page) {
   })).toBe(true);
 }
 export const reads = (calls: VmCall[]) => calls.filter(call => call.operation === 'read').map(call => call.body);
+
+/* Shared helpers extracted from app.spec.ts (all existing exports above preserved unchanged). */
+import {test} from '@playwright/test';
+
+/** Abort unmatched app.test requests immediately so tests never stall waiting on DNS. */
+export function installAppTestAbort() {
+  test.beforeEach(async ({context}) => {
+    await context.route('https://app.test/**', route => route.abort('failed'));
+  });
+}
+
+/** Advance a paused clock in 1-second steps until `done` returns truthy or `limit` ms elapse. */
+export async function fastForwardUntil(page: Page, limit: number, done: () => Promise<boolean | undefined>) {
+  for (let passed = 0; passed < limit && !await done(); passed += 1000) await page.clock.fastForward(1000);
+}
+
+/** Advance the page clock in steps while letting timers and microtasks settle. */
+export async function runIdle(page: Page, ms: number, step = 500) {
+  for (let elapsed = 0; elapsed < ms; elapsed += step) await page.clock.runFor(Math.min(step, ms - elapsed));
+}
+
+/** Run the page clock in steps until `condition` holds. */
+export async function runUntil(page: Page, condition: () => Promise<boolean> | boolean, timeout = 20_000, step = 500) {
+  await expect.poll(async () => { await page.clock.runFor(step); return await condition(); }, {timeout, intervals: [50]}).toBe(true);
+}
+
+/** Toggle `document.hidden` / `document.visibilityState` and dispatch `visibilitychange`. */
+export async function setHidden(page: Page, hidden: boolean) {
+  await page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', {configurable: true, get: () => value});
+    Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => value ? 'hidden' : 'visible'});
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+}
+
+/** Reload the shell page and re-attach stylesheet/bundle scripts. */
+export async function reloadShell(page: Page) {
+  await page.reload();
+  await page.addStyleTag({content: asset('home.css')});
+  await page.addStyleTag({content: asset('appearance.css')});
+  await page.addScriptTag({content: asset('chat-assets/' + bundle)});
+  await page.addScriptTag({content: asset('app.js')});
+}
+
+/** Navigate through about:blank to `https://app.test/<hash>` and re-attach stylesheet/bundle scripts. */
+export async function reopen(page: Page, hash: string) {
+  await page.goto('about:blank');
+  await page.goto('https://app.test/' + hash);
+  await page.addStyleTag({content: asset('home.css')});
+  await page.addStyleTag({content: asset('appearance.css')});
+  await page.addScriptTag({content: asset('chat-assets/' + bundle)});
+  await page.addScriptTag({content: asset('app.js')});
+}
+
+/** Track finite app.test fixture reads (excluding stream_page) and return an async settle barrier. */
+export async function pendingFixtureReads(page: Page) {
+  await installFixtureTaskTurn(page);
+  await page.addInitScript(fixtureRequestObserver, {observe: [], finite: true});
+  const pending = new Set<import('@playwright/test').Request>(), seen = new Set<string>();
+  let requestTotal = 0;
+  const describe = (request: import('@playwright/test').Request) => `${request.method()} ${new URL(request.url()).pathname}`;
+  page.on('request', request => {
+    if (new URL(request.url()).hostname === 'app.test' && !request.url().includes('/stream_page')) {
+      pending.add(request);
+      requestTotal++;
+      seen.add(describe(request));
+    }
+  });
+  const done = (request: import('@playwright/test').Request) => { pending.delete(request); };
+  page.on('requestfinished', done);
+  page.on('requestfailed', done);
+  return async () => {
+    const maxPasses = 100, budget = 10_000, deadline = Date.now() + budget;
+    let previousTotal = requestTotal, previousPageTotal = -1, quietPasses = 0;
+    let pagePaths: unknown = [];
+    const details = () => `Fixture reads still open: ${[...pending].map(describe).join(', ')}\nFixture paths seen: ${[...seen].join(', ')}\nPage-side fixture paths: ${JSON.stringify(pagePaths)}`;
+    for (let pass = 0; pass < maxPasses && Date.now() < deadline; pass++) {
+      await expect.poll(async () => {
+        const state = await page.evaluate(() => {
+          const fixture = (window as any).finiteFixtureRequests;
+          if (!fixture) throw new Error('Finite fixture request observer is unavailable.');
+          return fixture.snapshot() as {pending: number; total: number; paths: [string, number][]};
+        });
+        pagePaths = state.paths;
+        return {network: pending.size, fetch: state.pending};
+      }, {timeout: Math.min(5_000, Math.max(1, deadline - Date.now()))}).toEqual({network: 0, fetch: 0}).catch(error => {
+        throw new Error(`${String(error)}\n${details()}`);
+      });
+      const state = await page.evaluate(() => new Promise<{pending: number; total: number; paths: [string, number][]}>(resolve => {
+        const fixture = (window as any).finiteFixtureRequests, taskTurn = (window as any).fixtureTaskTurn;
+        if (!fixture || typeof taskTurn !== 'function') throw new Error('Finite fixture request instrumentation is unavailable.');
+        taskTurn(() => resolve(fixture.snapshot()));
+      })).catch(error => { throw new Error(`${String(error)}\n${details()}`); });
+      pagePaths = state.paths;
+      if (Date.now() >= deadline) break;
+      quietPasses = !pending.size && !state.pending && requestTotal === previousTotal && state.total === previousPageTotal ? quietPasses + 1 : 0;
+      if (quietPasses === 2) return;
+      previousTotal = requestTotal;
+      previousPageTotal = state.total;
+    }
+    throw new Error(`Fixture reads did not settle within ${budget} ms or ${maxPasses} passes.\n${details()}`);
+  };
+}
+
+/** Switch the left rail to the Agents view if visible and not already active. */
+export async function showBots(page: Page) {
+  const bots = page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Agents', exact: true});
+  if (await shown(bots) && await bots.getAttribute('aria-pressed') !== 'true') await bots.click();
+}
+
+/** Open the Agent settings modal and select the requested section tab. */
+export async function openAgentSettings(page: Page, section: 'Edit agent' | 'Routines' | 'Skills' = 'Edit agent') {
+  const modal = page.locator('#agent-settings');
+  if (!await modal.isVisible()) {
+    const opener = page.locator('#agent-pill:visible, #chat-agent-settings:visible, #show-panel:visible').first();
+    await opener.waitFor({state: 'visible'});
+    await opener.click();
+    await expect(modal).toBeVisible();
+  }
+  const tab = modal.getByRole('tab', {name: new RegExp(`^${section}(?:,|$)`)});
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  return modal;
+}
+
+/** Open Account › Appearance settings. */
+export async function openAppearance(page: Page) {
+  await openAccount(page);
+  await page.locator('#account').getByText('Appearance', {exact: true}).first().click();
+  await expect(page.getByRole('button', {name: 'Larger text'})).toBeVisible();
+}
+
+/** Assert the collapsed left strip menu fits cleanly below the view buttons without overlapping icons. */
+export async function expectStripMenu(page: Page, where = '') {
+  await expect(page.locator('[data-rail-toggle="menu"]')).toBeHidden();
+  await expect(page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Rail menu'})).toBeHidden();
+  const strip = (await page.locator('.rail-strip').boundingBox())!, menu = (await page.locator('#rail-menu').boundingBox())!;
+  const views = await page.locator('.rail-strip-button').evaluateAll(buttons => Math.max(...buttons
+    .filter(button => button.checkVisibility()).map(button => button.getBoundingClientRect().bottom)));
+  expect(menu.y, where).toBeGreaterThanOrEqual(views);
+  expect(menu.y + menu.height, where).toBeLessThanOrEqual(strip.y + strip.height);
+  for (const link of await page.locator('#rail-menu .rail-link:visible').all()) {
+    await link.scrollIntoViewIfNeeded();
+    const box = (await link.boundingBox())!, frame = (await page.locator('#rail-menu').boundingBox())!;
+    expect(box.x, where).toBeGreaterThanOrEqual(strip.x);
+    expect(box.x + box.width, where).toBeLessThanOrEqual(strip.x + strip.width);
+    expect(box.y, where).toBeGreaterThanOrEqual(frame.y - 1);
+    expect(box.y + box.height, where).toBeLessThanOrEqual(frame.y + frame.height + 1);
+    await expect(link.locator('.rail-label')).toBeHidden();
+  }
+  let above = -Infinity;
+  for (const box of await page.locator('#rail-menu .rail-link:visible').evaluateAll(links => links.map(link => link.getBoundingClientRect().toJSON()))) {
+    expect(box.top, where).toBeGreaterThanOrEqual(above - 0.5);
+    above = box.bottom;
+  }
+}
+
+/** Open the rail search modal and return the search input locator. */
+export async function openRailSearch(page: Page) {
+  const box = page.getByRole('searchbox', {name: 'Search agents and rooms'});
+  if (!(await box.isVisible())) {
+    const view = await page.locator('#navigation-rail').getAttribute('data-view');
+    const name = view === 'rooms' ? 'Search rooms' : 'Search agents';
+    await page.getByRole('button', {name, exact: true}).click();
+    await expect(box).toBeVisible();
+  }
+  return box;
+}
+
+/** Bootstrap fixture with Simple interface mode enabled. */
+export function simpleBootstrap() {
+  const data = bootstrap();
+  Object.assign(data.member.appearance, {interface_mode: 'simple'});
+  return data;
+}
+
+/** Live stream fixture delivering a single turn then returning 503 so polls stay quiet. */
+export function quietLiveStream() {
+  let consumed = false;
+  const received = {turns: [{message: '00000000-0000-4000-8000-000000000002', cursor: 2,
+    run: '10000000-0000-4000-8000-000000000002', text: 'Live stream received', chunks: ['Stream acknowledged'],
+    state: 'completed', outcome: 'completed', actions: []}], next_before: null};
+  return {
+    chat: (action: string): ChatAnswer => action === 'stream_page' ? (consumed ? {status: 503} : {sse: received}) : undefined,
+    async waitForFrame(page: Page) {
+      await expect(page.getByText('Live stream received', {exact: true})).toBeVisible();
+      consumed = true;
+    },
+  };
+}
+
+export const offStatus = () => ({state: 'asleep', generation: null, upload: false, manage: false, skills: false, notes: false} as any);
+export const onStatus = {state: 'awake', generation: 3, upload: true, manage: true, skills: true, notes: true};
+export const COMPUTER_CLOCK_REQUESTS = ['/workspace/files/status', '/workspace/files/start', '/desktop/authorize'];
+export const PHONE = {width: 390, height: 800};
+
+export async function noSidewaysScroll(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(PHONE.width);
+}
+
+export async function tall(locator: ReturnType<Page['locator']>) {
+  for (const item of await locator.all()) if (await item.isVisible()) expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+}
+
+export async function boxesOf(elements: import('@playwright/test').Locator, count: number) {
+  await expect(elements).toHaveCount(count);
+  const boxes = [];
+  for (let index = 0; index < count; index++) {
+    const box = await elements.nth(index).boundingBox();
+    expect(box).not.toBeNull();
+    boxes.push(box!);
+  }
+  return boxes;
+}
+
+export async function pickModelSelect(page: Page, label: string, option: string | RegExp) {
+  await page.getByRole('button', {name: label}).click();
+  await page.getByRole('listbox', {name: label}).getByRole('option', {name: option}).click();
+}
+
+export async function pausePillClock(page: Page) {
+  await page.clock.install({time: new Date('2030-01-01T12:00:00Z')});
+  await page.clock.pauseAt(new Date('2030-01-01T12:00:01Z'));
+}
+
+export const stateTurns = () => {
+  const run = (n: number) => `10000000-0000-4000-8000-00000000000${n}`;
+  const message = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+  return [
+    {message: message(1), cursor: 1, run: run(1), text: 'Finished', chunks: ['Done.'], state: 'completed', outcome: 'completed', actions: []},
+    {message: message(2), cursor: 2, run: run(2), text: 'Broken', chunks: [], state: 'retired', outcome: 'incomplete', actions: []},
+    {message: message(3), cursor: 3, run: run(3), text: 'Working', chunks: [], state: 'admitted', outcome: 'incomplete',
+      actions: [{type: 'tool_call', round: 1, name: 'browser_navigate', origin: 'host-observed', text: '{}'}]},
+  ];
+};
+
+export async function countIdleWork(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as any, seen = new WeakMap<object, [unknown, unknown]>();
+    w.idleWork = {renders: {} as Record<string, number>, timers: 0};
+    const setTimer = window.setTimeout, setRepeat = window.setInterval;
+    const counted = (callback: unknown) => (...args: unknown[]) => { w.idleWork.timers++; if (typeof callback === 'function') callback(...args); };
+    (window as any).setTimeout = (callback: unknown, ms?: number, ...args: unknown[]) => setTimer(counted(callback), ms, ...args);
+    (window as any).setInterval = (callback: unknown, ms?: number, ...args: unknown[]) => setRepeat(counted(callback), ms, ...args);
+    const label = (fiber: any): string => {
+      for (let node = fiber.child; node; node = node.child) if (node.tag === 5) return node.memoizedProps.id || node.memoizedProps.className || node.type;
+      return 'none';
+    };
+    const walk = (fiber: any) => {
+      for (let node = fiber; node; node = node.sibling) {
+        if ([0, 1, 11, 14, 15].includes(node.tag)) {
+          const key = seen.has(node) || !node.alternate ? node : node.alternate;
+          const last = seen.get(key);
+          if (!last || last[0] !== node.memoizedProps || last[1] !== node.memoizedState) {
+            const name = label(node);
+            w.idleWork.renders[name] = (w.idleWork.renders[name] || 0) + 1;
+          }
+          seen.set(key, [node.memoizedProps, node.memoizedState]);
+        }
+        if (node.child) walk(node.child);
+      }
+    };
+    w.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {supportsFiber: true, renderers: new Map(), inject: () => 1, checkDCE() {},
+      onCommitFiberRoot(_id: number, root: any) { walk(root.current.child); }, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}};
+  });
+  return {
+    reset: () => page.evaluate(() => { (window as any).idleWork = {renders: {}, timers: 0}; }),
+    read: () => page.evaluate(() => {
+      const work = (window as any).idleWork as {renders: Record<string, number>; timers: number};
+      return {...work, total: Object.values(work.renders).reduce((sum, value) => sum + value, 0)};
+    }),
+  };
+}
