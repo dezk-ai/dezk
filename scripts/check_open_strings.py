@@ -98,10 +98,22 @@ def builds(root):
 OPEN_BUILD_CACHE_FILE = 'frontend/node_modules/.cache/agent-platform/open-strings-built.json'
 
 
+def _node_version():
+    try:
+        result = subprocess.run(['node', '--version'], capture_output=True, text=True, check=False)
+        return result.stdout.strip() if result.returncode == 0 else ''
+    except OSError:
+        return ''
+
+
 def _open_build_digest(root, copied_paths):
-    """Compute a SHA-256 digest over all shipped open build inputs and package-lock.json."""
+    """Compute a SHA-256 digest over all shipped open build inputs, lockfiles, this script, and Node version."""
     digest = hashlib.sha256()
-    digest.update(b'open-build-cache-v1\0')
+    digest.update(b'open-build-cache-v2\0')
+    digest.update(Path(__file__).read_bytes())
+    digest.update(b'\0node\0')
+    digest.update(_node_version().encode('utf-8'))
+    digest.update(b'\0')
     for rel in sorted(copied_paths):
         digest.update(rel.encode('utf-8'))
         digest.update(b'\0')
@@ -118,6 +130,11 @@ def _open_build_digest(root, copied_paths):
     return digest.hexdigest()
 
 
+def _use_open_build_cache():
+    """Never read or write the persisted build cache inside CI or shared runner caches."""
+    return not os.environ.get('CI') and not os.environ.get('GITLAB_CI') and os.environ.get('DEZK_OPEN_STRINGS_CACHE') != '0'
+
+
 def open_build(root, files):
     """Build every open bundle of ``npm run build`` from a scratch copy of the shipped ``frontend/`` files."""
     modules = root / 'frontend/node_modules'
@@ -127,16 +144,18 @@ def open_build(root, files):
               if (path.split('/')[0] == 'frontend' or path.startswith('tenancy/static/'))
               and 'node_modules' not in path.split('/') and 'chat-assets' not in path.split('/')
               and (root / path).is_file()]
-    digest = _open_build_digest(root, copied)
+    use_cache = _use_open_build_cache()
+    digest = _open_build_digest(root, copied) if use_cache else None
     cache_path = root / OPEN_BUILD_CACHE_FILE
-    try:
-        cached = json.loads(cache_path.read_text(encoding='utf-8'))
-        if (isinstance(cached, dict) and cached.get('digest') == digest
-                and isinstance(cached.get('bundles'), dict)
-                and all(isinstance(k, str) and isinstance(v, str) for k, v in cached['bundles'].items())):
-            return cached['bundles']
-    except (OSError, ValueError):
-        pass
+    if use_cache:
+        try:
+            cached = json.loads(cache_path.read_text(encoding='utf-8'))
+            if (isinstance(cached, dict) and cached.get('digest') == digest
+                    and isinstance(cached.get('bundles'), dict)
+                    and all(isinstance(k, str) and isinstance(v, str) for k, v in cached['bundles'].items())):
+                return cached['bundles']
+        except (OSError, ValueError):
+            pass
     with tempfile.TemporaryDirectory(prefix='open-strings-') as folder:
         scratch = Path(folder)
         for path in copied:
@@ -158,13 +177,17 @@ def open_build(root, files):
                 raise SystemExit(f'check_open_strings: the open build of {label} failed:\n'
                                  f'{result.stdout}{result.stderr}')
         result_bundles = built(scratch)
-    try:
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
+    if use_cache:
         tmp = cache_path.with_name(f'{cache_path.name}.tmp.{os.getpid()}')
-        tmp.write_text(json.dumps({'digest': digest, 'bundles': result_bundles}), encoding='utf-8')
-        os.replace(tmp, cache_path)
-    except OSError:
-        pass
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps({'digest': digest, 'bundles': result_bundles}), encoding='utf-8')
+            os.replace(tmp, cache_path)
+        except OSError:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     return result_bundles
 
 
