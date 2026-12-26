@@ -41,7 +41,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/chat-commands.spec.ts",
           "name": "chat commands: /new starts a new conversation, and a retried /new is only text"
         },
         {
