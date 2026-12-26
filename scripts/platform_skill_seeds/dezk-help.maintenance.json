@@ -26,7 +26,7 @@
           "name": "adding a bot confirms it, opens its chat and sets the model chosen for it"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/models-and-polling.spec.ts",
           "name": "the composer line names the model with its pill, and the agent pill toggles the panel with Edit bot"
         }
       ]

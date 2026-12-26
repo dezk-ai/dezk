@@ -1,24 +1,12 @@
-import {test, expect, firefox, Page, Route} from '@playwright/test';
-import {existsSync, readFileSync} from 'node:fs';
+import {test, expect, type Page} from '@playwright/test';
 import {resolve} from 'node:path';
-import {createHash} from 'node:crypto';
-import {createServer, ServerResponse} from 'node:http';
-import {execFileSync} from 'node:child_process';
-import {TABS} from '../src/route';
 import {ACCENTS, assignAccents, homeAccent} from '../src/bot-accents';
 import {offered} from './harness/security-shell';
-import {FINE_HOVER_QUERY} from '../src/media-queries';
-import {SHORT_WINDOW} from '../src/rail-sections';
-import {budgetWorkbook, corruptFile, DOCX_TYPE, largeWorkbook, normalDocx, workbook, XLSX_TYPE} from './office-fixtures';
-import {root, bundle, asset, conversation, bot, shown, bootstrap, type ChatAnswer, start, openAccount, sizedPeopleFixture, modelPicker, botModels,
-  accountData, startAccount, networkFixture, type OverviewRole, OVERVIEW_ROLES, overviewData, overviewHash, pausedRequestClock,
-  installFixtureTaskTurn, fixtureRequestObserver, observeFixtureRequests, settleFixtureRequests, stepRequestClock, routineId, adminRoutine,
-  routineListing, assistantRoutinesView, shot, suggested, speakerColours, SCHEME_SURFACES, SCHEME_BACKGROUND, SCHEMES, cssRgb, adminBot, adminChat,
-  type ControlAnswer, startAssistantBots, openRecovery, slowRecovery, startMenu, menuNames, type MenuRole, roomsFixture,
-  openRoom, showRooms, callId, assistantEvent, signed, resultOf, failedOf, offeredWithout, vmEntry, vmRevision, type VmCall, vmFiles, lists, starts,
-  watchDesktopStarts, expectNoDesktop, reads, pendingFixtureReads, openAgentSettings, openAppearance, simpleBootstrap} from './harness/app-shell';
+import {root, bundle, asset, conversation, bot, shown, bootstrap, type ChatAnswer, start, openAccount, sizedPeopleFixture, modelPicker, botModels, accountData, startAccount, observeFixtureRequests, settleFixtureRequests, stepRequestClock, SCHEME_SURFACES, SCHEME_BACKGROUND, SCHEMES, cssRgb, signed, openRoom, roomsFixture, vmEntry, vmFiles, lists, starts, reads, reloadShell, showBots, openAgentSettings, openAppearance, openRailSearch, simpleBootstrap, quietLiveStream, pickModelSelect, pausePillClock, stateTurns, installAppTestAbort} from './harness/app-shell';
 import {parseRgb, luminance, contrastRatio, deltaE, elementContrast as contrast, channelsOf as channels} from './harness/a11y-colors';
-import {type FakeSkill, skillText, routeSkills, DRAFT, learnChat, typeAndSend, failedTurn, COMMAND_COUNT} from './harness/skills-shell';
+import {DRAFT, typeAndSend, failedTurn} from './harness/skills-shell';
+
+installAppTestAbort();
 
 for (const slowHistory of [false, true]) test(`issue 243: submit to another agent while the first is active${slowHistory ? ' with a pending history read' : ''}`, async ({page}) => {
   const beta = '30000000-0000-4000-8000-000000000002';
@@ -72,26 +60,6 @@ for (const slowHistory of [false, true]) test(`issue 243: submit to another agen
   } finally { releaseHistory(); }
 });
 
-/* A poll schedules its next read when the running read completes, and the first read can still run
- * when a test advances the clock. Advance in one-second steps, at most `limit` ms in all, until `done`. */
-async function fastForwardUntil(page: Page, limit: number, done: () => Promise<boolean | undefined>) {
-  for (let passed = 0; passed < limit && !await done(); passed += 1000) await page.clock.fastForward(1000);
-}
-/* Product owner (2026-10-19): on a wide screen the Bots view shows bots only, so a room is chosen in the Rooms view. */
-async function showBots(page: Page) {
-  const bots = page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Agents', exact: true});
-  if (await shown(bots) && await bots.getAttribute('aria-pressed') !== 'true') await bots.click();
-}
-
-/* A fixture path that no page route answers fails at once as a network error. Before, it went to
- * the real network and waited for a DNS answer for app.test, which can take seconds on a loaded
- * runner, so a settle of fixture reads timed out on it. The page sees the same failed fetch.
- * A context route runs only after every page route has passed the request on. It applies to
- * every case in this file on purpose: no case needs the real network for app.test. */
-test.beforeEach(async ({context}) => {
-  await context.route('https://app.test/**', route => route.abort('failed'));
-});
-
 test('the standalone shell renders the page from the bootstrap and opens the saved conversation', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const data = bootstrap();
@@ -137,67 +105,6 @@ test('the standalone shell renders the page from the bootstrap and opens the sav
   expect(errors).toEqual([]);
 });
 
-test('status pills name the published apps and open the Shared page', async ({page}) => {
-  // The owner (2026-11-02): a narrow header hides the reach summary, so this check uses a wide window.
-  await page.setViewportSize({width: 1680, height: 900});
-  const later = new Date(Date.now() + 20 * 86400_000).toISOString();
-  await page.route('https://app.test/account/apps/api/', route => route.fulfill({json: {allowed: true, share_allowed: true, pending: [],
-    active: [{id: 'a1', name: 'Notes', port: 8080, command: 'python3 app.py', cwd: 'notes', bot, link: 'https://x.test/', created_at: later},
-      {id: 'a3', name: 'Mine', port: 8082, command: 'python3 app.py', cwd: 'mine', bot, link: 'https://app.test/#pane=app:a3', created_at: later, visibility: 'private'},
-      {id: 'a2', name: 'Roster', port: 8081, command: 'python3 app.py', cwd: 'roster', bot, link: 'https://app.test/#pane=app:a2', created_at: later, visibility: 'company'}],
-    stopped: []}}));
-  await start(page);
-  // The owner (2026-11-02): several reach pills fold into one summary; it opens them as a list.
-  const reach = page.locator('#status-pills .status-pill.reach');
-  // docs/editions.md: the open edition shows the published apps only; an extension adds its own pills.
-  await expect(reach).toHaveText('◎ 1 public app · 1 members-only app · 1 app only you can open ▾');
-  await reach.click();
-  const pills = page.locator('#status-reach-list .status-pill');
-  await expect(pills).toHaveText([/Notes · public/, /Mine · only you/, /Roster · members only/]);
-  // A published app must not inherit the full-screen `.app` layout.
-  const layout = await page.locator('#status-pills').evaluate(element => ({
-    pillsHeight: element.getBoundingClientRect().height,
-    chatHeight: document.querySelector('#bots')!.getBoundingClientRect().height,
-  }));
-  expect(layout.pillsHeight).toBeLessThan(80);
-  expect(layout.chatHeight).toBeGreaterThan(200);
-  // A published app opens the Shared page, where shared apps are managed.
-  await pills.last().click();
-  await expect(page.locator('#apps')).toBeVisible();
-  await expect(page.locator('#apps').getByRole('listitem', {name: 'Roster', exact: true})).toBeVisible();
-});
-
-test('a running turn adds activity pills for the browser and connectors', async ({page}) => {
-  await page.route('https://app.test/account/apps/api/', route => route.fulfill({json: {allowed: true, share_allowed: true, pending: [], active: [], stopped: []}}));
-  await start(page);
-  // The owner (2026-11-03): the pills share the notices line above the composer with the connection notice.
-  await expect(page.locator('.chat-notices .chat-notice')).toBeVisible();
-  // The initial completed history clears activity; finish that render before the synthetic event.
-  await expect(page.locator('#chat-history .chat-answer')).toHaveText('Answer 1');
-  await expect(page.locator('#status-pills')).toBeHidden();
-  await page.evaluate(() => document.dispatchEvent(new CustomEvent('platform-turn-activity', {detail: ['browser', 'computer', 'bogus']})));
-  // docs/editions.md: a kind that no pill feed gives shows no pill.
-  await expect(page.locator('#status-pills .status-pill.activity')).toHaveText(['● Using the browser']);
-  // The pills sit in the notices bar directly above the composer on a wide screen.
-  const [pills, composer] = await Promise.all(['#status-pills', '#chat-composer'].map(name => page.locator(name).boundingBox()));
-  expect(pills!.y + pills!.height).toBeLessThanOrEqual(composer!.y + 2);
-  await page.evaluate(() => document.dispatchEvent(new CustomEvent('platform-turn-activity', {detail: []})));
-  await expect(page.locator('#status-pills')).toBeHidden();
-});
-
-test('no status pills when nothing is shared or the sources cannot be read', async ({page}) => {
-  await page.route('https://app.test/account/apps/api/', route => route.fulfill({json: {allowed: true, share_allowed: true, pending: [], active: [], stopped: []}}));
-  await start(page);
-  // The owner (2026-11-03): the notices line shows the connection notice and no pill.
-  await expect(page.locator('.chat-notices .chat-notice')).toBeVisible();
-  await expect(page.locator('#status-pills')).toBeHidden();
-  // The published apps cannot be read.
-  await page.route('https://app.test/account/apps/api/', route => route.fulfill({status: 503, json: {}}));
-  await start(page);
-  await expect(page.locator('.chat-notices .chat-notice')).toBeVisible();
-  await expect(page.locator('#status-pills')).toBeHidden();
-});
-
 test('the account rail shows an email only once when it is also the display name', async ({page}) => {
   const data = bootstrap();
   data.member.display_name = 'ALICE@EXAMPLE.COM';
@@ -236,12 +143,12 @@ test('appearance saves the colours without replacing the conversation viewport, 
   await start(page, {data});
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');
 });
-// The text of each visible button, tab and disclosure whose own box cuts off or spills its content.
-// A name that ends in an ellipsis on purpose is not counted.
+
 const clipped = (page: Page) => page.evaluate(() => [...document.querySelectorAll('button, [role=tab], summary')]
   .filter(element => (element as HTMLElement).offsetParent !== null && getComputedStyle(element).textOverflow !== 'ellipsis'
     && (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1))
   .map(element => (element.textContent || element.getAttribute('aria-label') || '').trim().slice(0, 40)));
+
 const rootSize = (page: Page) => page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
 
 test('text size and font style work from the keyboard and apply without a reload', async ({page}) => {
@@ -425,127 +332,6 @@ test('a directly opened Admin tab remains visible on a phone', async ({page}) =>
   await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('Security');
   await expect(page.locator('#settings .page-centered-tabs .tab.active')).toBeInViewport();
   expect(await page.locator('#settings .page-centered-tabs').evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
-});
-
-test('a confirmed server outage shows a page-wide warning and clears after recovery', async ({page}) => {
-  const data = bootstrap();
-  (data.shell as any).mcp_write_approvals = {list: '/approval-list', decide: '/approval-decide', forget: '/approval-forget', mark_read: '/approval-mark-read'};
-  let probeStatus = 503;
-  const requests = await start(page, {data, serviceProbeStatus: () => probeStatus, chat: action => action === 'history_page'
-    ? {json: {turns: [{message: '00000000-0000-4000-8000-000000000001', cursor: 1,
-      run: '10000000-0000-4000-8000-000000000001', text: 'Please try this', chunks: [],
-      state: 'retired', outcome: 'incomplete', actions: []},
-    // An approval belongs to a turn that runs; the retired turn above offers Retry.
-    {message: '00000000-0000-4000-8000-000000000002', cursor: 2, run: '10000000-0000-4000-8000-000000000002',
-      text: 'Send the mail', chunks: [], state: 'admitted', outcome: 'incomplete', actions: []}], next_before: null}} : undefined});
-  await expect(page.locator('#write-approvals-status')).toHaveText('Approvals are temporarily unavailable.');
-  await expect(page.locator('#service-disconnected')).toContainText('Server connection lost.');
-  const send = page.getByRole('button', {name: 'Send', exact: true});
-  const retry = page.getByRole('button', {name: 'Retry', exact: true});
-  await expect(retry).toBeDisabled();
-  // The turn that waits for approval runs, so Stop is where Send was; offline, it is disabled too.
-  await expect(page.locator('#stop-chat')).toBeDisabled();
-  await page.locator('#chat-agent-settings').click();
-  await expect(page.locator('#agent-settings').getByRole('button', {name: 'New conversation'})).toBeDisabled();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('#agent-settings')).toBeHidden();
-  const draft = page.getByRole('textbox', {name: 'Message', exact: true});
-  await draft.fill('Keep this draft');
-  await expect(send).toBeDisabled();
-  await draft.press('Enter');
-  expect(requests).not.toContain('submit');
-  await expect(draft).toHaveValue('Keep this draft');
-  await page.route('https://app.test/approval-list', route => route.fulfill({json: {proposals: [{
-    nonce: 'waiting-approval', revision: 1, conversation, run: '10000000-0000-4000-8000-000000000002',
-    state: 'waiting', expires_at: Date.now() / 1000 + 60, can_remember: false,
-    payload: {connector: 'GitHub', tool: 'create_issue', arguments: {title: 'Example'}}, destination: {connector: 'GitHub', origin: 'https://mcp.example.test'},
-  }], rules: []}}));
-  const approve = page.getByRole('button', {name: 'Approve', exact: true});
-  await expect(approve).toBeDisabled();
-  const geometry = await page.evaluate(() => ({
-    bannerBottom: document.getElementById('service-disconnected')!.getBoundingClientRect().bottom,
-    topBar: document.getElementById('console-top')!.getBoundingClientRect(),
-    appTop: document.getElementById('app')!.getBoundingClientRect().top,
-    appBottom: document.getElementById('app')!.getBoundingClientRect().bottom,
-  }));
-  // The owner (2026-11-03): the warning, then the application, filling the window; the rail footer sits at its foot.
-  expect(geometry.appTop).toBe(geometry.bannerBottom);
-  expect(geometry.topBar.bottom).toBe(page.viewportSize()!.height);
-  expect(geometry.topBar.left).toBe(0);
-  await expect(page.locator('#live-indicator')).toHaveText('Offline');
-  expect(geometry.appBottom).toBe(page.viewportSize()!.height);
-  probeStatus = 200;
-  await page.getByRole('button', {name: 'Retry now'}).click();
-  await expect(page.locator('#service-disconnected')).toHaveCount(0);
-  await expect(page.locator('#live-indicator')).toHaveCount(0);
-  await expect(send).toBeEnabled();
-  await expect(retry).toBeEnabled();
-  await expect(approve).toBeEnabled();
-  await expect(draft).toHaveValue('Keep this draft');
-});
-
-test('an approvals-only error does not claim that the whole service is down', async ({page}) => {
-  const data = bootstrap();
-  (data.shell as any).mcp_write_approvals = {list: '/approval-list', decide: '/approval-decide', forget: '/approval-forget', mark_read: '/approval-mark-read'};
-  const requests = await start(page, {data});
-  await expect(page.locator('#write-approvals-status')).toHaveText('Approvals are temporarily unavailable.');
-  await expect.poll(() => requests.filter(item => item === 'service-health').length).toBeGreaterThan(0);
-  expect(requests.filter(item => item === 'bootstrap')).toHaveLength(1);
-  await expect(page.locator('#service-disconnected')).toHaveCount(0);
-  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEnabled();
-});
-
-test('service reachability keeps an ended sign-in reachable without rebuilding the page', async ({page}) => {
-  const data = bootstrap();
-  (data.shell as any).mcp_write_approvals = {list: '/approval-list', decide: '/approval-decide', forget: '/approval-forget', mark_read: '/approval-mark-read'};
-  const requests = await start(page, {data, serviceProbeStatus: () => 401});
-  await expect.poll(() => requests.filter(item => item === 'service-health').length).toBeGreaterThan(0);
-  await expect(page.locator('#write-approvals-status')).toHaveText('Approvals are temporarily unavailable.');
-  await expect(page.locator('#service-disconnected')).toHaveCount(0);
-  expect(requests.filter(item => item === 'bootstrap')).toHaveLength(1);
-});
-
-for (const failure of ['network', 'timeout'])
-test(`service reachability reports a real ${failure} failure and clears after recovery`, async ({page}) => {
-  let healthy = false;
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => release = resolve);
-  const data = bootstrap();
-  (data.shell as any).mcp_write_approvals = {list: '/approval-list', decide: '/approval-decide', forget: '/approval-forget', mark_read: '/approval-mark-read'};
-  try {
-    await start(page, {data, serviceProbe: async route => {
-      if (healthy) return route.fulfill({status: 204, body: ''});
-      if (failure === 'network') return route.abort('failed');
-      await gate;
-      await route.fulfill({status: 204, body: ''}).catch(() => {});
-    }});
-    await expect(page.locator('#service-disconnected')).toContainText('Server connection lost.', {timeout: 8000});
-    await expect(page.getByRole('button', {name: 'Send', exact: true})).toBeDisabled();
-    await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Keep this draft during recovery');
-    healthy = true; release();
-    await expect(page.locator('#service-disconnected')).toHaveCount(0, {timeout: 8000});
-    await expect(page.getByRole('button', {name: 'Send', exact: true})).toBeEnabled();
-  } finally { release(); }
-});
-
-test('service reachability uses successful headers even if an unused response body is canceled', async ({page}) => {
-  await page.addInitScript(() => {
-    const original = window.fetch;
-    window.fetch = async (...args) => {
-      const response = await original(...args);
-      if (String(args[0]) !== '/api/service-health') return response;
-      return new Response(new ReadableStream({start(controller) {
-        controller.error(new DOMException('Synthetic body cancellation after headers.', 'AbortError'));
-      }}), {status: 200});
-    };
-  });
-  const data = bootstrap();
-  (data.shell as any).mcp_write_approvals = {list: '/approval-list', decide: '/approval-decide', forget: '/approval-forget', mark_read: '/approval-mark-read'};
-  const requests = await start(page, {data});
-  await expect.poll(() => requests.filter(item => item === 'service-health').length).toBeGreaterThan(0);
-  await expect(page.locator('#write-approvals-status')).toHaveText('Approvals are temporarily unavailable.');
-  await expect(page.locator('#service-disconnected')).toHaveCount(0);
-  expect(requests.filter(item => item === 'bootstrap')).toHaveLength(1);
 });
 
 test('every scheme keeps chat and bot navigation in the viewport', async ({page}) => {
@@ -775,18 +561,21 @@ test('a reconnect alert names its connection and opens Connections', async ({pag
   expect(read).toEqual(['40000000-0000-4000-8000-000000000041']);
 });
 
-// Conversation pointers are filed per signed-in membership (2026-09-25).
 const scopeA = 'a'.repeat(24), scopeB = 'b'.repeat(24);
+
 const saved = '20000000-0000-4000-8000-0000000000aa', foreign = '20000000-0000-4000-8000-0000000000bb';
 
 const rememberedBotId = '30000000-0000-4000-8000-000000000002';
+
 const rememberedBotChat = '20000000-0000-4000-8000-0000000000d1';
+
 async function reenterLastBotApp(page: Page, refresh = false) {
   if (refresh) await page.reload(); else await page.goto('https://app.test/');
   await page.addStyleTag({content: asset('home.css')});
   await page.addScriptTag({content: asset('chat-assets/' + bundle)});
   await page.addScriptTag({content: asset('app.js')});
 }
+
 function lastBotFixture(options: {scope?: () => string | undefined; beta?: () => string;
     bots?: () => any[]; conversations?: (body: any) => ChatAnswer} = {}) {
   return (action: string, body: any): ChatAnswer => {
@@ -1071,8 +860,8 @@ test('choosing a bot while a saved conversation is retried ends the start-up tri
   await expect(page.locator('#chat-status')).not.toHaveText('Opening your saved conversation…');
 });
 
-// ADR 0106: the member's own conversations from the server.
 const older = '20000000-0000-4000-8000-0000000000c1', newest = '20000000-0000-4000-8000-0000000000c2';
+
 const listed = [
   {conversation: newest, bot, turns: 3, updated: Math.floor(Date.now() / 1000) - 120, title: 'Plan the offsite'},
   {conversation: older, bot, turns: 1, updated: Math.floor(Date.now() / 1000) - 3 * 86400, title: 'What is a microVM?'},
@@ -1198,501 +987,6 @@ test('the previous conversation list is absent after a new context is created', 
   await expect(page.locator('#chat-recent')).toHaveCount(0);
 });
 
-test("The Shared page lists apps, pages and files as cards that preview, open, approve, label, copy, and stop", async ({page, context}) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: 'https://app.test'});
-  await start(page);
-  const link = 'https://app.test/00000000-0000-4000-8000-00000000000a/AbCdEfGhIjKlMnOpQrStUv/';
-  const pending = {id: '00000000-0000-4000-8000-0000000000b1', name: 'Notes demo', port: 8080, command: 'python3 app.py', cwd: 'apps/notes', bot,
-    created_at: new Date().toISOString()};
-  let snapshot: any = {schema: 1, allowed: true, share_allowed: true, pending: [pending], active: [], stopped: [],
-    company: [{id: '00000000-0000-4000-8000-0000000000a2', name: 'Sign-up sheet', owner: 'Ann Lee', mine: false}]};
-  const posts: string[] = [];
-  await page.route('https://app.test/account/apps/api/**', async route => {
-    const url = new URL(route.request().url());
-    if (url.pathname === '/account/apps/api/') return route.fulfill({json: snapshot});
-    const action = url.pathname.split('/').at(-2)!;
-    const sent = route.request().postDataJSON();
-    posts.push(action + ':' + sent.id + (sent.visibility ? ':' + sent.visibility : ''));
-    expect(route.request().headers()['x-csrftoken']).toBeTruthy();
-    if (action === 'approve') snapshot = {...snapshot, pending: [], active: [{...pending, id: '00000000-0000-4000-8000-0000000000c1', link, visibility: 'public'}]};
-    if (action === 'visibility') snapshot = {...snapshot, active: [{...snapshot.active[0], visibility: sent.visibility}]};
-    if (action === 'pause') snapshot = {...snapshot, active: [], paused: [{...snapshot.active[0], paused_at: new Date().toISOString()}]};
-    if (action === 'resume') snapshot = {...snapshot, active: [snapshot.paused[0]], paused: []};
-    if (action === 'stop') snapshot = {...snapshot, active: [], stopped: [{id: '00000000-0000-4000-8000-0000000000c1', name: 'Notes demo', bot,
-      port: 8080, reason: 'Stopped by you', stopped_at: new Date().toISOString()}]};
-    return route.fulfill({json: {notice: 'Done.', error: '', snapshot}});
-  });
-  // The member's shared file and a colleague's members-only page; a file card previews its own copy.
-  const vendors = '00000000-0000-4000-8000-0000000000d1';
-  const vendorsShare = {id: vendors, title: 'Vendors', kind: 'file', state: 'active', link: 'https://app.test/p/VeNdOrS/', created_at: new Date().toISOString(),
-    stopped_reason: '', visibility: 'public', path: 'out/vendors.md', follows: true, updated_at: new Date().toISOString(), waiting_at: new Date().toISOString(), bot};
-  await page.route('https://app.test/pages/published/api/', route => route.fulfill({json: {allowed: true, pages: [vendorsShare],
-    company: [{id: '00000000-0000-4000-8000-0000000000d2', title: 'Roster', owner: 'Ann Lee', mine: false}]}}));
-  await page.route(`https://app.test/pages/published/api/${vendors}/*`, route => {
-    posts.push(new URL(route.request().url()).pathname.split('/').at(-1) + ':' + vendors);
-    return route.fulfill({json: {pages: [{...vendorsShare, waiting_at: ''}]}});
-  });
-  await page.route('https://app.test/pages/company/*', route => route.request().url().endsWith(vendors)
-    ? route.fulfill({json: {title: 'Vendors', visibility: 'company', file: {name: 'vendors.md', type: 'text/markdown', size: 20,
-      url: `/pages/company/${vendors}/file`}}}) : route.fulfill({status: 404, body: ''}));
-  await page.route('https://app.test/pages/company/*/file', route => route.fulfill({body: '# Vendor list\n',
-    headers: {'Content-Type': 'application/octet-stream', 'X-File-Type': 'text/markdown'}}));
-  await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
-  await page.locator('#apps-button').click();
-  const panel = page.locator('#apps');
-  await expect(panel).toBeVisible();
-  expect(page.url()).toContain('drawer=apps');
-  await expect(page.locator('#computers').getByText('Notes demo')).toHaveCount(0);
-  const card = (name: string) => panel.getByRole('listitem', {name, exact: true});
-  await expect(card('Vendors').locator('.shared-preview h1')).toHaveText('Vendor list');
-  await expect(card('Vendors').getByRole('img', {name: 'Anyone with the link'})).toBeVisible();
-  // Tabs: a colleague's share is under Shared with you, the member's own under Yours.
-  await panel.getByRole('tab', {name: 'Shared with you'}).click();
-  await expect(panel.locator('.shared-card')).toHaveText([/Sign-up sheet.*from Ann Lee/, /Roster.*from Ann Lee/]);
-  await panel.getByRole('tab', {name: 'Yours'}).click();
-  await expect(panel.locator('.shared-card')).toHaveCount(1);
-  await panel.getByRole('tab', {name: 'All'}).click();
-  // Owner, 2026-11-11: the member's items under the agent that made them, in its accent;
-  // a colleague's items under that person, with no agent colour.
-  await expect(panel.locator('.shared-section-title')).toHaveText(['Assistant (1)', 'From Ann Lee (2)']);
-  await expect(panel.getByRole('region', {name: 'Assistant'})).toHaveAttribute('data-accent', /^(olive|green|indigo|violet|rose)$/);
-  await expect(panel.getByRole('region', {name: 'Assistant'}).locator('.shared-card')).toHaveText([/Vendors/]);
-  await expect(panel.getByRole('region', {name: 'From Ann Lee'})).not.toHaveAttribute('data-accent', /.+/);
-  // Owner, 2026-11-11: a new version of a link for anyone waits until the member publishes it.
-  const waiting = panel.getByRole('region', {name: 'Waiting for your approval'});
-  await expect(waiting).toContainText('Your agent showed a new version of out/vendors.md');
-  await waiting.getByRole('button', {name: 'Publish it'}).click();
-  await expect(waiting).not.toContainText('New version');
-  // A waiting app is approved from the notice; For company members by default, public where allowed.
-  await expect(waiting).toContainText('Built by Assistant');
-  await expect(waiting).toContainText('python3 app.py');
-  await expect(waiting.getByRole('radio', {name: /^Company members, inside Dezk/})).toBeChecked();
-  await waiting.getByRole('radio', {name: /Anyone with the link/}).check();
-  await waiting.getByRole('button', {name: 'Share'}).click();
-  await expect(waiting).toHaveCount(0);
-  await expect(card('Notes demo').getByRole('img', {name: 'Anyone with the link'})).toBeVisible();
-  // Manage holds the link actions: copy, a new tab for a public link, who can open it, a new link, and stop.
-  const manage = card('Notes demo').locator('summary');
-  await manage.click();
-  const menu = card('Notes demo').locator('.shared-menu-body');
-  // The menu stays inside its card, so a narrow card beside the rail does not push it off the page.
-  await page.setViewportSize({width: 900, height: 900});
-  const [cardBox, menuBox] = [(await card('Notes demo').boundingBox())!, (await menu.boundingBox())!];
-  expect(menuBox.x).toBeGreaterThanOrEqual(cardBox.x - 1);
-  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
-  await expect(menu).toContainText('python3 app.py');
-  await menu.getByRole('button', {name: 'Copy link'}).click();
-  await expect(menu.getByRole('button', {name: 'Copied'})).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
-  await expect(menu.getByRole('link', {name: 'Open in new tab'})).toBeVisible();
-  await expect(menu.getByRole('button', {name: 'Get a new link'})).toBeVisible();
-  // The choice is the server's answer: it shows once the change is saved.
-  await menu.getByRole('radio', {name: 'Company members'}).click();
-  await expect(card('Notes demo').getByRole('img', {name: 'Company members'})).toBeVisible();
-  await expect(card('Notes demo').getByRole('link', {name: 'Open in new tab'})).toHaveCount(0);
-  // Owner, 2026-11-12: Pause keeps the card and its setup; Resume brings it back at the same link.
-  await card('Notes demo').getByRole('button', {name: 'Pause'}).click();
-  await expect(card('Notes demo')).toContainText('paused');
-  if (!await card('Notes demo').getByRole('button', {name: 'Resume'}).isVisible()) await card('Notes demo').locator('summary').click();
-  await card('Notes demo').getByRole('button', {name: 'Resume'}).click();
-  await expect(card('Notes demo')).toContainText('shared');
-  if (!await card('Notes demo').getByRole('button', {name: 'Stop sharing'}).isVisible()) await card('Notes demo').locator('summary').click();
-  await card('Notes demo').getByRole('button', {name: 'Stop sharing'}).click();
-  await expect(card('Notes demo')).toHaveCount(0);
-  await panel.getByRole('button', {name: 'Show stopped (1)'}).click();
-  await expect(card('Notes demo')).toContainText('Stopped by you');
-  expect(posts).toEqual(['publish-version:' + vendors, 'approve:' + pending.id + ':public', 'visibility:00000000-0000-4000-8000-0000000000c1:company',
-    'pause:00000000-0000-4000-8000-0000000000c1', 'resume:00000000-0000-4000-8000-0000000000c1', 'stop:00000000-0000-4000-8000-0000000000c1']);
-  // A card's title opens it beside the chat and leaves the page.
-  await panel.getByRole('button', {name: 'Vendors', exact: true}).click();
-  await expect(panel).toBeHidden();
-  await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toContain(`pane=page:${vendors}`);
-  // A member whose group does not share apps runs an app for themself, with no audience to choose.
-  snapshot = {...snapshot, share_allowed: false, pending: [pending], active: [], stopped: []};
-  await page.locator('#apps-button').click();
-  await expect(panel).toContainText('Only you can open it. Your group does not share apps with others.');
-  await expect(panel.getByRole('radio')).toHaveCount(0);
-  await panel.getByRole('button', {name: 'Run it for me'}).click();
-  await expect.poll(() => posts.at(-1)).toBe('approve:' + pending.id + ':private');
-  await card('Notes demo').locator('summary').click();
-  await expect(card('Notes demo').getByRole('radio')).toHaveCount(0);
-});
-
-/** ADR 0288: an app page served with the edge's real headers probes what its script can reach. */
-async function probeAppPolicy(page: Page) {
-  const tenant = '00000000-0000-4000-8000-00000000000a', own = `/${tenant}/AbCdEfGhIjKlMnOpQrStUv/`, other = `/${tenant}/AbCdEfGhIjKlMnOpQrStU/`;
-  const sent = JSON.parse(execFileSync(resolve(root, '.venv/bin/python'),
-    [resolve(root, 'frontend/tests/harness/app_policy_headers.py'), 'app.test', tenant, 'AbCdEfGhIjKlMnOpQrStUv'], {encoding: 'utf8'}));
-  const reached: string[] = [];
-  const probe = `<script>
-const fetched = u => fetch(u).then(r => r.ok ? 'open' : 'refused', () => 'blocked');
-const loaded = u => new Promise(done => { const s = document.createElement('script'); s.src = u; s.onload = () => done('open');
-  s.onerror = () => done('blocked'); document.head.append(s); });
-// A socket has no server here, so the browser's own policy event tells a refused one from a failed one.
-let refused = 0;
-document.addEventListener('securitypolicyviolation', e => { if (e.effectiveDirective === 'connect-src') refused++; });
-const socket = u => new Promise(done => { const before = refused, settle = () => setTimeout(() => done(refused > before ? 'blocked' : 'open'), 100);
-  try { const w = new WebSocket(u); w.onerror = w.onclose = settle; setTimeout(settle, 3000); } catch { done('blocked'); } });
-Promise.all([fetched('./api/state'), fetched('${other}api/state'), fetched('/account/apps/api/'), fetched('https://evil.test/x'),
-  loaded('./own.js'), loaded('https://evil.test/x.js')])
-  .then(async found => { for (const u of ['wss://app.test${own}ws', 'wss://app.test${other}ws']) found.push(await socket(u));
-    document.body.dataset.found = found.join(' '); });
-</script>`;
-  await page.route('https://app.test/**', route => {
-    const path = new URL(route.request().url()).pathname;
-    reached.push(path);
-    if (path === '/probe') return route.fulfill({contentType: 'text/html', body: `<iframe sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads" src="${own}"></iframe>`});
-    if (path === own) return route.fulfill({contentType: 'text/html', headers: sent.document, body: '<body>' + probe});
-    if (path === own + 'own.js') return route.fulfill({contentType: 'text/javascript', headers: sent.api, body: '1'});
-    return route.fulfill({json: {}, headers: {...sent.api, 'Access-Control-Allow-Origin': '*'}});
-  });
-  await page.route('https://evil.test/**', route => { reached.push('evil'); return route.fulfill({body: '1', headers: {'Access-Control-Allow-Origin': '*'}}); });
-  await page.goto('https://app.test/probe');
-  await expect(page.frameLocator('iframe').locator('body')).toHaveAttribute('data-found',
-    'open blocked blocked blocked open blocked open blocked');
-  expect(reached.filter(path => ![`/probe`, own, own + 'api/state', own + 'own.js'].includes(path) && !path.endsWith('/.dezk/csp-report'))).toEqual([]);
-  await page.close();
-}
-
-test('A published app opens in a sandboxed pane named by its record, follows a new link, and says when it stops', async ({page}) => {
-  await page.setViewportSize({width: 1400, height: 900});
-  const tenant = '00000000-0000-4000-8000-00000000000a';
-  const first = `https://app.test/${tenant}/AbCdEfGhIjKlMnOpQrStUv/`, second = `https://app.test/${tenant}/ZyXwVuTsRqPoNmLkJiHgFe/`;
-  const app = {id: '00000000-0000-4000-8000-0000000000c1', name: 'Notes demo', port: 8080, command: 'python3 app.py', cwd: 'apps/notes', bot,
-    request: '00000000-0000-4000-8000-0000000000b1', created_at: new Date().toISOString()};
-  let snapshot: any = {schema: 1, allowed: true, share_allowed: true, pending: [], active: [{...app, link: first}], stopped: []};
-  await page.route('https://app.test/account/apps/api/', route => route.fulfill({json: snapshot}));
-  await start(page);
-  const framed: {url: string; dest: string | undefined}[] = [];
-  let held: Promise<void> | undefined;
-  await page.route(`https://app.test/${tenant}/**`, async route => {
-    framed.push({url: route.request().url(), dest: route.request().headers()['sec-fetch-dest']});
-    await held;
-    // The app records the pane's dezk-theme message.
-    // The app's button asks its agent through the pane.
-    return route.fulfill({contentType: 'text/html', body: '<h1>Notes app</h1><button id="ask" onclick="parent.postMessage({type: \'dezk-ask\','
-      + ' text: \'Prepare me for the 10:00 review.\'}, \'*\')">Ask</button><script>addEventListener("message", e => {'
-      + ' if (e.data && e.data.type === "dezk-theme") { document.body.dataset.scheme = e.data.scheme;'
-      + ' document.body.dataset.bg = e.data.tokens["--pk-bg"] || ""; } });</script>'});
-  });
-  // The left bar counts the apps each agent runs, and its list opens one beside the chat.
-  const count = page.locator(`#bot-list [data-bot="${bot}"]`).locator('xpath=..').locator('.bot-apps-toggle');
-  await expect(count).toHaveText('▣ 1');
-  await expect(count).toHaveAttribute('aria-expanded', 'false');
-  // Owner, 2026-11-07: the chat header shows the shown agent's apps too, and opens them as a menu.
-  const headerApps = page.locator('.agent-float .agent-apps-chip');
-  await expect(headerApps).toHaveText('▣ 1 app');
-  await headerApps.click();
-  await expect(page.getByRole('menu', {name: /^Apps by /}).getByRole('menuitem', {name: 'Notes demo', exact: true})).toBeFocused();
-  // Each app in the menu has its own Stop; an app that others can open asks first.
-  await page.getByRole('menu', {name: /^Apps by /}).getByRole('menuitem', {name: 'Stop Notes demo', exact: true}).click();
-  await expect(page.getByRole('menu', {name: /^Apps by /}).getByRole('menuitem', {name: 'Stop Notes demo for everyone who has it open'}))
-    .toHaveText('Stop for everyone?');
-  await page.keyboard.press('Escape');
-  await expect(headerApps).toBeFocused();
-  await page.locator('#apps-button').click();
-  await page.locator('#apps').getByRole('button', {name: 'Notes demo', exact: true}).click();
-  const pane = page.getByRole('article', {name: 'Pane: Notes demo'});
-  await expect(pane).toHaveCount(1);
-  // Owner, 2026-11-14: beside panes the agent float holds the same count, and the header stays hidden.
-  await expect(page.locator('.agent-float .agent-apps-chip')).toBeVisible();
-  await expect(page.locator('.chat-head')).toBeHidden();
-  // A pane folds the rail; with the pane closed, the rail opens the app again.
-  await pane.getByRole('button', {name: 'Close the pane Notes demo'}).click();
-  await expect(pane).toHaveCount(0);
-  // Collapsing the rail hides the bot list down to the icon strip; expanding brings the bot apps control back.
-  await page.keyboard.press('Control+\\');
-  await expect(count).toBeHidden();
-  await page.keyboard.press('Control+\\');
-  await expect(count).toBeVisible();
-  await count.click();
-  await page.getByRole('list', {name: /^Apps by /}).getByRole('button', {name: 'Notes demo'}).click();
-  await expect(pane).toHaveCount(1);
-  const frame = pane.locator('iframe.pane-app-frame');
-  await expect(frame).toHaveAttribute('src', first);
-  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads');
-  await expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
-  await expect(pane.frameLocator('iframe').locator('h1')).toHaveText('Notes app');
-  // Owner, 2026-11-11: the pane sends Dezk's colours when the app loads and again when the theme changes.
-  const appBody = pane.frameLocator('iframe').locator('body');
-  await expect(appBody).toHaveAttribute('data-bg', /\S/);
-  await expect(appBody).toHaveAttribute('data-scheme', /^(light|dark)$/);
-  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'daylight'));
-  await expect(appBody).toHaveAttribute('data-scheme', 'light');
-  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dusk'));
-  await expect(appBody).toHaveAttribute('data-scheme', 'dark');
-  // Owner, 2026-11-12: an app asks its agent through a card that Dezk draws. Only the frame's own
-  // window can ask; Edit puts the text in the message box and sends nothing, Cancel removes the card.
-  const askCard = pane.getByRole('group', {name: 'Notes demo asks your agent'});
-  await page.evaluate(() => window.postMessage({type: 'dezk-ask', text: 'Not from the app.'}, '*'));
-  await pane.frameLocator('iframe').getByRole('button', {name: 'Ask'}).click();
-  await expect(askCard).toContainText('Prepare me for the 10:00 review.');
-  await expect(askCard).not.toContainText('Not from the app.');
-  await askCard.getByRole('button', {name: 'Cancel'}).click();
-  await expect(askCard).toHaveCount(0);
-  await page.waitForTimeout(1100);
-  await pane.frameLocator('iframe').getByRole('button', {name: 'Ask'}).click();
-  await askCard.getByRole('button', {name: 'Edit'}).click();
-  await expect(askCard).toHaveCount(0);
-  await expect(page.locator('#chat-composer textarea')).toHaveValue('Prepare me for the 10:00 review.');
-  await page.locator('#chat-composer textarea').fill('');
-  // The frame is an opaque origin: the console's storage and DOM are out of its reach.
-  expect(await pane.frameLocator('iframe').locator('h1').evaluate(() => {
-    try { return String(window.parent.document.title); } catch { return 'blocked'; }
-  })).toBe('blocked');
-  // The page address names the record, never the link's secret part.
-  expect(decodeURIComponent(page.url())).toContain('pane=app:' + app.id);
-  expect(page.url()).not.toContain('AbCdEfGhIjKlMnOpQrStUv');
-  await expect(pane.getByRole('link', {name: 'Open in new tab'})).toHaveAttribute('href', first);
-  const waiting = pane.getByText('Waiting for the app. If its computer is asleep, this can take up to 30 seconds.');
-  await expect(waiting).toHaveCount(0);
-  const loads = framed.length;
-  // While the edge holds the request for a waking computer, the pane says so, then the app replaces the message.
-  let wake = () => {};
-  held = new Promise(resolve => { wake = resolve; });
-  await pane.getByRole('button', {name: 'Reload'}).click();
-  await expect.poll(() => framed.length).toBe(loads + 1);
-  await expect(waiting).toBeVisible();
-  wake();
-  held = undefined;
-  await expect(pane.frameLocator('iframe').locator('h1')).toHaveText('Notes app');
-  await expect(waiting).toHaveCount(0);
-  // A paused app says so in its pane and offers Resume; once resumed, the same link loads again.
-  snapshot = {...snapshot, active: [], paused: [{...app, link: first, paused_at: new Date().toISOString()}]};
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(pane).toContainText('Notes demo is paused. Its link opens nothing until you resume it.');
-  await expect(pane.getByRole('button', {name: 'Resume'})).toBeVisible();
-  snapshot = {...snapshot, active: [{...app, link: first}], paused: []};
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(pane.locator('iframe.pane-app-frame')).toHaveAttribute('src', first);
-  // Replace link: the pane moves to the successor of the same request.
-  snapshot = {...snapshot, active: [{...app, id: '00000000-0000-4000-8000-0000000000c2', link: second}],
-    stopped: [{id: app.id, name: app.name, port: 8080, bot, request: app.request, reason: 'Link replaced', stopped_at: new Date().toISOString()}]};
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(frame).toHaveAttribute('src', second);
-  expect(decodeURIComponent(page.url())).toContain('pane=app:00000000-0000-4000-8000-0000000000c2');
-  // The owner (2026-11-07): the member shares an own app from its pane header, as in Computers.
-  // Owner, 2026-11-07: Share opens a dialog; each of the member's groups shows its member count,
-  // so a group such as DEFAULT is not read as the whole company, and several groups each get view or edit.
-  const sales = '00000000-0000-4000-8000-0000000000d1', defaults = '00000000-0000-4000-8000-0000000000d2';
-  snapshot = {...snapshot, groups: [{id: sales, name: 'Sales', members: 4}, {id: defaults, name: 'DEFAULT', members: 1}]};
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  // The owner (2026-11-12): Share is an icon named Share; its title says who can open the app.
-  const share = pane.getByRole('button', {name: 'Share'});
-  // A share is to view or to edit; an app shared before that has full access.
-  await expect(share.locator('svg.control-icon')).toHaveCount(1);
-  await expect(share).toHaveAttribute('title', 'Share. Anyone with the link can edit this app.');
-  await expect(pane.locator('.pane-head').getByRole('button', {name: 'Copy link'})).toHaveCount(0);
-  await share.click();
-  const dialog = page.getByRole('dialog', {name: 'Share Notes demo'});
-  await expect(dialog.getByRole('radio', {name: 'Anyone with the link'})).toBeChecked();
-  await dialog.getByRole('radio', {name: 'Company members, inside Dezk'}).check();
-  await expect(dialog.locator('.share-row-name')).toHaveText(['Everyone in your company', 'Sales · 4 members', 'DEFAULT · 1 member']);
-  await expect(dialog.getByRole('button', {name: 'Save'})).toBeDisabled();
-  await dialog.getByRole('checkbox', {name: /^Sales/}).check();
-  await dialog.getByRole('checkbox', {name: /^DEFAULT/}).check();
-  await dialog.getByLabel('DEFAULT: access').selectOption('edit');
-  const shares: unknown[] = [];
-  await page.route('https://app.test/account/apps/api/visibility/', route => {
-    shares.push(route.request().postDataJSON());
-    snapshot = {...snapshot, active: [{...snapshot.active[0], visibility: 'company', access: 'edit',
-      shares: [{group: sales, name: 'Sales', access: 'view'}, {group: defaults, name: 'DEFAULT', access: 'edit'}],
-      link: 'https://app.test/#pane=app:00000000-0000-4000-8000-0000000000c2'}]};
-    return route.fulfill({json: {notice: 'Notes demo: shared.', error: '', snapshot}});
-  });
-  await dialog.getByRole('button', {name: 'Save'}).click();
-  await expect.poll(() => shares).toEqual([{id: '00000000-0000-4000-8000-0000000000c2', visibility: 'company',
-    shares: [{group: sales, access: 'view'}, {group: defaults, access: 'edit'}]}]);
-  await expect(dialog).toBeHidden();
-  await expect(share).toHaveAttribute('title', 'Share. Members of Sales can view; Members of DEFAULT can edit.');
-  // Opened again, the dialog shows the current shares.
-  await share.click();
-  await expect(dialog.getByRole('checkbox', {name: /^Sales/})).toBeChecked();
-  await expect(dialog.getByLabel('DEFAULT: access')).toHaveValue('edit');
-  await expect(dialog.getByRole('checkbox', {name: 'Everyone in your company'})).not.toBeChecked();
-  // A colleague opens a members-only app from its Dezk link, so the dialog copies that link.
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await dialog.getByRole('button', {name: 'Copy link'}).click();
-  await expect(dialog.getByRole('button', {name: 'Copied'})).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://app.test/#pane=app:00000000-0000-4000-8000-0000000000c2');
-  await dialog.getByRole('button', {name: 'Cancel'}).click();
-  await expect(dialog).toBeHidden();
-  // The owner stops the app from its pane; a shared app asks first, and the answer's list
-  // shows the pane stopped at once. Stopped: no frame, a plain state, and the chat stays.
-  const stops: unknown[] = [];
-  await page.route('https://app.test/account/apps/api/stop/', route => {
-    stops.push(route.request().postDataJSON());
-    snapshot = {...snapshot, active: [], stopped: [{id: '00000000-0000-4000-8000-0000000000c2', name: app.name, port: 8080, bot,
-      request: app.request, reason: 'Stopped by you', stopped_at: new Date().toISOString()}, ...snapshot.stopped]};
-    return route.fulfill({json: {notice: 'Notes demo is stopped.', error: '', snapshot}});
-  });
-  await pane.getByRole('button', {name: 'Stop app'}).click();
-  await expect(pane.getByText('Stop Notes demo? People who have it open lose it.')).toBeVisible();
-  expect(stops).toEqual([]);
-  await pane.getByRole('group', {name: 'Stop Notes demo'}).getByRole('button', {name: 'Stop app'}).click();
-  await expect(pane).toContainText('Notes demo is not running: Stopped by you.');
-  expect(stops).toEqual([{id: '00000000-0000-4000-8000-0000000000c2'}]);
-  await expect(pane.locator('iframe')).toHaveCount(0);
-  await expect(page.locator('#bots')).toBeVisible();
-  await expect(count).toHaveCount(0);
-  // ADR 0288: with the edge's own headers, an app's script reaches only its own path, in Chromium and Firefox.
-  await probeAppPolicy(await page.context().newPage());
-  if (process.env.CI || existsSync(firefox.executablePath())) {
-    const other = await firefox.launch();
-    try { await probeAppPolicy(await other.newPage()); } finally { await other.close(); }
-  }
-});
-
-test("An app pane for an id the member does not own shows no app until a colleague's members-only app opens through a visit", async ({page}) => {
-  await page.setViewportSize({width: 1400, height: 900});
-  await page.emulateMedia({colorScheme: 'dark'});
-  await page.route('https://app.test/account/apps/api/', route => route.fulfill({json: {schema: 1, allowed: true, share_allowed: true, pending: [], active: [
-    {id: '00000000-0000-4000-8000-0000000000c1', name: 'Mine', port: 8080, command: 'x', cwd: '', bot: '', request: null,
-      link: 'https://app.test/t/AbCdEfGhIjKlMnOpQrStUv/', created_at: new Date().toISOString()}], stopped: []}}));
-  await start(page, {hash: '#conversation=20000000-0000-4000-8000-000000000001&pane=app%3A00000000-0000-4000-8000-0000000000ff'});
-  const pane = page.getByRole('article', {name: 'Pane: App'});
-  await expect(pane).toContainText('This app is not available.');
-  await expect(pane.locator('iframe')).toHaveCount(0);
-  // A colleague's members-only app is in the company list; the pane asks for a visit and
-  // loads the app under it, with no new-tab link.
-  await page.route('https://app.test/account/apps/api/', route => route.fulfill({json: {schema: 1, allowed: true, share_allowed: true, pending: [], active: [],
-    stopped: [], company: [{id: '00000000-0000-4000-8000-0000000000fe', name: 'Sign-up sheet', owner: 'Ann Lee', mine: false}]}}));
-  const visits: unknown[] = [];
-  const path = '/00000000-0000-4000-8000-00000000000a/ZyXwVuTsRqPoNmLkJiHgFe/~VisitVisitVisitVisit1/';
-  await page.route('https://app.test/apps/visit', route => {
-    visits.push(route.request().postDataJSON());
-    expect(route.request().headers()['x-csrftoken']).toBeTruthy();
-    return route.fulfill({json: {path, expires_at: Math.floor(Date.now() / 1000) + 3600, name: 'Sign-up sheet'}});
-  });
-  await page.route('https://app.test/00000000-0000-4000-8000-00000000000a/**', route =>
-    route.fulfill({contentType: 'text/html', body: '<meta name="color-scheme" content="light dark"><h1>Sign up</h1>'}));
-  // A pane opened after a refresh finds the new app at once: it does not wait for the next one.
-  await page.evaluate(() => { location.hash = 'conversation=20000000-0000-4000-8000-000000000001&pane=app%3A00000000-0000-4000-8000-0000000000fe'; });
-  const shared = page.getByRole('article', {name: 'Pane: Sign-up sheet'});
-  await expect(shared.locator('iframe.pane-app-frame')).toHaveAttribute('src', path);
-  await expect(shared.frameLocator('iframe').locator('h1')).toHaveText('Sign up');
-  // The frame adds no white backdrop, so a page that follows the colour scheme is not white on white.
-  await expect(shared.frameLocator('iframe').locator('h1')).toHaveCSS('color', 'rgb(255, 255, 255)');
-  await expect(shared.locator('iframe')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  // The owner (2026-11-07): the reach is a short label in the pane's one header row; its title says the rest.
-  const reach = shared.locator('.pane-head .pane-app-reach');
-  await expect(reach).toContainText('Shared by Ann Lee');
-  await expect(reach).toHaveAttribute('title', 'Shared by Ann Lee. You can edit this app; it learns who opens it.');
-  const head = (await shared.locator('.pane-head').boundingBox())!, view = (await shared.locator('iframe').boundingBox())!;
-  expect(view.y - (head.y + head.height)).toBeLessThan(4);
-  await expect(shared.getByRole('link', {name: 'Open in new tab'})).toHaveCount(0);
-  expect(visits).toEqual([{id: '00000000-0000-4000-8000-0000000000fe'}]);
-  // Beside a pane the rail folds to the icon strip; closing the pane reveals the colleague's app in the rail.
-  const railApp = page.locator('#shared-apps').getByRole('button', {name: 'Sign-up sheet, Shared by Ann Lee'});
-  await expect(railApp).toBeHidden();
-  await page.evaluate(() => { location.hash = 'conversation=20000000-0000-4000-8000-000000000001'; });
-  await expect(railApp).toBeVisible();
-  await expect(railApp).toHaveAttribute('title', 'Sign-up sheet · Shared by Ann Lee');
-  await expect(railApp.locator('.shared-app-text')).toBeVisible();
-  await railApp.click();
-  await expect(shared.frameLocator('iframe').locator('h1')).toHaveText('Sign up');
-  // The owner (2026-11-12): the member's own public app opens through the member's own visit, so it lets its owner edit.
-  await page.route('https://app.test/account/apps/api/', route => route.fulfill({json: {schema: 1, allowed: true, share_allowed: true, pending: [],
-    active: [{id: '00000000-0000-4000-8000-0000000000fd', name: 'Plans', port: 8080, command: 'x', cwd: '', bot: '', request: null,
-      visibility: 'public', access: 'view', link: 'https://app.test/00000000-0000-4000-8000-00000000000a/PlAnPlAnPlAnPlAnPlAnPl/',
-      created_at: new Date().toISOString()}], stopped: [], company: []}}));
-  await page.evaluate(() => { location.hash = 'conversation=20000000-0000-4000-8000-000000000001&pane=app%3A00000000-0000-4000-8000-0000000000fd'; });
-  await expect(page.getByRole('article', {name: 'Pane: Plans'}).locator('iframe.pane-app-frame')).toHaveAttribute('src', path);
-  // A frame does not break across pages, so a printed app fits one page under its title, with no blank page.
-  await page.setViewportSize({width: 1600, height: 1500});
-  await page.evaluate(() => { window.print = () => {}; });
-  await page.getByRole('article', {name: 'Pane: Plans'}).getByRole('button', {name: 'Print or save as PDF'}).click();
-  const printed = (await page.pdf({margin: {top: '0.4in', bottom: '0.4in'}})).toString('latin1');
-  expect(printed.match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
-  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
-  await page.setViewportSize({width: 1400, height: 900});
-  expect(visits.at(-1)).toEqual({id: '00000000-0000-4000-8000-0000000000fd'});
-  // A colleague's members-only page opens in a pane from the server's copy; another page does not exist.
-  // A share that follows its file has a version and a check address.
-  const shareVersions: Record<string, string | null> = {e1: 'p1', e3: 'f1'};
-  let planText = '# Q4 plan\n\n<b>bold</b>\n';
-  const check = (id: string) => ({version: shareVersions[id]!, check: `/pages/company/00000000-0000-4000-8000-0000000000${id}/version`});
-  await page.route('https://app.test/pages/company/*', route => route.request().url().endsWith('0000000000e1')
-    ? route.fulfill({json: {title: 'Roster', ...check('e1'), page: {page: 1, title: 'Roster', source: 'export default () => null;',
-      module: 'export default function P(){return null}', data: {}, runtime: 1}}})
-    // ADR 0280: a colleague's shared file opens with the chat's renderers, from the link's own file address.
-    : route.request().url().endsWith('0000000000e3') ? route.fulfill({json: {title: 'Q4 plan', file: {name: 'plan.md',
-      type: 'text/markdown', size: 18, url: '/pages/company/00000000-0000-4000-8000-0000000000e3/file', ...check('e3')}}})
-    : route.fulfill({status: 404, body: ''}));
-  await page.route('https://app.test/pages/company/*/file', route => route.fulfill({body: planText,
-    headers: {'Content-Type': 'application/octet-stream', 'X-File-Type': 'text/markdown'}}));
-  await page.route('https://app.test/pages/company/*/version', route => {
-    const version = shareVersions[route.request().url().split('/').at(-2)!.slice(-2)];
-    return version ? route.fulfill({json: {version, size: planText.length}}) : route.fulfill({status: 404, body: ''});
-  });
-  await page.clock.install();
-  // The pane head shows the share's title once it is read, not "Page". The answer is held until the pane is drawn.
-  let release = () => {};
-  const held = new Promise<void>(resolve => { release = resolve; });
-  await page.route('https://app.test/pages/company/00000000-0000-4000-8000-0000000000e1', async route => { await held; return route.fallback(); });
-  await page.evaluate(() => { location.hash = 'pane=page:00000000-0000-4000-8000-0000000000e1&pane=page:00000000-0000-4000-8000-0000000000e2'; });
-  await expect(page.getByRole('article', {name: 'Pane: Page'})).toHaveCount(2);
-  release();
-  await expect(page.locator('iframe.page-frame[title="Roster"]')).toHaveCount(1);
-  await expect(page.getByRole('article', {name: 'Pane: Roster'})).toBeVisible();
-  await expect(page.getByRole('article', {name: 'Pane: Roster'}).getByText('Members of your company can open it, inside Dezk.')).toBeVisible();
-  await expect(page.getByRole('article', {name: 'Pane: Roster'}).getByRole('button', {name: 'Export PDF'})).toBeVisible();
-  await expect(page.getByText('This page is not available. It was stopped, or it is not shared in your company.')).toBeVisible();
-  await page.evaluate(() => { location.hash = 'pane=page:00000000-0000-4000-8000-0000000000e3'; });
-  const sharedFile = page.getByRole('article', {name: /^Pane:/}).filter({has: page.getByRole('region', {name: 'File Q4 plan'})});
-  await expect(sharedFile.getByText('Members of your company can open it, inside Dezk.')).toBeVisible();
-  await expect(sharedFile.locator('.md-doc h1')).toHaveText('Q4 plan');
-  await expect(sharedFile.locator('.md-doc b')).toHaveCount(0);
-  await expect(sharedFile.getByRole('button', {name: 'Share', exact: true})).toHaveCount(0);
-  // Print shows only this pane, in the light theme, and restores the page after the dialog closes.
-  await page.evaluate(() => { document.documentElement.dataset.theme = 'dusk'; window.print = () => {
-    const html = document.documentElement;
-    Object.assign(window, {printed: {printing: html.classList.contains('printing-pane'), theme: html.dataset.theme,
-      pane: document.querySelector('.print-pane')?.getAttribute('aria-label'), held: document.querySelectorAll('.print-path #panes, #panes.print-path').length}});
-    window.dispatchEvent(new Event('afterprint'));
-  }; });
-  await sharedFile.getByRole('button', {name: 'Print or save as PDF'}).click();
-  expect(await page.evaluate(() => (window as unknown as {printed: object}).printed)).toEqual(
-    {printing: true, theme: 'daylight', pane: await sharedFile.getAttribute('aria-label'), held: 1});
-  await expect(page.locator('html.printing-pane, .print-pane, .print-path')).toHaveCount(0);
-  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('dusk');
-  // A shared file is for reading: no Source view.
-  await expect(sharedFile.getByRole('group', {name: 'View'})).toHaveCount(0);
-  await expect(sharedFile.getByRole('button', {name: 'Hide'})).toHaveCount(0);
-  // An open following share asks for its version every 30 seconds; a file redraws in place.
-  planText = '# Q4 plan v2\n';
-  shareVersions.e3 = 'f2';
-  await page.clock.fastForward(30_000);
-  await expect(sharedFile.locator('.md-doc h1')).toHaveText('Q4 plan v2');
-  await expect(sharedFile.getByRole('status').filter({hasText: 'Updated to the newest version.'})).toBeVisible();
-  shareVersions.e3 = null;
-  await page.clock.fastForward(30_000);
-  await expect(page.getByRole('status').filter({hasText: 'This file is no longer shared.'})).toBeVisible();
-  // A page says that it was updated; Reload shows the new version, so a running page does not reset by itself.
-  await page.evaluate(() => { location.hash = 'pane=page:00000000-0000-4000-8000-0000000000e1'; });
-  await expect(page.locator('iframe.page-frame[title="Roster"]')).toHaveCount(1);
-  shareVersions.e1 = 'p2';
-  await page.clock.fastForward(30_000);
-  await page.getByRole('status').filter({hasText: 'This page was updated.'}).getByRole('button', {name: 'Reload'}).click();
-  await expect(page.getByText('This page was updated.')).toHaveCount(0);
-  await expect(page.locator('iframe.page-frame[title="Roster"]')).toHaveCount(1);
-  // A colleague's shared deck shows the slides that the member's computer made from it, read from its slides address.
-  const deckShare = '/pages/company/00000000-0000-4000-8000-0000000000e4';
-  const slideReads: string[] = [];
-  await page.route(`https://app.test${deckShare}`, route => route.fulfill({json: {title: 'Q4 deck', file: {name: 'q4.pptx',
-    type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', size: 24, url: deckShare + '/file',
-    slides: deckShare + '/slides', slides_size: 15}}}));
-  await page.route(`https://app.test${deckShare}/slides`, route => { slideReads.push(route.request().url());
-    return route.fulfill({body: '%PDF-1.4\n%%EOF', headers: {'Content-Type': 'application/octet-stream', 'X-File-Type': 'application/pdf'}}); });
-  await page.evaluate(() => { location.hash = 'pane=page:00000000-0000-4000-8000-0000000000e4'; });
-  const slidesCard = page.getByRole('region', {name: 'File Slides of Q4 deck'});
-  await expect(slidesCard).toContainText('PDF');
-  await expect(page.getByRole('region', {name: 'File Q4 deck'})).toBeVisible();
-  await slidesCard.getByRole('button', {name: 'Download'}).click();
-  await expect.poll(() => slideReads.length).toBe(1);
-});
-
-// The size chooser names each size without a price.
 test('the size chooser shows each size without a price and what a change does', async ({page}) => {
   await start(page, {data: sizedPeopleFixture('daylight'), hash: '#drawer=settings&tab=people'});
   const defaults = page.locator('#company-computer-size');
@@ -1716,77 +1010,6 @@ test('the size chooser shows each size without a price and what a change does', 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-for (const mode of ['full', 'simple']) test(`an app.publish request stays visible and usable in ${mode} mode`, async ({page}) => {
-  const data = bootstrap();
-  Object.assign(data.member.appearance, {interface_mode: mode});
-  const request = '00000000-0000-4000-8000-0000000000a7';
-  const fresh = '00000000-0000-4000-8000-0000000000a8', old = '00000000-0000-4000-8000-0000000000a9';
-  const link = 'https://app.test/00000000-0000-4000-8000-00000000000a/AbCdEfGhIjKlMnOpQrStUv/';
-  await start(page, {data, hash: '#conversation=' + conversation, chat: action => action === 'history_page' ? {json: {turns: [{
-    message: '00000000-0000-4000-8000-000000000001', cursor: 1, run: '10000000-0000-4000-8000-000000000001',
-    text: 'Share the echo app', chunks: ['Approve it below.'], state: 'completed', outcome: 'completed',
-    actions: [{type: 'tool_call', round: 1, name: 'app.publish', origin: 'host-observed', text: '{"name":"Echo"}'},
-      {type: 'tool_result', round: 1, name: 'app.publish', origin: 'host-observed',
-       text: JSON.stringify({id: request, state: 'pending', approve_url: 'https://app.test/apps/approve/' + request})},
-      // ADR 0138 amendment 2026-11-07: an app.run request opens beside the chat by itself while it is new.
-      ...[fresh, old].map(id => ({type: 'tool_result', round: 2, name: 'app.run', origin: 'host-observed',
-       text: JSON.stringify({id, state: 'ready'})}))]}],
-    next_before: null}} : undefined});
-  let snapshot: any = {schema: 1, allowed: true, share_allowed: true, active: [], stopped: [],
-    pending: [{id: request, name: 'Echo', port: 8090, command: 'python3 app.py', cwd: 'apps/echo', bot, created_at: new Date().toISOString()},
-      {id: fresh, name: 'Plan', port: 8901, command: 'python3 plan_app.py', cwd: 'projects', bot, created_at: new Date().toISOString()},
-      {id: old, name: 'Old plan', port: 8902, command: 'python3 plan_app.py', cwd: 'projects', bot,
-       created_at: new Date(Date.now() - 10 * 60 * 1000).toISOString()}]};
-  const posts: string[] = [];
-  await page.route('https://app.test/account/apps/api/**', async route => {
-    const url = new URL(route.request().url());
-    if (url.pathname === '/account/apps/api/') return route.fulfill({json: snapshot});
-    const id = route.request().postDataJSON().id;
-    posts.push(url.pathname.split('/').at(-2) + ':' + id);
-    if (url.pathname.endsWith('/stop/')) {
-      const live = snapshot.active.find((item: any) => item.id === id);
-      snapshot = {...snapshot, active: snapshot.active.filter((item: any) => item.id !== id),
-        stopped: [{id, name: live.name, port: live.port, bot, request: live.request, reason: 'Stopped by you', stopped_at: null}, ...snapshot.stopped]};
-      return route.fulfill({json: {notice: `${live.name} is stopped.`, error: '', snapshot}});
-    }
-    const shown = snapshot.pending.find((item: any) => item.id === id);
-    snapshot = {...snapshot, pending: snapshot.pending.filter((item: any) => item.id !== id), active: [...snapshot.active,
-      {id: id === request ? '00000000-0000-4000-8000-0000000000c9' : '00000000-0000-4000-8000-0000000000ca', name: shown.name,
-       port: shown.port, command: shown.command, cwd: shown.cwd, bot, link, request: id, created_at: new Date().toISOString(),
-       visibility: id === request ? 'company' : 'private'}]};
-    return route.fulfill({json: {notice: 'Echo is shared.', error: '', snapshot}});
-  });
-  await expect.poll(() => posts).toEqual(['approve:' + fresh]);
-  await expect(page.getByRole('region', {name: 'Running app'}).filter({hasText: 'Plan is running'})).toBeVisible();
-  await expect(page.getByRole('region', {name: 'Running app'}).filter({hasText: 'Old plan is ready'})
-    .getByRole('button', {name: 'Open'})).toBeVisible();
-  const card = page.locator('.app-approval-card').filter({hasText: 'Echo'});
-  await expect(card).toContainText('Echo on port 8090');
-  await expect(card).toContainText('python3 app.py');
-  await card.getByRole('button', {name: 'Share'}).click();
-  await expect(card).toContainText('Echo is shared.');
-  await expect(card.getByRole('button', {name: 'Share'})).toHaveCount(0);
-  expect(posts).toEqual(['approve:' + fresh, 'approve:' + request]);
-  // A running app stops from its card; a private app needs no confirmation.
-  await page.getByRole('region', {name: 'Running app'}).filter({hasText: 'Plan is running'}).getByRole('button', {name: 'Stop app'}).click();
-  await expect(page.getByRole('region', {name: 'Stopped app'})).toHaveText('Plan is stopped.');
-  expect(posts.at(-1)).toBe('stop:00000000-0000-4000-8000-0000000000ca');
-  // Stopped elsewhere: the card says so the next time the page is seen.
-  snapshot = {...snapshot, active: [], pending: [], stopped: [{id: '00000000-0000-4000-8000-0000000000c9', name: 'Echo', port: 8090, bot,
-    request, reason: 'Stopped by you', stopped_at: null}, ...snapshot.stopped]};
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(card).toHaveText('Echo is stopped.');
-  await expect(page.locator('.app-approval-card').getByRole('button')).toHaveCount(0);
-});
-
-for(const over of [false,true])test(`Connection limits ${over?'keep overflow warnings visible':'omit normal metrics'}`,async({page})=>{
- const data=bootstrap() as any;data.snapshots.connections={selected:null,slots:{used:over?12:2,bound:10},mcp_budget:{tools:over?12:2,limit_tools:10,bytes:2048,limit_bytes:8192},providers:[],history:[]};await start(page,{data});await page.locator('#plugins-button').click();
- const slots=page.locator('#connection-slots'),budget=page.locator('#mcp-member-budget');
- if(over){await expect(slots).toBeVisible();await expect(budget).toBeVisible();await expect(slots).toContainText('Revoke some, or your agents');}
- else{await expect(slots).toHaveCount(0);await expect(budget).toHaveCount(0);await expect(page.getByText('Connection limits',{exact:true})).toHaveCount(0);}
-});
-// GUI sweep, an internal change: an empty message cannot be sent, and no browser bubble asks for text; a small file reads in bytes.
-// GUI sweep, an internal change: a connection's tools are a readable list, not one comma-separated paragraph.
 test('Connections show tools and isolate refreshes', async ({page}) => {
   const data = bootstrap() as any;
   data.snapshots.connections = {selected: null, slots: null, history: [], providers: [{id: 'gitlab', name: 'gitlab-mcp',
@@ -1858,52 +1081,6 @@ test('Connections show tools and isolate refreshes', async ({page}) => {
   expect(await scroller.evaluate(element=>(element as HTMLElement).scrollTop)).toBeGreaterThan(0);
   await page.setViewportSize(viewport);
 });
-test('Send waits for text, and an attached file shows its size in bytes under 1 KiB', async ({page}) => {
-  await start(page);
-  await page.locator('#bot-list .bot-item').click();
-  const text = page.getByRole('textbox', {name: 'Message', exact: true});
-  const send = page.getByRole('button', {name: 'Send', exact: true});
-  await expect(text).toBeEnabled();
-  await expect(send).toBeDisabled();
-  await expect(text).not.toHaveAttribute('required', '');
-  await text.fill('   ');
-  await expect(send).toBeDisabled();
-  await text.fill('Hello');
-  await expect(send).toBeEnabled();
-  await page.locator('#chat-attach').setInputFiles({name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('twenty-four bytes long!!')});
-  await expect(page.locator('.composer-attachments .chip')).toContainText('24 B');
-});
-
-test('an upload refused for an ended chat token renews the token and sends the file', async ({page}) => {
-  let issued = 0;
-  const submitted: any[] = [];
-  const requests = await start(page, {chat: (action, body) => {
-    if (action === 'authorize') return {json: {csrf: `chat-csrf-${++issued}`}};
-    if (action === 'submit') { submitted.push(body); return {json: {}}; }
-  }});
-  const tokens: string[] = [];
-  await page.route('https://app.test/chat/attachments', route => {
-    const token = route.request().headers()['x-csrftoken'];
-    tokens.push(token);
-    if (token === 'chat-csrf-1') return route.fulfill({status: 403, json: {error: 'Forbidden.'}});
-    return route.fulfill({json: {id: '40000000-0000-4000-8000-000000000001'}});
-  });
-  await page.locator('#bot-list .bot-item').click();
-  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEnabled();
-  await page.locator('#chat-attach').setInputFiles({name: 'default.ovpn', mimeType: '', buffer: Buffer.from('client\n')});
-  await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Read this config');
-  await page.getByRole('button', {name: 'Send', exact: true}).click();
-  await expect.poll(() => submitted.length).toBe(1);
-  expect(tokens).toEqual(['chat-csrf-1', 'chat-csrf-2']);
-  expect(submitted[0].attachments).toEqual(['40000000-0000-4000-8000-000000000001']);
-  expect(requests.filter(action => action === 'authorize')).toHaveLength(2);
-  await expect(page.locator('#chat-status')).not.toHaveText('The file was not accepted.');
-});
-
-async function pickModelSelect(page: Page, label: string, option: string | RegExp) {
-  await page.getByRole('button', {name: label}).click();
-  await page.getByRole('listbox', {name: label}).getByRole('option', {name: option}).click();
-}
 
 test('each bot has its own model, picked from the model pill and back to the default', async ({page}) => {
   const otherBot = '30000000-0000-4000-8000-000000000002';
@@ -1948,77 +1125,6 @@ test('each bot has its own model, picked from the model pill and back to the def
   // Another bot shows its own pick.
   await page.locator(`.bot-item[data-bot="${otherBot}"]`).click();
   await expect(pill).toHaveText('Qwen');
-});
-
-/** The boxes of all `count` shown elements at one moment. A menu moves while it opens, so boxes read one by one can differ. */
-async function boxesOf(elements: import('@playwright/test').Locator, count: number) {
-  const boxes = await elements.evaluateAll(nodes => nodes.map(node => {
-    const {x, y, height} = node.getBoundingClientRect();
-    return {x, y, height};
-  }));
-  expect(boxes.filter(box => box.height > 0)).toHaveLength(count);
-  return boxes;
-}
-
-// The picker, Edit bot and the composer line name each model.
-test('the model picker, Edit bot and the composer line name each model', async ({page}) => {
-  await page.route('https://app.test/account/model/api/**', route => {
-    const forBot = new URL(route.request().url()).searchParams.get('bot')!;
-    const base = modelPicker(forBot, 'endpoint:qwen', 'endpoint:qwen');
-    return route.fulfill({json: {...base, choices: [...base.choices,
-      {key: 'endpoint:custom', label: 'Custom · custom-local', name: 'Custom', model: 'custom-local', rates: {input: 500000, output: 1500000}, tier: '$'}]}});
-  });
-  await start(page);
-  const picker = page.getByRole('listbox', {name: 'Choose a model'});
-  const pill = page.locator('.promptbar-model-btn');
-  await expect(pill).toHaveText('Qwen');
-  await pill.click();
-  await expect(picker.getByRole('option', {name: 'Qwen', exact: true})).toBeVisible();
-  await expect(picker.getByRole('option', {name: /Sonnet \(default\)/}).locator('.promptbar-model-row-name')).toHaveAttribute('title', / \(default\)$/);
-  await expect(picker.locator('.promptbar-model-row-name')).toHaveText([
-    'Custom', 'Haiku', 'Qwen', 'Sonnet (default)',
-  ]);
-  await expect(picker.getByRole('option', {name: /Custom/}).locator('.cost-slots.cost-tier-1')).toHaveAttribute('title', /\$0\.50 in · \$1\.50 out per M tokens/);
-  await expect(picker).not.toContainText('per M tokens');
-  await expect(picker.getByRole('option', {name: 'Qwen', exact: true}).locator('.promptbar-model-row-meta')).toBeHidden();
-  const promptBodies = picker.locator('.promptbar-model-row-body');
-  const promptCount = await promptBodies.count();
-  expect(promptCount).toBe(4);
-  const promptBodyBoxes = await boxesOf(promptBodies, promptCount);
-  for (let i = 1; i < promptBodyBoxes.length; i++) {
-    expect(Math.abs(promptBodyBoxes[i].x - promptBodyBoxes[0].x)).toBeLessThanOrEqual(0.5);
-  }
-  await page.keyboard.press('Escape');
-  await openAgentSettings(page, 'Edit agent');
-  const field = page.getByRole('button', {name: 'Model for this agent'});
-  await field.click();
-  const listbox = page.getByRole('listbox', {name: 'Model for this agent'});
-  await expect(listbox.getByRole('option', {name: /Haiku/})).toContainText('Haiku');
-  await expect(listbox.locator('.model-select-option-name')).toHaveText(['Custom', 'Haiku', 'Qwen', 'Sonnet']);
-  await expect(listbox.getByRole('option', {name: /Custom/}).locator('.cost-slots.cost-tier-1')).toHaveAttribute('title', /\$0\.50 in · \$1\.50 out per M tokens/);
-  await expect(listbox).not.toContainText('per M tokens');
-  await expect(listbox.getByRole('option', {name: 'Qwen', exact: true}).locator('.model-select-option-meta')).toBeHidden();
-  const menuBox = await listbox.boundingBox();
-  expect(menuBox!.width).toBeGreaterThanOrEqual(340);
-  const options = listbox.getByRole('option');
-  const count = await options.count();
-  expect(count).toBe(4);
-  const optBoxes = await boxesOf(options, count);
-  for (let i = 1; i < optBoxes.length; i++) {
-    expect(optBoxes[i].y).toBeGreaterThanOrEqual(optBoxes[i - 1].y + optBoxes[i - 1].height - 0.5);
-  }
-  const metas = listbox.locator('.model-select-option-meta:visible');
-  const metaCount = await metas.count();
-  expect(metaCount).toBe(1);
-  for (let i = 0; i < metaCount; i++) {
-    const metaBox = await metas.nth(i).boundingBox();
-    expect(metaBox!.height).toBeLessThanOrEqual(24);
-  }
-  const bodies = listbox.locator('.model-select-option-body');
-  const bodyBoxes = await boxesOf(bodies, count);
-  for (let i = 1; i < bodyBoxes.length; i++) {
-    expect(Math.abs(bodyBoxes[i].x - bodyBoxes[0].x)).toBeLessThanOrEqual(0.5);
-  }
 });
 
 test('a bot\'s Edit bot settings pick its model', async ({page}) => {
@@ -2117,53 +1223,6 @@ test('a bot\'s Edit bot settings pick its model', async ({page}) => {
   await expect(page.locator('.promptbar-model-btn')).toHaveText('Qwen');
 });
 
-// The owner (2026-10-19): the bot's name opens Edit bot.
-test('the composer line names the model with its pill, and the agent pill toggles the panel with Edit bot', async ({page}) => {
-  await botModels(page);
-  await start(page);
-  await expect(page.locator('.promptbar-model-btn')).toContainText('Sonnet');
-  const modal = page.locator('#agent-settings');
-  const edit = page.locator('#edit-bot-tab');
-  // The owner (2026-11-03): the header stays hidden on a wide screen; the float's agent pill opens or closes Agent settings.
-  await expect(page.locator('#chat-bot-line')).toBeHidden();
-  const pill = page.locator('#agent-pill');
-  await expect(pill).toHaveAttribute('aria-expanded', 'false');
-  await pill.click();
-  await expect(modal).toBeVisible();
-  await expect(pill).toHaveAttribute('aria-expanded', 'true');
-  await expect(edit).toHaveAttribute('aria-selected', 'true');
-  await page.keyboard.press('Escape');
-  await expect(modal).toBeHidden();
-  await expect(pill).toHaveAttribute('aria-expanded', 'false');
-  // The owner (2026-11-02): the chat meets the rail.
-  const rail = (await page.locator('#navigation-rail').boundingBox())!, inset = async (selector: string) => (await page.locator(selector).first().boundingBox())!.x - (rail.x + rail.width);
-  expect(await inset('#overview')).toBe(0);
-});
-
-test('a renamed bot shows its new name in the header, and the Edit agent modal tab stays reachable', async ({page}) => {
-  // GUI sweep: the header kept the old name until the bot was reopened.
-  let name = 'Research';
-  await botModels(page);
-  await start(page, {chat: (action, body) => {
-    if (action === 'bots') return {json: [{id: bot, name, instructions: 'Short answers.'}]};
-    if (action === 'conversation_bot') return {json: {bot, bot_version: bot, name}};
-    if (action === 'bot_update') { name = body.name; return {json: {ok: true}}; }
-  }});
-  await expect(page.locator('#chat-bot-line')).toHaveText('Research');
-  await openAgentSettings(page, 'Edit agent');
-  const pane = page.locator('#chat-bot-edit');
-  await pane.getByRole('textbox', {name: 'Agent name'}).fill('Research B');
-  await pane.getByRole('button', {name: 'Save agent'}).click();
-  await expect(pane.getByRole('status')).toHaveText('Saved');
-  await expect(page.locator('#chat-bot-line')).toHaveText('Research B');
-  await page.getByRole('tab', {name: 'Routines'}).click();
-  await expect(pane).toBeHidden();
-  await page.locator('#edit-bot-tab').click();
-  await expect(page.locator('#edit-bot-tab')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#edit-bot-tab')).toBeFocused();
-  await expect(pane.getByRole('textbox', {name: 'Agent name'})).toBeInViewport();
-});
-
 test('the model pill is hidden without a choice', async ({page}) => {
   await page.route('https://app.test/account/model/api/**', route => route.fulfill({json:
     {bot, choices: [], current: 'endpoint:sonnet', current_label: 'Sonnet', current_model: 'claude-sonnet-5', default: 'endpoint:sonnet', choice: '', choice_dropped: false}}));
@@ -2178,42 +1237,6 @@ test('the model pill is hidden without a choice', async ({page}) => {
   await expect(page.locator('.bot-model-field')).toContainText('Sonnet');
   await expect(page.locator('.bot-model-field').getByRole('img', {name: 'Anthropic model family'})).toBeVisible();
   await expect(page.locator('.bot-model-field')).toContainText('People › Groups');
-});
-
-// ADR 0200: no built-in model remains; a company without one says so on the composer line.
-test('the composer line says the company has no model yet', async ({page}) => {
-  const text = 'Your company has no model yet. An administrator can add one in Admin › Models.';
-  await page.route('https://app.test/account/model/api/**', route => route.fulfill({json:
-    {bot, choices: [], current: '', current_label: '', current_model: '', default: '', choice: '', choice_dropped: false, no_model: text}}));
-  await start(page);
-  await expect(page.locator('.composer-line-no-model')).toHaveText('· ' + text);
-  await expect(page.locator('.promptbar-model-btn')).toHaveCount(0);
-  // Edit bot and /model name a missing model and who can fix it, instead of showing nothing.
-  const missing = 'This agent has no working model. A company admin can change the company model in Admin › Models, or allow more models in People › Groups.';
-  await openAgentSettings(page, 'Edit agent');
-  const field = page.locator('.bot-model-field');
-  await expect(field).toContainText('No working model');
-  await expect(field.getByRole('status')).toHaveText(missing);
-  await page.keyboard.press('Escape');
-  await typeAndSend(page, '/model');
-  await expect(page.locator('.chat-command-notice')).toHaveText(missing);
-  // With choices, Edit bot shows the picker with no model selected.
-  await page.unroute('https://app.test/account/model/api/**');
-  await page.route('https://app.test/account/model/api/**', route => route.fulfill({json: {...modelPicker(bot, ''), current_label: '', current_model: ''}}));
-  await reloadShell(page);
-  await openAgentSettings(page, 'Edit agent');
-  const picker = field.getByRole('button', {name: 'Model for this agent'});
-  await expect(picker).toContainText('No working model: choose one');
-  await expect(field.getByRole('status')).toHaveText('This agent has no working model. Choose one here.');
-});
-
-test('the model pill explains a pick that is no longer allowed', async ({page}) => {
-  await page.route('https://app.test/account/model/api/**', route => route.fulfill({json: modelPicker(bot, 'endpoint:sonnet', '', true)}));
-  await start(page);
-  const pill = page.locator('.promptbar-model-btn');
-  await expect(pill).toHaveText('Sonnet · default');
-  await pill.click();
-  await expect(page.getByRole('listbox', {name: 'Choose a model'})).toContainText('The model you chose for this agent is no longer allowed, so it uses the default.');
 });
 
 test('a refused pick says why and keeps the current model', async ({page}) => {
@@ -2257,18 +1280,16 @@ test('a refused pick says why and keeps the current model', async ({page}) => {
   await expect(panel.getByRole('status')).toHaveCount(0);
 });
 
-// 2026-10-11: a reload kept the address of a conversation whose bot was gone
-// and stranded the page on "This bot is unavailable". A reload of a
-// conversation this tab opened itself moves on; a followed link keeps its
-// history, on every reload of the tab (the tests below).
 const otherBot = '30000000-0000-4000-8000-000000000002';
+
 const otherConversation = '20000000-0000-4000-8000-000000000002';
+
 const reloadChat = (page: Page) => page.reload().then(async () => {
   await page.addStyleTag({content: asset('home.css')});
   await page.addScriptTag({content: asset('chat-assets/' + bundle)});
   await page.addScriptTag({content: asset('app.js')});
 });
-// The fixture's conversation opens; ``state.gone`` then removes its bot.
+
 function goneBotChat(state: {gone: boolean, writer?: {suspended?: boolean}, failOther?: boolean}, opened: string[] = []) {
   return (action: string, body: any): ChatAnswer => {
     if (action === 'history_page') {
@@ -2302,8 +1323,6 @@ test('a reload onto a conversation whose bot is gone opens the latest live conve
   expect(opened).toEqual([conversation, conversation, otherConversation]);
 });
 
-// The page told a reload from a followed link by the browser's
-// navigation type, so reloading a followed link moved away from it.
 test('a followed link to a conversation whose bot is gone keeps its history on every reload', async ({page}) => {
   const {data} = roomsFixture();
   const dead = '20000000-0000-4000-8000-000000000009';
@@ -2325,7 +1344,6 @@ test('a followed link to a conversation whose bot is gone keeps its history on e
   expect(opened).toEqual([dead, dead]);
 });
 
-// A move whose open failed left a blank page with no message.
 test('a failed move off a dead conversation says what to do', async ({page}) => {
   const {data} = roomsFixture();
   const state = {gone: false, failOther: false};
@@ -2336,7 +1354,6 @@ test('a failed move off a dead conversation says what to do', async ({page}) => 
   await expect(page.locator('#chat-error')).toHaveText('Your latest conversation could not be opened. Choose an agent from the sidebar, or reload this page to try again.');
 });
 
-// With every bot suspended, the move opened a suspended bot.
 test('with every other bot suspended, the move opens nothing and says why', async ({page}) => {
   const {data} = roomsFixture();
   const state = {gone: false, writer: {suspended: true}};
@@ -2365,9 +1382,6 @@ test('a first visit with every bot suspended starts no conversation', async ({pa
   expect(requests).not.toContain('history_page');
 });
 
-// 2026-10-11, iteration 795: a plain visit opened the member's newest
-// conversation even though its bot was gone, then moved on and said so on
-// every visit; and the first click on another bot after that did nothing.
 test('a visit skips a newest conversation whose bot is gone, and the first bot click opens that bot', async ({page}) => {
   const dead = '20000000-0000-4000-8000-000000000009';
   const writer = '30000000-0000-4000-8000-000000000002';
@@ -2399,8 +1413,6 @@ test('a visit skips a newest conversation whose bot is gone, and the first bot c
   await expect(page).toHaveURL(new RegExp('#conversation=' + writerConversation));
 });
 
-// 2026-10-11, iteration 795: a room opened while a reload was still moving
-// off a conversation whose bot is gone was replaced by that move.
 test('a room opened during the move off a dead conversation stays open', async ({page}) => {
   await observeFixtureRequests(page, {observe: ['/chat/api/conversations']});
   const {data} = roomsFixture();
@@ -2459,49 +1471,6 @@ test('the approval card sits after the posts, and a failed bot list offers a ret
   await expect(page.getByRole('listbox', {name: 'Which of your agents'}).getByRole('option')).toHaveText([/Assistant/]);
 });
 
-/* Run the fake clock in short steps. The idle page fires about seven timers
- * per fake second (clocks, ages and polls). Inside one long runFor call, Playwright waits
- * for a real timer after each fake one, and Chromium makes each nested wait at least 4 ms,
- * so ten fake minutes took 18 s alone and timed out on a loaded runner. Each runFor call
- * starts a new task, so a short step has no such wait. The steps fire the same fake
- * timers over the same fake time as one call. */
-async function runIdle(page: Page, ms: number, step = 500) {
-  for (let done = 0; done < ms; done += step) await page.clock.runFor(Math.min(step, ms - done));
-}
-const reloadShell = (page: Page) => page.reload().then(async () => {
-  await page.addStyleTag({content: asset('home.css')});
-  await page.addStyleTag({content: asset('appearance.css')});
-  await page.addScriptTag({content: asset('chat-assets/' + bundle)});
-  await page.addScriptTag({content: asset('app.js')});
-});
-
-/* The owner (2026-11-02): My Work and Company are icons at the foot of the left icon strip, under its view
- * buttons. There is no fold control, the icons never cover a view button, and in a short window they scroll. */
-async function expectStripMenu(page: Page, where = '') {
-  await expect(page.locator('[data-rail-toggle="menu"]')).toBeHidden();
-  await expect(page.getByRole('navigation', {name: 'Rail views'}).getByRole('button', {name: 'Rail menu'})).toBeHidden();
-  const strip = (await page.locator('.rail-strip').boundingBox())!, menu = (await page.locator('#rail-menu').boundingBox())!;
-  const views = await page.locator('.rail-strip-button').evaluateAll(buttons => Math.max(...buttons
-    .filter(button => button.checkVisibility()).map(button => button.getBoundingClientRect().bottom)));
-  expect(menu.y, where).toBeGreaterThanOrEqual(views);
-  expect(menu.y + menu.height, where).toBeLessThanOrEqual(strip.y + strip.height);
-  for (const link of await page.locator('#rail-menu .rail-link:visible').all()) {
-    await link.scrollIntoViewIfNeeded();
-    const box = (await link.boundingBox())!, frame = (await page.locator('#rail-menu').boundingBox())!;
-    expect(box.x, where).toBeGreaterThanOrEqual(strip.x);
-    expect(box.x + box.width, where).toBeLessThanOrEqual(strip.x + strip.width);
-    expect(box.y, where).toBeGreaterThanOrEqual(frame.y - 1);
-    expect(box.y + box.height, where).toBeLessThanOrEqual(frame.y + frame.height + 1);
-    await expect(link.locator('.rail-label')).toBeHidden();
-  }
-  // Each icon has its own place in the column: none covers another.
-  let above = -Infinity;
-  for (const box of await page.locator('#rail-menu .rail-link:visible').evaluateAll(links => links.map(link => link.getBoundingClientRect().toJSON()))) {
-    expect(box.top, where).toBeGreaterThanOrEqual(above - 0.5);
-    above = box.bottom;
-  }
-}
-
 test('old Account links open the Account list, matching sections, or Shared', async ({page}) => {
   await start(page, {hash: `#conversation=${conversation}&drawer=computers`});
   await expect(page.locator('#apps')).toBeHidden();
@@ -2524,20 +1493,6 @@ test('old Account links open the Account list, matching sections, or Shared', as
   await expect(accountRows(page)).toHaveCount(ACCOUNT_ROWS.length);
   await expect(accountRows(page).first()).toBeVisible();
 });
-
-function quietLiveStream() {
-  let consumed = false;
-  const received = {turns: [{message: '00000000-0000-4000-8000-000000000002', cursor: 2,
-    run: '10000000-0000-4000-8000-000000000002', text: 'Live stream received', chunks: ['Stream acknowledged'],
-    state: 'completed', outcome: 'completed', actions: []}], next_before: null};
-  return {
-    chat: (action: string): ChatAnswer => action === 'stream_page' ? (consumed ? {status: 503} : {sse: received}) : undefined,
-    async waitForFrame(page: Page) {
-      await expect(page.getByText('Live stream received', {exact: true})).toBeVisible();
-      consumed = true;
-    },
-  };
-}
 
 // Console v2: My Work comes first with the bots under Bots, the rail runs edge to edge,
 // and the top bar turns stale when updates stop; since 2026-10-23 it then says "Reconnecting…".
@@ -2608,7 +1563,6 @@ test('ADR 0178 rail groups show Company entries only with the capability that op
   await expect(page.locator('#settings')).toBeHidden();
 });
 
-// Embedded Admin/People pages share #settings with centered navigation and keep rail aria-current synced.
 test('#188 People and Admin share the embedded page and keep rail aria-current synced', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 900});
   const admin = bootstrap({});
@@ -2632,16 +1586,6 @@ test('#188 People and Admin share the embedded page and keep rail aria-current s
   await expect(page.locator('#settings-button')).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#people-button')).not.toHaveAttribute('aria-current', 'page');
 });
-
-const stateTurns = () => {
-  const run = (n: number) => `10000000-0000-4000-8000-00000000000${n}`, message = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
-  return [
-    {message: message(1), cursor: 1, run: run(1), text: 'Finished', chunks: ['Done.'], state: 'completed', outcome: 'completed', actions: []},
-    {message: message(2), cursor: 2, run: run(2), text: 'Broken', chunks: [], state: 'retired', outcome: 'incomplete', actions: []},
-    {message: message(3), cursor: 3, run: run(3), text: 'Working', chunks: [], state: 'admitted', outcome: 'incomplete',
-      actions: [{type: 'tool_call', round: 1, name: 'browser_navigate', origin: 'host-observed', text: '{}'}]},
-  ];
-};
 
 test('ADR 0178 turn states show a shape, a colour and words together', async ({page}) => {
   await start(page, {hash: '#conversation=' + conversation,
@@ -2679,7 +1623,6 @@ test('ADR 0178 test 26: every animation is absent under prefers-reduced-motion',
   expect(moving.animations).toBe(0);
 });
 
-// ADR 0178 tests 27 and 28: the Activity and Usage reads that both tests open.
 function consoleFeed(now: number) {
   return {schema: 1, at: now, window_seconds: 3600, step_seconds: 60, lost_after_seconds: 300, rules: {}, reach_days: 7, bots: [
     {owner: 'm1', bot: 'b1', name: 'Research', model: null, state: 'running', since: now - 120, last_signal: now - 2, tool: 'browser_navigate',
@@ -2689,12 +1632,14 @@ function consoleFeed(now: number) {
     {owner: 'm1', bot: 'b3', name: 'Price watch', model: null, state: 'lost', since: now - 900, last_signal: now - 400, tool: null,
       next_run: null, runs: [{start: now - 900, end: null, outcome: null}]}]};
 }
+
 async function routeConsoleReads(page: Page, now: number) {
   await page.route('https://app.test/chat/api/activity_stream', route => route.fulfill({contentType: 'text/event-stream',
     body: 'data: ' + JSON.stringify(consoleFeed(now)) + '\n\n'}));
   await page.route('https://app.test/company/activity-view/people', route => route.fulfill({json: {schema: 1, at: now, presence: true,
     rules: {}, update_seconds: 300, people: [{subject: 'm1', name: 'Wendy Worker', state: 'active', last_seen: now - 30}]}}));
 }
+
 function consoleChat(now: number) {
   return (action: string): ChatAnswer => {
     if (action === 'history_page') return {json: {turns: stateTurns().map(turn => ({...turn, started_at: now - 120, finished_at: now - 60})), next_before: null}};
@@ -2702,6 +1647,7 @@ function consoleChat(now: number) {
     return undefined;
   };
 }
+
 function consoleData(theme = 'dark', timezone = 'Europe/London') {
   const data = bootstrap();
   Object.assign(data.member, {timezone});
@@ -2709,7 +1655,6 @@ function consoleData(theme = 'dark', timezone = 'Europe/London') {
   Object.assign(data.shell, {activity: true, company_tabs: ['overview', 'people', 'groups']});
   return data;
 }
-const linear = (value: number) => (value /= 255) <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 
 test('ADR 0178 test 27: a member sees their chosen scheme on every page, and the three state colours stay distinguishable', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
@@ -2798,18 +1743,19 @@ test('ADR 0178 test 27: a member sees their chosen scheme on every page, and the
   }
 });
 
-// An internal issue (ADR 0178 bot accents, 2026-10-20). Four sample bots in the uuid4 form the bot store issues.
 const ACCENT_BOTS = [
   {id: '6b0f2c1e-8d4a-4f6e-9c3b-2a7d5e1f0a93', name: 'Assistant', default: true},
   {id: 'c47e9a12-5b3d-4c8f-a1e6-0d2f7b9c4e58', name: 'Chief of Staff', icon: 'briefcase'},
   {id: '1f8d3b6a-9e2c-4a7d-b5f0-6c4e8a2d1b37', name: 'Research Analyst', icon: 'chart'},
   {id: 'e2a5c8f1-3d6b-4e9a-8c2f-5b1d7a4e9c06', name: 'Finance Watch', icon: 'bank'},
 ];
+
 const accentChat = (shown = ACCENT_BOTS[1], list: unknown[] = ACCENT_BOTS) => (action: string): ChatAnswer => {
   if (action === 'bots') return {json: list};
   if (action === 'conversation_bot') return {json: {bot: shown.id, bot_version: shown.id, name: shown.name}};
   return undefined;
 };
+
 async function railAccents(page: Page) {
   await expect(page.locator('#bot-list [data-bot]')).toHaveCount(ACCENT_BOTS.length);
   return page.evaluate(ids => ids.map(id => {
@@ -2969,8 +1915,6 @@ test('#224: in every scheme each bot accent meets contrast and stays clear of th
   }
 });
 
-// ADR 0178 test 28. The browser's own zone (Tokyo) differs from the zone the member reported (New York), so a time
-// shown in the browser's zone fails; the clock is fixed so that every printed time is known.
 test.describe('ADR 0178 test 28', () => {
   test.use({timezoneId: 'Asia/Tokyo'});
   test('ADR 0178 test 28: chat times use the member\'s reported zone, and the UTC switch on Activity and Usage changes only the display', async ({page}) => {
@@ -3042,37 +1986,10 @@ test.describe('ADR 0178 test 28', () => {
   });
 });
 
-// ADR 0178 tests 24 and 25: the timeline reads the kept versions and the turn records, and writes nothing.
-function timelineFixture() {
-  const first = '00000000-0000-4000-8000-0000000000b1', second = '00000000-0000-4000-8000-0000000000b2';
-  const v1 = '40000000-0000-4000-8000-0000000000b1';
-  const base = Math.floor(Date.now() / 1000) - 600;
-  const turns = [
-    {message: first, cursor: 1, run: '10000000-0000-4000-8000-0000000000b1', text: 'Question one', chunks: ['Answer one'],
-      state: 'completed', outcome: 'completed', started_at: base, finished_at: base + 20, actions: []},
-    {message: second, cursor: 2, run: '10000000-0000-4000-8000-0000000000b2', text: 'Write the plan', chunks: ['The plan is ready.'],
-      state: 'completed', outcome: 'completed', started_at: base + 60, finished_at: base + 120,
-      actions: [{type: 'tool_call', round: 1, name: 'file.show', origin: 'host-observed', text: '{"path":"out/plan.md"}'}],
-      shown: [{id: v1, name: 'plan.md', title: 'plan.md', type: 'text/plain', size: 20, path: 'out/plan.md', created: base + 100}]},
-  ];
-  const chat = (action: string) => {
-    if (action === 'history_page') return {json: {turns, next_before: null}};
-    if (action === 'shown_versions') return {json: [{...turns[1].shown![0], message: second}]};
-    if (action === 'submit') return {json: {}};
-    return undefined;
-  };
-  const files = (page: Page) => page.route('https://app.test/chat/files', route => route.fulfill({contentType: 'application/octet-stream',
-    headers: {'X-File-Type': 'text/plain', 'X-File-Name': 'plan.md'}, body: 'step one\nstep two\n'}));
-  return {base, chat, files};
-}
-
 // ADR 0178 step 9: the phone forms at 390 × 800, with no page scroll sideways and targets of 44 px or more.
 const PHONE = {width: 390, height: 800};
 async function noSidewaysScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(PHONE.width);
-}
-async function tall(locator: ReturnType<Page['locator']>) {
-  for (const item of await locator.all()) if (await item.isVisible()) expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 }
 
 test('ADR 0178 test 26 on a phone: no animation runs under prefers-reduced-motion', async ({page}) => {
@@ -3090,301 +2007,6 @@ test('ADR 0178 test 26 on a phone: no animation runs under prefers-reduced-motio
   expect(moving).toEqual({animations: 0, named: []});
   await noSidewaysScroll(page);
 });
-
-// Console v2: the rail dot follows the open bot's running turn, and the context column says what activity viewers see.
-/* A Files edge that accepts only the current runtime CSRF token, as after a new sign-in. */
-async function signInFiles(page: Page, edge: {token: string; state: string}) {
-  const statuses: string[] = [];
-  await page.route('**/workspace/files/**', route => {
-    const operation = new URL(route.request().url()).pathname.split('/').at(-1)!;
-    const token = route.request().headers()['x-csrftoken'];
-    if (operation === 'status') statuses.push(token);
-    if (token !== edge.token) return route.fulfill({status: 403, contentType: 'text/plain', body: '403: Forbidden'});
-    if (operation === 'status') return route.fulfill({json: {state: edge.state, generation: edge.state === 'awake' ? 3 : null, upload: false, manage: false}});
-    if (operation === 'list') return route.fulfill({json: {generation: 3, revision: vmRevision, entries: [vmEntry('notes.md')], next: null}});
-    return route.fulfill({status: 404, json: {}});
-  });
-  return statuses;
-}
-/* Keep network completion in real time while polling time advances only in explicit steps. */
-const COMPUTER_CLOCK_REQUESTS = ['/workspace/files/status', '/workspace/files/start', '/desktop/authorize'];
-/* Run the page clock in steps until the condition holds, so chained requests and timers both advance. */
-async function runUntil(page: Page, condition: () => Promise<boolean> | boolean, timeout = 20_000, step = 500) {
-  await expect.poll(async () => {await page.clock.runFor(step); return await condition();}, {timeout, intervals: [50]}).toBe(true);
-}
-/* Make the page hidden or visible again, as a background tab is. */
-async function setHidden(page: Page, hidden: boolean) {
-  await page.evaluate(value => {
-    Object.defineProperty(document, 'hidden', {configurable: true, get: () => value});
-    Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => value ? 'hidden' : 'visible'});
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, hidden);
-}
-
-/* The owner (2026-10-21): the home listing retries a transient failure by itself after 1, 3 and
- * 8 seconds, reading the status first. Only then does a plain error with Retry show. */
-function filesConsole(page: Page) {
-  const logs: string[] = [];
-  page.on('console', message => {if (message.text().startsWith('Files:')) logs.push(message.text());});
-  return logs;
-}
-
-/* A synthetic upload route that records each upload and adds it to its folder listing. */
-async function vmUploads(page: Page, folders: Record<string, ReturnType<typeof vmEntry>[]>,
-                         fail: (path: string) => boolean = () => false) {
-  const uploads: {path: string; data: string}[] = [];
-  await page.route('**/workspace/files/upload', async route => {
-    expect(route.request().headers()['x-csrftoken']).toBe('runtime-files-csrf');
-    expect(route.request().headers()['x-workspace-generation']).toBe('3');
-    expect(route.request().headers()['content-type']).toBe('application/octet-stream');
-    const path = decodeURIComponent(route.request().headers()['x-workspace-path']), data = route.request().postDataBuffer()!.toString();
-    uploads.push({path, data});
-    if (fail(path)) return route.fulfill({status: 404});
-    const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-    folders[folder].push(vmEntry(path.split('/').at(-1)!, 'file', data.length));
-    await route.fulfill({json: {generation: 3, size: data.length, sha256: 'a'.repeat(64)}});
-  });
-  return uploads;
-}
-async function chooseFiles(page: Page, explorer: import('@playwright/test').Locator, folder: string, ...files: {name: string; mimeType: string; buffer: Buffer}[]) {
-  const chooser = page.waitForEvent('filechooser');
-  await explorer.getByRole('button', {name: `Upload files to ~/${folder}`, exact: true}).click();
-  await (await chooser).setFiles(files);
-}
-/* Files dragged from the device: a DataTransfer that holds synthetic files. */
-async function dragFiles(page: Page, target: import('@playwright/test').Locator, files: {name: string; text: string}[], drop = true) {
-  const transfer = await page.evaluateHandle(items => {
-    const value = new DataTransfer();
-    for (const item of items) value.items.add(new File([item.text], item.name, {type: 'text/plain'}));
-    return value;
-  }, files);
-  await target.dispatchEvent('dragenter', {dataTransfer: transfer});
-  await target.dispatchEvent('dragover', {dataTransfer: transfer});
-  if (drop) await target.dispatchEvent('drop', {dataTransfer: transfer});
-}
-
-/* ADR 0188: a synthetic guest for new folders, moves, and the trash. Every change is recorded. */
-type VmFolders = Record<string, ReturnType<typeof vmEntry>[]>;
-async function vmManage(page: Page, folders: VmFolders, fail: (route: string, body: any) => Parameters<import('@playwright/test').Route['fulfill']>[0] | undefined | Promise<Parameters<import('@playwright/test').Route['fulfill']>[0] | undefined> = () => undefined) {
-  const changes: {route: string; body: any}[] = [];
-  const trash: {id: string; path: string; kind: string; items: number; size: number; trashed_ns: number; entry: ReturnType<typeof vmEntry>; tree: VmFolders}[] = [];
-  const parent = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-  const leaf = (path: string) => path.split('/').at(-1)!;
-  const find = (path: string) => folders[parent(path)]?.find(entry => entry.name === leaf(path));
-  const subtree = (path: string) => Object.fromEntries(Object.entries(folders).filter(([key]) => key === path || key.startsWith(path + '/')));
-  const take = (path: string) => {
-    const tree = subtree(path);
-    for (const key of Object.keys(tree)) delete folders[key];
-    folders[parent(path)] = folders[parent(path)].filter(entry => entry.name !== leaf(path));
-    return tree;
-  };
-  const put = (path: string, entry: ReturnType<typeof vmEntry>, tree: VmFolders, from: string) => {
-    folders[parent(path)].push({...entry, name: leaf(path)});
-    for (const [key, entries] of Object.entries(tree)) folders[path + key.slice(from.length)] = entries;
-  };
-  let serial = 0;
-  await page.route(/\/workspace\/files\/(mkdir|move|trash|trash-list|restore|purge|empty)$/, async route => {
-    const name = new URL(route.request().url()).pathname.split('/').at(-1)!, body = route.request().postDataJSON();
-    expect(route.request().headers()['x-csrftoken']).toBe('runtime-files-csrf');
-    expect(body.generation).toBe(3);
-    changes.push({route: name, body});
-    const failed = await fail(name, body);
-    if (failed) return route.fulfill(failed).catch(() => {});
-    const refuse = (error: string) => route.fulfill({status: 422, json: {error}});
-    if (name === 'mkdir') {
-      if (!folders[parent(body.path)]) return refuse('not-found');
-      if (find(body.path)) return refuse('exists');
-      folders[parent(body.path)].push(vmEntry(leaf(body.path), 'directory'));
-      folders[body.path] = [];
-      return route.fulfill({json: {generation: 3}});
-    }
-    if (name === 'move') {
-      const entry = find(body.path);
-      if (!entry || !folders[parent(body.destination)]) return refuse('not-found');
-      if (find(body.destination)) return refuse('exists');
-      put(body.destination, entry, take(body.path), body.path);
-      return route.fulfill({json: {generation: 3}});
-    }
-    if (name === 'trash') {
-      const entry = find(body.path);
-      if (!entry) return refuse('not-found');
-      const tree = take(body.path), id = String(++serial).padStart(32, '0');
-      const items = Object.entries(tree).reduce((sum, [, entries]) => sum + entries.length, 0);
-      trash.unshift({id, path: body.path, kind: entry.kind, items, size: entry.size, trashed_ns: 1700000000000000000 + serial, entry, tree});
-      return route.fulfill({json: {generation: 3, id, items}});
-    }
-    if (name === 'trash-list') return route.fulfill({json: {generation: 3, more: false,
-      entries: trash.map(({id, path, kind, items, size, trashed_ns}) => ({id, path, kind, items, size, trashed_ns}))}});
-    if (name === 'restore') {
-      const index = trash.findIndex(item => item.id === body.id);
-      if (index < 0) return refuse('not-found');
-      const item = trash[index];
-      if (find(item.path)) return refuse('exists');
-      put(item.path, item.entry, item.tree, item.path);
-      trash.splice(index, 1);
-      return route.fulfill({json: {generation: 3, path: item.path}});
-    }
-    if (name === 'purge') {
-      const index = trash.findIndex(item => item.id === body.id);
-      if (index < 0) return refuse('not-found');
-      trash.splice(index, 1);
-      return route.fulfill({json: {generation: 3, removed: 1, remaining: 0}});
-    }
-    const removed = trash.splice(0).length;
-    return route.fulfill({json: {generation: 3, removed, remaining: 0}});
-  });
-  return {changes, trash};
-}
-const manageFolders = (): VmFolders => ({'': [vmEntry('Docs', 'directory'), vmEntry('Reports', 'directory'), vmEntry('a.txt'), vmEntry('notes.md')],
-  'Docs': [vmEntry('one.txt'), vmEntry('Inner', 'directory')], 'Docs/Inner': [], 'Reports': []});
-
-/* ADR 0188 amendment (owner, 2026-10-21): Move to Trash asks first unless the member chose "Don't ask again".
- * The choice is the member's server preference, so the fake bootstrap serves what the page saved. */
-async function askingFiles(page: Page, {ask = true} = {}) {
-  const data = bootstrap();
-  data.member.appearance.confirm_trash = ask;
-  const saved: boolean[] = [];
-  await page.route('**/account/files-preferences', async route => {
-    expect(route.request().method()).toBe('POST');
-    expect(route.request().headers()['x-csrftoken']).toBe('page-csrf');
-    const body = route.request().postDataJSON();
-    expect(Object.keys(body)).toEqual(['confirm_trash']);
-    saved.push(body.confirm_trash);
-    data.member.appearance.confirm_trash = body.confirm_trash;
-    return route.fulfill({json: {confirm_trash: body.confirm_trash}});
-  });
-  return {data, saved};
-}
-async function reopen(page: Page, hash: string) {
-  await page.goto('about:blank');
-  await page.goto('https://app.test/' + hash);
-  await page.addStyleTag({content: asset('home.css')});
-  await page.addStyleTag({content: asset('appearance.css')});
-  await page.addScriptTag({content: asset('chat-assets/' + bundle)});
-  await page.addScriptTag({content: asset('app.js')});
-}
-
-/* Counts React component renders through the DevTools hook and timer callbacks, for the idle-page test. */
-async function countIdleWork(page: Page) {
-  await page.addInitScript(() => {
-    const w = window as any, seen = new WeakMap<object, [unknown, unknown]>();
-    w.idleWork = {renders: {} as Record<string, number>, timers: 0};
-    const setTimer = window.setTimeout, setRepeat = window.setInterval;
-    const counted = (callback: unknown) => (...args: unknown[]) => { w.idleWork.timers++; if (typeof callback === 'function') callback(...args); };
-    (window as any).setTimeout = (callback: unknown, ms?: number, ...args: unknown[]) => setTimer(counted(callback), ms, ...args);
-    (window as any).setInterval = (callback: unknown, ms?: number, ...args: unknown[]) => setRepeat(counted(callback), ms, ...args);
-    // The bundle is minified, so a component is named by the id or class of the first element it draws.
-    const label = (fiber: any): string => {
-      for (let node = fiber.child; node; node = node.child) if (node.tag === 5) return node.memoizedProps.id || node.memoizedProps.className || node.type;
-      return 'none';
-    };
-    // A component rendered when its props or hook state changed since the last commit.
-    const walk = (fiber: any) => {
-      for (let node = fiber; node; node = node.sibling) {
-        if ([0, 1, 11, 14, 15].includes(node.tag)) {
-          const key = seen.has(node) || !node.alternate ? node : node.alternate;
-          const last = seen.get(key);
-          if (!last || last[0] !== node.memoizedProps || last[1] !== node.memoizedState) {
-            const name = label(node);
-            w.idleWork.renders[name] = (w.idleWork.renders[name] || 0) + 1;
-          }
-          seen.set(key, [node.memoizedProps, node.memoizedState]);
-        }
-        if (node.child) walk(node.child);
-      }
-    };
-    w.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {supportsFiber: true, renderers: new Map(), inject: () => 1, checkDCE() {},
-      onCommitFiberRoot(_id: number, root: any) { walk(root.current.child); }, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}};
-  });
-  return {
-    reset: () => page.evaluate(() => { (window as any).idleWork = {renders: {}, timers: 0}; }),
-    read: () => page.evaluate(() => {
-      const work = (window as any).idleWork as {renders: Record<string, number>; timers: number};
-      return {...work, total: Object.values(work.renders).reduce((sum, value) => sum + value, 0)};
-    }),
-  };
-}
-
-// An idle page drew about 8 components and ran six one-second timers each second: the clock,
-// LIVE, and the cards of the hidden Connections and Computers panels.
-// One shared clock now ticks once a second, and no idle component renders on it.
-test('an idle page renders nothing on the shared clock and pauses while hidden', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 800});
-  const settle = await pendingFixtureReads(page);
-  await page.clock.install({time: new Date('2026-10-18T13:05:30Z')});
-  await page.clock.pauseAt(new Date('2026-10-18T13:06:00Z'));
-  const work = await countIdleWork(page);
-  await start(page, {hash: '#conversation=' + conversation});
-  await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
-  // Let fixture replies land before each step. Otherwise a slow reply can outlast a page deadline on
-  // the fake clock alone, for example the five-second bootstrap probe, and the page then draws a
-  // connection warning that a real tab never shows.
-  await stepRequestClock(page, 10_000, {settle});
-  await work.reset();
-  await stepRequestClock(page, 30_000, {settle});
-  const idle = await work.read();
-  test.info().annotations.push({type: 'idle work in 30 s', description: JSON.stringify(idle)});
-  // Before the shared clock: about 235 renders and 220 timer callbacks in 30 s.
-  expect(idle.total).toBeLessThanOrEqual(10);
-  expect(idle.timers).toBeLessThanOrEqual(90);
-  // A hidden tab stops the tick.
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await work.reset();
-  await runIdle(page, 10_000);
-  expect((await work.read()).total).toBe(0);
-});
-for (const width of [375, 1440]) {
-  test(`Model administration explains multiple models and opens group choices at ${width}px`, async ({page}) => {
-    await page.setViewportSize({width, height: 900});
-    const data = bootstrap();
-    Object.assign(data.shell, {company_tabs: ['models', 'groups'], company_tab: 'models', models_current_label: 'Team Qwen'});
-    const base = {local_model: '', endpoint: '', disabled: false, warning: '', source: 'Registered models', transport: 'endpoint'};
-    Object.assign(data.snapshots, {
-      models: {selected: 'endpoint:qwen', action: '/company/model-selection', choices: [
-        {...base, id: 'endpoint:qwen', label: 'Team Qwen', endpoint: 'qwen'},
-        {...base, id: 'endpoint:gemma', label: 'Team Gemma', endpoint: 'gemma'},
-      ]},
-      model_setup: {task: 'choose', endpoints: [], keys: {}, credentials: {}, can_register_keys: false,
-        kinds: [], bounds: {context: [4096, 262144], output: [128, 4096]}},
-    });
-    Object.assign(data.snapshots.groups, {can_manage_models: true, model_choices: [
-      {key: 'endpoint:qwen', label: 'Team Qwen'}, {key: 'endpoint:gemma', label: 'Team Gemma'},
-    ]});
-    const writes: string[] = [];
-    page.on('request', request => {if (request.method() === 'POST') writes.push(new URL(request.url()).pathname);});
-    await start(page, {data, hash: '#drawer=settings&tab=models'});
-    const models = page.locator('#settings-models-tab');
-    await expect(models.getByText('Register multiple models here.', {exact: false})).toBeVisible();
-    await expect(models.locator('#model-box-default > details > summary')).toContainText('Team Qwen');
-    await expect(models.locator('.connector-group')).toHaveText(['Company default', 'Models']);
-    await expect(models.locator('.connector > details[open]')).toHaveCount(0);
-    for (const box of await models.locator('.connector > details > summary').all()) {
-      const {x, width: wide} = (await box.boundingBox())!;
-      expect(x).toBeGreaterThanOrEqual(0);
-      expect(x + wide).toBeLessThanOrEqual(width);
-    }
-    await models.locator('#model-box-default > details > summary').click();
-    const select = models.getByRole('combobox', {name: 'Company default model'});
-    await expect(select.locator('option')).toHaveCount(2);
-    await expect(select).toHaveValue('endpoint:qwen');
-    await expect(models.getByRole('button', {name: 'Save company default'})).toBeDisabled();
-    await models.getByRole('button', {name: 'Set group model choices'}).click();
-    await expect(page.getByRole('heading', {name: 'Groups', exact: true})).toBeVisible();
-    await page.locator('.group-item').filter({hasText: 'Engineering'}).click();
-    const group = page.locator('#group-group-1');
-    await expect(group.getByText('With inheritance, members can choose any company model for each agent.', {exact: false})).toBeVisible();
-    await group.getByLabel('Inherit the company model catalog').uncheck();
-    await group.getByLabel('Team Qwen', {exact: true}).check();
-    await group.getByLabel('Team Gemma', {exact: true}).check();
-    await expect(group.getByLabel('Team Qwen', {exact: true})).toBeChecked();
-    await expect(group.getByLabel('Team Gemma', {exact: true})).toBeChecked();
-    expect(writes.filter(path => path.startsWith('/company/'))).toEqual([]);
-    expect(await page.locator('#settings').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  });
-}
 
 // One saved presentation mode shared by the shell and mounted chat islands.
 async function chooseInterface(page: Page, mode: 'Simple' | 'Full') {
@@ -3534,7 +2156,6 @@ test('Simple mode keeps failures, waiting and Stop visible while putting complet
   await openAccount(page);
 });
 
-// Owner, 2026-11-11: Simple mode shows the Admin assistant in the agent list; an admin also reaches it from Admin.
 for (const settings of [true, false]) test(`Simple mode shows the permitted administrative assistant in the agent list (settings=${settings})`, async ({page}) => {
   const data = simpleBootstrap();
   Object.assign(data.shell, {settings, admin_assistant: true});
@@ -3619,7 +2240,6 @@ test('morphing rail search modal behaves identically in Full and Simple modes ac
   }
 });
 
-// Attached files use the same side-pane reader and sandbox as files the bot showed.
 test('an attachment opens beside the chat and a foreign attachment route causes no read', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   const message = '00000000-0000-4000-8000-0000000000a1', attachment = '40000000-0000-4000-8000-000000000001';
@@ -3722,7 +2342,6 @@ test('a resized shown-file pane fills its column and keeps compact PDF tools', a
   }
 });
 
-// Family marks follow configured IDs when a member changes the bot model.
 test('model family logos follow chat and bot setup selections without changing text controls', async ({page}) => {
   await botModels(page);
   await start(page);
@@ -3740,10 +2359,10 @@ test('model family logos follow chat and bot setup selections without changing t
   await expect(field.getByRole('img', {name: 'Anthropic model family'})).toBeVisible();
 });
 
-// ADR 0178 amendment 2026-10-20: the Account pane is an identity block and five rows.
-// docs/editions.md: the open edition has four rows; an extension adds its own rows and pages.
 const ACCOUNT_ROWS = ['Appearance', 'Notifications', 'Privacy', 'Help and about'];
+
 const ACCOUNT_PAGE_IDS = ['appearance', 'notifications', 'privacy', 'help'];
+
 const accountRows = (page: Page) => page.locator('#account .account-row');
 
 test('Issue #218: the Account pane shows the identity block and five rows, and no other sections', async ({page}) => {
@@ -3856,8 +2475,6 @@ test('Issue #218: the Account pane fits one phone screen and stays readable in e
   }
 });
 
-/* Owner, 2026-10-20: an "In this conversation" entry opens its file by click or key, its folders
- * open, a repeated click while a folder lists is not a false "missing", and a missing file says so. */
 test('Files opens an "In this conversation" entry by click, Enter and Space, with its folders open', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   const vm = await vmFiles(page, {'': [vmEntry('Projects', 'directory'), vmEntry('consulting.md')], 'Projects': [vmEntry('Deep', 'directory')],
@@ -3905,7 +2522,6 @@ test('Files opens an "In this conversation" entry by click, Enter and Space, wit
   await expect(section.getByRole('status')).toHaveCount(0);
 });
 
-// Each Files tab keeps its own view choice.
 test('the Files viewer keeps a view choice for each tab', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   await vmFiles(page, {'': [vmEntry('a.html', 'file', 60), vmEntry('b.html', 'file', 60)]}, {read: async body => ({
@@ -3977,10 +2593,7 @@ for (const [width, height, layout] of [[1440, 900, 'split'], [1440, 900, 'pop-ou
       await expect(page.locator('#rail-files')).toBeHidden();
   });
 }
-const offStatus = () => ({state: 'asleep', generation: null, upload: false, manage: false, skills: false, notes: false} as any);
-const onStatus = {state: 'awake', generation: 3, upload: true, manage: true, skills: true, notes: true};
 
-/* ADR 0202 amendment of 2026-10-21: a title the member chooses for a conversation. */
 function titledChat(renames: unknown[], stored = '') {
   return (action: string, body: any): ChatAnswer => {
     if (action === 'conversations') return {json: [{conversation, bot, turns: 1, updated: 1,
@@ -4111,12 +2724,13 @@ test('conversation rename works on a phone with 44 px targets and no sideways sc
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 
-/* ADR 0204: the member searches their own conversations from the list and with /search. */
 const olderTurn = '00000000-0000-4000-8000-000000000009';
+
 function searchResult(overrides: Record<string, unknown> = {}) {
   return {conversation, message: olderTurn, turn: 1, part: 'bot', snippet: '…the Lisbon venue holds forty people…', match: [5, 6],
     title: 'Offsite plan', renamed: true, at: 1_800_000_000, bot, bot_name: 'Assistant', ...overrides};
 }
+
 function searchChat(searches: any[], pages: Record<string, {results: unknown[]; cursor: string | null}> = {}) {
   return (action: string, body: any): ChatAnswer => {
     if (action === 'conversation_search') {
@@ -4133,17 +2747,8 @@ function searchChat(searches: any[], pages: Record<string, {results: unknown[]; 
         next_before: null}};
   };
 }
+
 const railSearch = (page: Page) => page.getByRole('searchbox', {name: 'Search agents and rooms'});
-async function openRailSearch(page: Page) {
-  const box = railSearch(page);
-  if (!(await box.isVisible())) {
-    const view = await page.locator('#navigation-rail').getAttribute('data-view');
-    const name = view === 'rooms' ? 'Search rooms' : 'Search agents';
-    await page.getByRole('button', {name, exact: true}).click();
-    await expect(box).toBeVisible();
-  }
-  return box;
-}
 
 test('conversation search: Enter in the list search shows only the server results and opens the match', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -4360,515 +2965,6 @@ for (const [width, panel] of [[1440, true], [800, false]] as const) {
     if (process.env.HEADER_SHOTS) await page.screenshot({path: `${process.env.HEADER_SHOTS}/header-${width}${panel ? '-panel' : ''}.png`, clip: {x: 0, y: 0, width, height: 160}});
   });
 }
-
-// ADR 0208 synthetic read seam. Django tests establish tenant scope and audit guards.
-const announcementNow = '2030-01-01T12:00:00Z';
-function announcementItem(values: Record<string, unknown> = {}) {
-  return {id: 'a0000000-0000-4000-8000-000000000001', revision: 1, title: 'Maintenance window',
-    message: 'Save your work before maintenance.', scope: 'company', issuer: 'Operations', importance: 'Important',
-    starts_at: '2030-01-01T11:00:00Z', ends_at: '2030-01-01T13:00:00Z', popup_due: false, ...values};
-}
-function announcementBootstrap() {
-  const data = bootstrap() as any;
-  data.announcements = {feed_url: '/api/announcements', dismiss_url: '/api/announcements/dismiss', context: 'server-owned-context'};
-  data.member.timezone = 'America/New_York';
-  data.account.announcements_url = '/company/announcements/';
-  return data;
-}
-const ratio = (a: string, b: string) => contrastRatio(parseRgb(a), parseRgb(b));
-
-// Owner request 2026-10-23: importance colour, an icon, and one compact row per banner (ADR 0208 note).
-const LEVELS = [['Critical', 'critical', '--alert-critical'], ['Important', 'important', '--alert-warning'], ['Information', 'information', '--alert-info']] as const;
-function routeNotices(page: Page, notices: () => ReturnType<typeof announcementItem>[]) {
-  return page.route('https://app.test/api/announcements', route => route.fulfill({json: {
-    server_now: announcementNow, poll_after_seconds: 15, announcements: notices()}}));
-}
-const noticeId = (index: number) => `a0000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
-
-async function pausePillClock(page: Page) {
-  await page.clock.install({time: new Date('2030-01-01T12:00:00Z')});
-  await page.clock.pauseAt(new Date('2030-01-01T12:00:01Z'));
-}
-test('issue 274: failed initial status reads do not invent pills and later recover', async ({page}) => {
-  await pausePillClock(page);
-  await observeFixtureRequests(page, {observe: ['/account/apps/api/']});
-  let available = false;
-  await page.route('https://app.test/account/apps/api/', route => route.fulfill({status: available ? 200 : 503,
-    json: {active: [{id: 'a1', name: 'Recovered app'}]}}));
-  await start(page); await settleFixtureRequests(page);
-  const pills = page.locator('#status-pills .status-pill:not(.model):not(.reach)');
-  await expect(pills).toHaveCount(0);
-  available = true;
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await page.clock.runFor(60); await settleFixtureRequests(page);
-  await expect(pills).toHaveText(['◎ Recovered app · public']);
-  await expect(pills).not.toHaveAttribute('title', /^Last confirmed status\./);
-});
-
-for (const surface of ['pill', 'Edit agent'] as const)
-test(`issue 274: an unconfirmed model change in ${surface} shows an error and releases busy`, async ({page}) => {
-  const errors: string[] = [], posted: unknown[] = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.route('https://app.test/account/model/api/**', route => {
-    if (route.request().method() === 'POST') {
-      posted.push(route.request().postDataJSON());
-      return route.abort('internetdisconnected');
-    }
-    return route.fulfill({json: modelPicker(bot, 'endpoint:sonnet')});
-  });
-  await start(page);
-  const pill = page.locator('.promptbar-model-btn');
-  await expect(pill).toHaveText('Sonnet');
-  const error = 'The model change could not be confirmed. Check your connection and try again.';
-  if (surface === 'pill') {
-    await pill.click();
-    const picker = page.getByRole('listbox', {name: 'Choose a model'});
-    await picker.getByRole('option', {name: /Haiku/}).click();
-    await expect(page.locator('#app-toast-stack .app-toast-error[role="alert"] .app-toast-text')).toHaveText(error);
-    await expect(picker.getByRole('alert')).toHaveCount(0);
-    await expect(picker.getByRole('option', {name: /Sonnet/})).toHaveAttribute('aria-selected', 'true');
-    await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
-  } else {
-    await openAgentSettings(page, 'Edit agent');
-    const picker = page.getByRole('button', {name: 'Model for this agent'});
-    const field = page.locator('.bot-edit-section').filter({has: picker});
-    await pickModelSelect(page, 'Model for this agent', /Haiku/);
-    await page.locator('.bot-save-bar').getByRole('button', {name: 'Save agent'}).click();
-    await expect(field.getByRole('alert')).toHaveText(error);
-    await expect(picker).toContainText('Sonnet');
-    await expect(picker).toBeEnabled();
-  }
-  await expect(pill).toHaveText('Sonnet');
-  await page.evaluate(() => new Promise(requestAnimationFrame));
-  expect(posted).toEqual([{bot, model: 'endpoint:haiku'}]);
-  expect(errors).toEqual([]);
-});
-
-for (const failure of ['body-read', 'invalid-json', 'wrong-bot', 'malformed-picker'] as const)
-test(`issue 274: successful model headers with ${failure} remain unconfirmed`, async ({page}) => {
-  const errors: string[] = [], posted: unknown[] = [];
-  page.on('pageerror', error => errors.push(error.message));
-  if (failure === 'body-read') await page.addInitScript(() => {
-    const nativeFetch = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      const response = await nativeFetch(input, init);
-      const url = input instanceof Request ? input.url : String(input);
-      if (init?.method === 'POST' && new URL(url, location.href).pathname === '/account/model/api/' && response.ok) {
-        return new Proxy(response, {get(target, key) {
-          if (key === 'json') return () => Promise.reject(new TypeError('Response body interrupted'));
-          const value = Reflect.get(target, key, target);
-          return typeof value === 'function' ? value.bind(target) : value;
-        }});
-      }
-      return response;
-    };
-  });
-  await page.route('https://app.test/account/model/api/**', route => {
-    if (route.request().method() !== 'POST') return route.fulfill({json: modelPicker(bot, 'endpoint:sonnet')});
-    posted.push(route.request().postDataJSON());
-    if (failure === 'invalid-json') return route.fulfill({status: 200, contentType: 'application/json', body: '{'});
-    if (failure === 'wrong-bot') return route.fulfill({json: modelPicker('30000000-0000-4000-8000-000000000002', 'endpoint:haiku')});
-    if (failure === 'malformed-picker') return route.fulfill({json: {bot, choices: [], current: 'endpoint:haiku'}});
-    return route.fulfill({json: modelPicker(bot, 'endpoint:haiku')});
-  });
-  await start(page);
-  const pill = page.locator('.promptbar-model-btn');
-  await expect(pill).toHaveText('Sonnet');
-  await pill.click();
-  const picker = page.getByRole('listbox', {name: 'Choose a model'});
-  await picker.getByRole('option', {name: /Haiku/}).click();
-  await expect(page.locator('#app-toast-stack .app-toast-error[role="alert"] .app-toast-text')).toHaveText('The model change could not be confirmed. Check your connection and try again.');
-  await expect(picker.getByRole('alert')).toHaveCount(0);
-  await expect(picker.getByRole('option', {name: /Sonnet/})).toHaveAttribute('aria-selected', 'true');
-  await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
-  await expect(pill).toHaveText('Sonnet');
-  await page.evaluate(() => new Promise(requestAnimationFrame));
-  expect(posted).toEqual([{bot, model: 'endpoint:haiku'}]);
-  expect(errors).toEqual([]);
-});
-
-test('issue 274: an unreadable HTTP refusal keeps the known refusal fallback', async ({page}) => {
-  await page.route('https://app.test/account/model/api/**', route => route.request().method() === 'POST'
-    ? route.fulfill({status: 409, contentType: 'text/plain', body: 'Not JSON'})
-    : route.fulfill({json: modelPicker(bot, 'endpoint:sonnet')}));
-  await start(page);
-  const pill = page.locator('.promptbar-model-btn');
-  await expect(pill).toHaveText('Sonnet');
-  await pill.click();
-  const picker = page.getByRole('listbox', {name: 'Choose a model'});
-  await picker.getByRole('option', {name: /Haiku/}).click();
-  await expect(page.locator('#app-toast-stack .app-toast-error[role="alert"] .app-toast-text')).toHaveText('The model was not changed.');
-  await expect(picker.getByRole('alert')).toHaveCount(0);
-  await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
-  await expect(pill).toHaveText('Sonnet');
-});
-
-for (const outcome of ['rejected', 'confirmed'] as const)
-test(`issue 274: a ${outcome} prior-bot POST cannot finish the new bot's local state`, async ({page}) => {
-  const otherBot = '30000000-0000-4000-8000-000000000002';
-  const otherConversation = '20000000-0000-4000-8000-000000000002';
-  let releaseA!: () => void, releaseB!: () => void, releaseRead!: () => void;
-  const gateA = new Promise<void>(resolve => releaseA = resolve), gateB = new Promise<void>(resolve => releaseB = resolve);
-  const readGate = new Promise<void>(resolve => releaseRead = resolve);
-  let aPosts = 0, bPosts = 0, revisit = false, heldReads = 0;
-  await page.route('https://app.test/account/model/api/**', async route => {
-    if (route.request().method() === 'POST') {
-      const body = route.request().postDataJSON();
-      if (body.bot === bot) {
-        aPosts++; await gateA;
-        return outcome === 'rejected' ? route.abort('internetdisconnected') : route.fulfill({json: modelPicker(bot, 'endpoint:haiku')});
-      }
-      bPosts++; await gateB;
-      return route.fulfill({json: modelPicker(otherBot, 'endpoint:haiku')});
-    }
-    const forBot = new URL(route.request().url()).searchParams.get('bot')!;
-    if (forBot === bot && revisit) {heldReads++; await readGate;}
-    return route.fulfill({json: modelPicker(forBot, forBot === bot ? 'endpoint:sonnet' : 'endpoint:qwen')});
-  });
-  try {
-    await start(page, {chat: (action, body) => {
-      if (action === 'bots') return {json: [{id: bot, name: 'Assistant', default: true}, {id: otherBot, name: 'Writer'}]};
-      if (action === 'ensure' && body.bot === otherBot) return {json: otherConversation};
-      if (action === 'conversation_bot' && body.conversation === otherConversation) return {json: {bot: otherBot, name: 'Writer'}};
-      if (action === 'history_page' && body.conversation === otherConversation) return {json: {turns: [], next_before: null}};
-    }});
-    const pill = page.locator('.promptbar-model-btn');
-    await expect(pill).toHaveText('Sonnet');
-    await pill.click();
-    await page.getByRole('listbox', {name: 'Choose a model'}).getByRole('option', {name: /Haiku/}).click();
-    await expect.poll(() => aPosts).toBe(1);
-    await page.locator(`.bot-item[data-bot="${otherBot}"]`).click();
-    await expect(pill).toHaveText('Qwen');
-    await pill.click();
-    const picker = page.getByRole('listbox', {name: 'Choose a model'});
-    if (outcome === 'confirmed') {
-      await picker.getByRole('option', {name: /Haiku/}).click();
-      await expect.poll(() => bPosts).toBe(1);
-      await expect(picker.getByRole('option', {name: /Haiku/})).toBeDisabled();
-    }
-    const isA = (request: import('@playwright/test').Request) => request.method() === 'POST'
-      && request.url().includes('/account/model/api/') && request.postDataJSON().bot === bot;
-    const finished = outcome === 'rejected' ? page.waitForEvent('requestfailed', isA)
-      : page.waitForResponse(response => isA(response.request())).then(response => response.finished());
-    releaseA(); await finished;
-    await page.evaluate(() => new Promise(requestAnimationFrame));
-    await expect(picker.getByRole('alert')).toHaveCount(0);
-    await expect(pill).toHaveText('Qwen');
-    if (outcome === 'confirmed') await expect(picker.getByRole('option', {name: /Haiku/})).toBeDisabled();
-    else {
-      await expect(picker.getByRole('option', {name: /Haiku/})).toBeEnabled();
-      await picker.getByRole('option', {name: /Haiku/}).click();
-      await expect.poll(() => bPosts).toBe(1);
-    }
-    releaseB();
-    await expect(pill).toHaveText('Haiku');
-    if (outcome === 'confirmed') {
-      revisit = true;
-      await page.locator(`.bot-item[data-bot="${bot}"]`).click();
-      await expect.poll(() => heldReads).toBe(1);
-      await expect(pill).toHaveText('Haiku'); // A published even though its original view ended
-    }
-    expect([aPosts, bPosts]).toEqual([1, 1]);
-  } finally {releaseA(); releaseB(); releaseRead();}
-});
-
-test('pill polling: a delayed read cannot overwrite a confirmed model selection', async ({page}) => {
-  await pausePillClock(page);
-  let current = 'endpoint:sonnet', hold = false, pending = 0, release!: () => void;
-  const gate = new Promise<void>(resolve => release = resolve);
-  await page.route('https://app.test/account/model/api/**', async route => {
-    if (route.request().method() === 'POST') {
-      current = route.request().postDataJSON().model || 'endpoint:sonnet';
-      return route.fulfill({json: modelPicker(bot, current, current)});
-    }
-    const snapshot = modelPicker(bot, current, current);
-    if (hold) {pending++; await gate;}
-    return route.fulfill({json: snapshot});
-  });
-  try {
-    await start(page);
-    const pill = page.locator('.promptbar-model-btn');
-    await expect(pill).toHaveText('Sonnet');
-    hold = true; await page.clock.runFor(60000); await expect.poll(() => pending).toBeGreaterThan(0);
-    await pill.click();
-    await page.getByRole('listbox', {name: 'Choose a model'}).getByRole('option', {name: /Haiku/}).click();
-    await expect(pill).toHaveText('Haiku');
-    const old = page.waitForResponse(response => response.request().method() === 'GET' && response.url().includes('/account/model/api/'));
-    release(); await (await old).finished(); await page.clock.runFor(100);
-    await expect(pill).toHaveText('Haiku');
-  } finally {release();}
-});
-
-test('pill polling: the status row and Edit bot share one model read per minute', async ({page}) => {
-  await pausePillClock(page);
-  await observeFixtureRequests(page, {observe: ['/account/model/api/', '/account/apps/api/']});
-  let reads = 0;
-  await page.route('https://app.test/account/model/api/**', route => {
-    reads++; return route.fulfill({json: modelPicker(bot, 'endpoint:sonnet')});
-  });
-  await start(page);
-  await expect(page.locator('.promptbar-model-btn')).toHaveText('Sonnet');
-  await openAgentSettings(page, 'Edit agent');
-  await expect(page.getByRole('button', {name: 'Model for this agent'})).toBeVisible();
-  await settleFixtureRequests(page);
-  const before = reads;
-  // Finish every due callback and JSON read before checking the complete interval.
-  await stepRequestClock(page, 60000, {step: 30000});
-  expect(reads - before).toBe(1);
-  await stepRequestClock(page, 60000, {step: 30000});
-  expect(reads - before).toBe(2);
-});
-
-test('pill polling: compare minute timers, lifecycle listeners, and endpoint reads', async ({page}) => {
-  await pausePillClock(page);
-  await observeFixtureRequests(page, {observe: ['/account/model/api/', '/account/apps/api/']});
-  await page.addInitScript(() => {
-    const w = window as any; w.pillTimers = new Set(); w.pillCallbacks = 0; w.pillListeners = 0; w.pillHidden = false;
-    Object.defineProperty(document, 'hidden', {get: () => w.pillHidden, configurable: true});
-    const interval = window.setInterval.bind(window), timeout = window.setTimeout.bind(window);
-    const clearInterval = window.clearInterval.bind(window), clearTimeout = window.clearTimeout.bind(window);
-    window.setInterval = ((handler: any, ms: number, ...args: any[]) => {
-      const id = interval(ms === 60000 ? () => {w.pillCallbacks++; handler(...args);} : handler, ms, ...args);
-      if (ms === 60000) w.pillTimers.add(id); return id;
-    }) as typeof window.setInterval;
-    window.setTimeout = ((handler: any, ms: number, ...args: any[]) => {
-      const id = timeout(ms === 60000 ? () => {w.pillTimers.delete(id); w.pillCallbacks++; handler(...args);} : handler, ms, ...args);
-      if (ms === 60000) w.pillTimers.add(id); return id;
-    }) as typeof window.setTimeout;
-    window.clearTimeout = ((id: number) => {w.pillTimers.delete(id); clearTimeout(id);}) as typeof window.clearTimeout;
-    window.clearInterval = ((id: number) => {w.pillTimers.delete(id); clearInterval(id);}) as typeof window.clearInterval;
-    for (const target of [window, document]) {
-      const add = target.addEventListener.bind(target), remove = target.removeEventListener.bind(target);
-      const tracked = (name: string) => ['focus', 'visibilitychange', 'platform:drawer-opened'].includes(name);
-      target.addEventListener = ((name: string, listener: any) => {if (tracked(name)) w.pillListeners++; add(name, listener);}) as any;
-      target.removeEventListener = ((name: string, listener: any) => {if (tracked(name)) w.pillListeners--; remove(name, listener);}) as any;
-    }
-  });
-  await page.route('https://app.test/account/apps/api/', route => route.fulfill({json: {active: [{id: 'fixture', name: 'Poll fixture app'}]}}));
-  let modelReads = 0;
-  await page.route('https://app.test/account/model/api/**', route => {
-    modelReads++; return route.fulfill({json: modelPicker(bot, 'endpoint:sonnet')});
-  });
-  await start(page);
-  await expect(page.locator('.promptbar-model-btn')).toHaveText('Sonnet');
-  await expect(page.locator('#status-pills')).toContainText('Poll fixture app');
-  await settleFixtureRequests(page);
-  const mounted = await page.evaluate(() => ({timers: (window as any).pillTimers.size, listeners: (window as any).pillListeners}));
-  await openAgentSettings(page, 'Edit agent');
-  await expect(page.getByRole('button', {name: 'Model for this agent'})).toBeVisible();
-  await expect(page.locator('#status-pills')).toContainText('Poll fixture app');
-  const visible = await page.evaluate(() => ({timers: (window as any).pillTimers.size, listeners: (window as any).pillListeners}));
-  expect(visible.timers).toBe(2); // One status-source poll and one shared model poll.
-  expect(visible).toEqual(mounted); // Edit bot borrows the poll; it adds no timer or lifecycle listener.
-  expect(visible.listeners).toBeGreaterThan(0);
-  await settleFixtureRequests(page);
-  const first = modelReads;
-  await stepRequestClock(page, 60000, {step: 30000});
-  expect(modelReads - first).toBe(1);
-  const periodicReads = modelReads - first;
-  await page.evaluate(() => {const w = window as any; w.pillHidden = true; w.pillCallbacks = 0; document.dispatchEvent(new Event('visibilitychange'));});
-  const beforeHidden = modelReads; await stepRequestClock(page, 60000, {step: 30000});
-  expect(modelReads).toBe(beforeHidden);
-  const hidden = await page.evaluate(() => ({timers: (window as any).pillTimers.size, callbacks: (window as any).pillCallbacks}));
-  expect(hidden).toEqual({timers: 0, callbacks: 0});
-  console.log(JSON.stringify({pillComparison: {visible, periodicReads, hidden}}));
-});
-
-test('pill polling: an old bot response cannot replace its remounted picker', async ({page}) => {
-  await pausePillClock(page);
-  const otherBot = '30000000-0000-4000-8000-000000000002';
-  const otherConversation = '20000000-0000-4000-8000-000000000002';
-  let current = 'endpoint:sonnet', hold = false, pending = 0, release!: () => void;
-  const gate = new Promise<void>(resolve => release = resolve);
-  await page.route('https://app.test/account/model/api/**', async route => {
-    const forBot = new URL(route.request().url()).searchParams.get('bot')!;
-    const answer = modelPicker(forBot, forBot === bot ? current : 'endpoint:qwen');
-    if (forBot === bot && hold) {pending++; await gate;}
-    return route.fulfill({json: answer});
-  });
-  try {
-    await start(page, {chat: (action, body) => {
-      if (action === 'bots') return {json: [{id: bot, name: 'Assistant', default: true}, {id: otherBot, name: 'Writer'}]};
-      if (action === 'ensure' && body.bot === otherBot) return {json: otherConversation};
-      if (action === 'conversation_bot' && body.conversation === otherConversation) return {json: {bot: otherBot, name: 'Writer'}};
-      if (action === 'history_page' && body.conversation === otherConversation) return {json: {turns: [], next_before: null}};
-    }});
-    const pill = page.locator('.promptbar-model-btn');
-    await expect(pill).toHaveText('Sonnet');
-    hold = true; await page.clock.runFor(60000); await expect.poll(() => pending).toBe(1);
-    await page.locator(`.bot-item[data-bot="${otherBot}"]`).click();
-    await expect(pill).toHaveText('Qwen');
-    current = 'endpoint:haiku'; hold = false;
-    await page.locator(`.bot-item[data-bot="${bot}"]`).click();
-    await expect(pill).toHaveText('Haiku');
-    const old = page.waitForResponse(response => response.url().includes('/account/model/api/') && response.url().includes(bot));
-    release(); await (await old).finished(); await page.clock.runFor(100);
-    await expect(pill).toHaveText('Haiku');
-  } finally {release();}
-});
-
-test('pill polling: failed discovery retries on a coalesced wake and hidden views pause', async ({page}) => {
-  await pausePillClock(page);
-  let reads = 0;
-  await page.route('https://app.test/account/model/api/**', route => {
-    return ++reads === 1 ? route.fulfill({status: 503, json: {}}) : route.fulfill({json: modelPicker(bot, 'endpoint:sonnet')});
-  });
-  await start(page); await expect.poll(() => reads).toBe(1);
-  const wake = () => page.evaluate(() => {
-    for (let i = 0; i < 3; i++) {window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'));}
-  });
-  await wake(); await page.clock.runFor(60);
-  await expect(page.locator('.promptbar-model-btn')).toHaveText('Sonnet');
-  expect(reads).toBe(2);
-  await page.evaluate(() => {Object.defineProperty(document, 'hidden', {value: true, configurable: true}); document.dispatchEvent(new Event('visibilitychange'));});
-  await wake(); await page.clock.runFor(60000); expect(reads).toBe(2);
-  await page.evaluate(() => Object.defineProperty(document, 'hidden', {value: false, configurable: true}));
-  await wake(); await page.clock.runFor(60); await expect.poll(() => reads).toBe(3);
-});
-
-test('Activity polling: a range change cancels the history read after its token retry', async ({page}) => {
-  await page.clock.install({time: new Date('2030-01-01T12:00:00Z')});
-  await page.clock.pauseAt(new Date('2030-01-01T12:00:01Z'));
-  const feed = (range: number) => ({schema: 1, at: 1893499200, window_seconds: range, step_seconds: range / 60,
-    lost_after_seconds: 300, rules: {}, reach_days: 30, bots: [{owner: 'm1', bot: 'b1', name: `Range ${range}`, model: null,
-      state: 'idle', since: null, last_signal: null, tool: null, next_run: null, runs: []}]});
-  let attempts = 0, release!: () => void;
-  const gate = new Promise<void>(resolve => release = resolve);
-  const data = bootstrap(); Object.assign(data.shell, {activity: true, settings: false});
-  try {
-    await start(page, {data, chat: async (action, body) => {
-      if (action !== 'activity_state') return undefined;
-      if (body.range === 86400) {
-        if (++attempts === 1) return {status: 403, json: {}};
-        await gate;
-      }
-      return {json: feed(body.range)};
-    }});
-    await page.route('https://app.test/chat/api/activity_stream', route => route.fulfill({contentType: 'text/event-stream', body: 'data: ' + JSON.stringify(feed(3600)) + '\n\n'}));
-    await page.route('https://app.test/company/activity-view/people', route => route.fulfill({json: {schema: 1, at: 1893499200,
-      presence: false, rules: {}, update_seconds: 300, people: [{subject: 'm1', name: 'Fixture person'}]}}));
-    await page.locator('#activity-button').click();
-    const view = page.locator('#activity');
-    await expect(view.locator('.activity-bot')).toContainText('Range 3600');
-    const range = view.getByRole('combobox', {name: 'Range'});
-    await range.selectOption('86400'); await expect.poll(() => attempts).toBe(2);
-    const canceled = page.waitForEvent('requestfailed', request => request.url().endsWith('/chat/api/activity_state') && request.postDataJSON()?.range === 86400);
-    await range.selectOption('604800'); await canceled;
-    await expect(view.locator('.activity-bot')).toContainText('Range 604800');
-    expect(attempts).toBe(2);
-  } finally {release();}
-});
-
-test('Activity review: token renewal does not consume the retry HTTP budget', async ({page}) => {
-  await page.clock.install({time: new Date('2030-01-01T12:00:00Z')});
-  await page.clock.pauseAt(new Date('2030-01-01T12:00:01Z'));
-  let attempts = 0, renewing = false, waitingForAuth = false;
-  let releaseFirst!: () => void, releaseAuth!: () => void, releaseRetry!: () => void;
-  const first = new Promise<void>(resolve => releaseFirst = resolve), auth = new Promise<void>(resolve => releaseAuth = resolve), retry = new Promise<void>(resolve => releaseRetry = resolve);
-  try {
-    await start(page, {chat: async action => {
-      if (action === 'authorize' && renewing) {waitingForAuth = true; await auth; return {json: {csrf: 'renewed-csrf'}};}
-      if (action !== 'activity_state') return undefined;
-      if (++attempts === 1) {await first; return {status: 403, json: {}};}
-      await retry; return {json: {schema: 1}};
-    }});
-    await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
-    await page.evaluate(() => {const w = window as any; w.activityOutcome = 'pending';
-      void w.platformPageRead('activity_state', {range: 86400}).then(() => w.activityOutcome = 'complete', (error: Error) => w.activityOutcome = error.message);
-    });
-    await expect.poll(() => attempts).toBe(1);
-    await page.clock.runFor(14000); renewing = true; releaseFirst(); await expect.poll(() => waitingForAuth).toBe(true);
-    await page.clock.runFor(2000); releaseAuth(); await expect.poll(() => attempts).toBe(2);
-    await page.clock.runFor(14000); expect(await page.evaluate(() => (window as any).activityOutcome)).toBe('pending');
-    releaseRetry(); await expect.poll(() => page.evaluate(() => (window as any).activityOutcome)).toBe('complete');
-    expect(attempts).toBe(2);
-  } finally {releaseFirst(); releaseAuth(); releaseRetry();}
-});
-
-test('Activity review: metadata timeout retains its reason and requests a service probe', async ({page}) => {
-  await page.clock.install({time: new Date('2030-01-01T12:00:00Z')});
-  await page.clock.pauseAt(new Date('2030-01-01T12:00:01Z'));
-  let metadata = 0;
-  const data = bootstrap(); data.shell.desktop.configured = false;
-  await start(page, {data, chat: async action => {
-    if (action === 'stream_page') await new Promise(() => {});
-    if (action === 'activity_state') {metadata++; await new Promise(() => {});}
-    return undefined;
-  }});
-  await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
-  await page.evaluate(() => {const w = window as any; w.timeoutOutcome = 'pending';
-    void w.platformPageRead('activity_state', {range: 86400}).catch((error: Error) => w.timeoutOutcome = error.name);
-  });
-  await expect.poll(() => metadata).toBe(1);
-  const probe = page.waitForRequest(request => request.url().endsWith('/api/service-health'));
-  await page.clock.runFor(15000); await probe;
-  await expect.poll(() => page.evaluate(() => (window as any).timeoutOutcome)).toBe('TimeoutError');
-});
-
-for (const startup of [false, true]) test(`Activity re-review: ${startup ? 'initial' : 'renewed'} authorization timeout probes without canceling the shared flight`, async ({page}) => {
-  await page.clock.install({time: new Date('2030-01-01T12:00:00Z')});
-  await page.clock.pauseAt(new Date('2030-01-01T12:00:01Z'));
-  let authorizations = 0, hold = startup;
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => release = resolve);
-  const data = bootstrap(); data.shell.desktop.configured = false;
-  try {
-    await start(page, {data, chat: async action => {
-      if (action === 'stream_page') await new Promise(() => {});
-      if (action === 'authorize') {authorizations++; if (hold) await gate; return {json: {csrf: 'renewed'}};}
-      if (action === 'activity_state') return {status: 403, json: {}};
-      return undefined;
-    }});
-    if (startup) await expect.poll(() => authorizations).toBe(1);
-    else await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
-    hold = true;
-    await page.evaluate(() => {
-      const w = window as any; w.authTimeout = 'pending'; w.canceledAuth = 'pending';
-      const canceled = new AbortController();
-      void w.platformPageRead('activity_state', {range: 86400}, canceled.signal).catch((error: Error) => w.canceledAuth = error.name);
-      void w.platformPageRead('activity_state', {range: 86400}).catch((error: Error) => w.authTimeout = error.name);
-      w.cancelAuthWait = () => canceled.abort();
-    });
-    await expect.poll(() => authorizations).toBe(startup ? 1 : 2);
-    await page.evaluate(() => (window as any).cancelAuthWait());
-    await expect.poll(() => page.evaluate(() => (window as any).canceledAuth)).toBe('AbortError');
-    const probe = page.waitForRequest(request => request.url().endsWith('/api/service-health'));
-    await page.clock.runFor(15000); await probe;
-    await expect.poll(() => page.evaluate(() => (window as any).authTimeout)).toBe('TimeoutError');
-    expect(authorizations).toBe(startup ? 1 : 2);
-    const finished = page.waitForResponse(response => response.url().endsWith('/chat/authorize'));
-    hold = false; release(); await finished;
-    if (startup) await expect(page.getByText('Question 1', {exact: true})).toBeVisible();
-  } finally {release();}
-});
-
-for (const administrator of [false, true]) test(`issue 426: model key recovery follows Models capability ${administrator}`, async ({page}) => {
-  const data = bootstrap();
-  if (administrator) data.shell.company_tabs.push('models');
-  Object.assign(data.snapshots, {
-    models: {selected: '', action: '/models/select', choices: []},
-    model_setup: {action: '/models/add', task: 'choose', kinds: [], endpoints: [],
-      bounds: {context: [4096, 262144], output: [128, 4096]},
-      keys: {}, credentials: {}, can_register_keys: true, tests_offered: true,
-      credential_actions: {register: '/keys/register', disable: '/keys/disable'}, model_keys: []},
-  });
-  const message = 'The AI provider refused the model key for this request. Ask your company administrator to check or replace the key under Admin, Models, Keys.';
-  await start(page, {data, chat: action => action === 'history_page' ? {json: {next_before: null, turns: [{
-    message: '00000000-0000-4000-8000-000000000001', cursor: 1,
-    run: '10000000-0000-4000-8000-000000000001', text: 'Install the docx skill', chunks: [],
-    state: 'retired', outcome: 'incomplete', actions: [], failure: {code: 'provider-authentication', message},
-  }]}} : undefined});
-  await expect(page.locator('.chat-turn-failure')).toHaveText(message);
-  await expect(page.locator('.chat-turn-status')).toHaveText('Not answered · check the model settings before retrying.');
-  await expect(page.getByRole('button', {name: 'Retry', exact: true})).toHaveCount(0);
-  await expect(page.getByRole('button', {name: 'Retry after changes', exact: true})).toBeVisible();
-  const recovery = page.getByRole('button', {name: 'Check model keys', exact: true});
-  if (administrator) {
-    await recovery.click();
-    await expect(page.locator('#settings-models-tab')).toBeVisible();
-    await expect(page.locator('#model-keys-section')).toBeInViewport();
-  } else await expect(recovery).toHaveCount(0);
-});
 
 test('Alerts and Connections enforce strict XOR in chat and hide the docked right panel', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
