@@ -17,7 +17,19 @@ const STAMPS_PATH = resolve(CACHE_DIR, 'build-stamps.json');
 const OUT_DIR = resolve(ROOT, 'tenancy/static/tenancy/chat-assets');
 const TEMPLATES_DIR = resolve(ROOT, 'tenancy/templates/tenancy');
 const PAGE_COMPILER_MANIFEST = resolve(ROOT, '.artifacts/page-compiler/manifest.json');
-const EXT_DIR = resolve(ROOT, 'dezk_enterprise/frontend');
+function extensionFrontendDir() {
+  try {
+    const cfg = JSON.parse(readFileSync(join(FRONTEND, 'tsconfig.json'), 'utf8'));
+    const target = cfg?.compilerOptions?.paths?.['@extensions/*']?.[0];
+    if (typeof target === 'string') return resolve(FRONTEND, dirname(target));
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+const EXT_DIR = extensionFrontendDir();
+const EXT_NATIVE_DOWNLOADS = EXT_DIR ? resolve(EXT_DIR, '../web/static/tenancy/native-downloads.js') : null;
 const VITE_ENTRY = resolve(FRONTEND, 'node_modules/vite/bin/vite.js');
 const TSC_ENTRY = resolve(FRONTEND, 'node_modules/typescript/bin/tsc');
 const TARGETS = JSON.parse(readFileSync(resolve(FRONTEND, 'build-targets.json'), 'utf8'));
@@ -50,15 +62,20 @@ const MODEL_FILES = [
 const FORCE = process.env.DEZK_BUILD_NO_CACHE === '1' || process.argv.includes('--force');
 const PRUNE_OLD = !process.env.CI && !process.env.GITLAB_CI && process.env.DEZK_KEEP_OLD_BUNDLES !== '1';
 
-function walkFiles(dir, out = []) {
+function walkFiles(dir, out = [], skipDirs = null) {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.name === 'node_modules' || entry.name === '.cache') continue;
+    if (entry.name === 'node_modules' || entry.name === '.cache' || skipDirs?.has(entry.name)) continue;
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) walkFiles(full, out);
+    if (entry.isDirectory()) walkFiles(full, out, skipDirs);
     else if (entry.isFile()) out.push(full);
   }
   return out;
+}
+
+const EXT_SKIP_DIRS = new Set(['tests']);
+function collectExtInputs() {
+  return EXT_DIR && existsSync(EXT_DIR) ? walkFiles(EXT_DIR, [], EXT_SKIP_DIRS) : [];
 }
 
 function topLevelConfigInputs() {
@@ -181,11 +198,11 @@ async function runCached(stamps, key, stamp, isValid, fn) {
 async function main() {
   const stamps = readStamps();
   const lockfile = join(FRONTEND, 'package-lock.json');
-  const tsconfig = join(FRONTEND, 'tsconfig.json');
   const viteExt = join(FRONTEND, 'vite.extensions.ts');
   const workersCfg = join(FRONTEND, 'vite.workers.config.ts');
   const srcDir = join(FRONTEND, 'src');
   const publicDir = join(FRONTEND, 'public');
+  const extInputs = collectExtInputs();
   const envExtras = Object.keys(process.env)
     .filter(k => k.startsWith('VITE_') || k === 'DEZK_EDITION' || k === 'NODE_ENV')
     .sort()
@@ -203,7 +220,7 @@ async function main() {
   const officeStamp = hashInputs([join(srcDir, 'office-worker.ts')], [workerBase]);
   const codeStamp = hashInputs([join(srcDir, 'code-worker.ts')], [workerBase]);
   const vadStamp = hashInputs([join(FRONTEND, 'stage-wake-models.mjs'), join(FRONTEND, 'models')], [workerBase]);
-  const securityStamp = hashInputs([...sharedInputs, viteExt, join(FRONTEND, 'vite.security.config.ts'), srcDir, EXT_DIR], envExtras);
+  const securityStamp = hashInputs([...sharedInputs, viteExt, join(FRONTEND, 'vite.security.config.ts'), srcDir, ...extInputs], envExtras);
   const pageStamp = hashInputs([...sharedInputs, join(FRONTEND, 'vite.page.config.ts'), srcDir], envExtras);
   const pageCompilerStamp = hashInputs([
     lockfile, join(FRONTEND, 'stage-page-compiler.mjs'),
@@ -239,7 +256,8 @@ async function main() {
   // Serialize chat-assets/ writers (main -> security -> page) so no two Vite builds share outDir concurrently.
   const bundlesPromise = workersPromise.then(async () => {
     const mainStamp = hashInputs([
-      ...sharedInputs, viteExt, join(FRONTEND, 'vite.config.ts'), srcDir, EXT_DIR,
+      ...sharedInputs, viteExt, join(FRONTEND, 'vite.config.ts'), srcDir, ...extInputs,
+      ...(EXT_NATIVE_DOWNLOADS ? [EXT_NATIVE_DOWNLOADS] : []),
       join(CACHE_DIR, 'mermaid-entry.json'),
       join(CACHE_DIR, 'office-entry.json'),
       join(CACHE_DIR, 'code-entry.json'),
@@ -258,12 +276,16 @@ async function main() {
     () => process.platform !== 'linux' || existsSync(PAGE_COMPILER_MANIFEST),
     () => run(process.execPath, ['stage-page-compiler.mjs'], 'stage-page-compiler'));
 
-  const results = await Promise.allSettled([bundlesPromise, pageCompilerPromise]);
-  const failed = results.filter(r => r.status === 'rejected');
+  let failed;
+  try {
+    const results = await Promise.allSettled([bundlesPromise, pageCompilerPromise]);
+    failed = results.filter(r => r.status === 'rejected');
+  } finally {
+    writeStamps(stamps);
+  }
   if (failed.length) {
     throw new Error(failed.map(r => r.reason?.message || String(r.reason)).join('\n'));
   }
-  writeStamps(stamps);
   pruneStaleBundles();
 }
 
