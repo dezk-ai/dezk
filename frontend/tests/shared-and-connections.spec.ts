@@ -2,7 +2,7 @@ import {test, expect, firefox, type Page} from '@playwright/test';
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {root, conversation, bot, shown, bootstrap, start, lists, installAppTestAbort} from './harness/app-shell';
+import {root, conversation, bot, bootstrap, start, installAppTestAbort} from './harness/app-shell';
 
 installAppTestAbort();
 

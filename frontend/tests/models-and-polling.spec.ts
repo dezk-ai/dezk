@@ -1,6 +1,5 @@
 import {test, expect} from '@playwright/test';
-import {resolve} from 'node:path';
-import {conversation, bot, bootstrap, start, modelPicker, botModels, observeFixtureRequests, settleFixtureRequests, stepRequestClock, reads, runIdle, reloadShell, pendingFixtureReads, openAgentSettings, boxesOf, pickModelSelect, pausePillClock, countIdleWork, installAppTestAbort} from './harness/app-shell';
+import {conversation, bot, bootstrap, start, modelPicker, botModels, observeFixtureRequests, settleFixtureRequests, stepRequestClock, runIdle, reloadShell, pendingFixtureReads, openAgentSettings, boxesOf, pickModelSelect, pausePillClock, countIdleWork, installAppTestAbort} from './harness/app-shell';
 import {typeAndSend} from './harness/skills-shell';
 
 installAppTestAbort();
@@ -147,10 +146,13 @@ test('the model picker, Edit bot and the composer line name each model', async (
   await expect(picker).not.toContainText('per M tokens');
   await expect(picker.getByRole('option', {name: 'Qwen', exact: true}).locator('.promptbar-model-row-meta')).toBeHidden();
   const promptBodies = picker.locator('.promptbar-model-row-body');
-  const promptBodyXs = await promptBodies.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().x));
-  expect(promptBodyXs).toHaveLength(4);
-  for (let i = 1; i < promptBodyXs.length; i++) {
-    expect(Math.abs(promptBodyXs[i] - promptBodyXs[0])).toBeLessThanOrEqual(0.5);
+  const promptBodyBoxes = await promptBodies.evaluateAll(nodes => nodes.map(node => {
+    const r = node.getBoundingClientRect();
+    return {x: r.x, height: r.height};
+  }));
+  expect(promptBodyBoxes.filter(b => b.height > 0)).toHaveLength(4);
+  for (let i = 1; i < promptBodyBoxes.length; i++) {
+    expect(Math.abs(promptBodyBoxes[i].x - promptBodyBoxes[0].x)).toBeLessThanOrEqual(0.5);
   }
   await page.keyboard.press('Escape');
   await openAgentSettings(page, 'Edit agent');
@@ -179,10 +181,13 @@ test('the model picker, Edit bot and the composer line name each model', async (
     expect(metaBox!.height).toBeLessThanOrEqual(24);
   }
   const bodies = listbox.locator('.model-select-option-body');
-  const bodyXs = await bodies.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().x));
-  expect(bodyXs).toHaveLength(count);
-  for (let i = 1; i < bodyXs.length; i++) {
-    expect(Math.abs(bodyXs[i] - bodyXs[0])).toBeLessThanOrEqual(0.5);
+  const bodyBoxes = await bodies.evaluateAll(nodes => nodes.map(node => {
+    const r = node.getBoundingClientRect();
+    return {x: r.x, height: r.height};
+  }));
+  expect(bodyBoxes.filter(b => b.height > 0)).toHaveLength(count);
+  for (let i = 1; i < bodyBoxes.length; i++) {
+    expect(Math.abs(bodyBoxes[i].x - bodyBoxes[0].x)).toBeLessThanOrEqual(0.5);
   }
 });
 
