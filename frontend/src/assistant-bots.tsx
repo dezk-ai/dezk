@@ -21,12 +21,14 @@ import {createPortal} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {pageCsrf} from './client';
 import {readAdminRows as adminRows, type AdminRead} from './assistant-data-reads';
-import {useSlot} from './slots';
+import {Slot, useSlot} from './slots';
 import {ProposalCard, type Proposal} from './proposal-review';
 import {poll, type Poll} from './polling';
 import {readWithTimeout} from './read-timeout';
-import {AssistantRoutines} from './assistant-routines';
+import {AssistantRoutines, RoutineDraftCard, RoutineResults, type Listing, type Prefill, type SuggestedRoutine} from './assistant-routines';
 import {PANEL_EVENT, type PanelDetail} from './assistant-about';
+import {ADMIN_INTRO, ADMIN_NAME, adminAreaNames, adminHint, type AdminArea} from './admin-assistant';
+import type {Bootstrap} from './app-types';
 
 /** The relay step of an extension's assistant bot for a control-plane reply of another shape. It gives the reply that
  * ends the call. */
@@ -227,9 +229,17 @@ function checkedProposals(value: unknown): Proposal[] {
     && typeof item.title === 'string' && typeof item.expires_at === 'string') : [];
 }
 
-/** The proposal cards or an extension's cards of one assistant bot conversation, from the control plane's own records. */
-function CardList({kind, conversation}: {kind: Kind; conversation: string}) {
+function checkedDrafts(value: unknown): SuggestedRoutine[] {
+  return Array.isArray(value) ? value.filter((item): item is SuggestedRoutine => plain(item)
+    && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.prompt === 'string'
+    && typeof item.schedule_text === 'string' && plain(item.schedule)) : [];
+}
+
+/** The proposal cards, suggested routine drafts, or an extension's cards of one assistant bot conversation, from the control plane's own records. */
+function CardList({kind, conversation, refreshKey = 0, onOpenDraft}: {kind: Kind; conversation: string; refreshKey?: number;
+  onOpenDraft?: (draft: SuggestedRoutine, focus: 'save' | 'edit') => void}) {
   const [cards, setCards] = useState<Proposal[]>([]);
+  const [drafts, setDrafts] = useState<SuggestedRoutine[]>([]);
   const [others, setOthers] = useState<readonly unknown[]>([]);
   const [serial, setSerial] = useState(0);
   // The owner (2026-11-21): decided cards stacked above the composer and hid the conversation. A pending card shows
@@ -246,6 +256,7 @@ function CardList({kind, conversation}: {kind: Kind; conversation: string}) {
         }, signal, REQUEST_MS);
         if (signal.aborted || !plain(value)) return;
         setCards(kind === 'admin_assistant' ? checkedProposals(value.proposals) : []);
+        setDrafts(kind === 'admin_assistant' ? checkedDrafts(value.drafts) : []);
         const bot = extensionBot();
         setOthers(bot && kind === bot.kind ? bot.checkedCards(value) : []);
       } catch { /* The cards stay as last shown. */ }
@@ -253,8 +264,8 @@ function CardList({kind, conversation}: {kind: Kind; conversation: string}) {
     const again = (event: Event) => { if ((event as CustomEvent).detail?.conversation === conversation) poller.wake(); };
     window.addEventListener('platform-assistant-answered', again);
     return () => { poller.stop(); window.removeEventListener('platform-assistant-answered', again); };
-  }, [kind, conversation, serial]);
-  if (!cards.length && !others.length) return null;
+  }, [kind, conversation, serial, refreshKey]);
+  if (!cards.length && !drafts.length && !others.length) return null;
   const bot = extensionBot();
   const open = cards.filter(card => (card.state || 'pending') === 'pending');
   const done = cards.filter(card => (card.state || 'pending') !== 'pending');
@@ -263,13 +274,50 @@ function CardList({kind, conversation}: {kind: Kind; conversation: string}) {
     {done.length > 0 && <button type="button" className="quiet small-button assistant-bot-cards-done" aria-expanded={showDone}
       onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide' : 'Show'} earlier proposals ({done.length})</button>}
     {shown.map(card => <ProposalCard key={card.url} proposal={card} csrf={pageCsrf} onChanged={() => setSerial(value => value + 1)}/>)}
+    {drafts.map(draft => <RoutineDraftCard key={draft.id || draft.name} draft={draft} busy={false}
+      onOpen={focus => onOpenDraft?.(draft, focus)}/>)}
     {bot && others.length > 0 && <bot.Cards cards={others}/>}
   </section>;
 }
 
-function AssistantBots({target}: {target: HTMLElement | null}) {
+/** Info banner at the top of the Admin assistant bot chat: intro, Learn more, allowed areas, and safety note. */
+function AdminBotBanner({shell, onMeta}: {shell?: Bootstrap['shell']; onMeta?: (meta: {areas: AdminArea[]; model: string}) => void}) {
+  const [areas, setAreas] = useState<AdminArea[]>([]);
+  useEffect(() => {
+    let alive = true;
+    fetch('/company/assistant/api/', {credentials: 'same-origin'})
+      .then(response => response.ok ? response.json() : null)
+      .then(loaded => {
+        if (!alive || !plain(loaded)) return;
+        const valid = Array.isArray(loaded.areas)
+          ? (loaded.areas as AdminArea[]).filter(area => area in adminAreaNames())
+          : [];
+        const model = typeof loaded.model === 'string' ? loaded.model : '';
+        setAreas(valid);
+        onMeta?.({areas: valid, model});
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  return <section id="admin-assistant-info" className="assistant-bot-banner" aria-label={`About ${ADMIN_NAME}`}>
+    <p className="assistant-intro">{ADMIN_INTRO}{' '}
+      <button type="button" className="assistant-learn-more" onClick={() => { location.hash = '#drawer=agent-settings&section=edit'; }}>Learn more</button>
+    </p>
+    <p className="muted small">{adminHint(areas)} The assistant can prepare a change. Nothing changes until you review the proposal and confirm it.</p>
+    {shell && <Slot name="assistant.starter" props={{shell, place: 'intro'}}/>}
+  </section>;
+}
+
+function AssistantBots({target, topTarget, shell}: {target: HTMLElement | null; topTarget: HTMLElement | null; shell?: Bootstrap['shell']}) {
   const [bots, setBots] = useState<Bots>(() => window.__platformBots || {bots: [], current: null});
   const [conversation, setConversation] = useState<string | null>(null);
+  const [adminResults, setAdminResults] = useState<string | null>(null);
+  const [prefill, setPrefill] = useState<Prefill | null>(null);
+  const [draftSerial, setDraftSerial] = useState(0);
+  const [adminMeta, setAdminMeta] = useState<{areas: AdminArea[]; model: string; routineCost?: Listing['cost']}>({areas: [], model: ''});
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('platform:admin-assistant-meta', {detail: adminMeta}));
+  }, [adminMeta]);
   useEffect(() => {
     const changed = (event: Event) => setBots((event as CustomEvent<Bots>).detail);
     window.addEventListener('platform-bots', changed);
@@ -278,7 +326,16 @@ function AssistantBots({target}: {target: HTMLElement | null}) {
     look();
     const observer = new MutationObserver(look);
     if (history) observer.observe(history, {attributes: true, attributeFilter: ['data-conversation']});
-    return () => { window.removeEventListener('platform-bots', changed); observer.disconnect(); };
+    const onRoutineResults = (event: Event) => {
+      const detail = (event as CustomEvent<{assistant?: string; id?: string}>).detail;
+      if (detail?.assistant === 'admin' && detail.id) setAdminResults(detail.id);
+    };
+    window.addEventListener('platform:assistant-routine-results', onRoutineResults);
+    return () => {
+      window.removeEventListener('platform-bots', changed);
+      window.removeEventListener('platform:assistant-routine-results', onRoutineResults);
+      observer.disconnect();
+    };
   }, []);
   const assistants = bots.bots.filter(bot => isAssistant(bot.kind));
   const fast = assistants.some(bot => bots.running?.includes(bot.id));
@@ -297,23 +354,46 @@ function AssistantBots({target}: {target: HTMLElement | null}) {
   if (!target || !current?.kind) return null;
   const bot = extensionBot();
   const admin = current.kind === 'admin_assistant', which = admin ? 'admin' : bot?.page ?? '';
-  return createPortal(<div className="assistant-bot-side">
-    {/* The owner (2026-11-25): the routines are in the agent panel's Routines view, as an agent's are.
-      * A routine's results, and the records of an extension, open on the assistant's own page. */}
-    <AssistantRoutines key={which} api={admin ? '/company/assistant/routines/' : bot?.routines || ''} assistant={which} open={!pages.includes(which)}
-      target={document.getElementById('assistant-bot-routines')}
-      onResults={id => { location.hash = `assistant=${which}&routine=${id}`; }}/>
-    {!admin && bot && <bot.PageButton/>}
-    {conversation && <CardList key={conversation} kind={current.kind} conversation={conversation}/>}
-  </div>, target);
+  const routinesTarget = document.getElementById('assistant-bot-routines');
+  const openDraft = (draft: SuggestedRoutine, focus: 'save' | 'edit') => {
+    setAdminResults(null);
+    setPrefill({draft, focus, key: Date.now()});
+    location.hash = '#drawer=agent-settings&section=routines';
+  };
+  return <>
+    {admin && topTarget && createPortal(<AdminBotBanner shell={shell}
+      onMeta={meta => setAdminMeta(prev => ({...prev, areas: meta.areas, model: meta.model}))}/>, topTarget)}
+    {admin && adminResults && routinesTarget && createPortal(
+      <RoutineResults api="/company/assistant/routines/" assistant="admin" id={adminResults} name={ADMIN_NAME} onBack={() => setAdminResults(null)}/>,
+      routinesTarget,
+    )}
+    {createPortal(<div className="assistant-bot-side">
+      {/* The owner (2026-11-25): the routines are in the agent panel's Routines view, as an agent's are.
+        * Admin routine results render inline inside the Routines tab; extension records open on their page until migrated. */}
+      <AssistantRoutines key={which} api={admin ? '/company/assistant/routines/' : bot?.routines || ''} assistant={which}
+        open={!pages.includes(which) && !(admin && adminResults)}
+        target={routinesTarget}
+        prefill={admin ? prefill : undefined}
+        onSaved={admin ? () => setDraftSerial(value => value + 1) : undefined}
+        onListing={admin ? listing => setAdminMeta(prev => ({...prev, routineCost: listing.cost})) : undefined}
+        onResults={id => {
+          if (admin) setAdminResults(id);
+          else location.hash = `assistant=${which}&routine=${id}`;
+        }}/>
+      {!admin && bot && <bot.PageButton/>}
+      {conversation && <CardList key={conversation} kind={current.kind} conversation={conversation}
+        refreshKey={admin ? draftSerial : 0} onOpenDraft={admin ? openDraft : undefined}/>}
+      {admin && shell && <Slot name="assistant.starter" props={{shell, place: 'composer'}}/>}
+    </div>, target)}
+  </>;
 }
 
-/** Mount the relay and the assistant bot side panel; the app calls this only when the shell offers the assistant bots. */
-export function mountAssistantBots(target: HTMLElement | null) {
+/** Mount the relay and the assistant bot side panel; the app calls this when the shell offers the assistant bots. */
+export function mountAssistantBots(target: HTMLElement | null, topTarget: HTMLElement | null = null, shell?: Bootstrap['shell']) {
   const host = document.createElement('div');
   host.hidden = true;
   document.body.appendChild(host);
   const root = createRoot(host);
-  root.render(<AssistantBots target={target}/>);
+  root.render(<AssistantBots target={target} topTarget={topTarget} shell={shell}/>);
   return {clear() { root.unmount(); host.remove(); }};
 }

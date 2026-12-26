@@ -127,10 +127,11 @@ def profile():
 
 def qualifies(member):
     """The kinds this member qualifies for now: the Admin assistant with a
-    capability that a command uses, and each kind that an extension gives with
-    the role that its side names."""
+    capability that a command uses (whenever ADMIN_ASSISTANT_ENABLED is on),
+    and each kind that an extension gives with the role that its side names
+    (while ASSISTANT_BOTS_ENABLED is also on)."""
     from .capabilities import current_member
-    if not enabled() or not isinstance(member, Membership) or member.status != Membership.Status.ACTIVE:
+    if not settings.ADMIN_ASSISTANT_ENABLED or not isinstance(member, Membership) or member.status != Membership.Status.ACTIVE:
         return ()
     current = current_member(member)
     # One rule for the published summaries and the relayed calls (review 1 of an internal merge request).
@@ -158,7 +159,7 @@ def _kinds_of(current):
     kinds = []
     if settings.ADMIN_ASSISTANT_ENABLED and held & ADMIN_CAPABILITIES:
         kinds.append(ADMIN)
-    if settings.ADMIN_ASSISTANT_ENABLED:
+    if enabled():
         kinds += [kind for kind, side in sides().items() if holds_any_role(current, (side.ROLE,))]
     return tuple(kinds), held
 
@@ -200,7 +201,7 @@ def _summaries(currents):
 
 def summary(member):
     """The published assistant summary of one member, or None when the member qualifies for no kind."""
-    if not enabled() or not isinstance(member, Membership):
+    if not settings.ADMIN_ASSISTANT_ENABLED or not isinstance(member, Membership):
         return None
     return _summaries(_current_members(member.organization_id, [member.pk])).get(str(member.pk))
 
@@ -210,10 +211,10 @@ def published(tenant, subjects):
     {subject: call key} for the same members, or None when none qualifies.
 
     Called by the node document build (publication/node_authority.py) only while
-    the setting is on, so the documents of a company stay unchanged while it is off.
+    an assistant bot is enabled, so the documents of a company stay unchanged while off.
     A node with no qualifying member gets no key. The number of queries does not
     grow with the number of members."""
-    if not enabled() or not subjects:
+    if not settings.ADMIN_ASSISTANT_ENABLED or not subjects:
         return None
     entries = _summaries(_current_members(tenant, subjects))
     if not entries:
@@ -335,12 +336,16 @@ def _admin_answer(principal, member, event, rows, state):
     name, arguments = event['name'], event['arguments']
     try:
         if name == SUGGEST_ROUTINE['function']['name']:
-            from .assistant_routines import suggestion_result
+            from .assistant_routines import SUGGEST_TOOL, suggestion_result
             current = _current(principal)
             if current is None:
                 raise AdminCommandError(Failure.NOT_PERMITTED, reason=Reason.AUTHORITY_CHANGED)
-            return {'answer': _sign(member, event, 'ok', suggestion_result(current, AssistantRoutine.Assistant.ADMIN,
-                                                                          arguments))}
+            result = suggestion_result(current, AssistantRoutine.Assistant.ADMIN, arguments)
+            if 'draft' in result:
+                state.messages = [*state.messages, {'role': 'tool', 'name': SUGGEST_TOOL,
+                                                    'tool_call_id': event['call'], 'content': json.dumps(result)}][-40:]
+                state.save(update_fields=['messages', 'updated_at'])
+            return {'answer': _sign(member, event, 'ok', result)}
         value = command(name, arguments)
         checked = checked_call(value)
         if checked.arguments.get('kind') in {kind.value for kind in CLIENT_KINDS}:
@@ -376,7 +381,7 @@ def answer_call(member, kind, event, rows=None):
     {'answer': signed answer}, or {'read': ...} when the page must read rows
     from the node first, or another step that the side of an extension's kind gives."""
     from .admin_command_service import MembershipPrincipal
-    if not enabled() or kind not in qualifies(member):
+    if kind not in qualifies(member):
         raise CallRefused('not_found', 'The assistant is not available.')
     event = _verified(member, kind, event)
     principal = MembershipPrincipal(member)
@@ -414,16 +419,20 @@ ANSWERED = {'error': 'unavailable', 'message': ('This call was answered before. 
 def conversation_state(member, kind, conversation):
     """What the page shows beside an assistant bot conversation from the control
     plane's own records: the proposal cards, or what the side of the kind shows."""
-    if not enabled() or kind not in qualifies(member):
+    if kind not in qualifies(member):
         raise CallRefused('not_found', 'The assistant is not available.')
     try:
         key = uuid.UUID(conversation)
     except (TypeError, ValueError, AttributeError):
         raise CallRefused('not_found', 'Not found.') from None
     if kind == ADMIN:
-        from .admin_assistant import _proposal_states
+        from .admin_assistant import _is_shown, _proposal_states
+        from .assistant_routines import drafts_of
         found = AdminConversation.objects.filter(membership=member, bot_conversation=key).first()
-        return {'proposals': _proposal_states(found) if found is not None else []}
+        return {
+            'proposals': _proposal_states(found) if found is not None else [],
+            'drafts': drafts_of(found, AssistantRoutine.Assistant.ADMIN, _is_shown) if found is not None else [],
+        }
     return sides()[kind].conversation_state(member, key)
 
 

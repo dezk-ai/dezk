@@ -38,7 +38,7 @@ REQUEST_LIMIT = 256 * 1024
 
 def _member(request, kind):
     member = selected(request)
-    if not assistant_bots.enabled() or member is None or kind not in assistant_bots.qualifies(member):
+    if member is None or kind not in assistant_bots.qualifies(member):
         raise Http404
     return member
 

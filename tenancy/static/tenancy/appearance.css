@@ -6643,3 +6643,45 @@ html[data-theme="contrast"] #room-settings-modal :is(.room-settings-close, selec
   :is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label, #agent-settings.agent-modal .bot-browser-field label.check, #agent-settings.agent-modal #chat-bot-skills label.agent-skills-catalog) > input[type="checkbox"],
   :is(#account.account-modal .files-preference-choice, #account.account-modal label.check.voice-toggle-row, .ann-toggle-label, #agent-settings.agent-modal .bot-browser-field label.check, #agent-settings.agent-modal #chat-bot-skills label.agent-skills-catalog) > input[type="checkbox"]::after { transition: none !important; }
 }
+
+/* Built-in assistant info banner at the top of the agent chat column. */
+#assistant-bot-top:empty { display: none; }
+#assistant-bot-top {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto 4px;
+  flex: none;
+}
+@media (min-width: 701px) {
+  body:not(.room-open, .assistant-open, .extension-assistant-open) .app:not(.split-top-bar) > .chat > .thread > #assistant-bot-top:not(:empty) {
+    margin-top: 52px;
+  }
+  body:not(.room-open, .assistant-open, .extension-assistant-open) .app:not(.split-top-bar) > .chat > .thread:has(> #assistant-bot-top:not(:empty)) .history-scroll {
+    padding-top: 12px;
+  }
+}
+.assistant-bot-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.assistant-bot-banner p { margin: 0; }
+.assistant-bot-banner a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.assistant-bot-banner .assistant-intro { color: var(--text); }
+.assistant-bot-banner .assistant-learn-more {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}

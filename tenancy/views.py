@@ -233,8 +233,8 @@ def _assistant_available(member):
 
 
 def _assistant_bots(member):
-    from .assistant_bots import enabled, qualifies
-    return bool(enabled() and member is not None and qualifies(member))
+    from .assistant_bots import qualifies
+    return bool(member is not None and qualifies(member))
 
 
 def session_digest(request):

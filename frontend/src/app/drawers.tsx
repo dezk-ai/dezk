@@ -134,7 +134,7 @@ function EmbeddedSettingsPage({
     <div className="page-body" ref={mainRef}>
       {(shell.admin_assistant || simplePages.length > 0) && <div className="page-simple-links simple-only">
         {shell.admin_assistant && <button className="secondary" id="simple-admin-assistant" type="button"
-          onClick={() => document.getElementById('admin-assistant-entry')?.click()}>Open Admin assistant</button>}
+          onClick={() => { onClose(); document.getElementById('admin-assistant-entry')?.click(); }}>Open Admin assistant</button>}
         {simplePages.length > 0 && <nav className="simple-company-pages" aria-label="Company pages">
           {simplePages.map(([, id, label]) =>
             <button key={id} type="button" className="secondary" onClick={() => document.getElementById(id)?.click()}>{label}</button>)}
@@ -240,7 +240,7 @@ export const AppDrawers = memo(function AppDrawers({
     {shell.chat && <section className="drawer agent-modal" id="agent-settings" role="dialog" aria-modal="true" aria-labelledby="agent-modal-title" hidden={drawer !== 'agent-settings'} aria-hidden={drawer !== 'agent-settings' || undefined}>
       <button className="icon close agent-modal-close" type="button" data-close aria-label="Close" onClick={handleClose}><CloseIcon/></button>
       <AgentModal open={drawer === 'agent-settings'} section={agentSection} onSetSection={onSetAgentSection}
-        assistantBot={assistantBot} assistantBotsEnabled={Boolean(shell.assistant_bots)} skillUpdates={skillUpdates}
+        assistantBot={assistantBot} assistantBotsEnabled={Boolean(shell.assistant_bots || shell.admin_assistant)} skillUpdates={skillUpdates}
         onManageComputer={member ? handleManageComputer : undefined}/>
     </section>}
     {/* The Shared page (owner, 2026-11-10): a card opens beside the chat, so the page closes first. */}

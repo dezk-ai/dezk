@@ -1531,19 +1531,13 @@ test('the computer chip shows a refused start as unavailable with its reason', a
   expect(counts.start).toBe(3);
 });
 
-test('the computer chip hides for the Admin assistant, an assistant of an extension, a room and the company pages', async ({page}) => {
+test('the computer chip hides for an assistant of an extension, a room and keeps visible for the company pages', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   const data = bootstrap();
   data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
   await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [], proposals: [], pending: []}}));
   await chipPage(page, onStatus, {data});
   const chip = page.locator('#computer-chip');
-  await expect(chip).toBeVisible();
-  await page.locator('#admin-assistant-entry').click();
-  await expect(page.locator('#assistant-main')).toBeVisible();
-  await expect(chip).toBeHidden();
-  await chipShot(page, 'admin-assistant-hidden');
-  await page.locator('#bot-list .bot-item').first().click();
   await expect(chip).toBeVisible();
   // The classes that a room and an assistant of an extension set on the page hide it too.
   for (const name of ['room-open', 'extension-assistant-open']) {
@@ -1981,19 +1975,18 @@ test('ADR 0209: each assistant bot opens from its rail entry, with no list row, 
   const entry = page.locator('#admin-assistant-entry');
   await entry.click();
   await expect(entry).toHaveClass(/active/);
-  await expect(page.locator('#assistant-main')).toBeHidden();
+  await expect(page.locator('#admin-assistant-info')).toBeVisible();
   // The owner (2026-11-25): no button in the conversation; the routines are in the panel's Routines view, as an agent's are.
   await expect(page.locator('#assistant-bot-side button')).toHaveCount(0);
   await openAgentSettings(page, 'Routines');
   await expect(page.locator('#chat-schedule-root')).toBeHidden();
   await expect(page.locator('#chat-schedules #admin-routine-list')).toContainText('Weekly people summary');
-  // A routine's results open on the assistant's page.
+  // Admin routine results render inline inside the Routines tab.
   await page.getByRole('button', {name: 'Results of routine: Weekly people summary'}).click();
-  await expect(page.locator('#assistant-main')).toBeVisible();
+  await expect(page.locator('#assistant-bot-routines #admin-routine-results')).toBeVisible();
   await expect(page.locator('#admin-routine-results')).toContainText('Nobody new.');
+  await page.locator('#admin-routine-results').getByRole('button', {name: 'Back to conversation'}).click();
   await expect(page.locator('#admin-routines')).toHaveCount(1);
-  await entry.click();
-  await expect(page.locator('#assistant-main')).toBeHidden();
 });
 
 test('ADR 0209: with the assistant bots off the page shows no assistant bot and relays nothing', async ({page}) => {

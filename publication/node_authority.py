@@ -571,7 +571,7 @@ def _model_settings(tenant, subjects=()):
     if any(not item['default'] for item in model_keys):
         value['model_keys'] = model_keys
     # ADR 0209 phase 2: each qualifying member's assistant call key and
-    # assistant summary; published only while ASSISTANT_BOTS_ENABLED is on and a
+    # assistant summary; published only while ADMIN_ASSISTANT_ENABLED is on and a
     # member of the node qualifies, so the documents stay unchanged, and old
     # nodes keep reading them, while it is off.
     from tenancy.assistant_bots import published as published_assistants

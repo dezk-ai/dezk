@@ -175,6 +175,13 @@ class AdminCallTests(AdminAssistantFixture):
         self.assertEqual(checked['assistant']['subjects'][str(self.admin.pk)][ADMIN]['tools'],
                          assistant_bots.summary(self.admin)[ADMIN]['tools'])
         with override_settings(ASSISTANT_BOTS_ENABLED=False):
+            # Admin assistant stays available as a bot whenever ADMIN_ASSISTANT_ENABLED is on;
+            # extension assistant kinds are gated on ASSISTANT_BOTS_ENABLED.
+            admin_only = json.loads(_model_settings(tenant, subjects))
+            self.assertEqual(set(admin_only['assistant']['subjects']), {str(self.admin.pk)})
+            self.assertEqual(set(admin_only['assistant']['subjects'][str(self.admin.pk)]), {ADMIN})
+            self.assertEqual(self.relay(event(self.admin, ADMIN, 'list_records', {'kind': 'members'})).status_code, 200)
+        with override_settings(ADMIN_ASSISTANT_ENABLED=False):
             self.assertNotIn('assistant', json.loads(_model_settings(tenant, subjects)))
         from workspaces.firecracker import ProviderDenied
         keys = value['assistant']['keys']
@@ -298,7 +305,17 @@ class AdminCallTests(AdminAssistantFixture):
         self.assertTrue(subject)
         self.assertEqual(state['proposals'][0]['subject'], subject)
         self.assertEqual(self.client.get(f'/company/assistant/bot-state/?conversation={uuid4()}').json(),
-                         {'proposals': []})
+                         {'proposals': [], 'drafts': []})
+        # Routine drafts suggested during a bot conversation are returned in bot-state.
+        draft_conversation = str(uuid4())
+        draft_call = event(self.admin, ADMIN, 'suggest_routine', {
+            'name': 'Daily invitations', 'prompt': 'Who has a pending invitation?',
+            'frequency': 'daily', 'time': '08:00', 'time_zone': 'UTC',
+        }, conversation=draft_conversation)
+        self.assertEqual(self.relay(draft_call).status_code, 200)
+        draft_state = self.client.get(f'/company/assistant/bot-state/?conversation={draft_conversation}').json()
+        self.assertEqual([item['name'] for item in draft_state['drafts']], ['Daily invitations'])
+        self.assertFalse(draft_state['drafts'][0]['saved'])
         # ADR 0209: a bot conversation marked with 'connector' renders its label on the proposal page.
         connector_call = event(self.admin, ADMIN, 'propose_member_roles',
                                {'member': str(self.bob.pk), 'expected_revision': self.bob.role_revision,

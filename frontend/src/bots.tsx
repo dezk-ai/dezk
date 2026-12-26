@@ -22,6 +22,9 @@ import {openBeside} from './panes';
 import {parseRoute} from './route';
 import {isNavIconName, NavIcon} from './nav-icons';
 import {slotText, extensionText, useSlot} from './slots';
+import {modelSentence} from './assistant-about';
+import {routinesAbout, type Listing} from './assistant-routines';
+import {ADMIN_RETENTION_DAYS, adminAreaNames, type AdminArea} from './admin-assistant';
 import {checkQuery, clearSearch, ConversationSearchResults, searchConversations, useConversationSearch} from './conversation-search';
 export type Bot = {id: string; name: string; bot_version?: string; instructions?: string; icon?: string; default?: boolean; shared?: boolean; suspended?: boolean; owner?: string; shares?: string[];
   // The skills the bot reads at the start of every turn, as Hermes skills.auto_load.
@@ -57,6 +60,55 @@ function Avatar({bot}: {bot: Pick<Bot, 'id' | 'name' | 'icon' | 'kind'>}) {
 function IconPicker({value, change, label, disabled}: {value: string; change: (icon: string) => void; label: string; disabled: boolean}) {
   return <div className="icon-picker" role="radiogroup" aria-label={label}>{['', ...ICONS].map(icon =>
     <button key={icon} type="button" role="radio" aria-checked={value === icon} aria-label={icon || 'Initial'} title={icon || 'Initial'} data-icon={icon} disabled={disabled} onClick={() => change(icon)}>{icon ? <Icon icon={icon}/> : 'Aa'}</button>)}</div>;
+}
+type AdminMeta = {areas: AdminArea[]; model: string; routineCost?: Listing['cost']};
+let latestAdminMeta: AdminMeta = {areas: [], model: ''};
+if (typeof window !== 'undefined') {
+  window.addEventListener('platform:admin-assistant-meta', event => {
+    const detail = (event as CustomEvent<Partial<AdminMeta>>).detail;
+    if (detail) latestAdminMeta = {...latestAdminMeta, ...detail};
+  });
+}
+function useAdminAssistantMeta() {
+  const [meta, setMeta] = useState<AdminMeta>(() => latestAdminMeta);
+  useEffect(() => {
+    const onMeta = (event: Event) => {
+      const detail = (event as CustomEvent<Partial<AdminMeta>>).detail;
+      if (detail) setMeta(prev => ({...prev, ...detail}));
+    };
+    window.addEventListener('platform:admin-assistant-meta', onMeta);
+    return () => window.removeEventListener('platform:admin-assistant-meta', onMeta);
+  }, []);
+  return meta;
+}
+function AdminAboutDetails() {
+  const meta = useAdminAssistantMeta();
+  const names = adminAreaNames();
+  const lookUp = meta.areas
+    .map(area => names[area])
+    .filter((name): name is string => Boolean(name))
+    .map(name => name.replace(/^./, first => first.toUpperCase()));
+  return <>
+    <section id="admin-assistant-about" className="bot-edit-section assistant-about" aria-label="About this assistant">
+      <div className="instructions assistant-about-text">
+        <p>The Admin assistant helps you manage your company in plain words.</p>
+        <p>{slotText('assistant.who-can-use', 'Administrators and owners can use it, each within what their roles allow.')} Each person sees only their own conversations.</p>
+        {lookUp.length > 0
+          ? <><p>It can look up:</p><ul className="assistant-about-areas">{lookUp.map(item => <li key={item}>{item}</li>)}</ul></>
+          : <p>It can look up only what your current roles allow.</p>}
+        <p>It never changes anything by itself. It prepares a proposal, and nothing changes until you confirm it on its card.</p>
+        <p>{modelSentence(meta.model)}</p>
+        <p>Conversations are kept for {ADMIN_RETENTION_DAYS} days after the last change. New conversation starts a fresh one.</p>
+      </div>
+    </section>
+    <section className="bot-edit-section" aria-label="Routines">
+      <h4>Routines</h4>
+      <div className="instructions assistant-about-text assistant-about-routines">
+        {routinesAbout(meta.routineCost).map((line, index) => <p key={index}>{line}</p>)}
+      </div>
+    </section>
+    <p className="muted small">The platform sets its name, instructions, and tools. It has no browser, no web access, and no terminal. You cannot rename, share, or delete it.</p>
+  </>;
 }
 // ADR 0052 amendment 2026-10-12: the share form names a colleague from the
 // company's active members; the page shares one recent read of them and names shares by them.
@@ -432,10 +484,10 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
   };
   if (bot.kind) return <li className="chat-bot"><div className="bot-details-heading"><Avatar bot={bot}/><div><h3>{bot.name}</h3>
     <span className="muted small">Built-in assistant</span></div></div>
-    <section className="bot-edit-section" aria-label="About this assistant">
+    {bot.kind === 'admin_assistant' ? <AdminAboutDetails/> : <section className="bot-edit-section" aria-label="About this assistant">
       <p className="instructions">{assistant(bot.kind, 'about')}</p>
       <p className="muted small">The platform sets its name, instructions, and tools. It uses the company model. It has no browser, no web access, and no terminal. You cannot rename, share, or delete it.</p>
-    </section>
+    </section>}
     <ConfirmButton key={intent?.action === 'reset' ? intent.sequence : 'reset'} initiallyOpen={intent?.action === 'reset'} label="New conversation" confirm="Start new conversation" cancel="Keep conversation" disabled={busy || offline || !!bot.suspended}
       question={`Start a new conversation with ${bot.name}? The current one is kept for your records.`}
       onConfirm={() => void mutation.run(() => actions.reset(bot.id))}/>

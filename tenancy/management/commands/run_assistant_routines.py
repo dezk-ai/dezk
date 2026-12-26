@@ -70,8 +70,9 @@ class Command(BaseCommand):
                 marker.unlink(missing_ok=True)
 
     def expire_assistant_calls(self):
-        from tenancy.assistant_bots import enabled, expire_answered_calls
-        if not enabled():
+        from django.conf import settings
+        from tenancy.assistant_bots import expire_answered_calls
+        if not settings.ADMIN_ASSISTANT_ENABLED:
             return
         try:
             expire_answered_calls()
