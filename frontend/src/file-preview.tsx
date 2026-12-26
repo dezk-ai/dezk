@@ -498,6 +498,7 @@ function FileCardMenu({caption, items, busy = false}: {caption: string; items: F
     if (!pos) return;
     const menuItems = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
     if (menuItems.length) (focusLast.current ? menuItems.at(-1) : menuItems[0])?.focus({preventScroll: true});
+    else box.current?.focus({preventScroll: true});
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (target && (box.current?.contains(target) || trigger.current?.contains(target))) return;
@@ -524,10 +525,13 @@ function FileCardMenu({caption, items, busy = false}: {caption: string; items: F
     <button ref={trigger} type="button" className="secondary file-card-icon-action file-card-more"
       aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded={!!pos} aria-busy={busy}
       onClick={event => { event.stopPropagation(); open(); }}
-      onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open(event.key === 'ArrowUp'); } }}>
+      onKeyDown={event => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open(event.key === 'ArrowUp'); }
+        else if (event.key === 'Escape' && pos) { event.preventDefault(); close(true); }
+      }}>
       <ControlIcon name={busy ? 'spinner' : 'more'}/>
     </button>
-    {pos && createPortal(<div ref={box} className="file-card-menu" role="menu" aria-label={`More actions for ${caption}`} style={pos}
+    {pos && createPortal(<div ref={box} tabIndex={-1} className="file-card-menu" role="menu" aria-label={`More actions for ${caption}`} style={pos}
       onClick={event => event.stopPropagation()}
       onKeyDown={event => {
         const list = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
