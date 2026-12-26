@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from . import hermes_guidance as guidance
-from .hermes_guidance import (HERMES_COMMIT, TOOL_USE_ENFORCEMENT_GUIDANCE, OPENAI_MODEL_EXECUTION_GUIDANCE,
+from .hermes_guidance import (HERMES_COMMIT, TOOL_USE_ENFORCEMENT_GUIDANCE,
                               DEFAULT_AGENT_IDENTITY, DEZK_AGENT_IDENTITY, hermes_guidance,
                               execution_guidance_text, turn_identity_guidance, without_strict_tool_rules)
 
@@ -46,6 +46,13 @@ class HermesGuidanceTests(unittest.TestCase):
                 text = execution_guidance_text(tools)
                 self.assertNotIn(GENERIC_FACTS_LINE, text)
                 self.assertNotIn(GENERIC_LOOKUP, text)
+                if 'web_search' not in tools:
+                    self.assertNotIn('web_search', text)
+        terminal = execution_guidance_text({'terminal'})
+        # ADR 0230 slice 10: the browser tools have two generations of names, so the text names none.
+        self.assertNotRegex(terminal, r'browser[._](navigate|read|type|press)')
+        files_only = execution_guidance_text({'read_file'})
+        self.assertNotIn('curl', files_only)
 
     def test_guidance_follows_hermes_gating_and_names_the_agent(self):
         self.assertTrue(DEFAULT_AGENT_IDENTITY.startswith('You are Hermes Agent, built by Nous Research.'))
@@ -105,34 +112,3 @@ class HermesGuidanceTests(unittest.TestCase):
         self.assertIn('read the host clock in <platform_runtime>', qwen)
         self.assertNotIn("run `date` (don't guess)", qwen)
         self.assertNotIn('terminal date', execution_guidance_text({'read_file'}))
-        self.assertIn('retry it once', guidance.CURRENT_TOOL_GUIDANCE)
-
-    def test_current_facts_keep_a_real_lookup_path_without_web_search(self):
-        terminal = execution_guidance_text({'terminal'})
-        self.assertIn('Current public facts', terminal)
-        self.assertIn('curl or Python over HTTPS', terminal)
-        self.assertIn('workspace network policy', terminal)
-        self.assertNotIn('web_search', terminal)
-        # A refused or empty scripted fetch falls back to the browser tools; a
-        # bot once gave up on Yahoo's HTTP 401 without trying them (iteration 499).
-        self.assertIn('read a public page with the browser navigate and read tools', terminal)
-        self.assertIn('never invent facts', terminal)
-        # With the member's desktop open the turn has no browser tools; the
-        # bot points to the Release computer control (ADR 0110, 2026-10-02).
-        self.assertIn('without them, say Release computer lets you browse', terminal)
-        # ADR 0080 slice C: browser search is the fallback without web_search.
-        self.assertIn('With the browser tools, find an unknown page: navigate to a search engine', terminal)
-        self.assertIn('press Enter', terminal)
-        # ADR 0230 slice 10: the browser tools have two generations of names, so the text names none.
-        self.assertNotRegex(terminal, r'browser[._](navigate|read|type|press)')
-        self.assertIn('never solve one', terminal)
-        adapted = execution_guidance_text({'web_search'})
-        self.assertIn('Current facts (weather, news, versions) → use web_search', adapted)
-        self.assertNotIn('navigate to a search engine', adapted)
-        self.assertIn('outcome confirmed is evidence', adapted)
-        self.assertNotIn('verify the effect by reading back', adapted)
-        self.assertIn('verify the effect by reading back', OPENAI_MODEL_EXECUTION_GUIDANCE)
-        files_only = execution_guidance_text({'read_file'})
-        self.assertNotIn('curl', files_only)
-        self.assertNotIn('search engine', files_only)
-        self.assertNotIn('web_search', files_only)

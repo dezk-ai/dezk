@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth import login
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from testing.edition_test_support import open_edition
@@ -257,7 +257,7 @@ class ThrottleTests(SignInTestCase):
                 REMOTE_ADDR='127.0.0.1', HTTP_X_DEZK_CLIENT_ADDRESS='198.51.100.43').status_code, 200)
 
 
-class SecretKeyTests(TestCase):
+class SecretKeyTests(SimpleTestCase):
     def serve(self, key, probe='', **given):
         environment = {k: v for k, v in os.environ.items() if k != 'DJANGO_SECRET_KEY'}
         environment.update({'DEZK_SERVING': '1', 'DJANGO_SETTINGS_MODULE': 'control_plane.settings',

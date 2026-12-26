@@ -9,7 +9,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -61,7 +61,7 @@ def schedule(frequency='daily', days=(), month_day=None, hour=8, minute=0, zone=
             'local_time': clock_time(hour, minute), 'time_zone': zone}
 
 
-class ScheduleTests(TestCase):
+class ScheduleTests(SimpleTestCase):
 
     def test_a_daily_time_keeps_its_wall_clock_across_a_daylight_saving_change(self):
         berlin = schedule(zone='Europe/Berlin')
@@ -79,7 +79,7 @@ class ScheduleTests(TestCase):
         self.assertEqual(routines.next_due(monthly, at(2027, 3, 1, 0, 0)), at(2027, 3, 31, 8, 0))
 
 
-class ValidationTests(TestCase):
+class ValidationTests(SimpleTestCase):
     def test_names_prompts_and_schedules_are_closed(self):
         for bad in ('', '   ', 'x' * 61, 'two\nlines', 'bidi‮eman', 7):
             with self.subTest(name=bad), self.assertRaises(ValidationError):

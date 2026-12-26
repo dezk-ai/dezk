@@ -1,13 +1,11 @@
 """Connector alert reads for the notifier (ADR 0097)."""
 from types import SimpleNamespace
-from unittest import TestCase, skipUnless
+from unittest import TestCase
 from uuid import uuid4
 
 from .firecracker import ProviderDenied
-from testing.postgresql_test_support import POSTGRESQL
 
 
-@skipUnless(POSTGRESQL, 'Requires verified-TLS PostgreSQL.')
 class ConnectorAlertTests(TestCase):
     """docs/editions.md: the connector alerts of the open MCP service. The suite of an extension adds the records
     of its own services to this fixture."""

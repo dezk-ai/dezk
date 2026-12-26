@@ -4,7 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import threading
 import time
-from unittest import TestCase, skipUnless
+from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
+from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
@@ -129,3 +130,14 @@ class DatabaseTaskPostgreSQLTests(TestCase):
                     self.assertEqual(self.session_read(), 'controlled-data')
                     connections[self.alias].close()
                 self.wait_count(1)
+
+
+class DatabaseTaskTests(IsolatedAsyncioTestCase):
+
+    async def test_unconfigured_django_needs_no_connection_access(self):
+        with patch('workspaces.database_tasks.settings') as settings, \
+                patch('workspaces.database_tasks.close_old_connections') as before, \
+                patch('workspaces.database_tasks.connections.close_all') as after:
+            settings.configured = False
+            self.assertEqual(await database_task(lambda: 'no database'), 'no database')
+            before.assert_not_called(); after.assert_not_called()

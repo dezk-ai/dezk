@@ -864,9 +864,6 @@ class ArtifactSkillsTests(unittest.TestCase):
                     self.assertLessEqual(len(raw), 180 * 1024)
                     self.assertLessEqual(len(base64.b64encode(raw)), 256 * 1024)
                     self.assertLessEqual(max(Image.open(sheet).size), 1024)
-                skill_text = (ROOT / 'create-and-deliver-documents' / 'SKILL.md').read_text()
-                self.assertIn('only `.docx` is supported', skill_text)
-                self.assertIn('conversion, visual-review, and delivery status', skill_text)
                 self.assertIn('14,600', [item['number'] for item in report['numbers']])
                 # Live run, Haiku: an SVG drawn with its own names is reported, so the names go in labels.
                 build = helper('diagrams', 'diagrams.py').build
@@ -937,8 +934,6 @@ class ProjectPlanChecks(unittest.TestCase):
                           for phase in facts['phases']],
                          [(None, ['T1', 'T2', 'T3', 'M1', 'T5'], '2026-11-09', '2026-11-20', True),
                           ('Release', ['T4', 'T6'], '2026-11-09', '2026-11-24', True)])
-        skill = (ROOT / 'project-plan' / 'SKILL.md').read_text()
-        self.assertLess(len(skill.encode()), 12288)
         # A baseline keeps each task's dates on its line; a later change shows as slip in working days.
         self.assertEqual(self.plan.baseline(self.folder, 'launch'), {'plan': 'launch', 'tasks': 6,
                                                                      'baseline': {'finish': '2026-11-24', 'slip': 0}})

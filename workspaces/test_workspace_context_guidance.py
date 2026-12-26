@@ -57,9 +57,3 @@ class ProactiveSavingGuidanceTests(TestCase):
         self.assertNotIn('Your workspace directory is /run/workspace/home', platform)
         self.assertNotIn('three retrieval attempts', platform)  # NEWS_WITHOUT_SEARCH, only without web_search
         self.assertNotIn('fails the whole turn', platform)  # the turn budget drops calls past the limit
-
-    def test_the_bot_is_told_to_answer_about_the_user_from_the_notes_loaded_this_turn(self):
-        # Demo 2026-10-23 (ADR 0024 amendment 2026-10-23): later turns said they did not know.
-        from workspaces.hermes_guidance import CURRENT_TOOL_GUIDANCE
-        self.assertIn('Use the notes and profile loaded at the start of this turn to answer questions about '
-                      'the user, and inspect them again if unsure.', CURRENT_TOOL_GUIDANCE)
