@@ -119,8 +119,15 @@ def check_membership_scalar_role(files):
     """Flag scalar membership.role comparisons and Membership ORM role= filters."""
     hits = []
     for path, rel in _iter_file_entries(files):
-        _source, tree = _read_python_ast(path, rel)
-        if tree is None:
+        try:
+            source = path.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue
+        if 'role' not in source:
+            continue
+        try:
+            tree = ast.parse(source, filename=rel)
+        except SyntaxError:
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.Compare):
@@ -210,8 +217,16 @@ def check_tcp_missing_nodelay(files):
         rel_path = Path(rel)
         if rel_path.name.startswith('test_') or 'testing' in rel_path.parts:
             continue
-        source, tree = _read_python_ast(path, rel)
-        if tree is None or 'TCP_NODELAY' in source:
+        try:
+            source = path.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue
+        if 'TCP_NODELAY' in source or not any(
+                token in source for token in ('socket', 'create_connection', 'create_server', 'TCPServer')):
+            continue
+        try:
+            tree = ast.parse(source, filename=rel)
+        except SyntaxError:
             continue
         if _file_uses_raw_tcp(tree):
             hits.append((
