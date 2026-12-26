@@ -34,6 +34,7 @@ fails. It reads text, not behavior: it is a review aid, not a security boundary.
 """
 import ast
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -73,33 +74,17 @@ def bundle_name(path):
     return 'bundle:' + HASH.sub('', path)
 
 
-def active_entries(root):
-    """Return the active top-level entry bundle filenames referenced by chat/security templates."""
-    entries = set()
+def built(root):
+    """{``bundle:NAME``: text} of every built chunk under ``chat-assets/``: the entry bundles and each lazy chunk,
+    worker and page bundle. The generated includes must exist, so that a tree that was not built fails."""
     for _, include in BUNDLES.values():
         listed = root / INCLUDES / include
         if not listed.is_file():
             raise SystemExit(f'check_open_strings: {listed} is missing; run npm --prefix frontend run build first.')
-        text = listed.read_text(errors='replace')
-        entries.update(re.findall(r'chat-assets/((?:chat|security)-[A-Za-z0-9_-]{8}\.js)', text))
-    return entries
-
-
-ENTRY_BUNDLE_FILE = re.compile(r'^(?:chat|security)-[A-Za-z0-9_-]{8}\.js$')
-
-
-def built(root):
-    """{``bundle:NAME``: text} of every built chunk under ``chat-assets/``: the entry bundles and each lazy chunk,
-    worker and page bundle. The generated includes must exist, so that a tree that was not built fails."""
-    active = active_entries(root)
     texts = {}
     folder = root / CHUNKS
     for chunk in sorted(folder.rglob('*.js')):
-        rel = chunk.relative_to(folder).as_posix()
-        # Skip stale top-level chat/security entry bundles retained for rollback when an active include exists.
-        if active and '/' not in rel and ENTRY_BUNDLE_FILE.match(rel) and rel not in active:
-            continue
-        name = bundle_name(rel)
+        name = bundle_name(chunk.relative_to(folder).as_posix())
         texts[name] = (texts[name] + '\n' if name in texts else '') + chunk.read_text(errors='replace')
     return texts
 
@@ -110,19 +95,27 @@ def builds(root):
     return [(found.group(1), found.group(2)) for found in VITE.finditer(script)]
 
 
-def _uses_extensions(frontend_dir, config):
-    cfg = frontend_dir / (config or 'vite.config.ts')
-    if not cfg.is_file():
-        return True
-    return 'extensionModules' in cfg.read_text(errors='replace')
+OPEN_BUILD_CACHE_FILE = 'frontend/node_modules/.cache/agent-platform/open-strings-built.json'
 
 
-def _non_extension_subdir(config, mode):
-    if mode in ('mermaid', 'office', 'code', 'vad'):
-        return mode
-    if config == 'vite.page.config.ts':
-        return 'page'
-    return None
+def _open_build_digest(root, copied_paths):
+    """Compute a SHA-256 digest over all shipped open build inputs and package-lock.json."""
+    digest = hashlib.sha256()
+    digest.update(b'open-build-cache-v1\0')
+    for rel in sorted(copied_paths):
+        digest.update(rel.encode('utf-8'))
+        digest.update(b'\0')
+        digest.update((root / rel).read_bytes())
+        digest.update(b'\0')
+    lockfile = root / 'frontend/package-lock.json'
+    if lockfile.is_file():
+        digest.update(b'lock\0')
+        digest.update(lockfile.read_bytes())
+    installed_lock = root / 'frontend/node_modules/.package-lock.json'
+    if installed_lock.is_file():
+        digest.update(b'installed-lock\0')
+        digest.update(installed_lock.read_bytes())
+    return digest.hexdigest()
 
 
 def open_build(root, files):
@@ -130,25 +123,30 @@ def open_build(root, files):
     modules = root / 'frontend/node_modules'
     if not (modules / '.bin/vite').exists():
         raise SystemExit('check_open_strings: frontend/node_modules is missing; run npm --prefix frontend ci first.')
+    copied = [path for path in files
+              if (path.split('/')[0] == 'frontend' or path.startswith('tenancy/static/'))
+              and 'node_modules' not in path.split('/') and 'chat-assets' not in path.split('/')
+              and (root / path).is_file()]
+    digest = _open_build_digest(root, copied)
+    cache_path = root / OPEN_BUILD_CACHE_FILE
+    try:
+        cached = json.loads(cache_path.read_text(encoding='utf-8'))
+        if (isinstance(cached, dict) and cached.get('digest') == digest
+                and isinstance(cached.get('bundles'), dict)
+                and all(isinstance(k, str) and isinstance(v, str) for k, v in cached['bundles'].items())):
+            return cached['bundles']
+    except (OSError, ValueError):
+        pass
     with tempfile.TemporaryDirectory(prefix='open-strings-') as folder:
         scratch = Path(folder)
-        for path in files:
+        for path in copied:
             # The bundles also import shipped scripts of tenancy/static/.
-            parts = path.split('/')
-            if (parts[0] == 'frontend' or path.startswith('tenancy/static/')) and 'node_modules' not in parts \
-                    and 'chat-assets' not in parts and (root / path).is_file():
-                (scratch / path).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(root / path, scratch / path)
+            (scratch / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / path, scratch / path)
         (scratch / 'frontend/node_modules').symlink_to(modules)
         (scratch / INCLUDES).mkdir(parents=True)
         (scratch / CHUNKS).mkdir(parents=True, exist_ok=True)
         for config, mode in builds(scratch):
-            subdir = _non_extension_subdir(config, mode)
-            if subdir and not _uses_extensions(scratch / 'frontend', config):
-                existing = root / CHUNKS / subdir
-                if existing.is_dir() and any(existing.glob('*.js')):
-                    shutil.copytree(existing, scratch / CHUNKS / subdir, dirs_exist_ok=True)
-                    continue
             command = [str(modules / '.bin/vite'), 'build', '--logLevel', 'error']
             if config:
                 command += ['--config', config]
@@ -159,7 +157,15 @@ def open_build(root, files):
                 label = f'{config or "vite.config.ts"}{f" --mode {mode}" if mode else ""}'
                 raise SystemExit(f'check_open_strings: the open build of {label} failed:\n'
                                  f'{result.stdout}{result.stderr}')
-        return built(scratch)
+        result_bundles = built(scratch)
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_name(f'{cache_path.name}.tmp.{os.getpid()}')
+        tmp.write_text(json.dumps({'digest': digest, 'bundles': result_bundles}), encoding='utf-8')
+        os.replace(tmp, cache_path)
+    except OSError:
+        pass
+    return result_bundles
 
 
 def _constants(node):
