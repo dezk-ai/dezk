@@ -926,12 +926,18 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     }, {html: SHARED_HTML_VECTOR, css: ''});
     await pub.locator('#published-print').click();
     await expect(pub.locator('#published-page-status')).toHaveText('');
+    await expect.poll(() => pub.evaluate(() =>
+      document.getElementById('dezk-page-print-root')?.shadowRoot?.querySelector('link[rel="stylesheet"]')?.getAttribute('href'),
+    )).toBe('https://chat.test/static/page-kit.css?v=1');
     await expect.poll(() => cssReleasers.length).toBe(1);
     expect(await pub.evaluate(() => (window as any).__pubPrints.length)).toBe(1);
     await pub.evaluate(() => {
       document.getElementById('published-page-kit-css')!.setAttribute('href', 'https://chat.test/static/page-kit.css?v=2');
     });
     await pub.locator('#published-print').click();
+    await expect.poll(() => pub.evaluate(() =>
+      document.getElementById('dezk-page-print-root')?.shadowRoot?.querySelector('link[rel="stylesheet"]')?.getAttribute('href'),
+    )).toBe('https://chat.test/static/page-kit.css?v=2');
     await expect.poll(() => cssReleasers.length).toBe(2);
     cssReleasers[0]();
     await pub.waitForTimeout(50);
