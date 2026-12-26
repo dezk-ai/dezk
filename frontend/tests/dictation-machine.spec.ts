@@ -70,12 +70,6 @@ test('deriveCapturePhase maps every UI phase cleanly', () => {
   expect(deriveCapturePhase({phase: 'recording', source: 'auto', seconds: 3, heard: true})).toBe('recording');
   expect(deriveCapturePhase({phase: 'sending'})).toBe('sending');
   expect(deriveCapturePhase({phase: 'pending', text: 'hello', seconds: 2})).toBe('pending-send');
-
-  const s = createVoiceMachineState();
-  const nonStandbyErr = voiceReducer(s, {type: 'CLIP_SUBMIT_ERROR', message: '424 refused', standby: false});
-  expect(nonStandbyErr.effects[0]).toEqual({type: 'SET_UI', updater: {phase: 'idle'}});
-  const standbyErr = voiceReducer(s, {type: 'CLIP_SUBMIT_ERROR', message: '424 refused', standby: true});
-  expect(standbyErr.effects[0]).toEqual({type: 'SET_UI', updater: {phase: 'notice', error: true, text: '424 refused'}});
 });
 
 test('MODE_TRANSITION respects skip-initial-arm and cleans up prior sessions', () => {
@@ -323,7 +317,7 @@ test('START_REQUESTED and STOP_REQUESTED manage pressSeq, held, drop, and monito
   ]));
 });
 
-test('TRANSCRIPT_DELIVERED handles auto-send delay, local voice commands, and empty clip floor learning', () => {
+test('TRANSCRIPT_DELIVERED and CLIP_SUBMIT_ERROR handle auto-send delay, local voice commands, empty clip floor learning, and submit errors', () => {
   const base = {...createVoiceMachineState(), originDraft: 1, shownDraft: 1, lastClipFloor: 0.05, ambientFloor: 0.01};
 
   // Auto-send with delay enters pending-send and starts waiting timer.
@@ -402,6 +396,12 @@ test('TRANSCRIPT_DELIVERED handles auto-send delay, local voice commands, and em
   expect(empty.state.ambientFloor).toBe(0.05);
   expect(empty.state.lastClipFloor).toBe(0);
   expect(empty.state.arm).toBe('armed');
+
+  const s = createVoiceMachineState();
+  const nonStandbyErr = voiceReducer(s, {type: 'CLIP_SUBMIT_ERROR', message: '424 refused', standby: false});
+  expect(nonStandbyErr.effects[0]).toEqual({type: 'SET_UI', updater: {phase: 'idle'}});
+  const standbyErr = voiceReducer(s, {type: 'CLIP_SUBMIT_ERROR', message: '424 refused', standby: true});
+  expect(standbyErr.effects[0]).toEqual({type: 'SET_UI', updater: {phase: 'notice', error: true, text: '424 refused'}});
 });
 
 test('planReconcile selects wake, barge, auto-recording, and idle discard deterministically', () => {
