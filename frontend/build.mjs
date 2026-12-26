@@ -34,17 +34,28 @@ const MODEL_FILES = [
 ];
 
 const FORCE = process.env.DEZK_BUILD_NO_CACHE === '1' || process.argv.includes('--force');
-const PRUNE_OLD = process.env.DEZK_PRUNE_OLD_BUNDLES === '1';
+const PRUNE_OLD = process.env.DEZK_KEEP_OLD_BUNDLES !== '1';
 
 function walkFiles(dir, out = []) {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.name === 'node_modules' || entry.name === 'tests' || entry.name === '.cache') continue;
+    if (entry.name === 'node_modules' || entry.name === '.cache') continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) walkFiles(full, out);
     else if (entry.isFile()) out.push(full);
   }
   return out;
+}
+
+function topLevelConfigInputs() {
+  const inputs = [];
+  for (const entry of readdirSync(FRONTEND, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isFile()) continue;
+    if (/\.(?:ts|tsx|mjs|cjs|js|json|html)$/.test(entry.name)) {
+      inputs.push(join(FRONTEND, entry.name));
+    }
+  }
+  return inputs;
 }
 
 function hashInputs(paths, extras = []) {
@@ -123,7 +134,7 @@ function workerOutputExists(manifestName, checkModels = false) {
 
 function referencedTopBundles() {
   const keep = new Set();
-  for (const tpl of ['chat_assets.html', 'security_assets.html']) {
+  for (const tpl of ['chat_assets.html', 'security_assets.html', 'page_runtime.html', 'page_frame_assets.html']) {
     const path = join(TEMPLATES_DIR, tpl);
     if (!existsSync(path)) continue;
     for (const m of readFileSync(path, 'utf8').matchAll(/tenancy\/chat-assets\/([^'"\s/]+)/g)) {
@@ -133,6 +144,8 @@ function referencedTopBundles() {
   return keep;
 }
 
+// vite.config.ts and vite.security.config.ts both emit single-file IIFE bundles (formats: ['iife']),
+// so no lazily loaded top-level chat-*.js or security-*.js chunks exist outside the templates.
 function pruneStaleBundles() {
   if (!PRUNE_OLD || !existsSync(OUT_DIR)) return;
   const keep = referencedTopBundles();
@@ -165,7 +178,7 @@ async function main() {
     .map(k => `${k}=${process.env[k] ?? ''}`);
   const envFiles = ['.env', '.env.local', '.env.production', '.env.production.local']
     .map(name => join(FRONTEND, name));
-  const sharedInputs = [lockfile, tsconfig, publicDir, ...envFiles];
+  const sharedInputs = [...topLevelConfigInputs(), publicDir, ...envFiles];
 
   const workerBase = hashInputs([...sharedInputs, workersCfg, srcDir], envExtras);
   const mermaidStamp = hashInputs([join(srcDir, 'mermaid-entry.ts')], [workerBase]);
@@ -193,7 +206,8 @@ async function main() {
     if (failed.length) throw failed[0].reason;
   });
 
-  const mainPromise = workersPromise.then(() => {
+  // Serialize chat-assets/ writers (main -> security -> page) so no two Vite builds share outDir concurrently.
+  const bundlesPromise = workersPromise.then(async () => {
     const mainStamp = hashInputs([
       ...sharedInputs, viteExt, join(FRONTEND, 'vite.config.ts'), srcDir, EXT_DIR,
       join(CACHE_DIR, 'mermaid-entry.json'),
@@ -201,24 +215,24 @@ async function main() {
       join(CACHE_DIR, 'code-entry.json'),
       join(CACHE_DIR, 'vad-entry.json'),
     ], envExtras);
-    return runCached(stamps, 'main', mainStamp, () => templateAssetsExist('chat_assets.html'),
+    await runCached(stamps, 'main', mainStamp, () => templateAssetsExist('chat_assets.html'),
       () => run(VITE_BIN, ['build'], 'main'));
+    await runCached(stamps, 'security', securityStamp, () => templateAssetsExist('security_assets.html'),
+      () => run(VITE_BIN, ['build', '--config', 'vite.security.config.ts'], 'security'));
+    await runCached(stamps, 'page', pageStamp,
+      () => templateAssetsExist('page_runtime.html') && templateAssetsExist('page_frame_assets.html'),
+      () => run(VITE_BIN, ['build', '--config', 'vite.page.config.ts'], 'page'));
   });
 
   const archPromise = run(process.execPath, ['check-architecture.mjs'], 'check-architecture');
   const tscPromise = run(TSC_BIN, [
     '--noEmit', '--incremental', '--tsBuildInfoFile', join(CACHE_DIR, 'tsconfig.tsbuildinfo'),
   ], 'tsc');
-  const securityPromise = runCached(stamps, 'security', securityStamp, () => templateAssetsExist('security_assets.html'),
-    () => run(VITE_BIN, ['build', '--config', 'vite.security.config.ts'], 'security'));
-  const pagePromise = runCached(stamps, 'page', pageStamp,
-    () => templateAssetsExist('page_runtime.html') && templateAssetsExist('page_frame_assets.html'),
-    () => run(VITE_BIN, ['build', '--config', 'vite.page.config.ts'], 'page'));
   const pageCompilerPromise = runCached(stamps, 'page-compiler', pageCompilerStamp,
     () => process.platform !== 'linux' || existsSync(PAGE_COMPILER_MANIFEST),
     () => run(process.execPath, ['stage-page-compiler.mjs'], 'stage-page-compiler'));
 
-  const results = await Promise.allSettled([archPromise, tscPromise, mainPromise, securityPromise, pagePromise, pageCompilerPromise]);
+  const results = await Promise.allSettled([archPromise, tscPromise, bundlesPromise, pageCompilerPromise]);
   const failed = results.filter(r => r.status === 'rejected');
   if (failed.length) {
     throw new Error(failed.map(r => r.reason?.message || String(r.reason)).join('\n'));
