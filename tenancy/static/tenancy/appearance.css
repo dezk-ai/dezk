@@ -4135,7 +4135,8 @@ body:not(.room-open) #panel > .panel-top > #expand-screen:hover:not(:disabled),
 .confirm-backdrop {
   animation: t-backdrop-in var(--t-dur-quick) ease-out both;
 }
-.confirm-modal {
+.confirm-modal,
+.announcement-popup[open] {
   animation: t-modal-in var(--t-dur-fast) var(--t-ease-smooth-out) both;
 }
 
