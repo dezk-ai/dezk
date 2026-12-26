@@ -127,11 +127,10 @@ def profile():
 
 def qualifies(member):
     """The kinds this member qualifies for now: the Admin assistant with a
-    capability that a command uses (whenever ADMIN_ASSISTANT_ENABLED is on),
-    and each kind that an extension gives with the role that its side names
-    (while ASSISTANT_BOTS_ENABLED is also on)."""
+    capability that a command uses, and each kind that an extension gives with
+    the role that its side names."""
     from .capabilities import current_member
-    if not settings.ADMIN_ASSISTANT_ENABLED or not isinstance(member, Membership) or member.status != Membership.Status.ACTIVE:
+    if not enabled() or not isinstance(member, Membership) or member.status != Membership.Status.ACTIVE:
         return ()
     current = current_member(member)
     # One rule for the published summaries and the relayed calls (review 1 of an internal merge request).
@@ -159,7 +158,7 @@ def _kinds_of(current):
     kinds = []
     if settings.ADMIN_ASSISTANT_ENABLED and held & ADMIN_CAPABILITIES:
         kinds.append(ADMIN)
-    if enabled():
+    if settings.ADMIN_ASSISTANT_ENABLED:
         kinds += [kind for kind, side in sides().items() if holds_any_role(current, (side.ROLE,))]
     return tuple(kinds), held
 
@@ -201,7 +200,7 @@ def _summaries(currents):
 
 def summary(member):
     """The published assistant summary of one member, or None when the member qualifies for no kind."""
-    if not settings.ADMIN_ASSISTANT_ENABLED or not isinstance(member, Membership):
+    if not enabled() or not isinstance(member, Membership):
         return None
     return _summaries(_current_members(member.organization_id, [member.pk])).get(str(member.pk))
 
@@ -211,10 +210,10 @@ def published(tenant, subjects):
     {subject: call key} for the same members, or None when none qualifies.
 
     Called by the node document build (publication/node_authority.py) only while
-    an assistant bot is enabled, so the documents of a company stay unchanged while off.
+    the setting is on, so the documents of a company stay unchanged while it is off.
     A node with no qualifying member gets no key. The number of queries does not
     grow with the number of members."""
-    if not settings.ADMIN_ASSISTANT_ENABLED or not subjects:
+    if not enabled() or not subjects:
         return None
     entries = _summaries(_current_members(tenant, subjects))
     if not entries:
@@ -343,7 +342,7 @@ def _admin_answer(principal, member, event, rows, state):
             result = suggestion_result(current, AssistantRoutine.Assistant.ADMIN, arguments)
             if 'draft' in result:
                 state.messages = [*state.messages, {'role': 'tool', 'name': SUGGEST_TOOL,
-                                                    'tool_call_id': event['call'], 'content': json.dumps(result)}][-40:]
+                                                    'tool_call_id': event['call'], 'content': json.dumps(result)}]
                 state.save(update_fields=['messages', 'updated_at'])
             return {'answer': _sign(member, event, 'ok', result)}
         value = command(name, arguments)
@@ -381,7 +380,7 @@ def answer_call(member, kind, event, rows=None):
     {'answer': signed answer}, or {'read': ...} when the page must read rows
     from the node first, or another step that the side of an extension's kind gives."""
     from .admin_command_service import MembershipPrincipal
-    if kind not in qualifies(member):
+    if not enabled() or kind not in qualifies(member):
         raise CallRefused('not_found', 'The assistant is not available.')
     event = _verified(member, kind, event)
     principal = MembershipPrincipal(member)
@@ -419,7 +418,7 @@ ANSWERED = {'error': 'unavailable', 'message': ('This call was answered before. 
 def conversation_state(member, kind, conversation):
     """What the page shows beside an assistant bot conversation from the control
     plane's own records: the proposal cards, or what the side of the kind shows."""
-    if kind not in qualifies(member):
+    if not enabled() or kind not in qualifies(member):
         raise CallRefused('not_found', 'The assistant is not available.')
     try:
         key = uuid.UUID(conversation)

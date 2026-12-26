@@ -110,13 +110,15 @@ function AssistantShell({targets}: {targets: Targets}) {
     return () => window.removeEventListener('hashchange', changed);
   }, [bot.id]);
 
+  if (!bot.id) return null;
+
   return createPortal(
     <ul className="bot-list assistant-rail-list" aria-label={ADMIN_NAME}>
       <li className="bot-rail-row" data-current={bot.current ? 'true' : undefined}>
         <button id="admin-assistant-entry" className={'bot-item' + (bot.current ? ' active' : '')} type="button" aria-pressed={bot.current}
           data-rail-tooltip={ADMIN_NAME} onClick={() => {
             if (document.getElementById('navigation-rail')?.closest('dialog[open]')) document.getElementById('close-navigation')?.click();
-            if (bot.id) chooseAssistantBot(bot.id);
+            chooseAssistantBot(bot.id!);
           }}>
           <span className="bot-avatar-shell"><span className="avatar small assistant-avatar" aria-hidden="true"><NavIcon name="settings"/></span></span>
           <span className="bot-text"><span className="bot-name"><span className="bot-title">{ADMIN_NAME}</span><span className="bot-tag">Admin</span></span>

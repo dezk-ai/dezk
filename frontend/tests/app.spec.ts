@@ -1832,7 +1832,7 @@ test('#224: the wide rail and the phone rail keep the accents and the selection 
 
 test('#224: the admin assistant keeps its own neutral icon, not a bot accent', async ({page}) => {
   const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
+  data.shell = {...data.shell, admin_assistant: true, assistant_bots: true} as typeof data.shell;
   await page.setViewportSize({width: 1440, height: 900});
   const baseChat = accentChat();
   const adminBotId = '30000000-0000-4000-8000-0000000000a1';
@@ -2164,7 +2164,7 @@ test('Simple mode keeps failures, waiting and Stop visible while putting complet
 
 for (const settings of [true, false]) test(`Simple mode shows the permitted administrative assistant in the agent list (settings=${settings})`, async ({page}) => {
   const data = simpleBootstrap();
-  Object.assign(data.shell, {settings, admin_assistant: true});
+  Object.assign(data.shell, {settings, admin_assistant: true, assistant_bots: true});
   const adminBotId = '30000000-0000-4000-8000-0000000000a1';
   const adminChatId = '20000000-0000-4000-8000-0000000000a1';
   await start(page, {data, chat: (action, body) => {

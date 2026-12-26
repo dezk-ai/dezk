@@ -751,7 +751,7 @@ test('sign-in starts the computer once, and typing in the Admin assistant bot co
   expect(started.start).toBe(3);
   expect(await page.evaluate(() => (window as any).chipStates)).not.toContain('unavailable');
   const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
+  data.shell = {...data.shell, admin_assistant: true, assistant_bots: true} as typeof data.shell;
   const adminBotId = '30000000-0000-4000-8000-0000000000a1';
   const adminChatId = '20000000-0000-4000-8000-0000000000a1';
   await start(page, {data, hash: '#conversation=' + conversation, chat: (action, body) => {

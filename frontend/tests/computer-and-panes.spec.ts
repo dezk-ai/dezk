@@ -1900,7 +1900,7 @@ test('#285 every theme keeps menu text, the selected state and hover readable', 
 
 test('#285 simple mode keeps its own entries with icons', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
-  await startMenu(page, 'member', {overrides: {admin_assistant: true}, appearance: {interface_mode: 'simple'}});
+  await startMenu(page, 'member', {overrides: {admin_assistant: true, assistant_bots: true}, appearance: {interface_mode: 'simple'}});
   // The owner (2026-11-02): Routines is a tab of the agent's panel, not a menu entry.
   await expect(page.locator('#rail-menu').getByRole('button', {name: 'Routines', exact: true})).toHaveCount(0);
   // The Admin assistant is in the agent list, so the menu has no second entry for it.

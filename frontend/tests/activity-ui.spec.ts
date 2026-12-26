@@ -916,7 +916,7 @@ for (const joined of [true, false]) {
   test(`the review queue opens a filtered room only while joined: ${joined}`, async ({page}) => {
     const {data, thread, room} = roomsFixture();
     data.snapshots.rooms.rooms[0].joined = joined;
-    if (joined) data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
+    if (joined) data.shell = {...data.shell, admin_assistant: true, assistant_bots: true} as typeof data.shell;
     const adminBotId = '30000000-0000-4000-8000-0000000000a1';
     const adminChatId = '20000000-0000-4000-8000-0000000000a1';
     await start(page, {data, chat: (action, body) => {
@@ -974,7 +974,7 @@ const ratio = (a: string, b: string) => contrastRatio(parseRgb(a), parseRgb(b));
 async function openSpeakerAssistant(page: Page, data = bootstrap(), state: Record<string, unknown> = {}) {
   const adminBotId = '30000000-0000-4000-8000-0000000000a1';
   const adminChatId = '20000000-0000-4000-8000-000000000011';
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
+  data.shell = {...data.shell, admin_assistant: true, assistant_bots: true} as typeof data.shell;
   await start(page, {data, chat: (action, body) => {
     if (action === 'bots') return {json: [{id: bot, name: 'Assistant', default: true}, {id: adminBotId, name: 'Admin assistant', kind: 'admin_assistant'}]};
     if (action === 'ensure' && body.bot === adminBotId) return {json: adminChatId};
@@ -1015,7 +1015,7 @@ test('routine suggestion: the card opens the shared routine editor filled in, an
   const data = bootstrap();
   const adminBotId = '30000000-0000-4000-8000-0000000000a1';
   const adminChatId = '20000000-0000-4000-8000-000000000011';
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
+  data.shell = {...data.shell, admin_assistant: true, assistant_bots: true} as typeof data.shell;
   await start(page, {data, chat: (action, body) => {
     if (action === 'bots') return {json: [{id: bot, name: 'Assistant', default: true}, {id: adminBotId, name: 'Admin assistant', kind: 'admin_assistant'}]};
     if (action === 'ensure' && body.bot === adminBotId) return {json: adminChatId};
@@ -1127,11 +1127,17 @@ test('speakers: in a room each person is named, your posts read You, and a perso
   await shot(page, 'room');
 });
 
-test('speakers: labels, times and text keep 4.5:1 in every scheme', async ({page}) => {
+test('speakers: labels, times and text keep 4.5:1 and the bar 3:1 in every scheme', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   const data = bootstrap();
   data.member.appearance.theme = SCHEMES[0][0];
   const history = await openSpeakerAssistant(page, data);
+  await page.route('https://app.test/company/assistant/routines/', route => route.fulfill({json: routineListing([adminRoutine])}));
+  await page.route(`https://app.test/company/assistant/routines/${adminRoutine.id}/`, route => route.fulfill({json: {
+    routine: adminRoutine, runs: [{at: '2026-10-23T08:12:00+00:00', status: 'ready', status_text: 'Ready', index: 0}],
+    messages: [
+      {role: 'user', text: 'Every day at 8AM send me an alert with the list of active users', at: '2026-10-23T08:12:00+00:00'},
+      {role: 'assistant', text: 'I cannot send alerts from this chat, but you can save a **routine**.', at: '2026-10-23T08:13:00+00:00'}]}}));
   for (const [theme, label] of SCHEMES) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     const person = await speakerColours(history.getByRole('article', {name: 'You, 09:12'}));
@@ -1139,6 +1145,22 @@ test('speakers: labels, times and text keep 4.5:1 in every scheme', async ({page
     for (const [name, colour, background] of [['text', person.text, person.block], ['reply text', reply.text, reply.block]] as const)
       expect(ratio(colour, background), `${name} in ${label}`).toBeGreaterThanOrEqual(4.5);
     if (theme === 'daylight' || theme === 'graphite') await shot(page, `admin-assistant-${theme}`);
+  }
+  // Routine results use the shared Said speaker header and 3 px left bar; verify all contrast thresholds across all 8 schemes.
+  await page.evaluate(id => { location.hash = `#assistant=admin&routine=${id}`; }, adminRoutine.id);
+  const results = page.locator('#admin-routine-results');
+  await expect(results.getByRole('article', {name: 'You, 09:12'})).toBeVisible();
+  for (const [theme, label] of SCHEMES) {
+    await page.evaluate(next => { document.documentElement.dataset.theme = next; }, theme);
+    const person = await speakerColours(results.getByRole('article', {name: 'You, 09:12'}));
+    const reply = await speakerColours(results.getByRole('article', {name: 'Admin assistant, 09:13'}));
+    for (const [name, colour, background] of [
+      ['label', person.who!, person.block], ['time', person.time!, person.block], ['text', person.text, person.block],
+      ['reply label', reply.who!, reply.block], ['reply time', reply.time!, reply.block], ['reply text', reply.text, reply.block],
+    ] as const)
+      expect(ratio(colour, background), `${name} in ${label}`).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(person.bar, person.block), `bar on the tint in ${label}`).toBeGreaterThanOrEqual(3);
+    expect(ratio(person.bar, person.page), `bar on the page in ${label}`).toBeGreaterThanOrEqual(3);
   }
 });
 

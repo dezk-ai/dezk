@@ -128,7 +128,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const shownName = member?.display_name && member.display_name.trim().toLowerCase() !== data.account.email.trim().toLowerCase()
     ? member.display_name : emailName;
   const assistantsOn = Boolean(shell.admin_assistant || rails.length);
-  const assistantBot = useIsAssistantBot(Boolean(shell.assistant_bots || shell.admin_assistant));
+  const assistantBot = useIsAssistantBot(Boolean(shell.assistant_bots));
   // Owner request 2026-10-23: the top bar computer chip opens the Computer panel, as /computer does.
   const openComputer = useCallback((pulse = false) => {
     setDrawer(null);

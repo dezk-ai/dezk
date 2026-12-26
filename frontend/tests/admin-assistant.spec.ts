@@ -90,7 +90,7 @@ async function startAdminBot(page: Page, {
   turns = [] as object[],
   extraChat = (() => undefined) as (action: string, body: any) => any,
 } = {}) {
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
+  data.shell = {...data.shell, admin_assistant: true, assistant_bots: true} as typeof data.shell;
   await start(page, {data, hash, chat: (action, body) => {
     const custom = extraChat(action, body);
     if (custom !== undefined) return custom;

@@ -170,7 +170,7 @@ test('Admin opens as an embedded page with centered nav, keeps computer chip vis
   await expect(admin).toBeHidden();
   // Phone Simple mode keeps Open Admin assistant reachable inside the Admin page.
   const simpleData = bootstrap();
-  Object.assign(simpleData.shell, {admin_assistant: true});
+  Object.assign(simpleData.shell, {admin_assistant: true, assistant_bots: true});
   (simpleData.member!.appearance as any).interface_mode = 'simple';
   await page.setViewportSize({width: 390, height: 844});
   await start(page, {data: simpleData, hash: '#drawer=settings&tab=overview'});

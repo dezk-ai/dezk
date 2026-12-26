@@ -94,7 +94,7 @@ export function useMountControllers({
       const chat = startChat({
         history: byId('chat-history')!, composer: byId('chat-composer')!, schedules: byId('chat-schedule-root'), jobs: byId('chat-job-root'),
         skills: byId('chat-skills-root'),
-        openSkills: () => window.dispatchEvent(new CustomEvent('platform:bot-skills')), openComputers: member ? () => window.dispatchEvent(new CustomEvent('platform:manage-computer')) : undefined, botsSection: byId('chat-bots'), csrf, assistantBots: Boolean(shell.assistant_bots || shell.admin_assistant),
+        openSkills: () => window.dispatchEvent(new CustomEvent('platform:bot-skills')), openComputers: member ? () => window.dispatchEvent(new CustomEvent('platform:manage-computer')) : undefined, botsSection: byId('chat-bots'), csrf, assistantBots: Boolean(shell.assistant_bots),
         computerSetup: member?.computer_setup,
         templateSkills: member?.appearance?.template_skills_url ? {done: member.appearance.template_skills_done ?? [], url: member.appearance.template_skills_url} : undefined,
         gettingStarted: member?.appearance?.getting_started_url ? {due: member.appearance.getting_started_due === true, url: member.appearance.getting_started_url} : undefined,
@@ -125,10 +125,10 @@ export function useMountControllers({
       initialCaption: 'Cloud computer', initialNote: desktopNote(shell),
       expandScreen: on => dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: on}),
     });
-    if (shell.admin_assistant && byId('assistant-rail'))
+    if (shell.admin_assistant && shell.assistant_bots && byId('assistant-rail'))
       views.push(mountAssistantShell({rail: byId('assistant-rail')!}));
     // ADR 0209 phase 2: the page relays the assistant bots' answered calls and shows their cards & top info banner.
-    if (shell.assistant_bots || shell.admin_assistant)
+    if (shell.assistant_bots)
       views.push(mountAssistantBots(byId('assistant-bot-side'), byId('assistant-bot-top'), shell));
     for (const item of rails) if (byId(`${item.id}-rail`) && byId(`${item.id}-main`))
       views.push(item.mount({rail: byId(`${item.id}-rail`)!, main: byId(`${item.id}-main`)!}));

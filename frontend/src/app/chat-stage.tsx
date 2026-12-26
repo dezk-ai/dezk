@@ -131,9 +131,9 @@ export const ChatStage = memo(function ChatStage({
     {member && phone && statusPills}
     <section id="bots" className={'thread' + (drawerOpen ? ' drawer-open' : '')} data-chat-enabled={shell.chat ? 'true' : 'false'} aria-label="Conversation">
       {shell.chat ? <>
-        {(shell.assistant_bots || shell.admin_assistant) && <div id="assistant-bot-top"></div>}
+        {shell.assistant_bots && <div id="assistant-bot-top"></div>}
         <div id="chat-history" aria-live="polite"></div>
-        {(shell.assistant_bots || shell.admin_assistant) && <div id="assistant-bot-side"></div>}
+        {shell.assistant_bots && <div id="assistant-bot-side"></div>}
         {(approvalRoutes || shell.mcp_write_approvals) && <section id="write-approvals" data-list-url={approvalRoutes?.list}
           data-decide-url={approvalRoutes?.decide} data-forget-url={approvalRoutes?.forget}
           data-mcp-list-url={shell.mcp_write_approvals?.list} data-mcp-decide-url={shell.mcp_write_approvals?.decide}

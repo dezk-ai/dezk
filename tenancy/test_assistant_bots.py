@@ -175,13 +175,6 @@ class AdminCallTests(AdminAssistantFixture):
         self.assertEqual(checked['assistant']['subjects'][str(self.admin.pk)][ADMIN]['tools'],
                          assistant_bots.summary(self.admin)[ADMIN]['tools'])
         with override_settings(ASSISTANT_BOTS_ENABLED=False):
-            # Admin assistant stays available as a bot whenever ADMIN_ASSISTANT_ENABLED is on;
-            # extension assistant kinds are gated on ASSISTANT_BOTS_ENABLED.
-            admin_only = json.loads(_model_settings(tenant, subjects))
-            self.assertEqual(set(admin_only['assistant']['subjects']), {str(self.admin.pk)})
-            self.assertEqual(set(admin_only['assistant']['subjects'][str(self.admin.pk)]), {ADMIN})
-            self.assertEqual(self.relay(event(self.admin, ADMIN, 'list_records', {'kind': 'members'})).status_code, 200)
-        with override_settings(ADMIN_ASSISTANT_ENABLED=False):
             self.assertNotIn('assistant', json.loads(_model_settings(tenant, subjects)))
         from workspaces.firecracker import ProviderDenied
         keys = value['assistant']['keys']

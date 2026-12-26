@@ -138,8 +138,13 @@ class AdminAssistantTests(AdminAssistantFixture):
         self.assertEqual(response.json()['messages'][-1]['text'], 'Hello.')
         self.assertEqual(self.client.post(url, {'message': 'Hi', 'actor': 'x'},
                                           content_type='application/json').status_code, 400)
-        home = self.client.get('/api/bootstrap').json()['shell']
-        self.assertTrue(home['admin_assistant'])
+        from workspaces.models import Workspace
+        Workspace.objects.create(organization=self.company, subject=self.admin, observed_state=Workspace.State.ACTIVE)
+        with override_settings(ASSISTANT_BOTS_ENABLED=True, BOT_CHAT_CONFIGURED=True):
+            home = self.client.get('/api/bootstrap').json()['shell']
+            self.assertTrue(home['admin_assistant'])
+        with override_settings(ASSISTANT_BOTS_ENABLED=False, BOT_CHAT_CONFIGURED=True):
+            self.assertFalse(self.client.get('/api/bootstrap').json()['shell']['admin_assistant'])
         self.assertNotIn('assistant', home['company_tabs'])
         # The keys tab of an extension follows its own switch, which is off here.
         self.assertNotIn('keys', home['company_tabs'])
