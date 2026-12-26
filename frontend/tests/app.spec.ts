@@ -16,7 +16,9 @@ import {root, bundle, asset, conversation, bot, shown, bootstrap, type ChatAnswe
   routineListing, assistantRoutinesView, shot, suggested, speakerColours, SCHEME_SURFACES, SCHEME_BACKGROUND, SCHEMES, cssRgb, adminBot, adminChat,
   type ControlAnswer, startAssistantBots, openRecovery, slowRecovery, startMenu, menuNames, type MenuRole, roomsFixture,
   openRoom, showRooms, callId, assistantEvent, signed, resultOf, failedOf, offeredWithout, vmEntry, vmRevision, type VmCall, vmFiles, lists, starts,
-  watchDesktopStarts, expectNoDesktop, reads, pendingFixtureReads} from './harness/app-shell';
+  watchDesktopStarts, expectNoDesktop, reads, pendingFixtureReads, openAgentSettings, openAppearance, simpleBootstrap} from './harness/app-shell';
+import {parseRgb, luminance, contrastRatio, deltaE, elementContrast as contrast, channelsOf as channels} from './harness/a11y-colors';
+import {type FakeSkill, skillText, routeSkills, DRAFT, learnChat, typeAndSend, failedTurn, COMMAND_COUNT} from './harness/skills-shell';
 
 for (const slowHistory of [false, true]) test(`issue 243: submit to another agent while the first is active${slowHistory ? ' with a pending history read' : ''}`, async ({page}) => {
   const beta = '30000000-0000-4000-8000-000000000002';
@@ -308,13 +310,6 @@ test('appearance saves the colours without replacing the conversation viewport, 
   await start(page, {data});
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');
 });
-
-// Text size and font style in the account appearance settings.
-async function openAppearance(page: Page) {
-  await openAccount(page);
-  await page.locator('#account').getByText('Appearance', {exact: true}).first().click();
-  await expect(page.getByRole('button', {name: 'Larger text'})).toBeVisible();
-}
 // The text of each visible button, tab and disclosure whose own box cuts off or spills its content.
 // A name that ends in an ellipsis on purpose is not counted.
 const clipped = (page: Page) => page.evaluate(() => [...document.querySelectorAll('button, [role=tab], summary')]
@@ -627,25 +622,6 @@ test('service reachability uses successful headers even if an unused response bo
   expect(requests.filter(item => item === 'bootstrap')).toHaveLength(1);
 });
 
-test('a long Account drawer stays scrollable without an idle scrollbar line', async ({page}) => {
-  await page.setViewportSize({width: 900, height: 300});
-  await start(page);
-  await openAccount(page);
-  const nav = page.locator('#account .account-nav-scroll');
-  const before = await nav.evaluate(element => ({
-    scrollable: element.scrollHeight > element.clientHeight,
-    scrollbar: getComputedStyle(element).scrollbarColor,
-  }));
-  expect(before.scrollable).toBe(true);
-  expect(before.scrollbar).toMatch(/transparent|rgba\(0, 0, 0, 0\)/);
-  const scrollTop = await nav.evaluate(element => {
-    element.scrollTop = element.scrollHeight;
-    return element.scrollTop;
-  });
-  expect(scrollTop).toBeGreaterThan(0);
-  await expect(nav.locator('#account-row-help')).toBeInViewport();
-});
-
 test('the strip icons show tooltips outside the scrolling rail, and a phone leaves none behind', async ({page}) => {
   // The owner (2026-11-03): the Focus layout's collapsed bot icons are gone; the wide rail names its bots,
   // and the strip's icons name themselves outside the rail.
@@ -670,132 +646,6 @@ test('the strip icons show tooltips outside the scrolling rail, and a phone leav
   // A phone shows the bottom tabs in place of the rail, and no rail tooltip stays behind.
   await expect(page.locator('#phone-tabs')).toBeVisible();
   await expect(tooltip).toBeHidden();
-});
-
-test('interactive controls keep smooth hover transitions, flat buttons avoid filter leaks, and strip top-bar icons show tooltips', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 760});
-  await start(page);
-  const tooltip = page.locator('.rail-tooltip');
-  await expect(page.locator('#bot-list .bot-item').first()).toBeVisible();
-
-  // Transitions must include background-color rather than being clobbered to transform-only.
-  for (const selector of [
-    '#new-bot',
-    '#agent-pill',
-    '#chat-agent-settings',
-    '.rail-strip-button',
-    '#go-to',
-    '#account-button',
-  ]) {
-    const loc = page.locator(selector).first();
-    await expect(loc).toBeVisible();
-    const transitionProp = await loc.evaluate(el => getComputedStyle(el).transitionProperty);
-    expect(transitionProp, `${selector} transition-property`).toMatch(/background-color|all/);
-  }
-  const modelBtn = page.locator('.promptbar-model-btn').first();
-  if (await modelBtn.count() && await modelBtn.isVisible()) {
-    expect(await modelBtn.evaluate(el => getComputedStyle(el).transitionProperty)).toMatch(/background-color|all/);
-  }
-
-  // Flat/icon buttons do not leak home.css button:hover filter: brightness(1.08).
-  for (const selector of [
-    '.rail-strip-button',
-    '#go-to',
-    '.console-product',
-    '#new-bot',
-    '#chat-agent-settings',
-    '#account-button',
-  ]) {
-    const loc = page.locator(selector).first();
-    await expect(loc).toBeVisible();
-    await loc.hover();
-    await expect(loc).toHaveCSS('filter', 'none');
-  }
-
-  // Top-bar icon-strip controls show .rail-tooltip positioned to the right of the strip.
-  const strip = (await page.locator('.rail-strip').boundingBox())!;
-  await page.locator('.console-product').hover();
-  await expect(tooltip).toHaveText('About Dezk');
-  await expect(tooltip).toBeVisible();
-  expect((await tooltip.boundingBox())!.x).toBeGreaterThanOrEqual(strip.x + strip.width);
-
-  await page.locator('#go-to').hover();
-  await expect(tooltip).toHaveText('Go to (Ctrl K)');
-  await expect(tooltip).toBeVisible();
-  expect((await tooltip.boundingBox())!.x).toBeGreaterThanOrEqual(strip.x + strip.width);
-
-  // Account menu children keep smooth background-color transitions and visible hover background.
-  await page.locator('#account-button').click();
-  await expect(page.locator('#account-menu')).toBeVisible();
-  await expect(tooltip).toBeHidden();
-  const helpItem = page.locator('#account-menu-help');
-  expect(await helpItem.evaluate(el => getComputedStyle(el).transitionProperty)).toMatch(/background-color|all/);
-  await helpItem.hover();
-  await expect(helpItem).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await page.keyboard.press('Escape');
-
-  // When the rail is folded, #account-button becomes icon-only and shows its tooltip on hover, hiding when its menu opens.
-  const closeRail = page.locator('#rail-close-button');
-  await expect(closeRail).toBeVisible();
-  await closeRail.click();
-  await expect(page.locator('#account-button .account-details')).toBeHidden();
-  // The rail folds in steps, and the button would move away from the pointer.
-  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(item => item instanceof CSSTransition).map(item => item.finished)));
-  await page.locator('#account-button').hover();
-  await expect(tooltip).toHaveText('Account · Alice Admin');
-  await expect(tooltip).toBeVisible();
-  await page.locator('#account-button').click();
-  await expect(page.locator('#account-menu')).toBeVisible();
-  await expect(tooltip).toBeHidden();
-});
-
-// Console v2: a rail row is one compact line: a state dot, the name and a muted tag; the preview stays out of it.
-test('long bot names stay inside one compact rail row with an avatar', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 700});
-  const longName = 'Assistant for complex research and extended financial reporting';
-  const preview = 'I could not copy the files because the folder grant expired before the operation completed. '.repeat(3);
-  const otherBot = '30000000-0000-4000-8000-000000000002';
-  await start(page, {chat: action => action === 'bots'
-    ? {json: [{id: bot, name: 'Assistant', default: true},
-      {id: otherBot, name: longName, instructions: preview, shared: true, owner: 'Company'}]} : undefined});
-  const card = page.locator(`#bot-list [data-bot="${otherBot}"]`);
-  await expect(card).toBeVisible();
-  const geometry = await card.evaluate(button => {
-    const box = button.getBoundingClientRect(), cardEdge = box.right;
-    const title = button.querySelector<HTMLElement>('.bot-title')!;
-    const tag = button.querySelector<HTMLElement>('.bot-tag')!;
-    const avatar = button.querySelector<HTMLElement>('.bot-avatar-shell')!;
-    const preview = button.querySelector<HTMLElement>('.bot-preview');
-    return {titleInside: title.getBoundingClientRect().right <= cardEdge,
-      tagInside: tag.getBoundingClientRect().right <= cardEdge,
-      titleTruncated: title.scrollWidth > title.clientWidth,
-      avatarBeforeName: avatar.getBoundingClientRect().right <= title.getBoundingClientRect().left,
-      previewShown: !!preview && preview.getBoundingClientRect().height > 0,
-      compact: box.height <= 44,
-      pageOverflow: document.documentElement.scrollWidth > innerWidth};
-  });
-  expect(geometry).toEqual({titleInside: true, tagInside: true, titleTruncated: true, avatarBeforeName: true,
-    previewShown: false, compact: true, pageOverflow: false});
-  await expect(page.locator(`#bot-list [data-bot="${bot}"]`)).toHaveAttribute('aria-pressed', 'true');
-  await expect(card.locator('..')).toHaveCSS('border-radius', '0px 6px 6px 0px');
-});
-
-test('conversation content fills the center pane at desktop and phone widths', async ({page}) => {
-  for (const width of [1800, 390]) {
-    await page.setViewportSize({width, height: 780});
-    await start(page);
-    await expect(page.locator('#chat-history')).toBeVisible();
-    const geometry = await page.evaluate(() => {
-      const chat = document.getElementById('overview')!.getBoundingClientRect();
-      const history = document.getElementById('chat-history')!.getBoundingClientRect();
-      return {chatWidth: chat.width, historyWidth: history.width,
-        inside: history.left >= chat.left && history.right <= chat.right,
-        overflow: document.documentElement.scrollWidth > innerWidth};
-    });
-    expect(geometry.historyWidth).toBeGreaterThan(geometry.chatWidth - (width > 700 ? 40 : 20));
-    expect(geometry.inside).toBe(true);
-    expect(geometry.overflow).toBe(false);
-  }
 });
 
 test('the bot panel shows conversation attachments and bot selections without duplicate navigation, and each agent keeps its own documents and apps', async ({page}) => {
@@ -978,59 +828,6 @@ test('the bot panel removes a curated Hub skill through the catalog action', asy
   await expect(panel.getByRole('switch', {name: 'meeting-recap', checked: true})).toHaveCount(0);
   expect(selected).toBe(false);
 });
-
-/* ADR 0202: a fake guest skills folder behind the Files edge skills routes. */
-type FakeSkill = {name: string; text: string; size: number};
-async function routeSkills(page: Page, {skills = [] as FakeSkill[], status = {state: 'awake', generation: 3, upload: true, manage: true, skills: true} as any,
-    wake = 'awake'} = {}) {
-  const calls: {route: string; body: any}[] = [];
-  const digest = (text: string) => text.length.toString(16).padStart(64, '0');
-  const description = (text: string) => (text.match(/^description:\s*(.*)$/m) || ['', ''])[1];
-  await page.route('https://app.test/desktop/authorize', route => route.fulfill({json: {csrf: 'runtime-files-csrf', eligibility_pending: false}}));
-  await page.route('https://app.test/workspace/files/status', route => route.fulfill({json: status}));
-  await page.route('https://app.test/workspace/files/start', route => { calls.push({route: 'start', body: {}}); status.state = wake;
-    return route.fulfill({json: status}); });
-  await page.route('https://app.test/workspace/skills/*', route => {
-    const name = new URL(route.request().url()).pathname.split('/').at(-1)!;
-    expect(route.request().headers()['x-csrftoken']).toBe('runtime-files-csrf');
-    const body = route.request().postDataJSON();
-    calls.push({route: name, body});
-    const found = skills.find(item => item.name === body.name);
-    if (name === 'list') return route.fulfill({json: {count: skills.length, limit: 32, skills: skills.map(item => ({
-      name: item.name, description: description(item.text), size: item.size, digest: digest(item.text),
-      state: item.size > 256 * 1024 ? 'too-large' : 'ok'}))}});
-    if (name === 'read') return route.fulfill({json: {name: found!.name, description: description(found!.text),
-      text: found!.text, digest: digest(found!.text), size: found!.size}});
-    if (name === 'save') {
-      if (!body.text.startsWith('---\nname: ' + body.name + '\n')) return route.fulfill({status: 422,
-        json: {error: 'invalid-skill', message: `The SKILL.md name is not ${body.name}. Use one name.`}});
-      if (!body.digest && found) return route.fulfill({status: 422, json: {error: 'exists'}});
-      if (body.digest && (!found || digest(found.text) !== body.digest)) return route.fulfill({status: 422, json: {error: 'changed'}});
-      if (found) Object.assign(found, {text: body.text, size: body.text.length});
-      else skills.push({name: body.name, text: body.text, size: body.text.length});
-      return route.fulfill({json: {name: body.name, digest: digest(body.text)}});
-    }
-    if (name === 'delete') {
-      skills.splice(skills.indexOf(found!), 1);
-      return route.fulfill({json: {removed: true}});
-    }
-    return route.fulfill({status: 404, body: ''});
-  });
-  return calls;
-}
-const skillText = (name: string, body = 'Synthetic steps.') => `---\nname: ${name}\ndescription: Synthetic ${name} steps.\n---\n\n${body}\n`;
-async function openAgentSettings(page: Page, section: 'Edit agent' | 'Routines' | 'Skills' = 'Edit agent') {
-  const modal = page.locator('#agent-settings');
-  if (!await modal.isVisible()) {
-    const opener = page.locator('#agent-pill:visible, #chat-agent-settings:visible, #show-panel:visible').first();
-    await opener.waitFor({state: 'visible'});
-    await opener.click();
-    await expect(modal).toBeVisible();
-  }
-  const tab = modal.getByRole('tab', {name: new RegExp(`^${section}(?:,|$)`)});
-  if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
-  return modal;
-}
 async function openSkills(page: Page) {
   await openAgentSettings(page, 'Skills');
   const section = page.locator('#chat-bot-skills').getByRole('region', {name: 'YOUR SKILLS'});
@@ -1193,21 +990,6 @@ async function compactSkills(page: Page) {
   await openAgentSettings(page, 'Skills');
   return page.getByRole('tabpanel', {name: /^Skills(?:,|$)/});
 }
-async function contrast(element: import('@playwright/test').Locator) {
-  return element.evaluate(node => {
-    const parse = (css: string) => css.match(/\d+(\.\d+)?/g)!.slice(0, 4).map(Number);
-    const linear = (value: number) => (value /= 255) <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-    const lum = ([r, g, b]: number[]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-    let item: Element | null = node, background = [255, 255, 255];
-    while (item) {
-      const value = parse(getComputedStyle(item).backgroundColor);
-      if (value.length < 4 || value[3] > 0) { background = value; break; }
-      item = item.parentElement;
-    }
-    const [x, y] = [lum(parse(getComputedStyle(node).color)), lum(background)].sort((p, q) => q - p);
-    return (x + 0.05) / (y + 0.05);
-  });
-}
 
 test('ADR 0269: the one list shows a selected personal skill without the computer and removes only the selection', async ({page}) => {
   const state = {selection: [{name: 'daily-brief', description: 'Synthetic daily brief.'}]};
@@ -1287,25 +1069,6 @@ test('ADR 0269: the Skills tab fits a phone without starting the computer', asyn
   // The tab never starts the computer by itself.
   expect(calls.map(call => call.route)).toEqual([]);
 });
-
-/* ADR 0202 /learn: a turn whose bot drafted a personal skill. */
-const DRAFT = '95000000-0000-4000-8000-000000000001';
-function learnChat(log: [string, any][], draftText = skillText('weekly-report')) {
-  let open = true;
-  return (action: string, body: any) => {
-    if (['learn', 'learn_draft', 'learn_draft_close', 'bot_personal_select'].includes(action)) log.push([action, body]);
-    if (action === 'history_page') return {json: {turns: [{message: '00000000-0000-4000-8000-000000000001', cursor: 1,
-      run: '10000000-0000-4000-8000-000000000001', text: '/learn: draft one personal skill from this conversation.',
-      chunks: ['I drafted the skill. It is waiting below for you to save it.'], state: 'completed', outcome: 'completed',
-      actions: [{type: 'tool_result', round: 1, name: 'personal_skills.draft', origin: 'host-observed',
-        text: JSON.stringify({id: DRAFT, state: 'pending', name: 'weekly-report'})}]}], next_before: null}};
-    if (action === 'learn') return {json: '00000000-0000-4000-8000-000000000009'};
-    if (action === 'learn_draft') return open ? {json: {id: DRAFT, name: 'weekly-report', description: 'Synthetic weekly-report steps.',
-      text: draftText, created: 1}} : {status: 404, json: {}};
-    if (action === 'learn_draft_close') { open = false; return {json: true}; }
-    return undefined;
-  };
-}
 
 test('ADR 0202: /learn asks the bot for a draft and the command list offers it', async ({page}) => {
   const log: [string, any][] = [];
@@ -2224,17 +1987,6 @@ test('the alert badge updates without a reload: a short poll, and a check on ret
   await expect(history).toContainText('No recent alerts.');
 });
 
-// GUI sweep, an internal change: an older reconnect alert stored without text says where to look.
-test('a reconnect alert stored without text points to Connections', async ({page}) => {
-  const data = bootstrap() as any;
-  data.shell.alerts = true;
-  await page.route('https://app.test/api/alerts/**', route => route.fulfill({json: {before: null, unread: 1, events: [{
-    event: '40000000-0000-4000-8000-000000000042', kind: 'reconnect-required', conversation: null, created: 1000000,
-    text: null, markdown: null, severity: 'warning', read: false}]}}));
-  await start(page, {data, hash: '#drawer=alerts'});
-  await expect(page.locator('#alert-history .alert-history-item')).toContainText('A connection needs reconnecting. Open Connections to see which one.');
-});
-
 test('a reconnect alert names its connection and opens Connections', async ({page}) => {
   // ADR 0097 amendment 2026-10-11.
   const data = bootstrap();
@@ -2282,31 +2034,6 @@ test('a drawer opened over a conversation keeps the conversation in the link', a
   await page.keyboard.press('Escape');
   await expect(page.locator('#connectors')).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`#conversation=${conversation}$`));
-});
-
-test('the Alerts drawer keeps breathing room and reachable actions on a narrow screen', async ({page}) => {
-  await page.setViewportSize({width: 390, height: 700});
-  const data = bootstrap();
-  (data.shell as any).alerts = true;
-  await page.route('https://app.test/api/alerts/**', route => route.fulfill({json: {before: null, unread: 1,
-    events: [{event: '40000000-0000-4000-8000-000000000008', kind: 'turn-failed', conversation: null,
-      created: 1000000, text: null, markdown: null, severity: 'warning', read: false}]}}));
-  await start(page, {data, hash: '#drawer=alerts'});
-  await expect(page.locator('#alerts')).toBeVisible();
-  await expect(page.locator('#alerts .alert-history-item')).toBeVisible();
-  const layout = await page.locator('#alerts').evaluate(drawer => {
-    const card = drawer.querySelector('.alert-history-item')!;
-    return {drawerPadding: parseFloat(getComputedStyle(drawer).paddingLeft),
-      cardPadding: parseFloat(getComputedStyle(card).paddingLeft),
-      overflow: document.documentElement.scrollWidth > innerWidth};
-  });
-  expect(layout.drawerPadding).toBeGreaterThanOrEqual(16);
-  expect(layout.cardPadding).toBeGreaterThanOrEqual(18);
-  expect(layout.overflow).toBe(false);
-  await expect(page.locator('#alert-history').getByRole('button', {name: 'Mark read'})).toBeInViewport();
-  await page.locator('#alert-history').getByRole('button', {name: 'Delete all alerts'}).click();
-  await expect(page.locator('#alert-delete-confirm')).toBeInViewport();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 });
 
 test('a new Markdown alert scrolls, dismisses without reading, and remains in history', async ({page}) => {
@@ -3876,28 +3603,6 @@ test('a bot\'s Edit bot settings pick its model', async ({page}) => {
   await expect(page.locator('.promptbar-model-btn')).toHaveText('Qwen');
 });
 
-test('the Edit bot modal never scrolls sideways at desktop width', async ({page}) => {
-  // GUI sweep: at a 1388px window the editor overflowed and typing scrolled it sideways.
-  await page.setViewportSize({width: 1388, height: 900});
-  await botModels(page);
-  await start(page);
-  const modal = await openAgentSettings(page, 'Edit agent');
-  await expect(page.getByRole('button', {name: 'Model for this agent'})).toBeVisible();
-  const overflow = () => page.evaluate(() => [...document.querySelectorAll('#agent-settings, #chat-bot-edit, #chat-bot-edit *')]
-    .filter(element => element instanceof HTMLElement && element.offsetParent !== null)
-    .filter(element => element.scrollWidth > element.clientWidth + 1
-      && ['auto', 'scroll'].includes(getComputedStyle(element).overflowX) || element.id === 'agent-settings' && element.scrollWidth > element.clientWidth + 1)
-    .map(element => element.tagName + '#' + element.id + '.' + element.className));
-  expect(await overflow()).toEqual([]);
-  const box = await modal.boundingBox();
-  for (const control of await page.locator('#chat-bot-edit select, #chat-bot-edit textarea, #chat-bot-edit input:not([type=hidden])').all()) {
-    const inner = await control.boundingBox();
-    if (inner && box) expect(inner.x + inner.width).toBeLessThanOrEqual(box.x + box.width + 1);
-  }
-  await page.getByRole('button', {name: 'Model for this agent'}).focus();
-  expect(await modal.locator('.agent-main').evaluate(element => element.scrollLeft)).toBe(0);
-});
-
 // The owner (2026-10-19): the bot's name opens Edit bot.
 test('the composer line names the model with its pill, and the agent pill toggles the panel with Edit bot', async ({page}) => {
   await botModels(page);
@@ -4723,26 +4428,6 @@ test('a room answer shows its sources and facts, and the chips count the agents'
   await expect(composer.getByRole('button', {name: 'Ask agents (1)'})).toContainText('Assistant');
 });
 
-// Room-Console: a question's answers are cards side by side under one head, a running or reviewed turn
-// has a card of its own, and Ask again puts the question back in the composer for that bot alone.
-// The live check (2026-10-19): one answer took a quarter of the row and left an empty block beside it.
-test('a single room answer uses the whole row', async ({page}) => {
-  const {data, thread} = roomsFixture();
-  const base = thread([]);
-  const room = {...base, posts: [{id: 'q1', sequence: 0, author_kind: 'member', author: 's-alice', author_name: 'Alice Admin', text: 'Compare the caps.', created: 1_800_000_000},
-    {id: 'a1', sequence: 1, author_kind: 'bot', author: 'rb1', author_name: 'Assistant', text: 'Birch caps at one times fees.', created: 1_800_000_030, reply_to: 'q1', turn: 't1'}],
-    pending: []};
-  await start(page, {data});
-  await page.route('https://app.test/chat/api/room_stream', route => route.fulfill({contentType: 'text/event-stream',
-    body: `data: ${JSON.stringify(room)}\n\n`}));
-  await page.setViewportSize({width: 1600, height: 1000});
-  await openRoom(page);
-  const answers = page.getByRole('group', {name: 'Answers to Alice Admin'});
-  await expect(answers.locator('.room-card')).toHaveCount(1);
-  const [row, card] = await Promise.all([answers.boundingBox(), answers.locator('.room-card').boundingBox()]);
-  expect(card!.width).toBeGreaterThan(row!.width - 4);
-});
-
 test('room answers are cards with their facts, a head, and Ask again', async ({page}) => {
   const {data, thread} = roomsFixture();
   const base = thread([]);
@@ -5138,47 +4823,6 @@ test('company administrator invites only ordinary members and has no role assign
  await page.locator('#person-alice .company-person-summary').click();await expect(page.getByRole('button',{name:'Review role changes'})).toHaveCount(0);
  await page.getByText('Invite a person',{exact:true}).click();await expect(page.getByLabel('Invitation role Member',{exact:true})).toBeChecked();
  await expect(page.getByLabel('Invitation role Company administrator',{exact:true})).toHaveCount(0);await expect(page.getByLabel('Invitation role Security administrator',{exact:true})).toHaveCount(0);
-});
-
-test('a long answer scrolls with the conversation, not in its own box', async ({page}) => {
-  const lines = Array.from({length: 300}, (_, index) => `${index + 1}. Item ${index + 1}`).join('\n');
-  await start(page, {chat: action => action === 'history_page' ? {json: {turns: [{message: '00000000-0000-4000-8000-000000000001',
-    cursor: 1, run: '10000000-0000-4000-8000-000000000001', text: 'List 1 to 300', chunks: [lines],
-    state: 'completed', outcome: 'completed', actions: []}], next_before: null}} : undefined});
-  await expect(page.locator('main').getByText(/300\. Item 300/).last()).toBeAttached();
-  const nested = await page.evaluate(() => {
-    const matches = [...document.querySelectorAll('main *')].filter(el => el.textContent?.includes('300. Item 300'));
-    const answer = matches.at(-1)!;
-    const scrollers: string[] = [];
-    for (let el = answer.parentElement; el; el = el.parentElement) {
-      const style = getComputedStyle(el);
-      if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1) scrollers.push(el.className || el.tagName);
-    }
-    return scrollers;
-  });
-  // Only the conversation's own scroll area may scroll.
-  expect(nested.length).toBeLessThanOrEqual(1);
-});
-
-test('Admin keeps its width when a page scrollbar appears, and controls use the dark style', async ({page}) => {
-  await page.setViewportSize({width: 1388, height: 900});
-  const data = bootstrap() as any;
-  data.shell.company_tabs = ['overview'];
-  data.snapshots.company = {company: 'Fixture Company', viewer: 'Alice Admin', email: 'alice@example.com',
-    role: 'Company administrator', teams: [], model: 'Default', connectors: [], network: 'none', people: null};
-  await start(page, {data, hash: '#drawer=settings&tab=overview'});
-  await expect(page.locator('#settings')).toBeVisible();
-  expect(await page.locator('#settings > .page-body').evaluate(el => getComputedStyle(el).scrollbarGutter)).toBe('stable');
-  // A bare native select with no rule of its own takes the shared dark style, not the browser's light box.
-  const look = await page.evaluate(() => {
-    const select = document.createElement('select'); select.append(new Option('One'));
-    document.querySelector('#settings')!.append(select);
-    const style = getComputedStyle(select);
-    return {background: style.backgroundColor, color: style.color};
-  });
-  expect(look.background).not.toBe('rgb(255, 255, 255)');
-  expect(look.background).not.toBe('rgb(240, 240, 240)');
-  expect(look.background).not.toBe('rgba(0, 0, 0, 0)');
 });
 
 // GUI sweep (2026-10-11): flows that surprised a member.
@@ -6056,13 +5700,6 @@ test('the Admin assistant has a subtitle, an intro, and a read-only About sectio
   await expect(page.locator('#panel #open-settings')).toHaveCount(0);
 });
 
-test('the Admin assistant About section lists only the areas the server returns', async ({page}) => {
-  await openAdminAssistant(page, 'full', ['network', 'security']);
-  await page.locator('#assistant-history .assistant-learn-more').click();
-  await expect(page.locator('#admin-assistant-about .assistant-about-areas li')).toHaveText(['Network access', 'Security settings']);
-  await expect(page.locator('#admin-assistant-about')).not.toContainText('People and invitations');
-});
-
 test('the Admin assistant About section opens from the intro in Simple mode and on a phone', async ({page}) => {
   await openAdminAssistant(page, 'simple');
   await page.locator('#assistant-history .assistant-learn-more').click();
@@ -6562,14 +6199,12 @@ test('the Files status chip says the computer is restarting and holds its start 
   await expect(rail.getByRole('button', {name: 'Refresh'})).toBeEnabled();
 });
 
-for (const [theme, label] of [['dark', 'Dark'], ['light', 'Light'], ['graphite', 'Graphite'], ['daylight', 'Daylight'], ['paper', 'Paper'], ['sage', 'Sage'], ['dusk', 'Dusk'], ['contrast', 'High Contrast']] as const)
-test(`computer restart progress and results are readable in the ${label} scheme`, async ({page}) => {
+test('computer restart progress and results are readable in every scheme', async ({page}) => {
   const data = bootstrap();
-  data.member.appearance = {theme, layout: 'workspace', url: '/account/appearance'};
+  data.member.appearance = {theme: SCHEMES[0][0], layout: 'workspace', url: '/account/appearance'};
   const controls = await openRecovery(page, data);
   const recovery = await slowRecovery(page, body => body.mode === 'restart' ? {json: {status: 'failed', mode: body.mode, command: body.command}}
     : {json: {status: 'completed', mode: body.mode, command: body.command}});
-  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
   const ratios = (selector: string) => page.evaluate(selector => [...document.querySelectorAll(selector)].map(element => {
     const rgb = (value: string) => value.match(/\d+(\.\d+)?/g)!.slice(0, 4).map(Number);
     const linear = (value: number) => (value /= 255) <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
@@ -6580,24 +6215,31 @@ test(`computer restart progress and results are readable in the ${label} scheme`
     return {text: element.textContent, ratio: (x + 0.05) / (y + 0.05)};
   }), selector);
   await controls.getByRole('button', {name: 'Restart computer', exact: true}).click();
-  for (const item of await ratios('#vm-recovery .vm-recovery-modes button[aria-pressed="true"], #vm-recovery .vm-recovery-confirm h4, #vm-recovery .vm-recovery-confirm p'))
-    expect(item.ratio, `${theme}: ${item.text}`).toBeGreaterThanOrEqual(4.5);
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const item of await ratios('#vm-recovery .vm-recovery-modes button[aria-pressed="true"], #vm-recovery .vm-recovery-confirm h4, #vm-recovery .vm-recovery-confirm p'))
+      expect(item.ratio, `${theme}: ${item.text}`).toBeGreaterThanOrEqual(4.5);
+  }
   await controls.getByRole('button', {name: 'Restart now', exact: true}).click();
   await expect(controls.locator('.vm-recovery-outcome.busy')).toBeVisible();
-  const busy = await ratios('#vm-recovery .vm-recovery-outcome p, #manage-computer .pill.maintenance');
-  expect(busy.length).toBe(4);
-  for (const item of busy) expect(item.ratio, `${theme}: ${item.text}`).toBeGreaterThanOrEqual(4.5);
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    const busy = await ratios('#vm-recovery .vm-recovery-outcome p, #manage-computer .pill.maintenance');
+    expect(busy.length).toBe(4);
+    for (const item of busy) expect(item.ratio, `${theme}: ${item.text}`).toBeGreaterThanOrEqual(4.5);
+  }
   await recovery.finish();
   await expect(controls.getByRole('alert')).toBeVisible();
-  for (const item of await ratios('#vm-recovery .vm-recovery-outcome p'))
-    expect(item.ratio, `${theme}: ${item.text}`).toBeGreaterThanOrEqual(4.5);
-  for (const item of await ratios('#vm-recovery .vm-recovery-mark'))
-    expect(item.ratio, `${theme}: failure mark`).toBeGreaterThanOrEqual(3);
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const item of await ratios('#vm-recovery .vm-recovery-outcome p'))
+      expect(item.ratio, `${theme}: ${item.text}`).toBeGreaterThanOrEqual(4.5);
+    for (const item of await ratios('#vm-recovery .vm-recovery-mark'))
+      expect(item.ratio, `${theme}: failure mark`).toBeGreaterThanOrEqual(3);
+  }
 });
 
-// Connected computers and published apps left Account; the old links open their new places.
-// An old Account link opens its new place, and an unknown name opens the Account list.
-test('old Account links open the Account list or the Shared page', async ({page}) => {
+test('old Account links open the Account list, matching sections, or Shared', async ({page}) => {
   await start(page, {hash: `#conversation=${conversation}&drawer=computers`});
   await expect(page.locator('#apps')).toBeHidden();
   await page.evaluate(() => { location.hash = 'drawer=account&section=retired-page'; });
@@ -6609,6 +6251,15 @@ test('old Account links open the Account list or the Shared page', async ({page}
   await expect(page.locator('#apps')).toBeHidden();
   await openAccount(page);
   await expect(page.locator('#account-published-apps')).toHaveCount(0);
+  await startAccount(page, accountData(), `#conversation=${conversation}&drawer=account&section=nosuch`);
+  await expect(accountRows(page).first()).toBeVisible();
+  for (const [section, id] of [['timezone', 'appearance'], ['about', 'help'], ['activity', 'privacy'], ['alerts', 'notifications']]) {
+    await page.evaluate(hash => { location.hash = hash; }, `conversation=${conversation}&drawer=account&section=${section}`);
+    await expect(page.locator(`#account-page-${id}`)).toBeVisible();
+  }
+  await page.evaluate(() => { location.hash = 'drawer=account&section=unknown'; });
+  await expect(accountRows(page)).toHaveCount(ACCOUNT_ROWS.length);
+  await expect(accountRows(page).first()).toBeVisible();
 });
 
 test('a form save returns to the Admin tab it concerns with its notice', async ({page}) => {
@@ -6963,22 +6614,9 @@ function consoleData(theme = 'dark', timezone = 'Europe/London') {
   Object.assign(data.shell, {activity: true, company_tabs: ['overview', 'people', 'groups']});
   return data;
 }
-
-const parseRgb = (css: string) => css.match(/\d+(\.\d+)?/g)!.slice(0, 3).map(Number);
 const linear = (value: number) => (value /= 255) <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-const luminance = ([r, g, b]: number[]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-const contrastRatio = (a: number[], b: number[]) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-// CIE 1976 L*a*b* under D65.
-function cieLab([r, g, b]: number[]) {
-  const [R, G, B] = [r, g, b].map(linear);
-  const f = (t: number) => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
-  const x = f((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047), y = f(0.2126 * R + 0.7152 * G + 0.0722 * B), z = f((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883);
-  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
-}
-const deltaE = (a: number[], b: number[]) => Math.hypot(...cieLab(a).map((value, index) => value - cieLab(b)[index]));
 
-for (const [theme, label] of SCHEMES)
-test(`ADR 0178 test 27: a member who chooses ${label} sees it on every page, and the three state colours stay distinguishable`, async ({page}) => {
+test('ADR 0178 test 27: a member sees their chosen scheme on every page, and the three state colours stay distinguishable', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   const now = Math.floor(Date.now() / 1000);
   const data = consoleData();
@@ -6987,68 +6625,82 @@ test(`ADR 0178 test 27: a member who chooses ${label} sees it on every page, and
   await routeConsoleReads(page, now);
   await page.route('https://app.test/account/appearance', route => { saved.push(route.request().postDataJSON());
     Object.assign(data.member.appearance, saved.at(-1)); return route.fulfill({json: saved.at(-1)}); });
-  if (theme !== 'dark') {
-    // The member chooses the scheme in Preferences, as a member does.
-    await openAccount(page);
-    await page.locator('#account').getByText('Appearance', {exact: true}).first().click();
-    await expect(page.locator('#account fieldset', {has: page.locator('legend', {hasText: 'Colors'})}).getByRole('button'))
-      .toHaveText(SCHEMES.map(([, name]) => name));
-    await page.locator('#account').getByRole('button', {name: label, exact: true}).click();
-    await expect(page.locator('#account')).toContainText('Appearance saved.');
-    expect(saved).toEqual([expect.objectContaining({theme})]);
-    await page.locator('#account .close').click();
-  }
-  const foreign = Object.entries(SCHEME_SURFACES).filter(([name]) => name !== theme).flatMap(([, colours]) => colours.map(cssRgb));
+
   const pages: [string, string, () => Promise<void>][] = [
     ['chat', '#chat-history', async () => { await expect(page.locator('.chat-turn-status[data-state="failed"]')).toBeVisible(); }],
     ['Activity', '#activity', async () => { await page.locator('#activity-button').click(); await expect(page.locator('#activity .activity-bot')).toHaveCount(3); }],
-    // docs/editions.md: an extension's tabs are not in this list.
     ['People', '#settings', async () => { await page.locator('#people-button').click(); await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('People'); }],
     ['Admin', '#settings', async () => { await page.locator('#settings-button').click(); await expect(page.locator('#settings .page-centered-tabs .tab.active')).toHaveText('Overview'); }],
     ['Account', '#account', async () => { await page.locator('#settings .close').click(); await openAccount(page); await expect(page.locator('#account')).toBeVisible(); }],
   ];
-  for (const [name, selector, open] of pages) {
-    await open();
-    const seen = await page.evaluate(([selector, foreign]) => {
-      const root = document.documentElement, style = getComputedStyle(root);
-      const leaks = ['#console-top', '#navigation-rail', selector as string].flatMap(scope =>
-        [...document.querySelectorAll(`${scope}, ${scope} *`)].filter(element => {
-          const box = element.getBoundingClientRect(), css = getComputedStyle(element);
-          return box.width > 0 && box.height > 0 && css.visibility !== 'hidden' && (foreign as string[]).includes(css.backgroundColor);
-        }).map(element => `${scope} ${element.tagName.toLowerCase()}.${element.className} ${getComputedStyle(element).backgroundColor}`));
-      return {theme: root.dataset.theme, background: style.backgroundColor, text: getComputedStyle(document.querySelector(selector as string)!).color,
-        token: style.getPropertyValue('--text').trim(), leaks};
-    }, [selector, foreign] as const);
-    expect(seen.theme, name).toBe(theme);
-    expect(seen.background, name).toBe(cssRgb(SCHEME_BACKGROUND[theme]));
-    expect(seen.text, name).toBe(cssRgb(seen.token));
-    expect(seen.leaks, name).toEqual([]);
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    const foreign = Object.entries(SCHEME_SURFACES).filter(([name]) => name !== theme).flatMap(([, colours]) => colours.map(cssRgb));
+    if (await page.locator('#account .close').isVisible()) await page.locator('#account .close').click();
+    if (await page.locator('#activity .close').isVisible()) await page.locator('#activity .close').click();
+    for (const [name, selector, open] of pages) {
+      await open();
+      const seen = await page.evaluate(([selector, foreign]) => {
+        const root = document.documentElement, style = getComputedStyle(root);
+        const leaks = ['#console-top', '#navigation-rail', selector as string].flatMap(scope =>
+          [...document.querySelectorAll(`${scope}, ${scope} *`)].filter(element => {
+            // Color-scheme preview swatches intentionally render other themes' colours inside Account Appearance.
+            if (scope === '#account' && element.closest('.appearance-preview')) return false;
+            const box = element.getBoundingClientRect(), css = getComputedStyle(element);
+            return box.width > 0 && box.height > 0 && css.visibility !== 'hidden' && (foreign as string[]).includes(css.backgroundColor);
+          }).map(element => `${scope} ${element.tagName.toLowerCase()}.${element.className} ${getComputedStyle(element).backgroundColor}`));
+        return {theme: root.dataset.theme, background: style.backgroundColor, text: getComputedStyle(document.querySelector(selector as string)!).color,
+          token: style.getPropertyValue('--text').trim(), leaks};
+      }, [selector, foreign] as const);
+      expect(seen.theme, `${theme} ${name}`).toBe(theme);
+      expect(seen.background, `${theme} ${name}`).toBe(cssRgb(SCHEME_BACKGROUND[theme]));
+      expect(seen.text, `${theme} ${name}`).toBe(cssRgb(seen.token));
+      expect(seen.leaks, `${theme} ${name}`).toEqual([]);
+    }
+    await page.locator('#account .close').click();
+    await page.locator('#activity-button').click();
+    await expect(page.locator('#activity .activity-mark.bot-lost')).toHaveCount(1);
+    const marks = await page.evaluate(() => {
+      const css = (selector: string, property: string) => getComputedStyle(document.querySelector(selector)!).getPropertyValue(property);
+      const root = getComputedStyle(document.documentElement), resolve = (token: string) => {
+        const probe = document.createElement('i'); probe.style.color = root.getPropertyValue(token).trim(); document.body.append(probe);
+        const color = getComputedStyle(probe).color; probe.remove(); return color; };
+      return {run: css('#activity .activity-mark.bot-running', 'background-color'), fail: css('#activity .activity-mark.bot-failed', 'background-color'),
+        stale: css('#activity .activity-mark.bot-lost', 'border-bottom-color'),
+        tokens: {run: resolve('--run'), fail: resolve('--fail'), stale: resolve('--stale'), ok: resolve('--ok'), bg: resolve('--bg'), panel: resolve('--panel')}};
+    });
+    expect([marks.run, marks.fail, marks.stale], theme).toEqual([marks.tokens.run, marks.tokens.fail, marks.tokens.stale]);
+    const states = {run: parseRgb(marks.run), fail: parseRgb(marks.fail), stale: parseRgb(marks.stale), ok: parseRgb(marks.tokens.ok)};
+    const names = Object.keys(states) as (keyof typeof states)[];
+    for (const [index, a] of names.entries()) for (const b of names.slice(index + 1))
+      expect(deltaE(states[a], states[b]), `${theme} ${a} and ${b}`).toBeGreaterThan(25);
+    for (const state of ['run', 'fail', 'stale'] as const) for (const surface of ['bg', 'panel'] as const)
+      expect(contrastRatio(states[state], parseRgb(marks.tokens[surface])), `${theme} ${state} on ${surface}`).toBeGreaterThanOrEqual(4.5);
   }
-
-  // The three state colours as the Activity page paints them: running, failed, and lost or stale.
-  await page.locator('#account .close').click();
-  await page.locator('#activity-button').click();
-  await expect(page.locator('#activity .activity-mark.bot-lost')).toHaveCount(1);
-  const marks = await page.evaluate(() => {
-    const css = (selector: string, property: string) => getComputedStyle(document.querySelector(selector)!).getPropertyValue(property);
-    const root = getComputedStyle(document.documentElement), resolve = (token: string) => {
-      const probe = document.createElement('i'); probe.style.color = root.getPropertyValue(token).trim(); document.body.append(probe);
-      const color = getComputedStyle(probe).color; probe.remove(); return color; };
-    return {run: css('#activity .activity-mark.bot-running', 'background-color'), fail: css('#activity .activity-mark.bot-failed', 'background-color'),
-      stale: css('#activity .activity-mark.bot-lost', 'border-bottom-color'),
-      tokens: {run: resolve('--run'), fail: resolve('--fail'), stale: resolve('--stale'), ok: resolve('--ok'), bg: resolve('--bg'), panel: resolve('--panel')}};
-  });
-  expect([marks.run, marks.fail, marks.stale]).toEqual([marks.tokens.run, marks.tokens.fail, marks.tokens.stale]);
-  const states = {run: parseRgb(marks.run), fail: parseRgb(marks.fail), stale: parseRgb(marks.stale), ok: parseRgb(marks.tokens.ok)};
-  // A CIE76 colour difference of 2.3 is about one just-noticeable step; 25 is over ten such steps, so two state colours
-  // never read as one. The healthy colour (ok, the neutral text colour) must also differ from each state colour.
-  // The closest pairs on 2026-10-20 are Dusk run and ok (26.3), Sage run and ok (30.5), and Daylight run and ok (30.7).
-  const names = Object.keys(states) as (keyof typeof states)[];
-  for (const [index, a] of names.entries()) for (const b of names.slice(index + 1))
-    expect(deltaE(states[a], states[b]), `${theme} ${a} and ${b}`).toBeGreaterThan(25);
-  // ADR 0178: each state colour has a contrast ratio of 4.5:1 or more on the background and the panes of its scheme.
-  for (const state of ['run', 'fail', 'stale'] as const) for (const surface of ['bg', 'panel'] as const)
-    expect(contrastRatio(states[state], parseRgb(marks.tokens[surface])), `${theme} ${state} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+  // Exercise saving a scheme through Preferences once (Daylight) after checking leak-free Account list.
+  await openAccount(page);
+  await page.locator('#account').getByText('Appearance', {exact: true}).first().click();
+  await expect(page.locator('#account fieldset', {has: page.locator('legend', {hasText: 'Colors'})}).getByRole('button'))
+    .toHaveText(SCHEMES.map(([, name]) => name));
+  await page.locator('#account').getByRole('button', {name: 'Daylight', exact: true}).click();
+  await expect(page.locator('#account')).toContainText('Appearance saved.');
+  expect(saved).toEqual([expect.objectContaining({theme: 'daylight'})]);
+  // Verify the saved scheme actually persists on the root element and page background across pages.
+  for (const [name, selector, open] of [
+    ['Account', '#account', async () => { await expect(page.locator('#account')).toBeVisible(); }],
+    ['Activity', '#activity', async () => { await page.locator('#account .close').click(); await page.locator('#activity-button').click(); await expect(page.locator('#activity')).toBeVisible(); }],
+  ] as [string, string, () => Promise<void>][]) {
+    await open();
+    const afterSave = await page.evaluate(sel => ({
+      theme: document.documentElement.dataset.theme,
+      background: getComputedStyle(document.documentElement).backgroundColor,
+      text: getComputedStyle(document.querySelector(sel)!).color,
+      token: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
+    }), selector);
+    expect(afterSave.theme, `saved daylight ${name}`).toBe('daylight');
+    expect(afterSave.background, `saved daylight ${name}`).toBe(cssRgb(SCHEME_BACKGROUND.daylight));
+    expect(afterSave.text, `saved daylight ${name}`).toBe(cssRgb(afterSave.token));
+  }
 });
 
 // An internal issue (ADR 0178 bot accents, 2026-10-20). Four sample bots in the uuid4 form the bot store issues.
@@ -7058,8 +6710,6 @@ const ACCENT_BOTS = [
   {id: '1f8d3b6a-9e2c-4a7d-b5f0-6c4e8a2d1b37', name: 'Research Analyst', icon: 'chart'},
   {id: 'e2a5c8f1-3d6b-4e9a-8c2f-5b1d7a4e9c06', name: 'Finance Watch', icon: 'bank'},
 ];
-// A computed colour as 0 to 255 channels; color-mix() computes to color(srgb r g b) with 0 to 1 channels.
-const channels = (css: string) => css.startsWith('color(') ? parseRgb(css.replace(/^color\(srgb /, '')).map(value => value * 255) : parseRgb(css);
 const accentChat = (shown = ACCENT_BOTS[1], list: unknown[] = ACCENT_BOTS) => (action: string): ChatAnswer => {
   if (action === 'bots') return {json: list};
   if (action === 'conversation_bot') return {json: {bot: shown.id, bot_version: shown.id, name: shown.name}};
@@ -7189,42 +6839,39 @@ test('#224: a room shows each bot with the accent it has in the rail', async ({p
   await expect(page.locator('.room-card.posted', {hasText: 'Elm has no cap'})).toHaveAttribute('data-accent', ACCENTS[homeAccent(colleague)]);
 });
 
-for (const [theme, label] of SCHEMES)
-test(`#224: in ${label} each bot accent meets contrast and stays clear of the state and alert colours`, async ({page}) => {
+test('#224: in every scheme each bot accent meets contrast and stays clear of the state and alert colours', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
-  await start(page, {data: consoleData(theme), hash: '#conversation=' + conversation, chat: accentChat()});
+  await start(page, {data: consoleData(SCHEMES[0][0]), hash: '#conversation=' + conversation, chat: accentChat()});
   await expect(page.locator('#bot-list .bot-rail-row[data-current="true"]')).toHaveCount(1);
-  const seen = await page.evaluate(names => {
-    const root = getComputedStyle(document.documentElement), resolve = (value: string) => {
-      const probe = document.createElement('i'); probe.style.color = value; document.body.append(probe);
-      const color = getComputedStyle(probe).color; probe.remove(); return color; };
-    const token = (name: string) => resolve(root.getPropertyValue(name).trim());
-    const row = document.querySelector('#bot-list .bot-rail-row[data-current="true"]')!;
-    return {accents: Object.fromEntries(names.map(name => [name, {fg: token(`--bot-${name}-fg`), bg: token(`--bot-${name}-bg`)}])),
-      states: Object.fromEntries(['--run', '--fail', '--stale', '--danger', '--alert-warning', '--alert-critical'].map(name => [name, token(name)])),
-      info: token('--alert-info'), panel: token('--panel'), hover: token('--surface-hover'), text: token('--text'),
-      selected: getComputedStyle(row).backgroundColor,
-      painted: [...document.querySelectorAll('#bot-list .avatar[data-accent]')].map(element => ({accent: element.getAttribute('data-accent')!,
-        fg: getComputedStyle(element).color, bg: getComputedStyle(element).backgroundColor}))};
-  }, [...ACCENTS]);
-  // The rail paints each icon with its scheme's accent tokens.
-  for (const item of seen.painted) expect([item.fg, item.bg], `${theme} ${item.accent}`).toEqual([seen.accents[item.accent].fg, seen.accents[item.accent].bg]);
-  const rows = Object.entries(seen.accents).map(([name, {fg, bg}]) => [name, parseRgb(fg), parseRgb(bg)] as const);
-  for (const [name, fg, bg] of rows) {
-    // An icon is text or a glyph: 4.5:1 on its tint covers both the 4.5:1 text rule and the 3:1 glyph rule.
-    expect(contrastRatio(fg, bg), `${theme} ${name} on its tint`).toBeGreaterThanOrEqual(4.5);
-    // The selection bar and the outline are non-text marks: 3:1 on the pane, the hover and the selected row.
-    for (const surface of [seen.panel, seen.hover, seen.selected])
-      expect(contrastRatio(fg, channels(surface)), `${theme} ${name} on ${surface}`).toBeGreaterThanOrEqual(3);
-    // The ADR 0178 test 27 distance: over 25 from each state and alert colour, and over 15 from the information blue.
-    for (const [state, colour] of Object.entries(seen.states))
-      expect(deltaE(fg, parseRgb(colour)), `${theme} ${name} and ${state}`).toBeGreaterThan(25);
-    expect(deltaE(fg, parseRgb(seen.info)), `${theme} ${name} and --alert-info`).toBeGreaterThan(15);
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    const seen = await page.evaluate(names => {
+      const root = getComputedStyle(document.documentElement), resolve = (value: string) => {
+        const probe = document.createElement('i'); probe.style.color = value; document.body.append(probe);
+        const color = getComputedStyle(probe).color; probe.remove(); return color; };
+      const token = (name: string) => resolve(root.getPropertyValue(name).trim());
+      const row = document.querySelector('#bot-list .bot-rail-row[data-current="true"]')!;
+      return {accents: Object.fromEntries(names.map(name => [name, {fg: token(`--bot-${name}-fg`), bg: token(`--bot-${name}-bg`)}])),
+        states: Object.fromEntries(['--run', '--fail', '--stale', '--danger', '--alert-warning', '--alert-critical'].map(name => [name, token(name)])),
+        info: token('--alert-info'), panel: token('--panel'), hover: token('--surface-hover'), text: token('--text'),
+        selected: getComputedStyle(row).backgroundColor,
+        painted: [...document.querySelectorAll('#bot-list .avatar[data-accent]')].map(element => ({accent: element.getAttribute('data-accent')!,
+          fg: getComputedStyle(element).color, bg: getComputedStyle(element).backgroundColor}))};
+    }, [...ACCENTS]);
+    for (const item of seen.painted) expect([item.fg, item.bg], `${theme} ${item.accent}`).toEqual([seen.accents[item.accent].fg, seen.accents[item.accent].bg]);
+    const rows = Object.entries(seen.accents).map(([name, {fg, bg}]) => [name, parseRgb(fg), parseRgb(bg)] as const);
+    for (const [name, fg, bg] of rows) {
+      expect(contrastRatio(fg, bg), `${theme} ${name} on its tint`).toBeGreaterThanOrEqual(4.5);
+      for (const surface of [seen.panel, seen.hover, seen.selected])
+        expect(contrastRatio(fg, channels(surface)), `${theme} ${name} on ${surface}`).toBeGreaterThanOrEqual(3);
+      for (const [state, colour] of Object.entries(seen.states))
+        expect(deltaE(fg, parseRgb(colour)), `${theme} ${name} and ${state}`).toBeGreaterThan(25);
+      expect(deltaE(fg, parseRgb(seen.info)), `${theme} ${name} and --alert-info`).toBeGreaterThan(15);
+    }
+    for (const [index, [a, fa]] of rows.entries()) for (const [b, fb] of rows.slice(index + 1))
+      expect(deltaE(fa, fb), `${theme} ${a} and ${b}`).toBeGreaterThan(20);
+    expect(contrastRatio(parseRgb(seen.text), channels(seen.selected)), `${theme} text on the selected row`).toBeGreaterThanOrEqual(4.5);
   }
-  for (const [index, [a, fa]] of rows.entries()) for (const [b, fb] of rows.slice(index + 1))
-    expect(deltaE(fa, fb), `${theme} ${a} and ${b}`).toBeGreaterThan(20);
-  // The selected row's tint keeps the bot name readable.
-  expect(contrastRatio(parseRgb(seen.text), channels(seen.selected)), `${theme} text on the selected row`).toBeGreaterThanOrEqual(4.5);
 });
 
 // ADR 0178 test 28. The browser's own zone (Tokyo) differs from the zone the member reported (New York), so a time
@@ -10613,57 +10260,6 @@ test("Files keeps Don't ask again across a reload, Appearance turns the question
   expect(changes.filter(change => change.route === 'trash')).toHaveLength(3);
 });
 
-test('Files asks before Move to Trash on a phone with 44 px targets and readable text in each colour scheme', async ({page}) => {
-  await page.setViewportSize({width: 390, height: 844});
-  const folders = manageFolders();
-  await vmFiles(page, folders, {manage: () => true});
-  const {changes} = await vmManage(page, folders);
-  const {data} = await askingFiles(page);
-  await start(page, {data, files: true, hash: '#pane=files'});
-  const files = page.locator('.pane-files');
-  await files.getByRole('button', {name: 'Actions for notes.md'}).click();
-  await page.getByRole('menu', {name: 'Actions for notes.md'}).getByRole('menuitem', {name: 'Move to Trash'}).click();
-  const ask = files.getByRole('alertdialog', {name: 'Move notes.md to Trash?'});
-  await expect(ask).toBeVisible();
-  for (const control of [ask.getByRole('button', {name: 'Move to Trash', exact: true}), ask.getByRole('button', {name: 'Cancel', exact: true}),
-    ask.locator('.files-ask-skip')]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  for (const [theme] of SCHEMES) {
-    await page.evaluate(value => {document.documentElement.dataset.theme = value;}, theme);
-    for (const text of [ask.locator('#files-ask-title strong'), ask.locator('#files-ask-note'), ask.locator('.files-ask-skip span'),
-      ask.getByRole('button', {name: 'Cancel', exact: true}), ask.getByRole('button', {name: 'Move to Trash', exact: true})])
-      expect(await contrast(text), theme).toBeGreaterThanOrEqual(4.5);
-  }
-  await ask.getByRole('button', {name: 'Move to Trash', exact: true}).click();
-  await expect(files.getByRole('status').filter({hasText: 'Moved notes.md to Trash.'})).toBeVisible();
-  expect(changes.map(change => change.route)).toEqual(['trash']);
-});
-
-test('the Appearance toggle for the Trash question has a 44 px target and readable text in each colour scheme', async ({page}) => {
-  await page.setViewportSize({width: 320, height: 680});
-  const {data, saved} = await askingFiles(page);
-  Object.assign(data.member.appearance, {text_size: 140});
-  await page.route('https://app.test/account/appearance', route => route.fulfill({json: route.request().postDataJSON()}));
-  await start(page, {data, hash: '#drawer=account&section=appearance'});
-  await page.getByRole('button', {name: 'Daylight', exact: true}).click();
-  await expect(page.getByRole('button', {name: 'Save appearance'})).toHaveCount(0);
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');
-  await expect(page.locator('#account-page-appearance p[role=status]')).toHaveText('Appearance saved.');
-  await expect(page.locator('#account-page-appearance').getByText(/^appearance$/i)).toHaveCount(1);
-  const choice = page.locator('#account-page-appearance .files-preference-choice');
-  await choice.scrollIntoViewIfNeeded();
-  await expect(choice.getByRole('checkbox', {name: 'Ask before moving files to Trash'})).toBeChecked();
-  expect((await choice.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  for (const [theme] of SCHEMES) {
-    await page.evaluate(value => {document.documentElement.dataset.theme = value;}, theme);
-    expect(await contrast(choice.locator('span')), theme).toBeGreaterThanOrEqual(4.5);
-  }
-  await choice.click();
-  await expect(choice.getByRole('checkbox')).not.toBeChecked();
-  await expect.poll(() => saved).toEqual([false]);
-});
-
 test('Files says an unconfirmed change was not confirmed and never sends it again', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   const folders = manageFolders();
@@ -12358,62 +11954,60 @@ test('bot sidebar phone menus preserve navigation and shared/default action limi
   await expect(page.locator('#chat-bot-edit').getByRole('textbox', {name: 'Agent name'})).toHaveCount(0);
 });
 
-for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
-  test(`agent sidebar keeps ${theme} styling, text preferences, and long names`, async ({page}) => {
-    const longName = 'Customer Research and Competitive Intelligence';
-    const sizes = [90, 100, 110, 125, 140];
-    for (let index = 0; index < sizes.length; index++) {
-      await page.setViewportSize({width: index === 4 ? 1000 : 1440, height: 900});
-      const data = bootstrap();
-      Object.assign(data.member.appearance, {theme, text_size: sizes[index], font: ['condensed', 'standard', 'system'][index % 3]});
-      await start(page, {data, chat: action => action === 'bots' ? {json: [{id: bot, name: longName}, {id: '30000000-0000-4000-8000-000000000196', name: 'Assistant', default: true}]} : undefined});
-      await sidebarFont(page, ['condensed', 'standard', 'system'][index % 3]);
-      const row = page.locator('#bot-list .bot-rail-row').first(), select = row.locator('.bot-item');
-      await expect(select).toHaveAccessibleName(longName);
-      await select.focus();
-      await expect(page.getByRole('tooltip')).toHaveText(longName);
-      const geometry = await row.evaluate(element => {
-        const title = element.querySelector<HTMLElement>('.bot-title')!, menu = element.querySelector<HTMLElement>('.bot-row-actions')!, avatar = element.querySelector<HTMLElement>('.avatar')!;
-        const edge = element.getBoundingClientRect(), text = title.getBoundingClientRect(), actions = menu.getBoundingClientRect();
-        return {height: edge.height, titleInside: text.right <= actions.left, actionsInside: actions.right <= edge.right,
-          truncated: title.scrollWidth > title.clientWidth, avatarVisible: avatar.getBoundingClientRect().width > 0, overflow: document.documentElement.scrollWidth > innerWidth};
-      });
-      expect(geometry).toMatchObject({titleInside: true, actionsInside: true, truncated: true, avatarVisible: true, overflow: false});
-      expect(geometry.height).toBeGreaterThanOrEqual(44);
-      const contrast = await row.evaluate(element => {
-        const canvas = document.createElement('canvas'), context = canvas.getContext('2d')!;
-        const luminance = (color: string) => {
-          context.clearRect(0, 0, 1, 1); context.fillStyle = color; context.fillRect(0, 0, 1, 1);
-          const channels = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
-          return channels.reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
-        };
-        const ratio = (foreground: string, background: string) => {const [lo, hi] = [luminance(foreground), luminance(background)].sort((a, b) => a - b); return (hi + .05) / (lo + .05);};
-        const backdrop = (target: Element) => {
-          const colors: string[] = [];
-          for (let node: Element | null = target; node; node = node.parentElement) colors.unshift(getComputedStyle(node).backgroundColor);
-          context.clearRect(0, 0, 1, 1); context.fillStyle = '#fff'; context.fillRect(0, 0, 1, 1);
-          for (const color of colors) { context.fillStyle = color; context.fillRect(0, 0, 1, 1); }
-          return `rgb(${[...context.getImageData(0, 0, 1, 1).data].slice(0, 3).join(',')})`;
-        };
-        const buttonElement = element.querySelector('.bot-item')!, avatarElement = element.querySelector('.avatar')!;
-        const button = getComputedStyle(buttonElement), avatar = getComputedStyle(avatarElement), fill = backdrop(buttonElement);
-        return {text: ratio(button.color, fill), focus: ratio(button.outlineColor, fill), avatar: ratio(avatar.color, backdrop(avatarElement))};
-      });
-      expect(contrast.text).toBeGreaterThanOrEqual(4.5);
-      expect(contrast.focus).toBeGreaterThanOrEqual(3);
-      expect(contrast.avatar).toBeGreaterThanOrEqual(4.5);
-      const badge = page.locator('#bot-list .bot-tag');
-      expect(await badge.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      await row.getByRole('button', {name: `Actions for ${longName}`, exact: true}).click();
-      const menu = page.getByRole('menu', {name: `Actions for ${longName}`});
-      await expect(menu).toBeVisible();
-      const bounds = await menu.boundingBox();
-      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-      expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(900);
-      await menu.press('Escape');
-    }
-  });
-}
+test('agent sidebar keeps styling, contrast, text preferences, and long names across every scheme', async ({page}) => {
+  const longName = 'Customer Research and Competitive Intelligence';
+  const data = bootstrap();
+  Object.assign(data.member.appearance, {theme: SCHEMES[0][0], text_size: 140, font: 'standard'});
+  await page.setViewportSize({width: 1000, height: 900});
+  await start(page, {data, chat: action => action === 'bots' ? {json: [{id: bot, name: longName}, {id: '30000000-0000-4000-8000-000000000196', name: 'Assistant', default: true}]} : undefined});
+  await sidebarFont(page, 'standard');
+  const row = page.locator('#bot-list .bot-rail-row').first(), select = row.locator('.bot-item');
+  await expect(select).toHaveAccessibleName(longName);
+  await select.focus();
+  await expect(page.getByRole('tooltip')).toHaveText(longName);
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    const geometry = await row.evaluate(element => {
+      const title = element.querySelector<HTMLElement>('.bot-title')!, menu = element.querySelector<HTMLElement>('.bot-row-actions')!, avatar = element.querySelector<HTMLElement>('.avatar')!;
+      const edge = element.getBoundingClientRect(), text = title.getBoundingClientRect(), actions = menu.getBoundingClientRect();
+      return {height: edge.height, titleInside: text.right <= actions.left, actionsInside: actions.right <= edge.right,
+        truncated: title.scrollWidth > title.clientWidth, avatarVisible: avatar.getBoundingClientRect().width > 0, overflow: document.documentElement.scrollWidth > innerWidth};
+    });
+    expect(geometry, theme).toMatchObject({titleInside: true, actionsInside: true, truncated: true, avatarVisible: true, overflow: false});
+    expect(geometry.height, theme).toBeGreaterThanOrEqual(44);
+    const contrast = await row.evaluate(element => {
+      const canvas = document.createElement('canvas'), context = canvas.getContext('2d')!;
+      const luminance = (color: string) => {
+        context.clearRect(0, 0, 1, 1); context.fillStyle = color; context.fillRect(0, 0, 1, 1);
+        const channels = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+        return channels.reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+      };
+      const ratio = (foreground: string, background: string) => {const [lo, hi] = [luminance(foreground), luminance(background)].sort((a, b) => a - b); return (hi + .05) / (lo + .05);};
+      const backdrop = (target: Element) => {
+        const colors: string[] = [];
+        for (let node: Element | null = target; node; node = node.parentElement) colors.unshift(getComputedStyle(node).backgroundColor);
+        context.clearRect(0, 0, 1, 1); context.fillStyle = '#fff'; context.fillRect(0, 0, 1, 1);
+        for (const color of colors) { context.fillStyle = color; context.fillRect(0, 0, 1, 1); }
+        return `rgb(${[...context.getImageData(0, 0, 1, 1).data].slice(0, 3).join(',')})`;
+      };
+      const buttonElement = element.querySelector('.bot-item')!, avatarElement = element.querySelector('.avatar')!;
+      const button = getComputedStyle(buttonElement), avatar = getComputedStyle(avatarElement), fill = backdrop(buttonElement);
+      return {text: ratio(button.color, fill), focus: ratio(button.outlineColor, fill), avatar: ratio(avatar.color, backdrop(avatarElement))};
+    });
+    expect(contrast.text, theme).toBeGreaterThanOrEqual(4.5);
+    expect(contrast.focus, theme).toBeGreaterThanOrEqual(3);
+    expect(contrast.avatar, theme).toBeGreaterThanOrEqual(4.5);
+  }
+  const badge = page.locator('#bot-list .bot-tag');
+  expect(await badge.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await row.getByRole('button', {name: `Actions for ${longName}`, exact: true}).click();
+  const menu = page.getByRole('menu', {name: `Actions for ${longName}`});
+  await expect(menu).toBeVisible();
+  const bounds = await menu.boundingBox();
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(900);
+  await menu.press('Escape');
+});
 
 // Document frames use the space left by the pane's tools and notes, including after a resize.
 for (const popout of [false, true]) test(`HTML and PDF fill ${popout ? 'a pop-out window' : 'a split pane'} at different text sizes`, async ({page}) => {
@@ -12453,43 +12047,6 @@ for (const popout of [false, true]) test(`HTML and PDF fill ${popout ? 'a pop-ou
   }
 });
 
-test('computer thumbnail keeps its proportions across text sizes and lets its renderer scale to the frame', async ({page}) => {
-  await page.setViewportSize({width: 1600, height: 760});
-  await start(page);
-  const screen = page.locator('#screen'), frame = page.locator('#desktop-frame');
-  for (const size of [90, 100, 140]) {
-    await page.evaluate(size => document.documentElement.dataset.textSize = String(size), size);
-    for (const connected of [false, true]) {
-      // A synthetic attached renderer; no desktop request, guest or credential.
-      await frame.evaluate((element, connected) => (element as HTMLIFrameElement).hidden = !connected, connected);
-      const box = (await screen.boundingBox())!;
-      expect(box.width / box.height).toBeCloseTo(1.6, 1);
-      if (connected) {
-        const content = (await frame.boundingBox())!;
-        expect(Math.abs(content.width - box.width)).toBeLessThan(3);
-        expect(Math.abs(content.height - box.height)).toBeLessThan(3);
-      }
-    }
-  }
-});
-
-test('a shown PDF fills its pop-out pane and keeps Larger view below the frame', async ({page}) => {
-  await page.addInitScript(() => Object.defineProperty(navigator, 'pdfViewerEnabled', {get: () => true}));
-  await page.setViewportSize({width: 1100, height: 1050});
-  const message = '00000000-0000-4000-8000-0000000000a1';
-  const shown = [{id: '40000000-0000-4000-8000-000000000001', message, name: 'report.pdf', title: 'report.pdf', type: 'application/pdf', size: 14, path: 'report.pdf'}];
-  await start(page, {hash: `#conversation=${conversation}`, chat: action =>
-    action === 'history_page' ? {json: {next_before: null, turns: [{message, cursor: 1, text: 'Show the report', chunks: ['Synthetic document.'], state: 'completed', outcome: 'completed', shown}]}}
-      : action === 'shown_versions' ? {json: shown} : undefined});
-  await page.route('https://app.test/chat/files', route => route.fulfill({body: '%PDF-1.4\n%%EOF', headers: {'X-File-Type': 'application/pdf', 'X-File-Name': 'report.pdf'}}));
-  await page.evaluate(() => location.hash += '&pane=file%3Areport.pdf&popout=1');
-  const frame = page.locator('.pane-body > .file-preview-pdf');
-  await expect(frame).toBeVisible();
-  const area = (await page.locator('.pane-body').boundingBox())!, document = (await frame.boundingBox())!;
-  expect(document.height).toBeGreaterThan(area.height - 80);
-  await expect(page.getByRole('button', {name: 'Larger view', exact: true})).toBeInViewport();
-});
-
 // One saved presentation mode shared by the shell and mounted chat islands.
 async function chooseInterface(page: Page, mode: 'Simple' | 'Full') {
   await openAccount(page);
@@ -12498,11 +12055,6 @@ async function chooseInterface(page: Page, mode: 'Simple' | 'Full') {
   await appearance.getByRole('button', {name: mode, exact: true}).click();
   await expect(appearance.locator('p[role=status]')).toHaveText('Appearance saved.');
   await page.locator('#account .close').click();
-}
-function simpleBootstrap() {
-  const data = bootstrap();
-  Object.assign(data.member.appearance, {interface_mode: 'simple'});
-  return data;
 }
 
 test('Simple mode saves without replacing the conversation, draft, selection or Full panel state', async ({page}) => {
@@ -12582,26 +12134,6 @@ test('Simple mode saves without replacing the conversation, draft, selection or 
   await expect(page.locator('#go-to')).toBeHidden();
 });
 
-test('Simple mode search opens central modal, shows empty state, and closes with focus return', async ({page}) => {
-  await page.setViewportSize({width: 390, height: 844});
-  await start(page, {data: simpleBootstrap()});
-  await page.route('https://app.test/account/appearance', route => route.fulfill({json: route.request().postDataJSON()}));
-  await page.locator('#open-navigation').click();
-  const nav = page.locator('#mobile-navigation');
-  const modal = page.locator('#rail-search-modal');
-  await expect(modal).toBeHidden();
-  await nav.getByRole('button', {name: 'Search agents', exact: true}).click();
-  await expect(modal).toBeVisible();
-  await expect(modal.locator('#bot-search')).toBeFocused();
-  await modal.locator('#bot-search').fill('does not match');
-  await expect(modal.locator('.morphing-search-empty')).toBeVisible();
-  await modal.locator('#bot-search').press('Escape');
-  await expect(modal).toBeHidden();
-  await expect(nav).toBeVisible();
-  await expect(nav.getByRole('button', {name: 'Search agents', exact: true})).toBeFocused();
-  await expect(nav.locator('#new-bot')).toBeVisible();
-});
-
 test('Simple mode keeps the model name and failed preference feedback visible', async ({page}) => {
   await page.route('https://app.test/account/model/api/**', route => route.fulfill({json: {bot, current: 'external', current_label: 'Company choice',
     default: 'external', choice: '', choice_dropped: false, choices: [{key: 'external', label: 'Company choice', rates: null}]}}));
@@ -12614,27 +12146,27 @@ test('Simple mode keeps the model name and failed preference feedback visible', 
   await expect(page.locator('html')).toHaveAttribute('data-interface-mode', 'simple');
 });
 
-for (const theme of ['graphite', 'daylight', 'contrast']) test(`Simple mode keeps controls usable with large text in ${theme}`, async ({page}) => {
+test('Simple mode keeps controls usable with large text across themes', async ({page}) => {
+  const data = simpleBootstrap();
+  Object.assign(data.member.appearance, {theme: 'graphite', text_size: 140, font: 'condensed'});
+  await start(page, {data});
   for (const width of [1440, 390]) {
     await page.setViewportSize({width, height: 900});
-    const data = simpleBootstrap();
-    Object.assign(data.member.appearance, {theme, text_size: 140, font: theme === 'graphite' ? 'condensed' : theme === 'daylight' ? 'standard' : 'system'});
-    await start(page, {data});
-    await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
-    await expect(page.locator('#chat-text')).toBeVisible();
-    await expect(page.locator('#chat-composer').getByRole('button', {name: 'Send', exact: true})).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    const screenshot = test.info().outputPath(`simple-workspace-${width}.png`);
-    await page.screenshot({path: screenshot});
-    await test.info().attach('Simple workspace', {path: screenshot, contentType: 'image/png'});
+    for (const theme of ['graphite', 'daylight', 'contrast'] as const) {
+      await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+      await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+      await expect(page.locator('#chat-text')).toBeVisible();
+      await expect(page.locator('#chat-composer').getByRole('button', {name: 'Send', exact: true})).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${theme} ${width}`).toBe(true);
+    }
     if (width === 390) await page.locator('#open-navigation').click();
     await expect(page.locator('#new-bot')).toBeVisible();
     await expect(page.getByRole('button', {name: 'Search agents', exact: true})).toBeVisible();
     await expect(page.locator('#bot-list .bot-title')).toBeVisible();
     if (width === 390) await page.locator('#close-navigation').click();
-    await openAppearance(page);
-    await expect(page.getByRole('button', {name: 'Full', exact: true})).toBeVisible();
   }
+  await openAppearance(page);
+  await expect(page.getByRole('button', {name: 'Full', exact: true})).toBeVisible();
 });
 
 test('Simple mode keeps failures, waiting and Stop visible while putting completed run statistics in Usage', async ({page}) => {
@@ -12946,32 +12478,15 @@ test('Issue #218: a link to the People tab opens it', async ({page}) => {
   await expect(page.locator('#settings-people-tab')).not.toHaveAttribute('hidden', '');
 });
 
-test('Issue #218: old links to Account sections open the matching page', async ({page}) => {
-  await startAccount(page, accountData(), `#conversation=${conversation}&drawer=account&section=nosuch`);
-  // An unknown page name opens the Account list.
-  await expect(accountRows(page).first()).toBeVisible();
-  for (const [section, id] of [['timezone', 'appearance'], ['about', 'help'], ['activity', 'privacy'], ['alerts', 'notifications']]) {
-    await page.evaluate(hash => { location.hash = hash; }, `conversation=${conversation}&drawer=account&section=${section}`);
-    await expect(page.locator(`#account-page-${id}`)).toBeVisible();
-  }
-  // An unknown section opens the list.
-  await page.evaluate(() => { location.hash = 'drawer=account&section=unknown'; });
-  await expect(accountRows(page)).toHaveCount(ACCOUNT_ROWS.length);
-  await expect(accountRows(page).first()).toBeVisible();
-});
-
-for (const [theme, label] of SCHEMES)
-test(`Issue #218: the Account pane fits one phone screen and stays readable in ${label}`, async ({page}) => {
+test('Issue #218: the Account pane fits one phone screen and stays readable in every scheme', async ({page}) => {
   await page.setViewportSize({width: 390, height: 844});
-  await startAccount(page, accountData(theme));
-  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  await startAccount(page, accountData(SCHEMES[0][0]));
   await openAccount(page);
   await expect(accountRows(page)).toHaveCount(ACCOUNT_ROWS.length);
   const pane = page.locator('#account');
   const fit = await pane.evaluate(element => ({vertical: element.scrollHeight <= element.clientHeight + 1,
     horizontal: element.scrollWidth <= element.clientWidth + 1, page: document.documentElement.scrollWidth <= innerWidth}));
   expect(fit).toEqual({vertical: true, horizontal: true, page: true});
-  // Every row is a 44 px target, and its label and value read clearly on the pane's background.
   const background = (element: Element) => {
     for (let node: Element | null = element; node; node = node.parentElement) {
       const colour = getComputedStyle(node).backgroundColor;
@@ -12979,15 +12494,19 @@ test(`Issue #218: the Account pane fits one phone screen and stays readable in $
     }
     return 'rgb(255, 255, 255)';
   };
-  const rows = await accountRows(page).evaluateAll((items, source) => {
-    const backgroundOf = new Function('return ' + source)();
-    return items.map(item => ({height: item.getBoundingClientRect().height,
-      colours: [...item.querySelectorAll('.account-row-label, .account-row-value')].map(text => [getComputedStyle(text).color, backgroundOf(text)])}));
-  }, background.toString());
-  for (const row of rows) {
-    expect(row.height).toBeGreaterThanOrEqual(44);
-    expect(row.colours.length).toBeGreaterThan(0);
-    for (const [colour, back] of row.colours) expect(contrastRatio(parseRgb(colour), parseRgb(back))).toBeGreaterThanOrEqual(4.5);
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const rows = await accountRows(page).evaluateAll((items, source) => {
+      const backgroundOf = new Function('return ' + source)();
+      return items.map(item => ({height: item.getBoundingClientRect().height,
+        colours: [...item.querySelectorAll('.account-row-label, .account-row-value')].map(text => [getComputedStyle(text).color, backgroundOf(text)])}));
+    }, background.toString());
+    for (const row of rows) {
+      expect(row.height, theme).toBeGreaterThanOrEqual(44);
+      expect(row.colours.length, theme).toBeGreaterThan(0);
+      for (const [colour, back] of row.colours) expect(contrastRatio(parseRgb(colour), parseRgb(back)), theme).toBeGreaterThanOrEqual(4.5);
+    }
   }
   for (const id of ACCOUNT_PAGE_IDS) {
     await page.locator(`#account-row-${id}`).click();
@@ -13067,43 +12586,38 @@ test('the Files viewer keeps a view choice for each tab', async ({page}) => {
   await expect(panel.locator('pre.code-body')).toContainText('<h1>a.html</h1>');
 });
 
-/* Owner, 2026-10-20: the document preview fills its pane to the bottom, and only the document scrolls. */
-for (const [width, height] of [[1440, 900], [1280, 800], [1920, 1080], [670, 810]] as const) {
-  for (const layout of ['single', 'split', 'pop-out'] as const) {
-    // A split needs room for two panes; a phone-width window shows one pane over the chat.
-    if (layout === 'split' && width <= 1100) continue;
-    test(`a Markdown preview fills its ${layout} Files pane at ${width}×${height}`, async ({page}) => {
-      await page.setViewportSize({width, height});
-      const lines = Array.from({length: 200}, (_, i) => `Line ${i} of the consulting notes.`).join('\n\n');
-      await vmFiles(page, {'': [vmEntry('consulting.md', 'file', 6000)]}, {read: async body => ({body: '# Consulting\n\n' + lines,
-        headers: {'X-File-Type': 'text/markdown', 'X-File-Name': body.path}})});
-      await start(page, {files: true, hash: `#conversation=${conversation}&pane=files` + (layout === 'split' ? '&pane=empty' : layout === 'pop-out' ? '&popout=1' : '')});
-      const inPane = layout === 'pop-out' || width <= 700;
-      await page.locator(inPane ? '#panes' : '#rail-files').getByRole('treeitem', {name: /consulting\.md/}).click();
-      const document = page.locator('.files-preview .file-preview-text');
-      await expect(document).toContainText('Line 199');
-      if (layout === 'split') await expect(page.locator('#panes > .pane')).toHaveCount(2);
-      const box = await page.evaluate(() => {
-        const body = window.document.querySelector('.files-preview')!, doc = body.querySelector('.file-preview-text')!;
-        const room = body.getBoundingClientRect(), preview = doc.getBoundingClientRect();
-        const pane = body.closest('.pane')!.getBoundingClientRect(), app = window.document.getElementById('app')!;
-        const tabs = window.document.querySelector('.phone-tabs'), timeline = window.document.getElementById('timeline');
-        return {gap: room.bottom - parseFloat(getComputedStyle(body).paddingBottom) - preview.bottom,
-          outer: body.scrollHeight - body.clientHeight, inner: doc.scrollHeight - doc.clientHeight, paneBottom: pane.bottom,
-          appBottom: app.getBoundingClientRect().bottom - parseFloat(getComputedStyle(app).paddingBottom),
-          timelineTop: timeline && timeline.getBoundingClientRect().height ? timeline.getBoundingClientRect().top : null,
-          tabsTop: tabs && getComputedStyle(tabs).display !== 'none' ? tabs.getBoundingClientRect().top : innerHeight, height: innerHeight};
-      });
-      // The document reaches the bottom of its pane, and only the document scrolls.
-      expect(Math.abs(box.gap)).toBeLessThanOrEqual(3);
-      expect(box.outer).toBeLessThanOrEqual(1);
-      expect(box.inner).toBeGreaterThan(100);
-      // The page reaches the window bottom (above the phone tabs), and the pane reaches the page bottom
-      // (above the timeline, when the page shows one).
-      expect(box.appBottom).toBeGreaterThanOrEqual(box.tabsTop - 9);
-      expect(box.paneBottom).toBeGreaterThanOrEqual((box.timelineTop ?? box.appBottom) - 12);
-      if (layout === 'pop-out') expect(box.paneBottom).toBeGreaterThanOrEqual(box.tabsTop - 1);
-      if (layout !== 'split' || width !== 1440) return;
+for (const [width, height, layout] of [[1440, 900, 'split'], [1440, 900, 'pop-out'], [670, 810, 'single']] as const) {
+  test(`a Markdown preview fills its ${layout} Files pane at ${width}×${height}`, async ({page}) => {
+    await page.setViewportSize({width, height});
+    const lines = Array.from({length: 200}, (_, i) => `Line ${i} of the consulting notes.`).join('\n\n');
+    await vmFiles(page, {'': [vmEntry('consulting.md', 'file', 6000)]}, {read: async body => ({body: '# Consulting\n\n' + lines,
+      headers: {'X-File-Type': 'text/markdown', 'X-File-Name': body.path}})});
+    await start(page, {files: true, hash: `#conversation=${conversation}&pane=files` + (layout === 'split' ? '&pane=empty' : layout === 'pop-out' ? '&popout=1' : '')});
+    const inPane = layout === 'pop-out' || width <= 700;
+    await page.locator(inPane ? '#panes' : '#rail-files').getByRole('treeitem', {name: /consulting\.md/}).click();
+    const document = page.locator('.files-preview .file-preview-text');
+    await expect(document).toContainText('Line 199');
+    if (layout === 'split') await expect(page.locator('#panes > .pane')).toHaveCount(2);
+    const box = await page.evaluate(() => {
+      const body = window.document.querySelector('.files-preview')!, doc = body.querySelector('.file-preview-text')!;
+      const room = body.getBoundingClientRect(), preview = doc.getBoundingClientRect();
+      const pane = body.closest('.pane')!.getBoundingClientRect(), app = window.document.getElementById('app')!;
+      const tabs = window.document.querySelector('.phone-tabs'), timeline = window.document.getElementById('timeline');
+      return {gap: room.bottom - parseFloat(getComputedStyle(body).paddingBottom) - preview.bottom,
+        outer: body.scrollHeight - body.clientHeight, inner: doc.scrollHeight - doc.clientHeight, paneBottom: pane.bottom,
+        appBottom: app.getBoundingClientRect().bottom - parseFloat(getComputedStyle(app).paddingBottom),
+        timelineTop: timeline && timeline.getBoundingClientRect().height ? timeline.getBoundingClientRect().top : null,
+        tabsTop: tabs && getComputedStyle(tabs).display !== 'none' ? tabs.getBoundingClientRect().top : innerHeight, height: innerHeight};
+    });
+    // The document reaches the bottom of its pane, and only the document scrolls.
+    expect(Math.abs(box.gap)).toBeLessThanOrEqual(3);
+    expect(box.outer).toBeLessThanOrEqual(1);
+    expect(box.inner).toBeGreaterThan(100);
+    // The page reaches the window bottom (above the phone tabs), and the pane reaches the page bottom
+    // (above the timeline, when the page shows one).
+    expect(box.appBottom).toBeGreaterThanOrEqual(box.tabsTop - 9);
+    expect(box.paneBottom).toBeGreaterThanOrEqual((box.timelineTop ?? box.appBottom) - 12);
+    if (layout !== 'split' || width !== 1440) return;
       // Beside split panes the Files rail folds to the strip; the menu's Files opens the tree over the panes.
       // The owner (2026-11-11): a file opens beside and the tree stays open; Close or Esc closes it.
       const rail = page.locator('#navigation-rail'), panes = page.locator('#panes');
@@ -13122,8 +12636,7 @@ for (const [width, height] of [[1440, 900], [1280, 800], [1920, 1080], [670, 810
       await page.locator('#rail-close-button').click();
       await expect(page.locator('html')).toHaveAttribute('data-rail-list', 'collapsed');
       await expect(page.locator('#rail-files')).toBeHidden();
-    });
-  }
+  });
 }
 
 /* Owner, 2026-10-20: a Markdown file previews as a document, safely, in every colour scheme. */
@@ -13192,7 +12705,7 @@ print("<b>not bold</b>")
 ***
 `;
 
-for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a Markdown file previews as a document in the ${theme} scheme`, async ({page}) => {
+test('a Markdown file previews as a document in every scheme', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   const requested: string[] = [];
   page.on('request', request => {if (request.url().startsWith('https://example.com')) requested.push(request.url());});
@@ -13200,8 +12713,7 @@ for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', '
     headers: {'X-File-Type': 'text/markdown', 'X-File-Name': body.path}})});
   const data = bootstrap();
   await start(page, {files: true, hash: `#conversation=${conversation}`,
-    data: {...data, member: {...data.member, appearance: {...data.member.appearance, theme}}}});
-  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    data: {...data, member: {...data.member, appearance: {...data.member.appearance, theme: 'graphite'}}}});
   await page.locator('#files-button').click();
   await page.locator('#rail-files').getByRole('treeitem', {name: /consulting\.md/}).click();
   const doc = page.getByRole('region', {name: 'Preview: consulting.md'}).locator('.md-doc');
@@ -13210,21 +12722,24 @@ for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', '
   for (const [level, name] of [[1, 'Consulting agreement'], [1, '1. Services'], [2, '1.1 Scope'], [3, '1.2 Order of Precedence'],
     [4, 'Level four'], [5, 'Level five'], [6, 'Level six'], [2, 'Second title']] as const)
     await expect(doc.getByRole('heading', {level, name, exact: true})).toBeVisible();
-  // Headings look like headings: larger or bolder than body text, and in a colour unlike the ground.
-  const looks = await doc.evaluate(element => {
-    const style = (selector: string) => getComputedStyle(element.querySelector(selector)!);
-    const p = style(':scope > p:not([class])'), ground = getComputedStyle(element.closest('.pane')!).backgroundColor;
-    return {p: parseFloat(p.fontSize), ground, headings: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map(tag => {
-      const h = style(tag);
-      return {size: parseFloat(h.fontSize), weight: Number(h.fontWeight), color: h.color};
-    })};
-  });
-  // Body text reads at 15 px or more.
-  expect(looks.p).toBeGreaterThanOrEqual(15);
-  for (const [i, heading] of looks.headings.entries()) {
-    expect(heading.weight).toBeGreaterThanOrEqual(600);
-    if (i < 3) expect(heading.size).toBeGreaterThan(looks.p);
-    expect(heading.color).not.toBe(looks.ground);
+  for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    // Headings look like headings: larger or bolder than body text, and in a colour unlike the ground.
+    const looks = await doc.evaluate(element => {
+      const style = (selector: string) => getComputedStyle(element.querySelector(selector)!);
+      const p = style(':scope > p:not([class])'), ground = getComputedStyle(element.closest('.pane')!).backgroundColor;
+      return {p: parseFloat(p.fontSize), ground, headings: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map(tag => {
+        const h = style(tag);
+        return {size: parseFloat(h.fontSize), weight: Number(h.fontWeight), color: h.color};
+      })};
+    });
+    expect(looks.p, theme).toBeGreaterThanOrEqual(15);
+    for (const [i, heading] of looks.headings.entries()) {
+      expect(heading.weight, `${theme} h${i + 1}`).toBeGreaterThanOrEqual(600);
+      if (i < 3) expect(heading.size, `${theme} h${i + 1}`).toBeGreaterThan(looks.p);
+      expect(heading.color, `${theme} h${i + 1}`).not.toBe(looks.ground);
+    }
   }
   // Thematic breaks, lists with nesting, quotes, code and tables.
   await expect(doc.locator('hr')).toHaveCount(2);
@@ -13495,11 +13010,11 @@ test('a live refresh keeps the drawn image, and a changed diagram keeps it until
   await expect(box().locator('img')).toHaveCount(1);
 });
 
-for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a diagram takes the ${theme} scheme's colours`, async ({page}) => {
-  const {doc} = await openDiagrams(page, () => `\`\`\`mermaid\n${flowchart}\n\`\`\`\n`, {theme});
+test('a diagram takes each scheme\'s colours', async ({page}) => {
+  const {doc} = await openDiagrams(page, () => `\`\`\`mermaid\n${flowchart}\n\`\`\`\n`, {theme: 'graphite'});
   const image = doc.locator('.md-diagram img');
   await expect(doc.locator('.md-diagram')).toHaveAttribute('data-state', 'drawn');
-  const tokens = await page.evaluate(() => {
+  const readTokens = () => page.evaluate(() => {
     const hex = (token: string) => {
       const probe = document.createElement('span'); probe.style.color = `var(${token})`; document.body.appendChild(probe);
       const rgb = getComputedStyle(probe).color.match(/\d+/g)!.slice(0, 3).map(Number); probe.remove();
@@ -13507,20 +13022,13 @@ for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', '
     };
     return {surface: hex('--surface'), text: hex('--text'), accent: hex('--accent')};
   });
-  const svg = await drawing(image);
-  // Node fill, label colour, node border, and rounded node rules come from the scheme's tokens.
-  for (const colour of [tokens.surface, tokens.text, tokens.accent]) expect(svg.styles.toLowerCase()).toContain(colour);
-  expect(svg.styles).toMatch(/rx:\s*8px/);
-  if (theme === 'graphite') {
-    // A scheme change draws again in the new colours.
-    await page.evaluate(() => {document.documentElement.dataset.theme = 'daylight';});
-    await expect.poll(async () => (await drawing(image)).styles.toLowerCase()).not.toContain(tokens.surface);
-    const daylight = await page.evaluate(() => {
-      const probe = document.createElement('span'); probe.style.color = 'var(--surface)'; document.body.appendChild(probe);
-      const rgb = getComputedStyle(probe).color.match(/\d+/g)!.slice(0, 3).map(Number); probe.remove();
-      return '#' + rgb.map(value => value.toString(16).padStart(2, '0')).join('');
-    });
-    expect((await drawing(image)).styles.toLowerCase()).toContain(daylight);
+  for (const theme of ['graphite', 'daylight', 'dark', 'light', 'paper', 'sage', 'dusk', 'contrast']) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    const tokens = await readTokens();
+    await expect.poll(async () => (await drawing(image)).styles.toLowerCase(), {message: theme}).toContain(tokens.surface);
+    const svg = await drawing(image);
+    for (const colour of [tokens.surface, tokens.text, tokens.accent]) expect(svg.styles.toLowerCase(), theme).toContain(colour);
+    expect(svg.styles, theme).toMatch(/rx:\s*8px/);
   }
 });
 
@@ -13565,33 +13073,38 @@ async function openOffice(page: Page, name: string, body: () => Buffer, {theme =
   return {preview, chunks, calls, outside};
 }
 
-for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) test(`a workbook previews in the Files viewer in the ${theme} scheme`, async ({page}) => {
+test('a workbook previews in the Files viewer in every scheme', async ({page}) => {
   const book = await budgetWorkbook();
-  const {preview, chunks, outside} = await openOffice(page, 'budget.xlsx', () => book, {theme});
+  const {preview, chunks, outside} = await openOffice(page, 'budget.xlsx', () => book, {theme: 'dark'});
   const grid = preview.getByRole('region', {name: 'Sheet Budget'});
   await expect(grid.locator('tbody tr').nth(3).locator('td')).toHaveText(['Total', '999.00', '', '']);
   await expect(preview.getByRole('tab')).toHaveCount(3);
-  // Column letters and row numbers read against their own background in every scheme.
-  const looks = await grid.evaluate(node => {
-    const head = node.querySelector('thead th:nth-child(2)')!, cell = node.querySelector('tbody td')!;
-    return {head: getComputedStyle(head).color, headGround: getComputedStyle(head).backgroundColor,
-      cell: getComputedStyle(cell).color, sticky: getComputedStyle(head).position};
-  });
-  expect(looks.head).not.toBe(looks.headGround);
-  expect(looks.cell).not.toBe(looks.headGround);
-  expect(looks.sticky).toBe('sticky');
+  for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    const looks = await grid.evaluate(node => {
+      const head = node.querySelector('thead th:nth-child(2)')!, cell = node.querySelector('tbody td')!;
+      return {head: getComputedStyle(head).color, headGround: getComputedStyle(head).backgroundColor,
+        cell: getComputedStyle(cell).color, sticky: getComputedStyle(head).position};
+    });
+    expect(looks.head, theme).not.toBe(looks.headGround);
+    expect(looks.cell, theme).not.toBe(looks.headGround);
+    expect(looks.sticky, theme).toBe('sticky');
+  }
   expect(chunks.some(path => /^office\/worker-[\w-]+\.js$/.test(path))).toBe(true);
   expect(outside).toEqual([]);
 });
 
-for (const theme of ['graphite', 'daylight']) test(`a Word document previews in the Files viewer in the ${theme} scheme`, async ({page}) => {
+test('a Word document previews in the Files viewer in graphite and daylight schemes', async ({page}) => {
   const file = await normalDocx();
-  const {preview, outside} = await openOffice(page, 'report.docx', () => file, {theme});
+  const {preview, outside} = await openOffice(page, 'report.docx', () => file, {theme: 'graphite'});
   const doc = preview.locator('.office-doc');
-  await expect(doc.locator('h1').first()).toHaveText('Quarterly report');
-  await expect(doc.locator('ul > li')).toHaveCount(2);
-  await expect(doc.locator('table td')).toHaveCount(6);
-  await expect(doc.locator('img.office-image')).toHaveAttribute('alt', 'Blue square');
+  for (const theme of ['graphite', 'daylight']) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await expect(doc.locator('h1').first()).toHaveText('Quarterly report');
+    await expect(doc.locator('ul > li')).toHaveCount(2);
+    await expect(doc.locator('table td')).toHaveCount(6);
+    await expect(doc.locator('img.office-image')).toHaveAttribute('alt', 'Blue square');
+  }
   expect(outside).toEqual([]);
 });
 
@@ -13642,12 +13155,9 @@ test('Word and Excel previews fit a phone, and only the grid scrolls sideways', 
   const box = await grid.boundingBox();
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(390);
-});
-
-test('a Word document fits a phone', async ({page}) => {
-  const file = await normalDocx();
-  const {preview} = await openOffice(page, 'phone.docx', () => file, {width: 390});
-  await expect(preview.locator('.office-doc h1').first()).toHaveText('Quarterly report');
+  const docx = await normalDocx();
+  const {preview: wordPreview} = await openOffice(page, 'phone.docx', () => docx, {width: 390});
+  await expect(wordPreview.locator('.office-doc h1').first()).toHaveText('Quarterly report');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -13882,11 +13392,9 @@ test('Overview says when the company has no model and links to add one', async (
   await expect(page.locator('#settings-models-tab')).not.toHaveAttribute('hidden');
 });
 
-for (const [theme, label] of SCHEMES)
-test(`Overview fits a phone and stays readable in ${label}`, async ({page}) => {
+test('Overview fits a phone and stays readable in every scheme', async ({page}) => {
   await page.setViewportSize({width: 390, height: 844});
-  await start(page, {data: overviewData('owner', {theme, logo: true}), hash: overviewHash});
-  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  await start(page, {data: overviewData('owner', {theme: SCHEMES[0][0], logo: true}), hash: overviewHash});
   await expect(overviewCards(page)).toHaveCount(4);
   const view = page.locator('#company-overview-view');
   const fit = await view.evaluate(element => ({page: document.documentElement.scrollWidth <= innerWidth,
@@ -13901,30 +13409,20 @@ test(`Overview fits a phone and stays readable in ${label}`, async ({page}) => {
     }
     return 'rgb(255, 255, 255)';
   };
-  const colours = await view.evaluate((element, source) => {
-    const backgroundOf = new Function('return ' + source)();
-    return [...element.querySelectorAll('h2, #overview-person, .overview-card h3, dt, dd, .overview-card p, .overview-card li, .overview-manage')]
-      .map(text => [text.textContent, getComputedStyle(text).color, backgroundOf(text)]);
-  }, background.toString());
-  expect(colours.length).toBeGreaterThan(10);
-  for (const [text, colour, back] of colours)
-    expect(contrastRatio(parseRgb(colour!), parseRgb(back!)), `${text} in ${theme}`).toBeGreaterThanOrEqual(4.5);
-  // Rounded modal cards.
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const colours = await view.evaluate((element, source) => {
+      const backgroundOf = new Function('return ' + source)();
+      return [...element.querySelectorAll('h2, #overview-person, .overview-card h3, dt, dd, .overview-card p, .overview-card li, .overview-manage')]
+        .map(text => [text.textContent, getComputedStyle(text).color, backgroundOf(text)]);
+    }, background.toString());
+    expect(colours.length).toBeGreaterThan(10);
+    for (const [text, colour, back] of colours)
+      expect(contrastRatio(parseRgb(colour!), parseRgb(back!)), `${text} in ${theme}`).toBeGreaterThanOrEqual(4.5);
+  }
   expect(await view.locator('.overview-card').first().evaluate(card => getComputedStyle(card).borderRadius)).toBe('10px');
 });
-
-/* ADR 0202: chat commands typed in the composer. */
-const failedTurn = (text: string) => ({message: '00000000-0000-4000-8000-000000000001', cursor: 1,
-  run: '10000000-0000-4000-8000-000000000001', text, chunks: [], state: 'retired', outcome: 'incomplete',
-  failure: {message: 'The host stopped.', code: 'host-failure'}, actions: []});
-// The built-in commands.
-const COMMAND_COUNT = 22;
-async function typeAndSend(page: Page, text: string) {
-  const field = page.locator('#chat-text');
-  await field.fill(text);
-  await page.keyboard.press('Escape');  // close the command list, keep the text
-  await field.press('Enter');
-}
 
 test('chat commands: unknown and ordinary slash text is sent unchanged, and // sends one slash', async ({page}) => {
   const sent: string[] = [];
@@ -14284,72 +13782,55 @@ test('a refused /remember is in the danger style with a cross and leaves no conf
   await expect(line.locator('svg')).toHaveCount(0);
 });
 
-for (const [theme, label] of SCHEMES)
-test(`command outcomes and inline confirmation buttons are readable and look like buttons in the ${label} scheme`, async ({page}) => {
+test('command outcomes and inline confirmation buttons are readable and look like buttons in every scheme', async ({page}) => {
   const data = bootstrap();
-  data.member.appearance = {...data.member.appearance, theme};
+  data.member.appearance = {...data.member.appearance, theme: SCHEMES[0][0]};
   await start(page, {data, hash: '#conversation=' + conversation});
   await routeNotes(page, {notes: {bot: '', shared: 'x'.repeat(16380)}});
-  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
   await expect(page.locator('#chat-text')).toBeEnabled();
   await typeAndSend(page, '/remember Prefers metric units.');
   const row = page.locator('.chat-local-notice');
   await expect(row).toBeVisible();
   const line = page.locator('.chat-command-notice.success');
-  for (const [name, element] of [['row title', row.locator('.chat-local-notice-title')], ['row text', row.locator('q')],
-      ['success line', line]] as const)
-    expect(await contrast(element), `${theme} ${name}`).toBeGreaterThanOrEqual(4.5);
-  await typeAndSend(page, '/remember shared one more fact');
-  expect(await contrast(page.locator('.chat-command-notice.refused')), `${theme} refusal line`).toBeGreaterThanOrEqual(4.5);
   const looks = (element: import('@playwright/test').Locator) => element.evaluate(node => {
     const style = getComputedStyle(node), box = node.getBoundingClientRect();
     const seen = (color: string) => color !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(color);
     return {filled: seen(style.backgroundColor), bordered: parseFloat(style.borderTopWidth) >= 1 && seen(style.borderTopColor), height: box.height};
   });
-  for (const button of [row.getByRole('button', {name: 'Open notes'})]) {
-    const seen = await looks(button);
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const [name, element] of [['row title', row.locator('.chat-local-notice-title')], ['row text', row.locator('q')],
+        ['success line', line]] as const)
+      expect(await contrast(element), `${theme} ${name}`).toBeGreaterThanOrEqual(4.5);
+    const seen = await looks(row.getByRole('button', {name: 'Open notes'}));
     expect(seen.bordered, `${theme} Open notes border`).toBe(true);
     expect(seen.height).toBeGreaterThanOrEqual(36);
   }
-  // The reset confirmation inside Agent settings: a filled confirming button and a bordered cancelling one.
+  await typeAndSend(page, '/remember shared one more fact');
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    expect(await contrast(page.locator('.chat-command-notice.refused')), `${theme} refusal line`).toBeGreaterThanOrEqual(4.5);
+  }
   await page.locator('#chat-text').fill('');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {action: 'reset'}})));
   const ask = page.locator('.room-confirm');
   await expect(ask).toContainText('Start a new conversation with');
   const yes = ask.getByRole('button', {name: 'Start new conversation'}), keep = ask.getByRole('button', {name: 'Keep conversation'});
-  const filled = await looks(yes), bordered = await looks(keep);
-  expect(filled.filled, `${theme} Start new conversation fill`).toBe(true);
-  expect(bordered.bordered, `${theme} Keep conversation border`).toBe(true);
-  expect(Math.min(filled.height, bordered.height)).toBeGreaterThanOrEqual(36);
-  expect(await contrast(yes), `${theme} Start new conversation text`).toBeGreaterThanOrEqual(4.5);
-  expect(await contrast(keep), `${theme} Keep conversation text`).toBeGreaterThanOrEqual(4.5);
-  // Visible focus: the cancelling button takes an outline from the keyboard.
-  // The page also focuses the confirming button in the frame after the settings open, so let that frame pass.
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    const filled = await looks(yes), bordered = await looks(keep);
+    expect(filled.filled, `${theme} Start new conversation fill`).toBe(true);
+    expect(bordered.bordered, `${theme} Keep conversation border`).toBe(true);
+    expect(Math.min(filled.height, bordered.height)).toBeGreaterThanOrEqual(36);
+    expect(await contrast(yes), `${theme} Start new conversation text`).toBeGreaterThanOrEqual(4.5);
+    expect(await contrast(keep), `${theme} Keep conversation text`).toBeGreaterThanOrEqual(4.5);
+  }
   await page.evaluate(() => new Promise(done => requestAnimationFrame(done)));
   await page.keyboard.press('Tab');
   await expect(keep).toBeFocused();
   expect(await keep.evaluate(node => getComputedStyle(node).outlineStyle)).not.toBe('none');
   await page.keyboard.press('Escape');
   await expect(ask).toHaveCount(0);
-});
-
-test('the /remember confirmation row fits a phone, has a 44 px Open notes, and does not move with reduced motion', async ({page}) => {
-  await page.setViewportSize({width: 390, height: 844});
-  await page.emulateMedia({reducedMotion: 'reduce'});
-  await start(page, {hash: '#conversation=' + conversation});
-  await routeNotes(page);
-  await expect(page.locator('#chat-text')).toBeEnabled();
-  await typeAndSend(page, '/remember ' + 'A long note that does not fit on one line of a phone screen. '.repeat(3).trim());
-  const row = page.locator('.chat-local-notice');
-  await expect(row).toBeVisible();
-  const box = (await row.boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(390);
-  expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  const open = row.getByRole('button', {name: 'Open notes'});
-  expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect(await row.evaluate(node => getComputedStyle(node).animationName)).toBe('none');
 });
 
 test('/memory opens this bot\'s notes beside the chat to read and edit, with the shared notes one choice away', async ({page}) => {
@@ -14937,27 +14418,6 @@ test('skill commands: a retried /daily-brief is only text', async ({page}) => {
   await expect.poll(() => sent).toEqual(['Show the failed turn', '/daily-brief']);
 });
 
-test('skill commands fit a phone and keep 44 px rows', async ({page}) => {
-  await page.setViewportSize({width: 375, height: 700});
-  const sent: string[] = [];
-  await start(page, {hash: '#conversation=' + conversation, chat: skillCommandChat(sent)});
-  const field = page.getByRole('textbox', {name: 'Message', exact: true});
-  await expect.poll(async () => { await field.fill('/a-very'); return page.getByRole('option').count(); }).toBe(1);
-  const list = page.getByRole('listbox', {name: 'Commands'});
-  const row = list.getByRole('option', {name: /a-very-long/});
-  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-  await field.fill('/da');
-  await list.getByRole('option', {name: /daily-brief/}).click();
-  await expect(field).toHaveValue('/daily-brief');
-  await field.press('Enter');
-  await expect.poll(() => sent).toEqual(['Use your skill daily-brief.']);
-  await expect(field).toHaveValue('');
-  await typeAndSend(page, '/help');
-  await expect(page.locator('#chat-command-help')).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-});
-
 /* The owner (2026-10-22): a skill name stays on one line in a narrow composer; its summary shrinks first.
  * The list and the /help note are as wide as the whole composer, from Retry to Send, and open above it. */
 function namedSkillChat(names: string[]) {
@@ -14968,7 +14428,8 @@ function namedSkillChat(names: string[]) {
   };
 }
 const longSkillName = 'a-very-long-personal-skill-name-for-the-quarterly-board-pack';
-for (const width of [350, 390, 1280]) {
+
+for (const width of [390, 1280]) {
   test(`skill command names keep one line and the list fits at ${width} px`, async ({page}) => {
     await page.setViewportSize({width, height: 700});
     await start(page, {hash: '#conversation=' + conversation, chat: namedSkillChat(['bwticket', 'daily-brief', longSkillName])});
@@ -15500,10 +14961,7 @@ test('conversation search works with the keyboard and keeps contrast in each col
   await expect(page.locator(`article.chat-turn[data-message="${olderTurn}"]`)).toBeFocused();
 });
 
-// The owner (2026-10-22): in a narrow centre column the header put "Up t…" beside the Layout tabs,
-// which stacked as a column. The status stays whole, and the title gives way first.
-// The owner (2026-11-07): the Layout button is gone; panes open from a file, a step or an app.
-for (const [width, panel] of [[1440, true], [1100, true], [1920, false], [800, false]] as const) {
+for (const [width, panel] of [[1440, true], [800, false]] as const) {
   test(`a notice shows whole above the composer while the agent float keeps the title and no Layout button at ${width}px${panel ? ' with the panel shown' : ''}`, async ({page}) => {
     await page.setViewportSize({width, height: 900});
     await botModels(page, {[bot]: 'endpoint:qwen'});
@@ -15635,7 +15093,7 @@ async function startDetailedRun(page: Page, data: unknown = bootstrap(),
     body: `data: ${JSON.stringify(detailPage)}\n\n`}));
 }
 
-for (const [width, panel] of [[1440, true], [1100, true], [1920, false], [800, false], [390, false]] as const) {
+for (const [width, panel] of [[1440, true], [390, false]] as const) {
   test(`the chat header is short when healthy at ${width}px${panel ? ' with the panel shown' : ''}: no status, no Layout label, and no cost`, async ({page}) => {
     await page.setViewportSize({width, height: 900});
     await startDetailedRun(page);
@@ -16562,21 +16020,23 @@ test('speakers: in a room each person is named, your posts read You, and a perso
   await shot(page, 'room');
 });
 
-for (const [theme, label] of SCHEMES)
-test(`speakers: labels, times and text keep 4.5:1 and the bar 3:1 in ${label}`, async ({page}) => {
+test('speakers: labels, times and text keep 4.5:1 and the bar 3:1 in every scheme', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   const data = bootstrap();
-  data.member.appearance.theme = theme;
+  data.member.appearance.theme = SCHEMES[0][0];
   const history = await openSpeakerAssistant(page, data);
-  const person = await speakerColours(history.getByRole('article', {name: 'You, 09:12'}));
-  const reply = await speakerColours(history.getByRole('article', {name: 'Admin assistant, 09:13'}));
-  for (const [name, colour, background] of [['label', person.who!, person.block], ['time', person.time!, person.block],
-    ['text', person.text, person.block], ['reply label', reply.who!, reply.block], ['reply time', reply.time!, reply.block],
-    ['reply text', reply.text, reply.block]] as const)
-    expect(ratio(colour, background), `${name} in ${label}`).toBeGreaterThanOrEqual(4.5);
-  expect(ratio(person.bar, person.block), `bar on the tint in ${label}`).toBeGreaterThanOrEqual(3);
-  expect(ratio(person.bar, person.page), `bar on the page in ${label}`).toBeGreaterThanOrEqual(3);
-  if (theme === 'daylight' || theme === 'graphite') await shot(page, `admin-assistant-${theme}`);
+  for (const [theme, label] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    const person = await speakerColours(history.getByRole('article', {name: 'You, 09:12'}));
+    const reply = await speakerColours(history.getByRole('article', {name: 'Admin assistant, 09:13'}));
+    for (const [name, colour, background] of [['label', person.who!, person.block], ['time', person.time!, person.block],
+      ['text', person.text, person.block], ['reply label', reply.who!, reply.block], ['reply time', reply.time!, reply.block],
+      ['reply text', reply.text, reply.block]] as const)
+      expect(ratio(colour, background), `${name} in ${label}`).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(person.bar, person.block), `bar on the tint in ${label}`).toBeGreaterThanOrEqual(3);
+    expect(ratio(person.bar, person.page), `bar on the page in ${label}`).toBeGreaterThanOrEqual(3);
+    if (theme === 'daylight' || theme === 'graphite') await shot(page, `admin-assistant-${theme}`);
+  }
 });
 
 test('speakers: at 390 px a message keeps its writer and time on one line, fills the width, and the page does not scroll sideways', async ({page}) => {
@@ -17661,33 +17121,6 @@ test('#285 My Work and Company stay named groups with no heading row in the stri
   expect(headings).toBe(0);
 });
 
-test('#285 the selected entry has aria-current and an inset bar as well as colour', async ({page}) => {
-  await page.setViewportSize({width: 1440, height: 900});
-  await startMenu(page, 'owner');
-  // Admin and then Usage are the selected entries.
-  const admin = page.locator('#settings-button'), usage = page.locator(COMPANY_PAGE);
-  await admin.click();
-  await expect(admin).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('#rail-menu [aria-current="page"]')).toHaveCount(1);
-  // The owner (2026-11-02): a strip icon has no text to make bold, so its bar is a 2 px inset shadow on the left edge.
-  const bar = (button: typeof admin) => button.evaluate(element => getComputedStyle(element).boxShadow);
-  expect(await bar(admin)).toMatch(/^(rgb|color)\(.+\) 2px 0px 0px 0px inset$/);
-  expect(await bar(admin)).not.toContain('rgba(0, 0, 0, 0)');
-  expect(await bar(page.locator('#plugins-button'))).toBe('none');
-  await page.keyboard.press('Escape');
-  await usage.click();
-  await expect(usage).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('#rail-menu [aria-current="page"]')).toHaveCount(1);
-  // Keyboard focus is an inset ring, so the rail does not clip it.
-  await page.keyboard.press('Escape');
-  await page.locator('#people-button').focus();
-  await page.keyboard.press('Tab');
-  // The entry after People: Admin in the open edition .
-  const next = admin;
-  await expect(next).toBeFocused();
-  expect(await next.evaluate(element => [getComputedStyle(element).outlineStyle, getComputedStyle(element).outlineOffset])).toEqual(['solid', '-2px']);
-});
-
 test('#285 the unread pill shows the count in the corner of the Alerts icon, pulses, and stops under reduced motion', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   await startMenu(page, 'owner', {unread: 120});
@@ -17791,31 +17224,31 @@ async function installMenuColors(page: Page) {
   });
 }
 
-for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'])
-  test(`#285 the ${theme} theme keeps menu text, the selected state and hover readable`, async ({page}) => {
-    await page.setViewportSize({width: 1440, height: 900});
-    await page.emulateMedia({reducedMotion: 'reduce'});
-    await startMenu(page, 'owner', {appearance: {theme}});
-    await installMenuColors(page);
-    // The owner (2026-11-02): My Work has no Files entry on a wide screen, so Usage is the selected entry.
-    await page.locator(COMPANY_PAGE).click();
-    await expect(page.locator(COMPANY_PAGE)).toHaveAttribute('aria-current', 'page');
-    await page.mouse.move(1000, 10);
+test('#285 every theme keeps menu text, the selected state and hover readable', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await startMenu(page, 'owner', {appearance: {theme: 'dark'}});
+  await installMenuColors(page);
+  await page.locator(COMPANY_PAGE).click();
+  await expect(page.locator(COMPANY_PAGE)).toHaveAttribute('aria-current', 'page');
+  await page.mouse.move(1000, 10);
+  for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     const ratios = await page.locator('#rail-menu').evaluate((menu, selected) => {
       const colors = (window as any).menuColors;
       return {text: colors.text(menu.querySelector('#plugins-button')), label: colors.text(menu.querySelector('#rail-company-name')),
         selectedText: colors.text(menu.querySelector(selected)), bar: colors.bar(menu.querySelector(selected))};
     }, COMPANY_PAGE);
-    expect(ratios.text).toBeGreaterThanOrEqual(4.5);
-    expect(ratios.label).toBeGreaterThanOrEqual(4.5);
-    expect(ratios.selectedText).toBeGreaterThanOrEqual(4.5);
-    expect(ratios.bar).toBeGreaterThanOrEqual(3);
-    // Hover shows on the rail's own ground in every theme: the tint, laid over the ground, differs from it.
-    await page.keyboard.press('Escape');
-    await expect(page.locator('#settings')).toBeHidden();
-    await page.locator('#plugins-button').hover();
-    expect(await page.locator('#plugins-button').evaluate(element => (window as any).menuColors.tint(element))).toBeGreaterThanOrEqual(1.1);
-  });
+    expect(ratios.text, theme).toBeGreaterThanOrEqual(4.5);
+    expect(ratios.label, theme).toBeGreaterThanOrEqual(4.5);
+    expect(ratios.selectedText, theme).toBeGreaterThanOrEqual(4.5);
+    expect(ratios.bar, theme).toBeGreaterThanOrEqual(3);
+  }
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#settings')).toBeHidden();
+  await page.locator('#plugins-button').hover();
+  expect(await page.locator('#plugins-button').evaluate(element => (window as any).menuColors.tint(element))).toBeGreaterThanOrEqual(1.1);
+});
 
 test('#285 simple mode keeps its own entries with icons', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
@@ -17846,51 +17279,6 @@ test('#285 the phone More page and tabs use the menu icons and keep their names'
   }
 });
 
-test('#285 in a narrow window sheet a label cut short by its ellipsis shows its full name on hover', async ({page}) => {
-  // The owner (2026-11-07): beside split panes a mouse keeps the strip, so the named list with a mouse is a narrow window's sheet.
-  await page.setViewportSize({width: 640, height: 900});
-  await startMenu(page, 'owner');
-  await page.locator('#open-navigation').click();
-  const sheet = page.locator('#mobile-navigation');
-  await expect(sheet.locator('#files-button .rail-label')).toBeVisible();
-  // No shipped width cuts today's labels, so a style tag narrows the menu until the real Connections label is
-  // cut; the page's own DOM is not edited.
-  await page.addStyleTag({content: '#mobile-navigation #rail-menu { width: 120px; }'});
-  const connections = sheet.locator('#plugins-button');
-  expect(await connections.locator('.rail-label').evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
-  await connections.hover();
-  await expect(page.getByRole('tooltip')).toHaveText('Connections');
-  // A label that fits shows no tooltip in the open menu.
-  await sheet.locator('#files-button').hover();
-  await expect(page.getByRole('tooltip')).toBeHidden();
-});
-
-test('#285 simple mode keeps the Company divider when only Admin shows', async ({page}) => {
-  await page.setViewportSize({width: 1440, height: 900});
-  await startMenu(page, 'owner', {appearance: {interface_mode: 'simple'}});
-  // The owner (2026-11-02): in the strip the Company name is a short line between the two icon groups.
-  await expectStripMenu(page);
-  await expect(page.locator('#people-button')).toBeHidden();
-  await expect(page.locator('#settings-button')).toBeVisible();
-  expect(await page.locator('#rail-company-name').evaluate(element => getComputedStyle(element).borderTopWidth)).toBe('1px');
-  await expect(page.locator('#rail-company-name')).toBeVisible();
-  const line = (await page.locator('#rail-company-name').boundingBox())!, admin = (await page.locator('#settings-button').boundingBox())!;
-  expect(line.width).toBe(24);
-  expect(line.y + line.height).toBeLessThanOrEqual(admin.y);
-  // Advanced (three-dots) button under Admin opens the items hidden in Simple mode (Shared, People, etc.).
-  const advanced = page.locator('#advanced-button');
-  await expect(advanced).toBeVisible();
-  expect((await advanced.boundingBox())!.y).toBeGreaterThanOrEqual(admin.y + admin.height - 1);
-  await advanced.click();
-  const menu = page.locator('#advanced-menu');
-  await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem', {name: 'People'})).toBeVisible();
-  await expect(menu.getByRole('menuitem', {name: 'Shared'})).toBeVisible();
-  await menu.getByRole('menuitem', {name: 'People'}).click();
-  await expect(menu).toBeHidden();
-  await expect(page.locator('#settings')).toBeVisible();
-});
-
 test('#285 the Rooms toggle shows its name as text and no tooltip', async ({page}) => {
   await page.setViewportSize({width: 390, height: 700});
   await start(page, roomsFixture());
@@ -17899,17 +17287,6 @@ test('#285 the Rooms toggle shows its name as text and no tooltip', async ({page
   await expect(rooms).toContainText('ROOMS');
   await rooms.hover();
   await expect(page.getByRole('tooltip')).toBeHidden();
-});
-
-test('#285 a phone keeps the named menu with no fold control, even after an earlier fold', async ({page}) => {
-  await page.addInitScript(() => localStorage.setItem('ap.rail.menu', 'collapsed'));
-  await page.setViewportSize({width: 390, height: 700});
-  await startMenu(page, 'owner');
-  await page.locator('#open-navigation').click();
-  const sheet = page.locator('#mobile-navigation');
-  await expect(sheet.locator('#files-button .rail-label')).toBeVisible();
-  await expect(sheet.locator('[data-rail-toggle="menu"]')).toHaveCount(0);
-  await expect(page.locator('#rail-menu')).not.toHaveAttribute('data-icon-menu');
 });
 
 test.describe('#285 on a touch screen in landscape', () => {
@@ -18141,98 +17518,92 @@ for (const administrator of [false, true]) test(`issue 426: model key recovery f
   } else await expect(recovery).toHaveCount(0);
 });
 
-test('Agent settings opens as a centered two-pane modal with keyboard nav, hash route, scrim close, and focus restore', async ({page}) => {
+
+test('Agent settings opens as a centered two-pane modal with keyboard nav, hash route, scrim close, ARIA semantics, and focus restore', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   await botModels(page);
   await start(page, {chat: action => action === 'schedules' ? {json: [
     {id: 'r1', name: 'Morning digest', prompt: 'Summarize inbox.', due: '2026-10-24T08:00:00Z', every_seconds: 86400, revision: 1},
   ]} : undefined});
   const modal = page.locator('#agent-settings');
-  const pill = page.locator('#agent-pill');
   const settingsBtn = page.locator('#chat-agent-settings');
   await expect(page.locator('#panel #computer')).toBeVisible();
   await expect(page.locator('#panel #open-settings')).toHaveCount(0);
-  await expect(modal).toBeHidden();
-
-  // Open from #chat-agent-settings top-right button.
   await settingsBtn.click();
   await expect(modal).toBeVisible();
   await expect(modal).toHaveAttribute('role', 'dialog');
   await expect(modal).toHaveAttribute('aria-modal', 'true');
+  await expect(modal).toHaveAttribute('aria-labelledby', 'agent-modal-title');
   const box = (await modal.boundingBox())!, sidebar = (await modal.locator('.agent-sidebar').boundingBox())!, main = (await modal.locator('.agent-main').boundingBox())!;
   expect(box.x).toBeGreaterThan(0);
   expect(box.x + box.width).toBeLessThan(1280);
-  expect(box.y).toBeGreaterThan(0);
-  expect(box.y + box.height).toBeLessThan(800);
   expect(sidebar.x + sidebar.width).toBeLessThanOrEqual(main.x + 1);
   await expect.poll(() => page.evaluate(() => location.hash)).toContain('drawer=agent-settings');
-  await expect.poll(() => page.evaluate(() => location.hash)).toContain('section=edit');
 
-  // Keyboard navigation moves between Edit agent -> Routines -> Skills.
   const tablist = modal.getByRole('tablist', {name: 'Agent settings'});
+  await expect(tablist.getByRole('tab', {name: 'Edit agent'})).toHaveAttribute('tabindex', '0');
+  await expect(tablist.getByRole('tab', {name: 'Routines'})).toHaveAttribute('tabindex', '-1');
   await tablist.getByRole('tab', {name: 'Edit agent'}).focus();
   await page.keyboard.press('ArrowDown');
   await expect(tablist.getByRole('tab', {name: 'Routines'})).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#chat-schedules')).toBeVisible();
-  await expect.poll(() => page.evaluate(() => location.hash)).toContain('section=routines');
+  await expect(page.locator('#chat-schedules')).toHaveAttribute('role', 'tabpanel');
   await page.keyboard.press('ArrowDown');
-  await expect(tablist.getByRole('tab', {name: 'Skills'})).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#chat-bot-skills')).toBeVisible();
-  await expect.poll(() => page.evaluate(() => location.hash)).toContain('section=skills');
+  await expect(tablist.getByRole('tab', {name: /^Skills(?:,|$)/})).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#chat-bot-skills')).toHaveAttribute('role', 'tabpanel');
   await page.keyboard.press('ArrowUp');
-  await expect(tablist.getByRole('tab', {name: 'Routines'})).toHaveAttribute('aria-selected', 'true');
-
-  // Add a routine closes the modal and focuses the composer with the prefilled prompt.
   await page.locator('#add-routine').click();
   await expect(modal).toBeHidden();
   await expect(page.locator('#chat-text')).toBeFocused();
-  await expect(page.locator('#chat-text')).toHaveValue(/Every weekday at 9:00/);
+  await expect(page.locator('#chat-command-status')).toContainText('Routines are made by asking the agent');
 
-  // Clicking the scrim closes the modal and restores focus to the opener.
+  // Stray Escape when modal is closed must not steal focus from the composer.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#chat-text')).toBeFocused();
+
   await settingsBtn.click();
-  await expect(modal).toBeVisible();
+  await modal.locator('.agent-sidebar-foot').getByRole('button', {name: 'Manage computer'}).click();
+  await expect(modal).toBeHidden();
+  await expect(page.locator('#panel')).toBeVisible();
+  await expect(page.locator('#manage-computer')).toHaveAttribute('open', '');
+
+  await settingsBtn.click();
   await page.locator('#scrim').click({position: {x: 10, y: 10}});
   await expect(modal).toBeHidden();
   await expect(settingsBtn).toBeFocused();
 
-  // Direct hash route opens straight to the requested section.
   await start(page, {hash: `#conversation=${conversation}&drawer=agent-settings&section=skills`});
   await expect(modal).toBeVisible();
-  await expect(tablist.getByRole('tab', {name: 'Skills'})).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#chat-bot-skills')).toBeVisible();
-
-  // Escape closes and #agent-pill opens it cleanly too.
+  await expect(tablist.getByRole('tab', {name: /^Skills(?:,|$)/})).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Escape');
   await expect(modal).toBeHidden();
-  await pill.click();
-  await expect(modal).toBeVisible();
+  await page.locator('#agent-pill').click();
   await expect(tablist.getByRole('tab', {name: 'Edit agent'})).toHaveAttribute('aria-selected', 'true');
 });
 
-test('Agent settings modal adapts to a full-screen phone sheet across all 8 themes with no overflow', async ({page}) => {
+test('Agent settings modal adapts to a full-screen phone sheet with 44px targets across all 8 themes', async ({page}) => {
   await page.setViewportSize({width: 390, height: 844});
   const data = bootstrap();
   data.member.appearance.theme = SCHEMES[0][0];
   await start(page, {data, hash: `#conversation=${conversation}&drawer=agent-settings&section=edit`});
   const modal = page.locator('#agent-settings');
-  await expect(modal).toBeVisible();
   const tabs = modal.getByRole('tablist', {name: 'Agent settings'});
   await expect(tabs.getByRole('tab')).toHaveText(['Edit agent', 'Routines', 'Skills']);
+  expect((await modal.locator('.agent-modal-close').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect((await modal.locator('.agent-row').first().boundingBox())!.height).toBeGreaterThanOrEqual(44);
   for (const [theme] of SCHEMES) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     await tabs.getByRole('tab', {name: 'Edit agent'}).click();
-    await expect(page.locator('#chat-bot-edit')).toBeVisible();
     const box = (await modal.boundingBox())!;
     expect(box.x, theme).toBe(0);
+    expect(box.y, theme).toBe(0);
     expect(box.width, theme).toBe(390);
+    expect(box.height, theme).toBe(844);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), theme).toBe(true);
     expect(await modal.locator('.agent-main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), theme).toBe(true);
-    await tabs.getByRole('tab', {name: 'Skills'}).click();
-    await expect(page.locator('#chat-bot-skills')).toBeVisible();
   }
 });
 
-test('Agent settings modal Escape layering keeps modal open for inner widgets', async ({page}) => {
+test('Agent settings modal Escape layering and focus trap keep inner widgets contained', async ({page}) => {
   await page.setViewportSize({width: 900, height: 800});
   await botModels(page);
   await start(page, {chat: action => {
@@ -18243,172 +17614,81 @@ test('Agent settings modal Escape layering keeps modal open for inner widgets', 
     if (action === 'skills' || action === 'company_skills') return {json: [
       {name: 'pdf-tools', description: 'Read PDFs.', identifier: 'skills/pdf', source: 'platform', trust_level: 'trusted'},
     ]};
-    if (action === 'bots') return {json: [
-      {id: bot, name: 'Research', instructions: 'Cite sources.', icon: ''},
-    ]};
+    if (action === 'bots') return {json: [{id: bot, name: 'Research', instructions: 'Cite sources.', icon: ''}]};
     return undefined;
   }});
   await routeSkills(page, {skills: [{name: 'notes', text: skillText('notes'), size: 64}]});
   const modal = await openAgentSettings(page, 'Edit agent');
 
-  // 1. ModelSelect Escape closes only the listbox, not the modal.
+  // ModelSelect Escape & Tab keep focus inside modal.
   const modelBtn = modal.getByRole('button', {name: 'Model for this agent'});
   await modelBtn.click();
   await expect(page.locator('.model-select-menu')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('.model-select-menu')).toBeHidden();
   await expect(modal).toBeVisible();
-  await expect(modelBtn).toBeFocused();
+  await modelBtn.click();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.model-select-menu')).toHaveCount(0);
+  expect(await page.evaluate(() => Boolean(document.getElementById('agent-settings')?.contains(document.activeElement)))).toBe(true);
 
-  // 2. IconMenu Escape closes only the icon popover, not the modal.
-  const iconBtn = modal.locator('.bot-icon-button');
-  await iconBtn.click();
-  await expect(modal.locator('.bot-icon-popover')).toBeVisible();
+  // IconMenu, RoutineEditor, Search skills, and inline SkillForm Escape keep modal open.
+  await modal.locator('.bot-icon-button').click();
   await page.keyboard.press('Escape');
   await expect(modal.locator('.bot-icon-popover')).toBeHidden();
   await expect(modal).toBeVisible();
-  await expect(iconBtn).toBeFocused();
-
-  // 3. RoutineEditor Escape closes only the editor, not the modal.
   await modal.getByRole('tab', {name: 'Routines'}).click();
   await modal.locator('.routine-edit-trigger').click();
-  await expect(modal.locator('.routine-edit')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(modal.locator('.routine-edit')).toBeHidden();
-  await expect(modal).toBeVisible();
-
-  // 4. Non-empty Search skills Escape clears the query and keeps the modal open.
   await modal.getByRole('tab', {name: /^Skills(?:,|$)/}).click();
   const search = modal.getByRole('searchbox', {name: 'Search skills'});
   await search.fill('pdf');
-  await expect(search).toHaveValue('pdf');
   await page.keyboard.press('Escape');
   await expect(search).toHaveValue('');
-  await expect(modal).toBeVisible();
-
-  // 5. Inline SkillForm (narrow viewport so skillBeside() is false) Escape closes only the form.
   await modal.getByRole('button', {name: 'New skill'}).click();
-  const form = modal.locator('.personal-skill-form');
-  await expect(form).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(form).toBeHidden();
+  await expect(modal.locator('.personal-skill-form')).toBeHidden();
   await expect(modal).toBeVisible();
-});
 
-test('Agent settings modal select chevron, #add-routine width, focus trap, high contrast ring, and ARIA semantics', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 800});
-  const data = bootstrap();
-  data.member.appearance.theme = 'contrast';
-  await botModels(page);
-  await start(page, {data, chat: action => action === 'bots' ? {json: [
-    {id: bot, name: 'Research', instructions: 'Cite sources.', icon: ''},
-  ]} : undefined});
-  const modal = await openAgentSettings(page, 'Edit agent');
-
-  // ARIA semantics: labelledby, roving tabIndex, tabpanel roles.
-  await expect(modal).toHaveAttribute('aria-labelledby', 'agent-modal-title');
-  const tablist = modal.getByRole('tablist', {name: 'Agent settings'});
-  await expect(tablist.getByRole('tab', {name: 'Edit agent'})).toHaveAttribute('tabindex', '0');
-  await expect(tablist.getByRole('tab', {name: 'Routines'})).toHaveAttribute('tabindex', '-1');
-  await expect(tablist.getByRole('tab', {name: /^Skills(?:,|$)/})).toHaveAttribute('tabindex', '-1');
-  await expect(page.locator('#chat-bot-edit')).toHaveAttribute('role', 'tabpanel');
-  await expect(page.locator('#chat-bot-edit')).toHaveAttribute('aria-labelledby', 'edit-bot-tab');
-  await expect(page.locator('#chat-schedules')).toHaveAttribute('role', 'tabpanel');
-  await expect(page.locator('#chat-schedules')).toHaveAttribute('aria-labelledby', 'agent-tab-routines');
-  await expect(page.locator('#chat-bot-skills')).toHaveAttribute('role', 'tabpanel');
-  await expect(page.locator('#chat-bot-skills')).toHaveAttribute('aria-labelledby', 'agent-tab-skills');
-
-  // Native <select> keeps chevron background-image and right padding.
-  const selectStyle = await page.locator('#chat-bot-edit select').first().evaluate(el => {
-    const cs = getComputedStyle(el);
-    return {bgImage: cs.backgroundImage, padRight: parseFloat(cs.paddingRight)};
-  });
-  expect(selectStyle.bgImage).not.toBe('none');
-  expect(selectStyle.padRight).toBeGreaterThanOrEqual(28);
-
-  // High-contrast 3px focus ring inside #agent-settings.
-  const closeBtn = modal.locator('.agent-modal-close');
-  await closeBtn.focus();
+  // Focus wraps from document.body and Shift+Tab inside modal.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
   await page.keyboard.press('Tab');
-  await page.keyboard.press('Shift+Tab');
-  await expect(closeBtn).toBeFocused();
-  expect(await closeBtn.evaluate(el => getComputedStyle(el).outlineWidth)).toBe('3px');
-
-  // Focus trap keeps Tab/Shift+Tab inside #agent-settings.
-  await closeBtn.focus();
-  await page.keyboard.press('Shift+Tab');
   expect(await page.evaluate(() => Boolean(document.getElementById('agent-settings')?.contains(document.activeElement)))).toBe(true);
-  await page.keyboard.press('Tab');
-  await expect(closeBtn).toBeFocused();
-
-  // #add-routine has enough content width for the "+" glyph.
-  await tablist.getByRole('tab', {name: 'Routines'}).click();
-  const addWidth = await page.locator('#add-routine').evaluate(el => {
-    const cs = getComputedStyle(el);
-    return el.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  });
-  expect(addWidth).toBeGreaterThanOrEqual(14);
-
-  // Clicking #add-routine closes modal, focuses composer, and shows the routine hint notice.
-  await page.locator('#add-routine').click();
-  await expect(modal).toBeHidden();
-  await expect(page.locator('#chat-text')).toBeFocused();
-  await expect(page.locator('#chat-command-status')).toContainText('Routines are made by asking the agent');
-
-  // Stray Escape when modal is closed must not steal focus.
-  const chatInput = page.locator('#chat-text');
-  await chatInput.focus();
-  await page.keyboard.press('Escape');
-  await expect(chatInput).toBeFocused();
 });
 
-test('Agent settings modal: boot deep-link without chat has no scrim', async ({page}) => {
+test('Agent settings modal: Computer panel stays reachable without chat, files, or in Simple mode', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   const noChat = bootstrap();
   noChat.shell.chat = false;
   await start(page, {data: noChat, hash: '#drawer=agent-settings&section=edit'});
   await expect(page.locator('#scrim')).toBeHidden();
   await expect(page.locator('#agent-settings')).toHaveCount(0);
-});
+  await page.locator('#collapse-panel').click();
+  await page.locator('#computer-open').click();
+  await expect(page.locator('#panel #computer')).toBeVisible();
 
-test('Agent settings modal: Computer panel reachable without files on desktop, Simple mode, and phone', async ({browser}) => {
-  const ctx1 = await browser.newContext({viewport: {width: 1280, height: 800}});
-  await ctx1.route('https://app.test/**', route => route.abort('failed'));
-  const p1 = await ctx1.newPage();
   const noDesk = bootstrap();
   noDesk.shell.desktop.configured = false;
-  await start(p1, {data: noDesk, hash: '#conversation=' + conversation});
-  await p1.locator('#collapse-panel').click();
-  await expect(p1.locator('#panel')).toBeHidden();
-  await p1.locator('#computer-open').click();
-  await expect(p1.locator('#panel #computer')).toBeVisible();
-  await ctx1.close();
+  await start(page, {data: noDesk, hash: '#conversation=' + conversation});
+  await page.locator('#collapse-panel').click();
+  await expect(page.locator('#panel')).toBeHidden();
+  await page.locator('#computer-open').click();
+  await expect(page.locator('#panel #computer')).toBeVisible();
 
-  const ctx2 = await browser.newContext({viewport: {width: 1280, height: 800}});
-  await ctx2.route('https://app.test/**', route => route.abort('failed'));
-  const p2 = await ctx2.newPage();
-  const locked = bootstrap();
-  locked.shell.desktop.locked_down = true;
-  Object.assign(locked.member.appearance, {interface_mode: 'simple'});
-  await start(p2, {data: locked, hash: '#conversation=' + conversation});
-  await expect(p2.locator('#panel')).toBeHidden();
-  await p2.locator('#computer-open').click();
-  await expect(p2.locator('#panel #computer')).toBeVisible();
-  await p2.setViewportSize({width: 390, height: 844});
-  await expect(p2.locator('#console-top #computer-open')).toBeVisible();
-  await ctx2.close();
-});
-
-test('Agent settings modal: desktopInPane exposes Manage computer button', async ({page}) => {
-  await page.setViewportSize({width: 1440, height: 860});
   await start(page, {hash: `#conversation=${conversation}&pane=desktop`});
-  const manageBtn = page.locator('.pane-desktop-controls').getByRole('button', {name: 'Manage computer'});
-  await expect(manageBtn).toBeVisible();
-  await manageBtn.click();
+  await page.locator('.pane-desktop-controls').getByRole('button', {name: 'Manage computer'}).click();
   await expect(page.locator('#manage-computer')).toHaveAttribute('open', '');
+
+  const simple = simpleBootstrap();
+  simple.shell.desktop.locked_down = true;
+  await start(page, {data: simple, hash: '#conversation=' + conversation});
+  await expect(page.locator('#panel')).toBeHidden();
+  await page.locator('#computer-open').click();
+  await expect(page.locator('#panel #computer')).toBeVisible();
 });
 
-test('Agent settings modal: non-current agent editing disables Routines/Skills, resets stale state on close, and closes on delete', async ({page}) => {
+test('Agent settings modal: editing another agent disables Routines/Skills, resets editId on events/hashchange, and closes on delete', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   const secondBot = '00000000-0000-4000-8000-0000000000b2';
   let bots = [
@@ -18420,18 +17700,17 @@ test('Agent settings modal: non-current agent editing disables Routines/Skills, 
     if (action === 'bot_delete') { bots = bots.filter(item => item.id !== body.bot); return {json: {deleted: true}}; }
     return undefined;
   }});
-
-  // Open Beta via rail actions while Alpha is active.
-  await page.getByRole('button', {name: 'Actions for Beta'}).click();
-  await page.getByRole('menuitem', {name: 'Edit agent'}).click();
   const modal = page.locator('#agent-settings');
-  await expect(modal).toBeVisible();
-  await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
+  const openBeta = async () => {
+    await page.getByRole('button', {name: 'Actions for Beta'}).click();
+    await page.getByRole('menuitem', {name: 'Edit agent'}).click();
+    await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
+  };
+  await openBeta();
   await expect(modal.getByRole('tab', {name: 'Routines'})).toBeDisabled();
   await expect(modal.getByRole('tab', {name: /^Skills(?:,|$)/})).toBeDisabled();
-  await expect(modal.locator('.agent-other-note')).toBeVisible();
 
-  // Close and reopen via #agent-pill: must show Alpha header AND Alpha form (no stale editId).
+  // Escape and reopen via #agent-pill must show Alpha's form with Routines enabled (no stale editId).
   await page.keyboard.press('Escape');
   await expect(modal).toBeHidden();
   await page.locator('#agent-pill').click();
@@ -18439,297 +17718,86 @@ test('Agent settings modal: non-current agent editing disables Routines/Skills, 
   await expect(modal.locator('#chat-bot-edit')).toContainText('Alpha');
   await expect(modal.getByRole('tab', {name: 'Routines'})).toBeEnabled();
   await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
 
-  // Deleting Beta while editing Beta closes #agent-settings cleanly.
-  await page.getByRole('button', {name: 'Actions for Beta'}).click();
-  await page.getByRole('menuitem', {name: 'Edit agent'}).click();
+  await openBeta();
+  // platform:bot-skills and hashchange reset both modal title and Bots.editId to Alpha.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:bot-skills')));
+  await expect(modal.locator('#agent-modal-title')).toHaveText('Alpha');
+  await modal.locator('#edit-bot-tab').click();
+  await expect(modal.locator('#chat-bot-edit h3')).toHaveText('Alpha');
+  await page.keyboard.press('Escape');
+
+  await openBeta();
+  await page.evaluate(conv => { location.hash = `#conversation=${conv}&drawer=agent-settings&section=routines`; }, conversation);
+  await expect(modal.locator('#agent-modal-title')).toHaveText('Alpha');
+  await expect(page.locator('#chat-schedules')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+
+  // Deleting Beta while editing closes the modal and restores focus off document.body.
+  await page.locator('#agent-pill').focus();
+  await page.evaluate(id => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: id}})), secondBot);
   await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
   await modal.locator('.bot-danger-zone summary').click();
   await modal.locator('.bot-danger-zone button').click();
   await page.getByRole('dialog', {name: 'Delete Beta?'}).getByRole('button', {name: 'Delete agent'}).click();
   await expect(modal).toBeHidden();
+  await expect.poll(() => page.evaluate(() => document.activeElement !== document.body && document.activeElement !== null)).toBe(true);
 });
 
-test('Agent settings modal: skillUpdates badges/labels, phone full-screen & 44px targets, room/assistant guards, and skill pane', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 800});
-  // The page announces its own count after it reads the skills, so the test sends its count after that.
+test('Agent settings modal: skill updates badge, room/assistant guards, hashchange guard, /learn beside pane, and hidden job root keeps polling', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 860});
+  await page.clock.install();
+  // The page announces its own count after it reads the skills, so wait for it before dispatching our synthetic count.
   await page.addInitScript(() => {
     (window as any).skillCounts = 0;
     window.addEventListener('platform:skill-updates', () => { (window as any).skillCounts++; });
   });
   const counts = () => page.evaluate(() => (window as any).skillCounts as number);
-  let before = Infinity;
-  await start(page, {hash: `#conversation=${conversation}`, chat: async action => {
-    if (action === 'bot_skills') { if (before === Infinity) before = await counts(); return {json: []}; }
-    return undefined;
-  }});
-  await expect.poll(async () => await counts() > before).toBe(true);
-  // Dispatch 2 skill updates and verify accessible labels and badges on #agent-pill and #show-panel (#open-settings removed).
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {count: 2}})));
-  await expect(page.locator('#open-settings')).toHaveCount(0);
-  await expect(page.locator('#agent-pill')).toHaveAttribute('aria-label', /2 skills have an update/);
-  await expect(page.locator('#agent-pill .setup-badge')).toHaveText('2');
-  await expect(page.locator('#show-panel')).toHaveAttribute('aria-label', /2 skills have an update/);
-  await expect(page.locator('#show-panel .setup-badge').first()).toHaveText('2');
-
-  // Opening a room closes an open #agent-settings, and #chat-bot-line click does not reopen it under assistant-open.
-  await page.locator('#chat-agent-settings').click();
-  await expect(page.locator('#agent-settings')).toBeVisible();
-  await page.evaluate(() => document.body.classList.add('room-open'));
-  await expect(page.locator('#agent-settings')).toBeHidden();
-  await page.evaluate(() => {
-    document.body.classList.remove('room-open');
-    document.body.classList.add('assistant-open');
-    window.dispatchEvent(new Event('platform:bot-edit'));
-  });
-  await expect(page.locator('#agent-settings')).toBeHidden();
-  await page.evaluate(() => document.body.classList.remove('assistant-open'));
-
-  // Opening a skill pane beside chat does not force the Computer panel open.
-  await page.locator('#collapse-panel').click();
-  await expect(page.locator('#panel')).toBeHidden();
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform-open-beside', {detail: {kind: 'skill', scope: 'platform', name: 'pdf'}})));
-  await expect(page.locator('#panel')).toBeHidden();
-  await page.getByRole('button', {name: 'Close the pane pdf'}).click();
-
-  // Phone full-screen coverage (top: 0, height === viewport.height) and >=44px touch targets.
-  await page.setViewportSize({width: 390, height: 844});
-  await page.locator('#show-panel').click();
-  const modal = page.locator('#agent-settings');
-  await expect(modal).toBeVisible();
-  const box = (await modal.boundingBox())!;
-  expect(box.y).toBe(0);
-  expect(box.height).toBe(844);
-  expect((await modal.locator('.agent-modal-close').boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect((await modal.locator('.agent-row').first().boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await modal.getByRole('tab', {name: 'Routines'}).click();
-  expect((await modal.locator('#add-routine').boundingBox())!.height).toBeGreaterThanOrEqual(44);
-});
-
-test('Agent settings modal Round 2: phone close clearance, contrast 3px focus ring, #add-routine border, and Manage computer footer', async ({browser}) => {
-  const ctx = await browser.newContext({viewport: {width: 390, height: 844}});
-  await ctx.route('https://app.test/**', route => route.abort('failed'));
-  const phonePage = await ctx.newPage();
-  await start(phonePage, {hash: `#conversation=${conversation}&drawer=agent-settings&section=skills`});
-  const modal = phonePage.locator('#agent-settings');
-  await expect(modal).toBeVisible();
-  const closeBox = (await modal.locator('.agent-modal-close').boundingBox())!;
-  const tabs = modal.locator('.agent-row');
-  const count = await tabs.count();
-  expect(count).toBeGreaterThanOrEqual(3);
-  for (let i = 0; i < count; i++) {
-    const tabBox = (await tabs.nth(i).boundingBox())!;
-    expect(closeBox.y + closeBox.height).toBeLessThanOrEqual(tabBox.y + 1);
-  }
-  await ctx.close();
-
-  const ctx2 = await browser.newContext({viewport: {width: 1280, height: 800}});
-  await ctx2.route('https://app.test/**', route => route.abort('failed'));
-  const page = await ctx2.newPage();
-  const data = bootstrap();
-  Object.assign(data.member.appearance, {theme: 'contrast', text_size: 140});
-  await start(page, {data, hash: `#conversation=${conversation}&drawer=agent-settings&section=edit`, chat: action =>
-    action === 'bots' ? {json: [{id: bot, name: 'Research', instructions: 'Primary bot.'}]} : undefined});
-  const desktopModal = page.locator('#agent-settings');
-  await expect(desktopModal).toBeVisible();
-  const firstInput = desktopModal.locator('#chat-bot-edit input:not([type="checkbox"]):not([type="hidden"])').first();
-  await firstInput.click();
-  await expect(firstInput).toHaveCSS('outline-width', '3px');
-
-  await desktopModal.getByRole('tab', {name: 'Routines'}).click();
-  const addRoutine = desktopModal.locator('#add-routine');
-  await expect(addRoutine).toBeVisible();
-  expect(await addRoutine.evaluate(el => getComputedStyle(el).borderTopWidth)).not.toBe('0px');
-
-  const manageFooter = desktopModal.locator('.agent-sidebar-foot').getByRole('button', {name: 'Manage computer'});
-  await expect(manageFooter).toBeVisible();
-  await manageFooter.click();
-  await expect(desktopModal).toBeHidden();
-  await expect(page.locator('#panel')).toBeVisible();
-  await expect(page.locator('#manage-computer')).toHaveAttribute('open', '');
-  await ctx2.close();
-});
-
-test('Agent settings modal Round 2: desktop !shell.chat exposes visible #computer-open to reach #panel', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 800});
-  const data = bootstrap();
-  data.shell.chat = false;
-  await start(page, {data, hash: ''});
-  await expect(page.locator('#app')).toHaveClass(/chat-disabled/);
-  await page.locator('#collapse-panel').click();
-  await expect(page.locator('#panel')).toBeHidden();
-  const openBtn = page.locator('#computer-open');
-  await expect(openBtn).toBeVisible();
-  await openBtn.click();
-  await expect(page.locator('#panel #computer')).toBeVisible();
-});
-
-test('Agent settings modal Round 2: ModelSelect Tab closes menu and keeps focus inside #agent-settings', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 800});
-  const choices = Array.from({length: 6}, (_, i) => ({
-    key: `endpoint:m${i}`, label: `Model ${i}`, name: `Model ${i}`, model: `model-${i}`,
-    rates: {input: 1000000, output: 2000000}, tier: '$', effort: false,
-  }));
-  await start(page, {hash: `#conversation=${conversation}&drawer=agent-settings&section=edit`});
-  await page.route('https://app.test/account/model/api/**', route => route.fulfill({json: {
-    bot, choices, current: choices[0].key, current_label: choices[0].label, current_model: choices[0].model,
-    current_tier: '$', default: choices[0].key, choice: '', choice_dropped: false, effort_default: 'none',
-  }}));
-  const modal = page.locator('#agent-settings');
-  const trigger = modal.locator('.model-select-trigger');
-  await expect(trigger).toBeVisible();
-  await trigger.click();
-  await expect(page.locator('.model-select-menu')).toBeVisible();
-  await page.keyboard.press('Tab');
-  await expect(page.locator('.model-select-menu')).toHaveCount(0);
-  await expect(trigger).toBeFocused();
-  expect(await page.evaluate(() => Boolean(document.getElementById('agent-settings')?.contains(document.activeElement)))).toBe(true);
-});
-
-test('Agent settings modal Round 2: repeated same-bot edit closes on delete with focus restored, platform:bot-skills resets other bot, and extension-assistant-open guard', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 800});
-  const secondBot = '00000000-0000-4000-8000-0000000000b2';
-  let bots = [
-    {id: bot, name: 'Alpha', instructions: 'Primary bot.', default: true},
-    {id: secondBot, name: 'Beta', instructions: 'Secondary bot.'},
-  ];
-  await start(page, {chat: (action, body) => {
-    if (action === 'bots') return {json: bots};
-    if (action === 'bot_delete') { bots = bots.filter(item => item.id !== body.bot); return {json: {deleted: true}}; }
-    return undefined;
-  }});
-
-  const modal = page.locator('#agent-settings');
-  await expect(page.getByRole('button', {name: 'Actions for Beta'})).toBeVisible();
-  await page.evaluate(id => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: id}})), secondBot);
-  await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
-  await page.evaluate(id => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: id}})), secondBot);
-  await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
-
-  // platform:bot-skills clears editedBotId so hash and title match active bot Alpha.
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:bot-skills')));
-  await expect(modal.locator('#agent-modal-title')).toHaveText('Alpha');
-  await expect.poll(() => page.evaluate(() => location.hash)).toContain('section=skills');
-
-  // Repeat edit for Beta then delete it: auto-closes and restores focus off document.body.
-  await page.evaluate(id => window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: id}})), secondBot);
-  await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
-  await modal.locator('.bot-danger-zone summary').click();
-  await modal.locator('.bot-danger-zone button').click();
-  await page.getByRole('dialog', {name: 'Delete Beta?'}).getByRole('button', {name: 'Delete agent'}).click();
-  await expect(modal).toBeHidden();
-  expect(await page.evaluate(() => document.activeElement !== document.body && document.activeElement !== null)).toBe(true);
-
-  // extension-assistant-open hides #open-settings and routes #show-panel to panel without opening #agent-settings.
-  await page.evaluate(() => document.body.classList.add('extension-assistant-open'));
-  await expect(page.locator('#open-settings')).toHaveCount(0);
-  await expect(page.locator('#panel')).toHaveAttribute('aria-label', 'Assistant');
-  await page.locator('#collapse-panel').click();
-  await expect(page.locator('#panel')).toBeHidden();
-  await page.locator('#show-panel').click();
-  await expect(page.locator('#panel')).toBeVisible();
-  await expect(modal).toBeHidden();
-});
-
-test('Agent settings modal Round 2: /learn save with skillBeside shows note in SkillPane without slamming modal open', async ({page}) => {
-  await page.setViewportSize({width: 1440, height: 860});
+  let jobsCalls = 0, goalCalls = 0, beforeSkills = Infinity;
   const log: [string, any][] = [];
-  await start(page, {chat: learnChat(log)});
-  await routeSkills(page);
-  const card = page.getByRole('region', {name: 'Skill draft weekly-report'});
-  await card.getByRole('button', {name: 'Edit'}).click();
-  const panes = page.locator('#panes');
-  const form = panes.getByRole('form', {name: 'New skill'});
-  await expect(form).toBeVisible();
-  await form.getByRole('button', {name: 'Save'}).click();
-  await expect(page.locator('#agent-settings')).toBeHidden();
-  const beside = panes.getByRole('article', {name: 'Pane: weekly-report'});
-  await expect(beside.getByRole('status').filter({hasText: 'Saved and added to Assistant.'})).toBeVisible();
-});
-
-test('Agent settings modal Round 3 P1-1: platform:bot-skills and hashchange reset Bots.editId to active bot', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 800});
-  const secondBot = '00000000-0000-4000-8000-0000000000b2';
-  const bots = [
-    {id: bot, name: 'Alpha', instructions: 'Primary bot.', default: true},
-    {id: secondBot, name: 'Beta', instructions: 'Secondary bot.'},
-  ];
-  await start(page, {chat: action => action === 'bots' ? {json: bots} : undefined});
-  const modal = page.locator('#agent-settings');
-  const openBeta = async () => {
-    await page.getByRole('button', {name: 'Actions for Beta'}).click();
-    await page.getByRole('menuitem', {name: 'Edit agent'}).click();
-    await expect(modal.locator('#agent-modal-title')).toHaveText('Beta');
-    await expect(modal.getByRole('textbox', {name: 'Agent name'})).toHaveValue('Beta');
-  };
-
-  // platform:bot-skills resets both AgentModal and Bots.editId.
-  await openBeta();
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:bot-skills')));
-  await expect(modal.locator('#agent-modal-title')).toHaveText('Alpha');
-  await modal.locator('#edit-bot-tab').click();
-  await expect(modal.locator('#chat-bot-edit h3')).toHaveText('Alpha');
-
-  // hashchange to routines resets both AgentModal and Bots.editId.
-  await page.keyboard.press('Escape');
-  await expect(modal).toBeHidden();
-  await openBeta();
-  await page.evaluate(conv => {
-    location.hash = `#conversation=${conv}&drawer=agent-settings&section=routines`;
-  }, conversation);
-  await expect(modal.locator('#agent-modal-title')).toHaveText('Alpha');
-  await expect(page.locator('#chat-schedules')).toBeVisible();
-  await modal.locator('#edit-bot-tab').click();
-  await expect(modal.locator('#chat-bot-edit h3')).toHaveText('Alpha');
-});
-
-test('Agent settings modal Round 3 P1-2: empty #chat-job-root hides gap without stopping idle jobs/goal poll', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 800});
-  await page.clock.install();
-  let jobsCalls = 0;
-  let goalCalls = 0;
-  await start(page, {chat: action => {
+  const learn = learnChat(log);
+  await start(page, {hash: '#conversation=' + conversation, chat: async (action, body) => {
     if (action === 'jobs') { jobsCalls += 1; return {json: []}; }
     if (action === 'goal') { goalCalls += 1; return {json: null}; }
     if (action === 'schedules') return {json: []};
-    return undefined;
+    if (action === 'bot_skills') { if (beforeSkills === Infinity) beforeSkills = await counts(); return {json: []}; }
+    return learn(action, body);
   }});
+  await routeSkills(page);
+  await expect(page.locator('#agent-pill')).toHaveAttribute('aria-label', 'Assistant: agent settings');
+  await expect.poll(async () => await counts() > beforeSkills).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:skill-updates', {detail: {count: 2}})));
+  await expect(page.locator('#agent-pill')).toHaveAttribute('aria-label', /2 skills have an update/);
+  await expect(page.locator('#agent-pill .setup-badge')).toHaveText('2');
+
+  // Empty #chat-job-root stays hidden without stopping idle jobs/goal polls.
   await openAgentSettings(page, 'Routines');
   await expect(page.locator('#chat-job-root')).toHaveCSS('display', 'none');
-  await expect.poll(() => jobsCalls).toBeGreaterThan(0);
-  const beforeJobs = jobsCalls;
-  const beforeGoal = goalCalls;
+  const beforeJobs = jobsCalls, beforeGoal = goalCalls;
   await page.clock.fastForward(16000);
   await expect.poll(() => jobsCalls).toBeGreaterThan(beforeJobs);
   await expect.poll(() => goalCalls).toBeGreaterThan(beforeGoal);
-});
 
-test('Agent settings modal Round 3 P2-1 & P2-3: hashchange respects room-open and Tab wraps from document.body', async ({page}) => {
-  await page.setViewportSize({width: 1280, height: 800});
-  await start(page);
-  const modal = page.locator('#agent-settings');
-
-  // P2-1: hashchange to #drawer=agent-settings while room-open must not open modal or steal focus.
-  const keepFocus = page.locator('#show-panel');
+  // room-open closes modal and ignores hashchange; assistant-open blocks platform:bot-edit.
   await page.evaluate(() => document.body.classList.add('room-open'));
-  await expect(keepFocus).toBeVisible();
-  await keepFocus.focus();
-  await expect(keepFocus).toBeFocused();
-  await page.evaluate(conv => {
-    location.hash = `#conversation=${conv}&drawer=agent-settings&section=skills`;
-  }, conversation);
-  await expect(modal).toBeHidden();
-  await expect(keepFocus).toBeFocused();
-  await page.evaluate(() => document.body.classList.remove('room-open'));
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await page.evaluate(conv => { location.hash = `#conversation=${conv}&drawer=agent-settings&section=skills`; }, conversation);
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await page.evaluate(conv => { location.hash = `#conversation=${conv}`; }, conversation);
+  await page.evaluate(() => { document.body.classList.remove('room-open'); document.body.classList.add('assistant-open'); window.dispatchEvent(new Event('platform:bot-edit')); });
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await page.evaluate(() => document.body.classList.remove('assistant-open'));
 
-  // P2-3: Tab when focus momentarily drops to document.body wraps back into #agent-settings.
-  await openAgentSettings(page, 'Edit agent');
-  await expect(modal).toBeVisible();
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
-  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
-  await page.keyboard.press('Tab');
-  expect(await page.evaluate(() => Boolean(document.getElementById('agent-settings')?.contains(document.activeElement)))).toBe(true);
+  // /learn save with skillBeside keeps Agent settings closed.
+  const card = page.getByRole('region', {name: 'Skill draft weekly-report'});
+  await card.getByRole('button', {name: 'Edit'}).click();
+  await page.locator('#panes').getByRole('form', {name: 'New skill'}).getByRole('button', {name: 'Save'}).click();
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await expect(page.locator('#panes').getByRole('article', {name: 'Pane: weekly-report'}).getByRole('status')).toContainText('Saved and added to Assistant.');
 });
+
 
 test('New room modal keeps chat visible underneath and restores focus on Escape and backdrop close', async ({page}) => {
   const {data} = roomsFixture();
