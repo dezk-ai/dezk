@@ -1,6 +1,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, mock
 
 from guest.desktop import browser_ready
 
@@ -27,3 +27,10 @@ class BrowserLaunchReadinessTests(TestCase):
                                           ready=ready, sleep=waits.append, launch=launch), 23)
         self.assertEqual(len(waits), 3600)
         self.assertEqual(launches, [(['/synthetic/chrome', '--flag'], {'close_fds': True})])
+
+    def test_closed_egress_remains_a_retryable_probe_failure(self):
+        with mock.patch.object(browser_ready, '_dns_ready', side_effect=TimeoutError):
+            self.assertFalse(browser_ready.fixture_ready())
+        with mock.patch.object(browser_ready, '_dns_ready', return_value=True), \
+                mock.patch.object(browser_ready, '_http_ready', side_effect=ConnectionRefusedError):
+            self.assertFalse(browser_ready.fixture_ready())

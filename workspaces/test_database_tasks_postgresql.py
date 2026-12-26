@@ -11,7 +11,7 @@ from uuid import uuid4
 import psycopg
 from psycopg import sql
 from django.conf import settings
-from django.db import connections, transaction
+from django.db import connections, transaction, OperationalError
 
 from .database_tasks import database_task
 
@@ -97,6 +97,22 @@ class DatabaseTaskPostgreSQLTests(TestCase):
             release.set()
         results = await asyncio.gather(*tasks, return_exceptions=True)
         return results
+
+    def test_original_bare_threads_exhaust_session_reads(self):
+        async def baseline():
+            await self.cohort(asyncio.to_thread)
+            self.wait_count(4)
+            with self.assertRaisesRegex(OperationalError, 'too many connections'):
+                # A new request/thread cannot open its session connection.
+                with ThreadPoolExecutor(max_workers=1) as request_thread:
+                    request_thread.submit(self.session_read).result(timeout=3)
+            barrier = threading.Barrier(3)
+            def close_own():
+                barrier.wait(3)
+                connections.close_all()
+            await asyncio.gather(*(asyncio.to_thread(close_own) for _ in range(3)))
+            self.wait_count(1)
+        asyncio.run(baseline())
 
     def test_owned_tasks_release_on_success_error_and_cancel(self):
         for options in ({}, {'fail': True}, {'cancel': True}):

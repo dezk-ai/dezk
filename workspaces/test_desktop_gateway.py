@@ -893,3 +893,7 @@ class AuthorityOffLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await self.gateway(registry).registry_call('current', {'session_digest': 'a' * 64,
                                                                                       '_revision': 1}))
         to_thread.assert_not_called()
+
+    def test_the_node_registry_is_marked_blocking(self):
+        from .desktop_node_authority import NodeDesktopAuthority
+        self.assertIs(NodeDesktopAuthority.blocking, True)

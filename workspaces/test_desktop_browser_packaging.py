@@ -58,6 +58,15 @@ class DesktopBrowserPackagingTests(TestCase):
         else:
             self.assertEqual((chosen, browser_inputs(REPOSITORY)), (None, []))
         import re
+        # Security and reproducibility guards on the desktop image build script.
+        self.assertRegex(source, r'\bchmod\s+0440\b.*etc/sudoers\.d/')
+        self.assertRegex(source, r'\bvisudo\s+-cf\s+/etc/sudoers\b')
+        self.assertRegex(source, r'test\s+!\s+-e\s+.*usr/lib/chromium/chrome-sandbox')
+        self.assertRegex(source, r'os\.path\.lexists\(.*usr/lib/chromium/chrome-sandbox')
+        self.assertRegex(source, r"'chromium-sandbox'\s+in\s+installed")
+        self.assertRegex(source, r'for\s+program\s+in\s+[^;\n]*/usr/sbin/sshd\b')
+        self.assertRegex(source, r'(?m)^kernel_sha256=[0-9a-f]{64}$')
+        self.assertRegex(source, r'\bSOURCE_DATE_EPOCH=')
         pins = re.findall(r'^ "(\S+\.deb) ([0-9a-f]{64})"$', source, re.M)
         self.assertEqual([name.split('_')[0] for name, _ in pins],
                          ['chromium', 'chromium-common', 'libjpeg62-turbo'])
