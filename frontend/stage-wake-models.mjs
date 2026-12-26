@@ -85,7 +85,9 @@ function loadStamp() {
 
 function saveStamp(stamp) {
   mkdirSync(dirname(STAMP_PATH), {recursive: true});
-  writeFileSync(STAMP_PATH, JSON.stringify(stamp, null, 2) + '\n');
+  const tmp = `${STAMP_PATH}.tmp.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(stamp, null, 2) + '\n');
+  renameSync(tmp, STAMP_PATH);
 }
 
 function resolveCacheDir() {

@@ -1,6 +1,6 @@
 import {defineConfig} from 'vite';
 import {createHash} from 'node:crypto';
-import {copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
+import {copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {stageWakeModels} from './stage-wake-models.mjs';
 
@@ -140,7 +140,10 @@ export default defineConfig(({mode}) => {
           };
           runtimeHashes[name] = hash;
         }
-        writeFileSync(stampPath, JSON.stringify(runtimeStamp, null, 2) + '\n');
+        mkdirSync(CACHE_DIR, {recursive: true});
+        const stampTmp = `${stampPath}.tmp.${process.pid}`;
+        writeFileSync(stampTmp, JSON.stringify(runtimeStamp, null, 2) + '\n');
+        renameSync(stampTmp, stampPath);
         const wakeHashes = await stageWakeModels();
         const combinedHashes: Record<string, string> = {...runtimeHashes, ...wakeHashes};
         const fileHashes: Record<string, string> = {};
