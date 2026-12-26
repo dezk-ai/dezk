@@ -15,7 +15,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "the creator deletes a room for everyone after confirming"
         }
       ]
@@ -27,7 +27,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "a room covers the bot's model and icon, and the next bot shows its own"
         }
       ]
@@ -39,7 +39,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "room posts show a 24-hour time column, \"you\", the bots asked, and day dividers"
         }
       ]
@@ -51,7 +51,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "a room answer shows its sources and facts, and the chips count the agents"
         },
         {
@@ -67,11 +67,11 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "the room folder lists files every member sees, a shared post names its bot, and a file downloads"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "a bot's owner gives it notes and a file for the room, which the room can read"
         }
       ]
@@ -83,7 +83,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "a room routine shows its exact terms to the bot owner, who approves it, and its creator or owner cancels it"
         }
       ]
@@ -95,7 +95,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "a member shares a finished answer to a room after seeing the exact text and who will see it"
         }
       ]
@@ -107,7 +107,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "the last person in a room may delete it but not leave it"
         }
       ]
@@ -119,7 +119,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "a refused room change shows the server reason in view until dismissed"
         }
       ]
