@@ -14,21 +14,21 @@ import {pageReader} from './page-reader';
 import {useMenuFolds, usePhone} from './media-queries';
 import {closeRailList} from './rail-sections';
 
-/* Shape, colour and word together: a filled dot for live, a hollow square for lost or
- * stale. With a conversation stream open it turns stale when no update came for STALE_MS
- * and then says "Reconnecting…" (owner, 2026-10-23). It does not count seconds (product
- * owner, 2026-10-19). Its tooltip says what Live means. The owner (2026-11-05): the live
- * state shows the dot alone; a screen reader still reads the word. */
-export const LIVE_TIP = {live: 'Connected — this page is updating live', stale: 'No update came for a while — reconnecting',
-  lost: 'The server connection is lost — trying to reconnect'};
+/* Exception-only connection indicator: stays silent when healthy (or before any stream starts),
+ * and appears only when the connection is lost ("Offline") or stale ("Reconnecting…"). */
+export const LIVE_TIP = {
+  stale: 'No update came for a while — reconnecting',
+  lost: 'The server connection is lost — trying to reconnect',
+};
 export function LiveIndicator({lost}: {lost: boolean}) {
   const started = useFeedStarted();
   // It renders only when the state turns, and needs no tick before a stream starts or while offline.
   const stale = useClock(at => !lost && started && at - feedAt() >= STALE_MS && !document.hidden, started && !lost);
-  const state = lost ? 'lost' : stale ? 'stale' : 'live';
+  if (!lost && !stale) return null;
+  const state = lost ? 'lost' : 'stale';
   return <span className="live-state" id="live-state" title={LIVE_TIP[state]}>
     <span id="live-indicator" className={'live-indicator ' + state} role="status">
-      <span className="live-mark" aria-hidden="true"></span>{lost ? 'Offline' : stale ? 'Reconnecting…' : <span className="visually-hidden">Live</span>}</span>
+      <span className="live-mark" aria-hidden="true"></span>{lost ? 'Offline' : 'Reconnecting…'}</span>
     {stale && <span id="live-detail" className="live-detail stale visually-hidden">No update came for {STALE_MS / 1000} seconds.</span>}
   </span>;
 }

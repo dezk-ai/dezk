@@ -558,7 +558,7 @@ test('a confirmed server outage shows a page-wide warning and clears after recov
   probeStatus = 200;
   await page.getByRole('button', {name: 'Retry now'}).click();
   await expect(page.locator('#service-disconnected')).toHaveCount(0);
-  await expect(page.locator('#live-indicator')).toHaveText('Live');
+  await expect(page.locator('#live-indicator')).toHaveCount(0);
   await expect(send).toBeEnabled();
   await expect(retry).toBeEnabled();
   await expect(approve).toBeEnabled();
@@ -6659,10 +6659,8 @@ test('ADR 0178 the rail names the company, its footer shows the live state, and 
   await start(page, {});
   const top = page.locator('#console-top');
   await expect(top.locator('#console-company')).toHaveText('Fixture Company');
-  await expect(top.locator('#live-indicator')).toHaveText('Live');
-  // The owner (2026-11-05): the footer has no clock, and the live state shows the dot with no visible word.
-  await expect(top.locator('#live-indicator .live-mark')).toBeVisible();
-  expect(await top.locator('#live-indicator .visually-hidden').evaluate(node => node.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
+  // Exception-only: healthy state stays silent with no live dot or word.
+  await expect(top.locator('#live-indicator')).toHaveCount(0);
   await expect(top.locator('time')).toHaveCount(0);
   await expect(top.locator('#account-button')).toBeVisible();
   // The owner (2026-11-03): no top bar; the footer holds the foot of the rail, and Go to is a ⌕ in the icon strip.
@@ -6824,12 +6822,11 @@ test('#188 the rail puts My Work first and its footer shows LIVE without a count
   expect(await rail.evaluate(element => getComputedStyle(element).borderRightWidth)).toBe('1px');
 
   const live = page.locator('#live-indicator'), detail = page.locator('#live-detail');
-  // The product owner (2026-10-19): no seconds counter beside LIVE.
-  await expect(live).toHaveText('Live');
-  await expect(page.locator('#live-state')).toHaveAttribute('title', 'Connected — this page is updating live');
+  // Exception-only: healthy state shows no indicator or detail.
+  await expect(live).toHaveCount(0);
   await expect(detail).toHaveCount(0);
   await page.clock.runFor(9_900);
-  await expect(live).toHaveText('Live');
+  await expect(live).toHaveCount(0);
   await page.clock.runFor(200);
   await expect(live).toHaveText('Reconnecting…');
   await expect(live).not.toContainText(/stale/i);
@@ -6928,7 +6925,7 @@ test('ADR 0178 test 26: every animation is absent under prefers-reduced-motion',
   await start(page, {hash: '#conversation=' + conversation,
     chat: action => action === 'history_page' ? {json: {turns: stateTurns(), next_before: null}} : undefined});
   await expect(page.locator('.run-status-dot')).toHaveCount(1);
-  await expect(page.locator('#live-indicator')).toHaveText('Live');
+  await expect(page.locator('#live-indicator')).toHaveCount(0);
   const moving = await page.evaluate(() => ({
     animations: document.getAnimations().length,
     named: [...document.querySelectorAll('*')].filter(element => getComputedStyle(element).animationName !== 'none').map(element => element.className),
@@ -17230,8 +17227,6 @@ test('the computer chip shows its icon in every state and pulses its dot only wh
   await expect(chip).toHaveAttribute('data-state', 'on');
   await expect(dot).toHaveClass(/pulse/);
   expect(await motion()).toBe('computer-chip-ring');
-  // The LIVE mark pulses on the same 1.6 s beat.
-  expect(await page.locator('#live-indicator .live-mark').evaluate(node => getComputedStyle(node).animationDuration)).toBe('1.6s');
   expect(await dot.evaluate(node => getComputedStyle(node).animationDuration)).toBe('1.6s');
   await page.emulateMedia({reducedMotion: 'reduce'});
   expect(await motion()).toBe('none');
@@ -17257,15 +17252,21 @@ test('the computer chip shows its icon in every state and pulses its dot only wh
   await expect(chip.locator('.computer-chip-icon svg')).toBeVisible();
   await expect(dot).not.toHaveClass(/pulse/);
   expect(await motion()).toBe('none');
-  // The owner (2026-11-03): the chip rides in the agent float: the LIVE mark's type and capitals, no border box,
+  // The owner (2026-11-03): the chip rides in the agent float: monospace uppercase, no border box,
   // and centred on the agent's name.
   const look = await page.evaluate(() => {
-    const pick = (node: Element) => { const css = getComputedStyle(node); return [css.fontFamily, css.textTransform]; };
-    const chip = document.getElementById('computer-chip')!, live = document.getElementById('live-indicator')!, pill = document.getElementById('agent-pill')!;
+    const chip = document.getElementById('computer-chip')!, pill = document.getElementById('agent-pill')!;
+    const chipStyle = getComputedStyle(chip);
+    const monoProbe = document.createElement('span');
+    monoProbe.style.fontFamily = 'var(--mono)';
+    document.body.append(monoProbe);
+    const mono = getComputedStyle(monoProbe).fontFamily;
+    monoProbe.remove();
     const middle = (node: Element) => { const box = node.getBoundingClientRect(); return box.top + box.height / 2; };
-    return {chip: pick(chip), live: pick(live), border: getComputedStyle(chip).borderTopWidth, offset: Math.abs(middle(chip) - middle(pill))};
+    return {font: chipStyle.fontFamily, mono, transform: chipStyle.textTransform, border: chipStyle.borderTopWidth, offset: Math.abs(middle(chip) - middle(pill))};
   });
-  expect(look.chip).toEqual(look.live);
+  expect(look.font).toBe(look.mono);
+  expect(look.transform).toBe('uppercase');
   expect(look.border).toBe('0px');
   expect(look.offset).toBeLessThanOrEqual(1);
 });
@@ -17280,20 +17281,26 @@ test('the computer chip and the live indicator keep their contrast in every them
       return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
     const ratio = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
     const chip = document.getElementById('computer-chip')!, text = chip.querySelector('.computer-chip-text')!;
-    const top = document.getElementById('console-top')!, live = document.getElementById('live-indicator')!;
+    const top = document.getElementById('console-top')!;
+    const liveProbe = document.createElement('span');
+    top.append(liveProbe);
     const out: [string, string, number, number][] = [];
-    for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
-      document.documentElement.dataset.theme = theme;
-      const background = getComputedStyle(top).backgroundColor;
-      for (const kind of ['on', 'starting', 'off', 'unavailable', 'checking']) {
-        chip.className = 'computer-chip ' + kind;
-        out.push([theme, kind, ratio(getComputedStyle(text).color, background), ratio(getComputedStyle(chip).color, background)]);
+    try {
+      for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
+        document.documentElement.dataset.theme = theme;
+        const background = getComputedStyle(top).backgroundColor;
+        for (const kind of ['on', 'starting', 'off', 'unavailable', 'checking']) {
+          chip.className = 'computer-chip ' + kind;
+          out.push([theme, kind, ratio(getComputedStyle(text).color, background), ratio(getComputedStyle(chip).color, background)]);
+        }
+        for (const kind of ['stale', 'lost']) {
+          liveProbe.className = 'live-indicator ' + kind;
+          const color = getComputedStyle(liveProbe).color;
+          out.push([theme, 'indicator ' + kind, ratio(color, background), ratio(color, background)]);
+        }
       }
-      for (const kind of ['live', 'stale']) {
-        live.className = 'live-indicator ' + kind;
-        const color = getComputedStyle(live).color;
-        out.push([theme, 'indicator ' + kind, ratio(color, background), ratio(color, background)]);
-      }
+    } finally {
+      liveProbe.remove();
     }
     return out;
   });
@@ -17313,12 +17320,11 @@ test('the live indicator explains Live in a tooltip and shows Reconnecting… be
   await start(page, {files: true, hash: '#conversation=' + conversation,
     chat: stream.chat});
   await stream.waitForFrame(page);
-  await expect(page.locator('#live-indicator')).toHaveText('Live');
-  await expect(page.locator('#live-state')).toHaveAttribute('title', 'Connected — this page is updating live');
+  await expect(page.locator('#live-indicator')).toHaveCount(0);
   await expect(page.locator('#computer-chip')).toHaveAttribute('data-state', 'on');
   await chipShot(page, 'live-tooltip');
   await page.clock.runFor(9_900);
-  await expect(page.locator('#live-indicator')).toHaveText('Live');
+  await expect(page.locator('#live-indicator')).toHaveCount(0);
   await page.clock.runFor(200);
   await expect(page.locator('#live-indicator')).toHaveText('Reconnecting…');
   await expect(page.locator('#live-state')).toHaveAttribute('title', 'No update came for a while — reconnecting');

@@ -466,7 +466,7 @@ html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [dat
 }
 /* Filled buttons take the theme's button text. The rule weighs no more than a bare element, so a
    component that sets its own color (a transparent tab, pill or link-style button) keeps it. */
-:where(html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .recent-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"])) {
+:where(html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"])) {
   color: var(--appearance-button-text);
 }
 html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:not(.danger),
@@ -484,7 +484,6 @@ html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [dat
 html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .chip:hover,
 html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .rail-link:hover,
 html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item:hover,
-html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .recent-item:hover,
 html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .group-item:hover,
 html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .tab:hover {
   background: var(--appearance-hover);
@@ -493,7 +492,6 @@ html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [dat
   background: color-mix(in srgb, var(--danger) 12%, var(--appearance-surface));
 }
 html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .bot-item.active,
-html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .recent-item.active,
 html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .group-item.active {
   background: var(--appearance-selected);
 }
@@ -631,8 +629,6 @@ pre, kbd, samp { font-family: var(--mono); }
 .text-preview { margin: 4px 0 12px; padding: 12px; border: 1px solid var(--line); background: var(--surface); overflow-wrap: anywhere; }
 .text-preview p { margin: 0 0 6px; line-height: 1.45; }
 .text-preview code { font-size: 0.85em; }
-.appearance-save-row { position: sticky; top: 0; z-index: 2; padding: 4px 0 8px; background: var(--panel); }
-.appearance-save-row .appearance-save { min-height: 44px; }
 
 @media (min-width: 701px) {
   /* GUI sweep: rooms keep their name in a tooltip; the bottom links stay in view. */
@@ -657,7 +653,7 @@ pre, kbd, samp { font-family: var(--mono); }
   .app > .rail .bot-item.active { background: var(--surface); border-left-color: var(--run); font-weight: 600; }
   .app > .rail .bot-item .bot-name { font-size: 0.8125rem; }
   .app > .rail .bot-item .bot-tag { padding: 0; border: 0; background: none; color: var(--muted); font-size: 0.6875rem; font-weight: 400; }
-  .app > .rail .bot-preview, .app > .rail .bot-when { display: none; }
+  .app > .rail .bot-preview { display: none; }
   .app > .rail .bot-avatar-shell { display: none; }
   .app > .rail .bot-state-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--text); }
   .app > .rail .bot-state-dot.running { background: var(--run); border-color: var(--run); }
@@ -671,8 +667,6 @@ pre, kbd, samp { font-family: var(--mono); }
   /* The Computer card fills the right panel and scrolls inside it. */
   .app > .panel > #computer { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; margin-top: -8px; padding: 0 10px 10px; border: 1px solid var(--line); border-top: 0; background: var(--panel); }
   .app > .panel > #computer .screen:has(#desktop-frame[hidden]):not(.expanded):not(.in-pane) { cursor: default; }
-  .app > .panel > #computer .screen:has(#desktop-frame[hidden]) .monitor { display: none; }
-  .app > .panel > #computer .screen:has(#desktop-frame[hidden]) .desktop-placeholder { position: static; padding: 10px; text-align: left; }
   .app > .panel > .panel-view-switch { position: static; margin: 0; padding: 0; gap: 0; grid-template-columns: repeat(3, auto); border: 1px solid var(--line); background: var(--panel); }
   .app > .panel > .panel-view-switch button { padding: 7px 4px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 0.6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
   .app > .panel > .panel-view-switch button[aria-pressed="true"] { background: transparent; border-bottom-color: var(--run); color: var(--text); }
@@ -887,7 +881,6 @@ details.chat-activity[open] ~ :is(.run-status-text, .run-trail) { display: none;
 .workspace-notes-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 720px) { .workspace-notes button { min-height: 44px; } }
 .chat-notes-saved { margin: 4px 0 0; font-size: 0.8125rem; }
-.step-table tr.notes-save .step-arguments { color: var(--text); font-weight: 600; }
 /* ADR 0202 amendment of 2026-10-21: the conversation title in the chat header and its Rename control. */
 .chat-conversation-title { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; font-size: 0.875rem; }
 .chat-conversation-title .crumb-sep { color: var(--muted); }
@@ -931,14 +924,12 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   .chat-command-name { min-width: 5.5rem; }
   .chat-command-help dl > div { flex-direction: column; gap: 0; }
 }
-.composer-attach-word { display: none; }
 @media (min-width: 701px) {
   .app .composer:not(.promptbar) { align-items: flex-end; margin: 0; padding: 10px 14px; border: 0; border-top: 1px solid var(--line); background: transparent; }
   .app .composer:not(.promptbar) textarea { min-height: 44px; padding: 8px; border: 1px solid var(--line); background: var(--bg); resize: none; }
   .app .composer:not(.promptbar) .icon { width: 44px; height: 44px; border: 1px solid var(--line); background: var(--surface); }
   .app .composer .composer-attach { width: auto; padding: 0 14px; font-size: 0.8125rem; }
   .app .composer .composer-attach > [aria-hidden] { display: none; }
-  .app .composer .composer-attach-word { display: inline; }
   .app .composer:not(.promptbar) #send-chat, .app .composer:not(.promptbar) #stop-chat:not(.secondary) { height: 44px; padding: 0 18px; background: var(--run); color: var(--bg); font-size: 0.8125rem; }
   .app .composer:not(.promptbar) #send-chat { width: 44px; min-width: 44px; padding: 0; }
   .app .composer #stop-chat:not(.secondary) { background: var(--fail); }
@@ -1503,12 +1494,10 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
 .room-handoff-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--line-soft); background: transparent; color: var(--text); font-weight: 400; text-align: left; }
 .room-handoff-option:hover, .room-handoff-option:focus-visible { background: var(--surface-hover); }
 .room-handoff-menu > p { margin: 0; padding: 8px 10px; }
-.room-ask-cap { margin-right: 2px; }
 @media (max-width: 700px) {
   .room-answer-row .room-answers > * { flex-basis: 100%; }
   .room-handoff-option, .room-card-more > button { min-height: 44px; }
   .room-card .room-card-tools button { width: 34px; height: 34px; }
-  .room-ask-cap { display: none; }
 }
 
 /* Room-Console: the room panel is a stack of titled panes: your reviews here, instructions, bots,
@@ -1601,13 +1590,12 @@ body.room-open .app > .chat .chat-head .chat-meta, body.room-open #chat-bot-avat
 .live-detail { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); }
 .live-indicator.stale, .live-detail.stale { color: var(--stale); }
 .live-indicator.stale .live-mark { border-radius: 0; background: transparent; border: 1.5px solid currentColor; }
-.account-caret { color: var(--muted); font-size: 0.625rem; }
 @media (min-width: 701px) {
   .app > .rail :is(.bot-list, .assistant-rail) .bot-item { padding-left: 24px; }
   .app:not(.popout) > .rail { margin: -8px 0 -8px -8px; border: 0; border-right: 1px solid var(--line); }
 }
 @media (max-width: 700px) {
-  .live-detail, .account-caret { display: none; }
+  .live-detail { display: none; }
 }
 
 /* Owner request 2026-10-23: the top bar computer status beside the live indicator, as its sibling:
@@ -1861,12 +1849,6 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
 
 /* The owner (2026-10-19): the line above the composer is smaller, and its sources are pills. */
 .composer-line { font-size: 0.6875rem; align-items: center; gap: 2px 6px; }
-.composer-line-sources { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.source-pill { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; line-height: 1.5; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; }
-.source-pill.ok { color: var(--text); }
-.source-pill.ok > [aria-hidden] { color: var(--run); }
-.source-pill.off { color: var(--muted); border-style: dashed; }
-@media (max-width: 700px) { .composer-line-sources { flex-wrap: nowrap; } }
 
 /* Console v2: the phone chat header. "‹ Bots" opens the rail, the bot's name is in the
    middle with its run and model under it, and "•••" opens the bot panel. */
@@ -2004,18 +1986,6 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
 
 /* Console v2: a turn's steps are a short monospaced table of number, tool and arguments,
    and the steps pane uses the same table. The thumbs take the palette's colours. */
-.step-table { width: 100%; margin-top: 4px; border-collapse: collapse; table-layout: fixed; font-size: 0.75rem; color: var(--text); }
-.step-table th { padding: 4px 8px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 0.6875rem; font-weight: 400; letter-spacing: .04em; text-transform: uppercase; text-align: left; }
-.step-table th:first-child { width: 2.25rem; }
-.step-table th:nth-child(2) { width: 38%; }
-.step-table tr.result td.step-tool { padding-left: 20px; }
-.step-table th:last-child { width: 6.5rem; }
-.step-table td { padding: 3px 8px; border-bottom: 1px solid var(--line-soft); vertical-align: top; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.step-table td.step-number, .step-table tr.result td.step-tool { color: var(--muted); }
-.step-table tr.now td:not(.step-number) { color: var(--run); }
-.step-table td.step-raw { text-align: right; }
-.step-table tr.step-detail td { white-space: normal; }
-.step-table tfoot td { padding: 6px 8px 2px; border-bottom: 0; text-align: right; }
 .chat-turn-read a { color: var(--text); }
 .chat-turn-read a:hover { color: var(--run); }
 
@@ -2027,8 +1997,7 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
 .pane-splitter::after { content: ''; position: absolute; top: 50%; left: 3px; width: 2px; height: 24px; margin-top: -12px; background: var(--line); }
 .pane-splitter:hover::after, .pane-splitter:focus-visible::after { background: var(--run); }
 .pane-splitter:focus-visible { outline: 1px solid var(--run); outline-offset: -1px; }
-.pane-number, .pane-link-badge { display: inline-grid; place-items: center; flex: none; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid var(--text); color: var(--text); font-size: 0.6875rem; line-height: 1; }
-.pane-link-badge { border-color: transparent; background: color-mix(in srgb, var(--run) 35%, transparent); }
+.pane-number { display: inline-grid; place-items: center; flex: none; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid var(--text); color: var(--text); font-size: 0.6875rem; line-height: 1; }
 .file-card .pane-number { min-width: 24px; height: 24px; }
 .pane-tools .pane-facts { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; color: var(--muted); font-size: 0.75rem; white-space: nowrap; }
 .pane-tools .pane-facts > span, .pane-tools small.pane-facts { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -2045,11 +2014,6 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
 .file-card.bare > .file-card-head .file-card-actions { margin-left: 0; }
 .pane-roomfile > .pane-head { padding: 3px 8px; }
 .pane-newer { justify-content: space-between; font-size: 0.75rem; }
-
-/* The owner: in Daylight the dimmed band around a company page read as a heavy gutter. */
-@media (min-width: 701px) {
-  html:is([data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"]) #app #scrim.scrim.page-scrim { background: color-mix(in srgb, var(--line) 35%, transparent); }
-}
 
 /* Console v2 fidelity F: Admin › Activity in two-column rows, with the member notice beside them. */
 .activity-settings { display: grid; gap: 8px; align-items: start; }
@@ -2198,9 +2162,8 @@ html[data-interface-mode="simple"] .simple-only { display: inline-flex !importan
 /* Owner, 2026-11-11: the Admin assistant stays in the agent list in Simple mode. */
 html[data-interface-mode="simple"] :is(.full-only, #go-to,
   .bot-preview,
-  .composer-line-sources, .composer-line-change, .chat-live-read,
-  .chat-turn-status[data-state="done"],
-  .live-state:has(.live-indicator.live)) { display: none !important; }
+  .chat-live-read,
+  .chat-turn-status[data-state="done"]) { display: none !important; }
 html[data-interface-mode="simple"] .run-strip.running .run-strip-state { display: none; }
 
 /* The owner (2026-10-23): an assistant's About and Routines views keep their switch in Simple mode. */
@@ -2216,21 +2179,7 @@ html[data-interface-mode="simple"] body:is(.assistant-open) #panel > #panel-view
   padding: 6px 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line-soft);
 }
 #panel > .panel-top > .cap { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#panel > .panel-top > #open-settings.panel-settings-btn {
-  display: inline-flex; flex: none; align-items: center; gap: 5px; margin-left: auto;
-  min-height: 28px; height: auto; padding: 3px 9px; border: 0; border-radius: 8px;
-  background: transparent; color: var(--muted); font-size: 0.75rem; font-weight: 500;
-  white-space: nowrap; cursor: pointer;
-}
-html[data-text-size="140"] #panel > .panel-top > #open-settings.panel-settings-btn { padding: 3px 6px; gap: 4px; }
 html[data-text-size="140"] #panel > .panel-top > .cap { font-size: 0.6875rem; letter-spacing: 0.04em; }
-#panel > .panel-top > #open-settings.panel-settings-btn .nav-icon { width: 14px; height: 14px; flex: none; }
-#panel > .panel-top > #open-settings.panel-settings-btn .setup-badge { flex: none; }
-#panel > .panel-top > #open-settings.panel-settings-btn:is(:hover, :focus-visible) {
-  background: var(--surface-hover, color-mix(in srgb, var(--text) 10%, transparent)); color: var(--text);
-}
-#panel > .panel-top > #open-settings.panel-settings-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-html[data-theme="contrast"] #panel > .panel-top > #open-settings.panel-settings-btn:focus-visible { outline-width: 3px; }
 body:not(.room-open) #panel > .panel-top > #expand-screen {
   display: inline-grid; place-items: center; flex: none; width: 28px; min-width: 28px; height: 28px; min-height: 28px;
   padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 0.875rem;
@@ -2273,7 +2222,7 @@ html[data-interface-mode="simple"] .composer-line { flex-wrap: wrap; }
   html[data-interface-mode="simple"] #app.split:not(.panel-shown) > .panel { display: none; }
   html[data-interface-mode="simple"] #app:not(.panel-shown) #show-panel { display: inline-flex; }
 }
-html[data-interface-mode="simple"] :is(.chat-head-model, .chat-head .pill-holder:has(.status-pill.model)) { display: none; }
+html[data-interface-mode="simple"] .chat-head .pill-holder:has(.status-pill.model) { display: none; }
 /* Each Company page but Admin, which lists them (.simple-company-pages); a page of an extension is one of them. */
 html[data-interface-mode="simple"] [data-rail-group="company"]:has(#settings-button) .rail-link:not(#settings-button, #advanced-button) { display: none; }
 .rail-advanced-menu { width: auto; min-width: 11rem; border-radius: 8px; }
@@ -2653,8 +2602,6 @@ body:is(.room-open) .chat-notices { display: none; }
 .chat-notice::before { content: "● "; font-size: 0.625rem; vertical-align: 1px; }
 .chat-notices .pill-details, .composer-line .pill-details { top: auto; bottom: calc(100% + 6px); }
 /* On the composer line the model pill reads as the model's name; its picker opens upward. */
-.composer-line .composer-line-picker .status-pill.model { padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; min-height: 0; height: auto; }
-.composer-line .composer-line-picker .status-pill.model:hover { color: var(--text); text-decoration: underline; }
 /* Owner, 2026-11-03: rating and sharing show when the pointer is over the answer or the keyboard is
  * in it; a touch screen always shows them. Opacity keeps the row still. */
 @media (hover: hover) and (pointer: fine) {
@@ -2950,7 +2897,6 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 /* The context pill turns amber near the point where the conversation is summarized. */
 .status-pill.context { cursor: pointer; }
 .status-pill.context.near { color: var(--alert-warning); }
-.status-pill.context.near .pill-bar span { background: var(--alert-warning); }
 
 /* Owner, 2026-11-16: a Markdown document reads as a page. Body text has a reading measure of
  * about 75 characters, centred in a wide pane; headings have more space above than below; list markers
@@ -3046,9 +2992,6 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 }
 @keyframes chat-listen-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .chat-listen-spin { animation: none; } }
-.read-aloud-row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 4px 12px; align-items: center; margin: 10px 0; }
-.read-aloud-row select { max-width: 100%; min-height: 40px; }
-.read-aloud-row .read-aloud-hint { grid-column: 2; font-size: 0.82rem; line-height: 1.4; }
 .account-page h4 { margin: 14px 0 4px; font-size: 0.9rem; }
 .dictation-settings label.check,
 .read-aloud-settings label.check { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 10px; line-height: 1.5; }
@@ -3164,23 +3107,13 @@ button.context-meter-compact-icon.full { color: var(--fail) !important; }
   background: var(--text); transition: transform 500ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .context-meter-seg.seg-0 { opacity: 1; }
-.context-meter-seg.seg-1 { opacity: 0.65; }
-.context-meter-seg.seg-2 { opacity: 0.4; }
-.context-meter-seg.seg-3 { opacity: 0.25; }
 .context-meter-seg.near { background: var(--stale); }
 .context-meter-seg.full { background: var(--fail); }
-.context-meter-gap {
-  position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px;
-  background: var(--surface); pointer-events: none;
-}
 .context-meter-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; font-size: 0.78rem; }
 .context-meter-item { display: flex; align-items: center; gap: 8px; color: var(--text); }
 .context-meter-item.is-free { color: var(--muted); }
 .context-meter-dot { width: 8px; height: 8px; border-radius: 999px; flex: none; background: var(--text); }
 .context-meter-dot.seg-0 { opacity: 1; }
-.context-meter-dot.seg-1 { opacity: 0.65; }
-.context-meter-dot.seg-2 { opacity: 0.4; }
-.context-meter-dot.seg-3 { opacity: 0.25; }
 .context-meter-dot.near { background: var(--stale); }
 .context-meter-dot.full { background: var(--fail); }
 .context-meter-dot.is-free { background: transparent; border: 1px solid var(--line); }
@@ -4172,10 +4105,10 @@ body {
 h1, h2, h3, h4 { text-wrap: balance; }
 
 /* 1. Tactile scale-on-press (0.97) — never transition: all */
-button:not(:disabled, .rail-strip-button, .rail-link, .bot-item, .tab, .speed-slider-tick, .model-select-option, .voice-select-choose):active {
+button:not(:disabled, .rail-strip-button, .rail-link, .bot-item, .tab, .model-select-option, .voice-select-choose):active {
   transform: scale(0.97);
 }
-:where(button:not(.rail-strip-button, .rail-link, .bot-item, .tab, .speed-slider-tick, .model-select-option, .voice-select-choose)) {
+:where(button:not(.rail-strip-button, .rail-link, .bot-item, .tab, .model-select-option, .voice-select-choose)) {
   transition-property: transform;
   transition-duration: var(--t-dur-quick);
   transition-timing-function: var(--t-ease-smooth-out);
@@ -4357,7 +4290,7 @@ html:is([data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [da
 }
 
 /* Dark and Light theme Phase 1 polish: monochrome primary actions, calm chat bubbles, and neutral active chrome. */
-:where(html:is([data-theme="dark"], [data-theme="light"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .recent-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"], .danger, .promptbar-action-btn, .agent-skill-switch, .account-row, .account-back, .account-action, .agent-row, .panel-settings-btn, .rail-strip-button, .new-chat-button, .files-tool, .panel-remove-trigger, .bot-icon-button, .chat-action-raw, .agent-skill-read, .console-product, .md-toc-link)) {
+:where(html:is([data-theme="dark"], [data-theme="light"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"], .danger, .promptbar-action-btn, .agent-skill-switch, .account-row, .account-back, .account-action, .agent-row, .rail-strip-button, .new-chat-button, .files-tool, .panel-remove-trigger, .bot-icon-button, .agent-skill-read, .console-product, .md-toc-link)) {
   background: var(--text);
   color: var(--bg);
 }
@@ -4447,9 +4380,6 @@ html[data-theme="light"] .new-chat-float {
 html:is([data-theme="dark"], [data-theme="light"]) .drawer:not(.page) {
   background: var(--appearance-drawer);
   border-left-color: var(--line);
-}
-html:is([data-theme="dark"], [data-theme="light"]) .drawer:not(.page) .appearance-save-row {
-  background: var(--appearance-drawer);
 }
 html[data-theme="dark"] #settings-security-tab .security-sections,
 html[data-theme="dark"] #settings-security-tab .security-card {
@@ -5430,7 +5360,6 @@ html[data-theme="contrast"] #agent-settings.agent-modal #chat-bot-skills .agent-
   #desktop-clipboard button { min-height: 44px; }
   #agent-settings.agent-modal #chat-bot-skills .agent-skill-read { margin: -10px 0 -8px; padding: 10px 0 8px; }
   #agent-settings.agent-modal #chat-skill-attached .skill-actions > button { padding: 6px 14px; }
-  #panel > .panel-top > #open-settings.panel-settings-btn { min-height: 44px; height: auto; }
   body:not(.room-open) #panel > .panel-top > #expand-screen { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
   #agent-settings.agent-modal #chat-bot-edit .bot-danger-zone > summary,
   #agent-settings.agent-modal #chat-bot-edit .bot-browser-field details > summary { box-sizing: border-box; padding: 10px 0; }
@@ -5698,228 +5627,6 @@ html[data-theme="contrast"] #account.account-modal .account-search:focus-within 
 }
 
 
-/* Computer right sidebar redesign: generous padding, clear card hierarchy, readable copy. */
-#app > #panel > .panel-top {
-  gap: 6px;
-  padding: 12px 12px 12px 18px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-}
-#app > #panel > .panel-top > .cap {
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--text);
-}
-body:not(.room-open) #app > #panel > .panel-top > #expand-screen,
-#app > #panel > .panel-top > .panel-hide {
-  width: 30px;
-  min-width: 30px;
-  height: 30px;
-  min-height: 30px;
-  border-radius: 8px !important;
-}
-#app > #panel > #computer {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  margin-top: 0;
-  padding: 18px 18px 24px;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-#app > #panel > #computer:is(:hover, :focus-within) {
-  scrollbar-color: var(--line) transparent;
-}
-#app > #panel > #computer::-webkit-scrollbar { width: 6px; background: transparent; }
-#app > #panel > #computer::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
-#app > #panel > #computer:is(:hover, :focus-within)::-webkit-scrollbar-thumb { background: var(--line); }
-#app > #panel > #computer .screen:not(.expanded) {
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
-#app > #panel > #computer .screen .desktop-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 24px 18px;
-  text-align: center;
-  font-size: 0.84rem;
-  line-height: 1.5;
-  color: var(--muted);
-}
-#app > #panel > #computer .screen .desktop-placeholder p {
-  margin: 0;
-  max-width: 24ch;
-}
-#app > #panel > #computer .desktop-controls {
-  gap: 14px;
-}
-#app > #panel > #computer .desktop-controls .caption {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  font-size: 0.8125rem;
-  line-height: 1.4;
-  color: var(--muted);
-}
-#app > #panel > #computer #screen-caption {
-  font-weight: 600;
-  color: var(--text);
-}
-#app > #panel > #computer .desktop-controls:not([data-phase="busy"], [data-phase="failed"], [data-phase="unavailable"]) #desktop-status {
-  font-weight: 500;
-  color: var(--muted);
-}
-#app > #panel > #computer .desktop-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-#app > #panel > #computer .desktop-actions button {
-  min-height: 36px;
-  padding: 8px 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px !important;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1.25;
-  box-shadow: none;
-  cursor: pointer;
-}
-#app > #panel > #computer .desktop-actions button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  box-shadow: none;
-  filter: none;
-}
-#app > #panel > #computer .desktop-actions button#connect-desktop:not(:disabled) {
-  border-color: var(--text);
-  background: var(--text);
-  color: var(--bg);
-  font-weight: 600;
-  box-shadow: none;
-}
-#app > #panel > #computer .desktop-actions button#connect-desktop:not(:disabled):hover {
-  opacity: 0.9;
-  background: var(--text);
-  box-shadow: none;
-  filter: none;
-}
-#app > #panel > #computer .desktop-actions button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-#app > #panel > #computer .desktop-controls > p.muted.small {
-  margin: 0;
-  font-size: 0.8125rem;
-  line-height: 1.55;
-  color: var(--muted);
-}
-#app > #panel #manage-computer {
-  flex: none;
-  margin: 2px 0 0;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-}
-#app > #panel #manage-computer > summary {
-  list-style: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 9px;
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: var(--text);
-  cursor: pointer;
-}
-#app > #panel #manage-computer > summary::-webkit-details-marker { display: none; }
-#app > #panel #manage-computer > summary::after {
-  content: "";
-  flex: none;
-  width: 12px;
-  height: 12px;
-  margin-left: auto;
-  background-image: var(--agent-chevron-svg);
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: 12px 12px;
-  transition: transform 140ms ease;
-}
-#app > #panel #manage-computer[open] > summary::after { transform: rotate(180deg); }
-#app > #panel #manage-computer > summary:hover { background: var(--surface-hover); }
-#app > #panel #manage-computer > summary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-#app > #panel #manage-computer[open] > summary {
-  border-radius: 9px 9px 0 0;
-  border-bottom: 1px solid var(--line-soft);
-}
-#app > #panel #manage-computer .bot-computer-pane {
-  display: grid;
-  gap: 12px;
-  padding: 12px 14px 14px;
-}
-#app > #panel #manage-computer .bot-computer-pane > p {
-  margin: 0;
-  font-size: 0.8125rem;
-  line-height: 1.5;
-}
-#app > #panel #manage-computer .computer-card {
-  margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  background: var(--panel);
-  font-size: 0.8125rem;
-  line-height: 1.5;
-}
-#app > #panel #manage-computer .computer-card.computer-network:empty {
-  display: none;
-}
-#app > #panel #manage-computer .computer-card button {
-  border-radius: 8px !important;
-}
-html[data-theme="contrast"] #app > #panel :is(#expand-screen, .panel-hide, .desktop-actions button, #manage-computer > summary):focus-visible {
-  outline-width: 3px;
-}
-@media (max-width: 700px) {
-  #app > #panel > .panel-top {
-    margin: 0 -14px;
-    padding: 8px 10px 8px 14px;
-  }
-  #app > #panel > .panel-top > :is(#expand-screen, .panel-hide) {
-    min-height: 44px;
-    height: auto;
-  }
-  #app > #panel > .panel-top > :is(#expand-screen, .panel-hide) {
-    width: 44px;
-    min-width: 44px;
-  }
-  #app > #panel > #computer {
-    padding: 14px 16px 24px;
-  }
-  #app > #panel > #computer .desktop-actions button,
-  #app > #panel #manage-computer > summary {
-    min-height: 44px;
-  }
-}
-
 .rail-search-action { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
 .rail :is(.rail-bots-head, .rail-rooms-head) > :is(#new-bot, button.icon) { margin-left: 0; }
 .rail :is(.rail-bots-head, .rail-rooms-head) .bot-search-toggle { flex: none; display: inline-grid; place-items: center; min-width: 32px; min-height: 32px; border-radius: 8px; transition: background-color 140ms ease, color 140ms ease; }
@@ -6017,30 +5724,6 @@ dialog#rail-search-modal.morphing-search-dialog::backdrop {
   .rail :is(.rail-bots-head, .rail-rooms-head) .bot-search-toggle,
   .morphing-search-surface { animation: none; transition: none; }
 }
-html[data-interface-mode="simple"] .composer-line { flex-wrap: wrap; }
-@media(min-width:701px) {
-  html[data-interface-mode="simple"] #app:not(.panel-shown):not(.split) { grid-template-columns: var(--rail-col) minmax(0, 1fr) 0px; }
-  /* Split panes use the shared grid: the hidden rail and panel have no tracks. */
-  html[data-interface-mode="simple"] #app:not(.panel-shown):not(.split) > .panel {
-    display: flex; opacity: 0; visibility: hidden; pointer-events: none; overflow: hidden;
-    transition: opacity 150ms ease, visibility 0s linear 200ms;
-  }
-  html[data-interface-mode="simple"] #app.split:not(.panel-shown) > .panel { display: none; }
-  html[data-interface-mode="simple"] #app:not(.panel-shown) #show-panel { display: inline-flex; }
-}
-html[data-interface-mode="simple"] :is(.chat-head-model, .chat-head .pill-holder:has(.status-pill.model)) { display: none; }
-/* Each Company page but Admin, which lists them (.simple-company-pages); a page of an extension is one of them. */
-html[data-interface-mode="simple"] [data-rail-group="company"]:has(#settings-button) .rail-link:not(#settings-button, #advanced-button) { display: none; }
-.rail-advanced-menu { width: auto; min-width: 11rem; border-radius: 8px; }
-.rail-advanced-menu [role="menuitem"] { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 10px; border-radius: 6px; }
-.rail-advanced-menu [role="menuitem"] .glyph { display: inline-grid; place-items: center; width: 18px; height: 18px; color: var(--muted); flex: none; }
-.rail-advanced-menu [role="menuitem"] .glyph svg { width: 16px; height: 16px; }
-.rail-advanced-menu [role="menuitem"][aria-current="page"] { background: var(--surface-active); font-weight: 600; }
-.rail-advanced-menu [role="menuitem"][aria-current="page"] .glyph { color: var(--run); }
-@media(max-width:700px) {
-  html[data-interface-mode="simple"] .console-company { display: block; min-width: 0; max-width: 45vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-}
-
 @media (min-width: 701px) {
   body.room-open .app > .chat .chat-head {
     display: grid;
