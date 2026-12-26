@@ -18,8 +18,22 @@ const OUT_DIR = resolve(ROOT, 'tenancy/static/tenancy/chat-assets');
 const TEMPLATES_DIR = resolve(ROOT, 'tenancy/templates/tenancy');
 const PAGE_COMPILER_MANIFEST = resolve(ROOT, '.artifacts/page-compiler/manifest.json');
 const EXT_DIR = resolve(ROOT, 'dezk_enterprise/frontend');
-const VITE_BIN = resolve(FRONTEND, 'node_modules/.bin/vite');
-const TSC_BIN = resolve(FRONTEND, 'node_modules/.bin/tsc');
+const VITE_ENTRY = resolve(FRONTEND, 'node_modules/vite/bin/vite.js');
+const TSC_ENTRY = resolve(FRONTEND, 'node_modules/typescript/bin/tsc');
+const TARGETS = JSON.parse(readFileSync(resolve(FRONTEND, 'build-targets.json'), 'utf8'));
+const TARGET_BY_NAME = new Map(TARGETS.map(target => [target.name, target]));
+const EXPECTED_TARGETS = ['mermaid', 'office', 'code', 'vad', 'main', 'security', 'page'];
+if (TARGETS.length !== EXPECTED_TARGETS.length || EXPECTED_TARGETS.some(name => !TARGET_BY_NAME.has(name))) {
+  throw new Error(`frontend/build-targets.json must list exactly: ${EXPECTED_TARGETS.join(', ')}`);
+}
+
+function viteArgs(name) {
+  const target = TARGET_BY_NAME.get(name);
+  const args = ['build'];
+  if (target.config) args.push('--config', target.config);
+  if (target.mode) args.push('--mode', target.mode);
+  return args;
+}
 
 const MODEL_FILES = [
   'embedding_model.onnx',
@@ -34,7 +48,7 @@ const MODEL_FILES = [
 ];
 
 const FORCE = process.env.DEZK_BUILD_NO_CACHE === '1' || process.argv.includes('--force');
-const PRUNE_OLD = process.env.DEZK_KEEP_OLD_BUNDLES !== '1';
+const PRUNE_OLD = !process.env.CI && !process.env.GITLAB_CI && process.env.DEZK_KEEP_OLD_BUNDLES !== '1';
 
 function walkFiles(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -176,9 +190,13 @@ async function main() {
     .filter(k => k.startsWith('VITE_') || k === 'DEZK_EDITION' || k === 'NODE_ENV')
     .sort()
     .map(k => `${k}=${process.env[k] ?? ''}`);
-  const envFiles = ['.env', '.env.local', '.env.production', '.env.production.local']
+  const envFiles = readdirSync(FRONTEND, {withFileTypes: true})
+    .filter(entry => entry.isFile() && entry.name.startsWith('.env'))
+    .map(entry => entry.name)
+    .sort()
     .map(name => join(FRONTEND, name));
-  const sharedInputs = [...topLevelConfigInputs(), publicDir, ...envFiles];
+  const downloadFeedback = resolve(ROOT, 'tenancy/static/tenancy/download-feedback.js');
+  const sharedInputs = [...topLevelConfigInputs(), publicDir, downloadFeedback, ...envFiles];
 
   const workerBase = hashInputs([...sharedInputs, workersCfg, srcDir], envExtras);
   const mermaidStamp = hashInputs([join(srcDir, 'mermaid-entry.ts')], [workerBase]);
@@ -192,15 +210,27 @@ async function main() {
     join(FRONTEND, 'page-compiler-notices.json'), join(srcDir, 'page-kit/page-kit.d.ts'),
   ], [process.platform, process.arch]);
 
+  // Gate artifact writes on architecture and type checks so a failing check leaves prior outputs untouched.
+  const gateResults = await Promise.allSettled([
+    run(process.execPath, ['check-architecture.mjs'], 'check-architecture'),
+    run(process.execPath, [
+      TSC_ENTRY, '--noEmit', '--incremental', '--tsBuildInfoFile', join(CACHE_DIR, 'tsconfig.tsbuildinfo'),
+    ], 'tsc'),
+  ]);
+  const gateFailed = gateResults.filter(r => r.status === 'rejected');
+  if (gateFailed.length) {
+    throw new Error(gateFailed.map(r => r.reason?.message || String(r.reason)).join('\n'));
+  }
+
   const workersPromise = Promise.allSettled([
     runCached(stamps, 'worker:mermaid', mermaidStamp, () => workerOutputExists('mermaid-entry.json'),
-      () => run(VITE_BIN, ['build', '--config', 'vite.workers.config.ts', '--mode', 'mermaid'], 'mermaid')),
+      () => run(process.execPath, [VITE_ENTRY, ...viteArgs('mermaid')], 'mermaid')),
     runCached(stamps, 'worker:office', officeStamp, () => workerOutputExists('office-entry.json'),
-      () => run(VITE_BIN, ['build', '--config', 'vite.workers.config.ts', '--mode', 'office'], 'office')),
+      () => run(process.execPath, [VITE_ENTRY, ...viteArgs('office')], 'office')),
     runCached(stamps, 'worker:code', codeStamp, () => workerOutputExists('code-entry.json'),
-      () => run(VITE_BIN, ['build', '--config', 'vite.workers.config.ts', '--mode', 'code'], 'code')),
+      () => run(process.execPath, [VITE_ENTRY, ...viteArgs('code')], 'code')),
     runCached(stamps, 'worker:vad', vadStamp, () => workerOutputExists('vad-entry.json', true),
-      () => run(VITE_BIN, ['build', '--config', 'vite.workers.config.ts', '--mode', 'vad'], 'vad')),
+      () => run(process.execPath, [VITE_ENTRY, ...viteArgs('vad')], 'vad')),
   ]).then(results => {
     const failed = results.filter(r => r.status === 'rejected');
     if (failed.length) throw failed[0].reason;
@@ -216,23 +246,19 @@ async function main() {
       join(CACHE_DIR, 'vad-entry.json'),
     ], envExtras);
     await runCached(stamps, 'main', mainStamp, () => templateAssetsExist('chat_assets.html'),
-      () => run(VITE_BIN, ['build'], 'main'));
+      () => run(process.execPath, [VITE_ENTRY, ...viteArgs('main')], 'main'));
     await runCached(stamps, 'security', securityStamp, () => templateAssetsExist('security_assets.html'),
-      () => run(VITE_BIN, ['build', '--config', 'vite.security.config.ts'], 'security'));
+      () => run(process.execPath, [VITE_ENTRY, ...viteArgs('security')], 'security'));
     await runCached(stamps, 'page', pageStamp,
       () => templateAssetsExist('page_runtime.html') && templateAssetsExist('page_frame_assets.html'),
-      () => run(VITE_BIN, ['build', '--config', 'vite.page.config.ts'], 'page'));
+      () => run(process.execPath, [VITE_ENTRY, ...viteArgs('page')], 'page'));
   });
 
-  const archPromise = run(process.execPath, ['check-architecture.mjs'], 'check-architecture');
-  const tscPromise = run(TSC_BIN, [
-    '--noEmit', '--incremental', '--tsBuildInfoFile', join(CACHE_DIR, 'tsconfig.tsbuildinfo'),
-  ], 'tsc');
   const pageCompilerPromise = runCached(stamps, 'page-compiler', pageCompilerStamp,
     () => process.platform !== 'linux' || existsSync(PAGE_COMPILER_MANIFEST),
     () => run(process.execPath, ['stage-page-compiler.mjs'], 'stage-page-compiler'));
 
-  const results = await Promise.allSettled([archPromise, tscPromise, bundlesPromise, pageCompilerPromise]);
+  const results = await Promise.allSettled([bundlesPromise, pageCompilerPromise]);
   const failed = results.filter(r => r.status === 'rejected');
   if (failed.length) {
     throw new Error(failed.map(r => r.reason?.message || String(r.reason)).join('\n'));

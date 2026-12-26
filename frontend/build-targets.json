@@ -1,0 +1,9 @@
+[
+  {"name": "mermaid", "config": "vite.workers.config.ts", "mode": "mermaid"},
+  {"name": "office", "config": "vite.workers.config.ts", "mode": "office"},
+  {"name": "code", "config": "vite.workers.config.ts", "mode": "code"},
+  {"name": "vad", "config": "vite.workers.config.ts", "mode": "vad"},
+  {"name": "main", "config": null, "mode": null},
+  {"name": "security", "config": "vite.security.config.ts", "mode": null},
+  {"name": "page", "config": "vite.page.config.ts", "mode": null}
+]
