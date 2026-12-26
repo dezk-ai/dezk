@@ -1625,4 +1625,3 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
         with self.assertRaises(ValueError):
             agent_review_post.enable_auto_merge('PR_node_1', head_sha, 'tok',
                                                 caller=lambda *a: {'errors': [{'message': 'blocked'}]})
-
