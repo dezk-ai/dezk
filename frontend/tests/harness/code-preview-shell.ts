@@ -14,6 +14,25 @@ export type File = {name: string; type?: string; text?: string; data?: Buffer; s
 export const turn = {message: '00000000-0000-4000-8000-000000000001', cursor: 1, run: '10000000-0000-4000-8000-000000000001',
   text: 'Show me the files', chunks: ['Here they are.'], state: 'completed', outcome: 'completed', actions: []};
 
+const textAssetCache = new Map<string, string>();
+const bufferAssetCache = new Map<string, Buffer>();
+const readTextAsset = (path: string) => {
+  let cached = textAssetCache.get(path);
+  if (cached === undefined) {
+    cached = readFileSync(path, 'utf8');
+    textAssetCache.set(path, cached);
+  }
+  return cached;
+};
+const readBufferAsset = (path: string) => {
+  let cached = bufferAssetCache.get(path);
+  if (cached === undefined) {
+    cached = readFileSync(path);
+    bufferAssetCache.set(path, cached);
+  }
+  return cached;
+};
+
 /** A chat whose one answer shows each file. The chat bundle loads the highlighter worker from the static chat assets. */
 export async function chatFiles(page: Page, files: File[], {width = 1280, theme = 'graphite', stallWorker = false, fakeWorker = '', pages = false, silentFirstPage = false} = {}) {
   await page.setViewportSize({width, height: 900});
@@ -32,7 +51,7 @@ export async function chatFiles(page: Page, files: File[], {width = 1280, theme 
     if (!local.startsWith(assets + '/')) return route.fulfill({status: 404});
     chunks.push(path);
     // ADR 0224: the page frame has an opaque origin, so its modules need the edge's CORS answer.
-    try { return route.fulfill({contentType: path.endsWith('.css') ? 'text/css' : 'text/javascript', body: readFileSync(local),
+    try { return route.fulfill({contentType: path.endsWith('.css') ? 'text/css' : 'text/javascript', body: readBufferAsset(local),
       headers: {'Access-Control-Allow-Origin': '*'}}); }
     catch (_) { return route.fulfill({status: 404}); }
   });
@@ -44,7 +63,7 @@ export async function chatFiles(page: Page, files: File[], {width = 1280, theme 
     silentFirstPage && ++frames === 1 ? {...pageFrame(), body: '<div id="page"></div>'} : pageFrame()));
   await page.route('https://chat.test/files/run-frame/', route => route.fulfill(htmlFrame()));
   await page.goto('https://chat.test/');
-  for (const sheet of ['home.css', 'appearance.css']) await page.addStyleTag({content: readFileSync(resolve(root, 'tenancy/static/tenancy', sheet), 'utf8')});
+  for (const sheet of ['home.css', 'appearance.css']) await page.addStyleTag({content: readTextAsset(resolve(root, 'tenancy/static/tenancy', sheet))});
   // The bare page has no rail or panes; the chat column takes the window's width, as the chat does.
   await page.addStyleTag({content: '.app{display:block}'});
   // Count the highlighter workers that the page starts.
@@ -78,7 +97,7 @@ export async function chatFiles(page: Page, files: File[], {width = 1280, theme 
       return fake;
     };
   }, fakeWorker);
-  await page.addScriptTag({content: readFileSync(resolve(assets, bundle), 'utf8')});
+  await page.addScriptTag({content: readTextAsset(resolve(assets, bundle))});
   // docs/editions.md (amendment of 2026-11-26): the page offers the slot entries of the server, as the standalone shell does.
   await offerSlots(page);
   // ADR 0224: the shell's answer on interactive pages, as app.tsx sets it.
