@@ -15,7 +15,7 @@ export const isNonBotView = () =>
   ['room-open', 'assistant-open', 'extension-assistant-open'].some(name => document.body.classList.contains(name));
 export const skillUpdatePhrase = (count: number) =>
   count > 0 ? `, ${count === 1 ? '1 skill has' : `${count} skills have`} an update` : '';
-export type PanelState = '' | 'panel-hidden' | 'panel-shown';
+export type {PanelState} from '../right-sidebar/model';
 export type ExtensionPage = {id: string; render: SlotEntry['render']} & Extract<AccountPageEntry, {name: string}>;
 export type ResolvedDrawer = {id: Drawer} & ShellDrawer;
 export type ResolvedRail = {id: string} & ShellRail;
