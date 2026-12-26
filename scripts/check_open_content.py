@@ -214,7 +214,7 @@ def _resolved(name, folder, table):
 
 
 def _walk_nodes(tree):
-    """Iterative DFS yielding AST nodes with lower overhead than ast.walk."""
+    """Iterative pre-order DFS yielding AST nodes in source order with lower overhead than ast.walk."""
     stack = [tree]
     append = stack.append
     pop = stack.pop
@@ -222,12 +222,12 @@ def _walk_nodes(tree):
     while stack:
         node = pop()
         yield node
-        for field in node._fields:
+        for field in reversed(node._fields):
             value = getattr(node, field, None)
             if isinstance(value, AST):
                 append(value)
             elif type(value) is list:
-                for item in value:
+                for item in reversed(value):
                     if isinstance(item, AST):
                         append(item)
 
@@ -236,42 +236,14 @@ def _references(path, text, table, *, _tree=None):
     """The shipped module paths that one Python file names: its imports (at module level, in a function, or
     relative) and each string constant that is a dotted module name (``importlib`` arguments, ``preload`` lists,
     ``commercial()`` names, ``-m`` arguments, ``module:attribute`` entry points)."""
-    folder = path.rsplit('/', 1)[0] if '/' in path else ''
-    package = folder.split('/')
-    tree = parse(path, text) if _tree is None else _tree
-    found = set()
-    Import = ast.Import
-    ImportFrom = ast.ImportFrom
-    Constant = ast.Constant
-    findall_dotted = DOTTED.findall
-    for node in _walk_nodes(tree):
-        node_type = type(node)
-        names = []
-        if node_type is Import:
-            names = [alias.name for alias in node.names]
-        elif node_type is ImportFrom:
-            base = node.module or ''
-            if node.level:
-                base = '.'.join(package[:len(package) - node.level + 1] + ([base] if base else []))
-            names = [base] + [f'{base}.{alias.name}' if base else alias.name for alias in node.names]
-        elif node_type is Constant and type(node.value) is str and len(node.value) < 200:
-            val = node.value
-            names = [match.replace('/', '.') for match in findall_dotted(val.replace(':', ' '))]
-            if val.startswith('.') and val[1:].isidentifier():
-                names.append(val[1:])
-            if '.py' in val:
-                names += [name[:-3].replace('/', '.') for name in re.findall(r'[\w/]+\.py\b', val)]
-        for name in names:
-            target = _resolved(name, folder, table) if name else None
-            if target is not None and target != path:
-                found.add(target)
-    return found
+    return _analyze_python_file(path, text, table, (), (), _tree=_tree, _refs_only=True)[4]
 
 
-def _analyze_python_file(path, text, table, composition, lookups):
+def _analyze_python_file(path, text, table, composition, lookups, *, _tree=None, _refs_only=False):
     """Parse one Python file once and extract facts, refs, and public names."""
-    tree = parse(path, text)
+    tree = parse(path, text) if _tree is None else _tree
     tested = not test_code(path)
+    collect_refs = bool(table) and (_refs_only or tested)
     folder = path.rsplit('/', 1)[0] if '/' in path else ''
     package = folder.split('/')
     in_composition = path in composition
@@ -281,7 +253,7 @@ def _analyze_python_file(path, text, table, composition, lookups):
     refs = set()
     words = {}
     pub_names = []
-    if tested:
+    if not _refs_only and tested:
         if not path.startswith(CONTENT_FOLDER + '/') and path != CONTENT:
             for word in SYMBOL_WORD.findall(text):
                 words[word] = words.get(word, 0) + 1
@@ -300,11 +272,11 @@ def _analyze_python_file(path, text, table, composition, lookups):
     else:
         editions = set()
         # Fast path for test files: after parse() succeeds, only path/re_path name= kwargs matter.
-        if 'path' not in text:
+        if not _refs_only and 'path' not in text and text.isascii():
             return path, found, defined, used, refs, words, pub_names
 
     # Single iterative AST walk collecting imports and rule-relevant nodes
-    names = {'plugins', 'require'} if (tested and path.endswith('/plugins.py')) else set()
+    names = {'plugins', 'require'} if (not _refs_only and tested and path.endswith('/plugins.py')) else set()
     modules = set()
     part_names = {}
     part_modules = set()
@@ -326,21 +298,23 @@ def _analyze_python_file(path, text, table, composition, lookups):
 
     for node in _walk_nodes(tree):
         nt = type(node)
-        if nt is Call:
+        if not _refs_only and nt is Call:
             calls.append(node)
-        elif not tested:
+        elif not _refs_only and not tested:
             continue
         elif nt is Import:
             for alias in node.names:
                 aname = alias.name
                 asname = alias.asname or aname
-                if aname.endswith('.plugins'):
-                    modules.add(asname)
-                if aname.endswith('.extensions'):
-                    part_modules.add(asname)
-                target = _resolved(aname, folder, table)
-                if target is not None and target != path:
-                    refs.add(target)
+                if not _refs_only:
+                    if aname.endswith('.plugins'):
+                        modules.add(asname)
+                    if aname.endswith('.extensions'):
+                        part_modules.add(asname)
+                if collect_refs:
+                    target = _resolved(aname, folder, table)
+                    if target is not None and target != path:
+                        refs.add(target)
         elif nt is ImportFrom:
             mod = node.module or ''
             source = mod.rsplit('.', 1)[-1]
@@ -348,36 +322,38 @@ def _analyze_python_file(path, text, table, composition, lookups):
             is_extensions = source == 'extensions'
             is_ed_features = mod.endswith('edition_features')
             base = '.'.join(package[:len(package) - node.level + 1] + ([mod] if mod else [])) if node.level else mod
-            if base:
+            if collect_refs and base:
                 target = _resolved(base, folder, table)
                 if target is not None and target != path:
                     refs.add(target)
             for alias in node.names:
                 aname = alias.name
                 asname = alias.asname or aname
-                if aname == 'provider_hooks' or (is_plugins and aname in LOOKUPS):
-                    names.add(asname)
-                elif aname == 'plugins' and not is_plugins:
-                    modules.add(asname)
-                if is_extensions and aname in PART_LOOKUPS:
-                    part_names[asname] = aname
-                elif aname == 'extensions':
-                    part_modules.add(asname)
-                if is_ed_features and aname == 'enabled':
-                    groups.add(asname)
-                full_name = f'{base}.{aname}' if base else aname
-                if full_name:
-                    target = _resolved(full_name, folder, table)
-                    if target is not None and target != path:
-                        refs.add(target)
-        elif nt is Constant and type(node.value) is str and len(node.value) < 200:
+                if not _refs_only:
+                    if aname == 'provider_hooks' or (is_plugins and aname in LOOKUPS):
+                        names.add(asname)
+                    elif aname == 'plugins' and not is_plugins:
+                        modules.add(asname)
+                    if is_extensions and aname in PART_LOOKUPS:
+                        part_names[asname] = aname
+                    elif aname == 'extensions':
+                        part_modules.add(asname)
+                    if is_ed_features and aname == 'enabled':
+                        groups.add(asname)
+                if collect_refs:
+                    full_name = f'{base}.{aname}' if base else aname
+                    if full_name:
+                        target = _resolved(full_name, folder, table)
+                        if target is not None and target != path:
+                            refs.add(target)
+        elif collect_refs and nt is Constant and type(node.value) is str and len(node.value) < 200:
             val = node.value
             if '.' in val or '/' in val:
                 for match in findall_dotted(val.replace(':', ' ')):
                     target = _resolved(match.replace('/', '.'), folder, table)
                     if target is not None and target != path:
                         refs.add(target)
-            if val.startswith('.') and val[1:].isidentifier():
+            if val.startswith('.') and val.isascii() and val[1:].isidentifier():
                 target = _resolved(val[1:], folder, table)
                 if target is not None and target != path:
                     refs.add(target)
@@ -386,6 +362,8 @@ def _analyze_python_file(path, text, table, composition, lookups):
                     target = _resolved(py_name[:-3].replace('/', '.'), folder, table)
                     if target is not None and target != path:
                         refs.add(target)
+        elif _refs_only:
+            continue
         elif nt is Compare:
             if not in_composition:
                 compares.append(node)
@@ -393,6 +371,9 @@ def _analyze_python_file(path, text, table, composition, lookups):
             class_defs.append(node)
         elif nt is FunctionDef or nt is AsyncFunctionDef:
             func_defs.append(node)
+
+    if _refs_only:
+        return path, found, defined, used, refs, words, pub_names
 
     def add(check):
         found[check] = found.get(check, 0) + 1
@@ -702,76 +683,7 @@ def _lookup_names(tree, path):
 def python_facts(path, text, composition, lookups):
     """``(counts, defined, used)`` for one shipped Python module, in one walk of its tree: {check: count}, the URL
     names that it defines (``name=`` of ``path`` and ``re_path``) and the URL names that it uses."""
-    tree = parse(path, text)
-    found, defined, used = {}, set(), []
-
-    def add(check):
-        found[check] = found.get(check, 0) + 1
-    names, modules = _lookup_names(tree, path)
-    part_names, part_modules = _part_lookup_names(tree)
-    editions = {alias.asname or alias.name for node in tree.body if isinstance(node, ast.ImportFrom)
-                and (node.module or '').endswith('edition') for alias in node.names if alias.name in EDITION_NAMES}
-    # WRONG REASON 8 of the sixth audit: a call of the feature group switch with a group name (``enabled('<group>')``
-    # of tenancy.edition_features, imported at any level) is a branch on the edition too.
-    groups = {alias.asname or alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
-              and (node.module or '').endswith('edition_features') for alias in node.names if alias.name == 'enabled'}
-    tested = not test_code(path)
-    for statement in tree.body if tested else ():
-        targets = statement.targets if isinstance(statement, ast.Assign) else [
-            statement.target] if isinstance(statement, ast.AnnAssign) and statement.value is not None else []
-        if any(isinstance(target, ast.Name) and ROLE_SET.search(target.id) for target in targets):
-            for item in ast.walk(statement.value):
-                if isinstance(item, ast.Constant) and item.value in KEPT_ROLE_NAMES:
-                    add('role_literals')
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            func, called = node.func, _name(node.func)
-            if called in ('path', 're_path'):
-                defined |= {item.value.value for item in node.keywords if item.arg == 'name'
-                            and isinstance(item.value, ast.Constant) and type(item.value.value) is str}
-            if not tested:
-                continue
-            if path not in composition and node.args and isinstance(node.args[0], ast.Constant) and type(
-                    node.args[0].value) is str and ((isinstance(func, ast.Name) and func.id in groups) or (
-                    isinstance(func, ast.Attribute) and func.attr == 'enabled' and _name(func.value) == 'edition_features')):
-                add('group_branches')
-            if called in EDITION_READERS and path not in composition:
-                add('edition_branches')
-            if path not in composition and _environment_edition(node):
-                add('environment_editions')
-            if path not in composition and environment_lookup(node, part_names, part_modules):
-                add('environment_lookups')
-            if path not in lookups and ((isinstance(func, ast.Name) and func.id in names) or (
-                    isinstance(func, ast.Attribute) and (func.attr == 'provider_hooks' or (
-                        func.attr in LOOKUPS and _name(func.value) in modules)))):
-                add('plugin_lookups')
-            if called in URL_CALLS | {'NotOffered'} and node.args and isinstance(node.args[0], ast.Constant) \
-                    and type(node.args[0].value) is str and re.fullmatch(r'[\w:-]+', node.args[0].value) \
-                    and (called != 'redirect' or ':' in node.args[0].value or '-' in node.args[0].value):
-                used.append(node.args[0].value)
-        elif not tested:
-            continue
-        elif isinstance(node, ast.Compare) and path not in composition:
-            operands = [node.left, *node.comparators]
-            strings = {item.value for item in operands if isinstance(item, ast.Constant)}
-            # WRONG REASON 8 of the tenth audit: ``getattr(args, 'edition', ...)`` and ``config.get('edition')``
-            # read the edition name as ``args.edition`` does.
-            # A comparison with an edition reader's call is counted at the call (GT2a). ``edition.OPEN`` is an edition
-            # name; another class's ``OPEN`` member (``NamespaceState.OPEN``) is not.
-            if not any(isinstance(item, ast.Call) and _name(item.func) in EDITION_READERS for item in operands) and (
-                    any((isinstance(item, ast.Name) and item.id in editions) or (
-                        isinstance(item, ast.Attribute) and item.attr in EDITION_NAMES
-                        and _name(item.value) == 'edition') for item in operands) or (
-                    strings & {'open', 'commercial'} and any(_edition_read(item) for item in operands))):
-                add('edition_branches')
-        elif isinstance(node, ast.ClassDef) and re.match(r'No[A-Z]', node.name):
-            add('stand_ins')
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            body = node.body[1:] if node.body and isinstance(node.body[0], ast.Expr) and isinstance(
-                node.body[0].value, ast.Constant) else node.body
-            if len(body) == 1 and isinstance(body[0], ast.Raise) and body[0].exc is not None and _name(
-                    body[0].exc.func if isinstance(body[0].exc, ast.Call) else body[0].exc) in REFUSALS:
-                add('stand_ins')
+    _, found, defined, used, _, _, _ = _analyze_python_file(path, text, {}, composition, lookups)
     return found, defined, used
 
 

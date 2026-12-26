@@ -100,7 +100,7 @@ DOTTED = re.compile(r'[A-Za-z_]\w*(?:\.\w+)+(?::\w+)?')
 
 
 def _walk_nodes(tree):
-    """Iterative DFS yielding AST nodes with lower overhead than ast.walk."""
+    """Iterative pre-order DFS yielding AST nodes in source order with lower overhead than ast.walk."""
     stack = [tree]
     append = stack.append
     pop = stack.pop
@@ -108,12 +108,12 @@ def _walk_nodes(tree):
     while stack:
         node = pop()
         yield node
-        for field in node._fields:
+        for field in reversed(node._fields):
             value = getattr(node, field, None)
             if isinstance(value, AST):
                 append(value)
             elif type(value) is list:
-                for item in value:
+                for item in reversed(value):
                     if isinstance(item, AST):
                         append(item)
 
