@@ -34,7 +34,7 @@ const MODEL_FILES = [
 ];
 
 const FORCE = process.env.DEZK_BUILD_NO_CACHE === '1' || process.argv.includes('--force');
-const KEEP_OLD = process.env.DEZK_KEEP_OLD_BUNDLES === '1';
+const PRUNE_OLD = process.env.DEZK_PRUNE_OLD_BUNDLES === '1';
 
 function walkFiles(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -134,7 +134,7 @@ function referencedTopBundles() {
 }
 
 function pruneStaleBundles() {
-  if (KEEP_OLD || !existsSync(OUT_DIR)) return;
+  if (!PRUNE_OLD || !existsSync(OUT_DIR)) return;
   const keep = referencedTopBundles();
   if (!keep.size) return;
   for (const entry of readdirSync(OUT_DIR, {withFileTypes: true})) {
@@ -154,25 +154,32 @@ async function runCached(stamps, key, stamp, isValid, fn) {
 async function main() {
   const stamps = readStamps();
   const lockfile = join(FRONTEND, 'package-lock.json');
+  const tsconfig = join(FRONTEND, 'tsconfig.json');
   const viteExt = join(FRONTEND, 'vite.extensions.ts');
   const workersCfg = join(FRONTEND, 'vite.workers.config.ts');
   const srcDir = join(FRONTEND, 'src');
+  const publicDir = join(FRONTEND, 'public');
+  const envExtras = Object.keys(process.env)
+    .filter(k => k.startsWith('VITE_') || k === 'DEZK_EDITION' || k === 'NODE_ENV')
+    .sort()
+    .map(k => `${k}=${process.env[k] ?? ''}`);
+  const envFiles = ['.env', '.env.local', '.env.production', '.env.production.local']
+    .map(name => join(FRONTEND, name));
+  const sharedInputs = [lockfile, tsconfig, publicDir, ...envFiles];
 
-  const mermaidStamp = hashInputs([lockfile, workersCfg, join(srcDir, 'mermaid-entry.ts'), join(srcDir, 'mermaid-render.ts')]);
-  const officeStamp = hashInputs([lockfile, workersCfg, join(srcDir, 'office-worker.ts'), join(srcDir, 'office-parse.ts')]);
-  const codeStamp = hashInputs([lockfile, workersCfg, join(srcDir, 'code-worker.ts'), join(srcDir, 'code-highlight.ts')]);
-  const vadStamp = hashInputs([
-    lockfile, workersCfg, join(FRONTEND, 'stage-wake-models.mjs'), join(FRONTEND, 'models'),
-    join(srcDir, 'vad-worker.ts'), join(srcDir, 'vad-worklet.ts'),
-  ]);
-  const securityStamp = hashInputs([lockfile, viteExt, join(FRONTEND, 'vite.security.config.ts'), srcDir, EXT_DIR]);
-  const pageStamp = hashInputs([lockfile, join(FRONTEND, 'vite.page.config.ts'), join(srcDir, 'page-kit')]);
+  const workerBase = hashInputs([...sharedInputs, workersCfg, srcDir], envExtras);
+  const mermaidStamp = hashInputs([join(srcDir, 'mermaid-entry.ts')], [workerBase]);
+  const officeStamp = hashInputs([join(srcDir, 'office-worker.ts')], [workerBase]);
+  const codeStamp = hashInputs([join(srcDir, 'code-worker.ts')], [workerBase]);
+  const vadStamp = hashInputs([join(FRONTEND, 'stage-wake-models.mjs'), join(FRONTEND, 'models')], [workerBase]);
+  const securityStamp = hashInputs([...sharedInputs, viteExt, join(FRONTEND, 'vite.security.config.ts'), srcDir, EXT_DIR], envExtras);
+  const pageStamp = hashInputs([...sharedInputs, join(FRONTEND, 'vite.page.config.ts'), srcDir], envExtras);
   const pageCompilerStamp = hashInputs([
     lockfile, join(FRONTEND, 'stage-page-compiler.mjs'),
     join(FRONTEND, 'page-compiler-notices.json'), join(srcDir, 'page-kit/page-kit.d.ts'),
   ], [process.platform, process.arch]);
 
-  const workersPromise = Promise.all([
+  const workersPromise = Promise.allSettled([
     runCached(stamps, 'worker:mermaid', mermaidStamp, () => workerOutputExists('mermaid-entry.json'),
       () => run(VITE_BIN, ['build', '--config', 'vite.workers.config.ts', '--mode', 'mermaid'], 'mermaid')),
     runCached(stamps, 'worker:office', officeStamp, () => workerOutputExists('office-entry.json'),
@@ -181,16 +188,19 @@ async function main() {
       () => run(VITE_BIN, ['build', '--config', 'vite.workers.config.ts', '--mode', 'code'], 'code')),
     runCached(stamps, 'worker:vad', vadStamp, () => workerOutputExists('vad-entry.json', true),
       () => run(VITE_BIN, ['build', '--config', 'vite.workers.config.ts', '--mode', 'vad'], 'vad')),
-  ]);
+  ]).then(results => {
+    const failed = results.filter(r => r.status === 'rejected');
+    if (failed.length) throw failed[0].reason;
+  });
 
   const mainPromise = workersPromise.then(() => {
     const mainStamp = hashInputs([
-      lockfile, viteExt, join(FRONTEND, 'vite.config.ts'), srcDir, EXT_DIR,
+      ...sharedInputs, viteExt, join(FRONTEND, 'vite.config.ts'), srcDir, EXT_DIR,
       join(CACHE_DIR, 'mermaid-entry.json'),
       join(CACHE_DIR, 'office-entry.json'),
       join(CACHE_DIR, 'code-entry.json'),
       join(CACHE_DIR, 'vad-entry.json'),
-    ]);
+    ], envExtras);
     return runCached(stamps, 'main', mainStamp, () => templateAssetsExist('chat_assets.html'),
       () => run(VITE_BIN, ['build'], 'main'));
   });
@@ -208,7 +218,11 @@ async function main() {
     () => process.platform !== 'linux' || existsSync(PAGE_COMPILER_MANIFEST),
     () => run(process.execPath, ['stage-page-compiler.mjs'], 'stage-page-compiler'));
 
-  await Promise.all([archPromise, tscPromise, mainPromise, securityPromise, pagePromise, pageCompilerPromise]);
+  const results = await Promise.allSettled([archPromise, tscPromise, mainPromise, securityPromise, pagePromise, pageCompilerPromise]);
+  const failed = results.filter(r => r.status === 'rejected');
+  if (failed.length) {
+    throw new Error(failed.map(r => r.reason?.message || String(r.reason)).join('\n'));
+  }
   writeStamps(stamps);
   pruneStaleBundles();
 }
