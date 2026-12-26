@@ -1,5 +1,6 @@
 /* Main chat column: header, agent float, conversation thread, starters, composer host, and assistant/room hosts. */
 import {memo, type ReactNode} from 'react';
+import {adminStarters, useAdminAssistantMeta} from '../admin-assistant';
 import {AgentPill} from '../agent-pill';
 import type {Bootstrap} from '../app-types';
 import {GETTING_STARTED_GREETING, GETTING_STARTED_TOPICS, isGettingStarted} from '../bot-presets';
@@ -29,11 +30,18 @@ const starters = (): [string, string][] => STARTERS.map(([label, prompt], index)
  * offers Dezk topics instead; a chip puts its question in the message box (the click handler is on the section). */
 function ChatStarters() {
   const listed = useListedBots();
-  const guide = isGettingStarted(listed.bots.find(bot => bot.id === listed.current));
+  const current = listed.bots.find(bot => bot.id === listed.current);
+  const adminAreas = useAdminAssistantMeta().areas;
+  const isAdmin = current?.kind === 'admin_assistant';
+  const guide = isGettingStarted(current);
+  const items: readonly (readonly [string, string])[] = isAdmin
+    ? [['What can I do?', 'What can I do here with my current roles?'],
+      ...adminStarters().filter(s => adminAreas.includes(s.area)).map((s): [string, string] => [s.label, s.prompt])]
+    : guide ? GETTING_STARTED_TOPICS : starters();
   return <section id="chat-starters" className={'chat-starters' + (guide ? ' chat-greeting' : '')} aria-labelledby="chat-starters-title">
     {guide && <p className="chat-greeting-text">{GETTING_STARTED_GREETING}</p>}
     <h3 id="chat-starters-title">{guide ? 'Topics' : 'Try a starting question'}</h3>
-    <div>{(guide ? GETTING_STARTED_TOPICS : starters()).map(([label, prompt]) =>
+    <div>{items.map(([label, prompt]) =>
       <button key={label} className="chip" type="button" data-prompt={prompt}>{label}</button>)}</div></section>;
 }
 
@@ -123,6 +131,7 @@ export const ChatStage = memo(function ChatStage({
     {member && phone && statusPills}
     <section id="bots" className={'thread' + (drawerOpen ? ' drawer-open' : '')} data-chat-enabled={shell.chat ? 'true' : 'false'} aria-label="Conversation">
       {shell.chat ? <>
+        {shell.assistant_bots && <div id="assistant-bot-top"></div>}
         <div id="chat-history" aria-live="polite"></div>
         {shell.assistant_bots && <div id="assistant-bot-side"></div>}
         {(approvalRoutes || shell.mcp_write_approvals) && <section id="write-approvals" data-list-url={approvalRoutes?.list}
@@ -142,7 +151,6 @@ export const ChatStage = memo(function ChatStage({
       {shell.chat && <ComposerLine/>}
     </div>
     {shell.chat && <div id="chat-composer"></div>}
-    {shell.admin_assistant && <div id="assistant-main" className="room-main-column assistant-main" hidden></div>}
     {rails.map(item => <div key={item.id} id={`${item.id}-main`} className="room-main-column assistant-main" hidden></div>)}
     {shell.rooms && <div id="room-main" className="room-main-column" hidden></div>}
     <footer className="visually-hidden">Your computer is shared with your agents. Desktop access and agent work take turns.</footer>

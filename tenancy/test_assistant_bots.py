@@ -298,7 +298,17 @@ class AdminCallTests(AdminAssistantFixture):
         self.assertTrue(subject)
         self.assertEqual(state['proposals'][0]['subject'], subject)
         self.assertEqual(self.client.get(f'/company/assistant/bot-state/?conversation={uuid4()}').json(),
-                         {'proposals': []})
+                         {'proposals': [], 'drafts': []})
+        # Routine drafts suggested during a bot conversation are returned in bot-state.
+        draft_conversation = str(uuid4())
+        draft_call = event(self.admin, ADMIN, 'suggest_routine', {
+            'name': 'Daily invitations', 'prompt': 'Who has a pending invitation?',
+            'frequency': 'daily', 'time': '08:00', 'time_zone': 'UTC',
+        }, conversation=draft_conversation)
+        self.assertEqual(self.relay(draft_call).status_code, 200)
+        draft_state = self.client.get(f'/company/assistant/bot-state/?conversation={draft_conversation}').json()
+        self.assertEqual([item['name'] for item in draft_state['drafts']], ['Daily invitations'])
+        self.assertFalse(draft_state['drafts'][0]['saved'])
         # ADR 0209: a bot conversation marked with 'connector' renders its label on the proposal page.
         connector_call = event(self.admin, ADMIN, 'propose_member_roles',
                                {'member': str(self.bob.pk), 'expected_revision': self.bob.role_revision,

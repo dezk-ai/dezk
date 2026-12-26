@@ -335,12 +335,16 @@ def _admin_answer(principal, member, event, rows, state):
     name, arguments = event['name'], event['arguments']
     try:
         if name == SUGGEST_ROUTINE['function']['name']:
-            from .assistant_routines import suggestion_result
+            from .assistant_routines import SUGGEST_TOOL, suggestion_result
             current = _current(principal)
             if current is None:
                 raise AdminCommandError(Failure.NOT_PERMITTED, reason=Reason.AUTHORITY_CHANGED)
-            return {'answer': _sign(member, event, 'ok', suggestion_result(current, AssistantRoutine.Assistant.ADMIN,
-                                                                          arguments))}
+            result = suggestion_result(current, AssistantRoutine.Assistant.ADMIN, arguments)
+            if 'draft' in result and not any(m.get('tool_call_id') == event['call'] for m in state.messages):
+                state.messages = [*state.messages, {'role': 'tool', 'name': SUGGEST_TOOL,
+                                                    'tool_call_id': event['call'], 'content': json.dumps(result)}]
+                state.save(update_fields=['messages', 'updated_at'])
+            return {'answer': _sign(member, event, 'ok', result)}
         value = command(name, arguments)
         checked = checked_call(value)
         if checked.arguments.get('kind') in {kind.value for kind in CLIENT_KINDS}:
@@ -421,9 +425,13 @@ def conversation_state(member, kind, conversation):
     except (TypeError, ValueError, AttributeError):
         raise CallRefused('not_found', 'Not found.') from None
     if kind == ADMIN:
-        from .admin_assistant import _proposal_states
+        from .admin_assistant import _is_shown, _proposal_states
+        from .assistant_routines import drafts_of
         found = AdminConversation.objects.filter(membership=member, bot_conversation=key).first()
-        return {'proposals': _proposal_states(found) if found is not None else []}
+        return {
+            'proposals': _proposal_states(found) if found is not None else [],
+            'drafts': drafts_of(found, AssistantRoutine.Assistant.ADMIN, _is_shown) if found is not None else [],
+        }
     return sides()[kind].conversation_state(member, key)
 
 

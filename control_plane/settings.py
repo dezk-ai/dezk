@@ -379,9 +379,8 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 DESKTOP_RENEWAL_ENABLED = os.environ.get('DESKTOP_RENEWAL_ENABLED', '0') == '1'
 # ADR 0155: the administrative assistant and its proposal confirmation page; off until enabled.
 ADMIN_ASSISTANT_ENABLED = os.environ.get('ADMIN_ASSISTANT_ENABLED', '0') == '1'
-# ADR 0209 phase 2: the host assistants as bots on the member's computer; off until enabled.
-# It needs ADMIN_ASSISTANT_ENABLED too, and the old assistants stay available.
-ASSISTANT_BOTS_ENABLED = os.environ.get('ASSISTANT_BOTS_ENABLED', '0') == '1'
+# ADR 0209 phase 2: the host assistants as bots on the member's computer; on by default whenever ADMIN_ASSISTANT_ENABLED is on.
+ASSISTANT_BOTS_ENABLED = os.environ.get('ASSISTANT_BOTS_ENABLED', '1' if ADMIN_ASSISTANT_ENABLED else '0') == '1'
 # ADR 0015 administrative round section: the administrative round service's socket and uid.
 ADMIN_ROUND_SOCKET = os.environ.get('ADMIN_ROUND_SOCKET', '')
 ADMIN_ROUND_UID = _env_uid('ADMIN_ROUND_UID', default=-1)

@@ -729,7 +729,7 @@ test('a command waits for the computer only until its time limit, then offers St
   expect(calls.map(call => call.route)).toEqual(['start']);
 });
 
-test('the Admin assistant composer never starts the computer', async ({page}) => {
+test('sign-in starts the computer once, and typing in the Admin assistant bot composer starts it when off', async ({page}) => {
   // The first page after a sign-in starts the computer once, with no click.
   // The server clears its mark, so a reload asks nothing (tenancy.test_bootstrap).
   const signedIn = bootstrap() as any;
@@ -751,9 +751,17 @@ test('the Admin assistant composer never starts the computer', async ({page}) =>
   expect(started.start).toBe(3);
   expect(await page.evaluate(() => (window as any).chipStates)).not.toContain('unavailable');
   const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data, hash: '#conversation=' + conversation});
+  data.shell = {...data.shell, admin_assistant: true, assistant_bots: true} as typeof data.shell;
+  const adminBotId = '30000000-0000-4000-8000-0000000000a1';
+  const adminChatId = '20000000-0000-4000-8000-0000000000a1';
+  await start(page, {data, hash: '#conversation=' + conversation, chat: (action, body) => {
+    if (action === 'bots') return {json: [{id: bot, name: 'Assistant', default: true}, {id: adminBotId, name: 'Admin assistant', kind: 'admin_assistant'}]};
+    if (action === 'ensure' && body.bot === adminBotId) return {json: adminChatId};
+    if (action === 'conversation_bot' && body.conversation === adminChatId) return {json: {bot: adminBotId, bot_version: adminBotId, name: 'Admin assistant'}};
+    if (action === 'history_page' && body.conversation === adminChatId) return {json: {turns: [], next_before: null}};
+  }});
   await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [], proposals: [], pending: []}}));
+  await page.route('https://app.test/company/assistant/bot-state/**', route => route.fulfill({json: {proposals: [], drafts: []}}));
   const counts = await routeComputer(page, offStatus());
   await expect(page.locator('#chat-text')).toBeEnabled();
   await expect(page.locator('#computer-chip')).not.toHaveAttribute('data-state', 'checking');
@@ -761,13 +769,11 @@ test('the Admin assistant composer never starts the computer', async ({page}) =>
   await expect.poll(() => counts.status).toBeGreaterThan(0);
   const read = counts.status;
   await page.locator('#admin-assistant-entry').click();
-  await expect(page.locator('#assistant-main')).toBeVisible();
-  await page.locator('#assistant-text').pressSequentially('Invite bob@example.com');
+  await expect(page.locator('#admin-assistant-info')).toBeVisible();
+  await page.locator('#chat-text').pressSequentially('Invite bob@example.com');
   await page.waitForTimeout(300);
-  expect(counts.start).toBe(0);
-  // The hash navigation keeps this document, so the sign-in start above is still in flight; reads its
-  // status on while it runs, also with the chip hidden. The composer itself reads nothing.
-  expect(counts.status - read).toBeLessThanOrEqual(1);
+  // The Admin assistant runs as a bot on the member's computer, so typing in its composer starts the computer once.
+  expect(counts.start).toBe(1);
 });
 
 test('a turn that saved or cleared notes shows it plainly, under the answer and in its steps', async ({page}) => {

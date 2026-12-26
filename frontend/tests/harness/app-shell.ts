@@ -623,7 +623,9 @@ export async function startMenu(page: Page, role: MenuRole, {unread = 3, overrid
   await page.route('https://app.test/api/alerts/**', route => route.fulfill({json: {before: null, unread, events: []}}));
   const data = menuData(role, overrides);
   Object.assign(data.member.appearance, appearance);
-  await start(page, {data, hash});
+  await start(page, {data, hash, chat: overrides.admin_assistant
+    ? action => action === 'bots' ? {json: [{id: bot, name: 'Assistant', default: true}, {id: adminBot, name: 'Admin assistant', kind: 'admin_assistant'}]} : undefined
+    : undefined});
   await expect(page.locator('#rail-menu')).toBeAttached();
   if (unread) await expect(page.locator('#alerts-button .alert-nav-count')).toBeAttached();
 }

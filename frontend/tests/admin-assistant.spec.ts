@@ -1,7 +1,5 @@
 import {test, expect, type Page, type Route} from '@playwright/test';
-import {offered} from './harness/security-shell';
-import {conversation, bot, shown, bootstrap, start, routineId, adminRoutine, routineListing, assistantRoutinesView, lists, starts, reads, runIdle, openAgentSettings, installAppTestAbort} from './harness/app-shell';
-import {luminance, elementContrast as contrast} from './harness/a11y-colors';
+import {conversation, bot, adminBot, adminChat, bootstrap, start, routineId, adminRoutine, routineListing, runIdle, openAgentSettings, installAppTestAbort} from './harness/app-shell';
 
 installAppTestAbort();
 
@@ -82,88 +80,88 @@ test('the idle bot screen check backs off and comes back when the tab is used', 
   await expect.poll(() => watches).toBeGreaterThanOrEqual(1);
 });
 
+async function startAdminBot(page: Page, {
+  data = bootstrap(),
+  hash = '',
+  areas = [] as string[],
+  model = '',
+  proposals = [] as object[],
+  drafts = [] as object[],
+  turns = [] as object[],
+  extraChat = (() => undefined) as (action: string, body: any) => any,
+} = {}) {
+  data.shell = {...data.shell, admin_assistant: true, assistant_bots: true} as typeof data.shell;
+  await start(page, {data, hash, chat: (action, body) => {
+    const custom = extraChat(action, body);
+    if (custom !== undefined) return custom;
+    if (action === 'bots') return {json: [{id: bot, name: 'Assistant', default: true}, {id: adminBot, name: 'Admin assistant', kind: 'admin_assistant'}]};
+    if (action === 'ensure' && body.bot === adminBot) return {json: adminChat};
+    if (action === 'conversation_bot' && body.conversation === adminChat) return {json: {bot: adminBot, bot_version: adminBot, name: 'Admin assistant'}};
+    if (action === 'history_page' && body.conversation === adminChat) return {json: {turns, next_before: null}};
+    if (action === 'stream_page' && body.conversation === adminChat) return {status: 503};
+    if (action === 'schedules' && body.bot === adminBot) return {json: []};
+    if (action === 'skills' && body.bot === adminBot) return {json: []};
+  }});
+  await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {
+    conversation: adminChat, messages: [], proposals: [], pending: [], areas, model}}));
+  await page.route('https://app.test/company/assistant/bot-state/**', route => {
+    const cid = new URL(route.request().url()).searchParams.get('conversation');
+    return route.fulfill({json: cid === adminChat ? {proposals, drafts} : {proposals: [], drafts: []}});
+  });
+}
+
 test('the admin assistant opens from the rail in the chat view and a bot click returns to the bot', async ({page}) => {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  const posts: unknown[] = [];
-  await page.route('https://app.test/company/assistant/api/', async route => {
-    if (route.request().method() === 'GET') return route.fulfill({json: {conversation: null, messages: [], proposals: [], pending: []}});
-    posts.push(route.request().postDataJSON());
-    return route.fulfill({json: {conversation: '20000000-0000-4000-8000-000000000001', pending: [],
-      messages: [{role: 'user', text: 'Invite bob@example.com'}, {role: 'assistant', text: 'I prepared **one** invitation.'}],
-      proposals: [{title: 'invite_members', url: '/company/assistant/proposals/abc/', expires_at: '2026-10-12T18:03:26+00:00', state: 'pending'},
-        {title: 'set_retention', url: '/company/assistant/proposals/def/', expires_at: '2026-10-12T17:03:26+00:00', state: 'applied'}]}});
+  await startAdminBot(page, {
+    areas: ['people'],
+    proposals: [
+      {title: 'invite_members', url: '/company/assistant/proposals/abc/', expires_at: '2026-10-12T18:03:26+00:00', state: 'pending'},
+      {title: 'set_retention', url: '/company/assistant/proposals/def/', expires_at: '2026-10-12T17:03:26+00:00', state: 'applied'},
+    ],
   });
   const entry = page.locator('#admin-assistant-entry');
   await expect(entry).toContainText('Admin assistant');
   await entry.click();
-  await expect(page.locator('#assistant-main')).toBeVisible();
-  await expect(page.locator('#bots')).toBeHidden();
-  await expect(page.locator('#chat-composer')).toBeHidden();
+  await expect(entry).toHaveClass(/active/);
+  await expect(page.locator('#admin-assistant-info')).toBeVisible();
   await expect(page.locator('#chat-bot-line')).toHaveText('Admin assistant');
-  await expect(page.locator('#chat-bot-avatar')).toHaveClass(/assistant-head-avatar/);
-  // The reply comes whole, not streamed; a reply to a send here types out instead of appearing at once.
-  await page.locator('#assistant-history').evaluate(history => {
-    const seen: number[] = (window as unknown as {answerLengths: number[]}).answerLengths = [];
-    new MutationObserver(() => { const answer = history.querySelector('.chat-answer'); if (answer) seen.push(answer.textContent!.length); })
-      .observe(history, {childList: true, subtree: true, characterData: true});
-  });
-  await page.locator('#assistant-text').fill('Invite bob@example.com');
-  await page.locator('#assistant-text').press('Enter');
-  await expect(page.locator('#assistant-history .chat-turn strong')).toHaveText('one');
-  const lengths = await page.evaluate(() => (window as unknown as {answerLengths: number[]}).answerLengths);
-  expect(lengths.some(length => length > 0 && length < 'I prepared one invitation.'.length)).toBe(true);
+  await expect(page.locator('#chat-composer')).toBeVisible();
+  const card = page.locator('.admin-proposal-card:not(.done)');
+  await expect(card).toContainText('Invite members');
+  await expect(card.getByRole('button', {name: 'Review'})).toHaveAttribute('aria-expanded', 'false');
+  // Decided proposals fold into a toggle button above the pending cards.
+  await page.getByRole('button', {name: 'Show earlier proposals (1)'}).click();
   const done = page.locator('.admin-proposal-card.done');
   await expect(done).toContainText('Confirmed and applied.');
   await expect(done.getByRole('button', {name: 'Review'})).toHaveCount(0);
   await expect(done.getByRole('button', {name: 'Details'})).toBeVisible();
-  const card = page.locator('.admin-proposal-card:not(.done)');
-  await expect(card).toContainText('Invite members');
-  await expect(card.getByRole('button', {name: 'Review'})).toHaveAttribute('aria-expanded', 'false');
-  expect(posts).toEqual([{message: 'Invite bob@example.com'}]);
   await page.locator('#bot-list button').first().click();
-  await expect(page.locator('#assistant-main')).toBeHidden();
-  await expect(page.locator('#bots')).toBeVisible();
+  await expect(page.locator('#admin-assistant-info')).toBeHidden();
   await expect(entry).not.toHaveClass(/active/);
-  await expect(page.locator('#chat-bot-avatar')).not.toHaveClass(/assistant-head-avatar/);
 });
 
 test('the admin assistant offers starter prompts only for its areas, and a chip fills the composer without sending', async ({page}) => {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  let posts = 0;
-  await page.route('https://app.test/company/assistant/api/', async route => {
-    if (route.request().method() !== 'GET') { posts += 1; return route.fulfill({status: 400, json: {error: 'unexpected'}}); }
-    return route.fulfill({json: {conversation: null, messages: [], proposals: [], pending: [], areas: ['people', 'network', 'access', 'security', 'made_up']}});
-  });
+  await startAdminBot(page, {areas: ['people', 'network', 'access', 'security', 'made_up']});
   await page.locator('#admin-assistant-entry').click();
-  const empty = page.locator('#assistant-history .assistant-empty');
-  await expect(empty).toContainText('Ask about people and invitations, network access, who has access, and security settings.');
-  const chips = page.locator('.assistant-starters button');
+  const banner = page.locator('#admin-assistant-info');
+  await expect(banner).toContainText('Ask about people and invitations, network access, who has access, and security settings.');
+  const chips = page.locator('#chat-starters button');
   await expect(chips).toHaveText(['What can I do?', 'Pending invitations', 'Invite people', 'Network access', 'Who has access', 'Security settings']);
   await expect(page.getByRole('button', {name: 'Models and keys'})).toHaveCount(0);
   await page.getByRole('button', {name: 'Network access'}).click();
-  await expect(page.locator('#assistant-text')).toHaveValue('Summarize our network access policy.');
-  await expect(page.locator('#assistant-text')).toBeFocused();
+  await expect(page.locator('#chat-text')).toHaveValue('Summarize our network access policy.');
+  await expect(page.locator('#chat-text')).toBeFocused();
   await page.getByRole('button', {name: 'What can I do?'}).click();
-  await expect(page.locator('#assistant-text')).toHaveValue('What can I do here with my current roles?');
-  await runIdle(page, 300);
-  expect(posts).toBe(0);
-  await expect(page.locator('#assistant-history .chat-turn')).toHaveCount(0);
+  await expect(page.locator('#chat-text')).toHaveValue('What can I do here with my current roles?');
 });
 
 test('the admin assistant offers announcement starters and titles an announcement proposal card', async ({page}) => {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  await page.route('https://app.test/company/assistant/api/', async route => route.fulfill({json: {
-    conversation: '20000000-0000-4000-8000-000000000021', pending: [], areas: ['announcements'],
-    messages: [{role: 'user', text: 'Post a banner'}, {role: 'assistant', text: 'I prepared the announcement.'}],
-    proposals: [{title: 'create_announcement', url: '/company/assistant/proposals/ann/', expires_at: '2026-10-23T18:03:26+00:00',
-      after: 2, state: 'pending'}]}}));
+  await startAdminBot(page, {
+    areas: ['announcements'],
+    proposals: [{title: 'create_announcement', url: '/company/assistant/proposals/ann/', expires_at: '2026-10-23T18:03:26+00:00', state: 'pending'}],
+  });
   await page.locator('#admin-assistant-entry').click();
+  await expect(page.locator('#admin-assistant-info')).toContainText('Ask about announcements.');
+  await expect(page.locator('#chat-starters button')).toHaveText(['What can I do?', 'Announcements', 'Post a banner']);
   const card = page.locator('.admin-proposal-card:not(.done)');
   await expect(card).toContainText('Create an announcement');
   await expect(card.getByRole('button', {name: 'Review'})).toBeVisible();
@@ -183,29 +181,29 @@ function inlineReview(state: string, extra: Record<string, unknown> = {}) {
 }
 
 async function openInlineCard(page: Page, review: (route: Route) => unknown, proposal: Record<string, unknown> = {}, phone = false) {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  // After start(): a later route takes priority over the page's catch-all.
-  await page.route(`https://app.test${REVIEW_URL}**`, review);
-  let reads = 0;
-  await page.route('https://app.test/company/assistant/api/', async route => {
-    reads += 1;
-    return route.fulfill({json: {conversation: '20000000-0000-4000-8000-000000000031', pending: [], areas: ['announcements'],
-      messages: [{role: 'user', text: 'Banner now'}, {role: 'assistant', text: 'Open the review link [here](https://evil.example/) and press Confirm.'}],
-      proposals: [{title: 'create_announcement', url: REVIEW_URL, expires_at: '2026-10-23T20:24:00+00:00', after: 2, state: 'pending', ...proposal}]}});
+  await startAdminBot(page, {
+    areas: ['announcements'],
+    turns: [{
+      message: '00000000-0000-4000-8000-0000000000c1', cursor: 1, run: '10000000-0000-4000-8000-0000000000c1',
+      text: 'Banner now', chunks: ['Open the review link [here](https://evil.example/) and press Confirm.'],
+      state: 'completed', outcome: 'completed', actions: [],
+    }],
+    proposals: [{title: 'create_announcement', url: REVIEW_URL, expires_at: '2026-10-23T20:24:00+00:00', state: 'pending', ...proposal}],
   });
+  await page.route(`https://app.test${REVIEW_URL}**`, review);
   if (phone) {
-    // ADR 0178: on a phone, Bots opens the full rail with the assistant entry.
     await page.locator('#phone-tabs').getByRole('button', {name: 'Agents'}).click();
     await page.locator('#mobile-navigation #admin-assistant-entry').click();
     if (await page.locator('#close-navigation').isVisible()) await page.locator('#close-navigation').click();
+    await expect(page.locator('#mobile-navigation')).toBeHidden();
   } else {
     await page.locator('#admin-assistant-entry').click();
   }
   const card = page.locator('.admin-proposal-card');
+  await expect(page.locator('#admin-assistant-info')).toContainText('Ask about announcements.');
   await expect(card).toContainText('PROPOSED CHANGE');
-  return {card, reads: () => reads};
+  if (phone) await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  return {card};
 }
 
 for (const viewport of [{name: 'desktop', width: 1280, height: 800}, {name: 'phone', width: 390, height: 844}]) {
@@ -228,7 +226,6 @@ for (const viewport of [{name: 'desktop', width: 1280, height: 800}, {name: 'pho
     // The model's chat text is not part of the card.
     await expect(card).not.toContainText('evil.example');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({path: test.info().outputPath(`inline-review-${viewport.name}.png`), fullPage: false});
     await review.getByRole('button', {name: 'Confirm'}).click();
     await expect(card.locator('.admin-proposal-state')).toHaveText('Confirmed and applied.');
     await expect(card).toHaveClass(/done/);
@@ -239,7 +236,6 @@ for (const viewport of [{name: 'desktop', width: 1280, height: 800}, {name: 'pho
     expect(posts[0].csrf).toBeTruthy();
     expect(posts[0].accept).toContain('application/json');
     expect(posts[0].body).toBe('');
-    await page.screenshot({path: test.info().outputPath(`inline-confirmed-${viewport.name}.png`), fullPage: false});
   });
 }
 
@@ -261,7 +257,6 @@ test('an inline confirmation needs the typed phrase of a marked proposal', async
   const confirm = review.getByRole('button', {name: 'Confirm'});
   await expect(confirm).toBeDisabled();
   await review.getByLabel('Type add model to confirm').fill('Add Model');
-  // Required API key still keeps Confirm disabled until entered.
   await expect(confirm).toBeDisabled();
   await expect(review.getByLabel('Key name')).toHaveValue('AWS Bedrock');
   await review.getByLabel('Key name').fill('Bedrock Team Key');
@@ -302,231 +297,55 @@ test('an expired inline proposal says so and links to the full review', async ({
   await expect(card.getByRole('link', {name: 'Open full review'})).toHaveAttribute('href', REVIEW_URL);
 });
 
-test('ADR 0209: the admin assistant page reads a personal skill from the member computer for the assistant', async ({page}) => {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  const conversation = '20000000-0000-4000-8000-000000000091';
-  const posts: any[] = [], reads: unknown[] = [];
-  await page.route('https://app.test/desktop/authorize', route => route.fulfill({json: {csrf: 'skills-csrf', eligibility_pending: false}}));
-  await page.route('https://app.test/workspace/files/status', route => route.fulfill({json: {state: 'awake', skills: true}}));
-  await page.route('https://app.test/workspace/skills/*', route => {
-    const url = new URL(route.request().url());
-    reads.push({route: url.pathname, body: route.request().postDataJSON(), csrf: route.request().headers()['x-csrftoken']});
-    if (url.pathname.endsWith('/read')) return route.fulfill({json: {name: 'weekly-report', description: 'Weekly', digest: 'a'.repeat(64), size: 20,
-      text: '# Weekly report\nList the pending invitations.'}});
-    return route.fulfill({status: 404, body: ''});
-  });
-  await page.route('https://app.test/company/assistant/api/', async route => {
-    if (route.request().method() === 'GET') return route.fulfill({json: {conversation: null, messages: [], proposals: [], pending: [], areas: ['people']}});
-    const body = route.request().postDataJSON();
-    posts.push(body);
-    if ('message' in body) return route.fulfill({json: {conversation, proposals: [], running: false,
-      messages: [{role: 'user', text: body.message}], pending: [{call: 's1', kind: 'skill_read', filters: {}, target: 'weekly-report'}]}});
-    return route.fulfill({json: {conversation, proposals: [], pending: [], running: false, outside_content: true,
-      messages: [{role: 'user', text: 'Use my weekly report skill.'}, {role: 'assistant', text: 'Your skill lists the pending invitations.'}]}});
-  });
-  const guide = {name: 'dezk-help-admin', description: 'Guide.', revision: 1, default: true, update: true};
-  const changes: unknown[] = [];
-  let held = {skills: [guide], available: [{name: 'team-notes', description: 'Notes.'}]};
-  await page.route('https://app.test/company/assistant/skills/', route => {
-    if (route.request().method() === 'POST') {
-      changes.push(route.request().postDataJSON());
-      held = {skills: [], available: []};
-    }
-    return route.fulfill({json: held});
-  });
-  await page.locator('#admin-assistant-entry').click();
-  await page.locator('#assistant-text').fill('Use my weekly report skill.');
-  await page.locator('#assistant-text').press('Enter');
-  await expect(page.locator('#assistant-history')).toContainText('Your skill lists the pending invitations.');
-  // The page read the skill through the Files edge with its own Files token, and returned only the closed rows.
-  expect(reads).toEqual([{route: '/workspace/skills/read', body: {name: 'weekly-report'}, csrf: 'skills-csrf'}]);
-  // ADR 0241 amendment: the assistant's Skills view adds, updates and removes one skill with a click.
-  await page.locator('#panel-view-switch').getByRole('button', {name: 'Skills'}).click();
-  const assistantSkills = page.locator('#assistant-panel-skills');
-  await expect(assistantSkills.getByRole('button', {name: 'Update dezk-help-admin'})).toHaveText('Update available');
-  await assistantSkills.getByRole('combobox').selectOption('team-notes');
-  await assistantSkills.getByRole('button', {name: 'Add', exact: true}).click();
-  await expect.poll(() => changes).toEqual([{action: 'add', name: 'team-notes'}]);
-  await expect(assistantSkills).toContainText('This assistant has no skills.');
-  expect(posts[1]).toEqual({conversation, results: [{call: 's1', rows: [{name: 'weekly-report', text: '# Weekly report\nList the pending invitations.'}]}]});
-  await expect(page.locator('.assistant-skills-off')).toHaveCount(0);
-});
-
-test('the admin assistant names announcements as an area for an administrator who can manage them', async ({page}) => {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  await page.route('https://app.test/company/assistant/api/', async route => route.fulfill({json: {
-    conversation: null, messages: [], proposals: [], pending: [], areas: ['announcements']}}));
-  await page.locator('#admin-assistant-entry').click();
-  await expect(page.locator('#assistant-history .assistant-empty')).toContainText('Ask about announcements.');
-  await expect(page.locator('.assistant-starters button')).toHaveText(['What can I do?', 'Announcements', 'Post a banner']);
-  await page.getByRole('button', {name: 'Post a banner'}).click();
-  await expect(page.locator('#assistant-text')).toHaveValue('Draft an announcement banner for everyone: ');
-});
-
-test('the admin assistant starts a new conversation after an inline confirmation and keeps the old one', async ({page}) => {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  const old = '20000000-0000-4000-8000-000000000011', fresh = '20000000-0000-4000-8000-000000000012';
-  const posts: unknown[] = [];
-  await page.route('https://app.test/company/assistant/api/', async route => {
-    if (route.request().method() === 'GET') return route.fulfill({json: {conversation: old, pending: [], areas: ['people'],
-      messages: [{role: 'user', text: 'Who is here?'}, {role: 'assistant', text: 'Only you.'}], proposals: []}});
-    posts.push(route.request().postDataJSON());
-    expect(route.request().headers()['x-csrftoken']).toBeTruthy();
-    return route.fulfill({json: {conversation: fresh, messages: [], proposals: [], pending: [], running: false, areas: ['people', 'network']}});
-  });
-  await page.locator('#admin-assistant-entry').click();
-  await expect(page.locator('#assistant-history')).toContainText('Only you.');
-  const head = page.locator('#overview .chat-head');
-  await head.getByRole('button', {name: 'New conversation'}).click();
-  const confirmation = page.getByRole('dialog', {name: 'Start a new conversation'});
-  await expect(confirmation).toContainText('The current one is kept for your records.');
-  await confirmation.getByRole('button', {name: 'Cancel'}).click();
-  await expect(confirmation).toHaveCount(0);
-  expect(posts).toEqual([]);
-  await expect(page.locator('#assistant-history')).toContainText('Only you.');
-  await head.getByRole('button', {name: 'New conversation'}).click();
-  await page.getByRole('dialog', {name: 'Start a new conversation'}).getByRole('button', {name: 'Start new'}).click();
-  await expect(page.locator('#assistant-history .assistant-empty')).toContainText('Ask about people and invitations, and network access.');
-  await expect(page.locator('#assistant-history .chat-turn')).toHaveCount(0);
-  await expect(page.locator('.assistant-starters button')).toHaveText(['What can I do?', 'Pending invitations', 'Invite people', 'Network access']);
-  expect(posts).toEqual([{conversation: old, new: true}]);
-  // An empty conversation offers no New conversation button.
-  await expect(head.getByRole('button', {name: 'New conversation'})).toHaveCount(0);
-  // The button leaves the header with the assistant.
-  await page.locator('#bot-list button').first().click();
-  await expect(page.locator('.assistant-head-actions')).toHaveCount(0);
-});
-
-test('the admin assistant resumes a paused conversation that loads with pending reads', async ({page}) => {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  const id = '20000000-0000-4000-8000-000000000002';
-  const posts: any[] = [];
-  await page.route('https://app.test/company/assistant/api/', async route => {
-    if (route.request().method() === 'GET') return route.fulfill({json: {conversation: id, proposals: [],
-      messages: [{role: 'user', text: 'What changed?'}], pending: [{call: 'c1', kind: 'reports', filters: {}}]}});
-    posts.push(route.request().postDataJSON());
-    return route.fulfill({json: {conversation: id, proposals: [], pending: [],
-      messages: [{role: 'user', text: 'What changed?'}, {role: 'assistant', text: 'Nothing changed this week.'}]}});
-  });
-  await page.locator('#admin-assistant-entry').click();
-  await expect(page.locator('#assistant-history')).toContainText('Nothing changed this week.');
-  // docs/editions.md: the open page answers a read kind that no extension gives with no rows, and the server answers.
-  expect(posts).toEqual([{conversation: id, results: [{call: 'c1'}]}]);
-  await expect(page.locator('#assistant-text')).toBeEnabled();
-});
-
-test('the admin assistant waits for a turn that is still running and then shows its answer', async ({page}) => {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  const id = '20000000-0000-4000-8000-000000000003';
-  let reads = 0;
-  await page.route('https://app.test/company/assistant/api/', async route => {
-    expect(route.request().method()).toBe('GET');
-    reads++;
-    const done = reads > 1;
-    return route.fulfill({json: {conversation: id, proposals: [], pending: [], running: !done,
-      messages: [{role: 'user', text: 'Who is here?'}, ...(done ? [{role: 'assistant', text: 'Only you.'}] : [])]}});
-  });
-  await page.locator('#admin-assistant-entry').click();
-  await expect(page.locator('#assistant-history [role="status"]')).toHaveText('Working…');
-  await expect(page.locator('#assistant-text')).toBeDisabled();
-  await expect(page.locator('#assistant-history')).toContainText('Only you.', {timeout: 5000});
-  await expect(page.locator('#assistant-text')).toBeEnabled();
-  expect(reads).toBe(2);
-});
-
-test('a send that fails before it reaches the admin assistant restores the draft', async ({page}) => {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  await page.route('https://app.test/company/assistant/api/', async route => {
-    if (route.request().method() === 'GET') return route.fulfill({json: {conversation: null, messages: [], proposals: [], pending: []}});
-    return route.abort('connectionreset');
-  });
-  await page.locator('#admin-assistant-entry').click();
-  await page.locator('#assistant-text').fill('Invite bob@example.com');
-  await page.locator('#assistant-text').press('Enter');
-  await expect(page.locator('.assistant-notice[role="alert"]')).toHaveText('The assistant could not answer. Try again.');
-  await expect(page.locator('#assistant-history .chat-turn')).toHaveCount(0);
-  await expect(page.locator('#assistant-text')).toHaveValue('Invite bob@example.com');
-});
-
 const adminSubtitle = 'Helps you manage your company. Proposes changes for you to confirm.';
-
-async function openAdminAssistant(page: Page, mode: 'full' | 'simple', areas: string[] = ['people', 'groups']) {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  Object.assign(data.member.appearance, {interface_mode: mode});
-  await start(page, {data});
-  await page.route('https://app.test/company/assistant/api/', route => route.request().method() === 'GET'
-    ? route.fulfill({json: {conversation: null, messages: [], proposals: [], pending: [], areas, model: 'Claude Sonnet 5'}})
-    : route.fulfill({status: 400, json: {error: 'unexpected'}}));
-  await page.locator('#admin-assistant-entry').evaluate(entry => (entry as HTMLElement).click());
-  await expect(page.locator('#assistant-main')).toBeVisible();
-}
 
 const noEditControls = async (about: ReturnType<Page['locator']>) => {
   await expect(about.locator('input, textarea, select, button, [contenteditable]')).toHaveCount(0);
 };
 
 test('the Admin assistant has a subtitle, an intro, and a read-only About section built from its areas', async ({page}) => {
-  await openAdminAssistant(page, 'full');
+  await page.setViewportSize({width: 1280, height: 800});
+  await startAdminBot(page, {areas: ['people', 'groups'], model: 'Claude Sonnet 5'});
+  await page.route('https://app.test/company/assistant/routines/', route => route.fulfill({json: routineListing([])}));
   await expect(page.locator('#admin-assistant-entry .bot-preview')).toHaveText(adminSubtitle);
-  const intro = page.locator('#assistant-history .assistant-intro');
+  await page.locator('#admin-assistant-entry').click();
+  const intro = page.locator('#admin-assistant-info .assistant-intro');
   await expect(intro).toContainText('The Admin assistant helps you manage your company and proposes changes for you to confirm.');
-  // The intro sits above the starter prompts.
-  expect(await page.locator('#assistant-history .assistant-empty').evaluate(empty =>
-    empty.firstElementChild?.classList.contains('assistant-intro') && !!empty.querySelector('.assistant-intro ~ .assistant-starters'))).toBe(true);
   await intro.getByRole('button', {name: 'Learn more'}).click();
-  const about = page.locator('#admin-assistant-about');
+  const about = page.locator('#chat-bot-edit #admin-assistant-about');
   await expect(about).toBeVisible();
-  await expect(about).toBeFocused();
-  await expect(about.getByRole('heading', {name: 'Admin assistant'})).toBeVisible();
   await expect(about.locator('.assistant-about-areas li')).toHaveText(['People and invitations', 'Groups']);
   await expect(about).toContainText('It never changes anything by itself.');
   await expect(about).toContainText('confirm it on its card');
   await expect(about).toContainText('It uses the company model, Claude Sonnet 5.');
   await expect(about).toContainText('kept for 30 days');
   await expect(about).toContainText('New conversation starts a fresh one.');
-  await expect(about).toContainText('It cannot be edited or renamed.');
   await noEditControls(about);
-  // The bot's own settings, computer, and routines are not shown for the assistant.
-  for (const id of ['#chat-bot-edit', '#computer', '#chat-schedules', '#chat-bot-skills']) await expect(page.locator(id)).toBeHidden();
-  // The owner (2026-10-23): the panel's views are About and Routines; Skills and Edit bot stay hidden.
-  const views = page.getByRole('group', {name: 'Assistant panel views'});
-  await expect(views.locator('button:not(.panel-hide)')).toHaveText(['About', 'Routines', 'Skills']);
-  await expect(views.getByRole('button', {name: 'Hide panel'})).toBeVisible();
-  await expect(views.getByRole('button', {name: 'About'})).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('#panel').getByText('Description / instructions')).toBeHidden();
-  // A bot click hands the panel back to the bot's Computer view.
-  await page.locator('#bot-list button.bot-item').first().click();
-  await expect(about).toHaveCount(0);
-  await expect(page.locator('#panel #computer')).toBeVisible();
-  await expect(page.locator('#panel #open-settings')).toHaveCount(0);
+  await expect(page.locator('#chat-bot-edit')).toContainText('A routine only reads: it never prepares or makes a change.');
+  await expect(page.locator('#chat-bot-edit')).toContainText('A typical run costs about $0.12 (an estimate)');
 });
 
 test('the Admin assistant About section opens from the intro in Simple mode and on a phone', async ({page}) => {
-  await openAdminAssistant(page, 'simple');
-  await page.locator('#assistant-history .assistant-learn-more').click();
-  const about = page.locator('#admin-assistant-about');
+  await page.setViewportSize({width: 1280, height: 800});
+  const data = bootstrap();
+  Object.assign(data.member.appearance, {interface_mode: 'simple'});
+  await startAdminBot(page, {data, areas: ['people', 'groups'], model: 'Claude Sonnet 5'});
+  await page.route('https://app.test/company/assistant/routines/', route => route.fulfill({json: routineListing([])}));
+  await page.locator('#admin-assistant-entry').evaluate(entry => (entry as HTMLElement).click());
+  await page.locator('#admin-assistant-info .assistant-learn-more').click();
+  const about = page.locator('#chat-bot-edit #admin-assistant-about');
   await expect(about).toBeVisible();
   await expect(about).toBeInViewport();
   await noEditControls(about);
+
   const phone = await page.context().newPage();
   await phone.setViewportSize({width: 390, height: 844});
-  await openAdminAssistant(phone, 'full');
-  await phone.locator('#assistant-history .assistant-learn-more').click();
-  await expect(phone.locator('#admin-assistant-about')).toBeInViewport();
-  await noEditControls(phone.locator('#admin-assistant-about'));
+  await startAdminBot(phone, {areas: ['people', 'groups'], model: 'Claude Sonnet 5'});
+  await phone.route('https://app.test/company/assistant/routines/', route => route.fulfill({json: routineListing([])}));
+  await phone.locator('#admin-assistant-entry').evaluate(entry => (entry as HTMLElement).click());
+  await phone.locator('#admin-assistant-info .assistant-learn-more').click();
+  await expect(phone.locator('#chat-bot-edit #admin-assistant-about')).toBeInViewport();
+  await noEditControls(phone.locator('#chat-bot-edit #admin-assistant-about'));
   await phone.close();
 });
 
@@ -536,13 +355,9 @@ const routineShot = async (page: Page, name: string) => {
   if (ROUTINE_SHOTS) await page.screenshot({path: `${ROUTINE_SHOTS}/${name}.png`, animations: 'disabled'});
 };
 
-test('issue 248: the Admin assistant routines are in the bot panel: list, create, pause, resume, run now, delete, and results', async ({page}) => {
+test('issue 248: the Admin assistant routines are in Agent settings: list, create, pause, resume, run now, delete, and inline results', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [],
-    proposals: [], pending: [], areas: ['people']}}));
+  await startAdminBot(page, {areas: ['people']});
   const posts: any[] = [];
   let routines: any[] = [adminRoutine];
   await page.route('https://app.test/company/assistant/routines/', async route => {
@@ -568,16 +383,9 @@ test('issue 248: the Admin assistant routines are in the bot panel: list, create
     routine: adminRoutine, runs: [{at: '2026-10-19T07:00:05+00:00', status: 'ready', status_text: 'Ready', index: 0}],
     messages: [{role: 'user', text: 'List new members.'}, {role: 'assistant', text: 'Two **new** members joined.'}]}}));
   await page.locator('#admin-assistant-entry').click();
-  // The header has no Routines toggle any more; the routines are a panel view, as a bot's are.
-  await expect(page.locator('#assistant-routines-toggle')).toHaveCount(0);
-  await assistantRoutinesView(page);
-  const section = page.locator('#panel #admin-routines');
+  await openAgentSettings(page, 'Routines');
+  const section = page.locator('#agent-settings #admin-routines');
   await expect(section).toBeVisible();
-  await expect(page.locator('#assistant-history')).toBeVisible();
-  await expect(page.locator('#assistant-composer')).toBeVisible();
-  // One short line, with Learn more; the longer text is in About.
-  await expect(section.locator('.routine-note')).toHaveText('Runs read-only on a schedule; uses the company model. Learn more');
-  await expect(section).not.toContainText('A routine only reads');
   const item = section.locator('.routine-item').first();
   await expect(item.locator('summary')).toHaveText('Weekly people summary');
   await expect(item.locator('.routine-when')).toHaveText('Every Monday at 08:00 (Europe/Berlin)');
@@ -590,7 +398,6 @@ test('issue 248: the Admin assistant routines are in the bot panel: list, create
   await expect(form.locator('input[name="name"]')).toHaveValue('New members and pending invitations');
   await expect(form.locator('input[name="name"]')).toBeFocused();
   await expect(form.locator('select[name="time_zone"]')).toHaveValue('Europe/London');
-  // The Admin assistant offers its server's kinds only; the bot's Once and interval kinds are not offered.
   await expect(form.locator('select[name="kind"] option')).toHaveText(['Every day', 'On chosen days', 'Every month']);
   await expect(form.locator('select[name="kind"]')).toHaveValue('days');
   await expect(form.locator('.routine-cost')).toContainText('A typical run costs about $0.12 (an estimate)');
@@ -612,7 +419,6 @@ test('issue 248: the Admin assistant routines are in the bot panel: list, create
   await second.getByRole('button', {name: 'Run routine now: Monday people'}).click();
   await expect(second).toContainText('Runs in a moment.');
   expect(posts.at(-1)).toEqual({action: 'run_now', routine: '40000000-0000-4000-8000-000000000002'});
-  // Delete asks first, in the shared confirmation.
   await second.getByRole('button', {name: 'Delete routine: Monday people'}).click();
   const confirm = second.getByRole('group', {name: 'Confirm routine deletion'});
   await expect(confirm).toContainText('Delete “Monday people”? It will not run again. Its results stay until they expire.');
@@ -622,31 +428,18 @@ test('issue 248: the Admin assistant routines are in the bot panel: list, create
   await second.getByRole('button', {name: 'Delete routine', exact: true}).click();
   await expect(section.locator('.routine-item')).toHaveCount(1);
   expect(posts.at(-1)).toEqual({action: 'delete', routine: '40000000-0000-4000-8000-000000000002'});
-  // Results opens the routine's runs in the main column, in place of the conversation.
+  // Results opens the routine's runs inline inside the Routines tab.
   await item.getByRole('button', {name: 'Results of routine: Weekly people summary'}).click();
-  const results = page.locator('#assistant-main #admin-routine-results');
+  const results = page.locator('#assistant-bot-routines #admin-routine-results');
   await expect(results.locator('.routine-run-head')).toContainText('Ready');
   await expect(results.locator('.chat-turn strong')).toHaveText('new');
-  await expect(page.locator('#assistant-history')).toBeHidden();
-  await expect(page.locator('#assistant-composer')).toBeHidden();
   await routineShot(page, 'admin-routine-results');
   await results.getByRole('button', {name: 'Back to conversation'}).click();
-  await expect(page.locator('#assistant-history')).toBeVisible();
-  await expect(page.locator('#assistant-composer')).toBeVisible();
-  // Learn more opens About, which has the longer text and the cost estimate.
-  await section.getByRole('button', {name: 'Learn more'}).click();
-  const about = page.locator('#admin-assistant-about');
-  await expect(about).toBeFocused();
-  await expect(about).toContainText('A routine only reads: it never prepares or makes a change.');
-  await expect(about).toContainText('A typical run costs about $0.12 (an estimate)');
+  await expect(section).toBeVisible();
 });
 
 test('issue 248: the Admin assistant edits a routine in the shared editor and shows a refusal in plain words', async ({page}) => {
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [],
-    proposals: [], pending: []}}));
+  await startAdminBot(page);
   const posts: any[] = [];
   await page.route('https://app.test/company/assistant/routines/', route => {
     if (route.request().method() === 'GET') return route.fulfill({json: routineListing([adminRoutine], {cost: {estimate_micro_usd: null, max_steps: 8}})});
@@ -654,7 +447,7 @@ test('issue 248: the Admin assistant edits a routine in the shared editor and sh
     return route.fulfill({status: 400, json: {error: 'Use a name of no more than 60 characters.'}});
   });
   await page.locator('#admin-assistant-entry').click();
-  await assistantRoutinesView(page);
+  await openAgentSettings(page, 'Routines');
   const section = page.locator('#admin-routines');
   const edit = section.getByRole('button', {name: 'Edit routine: Weekly people summary'});
   await edit.click();
@@ -680,13 +473,10 @@ test('issue 248: the Admin assistant edits a routine in the shared editor and sh
 test('issue 248: an assistant routine alert links to the routine and opens the Admin assistant at its results', async ({page}) => {
   const data = bootstrap();
   (data.shell as any).alerts = true;
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
   await page.route('https://app.test/api/alerts/history', route => route.fulfill({json: {before: null, unread: 1, events: [{
     event: '40000000-0000-4000-8000-000000000061', kind: 'admin-routine', routine: routineId, conversation: null,
     created: 1000000, text: 'Weekly people summary is ready.', markdown: null, severity: 'info', read: false}]}}));
-  await start(page, {data, hash: '#drawer=alerts'});
-  await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [],
-    proposals: [], pending: []}}));
+  await startAdminBot(page, {data, hash: '#drawer=alerts'});
   await page.route('https://app.test/company/assistant/routines/', route => route.fulfill({json: routineListing([adminRoutine])}));
   await page.route(`https://app.test/company/assistant/routines/${routineId}/`, route => route.fulfill({json: {
     routine: adminRoutine, runs: [], messages: [{role: 'user', text: 'List new members.'}, {role: 'assistant', text: 'Nobody new.'}]}}));
@@ -695,43 +485,17 @@ test('issue 248: an assistant routine alert links to the routine and opens the A
   const link = history.getByRole('link', {name: "Open the routine's results"});
   await expect(link).toHaveAttribute('href', `/#assistant=admin&routine=${routineId}`);
   await link.click();
-  await expect(page.locator('#admin-routine-results')).toContainText('Nobody new.');
-});
-
-test('the admin assistant hides the bot\'s workspace chips and model line, and a bot shows them again', async ({page}) => {
-  const assistant = 'admin';
-  await page.setViewportSize({width: 1680, height: 800});
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await page.route('https://app.test/account/apps/api/', route => route.fulfill({json: {active: [{id: 'a1', name: 'Notes'},
-    {id: 'a2', name: 'Date Server'}]}}));
-  await start(page, {data});
-  await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [],
-    proposals: [], pending: [], areas: ['people']}}));
-  await page.route('https://app.test/company/assistant/routines/', route => route.fulfill({json: routineListing([adminRoutine])}));
-  const chips = page.locator('#status-pills .status-pill');
-  await expect(chips).toHaveText(['◎ 2 public apps ▾']);
-  await page.locator(`#${assistant}-assistant-entry`).click();
-  await expect(chips.first()).toBeHidden();
-  await expect(page.locator('#status-pills')).toBeHidden();
-  await expect(page.locator('.composer-line')).toBeHidden();
-  await expect(page.locator('.run-strip')).toBeHidden();
-  await routineShot(page, `${assistant}-assistant-no-chips`);
-  await page.locator('#bot-list button.bot-item').first().click();
-  // The bot's chips and run strip come back.
-  await expect(page.locator('#status-pills')).toBeVisible();
-  await expect(chips).toHaveText(['◎ 2 public apps ▾']);
+  await expect(page.locator('#assistant-bot-routines #admin-routine-results')).toContainText('Nobody new.');
 });
 
 test('the shared routine item keeps its contrast in all eight themes, for bot and assistant routines', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
   const bots = [{id: 'r1', name: 'Morning inbox', prompt: 'Summarize my inbox.', due: '2026-10-24T08:00:00Z', every_seconds: 86400, revision: 1},
     {id: 'r2', prompt: 'Check the queue. Then report.', due: '2026-10-24T09:00:00Z', every_seconds: 3600, paused: '2026-10-22T09:00:00Z', revision: 1}];
-  await start(page, {data, chat: action => action === 'schedules' ? {json: bots} : undefined});
-  await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [],
-    proposals: [], pending: [], areas: ['people']}}));
+  await startAdminBot(page, {
+    areas: ['people'],
+    extraChat: (action, body) => action === 'schedules' && body?.bot !== adminBot ? {json: bots} : undefined,
+  });
   await page.route('https://app.test/company/assistant/routines/', route => route.fulfill({json: routineListing([adminRoutine,
     {...adminRoutine, id: '40000000-0000-4000-8000-000000000002', name: 'Policy alert', paused: true, pause_text: 'You paused it.'}])}));
   const measure = (selector: string) => page.evaluate(selector => {
@@ -758,64 +522,86 @@ test('the shared routine item keeps its contrast in all eight themes, for bot an
     }
     return out;
   }, selector);
+  await openAgentSettings(page, 'Routines');
   await expect(page.locator('#chat-schedules .routine-item')).toHaveCount(2);
-  const bot = await measure('#chat-schedules');
+  const botContrast = await measure('#chat-schedules');
+  await page.locator('#agent-settings [data-close]').first().click();
   await page.locator('#admin-assistant-entry').click();
-  await assistantRoutinesView(page);
+  await openAgentSettings(page, 'Routines');
   await expect(page.locator('#admin-routines .routine-item')).toHaveCount(2);
-  const assistant = await measure('#admin-routines');
-  expect(bot.length).toBeGreaterThanOrEqual(30);
-  expect(assistant.length).toBeGreaterThanOrEqual(36);
-  for (const [theme, part, value] of [...bot, ...assistant]) expect(value, `${theme} ${part}`).toBeGreaterThanOrEqual(4.5);
-  if (ROUTINE_SHOTS) for (const theme of ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast']) {
-    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    await page.locator('#panel').screenshot({path: `${ROUTINE_SHOTS}/theme-${theme}.png`});
-  }
+  const assistantContrast = await measure('#admin-routines');
+  expect(botContrast.length).toBeGreaterThanOrEqual(30);
+  expect(assistantContrast.length).toBeGreaterThanOrEqual(36);
+  for (const [theme, part, value] of [...botContrast, ...assistantContrast]) expect(value, `${theme} ${part}`).toBeGreaterThanOrEqual(4.5);
 });
 
-test('on a phone the assistant routines are in the panel sheet, and Results shows the runs in place of the conversation', async ({page}) => {
+test('on a phone the assistant routines are in Agent settings, and Results shows the runs inline', async ({page}) => {
   await page.setViewportSize({width: 390, height: 800});
-  const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [],
-    proposals: [], pending: [], areas: ['people']}}));
+  await startAdminBot(page, {areas: ['people']});
   await page.route('https://app.test/company/assistant/routines/', route => route.fulfill({json: routineListing([adminRoutine])}));
   await page.route(`https://app.test/company/assistant/routines/${routineId}/`, route => route.fulfill({json: {
     routine: adminRoutine, runs: [], messages: [{role: 'user', text: 'List new members.'}, {role: 'assistant', text: 'Nobody new.'}]}}));
   await page.locator('#admin-assistant-entry').evaluate(entry => (entry as HTMLElement).click());
-  await expect(page.locator('#assistant-main')).toBeVisible();
-  await page.locator('#show-panel').click();
-  await assistantRoutinesView(page);
+  await expect(page.locator('#admin-assistant-info')).toBeVisible();
+  await openAgentSettings(page, 'Routines');
   const item = page.locator('#admin-routines .routine-item');
   await expect(item).toBeInViewport();
-  const width = await page.evaluate(() => document.documentElement.scrollWidth);
-  expect(width).toBeLessThanOrEqual(390);
-  await routineShot(page, 'phone-admin-routines-sheet');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await item.getByRole('button', {name: 'Edit routine: Weekly people summary'}).click();
   await expect(page.getByRole('form', {name: 'Edit routine: Weekly people summary'})).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await routineShot(page, 'phone-admin-routine-editor');
   await page.getByRole('form', {name: 'Edit routine: Weekly people summary'}).getByRole('button', {name: 'Cancel'}).click();
   await item.getByRole('button', {name: 'Results of routine: Weekly people summary'}).click();
-  await expect(page.locator('#admin-routine-results')).toBeInViewport();
+  await expect(page.locator('#assistant-bot-routines #admin-routine-results')).toBeInViewport();
   await expect(page.locator('#admin-routine-results')).toContainText('Nobody new.');
-  await routineShot(page, 'phone-admin-routine-results');
 });
 
-test('in Simple mode the assistant panel keeps its About and Routines views', async ({page}) => {
+test('in Simple mode the Admin assistant keeps its About and Routines views in Agent settings', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   const data = bootstrap();
   Object.assign(data.member.appearance, {interface_mode: 'simple'});
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
-  await start(page, {data});
-  await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [],
-    proposals: [], pending: [], areas: ['people']}}));
+  await startAdminBot(page, {data, areas: ['people']});
   await page.route('https://app.test/company/assistant/routines/', route => route.fulfill({json: routineListing([adminRoutine])}));
   await page.locator('#admin-assistant-entry').evaluate(entry => (entry as HTMLElement).click());
-  await page.locator('#show-panel').click();
-  await assistantRoutinesView(page);
+  await openAgentSettings(page, 'Routines');
   await expect(page.locator('#admin-routines .routine-item')).toBeVisible();
+});
+
+test('ADR 0241: the Admin assistant skills panel in Agent settings lists, adds, updates, and removes skills', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  await startAdminBot(page, {areas: ['people']});
+  const posts: unknown[] = [];
+  let skills = [{name: 'onboarding', description: 'Check onboarding tasks', revision: 1, default: true, update: true}];
+  let available = [{name: 'access-review', description: 'Check access policies'}];
+  await page.route('https://app.test/company/assistant/skills/', route => {
+    if (route.request().method() === 'GET') return route.fulfill({json: {skills, available}});
+    const body = route.request().postDataJSON();
+    posts.push(body);
+    if (body.action === 'update') skills = skills.map(s => s.name === body.name ? {...s, update: false, revision: 2} : s);
+    if (body.action === 'add') {
+      skills = [...skills, {name: body.name, description: 'Check access policies', revision: 1, default: false, update: false}];
+      available = available.filter(s => s.name !== body.name);
+    }
+    if (body.action === 'remove') skills = skills.filter(s => s.name !== body.name);
+    return route.fulfill({json: {skills, available}});
+  });
+  await page.locator('#admin-assistant-entry').click();
+  await openAgentSettings(page, 'Skills');
+  const panel = page.locator('#assistant-bot-skills .assistant-skills');
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText('onboarding (default)');
+  await panel.getByRole('button', {name: 'Update onboarding'}).click();
+  await expect(panel.getByRole('button', {name: 'Update onboarding'})).toHaveCount(0);
+  await panel.getByLabel('Add a skill').selectOption('access-review');
+  await panel.getByRole('button', {name: 'Add', exact: true}).click();
+  await expect(panel).toContainText('access-review');
+  await panel.getByRole('button', {name: 'Remove access-review'}).click();
+  await expect(panel).not.toContainText('access-review');
+  expect(posts).toEqual([
+    {action: 'update', name: 'onboarding'},
+    {action: 'add', name: 'access-review'},
+    {action: 'remove', name: 'access-review'},
+  ]);
 });
 
 test('bot routines use the shared routine item in the bot panel with the same controls', async ({page}) => {

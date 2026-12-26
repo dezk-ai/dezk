@@ -1832,9 +1832,23 @@ test('#224: the wide rail and the phone rail keep the accents and the selection 
 
 test('#224: the admin assistant keeps its own neutral icon, not a bot accent', async ({page}) => {
   const data = bootstrap();
-  data.shell = {...data.shell, admin_assistant: true} as typeof data.shell;
+  data.shell = {...data.shell, admin_assistant: true, assistant_bots: true} as typeof data.shell;
   await page.setViewportSize({width: 1440, height: 900});
-  await start(page, {data, hash: '#conversation=' + conversation, chat: accentChat()});
+  const baseChat = accentChat();
+  const adminBotId = '30000000-0000-4000-8000-0000000000a1';
+  const adminChatId = '20000000-0000-4000-8000-0000000000a1';
+  await start(page, {data, hash: '#conversation=' + conversation, chat: (action, body) => {
+    if (action === 'bots') {
+      const res = baseChat(action) as {json: object[]};
+      return {json: [...res.json, {id: adminBotId, name: 'Admin assistant', kind: 'admin_assistant'}]};
+    }
+    if (action === 'ensure' && body.bot === adminBotId) return {json: adminChatId};
+    if (action === 'conversation_bot' && body.conversation === adminChatId) return {json: {bot: adminBotId, bot_version: adminBotId, name: 'Admin assistant'}};
+    if (action === 'history_page' && body.conversation === adminChatId) return {json: {turns: [], next_before: null}};
+    return baseChat(action);
+  }});
+  await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [], proposals: [], pending: []}}));
+  await page.route('https://app.test/company/assistant/bot-state/**', route => route.fulfill({json: {proposals: [], drafts: []}}));
   const accents = await railAccents(page);
   const entry = page.locator('#admin-assistant-entry .avatar');
   await expect(entry).not.toHaveAttribute('data-accent', /.*/);
@@ -2150,9 +2164,17 @@ test('Simple mode keeps failures, waiting and Stop visible while putting complet
 
 for (const settings of [true, false]) test(`Simple mode shows the permitted administrative assistant in the agent list (settings=${settings})`, async ({page}) => {
   const data = simpleBootstrap();
-  Object.assign(data.shell, {settings, admin_assistant: true});
-  await start(page, {data});
+  Object.assign(data.shell, {settings, admin_assistant: true, assistant_bots: true});
+  const adminBotId = '30000000-0000-4000-8000-0000000000a1';
+  const adminChatId = '20000000-0000-4000-8000-0000000000a1';
+  await start(page, {data, chat: (action, body) => {
+    if (action === 'bots') return {json: [{id: bot, name: 'Assistant', default: true}, {id: adminBotId, name: 'Admin assistant', kind: 'admin_assistant'}]};
+    if (action === 'ensure' && body.bot === adminBotId) return {json: adminChatId};
+    if (action === 'conversation_bot' && body.conversation === adminChatId) return {json: {bot: adminBotId, bot_version: adminBotId, name: 'Admin assistant'}};
+    if (action === 'history_page' && body.conversation === adminChatId) return {json: {turns: [], next_before: null}};
+  }});
   await page.route('https://app.test/company/assistant/api/', route => route.fulfill({json: {conversation: null, messages: [], proposals: [], pending: []}}));
+  await page.route('https://app.test/company/assistant/bot-state/**', route => route.fulfill({json: {proposals: [], drafts: []}}));
   await expect(page.locator('#admin-assistant-entry')).toBeVisible();
   await expect(page.locator('#bot-list')).toBeVisible();
   await expect(page.locator('#rail-menu').getByRole('button', {name: 'Admin assistant', exact: true})).toHaveCount(0);
@@ -2160,9 +2182,11 @@ for (const settings of [true, false]) test(`Simple mode shows the permitted admi
     await page.locator('#settings-button').click();
     await page.locator('#simple-admin-assistant').click();
   } else await page.locator('#admin-assistant-entry').click();
-  await expect(page.locator('#assistant-main')).toBeVisible();
+  await expect(page.locator('#admin-assistant-entry')).toHaveClass(/active/);
+  await expect(page.locator('#admin-assistant-info')).toBeVisible();
   await page.locator('#bot-list .bot-item').click();
-  await expect(page.locator('#assistant-main')).toBeHidden();
+  await expect(page.locator('#admin-assistant-entry')).not.toHaveClass(/active/);
+  await expect(page.locator('#admin-assistant-info')).toBeHidden();
 });
 
 test('Simple mode keeps paused and failed turns actionable', async ({page}) => {

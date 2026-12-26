@@ -125,10 +125,11 @@ export function useMountControllers({
       initialCaption: 'Cloud computer', initialNote: desktopNote(shell),
       expandScreen: on => dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: on}),
     });
-    if (shell.admin_assistant && byId('assistant-rail') && byId('assistant-main'))
-      views.push(mountAssistantShell({rail: byId('assistant-rail')!, main: byId('assistant-main')!, shell}));
-    // ADR 0209 phase 2: the page relays the assistant bots' answered calls and shows their cards.
-    if (shell.assistant_bots) views.push(mountAssistantBots(byId('assistant-bot-side')));
+    if (shell.admin_assistant && shell.assistant_bots && byId('assistant-rail'))
+      views.push(mountAssistantShell({rail: byId('assistant-rail')!}));
+    // ADR 0209 phase 2: the page relays the assistant bots' answered calls and shows their cards & top info banner.
+    if (shell.assistant_bots)
+      views.push(mountAssistantBots(byId('assistant-bot-side'), byId('assistant-bot-top'), shell));
     for (const item of rails) if (byId(`${item.id}-rail`) && byId(`${item.id}-main`))
       views.push(item.mount({rail: byId(`${item.id}-rail`)!, main: byId(`${item.id}-main`)!}));
     if (snapshots.rooms && byId('room-rail') && byId('room-main') && byId('room-panel'))

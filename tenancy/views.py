@@ -227,9 +227,15 @@ class PlatformLoginView(LoginView):
         return context
 
 
-def _assistant_available(member):
+def _assistant_available(member, workspace=None):
     from .admin_assistant_views import available
-    return available(member)
+    from .assistant_bots import ADMIN, enabled, qualifies
+    chat_configured = bool(
+        settings.BOT_CHAT_CONFIGURED
+        and workspace is not None
+        and workspace.observed_state not in (Workspace.State.DELETED, Workspace.State.SUSPENDED)
+    )
+    return bool(available(member) and enabled() and chat_configured and ADMIN in qualifies(member))
 
 
 def _assistant_bots(member):
@@ -397,7 +403,7 @@ def home_context(request):
         settings_notice = None
     else:
         connector_result = None
-    assistant_available = _assistant_available(member)
+    assistant_available = _assistant_available(member, workspace)
     # docs/editions.md: the open tabs. An extension adds the tabs of its own pages, each at its place, as entries of
     # the bootstrap part ``company_tabs`` (tenancy.bootstrap_view.extended); the open edition has no other tab.
     from .bootstrap_view import extended

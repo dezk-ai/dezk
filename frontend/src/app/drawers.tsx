@@ -132,9 +132,14 @@ function EmbeddedSettingsPage({
       <button className="icon close page-close" type="button" data-close aria-label="Close" onClick={onClose}><CloseIcon/></button>
     </div>
     <div className="page-body" ref={mainRef}>
-      {(shell.admin_assistant || simplePages.length > 0) && <div className="page-simple-links simple-only">
-        {shell.admin_assistant && <button className="secondary" id="simple-admin-assistant" type="button"
-          onClick={() => document.getElementById('admin-assistant-entry')?.click()}>Open Admin assistant</button>}
+      {((shell.admin_assistant && shell.chat && shell.assistant_bots) || simplePages.length > 0) && <div className="page-simple-links simple-only">
+        {shell.admin_assistant && shell.chat && shell.assistant_bots && <button className="secondary" id="simple-admin-assistant" type="button"
+          onClick={() => {
+            const entry = document.getElementById('admin-assistant-entry');
+            if (!entry) return;
+            onClose();
+            entry.click();
+          }}>Open Admin assistant</button>}
         {simplePages.length > 0 && <nav className="simple-company-pages" aria-label="Company pages">
           {simplePages.map(([, id, label]) =>
             <button key={id} type="button" className="secondary" onClick={() => document.getElementById(id)?.click()}>{label}</button>)}
