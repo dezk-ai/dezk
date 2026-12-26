@@ -13,6 +13,9 @@ from django.urls import path
 import psycopg
 
 from control_plane.availability import HANDLER_HEADER, MESSAGE, UNUSABLE, counted, database_unavailable, log_path
+from django.test import TestCase
+from tenancy.models import Organization
+from . import query_volume
 
 
 def wrapped(cause, wrapper=OperationalError):
@@ -138,3 +141,23 @@ class AvailabilityHttpTests(SimpleTestCase):
             self.assertEqual(response.get('Retry-After'), '5' if status == 503 else None)
             if status == 400:
                 self.assertEqual(response.content.decode(), UNUSABLE)
+
+
+# --- Merged from control_plane/test_query_volume.py ---
+
+class QueryVolumeTests(TestCase):
+    def setUp(self):
+        query_volume.take()
+        self.addCleanup(query_volume.labelled, 'other')
+
+    def test_queries_are_counted_under_the_current_label(self):
+        query_volume.labelled('publisher:node-authority')
+        list(Organization.objects.all())
+        list(Organization.objects.all())
+        query_volume.labelled('web:home')
+        list(Organization.objects.all())
+        counts = query_volume.take()
+        self.assertEqual((counts['publisher:node-authority'], counts['web:home']), (2, 1))
+        self.assertEqual(query_volume.take(), {})
+        report = query_volume.line({'a': 1, 'b': 5})
+        self.assertIn('Query volume: 6 in 60 s; b=5, a=1', report)

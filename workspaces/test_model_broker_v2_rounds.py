@@ -13,6 +13,17 @@ from .model_prices import MICRO, RATE_FIELDS
 
 from testing.model_broker_v2_fixture import (ModelBrokerV2Fixture, BatchTransport, ToolProfile,
                                       completed, text_event, tool_event)
+from .conversations import ANSWER_LIMIT
+from .model_reply_observation import reply_observation
+from .model_broker import MESSAGE_WINDOW, dropped_turn_steps, window_messages
+from .anthropic_model import AnthropicProfileV2
+from .denials import diagnostic, from_exception, provider_refusal, public, relabeled
+from .test_profiles import TextProfileV1, ollama_profile
+from .remote_llama import RemoteLlamaProfileV2
+import threading
+from types import SimpleNamespace
+from unittest import mock
+from scripts.published_model_worker import broker_diagnostics, delegated_diagnostics, measured_host_call
 
 
 class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
@@ -815,3 +826,220 @@ class RoundCacheTests(TestCase):
                       {'read': True, 'write': 0}, {'read': -1, 'write': 0}, [1, 2]):
             with self.subTest(value=value), self.assertRaises(ProviderDenied):
                 round_cache(value, usage)
+
+
+# --- Merged from workspaces/test_model_reply_observation.py ---
+
+class ReplyObservationTests(TestCase):
+
+
+    def test_local_counts_and_rounds_are_bounded(self):
+        for values in ((True, 9, 9), (0, 9, 9), (1, -1, 9), (1, 9, ANSWER_LIMIT+1)):
+            with self.assertRaises(ValueError):
+                reply_observation(values[0], object(), *values[1:])
+
+
+# --- Merged from workspaces/test_model_message_window.py ---
+
+def turn(index, tool=False):
+    user = {'role': 'user', 'content': f'question {index}'}
+    if not tool:
+        return [user, {'role': 'assistant', 'content': f'answer {index}'}]
+    return [user, {'role': 'assistant', 'tool_calls': [{'id': f'c{index}', 'type': 'function',
+                   'function': {'name': 'terminal', 'arguments': '{}'}}]},
+            {'role': 'tool', 'tool_call_id': f'c{index}', 'name': 'terminal', 'content': 'ok'},
+            {'role': 'assistant', 'content': f'answer {index}'}]
+
+class MessageWindowTests(TestCase):
+
+
+    def test_a_stepped_window_keeps_its_start_while_the_turn_grows(self):
+        """Iteration 634: a window that slid every round changed a prompt-cached
+        prefix every round. In steps, the dropped count changes rarely."""
+        messages = sum((turn(i, tool=True) for i in range(80)), [])
+        step = MESSAGE_WINDOW // 2
+        lengths = range(MESSAGE_WINDOW + 1, MESSAGE_WINDOW + 41)
+        stepped = [window_messages(messages[:n], step=step) for n in lengths]
+        plain = [window_messages(messages[:n]) for n in lengths]
+        for kept, _ in stepped:
+            self.assertLessEqual(len(kept), MESSAGE_WINDOW)
+            self.assertEqual(kept[0]['role'], 'user')
+        self.assertLessEqual(len({omitted for _, omitted in stepped}), 2)
+        self.assertGreater(len({omitted for _, omitted in plain}), len({omitted for _, omitted in stepped}))
+
+    def test_one_turn_longer_than_the_window_keeps_its_question_and_whole_steps(self):
+        """A single tool-heavy turn past the window: no tool result is kept
+        without its call, and the window still opens on the turn's question
+."""
+        history = sum((turn(i) for i in range(3)), [])
+        question = {'role': 'user', 'content': 'the long task'}
+        # The broker stores each call of a round as its own message; a live round of three calls
+        # failed in a live run when the window began at the round's second call.
+        def rounds(separate):
+            steps = []
+            for round_index in range(80):
+                calls = [{'id': f'r{round_index}c{n}', 'type': 'function',
+                          'function': {'name': 'terminal', 'arguments': '{}'}} for n in range(3)]
+                steps.extend([{'role': 'assistant', 'tool_calls': [call]} for call in calls] if separate
+                             else [{'role': 'assistant', 'tool_calls': calls}])
+                steps.extend({'role': 'tool', 'tool_call_id': call['id'], 'name': 'terminal', 'content': 'ok'}
+                             for call in calls)
+            return steps
+        for separate, extra in ((separate, extra) for separate in (False, True) for extra in range(8)):
+            steps = rounds(separate)
+            messages = history + [question] + steps[:len(steps) - extra]
+            if messages[-1].get('role') != 'tool':
+                continue
+            with self.subTest(separate=separate, cut=extra):
+                kept, omitted = window_messages(messages)
+                self.assertLessEqual(len(kept), MESSAGE_WINDOW)
+                self.assertEqual(kept[0], question)
+                self.assertNotEqual(kept[1]['role'], 'tool')
+                self.assertEqual(kept[-1], messages[-1])
+                self.assertEqual(omitted, len(messages) - len(kept))
+                calls = {c['id'] for m in kept if m.get('tool_calls') for c in m['tool_calls']}
+                for message in kept:
+                    if message.get('role') == 'tool':
+                        self.assertIn(message['tool_call_id'], calls)
+        # The dropped steps of the turn are listed with their argument and outcome, so the model knows that
+        # they ran (Haiku 5.5 said no search had run after ten had succeeded in a live run).
+        steps = []
+        for number in range(140):
+            call = {'id': f's{number}', 'type': 'function', 'function': {
+                'name': 'web_search', 'arguments': json.dumps({'query': f'Firm {number} news November 2026'})}}
+            result = {'success': False, 'error': 'This turn already made 16 web searches.'} if number % 7 == 6 \
+                else {'success': True, 'data': {'web': []}}
+            steps += [{'role': 'assistant', 'tool_calls': [call]},
+                      {'role': 'tool', 'tool_call_id': call['id'], 'name': 'web_search', 'content': json.dumps(result)}]
+        messages = history + [question] + steps
+        kept, omitted = window_messages(messages)
+        ids = {id(message) for message in kept}
+        dropped = [message for message in steps if id(message) not in ids]
+        self.assertEqual(len(dropped), omitted - len(history))
+        text = dropped_turn_steps(dropped)
+        self.assertIn(f'{len(dropped) // 2} earlier steps of this turn are not shown', text)
+        self.assertIn('- web_search: query Firm 0 news November 2026 (succeeded)', text)
+        self.assertIn('- web_search: query Firm 6 news November 2026 (failed)', text)
+        self.assertIn('do not report that it did not run', text)
+        self.assertEqual(text, dropped_turn_steps(dropped))
+        self.assertEqual(dropped_turn_steps([]), '')
+
+
+# --- Merged from workspaces/test_context_limit_diagnostics.py ---
+
+class ContextLimitDiagnosticsTests(TestCase):
+    def test_each_profile_rejects_oversize_context_with_the_actionable_reason(self):
+        context = {'instructions': 'PRIVATE statement',
+                   'messages': [{'role': 'user', 'content': 'PRIVATE question'}]}
+        for profile in (TextProfileV1(), ollama_profile(), RemoteLlamaProfileV2(),
+                        AnthropicProfileV2()):
+            with self.subTest(profile=type(profile).__name__):
+                profile.context_tokens = 1
+                request = context if type(profile) is TextProfileV1 else {**context, 'tools': []}
+                with self.assertRaises(ProviderDenied) as caught:
+                    profile.request(request)
+                error = relabeled('Host wrapper.', caught.exception)
+                self.assertEqual(from_exception(error), diagnostic('model-context-limit'))
+                message = public(from_exception(error))['message']
+                self.assertIn('Admin → Models → Edit', message)
+                self.assertIn('Context window (tokens)', message)
+                self.assertIn('Maximum response (tokens)', message)
+                self.assertIn('Earlier steps may have completed', message)
+                self.assertNotIn('PRIVATE', message)
+                if type(profile) is RemoteLlamaProfileV2:
+                    # The parts of the refused request, as counts and sizes, for the run report; never content.
+                    facts = caught.exception.context_bound
+                    self.assertEqual((facts['context_tokens'], facts['messages'], facts['tools']), (1, 2, 0))
+                    self.assertGreater(facts['bytes']['user'], 0)
+                    self.assertNotIn('PRIVATE', repr(facts))
+
+
+    def test_confirmed_provider_context_refusal_has_the_same_recovery_path(self):
+        self.assertEqual(provider_refusal('context-limit'), diagnostic('model-context-limit'))
+        self.assertEqual(provider_refusal('PRIVATE'), diagnostic('provider-request-refused'))
+
+
+# --- Merged from workspaces/test_model_rpc_diagnostics.py ---
+
+class ModelRPCDiagnosticTests(TestCase):
+
+
+    def test_success_is_returned_unchanged_and_record_list_stays_bounded(self):
+        calls = [{} for _ in range(256)]
+        value = {'private-result': 'PRIVATE'}
+        with mock.patch('scripts.published_model_worker.rpc', return_value=value) as remote:
+            result = measured_host_call({'socket': '/unused', 'uid': 1},
+                                        {'action': 'agent.context'}, role='content', calls=calls,
+                                        calls_lock=threading.Lock())
+        self.assertIs(result, value)
+        self.assertEqual(len(calls), 256)
+        self.assertEqual(calls[-1]['status'], 'completed')
+        self.assertNotIn('PRIVATE', json.dumps(calls))
+        self.assertEqual(remote.call_count, 1)
+        self.assertIn('response_limit', remote.call_args.kwargs)
+        child = SimpleNamespace(
+            tool_routing_reasons=['alias-resolved'], argument_refusals=[{'tool': 'terminal'}],
+            follow_through_corrections=[{'round': 2, 'kind': 'stopped_early'}], follow_through_count=1,
+            ending_checks=[{'round': 2, 'verdict': 'not_finished'}],
+            provider_retries=[{'round': 2, 'status': 503}],
+            trajectory_facts={'tool_calls': 2, 'tool_errors': 1, 'tool_errors_unrecovered': 1,
+                              'repeated_tool_calls': 1},
+            correction_limit_reached=2, correction_limit_final_round=3,
+            hidden_context={2: {'round': 2, 'cleared': 1, 'condensed': 2, 'window_dropped': 0}},
+            repeat_stop={'round': 3, 'rounds': 3},
+            round_timings=[{'round': 2, 'provider_seconds': 1.2, 'review_seconds': 0.0,
+                            'alignment_seconds': 0.0, 'host_seconds': 0.1}],
+            reply_observations=[{'round': 2, 'provider_text_bytes': 12, 'decoded_text_bytes': 12,
+                                 'broker_text_bytes': 12, 'finish_reason': 'stop'}],
+            last_failure={'code': 'provider_rate_limit', 'stage': 'stream'},
+            last_review_failure={'type': 'TimeoutError', 'frames': []},
+            last_diagnostic=diagnostic('provider-rate-limit'),
+        )
+        parent = SimpleNamespace(
+            tool_routing_reasons=[], argument_refusals=[], follow_through_corrections=[],
+            follow_through_count=0, ending_checks=[], provider_retries=[],
+            trajectory_facts={'tool_calls': 1, 'tool_errors': 0, 'tool_errors_unrecovered': 0,
+                              'repeated_tool_calls': 0},
+            hidden_context={}, repeat_stop=None,
+            _delegations={
+                ('call-b', 1): {'refused': True, 'refusal_reason': 'blocked-tool'},
+                ('call-a', 0): {'broker': child, 'refused': False},
+            },
+        )
+        self.assertEqual(broker_diagnostics(parent)['trajectory_facts']['tool_calls'], 1)
+        rolled = delegated_diagnostics(parent)
+        self.assertEqual(len(rolled), 2)
+        self.assertEqual((rolled[0]['delegation'], rolled[0]['task'], rolled[0]['refused']), (0, 0, False))
+        self.assertEqual(rolled[0]['round_timings'], child.round_timings)
+        self.assertEqual(rolled[0]['provider_retries'], child.provider_retries)
+        self.assertEqual(rolled[0]['ending_checks'], child.ending_checks)
+        self.assertEqual(rolled[0]['trajectory_facts'], child.trajectory_facts)
+        self.assertEqual((rolled[0]['tool_results_cleared'], rolled[0]['context_window_dropped']), (3, 0))
+        self.assertEqual(rolled[0]['diagnostic']['code'], 'provider-rate-limit')
+        self.assertEqual(rolled[1], {'delegation': 1, 'task': 1, 'refused': True, 'refusal_reason': 'blocked-tool'})
+        self.assertEqual(delegated_diagnostics(SimpleNamespace(_delegations={})), [])
+
+    def test_untrusted_metadata_is_not_copied_into_diagnostic(self):
+        error = ProviderDenied('PRIVATE')
+        error.rpc_phase = error.rpc_error_class = 'PRIVATE'
+        calls = []
+        with mock.patch('scripts.published_model_worker.rpc', side_effect=error):
+            with self.assertRaises(ProviderDenied):
+                measured_host_call({'socket': '/unused', 'uid': 1}, {'action': 'PRIVATE'},
+                                   role='PRIVATE', calls=calls, calls_lock=threading.Lock())
+        self.assertNotIn('PRIVATE', json.dumps(calls))
+        self.assertEqual(calls[0]['phase'], 'unknown')
+        self.assertEqual(calls[0]['error_class'], 'Exception')
+        child = SimpleNamespace(
+            tool_routing_reasons=[], argument_refusals=[], follow_through_corrections=[],
+            follow_through_count=0, ending_checks=[], provider_retries=[],
+            trajectory_facts={}, hidden_context={}, repeat_stop=None,
+            round_timings=[], reply_observations=[],
+            last_failure=None, last_review_failure=None, last_diagnostic={'code': 'PRIVATE'},
+        )
+        rolled = delegated_diagnostics(SimpleNamespace(_delegations={
+            ('PRIVATE-call-id', 0): {'broker': child, 'refused': True, 'refusal_reason': 'PRIVATE'},
+        }))
+        self.assertNotIn('PRIVATE', json.dumps(rolled))
+        self.assertNotIn('refusal_reason', rolled[0])
+        self.assertEqual(rolled[0]['diagnostic'], diagnostic('turn-failed'))

@@ -15,6 +15,16 @@ from .managed_policy import resolve_subject_policy
 from .models import Membership, Organization, PolicyProfile, PolicyTeamMembership, Team, User
 from .model_selection import select_model
 from testing.membership_test_fixtures import cutover_roles
+from datetime import timedelta
+from .teams import (
+    RETIRED_TEAM,
+    active_team_ids,
+    memberships_in_force,
+    subject_memberships_in_force,
+    team_names,
+)
+from testing.skill_test_fixtures import SkillCatalogFixture
+from .views import _active_group_names
 
 
 class GroupSettingsTests(TestCase):
@@ -321,3 +331,54 @@ class GroupSettingsTests(TestCase):
             save_group_model_policy(
                 self.admin, group, allowed_models=[self.qwen, f'endpoint:{foreign_ep.pk}'],
                 expected_revision=group.model_policies.latest('revision').revision)
+
+
+# --- Merged from tenancy/test_colleagues.py ---
+
+URL = '/account/colleagues/api/'
+
+class ColleagueListTests(TestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name='Company', slug='company')
+        self.other_org = Organization.objects.create(name='Other', slug='other')
+        member = lambda org, name, **fields: Membership.objects.create(
+            organization=org, user=User.objects.create_user(username=name, email=f'{name}@example.com', first_name=name.title()), **fields)
+        self.me = member(self.org, 'me')
+        self.ada = member(self.org, 'ada')
+        self.suspended = member(self.org, 'gone', status=Membership.Status.SUSPENDED)
+        self.foreign = member(self.other_org, 'foreign')
+
+
+    def test_lists_only_active_colleagues_of_the_same_company(self):
+        self.client.force_login(self.me.user)
+        answer = self.client.get(URL)
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer['Cache-Control'].count('no-store'), 1)
+        self.assertEqual(answer.json(), {'colleagues': [
+            {'subject': str(self.ada.pk), 'name': 'Ada', 'handle': 'ada@example.com'}]})
+
+    def test_an_inactive_member_reads_nothing(self):
+        self.client.force_login(self.suspended.user)
+        self.assertEqual(self.client.get(URL).status_code, 404)
+
+
+# --- Merged from tenancy/test_people_and_teams.py ---
+
+class TeamQueryTests(SkillCatalogFixture):
+    def test_memberships_in_force_exclude_future_and_expired_rows(self):
+        now = timezone.now()
+        later = Team.objects.create(organization=self.company, name='Later', revision=1)
+        gone = Team.objects.create(organization=self.company, name='Gone', revision=1)
+        PolicyTeamMembership.objects.create(team=later, subject=self.inside, revision=1,
+                                            starts_at=now + timedelta(hours=1))
+        PolicyTeamMembership.objects.create(team=gone, subject=self.inside, revision=1,
+                                            starts_at=now - timedelta(days=2), expires_at=now - timedelta(days=1))
+        self.assertEqual(active_team_ids(self.inside, now), [str(self.engineering.pk)])
+        self.assertEqual(list(subject_memberships_in_force(self.inside, now).values_list('team_id', flat=True)),
+                         [self.engineering.pk])
+        self.assertEqual(_active_group_names(self.inside, now), ['Engineering'])
+        self.assertEqual(list(memberships_in_force(now, team=later)), [])
+
+    def test_team_names_keep_order_and_never_name_another_tenants_team(self):
+        self.assertEqual(team_names(self.company.pk, [str(self.retired.pk), str(self.foreign.pk), self.engineering.pk]),
+                         [f'Removed group {str(self.retired.pk)[:8]} (applies to no one)', RETIRED_TEAM, 'Engineering'])
