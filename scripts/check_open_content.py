@@ -372,7 +372,7 @@ def _analyze_python_file(path, text, table, composition, lookups):
                         refs.add(target)
         elif nt is Constant and type(node.value) is str and len(node.value) < 200:
             val = node.value
-            if '.' in val:
+            if '.' in val or '/' in val:
                 for match in findall_dotted(val.replace(':', ' ')):
                     target = _resolved(match.replace('/', '.'), folder, table)
                     if target is not None and target != path:
@@ -474,6 +474,7 @@ def _build_py_cache(root, files, content):
     if len(py_items) >= 100 and hasattr(os, 'fork'):
         import multiprocessing
         from concurrent.futures import ProcessPoolExecutor
+        from concurrent.futures.process import BrokenProcessPool
         workers = min(os.cpu_count() or 1, 8)
         if workers > 1:
             size = (len(py_items) + workers - 1) // workers
@@ -484,7 +485,7 @@ def _build_py_cache(root, files, content):
                 with ProcessPoolExecutor(max_workers=len(batches), mp_context=ctx) as pool:
                     for batch_res in pool.map(_analyze_python_batch, batches):
                         results.extend(batch_res)
-            except (OSError, PermissionError):
+            except (OSError, PermissionError, BrokenProcessPool):
                 results = []
     if not results:
         for path, text in py_items:

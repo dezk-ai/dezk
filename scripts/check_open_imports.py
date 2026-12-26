@@ -147,7 +147,10 @@ def imports(data, relative):
 def _scan_file(args):
     root_str, relative, table, roots, open_only = args
     data = (Path(root_str) / relative).read_bytes()
-    if open_only and PACKAGE.encode() not in data:
+    # In open-only mode (no MANIFEST means every file is shipped), only PACKAGE can be a finding.
+    # Also scan files inside PACKAGE/ or containing backslash escapes (e.g. 'dezk\x5fenterprise').
+    if (open_only and PACKAGE.encode() not in data and b'\\' not in data
+            and not relative.startswith(PACKAGE + '/')):
         try:
             ast.parse(data, relative)
         except (SyntaxError, ValueError) as error:
@@ -203,6 +206,7 @@ def findings(root):
     if len(tasks) >= 100 and hasattr(os, 'fork'):
         import multiprocessing
         from concurrent.futures import ProcessPoolExecutor
+        from concurrent.futures.process import BrokenProcessPool
         workers = min(os.cpu_count() or 1, 8)
         if workers > 1:
             size = (len(tasks) + workers - 1) // workers
@@ -213,7 +217,7 @@ def findings(root):
                     for batch_found in pool.map(_scan_batch, batches):
                         found.extend(batch_found)
                 return list(dict.fromkeys(found)) + missing_static(root, shipped)
-            except (OSError, PermissionError):
+            except (OSError, PermissionError, BrokenProcessPool):
                 found.clear()
     for task in tasks:
         found.extend(_scan_file(task))

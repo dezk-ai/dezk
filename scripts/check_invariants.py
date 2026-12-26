@@ -239,6 +239,9 @@ def _file_uses_raw_tcp(tree):
     return False
 
 
+_RAW_TCP_SOURCE_TOKENS = ('create_connection', 'create_server', 'SOCK_STREAM', 'TCPServer')
+
+
 def check_tcp_missing_nodelay(files):
     """Flag non-test Python files using raw TCP sockets without setting TCP_NODELAY."""
     hits = []
@@ -249,7 +252,8 @@ def check_tcp_missing_nodelay(files):
         raw = _read_python_text(path)
         if raw is None or 'TCP_NODELAY' in raw:
             continue
-        if not any(tok in raw for tok in ('create_connection', 'create_server', 'SOCK_STREAM', 'TCPServer')):
+        # Matches the exact symbol names checked in _file_uses_raw_tcp().
+        if not any(tok in raw for tok in _RAW_TCP_SOURCE_TOKENS):
             continue
         source, tree = _read_python_ast(path, rel, raw)
         if tree is None or 'TCP_NODELAY' in source:
