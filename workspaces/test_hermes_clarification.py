@@ -5,6 +5,20 @@ from guest.hermes.protocol import LOCAL_TOOL_DECLARATIONS
 from .firecracker import ProviderDenied
 from .hermes_clarification import MAX_CHOICES, normalize_clarification, render_clarification, validate_clarification_questions
 from testing.model_broker_v2_fixture import ModelBrokerV2Fixture, BatchTransport, completed, tool_event
+from unittest import TestCase
+from guest.hermes.protocol import HostProtocolError, plugin_files_digest, validate_plugin_frame, validate_turn
+from workspaces.model_protocol import build_plugin_frame
+from contextlib import redirect_stdout
+import io
+import json
+from types import SimpleNamespace
+from unittest import mock
+from guest.hermes import worker
+from guest.hermes.console_launcher import STAGES
+import os
+from pathlib import Path
+import tempfile
+from guest.hermes.project_context import bounded_project_context, install_project_context_tool
 
 
 def declaration():
@@ -127,3 +141,147 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
         self.assertEqual(terminal['outcome'], 'tool_results_required')
         self.assertEqual([event['type'] for event in self.delivered], ['tool_call', 'tool_result'])
         self.assertIn('Send clarify again', self.delivered[-1]['result']['content'])
+
+
+# --- Merged from workspaces/test_hermes_company_plugins.py ---
+
+FILES = {'plugin.yaml': 'name: lint-report\n', '__init__.py': 'def register(ctx):\n    pass\n'}
+
+PARAMETERS = {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path'],
+              'additionalProperties': False}
+
+DECLARATION = {'type': 'function', 'function': {'name': 'lint_report', 'description': 'Summarise lint results.',
+                                                'parameters': PARAMETERS}}
+
+def entry(**changes):
+    return {'name': 'lint-report', 'revision': 1, 'digest': plugin_files_digest(FILES), 'tools': [DECLARATION],
+            'hooks': ['transform_tool_result'], **changes}
+
+class GuestPluginProtocolTests(TestCase):
+
+    def test_reserved_names_collisions_and_bad_entries_are_refused(self):
+        refused = [
+            entry(tools=[{**DECLARATION, 'function': {**DECLARATION['function'], 'name': 'write_file'}}]),
+            entry(tools=[{**DECLARATION, 'function': {**DECLARATION['function'], 'name': 'tool_call'}}]),
+            entry(tools=[{**DECLARATION, 'function': {**DECLARATION['function'], 'name': 'connector.gitlab'}}]),
+            entry(hooks=['pre_llm_call']),
+            entry(tools=[], hooks=[]),
+            entry(digest='x' * 64),
+            entry(name='Bad Name'),
+        ]
+        for value in refused:
+            with self.subTest(value=value), self.assertRaises(HostProtocolError):
+                validate_turn({'operation': 'turn', 'schema': 1, 'text': 'go', 'cache_label': 'l', 'plugins': [value]})
+        with self.assertRaises(HostProtocolError):
+            validate_turn({'operation': 'turn', 'schema': 1, 'text': 'go', 'cache_label': 'l',
+                           'plugins': [entry(), entry()]})
+        frame = build_plugin_frame(entry(), FILES)
+        for changed in ({**frame, 'files': {**FILES, 'x.py': 'y'}}, {**frame, 'revision': 2}, {**frame, 'extra': 1}):
+            with self.subTest(changed=changed), self.assertRaises(HostProtocolError):
+                validate_plugin_frame(changed, entry())
+
+
+# --- Merged from workspaces/test_hermes_diagnostics.py ---
+
+class HermesDiagnosticsTests(TestCase):
+    def run_turn(self):
+        bridge = SimpleNamespace(turn={'driver': 'host', 'text': 'PRIVATE PROMPT'})
+        output = io.StringIO()
+        with mock.patch.object(worker, 'TurnBridge', return_value=bridge), \
+                mock.patch('guest.hermes.tool_runner.ToolRunner') as runner, redirect_stdout(output):
+            worker.serve_connection(mock.Mock(), mock.Mock())
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertNotIn('PRIVATE', output.getvalue())
+        self.assertLessEqual(len(rows), 14)
+        self.assertTrue(all(set(row) <= {'event', 'schema', 'stage', 'status', 'error_class', 'trust', 'reason', 'elapsed_ms'} for row in rows))
+        return rows, runner
+
+    def test_success_reports_stages_without_prompt_response_or_credentials(self):
+        rows, runner = self.run_turn()
+        self.assertEqual({row['stage'] for row in rows}, STAGES)
+        self.assertTrue(all(row['status'] in ('started', 'completed') for row in rows))
+        runner.return_value.serve.assert_called_once()
+
+class HermesConsoleSinkTests(TestCase):
+
+
+    def test_proxy_rejects_raw_extra_duplicate_oversized_and_arbitrary_fields(self):
+        from guest.hermes.console_launcher import Records, validate_line
+        valid = {'event': 'hermes-guest-stage', 'schema': 1, 'trust': 'guest-declared',
+                 'stage': 'tool-runner', 'status': 'started'}
+        encoded = json.dumps(valid).encode()
+        for raw in (b'PRIVATE', b'x' * 10000,
+                    json.dumps({**valid, 'prompt': 'PRIVATE'}).encode(),
+                    json.dumps({**valid, 'stage': 'PRIVATE'}).encode(),
+                    json.dumps({**valid, 'schema': True}).encode(),
+                    b'{"event":"PRIVATE",' + encoded[1:],
+                    json.dumps({**valid, 'status': 'failed', 'error_class': 'PRIVATE'}).encode(),
+                    json.dumps({**valid, 'reason': 'unexpected-local-conversation-history'}).encode(),
+                    json.dumps({**valid, 'status': 'failed', 'error_class': 'HostProtocolError',
+                                'reason': 'PRIVATE text'}).encode(),
+                    json.dumps({**valid, 'status': 'failed', 'error_class': 'HostProtocolError',
+                                'reason': 'a' * 300}).encode()[:250]):
+            self.assertIsNone(validate_line(raw))
+        # A failed stage may carry the fired rule as a bounded slug.
+        failed = {**valid, 'status': 'failed', 'error_class': 'HostProtocolError',
+                  'reason': 'every-observed-tool-call-requires-one-local-result'}
+        self.assertEqual(json.loads(validate_line(json.dumps(failed).encode())), failed)
+        parser = Records()
+        self.assertEqual(list(parser.feed(b'x' * 10000)), [])
+        self.assertLessEqual(len(parser.buffer), 256)
+        accepted = list(parser.feed(b'\n' + encoded[:20]))
+        accepted += list(parser.feed(encoded[20:] + b'\n'))
+        self.assertEqual(accepted, [validate_line(encoded)])
+
+
+# --- Merged from workspaces/test_hermes_project_context.py ---
+
+class HermesProjectContextTests(TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def read(self, arguments=None):
+        return json.loads(bounded_project_context(arguments or {}, root=self.root))
+
+
+    def test_escape_symlink_missing_and_non_file_fail_closed(self):
+        outside = self.root.parent / (self.root.name + "-outside")
+        outside.write_text("secret")
+        os.symlink(outside, self.root / "escape")
+        (self.root / "directory").mkdir()
+        try:
+            cases = {
+                "../outside": "stay inside",
+                "escape": "escapes or is unavailable",
+                "missing": "escapes or is unavailable",
+                "directory": "not a regular file",
+            }
+            for path, message in cases.items():
+                with self.subTest(path=path):
+                    result = self.read({"paths": [path]})
+                    self.assertFalse(result["success"])
+                    self.assertIn(message, result["error"])
+        finally:
+            outside.unlink()
+
+
+    def test_registers_the_closed_platform_declaration(self):
+        registered = {}
+
+        class Registry:
+            def register(self, **kwargs):
+                registered.update(kwargs)
+
+        with mock.patch.dict("sys.modules", {
+                "tools": SimpleNamespace(),
+                "tools.registry": SimpleNamespace(registry=Registry()),
+        }):
+            install_project_context_tool()
+
+        self.assertEqual(registered["name"], "project_context")
+        self.assertEqual(registered["toolset"], "project_context")
+        self.assertFalse(registered["schema"]["parameters"]["additionalProperties"])
