@@ -98,7 +98,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   useEffect(() => subscribeServiceHealth(setServiceUnavailable), []);
 
   const nav = useDrawerNavigation({data, initial, caps, opener, pendingBotActionRef});
-  const {drawer, drawerRef, setDrawer, openedByKeyboard, accountPage, setAccountPage, agentSection, setAgentSection, tab, setTab, open, close, toggleDrawer, crumbList} = nav;
+  const {drawer, drawerRef, setDrawer, openedByKeyboard, accountPage, setAccountPage, agentSection, setAgentSection, tab, setTab, open, close, crumbList} = nav;
   const drawerIds = useMemo(() => drawers.map(item => item.id), [drawers]);
   useActivityView(drawer);
   useMountControllers({data, options, canOpenDesktop, drawers, rails, drawer, rightOverlay: activeOverlay, tab, onSetTab: setTab, onOpen: open});
@@ -270,7 +270,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         activeRailTab={activeRailTab}
         companyTabs={companyTabs} companyTab={companyTab} peopleTabs={peopleTabs} peoplePage={peoplePage}
         railTabs={railTabs} drawers={drawers} rails={rails} alertUnread={alertUnread}
-        onOpen={open} onToggleDrawer={toggleDrawer} onClose={close} onSetTab={setTab} onOpenFiles={openFiles}/>
+        onOpen={open} onClose={close} onSetTab={setTab} onOpenFiles={openFiles}/>
       <ChatStage shell={shell} member={member} organization={organization} phone={phone} simple={simple}
         agentSettingsOpen={drawer === 'agent-settings'} drawerOpen={Boolean(drawer || anyOverlayOpen)} roomOpen={roomOpen} assistantOpen={assistantOpen}
         extensionAssistantOpen={extensionAssistantOpen}

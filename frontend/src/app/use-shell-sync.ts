@@ -209,14 +209,6 @@ export function useDrawerNavigation({
       }
     }
   }, [opener]);
-  const toggleDrawer = useCallback((name: Drawer, active = isRightSidebarOverlay(name) ? getRightSidebarState().overlay === name : drawerRef.current === name) => {
-    if (active) {
-      if (isRightSidebarOverlay(name)) closeRightSidebarOverlay(true);
-      else close(true);
-      return;
-    }
-    open(name);
-  }, [close, open]);
   /* A link to an Account section that moved opens its new place, when this member may open it. */
   const followMoved = useCallback((section: string | null) => {
     const moved = movedAccountSection(section);
@@ -416,7 +408,7 @@ export function useDrawerNavigation({
     }
   }, [drawer]);
 
-  return {drawer, drawerRef, setDrawer, openedByKeyboard, accountPage, setAccountPage, agentSection, setAgentSection, tab, setTab, extensionDrawer: extDrawer, open, close, toggleDrawer, crumbList};
+  return {drawer, drawerRef, setDrawer, openedByKeyboard, accountPage, setAccountPage, agentSection, setAgentSection, tab, setTab, extensionDrawer: extDrawer, open, close, crumbList};
 }
 
 export function buildCompanyPages(
