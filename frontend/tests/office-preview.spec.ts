@@ -87,7 +87,9 @@ async function chatFile(page: Page, file: {name: string; type: string; data: Buf
 test('a Word file in the chat shows its headings, lists, table, styles and embedded image, and no markup from it runs', async ({page}) => {
   const {card, outside, chunks} = await chatFile(page, {name: 'report.docx', type: DOCX_TYPE, data: await normalDocx()});
   await expect(card).toContainText('Word document');
-  await expect(card.getByRole('button', {name: 'Download', exact: true})).toBeVisible();
+  await card.getByRole('button', {name: 'More actions'}).click();
+  await expect(page.getByRole('menu', {name: 'More actions for report.docx'}).getByRole('menuitem', {name: 'Download', exact: true})).toBeVisible();
+  await page.keyboard.press('Escape');
   const doc = card.locator('.office-doc');
   await expect(doc.locator('h1').first()).toHaveText('Quarterly report');
   await expect(doc.locator('h1', {hasText: 'Overview'})).toBeVisible();
@@ -159,7 +161,9 @@ test('an Excel file in the chat shows stored values, formats, merged cells and s
 test('a corrupt or oversized Office file says why it has no preview and keeps its download', async ({page}) => {
   const {card} = await chatFile(page, {name: 'broken.docx', type: DOCX_TYPE, data: corruptFile()});
   await expect(card.getByRole('status')).toHaveText('This file cannot be previewed.');
-  await expect(card.getByRole('button', {name: 'Download', exact: true})).toBeEnabled();
+  await card.getByRole('button', {name: 'More actions'}).click();
+  await expect(page.getByRole('menu', {name: 'More actions for broken.docx'}).getByRole('menuitem', {name: 'Download', exact: true})).toBeEnabled();
+  await page.keyboard.press('Escape');
   const bomb = await chatFile(page, {name: 'padded.docx', type: DOCX_TYPE, data: await packedLargeDocx()});
   await expect(bomb.card.getByRole('status')).toHaveText('Too large to preview. Download it to open.');
   // A well-formed package that is not a workbook.

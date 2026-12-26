@@ -174,7 +174,8 @@ test('copy gives the file text without line numbers, and download keeps the orig
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true}));
   await card('tool.py').getByRole('button', {name: 'Copy the text of tool.py'}).click();
   await expect(card('tool.py').locator('.code-copied')).toHaveText('Copy failed');
-  const [download] = await Promise.all([page.waitForEvent('download'), card('tool.py').getByRole('button', {name: 'Download', exact: true}).click()]);
+  await card('tool.py').getByRole('button', {name: 'More actions'}).click();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menu', {name: 'More actions for tool.py'}).getByRole('menuitem', {name: 'Download', exact: true}).click()]);
   expect(readFileSync(await download.path()).toString('utf8')).toBe(text);
 });
 
@@ -233,7 +234,9 @@ test('large and minified files have bounded, readable previews and never widen t
   expect((await numbers.locator('.code-text').allTextContents()).join('\n') + '\n').toBe(tokens);
   // A file over the preview text limit says so and keeps its download.
   await expect(card('big.py').getByText('Showing the first 256 KiB. Download the file for the rest.')).toBeVisible();
-  await expect(card('big.py').getByRole('button', {name: 'Download', exact: true})).toBeEnabled();
+  await card('big.py').getByRole('button', {name: 'More actions'}).click();
+  await expect(page.getByRole('menu', {name: 'More actions for big.py'}).getByRole('menuitem', {name: 'Download', exact: true})).toBeEnabled();
+  await page.keyboard.press('Escape');
 });
 
 const THEMES = ['dark', 'light', 'graphite', 'daylight', 'paper', 'sage', 'dusk', 'contrast'] as const;
@@ -355,8 +358,10 @@ test('a highlighter that stops on a text says so, and the second stop is kept', 
   await expect(preview.getByRole('button', {name: 'Try again to highlight a.py'})).toBeVisible();
   await expect(preview.locator('.code-text')).toHaveText(['def a():', '    pass'], {useInnerText: true});
   const reopen = async () => {
-    await preview.getByRole('button', {name: 'Hide'}).click();
-    await preview.getByRole('button', {name: 'Preview'}).click();
+    await preview.getByRole('button', {name: 'More actions'}).click();
+    await page.getByRole('menu', {name: 'More actions for a.py'}).getByRole('menuitem', {name: 'Hide'}).click();
+    await preview.getByRole('button', {name: 'More actions'}).click();
+    await page.getByRole('menu', {name: 'More actions for a.py'}).getByRole('menuitem', {name: 'Preview'}).click();
   };
   await reopen();
   await expect(code).toHaveAttribute('data-highlight', 'stopped');
@@ -374,8 +379,10 @@ test('a text past its time limit is tried once more, and then kept as too large'
   await expect(code).toHaveAttribute('data-highlight', 'late');
   await expect(preview.getByText('Shown without colours: highlighting took too long.')).toBeVisible();
   const reopen = async () => {
-    await preview.getByRole('button', {name: 'Hide'}).click();
-    await preview.getByRole('button', {name: 'Preview'}).click();
+    await preview.getByRole('button', {name: 'More actions'}).click();
+    await page.getByRole('menu', {name: 'More actions for a.py'}).getByRole('menuitem', {name: 'Hide'}).click();
+    await preview.getByRole('button', {name: 'More actions'}).click();
+    await page.getByRole('menu', {name: 'More actions for a.py'}).getByRole('menuitem', {name: 'Preview'}).click();
   };
   await reopen();
   await page.clock.runFor(3_100);
@@ -402,8 +409,10 @@ test('a late text that later succeeds starts again from no strikes, and each kin
   await more(Array.from({length: 8}, (_, i) => ({name: `f${i}.py`, text: `x = ${i}\n`})));
   for (let i = 0; i < 8; i++) await expect(card(`f${i}.py`).locator('pre.code-body')).toHaveAttribute('data-highlight', 'done');
   await page.evaluate(() => { (window as any).fakeMode = 'silent'; });
-  await preview.getByRole('button', {name: 'Hide'}).click();
-  await preview.getByRole('button', {name: 'Preview'}).click();
+  await preview.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menu', {name: 'More actions for a.py'}).getByRole('menuitem', {name: 'Hide'}).click();
+  await preview.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menu', {name: 'More actions for a.py'}).getByRole('menuitem', {name: 'Preview'}).click();
   await expect(code).toHaveAttribute('data-highlight', 'pending');
   await page.clock.runFor(3_100);
   await expect(code).toHaveAttribute('data-highlight', 'late');
@@ -952,7 +961,10 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   await shown.getByRole('button', {name: 'Source'}).click();
   await expect(shown.locator('pre.code-body')).toContainText('usePageData');
   // Where the company allows it, the member publishes the page after a confirmation that names the reach.
-  await expect(shown.getByRole('button', {name: 'Share', exact: true})).toHaveCount(0);
+  await shown.getByRole('button', {name: 'More actions'}).click();
+  const shownMenu = page.getByRole('menu', {name: /More actions for /});
+  await expect(shownMenu.getByRole('menuitem', {name: 'Share', exact: true})).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await page.evaluate(() => (window as any).PlatformChatView.setPagesAllowed(true, true));
   const sent: string[] = [];
   await page.route('https://chat.test/pages/published/api/publish', route => {
@@ -964,7 +976,8 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
     return route.fulfill({json: {id: 'p1', visibility: reach, link: reach === 'public' ? 'https://chat.test/p/AAAAAAAAAAAAAAAAAAAAAA/'
       : 'https://chat.test/#pane=page:30000000-0000-4000-8000-000000000001'}});
   });
-  await shown.getByRole('button', {name: 'Share', exact: true}).click();
+  await shown.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menu', {name: /More actions for /}).getByRole('menuitem', {name: 'Share', exact: true}).click();
   await expect(shown.getByRole('group', {name: 'Share this page'})).toContainText('Whoever can open this page can read its data.');
   // docs/editions.md decision 2f: the open edition offers each reach; company members stays the choice.
   await expect(shown.getByRole('radio')).toHaveCount(2);

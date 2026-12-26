@@ -1057,7 +1057,8 @@ test('ADR 0178 test 24: a deck in a file pane renders slides and shares them', a
         await view.route('https://app.test/pages/published/api/deck-share/slides', route => {
           posted.push(route.request().postData() || ''); return route.fulfill({json: {pages: []}}); });
         const card = view.getByRole('region', {name: 'File deck.pptx'});
-        await card.getByRole('button', {name: 'Share', exact: true}).click();
+        await card.getByRole('button', {name: 'More actions'}).click();
+        await view.getByRole('menu', {name: 'More actions for deck.pptx'}).getByRole('menuitem', {name: 'Share', exact: true}).click();
         await card.getByRole('group', {name: 'Share this file'}).getByRole('button', {name: 'Share file', exact: true}).click();
         await expect(card.getByRole('status').filter({hasText: 'Shared. Members of your company'})).toBeVisible();
         await expect.poll(() => posted).toEqual(['%PDF-1.4\n%%EOF']);

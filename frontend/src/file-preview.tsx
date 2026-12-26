@@ -10,7 +10,7 @@
  * worker are the browser's controls. Source code, plain text and JSON show as a code preview
  * with line numbers and highlighting (code-preview.tsx); HTML and Markdown also
  * offer their source. */
-import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {createPortal} from 'react-dom';
 import {CodeView, decorateCode} from './code-preview';
 import {CHAR_LIMIT, FORMAT_DEPTH, languageOf} from './code-languages';
@@ -487,6 +487,13 @@ function FileCardMenu({caption, items, busy = false}: {caption: string; items: F
     const next = place();
     if (next) setPos(next);
   };
+  useLayoutEffect(() => {
+    if (!pos) return;
+    const next = place();
+    if (next && (Math.abs(pos.top - next.top) > 1 || Math.abs(pos.left - next.left) > 1)) {
+      setPos(next);
+    }
+  }, [Boolean(pos)]);
   useEffect(() => {
     if (!pos) return;
     const menuItems = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
@@ -530,7 +537,7 @@ function FileCardMenu({caption, items, busy = false}: {caption: string; items: F
         else if (event.key === 'Home' && list.length) list[0].focus();
         else if (event.key === 'End' && list.length) list.at(-1)!.focus();
         else if (event.key === 'Escape') close(true);
-        else if (event.key === 'Tab') { close(); return; }
+        else if (event.key === 'Tab') { close(true); return; }
         else return;
         event.preventDefault(); event.stopPropagation();
       }}>

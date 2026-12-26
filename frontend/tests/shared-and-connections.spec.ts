@@ -556,7 +556,8 @@ test("An app pane for an id the member does not own shows no app until a colleag
   const slidesCard = page.getByRole('region', {name: 'File Slides of Q4 deck'});
   await expect(slidesCard).toContainText('PDF');
   await expect(page.getByRole('region', {name: 'File Q4 deck'})).toBeVisible();
-  await slidesCard.getByRole('button', {name: 'Download'}).click();
+  await slidesCard.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menu', {name: 'More actions for Slides of Q4 deck'}).getByRole('menuitem', {name: 'Download'}).click();
   await expect.poll(() => slideReads.length).toBe(1);
 });
 
