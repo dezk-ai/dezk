@@ -182,7 +182,6 @@ export type NavigationRailProps = {
   rails: ResolvedRail[];
   alertUnread: number;
   onOpen: (name: Drawer) => void;
-  onToggleDrawer: (name: Drawer, active?: boolean) => void;
   onClose: (restoreFocus?: boolean) => void;
   onSetTab: (tab: Tab) => void;
   onOpenFiles: () => void;

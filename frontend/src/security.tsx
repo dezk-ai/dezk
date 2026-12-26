@@ -393,7 +393,7 @@ export function Security({api,csrf,initialNotice,initialError,onReady,embedded=f
       if (!response.ok) throw new Error(result.error||'The change was refused.');
       if (result.redirect) {window.location.assign(result.redirect); return;}
       if (result.snapshot) setData(result.snapshot);
-      if (cardParts().some(part=>part.policyChanges?.test(action))) window.dispatchEvent(new CustomEvent('company-policy-changed'));
+      if (action==='inbound-apps-enable'||action==='inbound-apps-disable'||cardParts().some(part=>part.policyChanges?.test(action))) window.dispatchEvent(new CustomEvent('company-policy-changed'));
       if (action==='invite') setInviteResult({notice:result.notice,error:result.error});
       else if (result.notice) setNotice(result.notice);
       if (result.one_time) setOneTime(result.one_time);

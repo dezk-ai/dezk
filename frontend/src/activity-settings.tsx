@@ -3,7 +3,6 @@
  * The notice lists exactly what an activity viewer sees and never sees; it never names a viewer
  * to the member who was viewed (ADR 0065). */
 import {Fragment, useState} from 'react';
-import {createRoot} from 'react-dom/client';
 import {InfoTip} from './info-tip';
 // docs/editions.md: an extension can replace the notes of this page with slot text; the open edition shows its own text.
 import {slotText} from './slots';
@@ -95,10 +94,4 @@ export function ActivitySettings({initial, csrf}: {initial: ActivitySnapshot; cs
       <ActivityNoticeList notice={notice}/>
     </aside>
   </div>;
-}
-
-export function mountActivitySettings(root: HTMLElement, data: ActivitySnapshot, csrf: string) {
-  const view = createRoot(root);
-  view.render(<ActivitySettings initial={data} csrf={csrf}/>);
-  return {clear: () => view.unmount()};
 }

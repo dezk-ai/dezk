@@ -26,31 +26,12 @@ export type ListedBots = {bots: {id: string; name: string; icon?: string | null;
 export const HELP_AFTER_ABOUT = 100;
 export const PEOPLE_TABS: string[] = ['people', 'groups'];
 
-export const drawersOf = (shell: Shell): ResolvedDrawer[] => useSlot('shell.drawer')
-  .filter(entry => (entry.data as ShellDrawer).shown(shell))
-  .map(entry => ({id: entry.id as Drawer, ...entry.data as ShellDrawer}));
-
-export const railsOf = (shell: Shell): ResolvedRail[] => useSlot('shell.rail')
-  .filter(entry => (entry.data as ShellRail).shown(shell))
-  .map(entry => ({id: entry.id, ...entry.data as ShellRail}));
-
 export const extensionPages = (): ExtensionPage[] => useSlot('account.page')
   .filter(entry => 'name' in (entry.data as AccountPageEntry))
   .map(entry => ({id: entry.id, ...entry.data as Extract<AccountPageEntry, {name: string}>, render: entry.render}));
 
 /** The extension's Account page that an old drawer name of a link opens, or none. */
 export const pageOfOldDrawer = (name: Drawer | null) => name ? extensionPages().find(page => page.drawers?.includes(name)) ?? null : null;
-
-/** The Admin tabs of an extension that are Company pages with their own rail button (SettingsTabData). */
-export const railTabsOf = (tabs: Tab[]): ResolvedRailTab[] => useSlot('settings.tab')
-  .filter(entry => tabs.includes(entry.id) && (entry.data as SettingsTabData | undefined)?.rail)
-  .map(entry => ({id: entry.id as Tab, ...(entry.data as SettingsTabData).rail!}));
-
-/* The Admin tab to show when leaving the People page: the company's default unless it is a People tab. */
-export function shownAdminTab(tabs: string[], fallback: string, exclude: readonly string[] = []) {
-  const excluded = (name: string) => PEOPLE_TABS.includes(name) || exclude.includes(name);
-  return !excluded(fallback) ? fallback : tabs.find(name => !excluded(name)) || fallback;
-}
 
 /* ADR 0178 amendment 2026-10-20: the Account pane is an identity block and five rows.
  * Each row opens its own page inside the drawer; the page title takes focus, and the back

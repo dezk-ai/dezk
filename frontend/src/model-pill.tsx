@@ -312,12 +312,6 @@ export function CostTier({tier, rates, className = ''}: {tier?: string; rates?: 
     data-dim={dim || undefined}>{tier}</span>;
 }
 
-/** Formatted rate line with styled fixed-width cost slots when a tier is present. */
-export function RateLine({rates, tier}: {rates: ModelChoice['rates']; tier?: string}) {
-  if (!hasRates(rates)) return null;
-  return <>{tier ? <><CostTier tier={tier}/>{' · '}</> : null}{rateText(rates)}</>;
-}
-
 /** The owner (2026-11-21): the current model's cost tier, "$" to "$$$$", beside its class below the message box. */
 export const currentTier = (value: ModelPicker) => value.current_tier ?? value.choices.find(choice => choice.key === value.current)?.tier ?? '';
 export function TierTag({tier}: {tier: string}) {
