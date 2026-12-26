@@ -91,8 +91,18 @@ def built(root):
 
 def builds(root):
     """The (config, mode) pairs of ``npm run build``, in order (None is the default)."""
-    script = json.loads((root / 'frontend/package.json').read_text())['scripts']['build']
-    return [(found.group(1), found.group(2)) for found in VITE.finditer(script)]
+    targets_file = root / 'frontend/build-targets.json'
+    if targets_file.is_file():
+        targets = json.loads(targets_file.read_text())
+        pairs = [(item.get('config'), item.get('mode')) for item in targets]
+    else:
+        script = json.loads((root / 'frontend/package.json').read_text())['scripts']['build']
+        pairs = [(found.group(1), found.group(2)) for found in VITE.finditer(script)]
+    if not pairs:
+        raise SystemExit(
+            'check_open_strings: no Vite build targets found in frontend/build-targets.json or frontend/package.json.'
+        )
+    return pairs
 
 
 OPEN_BUILD_CACHE_FILE = 'frontend/node_modules/.cache/agent-platform/open-strings-built.json'
