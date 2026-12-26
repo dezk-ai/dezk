@@ -158,7 +158,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/activity-ui.spec.ts",
           "name": "routine suggestion: the card opens the shared routine editor filled in, and only Save routine creates the routine"
         },
         {
