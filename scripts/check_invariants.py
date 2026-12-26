@@ -106,26 +106,63 @@ def _iter_file_entries(files):
             yield path, path.as_posix()
 
 
-def _read_python_ast(path, rel):
+def _read_python_text(path):
     try:
-        source = path.read_text(encoding='utf-8')
+        return path.read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _read_python_ast(path, rel, source=None):
+    if source is None:
+        source = _read_python_text(path)
+        if source is None:
+            return None, None
+    try:
         tree = ast.parse(source, filename=rel)
-    except (OSError, UnicodeDecodeError, SyntaxError):
+    except (SyntaxError, ValueError):
         return None, None
     return source, tree
+
+
+def _walk_nodes(tree):
+    """Iterative pre-order DFS yielding AST nodes in source order with lower overhead than ast.walk."""
+    stack = [tree]
+    append = stack.append
+    pop = stack.pop
+    AST = ast.AST
+    while stack:
+        node = pop()
+        yield node
+        for field in reversed(node._fields):
+            value = getattr(node, field, None)
+            if isinstance(value, AST):
+                append(value)
+            elif type(value) is list:
+                for item in reversed(value):
+                    if isinstance(item, AST):
+                        append(item)
 
 
 def check_membership_scalar_role(files):
     """Flag scalar membership.role comparisons and Membership ORM role= filters."""
     hits = []
+    Compare = ast.Compare
+    Attribute = ast.Attribute
+    Call = ast.Call
+    Constant = ast.Constant
     for path, rel in _iter_file_entries(files):
-        _source, tree = _read_python_ast(path, rel)
+        raw = _read_python_text(path)
+        if raw is None or (raw.isascii() and ('role' not in raw or 'membership' not in raw.lower())):
+            continue
+        _source, tree = _read_python_ast(path, rel, raw)
         if tree is None:
             continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Compare):
+        for node in _walk_nodes(tree):
+            nt = type(node)
+            if nt is Compare:
                 for part in (node.left, *node.comparators):
-                    if isinstance(part, ast.Attribute) and part.attr == 'role':
+                    if type(part) is Attribute and part.attr == 'role':
                         target = ast.unparse(part.value).lower()
                         if 'membership' in target:
                             hits.append((
@@ -135,7 +172,7 @@ def check_membership_scalar_role(files):
                                 'use has_role / has_any_role or tenancy.roles.role_query',
                             ))
                             break
-            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            elif (nt is Call and type(node.func) is Attribute
                   and node.func.attr in _ORM_QUERY_METHODS):
                 chain = ast.unparse(node.func.value)
                 if 'Membership.objects' in chain or '.memberships' in chain or chain == 'memberships':
@@ -149,7 +186,7 @@ def check_membership_scalar_role(files):
                             ))
                     if node.func.attr in ('values', 'values_list'):
                         for arg in node.args:
-                            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and (
+                            if type(arg) is Constant and isinstance(arg.value, str) and (
                                     arg.value == 'role' or arg.value.startswith('role__')):
                                 hits.append((
                                     'membership-scalar-role',
@@ -203,6 +240,9 @@ def _file_uses_raw_tcp(tree):
     return False
 
 
+_RAW_TCP_SOURCE_TOKENS = ('create_connection', 'create_server', 'SOCK_STREAM', 'TCPServer')
+
+
 def check_tcp_missing_nodelay(files):
     """Flag non-test Python files using raw TCP sockets without setting TCP_NODELAY."""
     hits = []
@@ -210,7 +250,13 @@ def check_tcp_missing_nodelay(files):
         rel_path = Path(rel)
         if rel_path.name.startswith('test_') or 'testing' in rel_path.parts:
             continue
-        source, tree = _read_python_ast(path, rel)
+        raw = _read_python_text(path)
+        if raw is None or 'TCP_NODELAY' in raw:
+            continue
+        # Matches the exact symbol names checked in _file_uses_raw_tcp(); skip pre-filter for non-ASCII (NFKC).
+        if raw.isascii() and not any(tok in raw for tok in _RAW_TCP_SOURCE_TOKENS):
+            continue
+        source, tree = _read_python_ast(path, rel, raw)
         if tree is None or 'TCP_NODELAY' in source:
             continue
         if _file_uses_raw_tcp(tree):

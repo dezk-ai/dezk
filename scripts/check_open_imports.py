@@ -99,6 +99,25 @@ def resolve(name, table, roots, here):
 DOTTED = re.compile(r'[A-Za-z_]\w*(?:\.\w+)+(?::\w+)?')
 
 
+def _walk_nodes(tree):
+    """Iterative pre-order DFS yielding AST nodes in source order with lower overhead than ast.walk."""
+    stack = [tree]
+    append = stack.append
+    pop = stack.pop
+    AST = ast.AST
+    while stack:
+        node = pop()
+        yield node
+        for field in reversed(node._fields):
+            value = getattr(node, field, None)
+            if isinstance(value, AST):
+                append(value)
+            elif type(value) is list:
+                for item in reversed(value):
+                    if isinstance(item, AST):
+                        append(item)
+
+
 def imports(data, relative):
     """``(line, level, module, names)`` of each import of a Python file, and ``(line, None, text, ())`` of each
     string that is a dotted name: Django settings, importlib, patch targets. Prose is not."""
@@ -108,45 +127,89 @@ def imports(data, relative):
         # A file that this interpreter cannot parse fails the check; a text reading of it missed its strings.
         raise SystemExit(f'check_open_imports: cannot parse {relative} with Python {sys.version.split()[0]}: '
                          f'{error}; a file that the check cannot read fails it (run the check with Python 3.14)') from None
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
+    Import = ast.Import
+    ImportFrom = ast.ImportFrom
+    Constant = ast.Constant
+    fullmatch = DOTTED.fullmatch
+    for node in _walk_nodes(tree):
+        node_type = type(node)
+        if node_type is Import:
             for alias in node.names:
                 yield node.lineno, 0, alias.name, ()
-        elif isinstance(node, ast.ImportFrom):
+        elif node_type is ImportFrom:
             yield node.lineno, node.level, node.module or '', tuple(alias.name for alias in node.names)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+        elif node_type is Constant and type(node.value) is str:
             text = node.value.strip()
-            if DOTTED.fullmatch(text) or text == PACKAGE:
+            if fullmatch(text) or text == PACKAGE:
                 yield node.lineno, None, text.split(':')[0], ()
+
+
+def _scan_file(args):
+    root_str, relative, table, roots, open_only = args
+    data = (Path(root_str) / relative).read_bytes()
+    package = relative[:-3].split('/')[:-1]
+    file_found = []
+    for line, level, module, aliases in imports(data, relative):
+        if level:
+            base = package[:len(package) - level + 1] if level > 1 else package
+            module = '.'.join(base + ([module] if module else []))
+        # ``from a import b`` names the submodule a.b when there is one, else the module a.
+        names = (module,) if module.split('.')[0] == PACKAGE or not aliases else tuple(
+            f'{module}.{alias}'.lstrip('.') for alias in aliases)
+        for name in names:
+            if name == PACKAGE or name.startswith(PACKAGE + '.'):
+                file_found.append((Path(relative), line, name))
+                continue
+            # When no MANIFEST exists (open dezk tree), every module ships so only PACKAGE can fail.
+            if open_only:
+                continue
+            # A string names a module only from the repository root: scripts/ by its full name.
+            resolved = resolve(name, table, roots, None if level is None else package)
+            if resolved and not resolved[1]:
+                file_found.append((Path(relative), line, resolved[0]))
+    return file_found
+
+
+def _scan_batch(batch):
+    results = []
+    for item in batch:
+        results.extend(_scan_file(item))
+    return results
 
 
 def findings(root):
     """``(path, line, text)`` of each name in a file that the export ships of the commercial package, or of a
     first-party module, package or script that the export leaves out: an import at any level, a relative import,
     or a dotted string (an ``importlib`` argument, a patch target, a Django setting)."""
-    found = []
     shipped = exported(root)
     files = python_files(root)
-    table, roots = module_table(files, shipped)
-    for relative in files:
-        if relative in TOOLS or not shipped(relative):
-            continue
-        package = relative[:-3].split('/')[:-1]
-        for line, level, module, aliases in imports((root / relative).read_bytes(), relative):
-            if level:
-                base = package[:len(package) - level + 1] if level > 1 else package
-                module = '.'.join(base + ([module] if module else []))
-            # ``from a import b`` names the submodule a.b when there is one, else the module a.
-            names = (module,) if module.split('.')[0] == PACKAGE or not aliases else tuple(
-                f'{module}.{alias}'.lstrip('.') for alias in aliases)
-            for name in names:
-                if name == PACKAGE or name.startswith(PACKAGE + '.'):
-                    found.append((Path(relative), line, name))
-                    continue
-                # A string names a module only from the repository root: scripts/ by its full name.
-                resolved = resolve(name, table, roots, None if level is None else package)
-                if resolved and not resolved[1]:
-                    found.append((Path(relative), line, resolved[0]))
+    open_only = not (root / MANIFEST).is_file()
+    table, roots = ({}, set()) if open_only else module_table(files, shipped)
+    root_str = str(root)
+    tasks = [
+        (root_str, relative, table, roots, open_only)
+        for relative in files
+        if relative not in TOOLS and (open_only or shipped(relative))
+    ]
+    found = []
+    if len(tasks) >= 100 and hasattr(os, 'fork'):
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor
+        from concurrent.futures.process import BrokenProcessPool
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
+            size = (len(tasks) + workers - 1) // workers
+            batches = [tasks[i:i + size] for i in range(0, len(tasks), size)]
+            try:
+                ctx = multiprocessing.get_context('fork')
+                with ProcessPoolExecutor(max_workers=len(batches), mp_context=ctx) as pool:
+                    for batch_found in pool.map(_scan_batch, batches):
+                        found.extend(batch_found)
+                return list(dict.fromkeys(found)) + missing_static(root, shipped)
+            except (OSError, PermissionError, BrokenProcessPool):
+                found.clear()
+    for task in tasks:
+        found.extend(_scan_file(task))
     return list(dict.fromkeys(found)) + missing_static(root, shipped)
 
 
