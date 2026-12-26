@@ -51,9 +51,11 @@ export function AssistantSkillsPanel({api, open, target}: {api: string; open: bo
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) return;
-    fetch(api, {credentials: 'same-origin'}).then(response => {
+    fetch(api, {credentials: 'same-origin'}).then(async response => {
       if (!response.ok) throw new Error();
-      return response.json() as Promise<SkillListing>;
+      const loaded = await response.json() as SkillListing;
+      if (!Array.isArray(loaded?.skills) || !Array.isArray(loaded?.available)) throw new Error();
+      return loaded;
     }).then(setListing).catch(() => setError('Skills could not be loaded. Try refreshing.'));
   }, [api, open]);
   const act = async (action: 'add' | 'update' | 'remove', name: string) => {
