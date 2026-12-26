@@ -1,13 +1,16 @@
 import {test, expect, type Page} from '@playwright/test';
 import {build} from 'vite';
 import {resolve} from 'node:path';
-const built = await build({configFile: false, logLevel: 'silent', build: {write: false,
-  lib: {entry: resolve(import.meta.dirname, '../src/read-timeout.ts'), name: 'ReadTimeoutFixture', formats: ['iife']}}});
-const output = Array.isArray(built) ? built[0] : built;
-if (!('output' in output)) throw new Error('No timeout fixture output.');
-const chunk = output.output.find(item => item.type === 'chunk');
-if (!chunk || chunk.type !== 'chunk') throw new Error('No timeout fixture script.');
-const script = chunk.code;
+let script = '';
+test.beforeAll(async () => {
+  const built = await build({configFile: false, logLevel: 'silent', build: {write: false,
+    lib: {entry: resolve(import.meta.dirname, '../src/read-timeout.ts'), name: 'ReadTimeoutFixture', formats: ['iife']}}});
+  const output = Array.isArray(built) ? built[0] : built;
+  if (!('output' in output)) throw new Error('No timeout fixture output.');
+  const chunk = output.output.find(item => item.type === 'chunk');
+  if (!chunk || chunk.type !== 'chunk') throw new Error('No timeout fixture script.');
+  script = chunk.code;
+});
 async function setup(page: Page) {
   await page.clock.install({time: new Date('2030-01-01T12:00:00Z')});
   await page.clock.pauseAt(new Date('2030-01-01T12:00:01Z'));
