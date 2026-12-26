@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import shutil
 import socketserver
+import sys
 import tempfile
 import unittest
 import zlib
@@ -283,7 +284,8 @@ def frontend_built(root):
     """Each generated include exists and names at least one bundle, and every
     bundle it names exists under the static directory, and the page compiler is staged."""
     static = (root / FRONTEND_STATIC).resolve()
-    if not (root / PAGE_COMPILER_MANIFEST).is_file():
+    # frontend/stage-page-compiler.mjs only stages the Linux native TypeScript compiler on Linux hosts.
+    if sys.platform.startswith('linux') and not (root / PAGE_COMPILER_MANIFEST).is_file():
         return False
     for name in FRONTEND_INCLUDES:
         include = root / name
