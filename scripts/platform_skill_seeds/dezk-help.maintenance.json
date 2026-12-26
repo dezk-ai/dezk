@@ -88,7 +88,7 @@
           "name": "a corrupt Word file in the Files viewer says it cannot be previewed, and Download stays"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "ADR 0145/0178: a room file previews only in its safe form, says when it changed, and a refused file is not shown"
         },
         {
@@ -162,11 +162,11 @@
           "name": "routine suggestion: the card opens the shared routine editor filled in, and only Save routine creates the routine"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "a member sees why a routine paused and cannot approve or cancel another member's routine"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "a routine posting to a room shows what runs, how often, and who reads it, and runs only after approval"
         },
         {
@@ -222,7 +222,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/rooms.spec.ts",
           "name": "the creator deletes a room for everyone after confirming"
         }
       ]
