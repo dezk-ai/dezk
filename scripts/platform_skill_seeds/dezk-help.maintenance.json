@@ -22,7 +22,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/agent-settings.spec.ts",
           "name": "adding a bot confirms it, opens its chat and sets the model chosen for it"
         },
         {
@@ -45,11 +45,11 @@
           "name": "chat commands: /new starts a new conversation, and a retried /new is only text"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/agent-settings.spec.ts",
           "name": "bot sidebar reset and delete retain confirmation and unsaved instructions"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/agent-settings.spec.ts",
           "name": "bot sidebar keyboard menu does not select another bot, and Past conversations reopens one"
         }
       ]
@@ -205,7 +205,7 @@
           "name": "Connections show tools and isolate refreshes"
         },
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/admin-shell.spec.ts",
           "name": "each Overview link opens its Admin tab in the same drawer"
         },
         {
@@ -297,7 +297,7 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/app.spec.ts",
+          "path": "frontend/tests/admin-shell.spec.ts",
           "name": "the lost-connection notice above the top bar leaves the Admin tabs usable"
         },
         {
