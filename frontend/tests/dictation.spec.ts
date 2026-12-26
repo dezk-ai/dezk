@@ -88,6 +88,7 @@ test('PTT dictation transcribes into the composer without auto-sending and handl
   await page.evaluate(running => {
     const w = window as any;
     localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: true}));
+    w.PlatformChatView.setReadAloudCompany('local_and_online', 'member-1');
     w.view.update('one', [running], false);
   }, {...turn(2), state: 'admitted', outcome: 'incomplete', chunks: ['Working.']});
   let release = () => {};
@@ -212,22 +213,36 @@ test('Hands-free /voice mode listens, handles ambient noise, yields to Listen, a
   before = await page.evaluate(() => (window as any).opened);
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
   await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(before + 1);
-  // Hidden tab ends voice mode; meter failure and recorder failure close tracks and meter.
+  // Hidden tab ends voice mode and drops its recording; a reply completing there opens no microphone.
+  const postsBeforeHidden = posts.length;
   await page.evaluate(() => { (window as any).level = 0.2; (window as any).hiddenPage = true; document.dispatchEvent(new Event('visibilitychange')); });
   await expect(status).toBeHidden();
   before = await page.evaluate(() => (window as any).opened);
+  await page.evaluate(([running, done]) => { const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false); },
+    [{...turn(5), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(5), state: 'completed', outcome: 'completed', chunks: ['Reply 5.']}]);
+  await page.clock.runFor(3000);
+  expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped, (window as any).contexts]))
+    .toEqual([before, before, 0]);
+  expect(posts).toHaveLength(postsBeforeHidden);
   await page.evaluate(() => { Object.assign(window as any, {hiddenPage: false, level: 0, meterFails: true}); });
   await input.fill('/voice'); await input.press('Enter');
   await expect(status).toHaveText('Voice mode is off: this browser could not measure the microphone. Hold Talk to dictate.');
   expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped])).toEqual([before + 1, before + 1]);
+  await page.clock.runFor(130_000);
+  expect(posts).toHaveLength(postsBeforeHidden);
   await page.evaluate(() => { Object.assign(window as any, {meterFails: false, recorderFails: true}); });
   await mic.focus();
   await page.keyboard.down('Enter');
   await expect(toast).toContainText('The microphone could not start recording. Try again, or type your message.');
+  await expect(status).toBeHidden();
   await page.keyboard.up('Enter');
   await input.fill('/voice'); await input.press('Enter');
   await expect(status).toHaveText('Voice mode is off: the microphone could not start recording. Try again, or type your message.');
-  expect(await page.evaluate(() => [(window as any).opened - (window as any).tracksStopped, (window as any).contexts])).toEqual([0, 0]);
+  await page.clock.runFor(130_000);
+  expect(await page.evaluate(() => [(window as any).opened - (window as any).tracksStopped, (window as any).contexts, (window as any).opened]))
+    .toEqual([0, 0, before + 3]);
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  expect(posts).toHaveLength(postsBeforeHidden);
   // Continuous 0.05 RMS speech completes cleanly, ambient 0.05 teaches the floor, and gradual 0.03 -> 0.05 onset works.
   const postsBeforeElevated = posts.length;
   answers.push({status: 200, body: {text: 'quiet sentence'}});
@@ -584,6 +599,7 @@ test('Talk-back interruption (barge-in) handles grace window, backchannels, canc
   await page.clock.runFor(2200);
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
   await expect(input).toHaveValue('check staging instead');
+  expect(await page.evaluate(() => (window as any).stopCalls)).toBe(stopsBeforeSilent);
   await input.fill('');
   await emitBargeIn(page, {waitGraceMs: 0});
   answers.push({status: 200, body: {text: 'Never mind.'}});
@@ -640,6 +656,7 @@ test('Talk-back interruption (barge-in) handles grace window, backchannels, canc
     await page.clock.runFor(2200);
     await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.05, rms: 0.001, neural: true}}); });
     await expect(input).toHaveValue(expected);
+    await expect(page.locator('#voice-mode-off')).toHaveCount(1);
   }
   await input.fill('');
   await page.evaluate(([running, done]) => {
@@ -727,6 +744,7 @@ test('Talk-back interruption (barge-in) handles grace window, backchannels, canc
   await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(openedBeforeSuppressedDone + 1);
   await expect(status).toContainText('Listening');
   // Turning voice mode off mid-capture drops the clip and releases holdReading for subsequent replies.
+  const postsBeforeCancel = posts.length;
   await page.evaluate(([running, done]) => {
     const view = (window as any).view; view.update('one', [running], false); view.update('one', [done], false);
   }, [{...turn(8), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(8), state: 'completed', outcome: 'completed', chunks: ['Reply 8.']}]);
@@ -737,7 +755,10 @@ test('Talk-back interruption (barge-in) handles grace window, backchannels, canc
   }, [{...turn(88), state: 'admitted', outcome: 'incomplete', chunks: ['…']}, {...turn(88), state: 'completed', outcome: 'completed', chunks: ['Queued during barge-in.']}]);
   expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
   await page.locator('#voice-mode-off').click();
+  await expect(page.locator('#voice-mode-off')).toHaveCount(0);
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  expect(posts).toHaveLength(postsBeforeCancel);
+  expect(await page.evaluate(() => (window as any).vadMessages.includes('terminate'))).toBe(true);
   await expect.poll(() => page.evaluate(() => (window as any).spoken.at(-1))).toBe('Queued during barge-in.');
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
   // Read-aloud is no longer held after mid-capture cancel.
@@ -824,6 +845,9 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
     await emitVadUtterance(page);
     await expect(status).toContainText('Listening for "Hey Dezk"');
   }
+  await page.clock.runFor(35_000);
+  expect(posts).toHaveLength(0);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
   const liveMeter = status.locator('.voice-live-meter');
   await expect(liveMeter).toHaveAttribute('data-audio', 'quiet');
   await page.evaluate(() => { (window as any).vadWorker.onmessage({data: {type: 'prob', p: 0.1, rms: 0.015, neural: true}}); });
@@ -970,8 +994,12 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await emitVadUtterance(page);
   await expect(status).toContainText('The speech service had a problem. Try again, or type your message.');
   await expect(status).toHaveClass(/refused/);
+  await expect(status).not.toHaveClass(/is-live/);
+  await expect(status.locator('.composer-dictation-dot')).toHaveCount(0);
+  await expect(input).toHaveAttribute('placeholder', 'Message your agent');
   await page.locator('#voice-wake-retry').click();
   await expect(status).toContainText('Listening for "Hey Dezk"');
+  await expect(input).toHaveAttribute('placeholder', 'listening...');
   await input.fill('/voice wake off'); await input.press('Enter');
   await input.fill('');
   await input.fill('/voice on'); await input.press('Enter');
@@ -1143,13 +1171,20 @@ test('Tier-2 openWakeWord, frame replay, custom enrollment, and lifecycle teardo
   await input.fill('/voice status'); await input.press('Enter');
   await expect(cmdNotice).toContainText('neural');
   await input.fill('');
+  // When neural openWakeWord is active, speech bursts do NOT run Moonshine wake-check, and wake-spot triggers fresh capture.
   await page.evaluate(() => {
     const w = window as any;
     w.vadMessages = []; w.streamSentBinary = 0; w.streamCommitSegments = ['write hey desk', 'on the sign'];
     for (let i = 0; i < 25; i++) w.workletPort?.onmessage?.({data: new Float32Array(512).fill(0.1)});
-    w.vadWorker.onmessage({data: {type: 'wake-spot', seq: 25, score: 0.99, source: 'hey_dezk'}});
+    for (let i = 0; i < 6; i++) w.vadWorker.onmessage({data: {type: 'prob', p: 0.9, rms: 0.2, neural: true, seq: i + 1}});
+  });
+  await page.clock.runFor(700);
+  expect(await page.evaluate(() => (window as any).vadMessages.includes('wake-check'))).toBe(false);
+  await page.evaluate(() => {
+    (window as any).vadWorker.onmessage({data: {type: 'wake-spot', seq: 25, score: 0.99, source: 'hey_dezk'}});
   });
   await expect(status).toContainText('Listening…');
+  expect(await page.evaluate(() => (window as any).vadMessages)).toContain('capture-start:fresh:after20');
   await emitVadUtterance(page, {speechFrames: 3, pauseMs: 2100});
   await expect(input).toHaveValue('write hey desk on the sign');
   // Bare "Hey Dezk." transcript strips to empty and enters Voice mode.
@@ -1177,6 +1212,9 @@ test('Tier-2 openWakeWord, frame replay, custom enrollment, and lifecycle teardo
   expect(await page.evaluate(() => (window as any).vadMessages)).toContain('wake-config:asr:0');
   await input.fill('/voice wake train'); await input.press('Enter');
   await expect(status).toContainText('Say "Yo Baby" (1 of 3)');
+  expect(await page.evaluate(() => (window as any).wakeInitCalls.at(-1))).toEqual({
+    needOww: true, needHeyDezk: false, needAsr: false,
+  });
   for (let sample = 1; sample <= 3; sample++) {
     await emitVadUtterance(page, {speechFrames: 8, pauseMs: 500});
     if (sample < 3) await expect(status).toContainText(`Got ${sample} of 3`);
@@ -1243,9 +1281,13 @@ test('Tier-2 openWakeWord, frame replay, custom enrollment, and lifecycle teardo
   // Account checkbox auto-enables auto-send; track.onended, visibilitychange, #wake-toggle, and company policy tear down cleanly.
   await mountAccountDictation(page);
   await page.locator('#dictation-send').uncheck();
+  await expect(page.locator('#voice-wake-word')).not.toBeChecked();
+  await expect(page.locator('#voice-wake-phrase')).toHaveCount(0);
   await page.locator('#voice-wake-word').check();
   await expect(page.locator('#voice-wake-phrase')).toBeVisible();
   await expect(page.locator('#dictation-send')).toBeChecked();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dezk.read-aloud.member-1')!).send)).toBe(true);
+  await expect(status).toContainText('Listening for "Hey Dezk"');
   await page.evaluate(() => document.querySelector('#account')?.remove());
   await expect.poll(() => page.evaluate(() => typeof (window as any).lastTracks[0]?.onended)).toBe('function');
   await page.evaluate(() => { (window as any).vadMessages = []; (window as any).lastTracks[0].onended?.(); });
@@ -1260,9 +1302,13 @@ test('Tier-2 openWakeWord, frame replay, custom enrollment, and lifecycle teardo
   await page.evaluate(() => { (window as any).hiddenPage = false; document.dispatchEvent(new Event('visibilitychange')); });
   await expect(status).toContainText('Listening for "Hey Dezk"');
   const wakeBtn = page.locator('#wake-toggle');
+  await expect(wakeBtn).toBeVisible();
+  await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
   await wakeBtn.click();
   await expect(wakeBtn).toHaveAttribute('aria-pressed', 'false');
+  await expect(status).toBeHidden();
   await wakeBtn.click();
+  await expect(status).toContainText('Listening for "Hey Dezk"');
   await expect(wakeBtn).toHaveAttribute('aria-pressed', 'true');
   // Noise gate setting updates /voice status, mic EQ meter, and Account selector.
   await input.fill('/voice on'); await input.press('Enter');
