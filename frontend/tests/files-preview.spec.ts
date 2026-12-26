@@ -193,7 +193,8 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
     sent.push({body: route.request().postData() || '', headers: route.request().headers()});
     return route.fulfill({json: {id: 'f1', visibility: 'company', link: 'https://app.test/#pane=page:30000000-0000-4000-8000-000000000002'}});
   });
-  await cards.nth(2).getByRole('button', {name: 'Share', exact: true}).click();
+  await cards.nth(2).getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menu', {name: 'More actions for notes.md'}).getByRole('menuitem', {name: 'Share', exact: true}).click();
   await expect(cards.nth(2).getByRole('group', {name: 'Share this file'})).toContainText('Whoever can open this file can read it and download it.');
   await cards.nth(2).getByRole('group', {name: 'Share this file'}).getByRole('button', {name: 'Share file', exact: true}).click();
   await expect(cards.nth(2).getByRole('group', {name: 'This file is shared'})).toContainText('#pane=page:');
@@ -235,9 +236,13 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   await page.route(`https://app.test/pages/published/api/${share.id}/public`, route => {
     visibility = 'public'; return route.fulfill({json: {pages: [{...share, follows, visibility}]}}); });
   await page.route(`https://app.test/pages/published/api/${share.id}/stop`, route => route.fulfill({json: {pages: []}}));
-  const shareButton = cards.nth(2).getByRole('button', {name: 'Share', exact: true});
+  const moreButton = cards.nth(2).getByRole('button', {name: 'More actions'});
+  const openShare = async () => {
+    await moreButton.click();
+    await page.getByRole('menu', {name: 'More actions for notes.md'}).getByRole('menuitem', {name: 'Share', exact: true}).click();
+  };
   for (const click of [1, 2]) {
-    await shareButton.click();
+    await openShare();
     const view = cards.nth(2).getByRole('group', {name: 'This file is shared'});
     await expect(view, `click ${click}`).toContainText('Shared. Members of your company');
     await expect(view).toContainText(share.link);
@@ -251,7 +256,7 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   expect(visibility).toBe('public');
   // The form is one column: no frame around the choices, one choice on each line, a gap between the buttons.
   const form = cards.nth(2).getByRole('group', {name: 'Share this file'});
-  await shareButton.click();
+  await openShare();
   await expect(form.getByRole('radio', {name: /^Company members/})).toBeFocused();
   await form.getByRole('radio', {name: /^Anyone with the link/}).check();
   await expect(form).toContainText('People outside your company can open it. New versions wait in Shared until you publish them.');
@@ -263,7 +268,7 @@ test('a file pane keeps the member\'s chosen view across new versions', async ({
   await expect(form.locator('fieldset')).toHaveCSS('border-top-width', '0px');
   await page.keyboard.press('Escape');
   await expect(form).toHaveCount(0);
-  await expect(shareButton).toBeFocused();
+  await expect(moreButton).toBeFocused();
   // An interactive page opened in a file pane places Page | Source inside the pane tools row.
   extraPage = true;
   await page.evaluate(() => (window as any).PlatformChatView.setPagesAllowed(true, true, true, true));

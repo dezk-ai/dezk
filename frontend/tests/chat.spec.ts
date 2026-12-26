@@ -2380,14 +2380,17 @@ test('shown and attached files preview by type and nothing they carry runs in th
   // An attached file's chip opens the same preview; a missing one falls back to download.
   await page.getByRole('button', {name: '📎 plan.txt'}).click();
   await expect(page.getByRole('region', {name: 'File plan.txt'})).toContainText('Plan text');
+  const dataCsv = page.getByRole('region', {name: 'File data.csv'});
+  await dataCsv.getByRole('button', {name: 'More actions'}).click();
   const [download] = await Promise.all([page.waitForEvent('download', {timeout: 3000}),
-    page.getByRole('region', {name: 'File data.csv'}).getByRole('button', {name: 'Download'}).click()]);
+    page.getByRole('menu', {name: 'More actions for data.csv'}).getByRole('menuitem', {name: 'Download'}).click()]);
   expect(download.suggestedFilename()).toBe('data.csv');
   // A browser does not report whether its save completed.
-  await expect(page.getByRole('region', {name: 'File data.csv'})).toContainText('Download started — check your downloads');
+  await expect(dataCsv).toContainText('Download started — check your downloads');
   await page.getByRole('button', {name: '📎 gone.txt'}).click();
   const gone = page.getByRole('region', {name: 'File gone.txt'});
-  await gone.getByRole('button', {name: 'Download'}).click();
+  await gone.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menu', {name: 'More actions for gone.txt'}).getByRole('menuitem', {name: 'Download'}).click();
   await expect(gone).toContainText('This file is no longer available.');
   expect(reads).toContainEqual(expect.objectContaining({message: turn(1).message, file: id(1)}));
   expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
@@ -2403,12 +2406,16 @@ test('large file download shows preparation, blocks duplicate starts, and a fail
     w.view.update('one', [{...t, shown: [{id: '40000000-0000-4000-8000-000000000001', name: 'manual.pdf', title: 'manual.pdf', type: 'application/pdf', size: 44 * 1024 * 1024}]}], false);
   }, turn(1));
   const card = page.getByRole('region', {name: 'File manual.pdf'});
-  const downloadBtn = card.getByRole('button', {name: 'Download', exact: true});
-  await expect(downloadBtn).toHaveAttribute('title', 'Download');
-  await expect(downloadBtn.locator('svg.control-icon')).toHaveCount(1);
-  await downloadBtn.click();
+  const moreBtn = card.getByRole('button', {name: 'More actions'});
+  const menu = page.getByRole('menu', {name: 'More actions for manual.pdf'});
+  await moreBtn.click();
+  const downloadItem = menu.getByRole('menuitem', {name: 'Download', exact: true});
+  await expect(downloadItem).toHaveAttribute('title', 'Download');
+  await expect(downloadItem.locator('svg.control-icon')).toHaveCount(1);
+  await downloadItem.click();
   await expect(card).toContainText('File access was refused.');
-  await expect(card.getByRole('button', {name: 'Download', exact: true})).toBeEnabled();
+  await moreBtn.click();
+  await expect(menu.getByRole('menuitem', {name: 'Download', exact: true})).toBeEnabled();
   await page.evaluate(() => {
     const w = window as any;
     w.platformFileRead = (_source: unknown, progress: (received: number, total: number) => void) => {
@@ -2416,20 +2423,23 @@ test('large file download shows preparation, blocks duplicate starts, and a fail
       return new Promise(resolve => { w.finishRead = () => resolve({data: new ArrayBuffer(44 * 1024 * 1024), name: 'manual.pdf', type: 'application/pdf'}); });
     };
   });
-  await card.getByRole('button', {name: 'Download', exact: true}).click();
+  await menu.getByRole('menuitem', {name: 'Download', exact: true}).click();
   await expect(card).toContainText('128 KiB of 44.0 MiB received');
-  const busyBtn = card.getByRole('button', {name: 'Downloading…'});
-  await expect(busyBtn).toBeDisabled();
-  await expect(busyBtn).toHaveAttribute('title', 'Downloading…');
-  await expect(busyBtn).toHaveAttribute('aria-busy', 'true');
-  await busyBtn.evaluate(button => (button as HTMLButtonElement).click());
+  await expect(moreBtn).toHaveAttribute('aria-busy', 'true');
+  await moreBtn.click();
+  const busyItem = menu.getByRole('menuitem', {name: 'Downloading…'});
+  await expect(busyItem).toBeDisabled();
+  await expect(busyItem).toHaveAttribute('title', 'Downloading…');
+  await expect(busyItem).toHaveAttribute('aria-busy', 'true');
+  await busyItem.evaluate(button => (button as HTMLButtonElement).click());
   expect(await page.evaluate(() => (window as any).readCount)).toBe(1);
   const download = page.waitForEvent('download');
   await page.evaluate(() => (window as any).finishRead());
   await download;
   await expect(card).toContainText('Download started — check your downloads.');
   await expect(card).toContainText('Download started — check your downloads to confirm.');
-  await expect(card.getByRole('button', {name: 'Download', exact: true})).toBeEnabled();
+  await expect(moreBtn).toHaveAttribute('aria-busy', 'false');
+  await expect(menu.getByRole('menuitem', {name: 'Download', exact: true})).toBeEnabled();
 });
 
 async function pdfCard(page: BrowserPage, viewer: boolean, size = 2048, hold = false) {
@@ -2452,16 +2462,21 @@ async function pdfCard(page: BrowserPage, viewer: boolean, size = 2048, hold = f
 
 test('a PDF previews in the chat only when asked, reports loading size, and closes back to the card', async ({page}) => {
   const card = await pdfCard(page, true, 44 * 1024 * 1024, true);
+  const moreBtn = card.getByRole('button', {name: 'More actions'});
+  const menu = page.getByRole('menu', {name: 'More actions for manual.pdf'});
   await expect(card.locator('iframe')).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).reads)).toBe(0);
-  await card.getByRole('button', {name: 'Preview'}).click();
+  await moreBtn.click();
+  await menu.getByRole('menuitem', {name: 'Preview'}).click();
   await expect(card).toContainText('Loading the PDF (44.0 MiB)');
   await page.evaluate(() => (window as any).finishRead());
   const inline = card.getByTitle('manual.pdf, PDF preview');
   await expect(inline).toBeVisible();
   expect(await inline.getAttribute('src')).toMatch(/^blob:/);
-  await expect(card.getByRole('button', {name: 'Open', exact: true})).toBeVisible();
-  await expect(card.getByRole('button', {name: 'Download', exact: true})).toBeVisible();
+  await moreBtn.click();
+  await expect(menu.getByRole('menuitem', {name: 'Open', exact: true})).toBeVisible();
+  await expect(menu.getByRole('menuitem', {name: 'Download', exact: true})).toBeVisible();
+  await page.keyboard.press('Escape');
   await card.getByRole('button', {name: 'Larger view'}).click();
   const dialog = page.getByRole('dialog', {name: 'manual.pdf, larger view'});
   await expect(dialog.getByTitle('manual.pdf, PDF larger view')).toBeVisible();
@@ -2469,16 +2484,19 @@ test('a PDF previews in the chat only when asked, reports loading size, and clos
   await dialog.getByRole('button', {name: 'Close'}).click();
   await expect(dialog).toBeHidden();
   await expect(card.getByTitle('manual.pdf, PDF preview')).toBeVisible();
-  await card.getByRole('button', {name: 'Hide'}).click();
+  await moreBtn.click();
+  await menu.getByRole('menuitem', {name: 'Hide'}).click();
   await expect(card.locator('iframe')).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).reads)).toBe(1);
 });
 
 test('without a built-in PDF viewer the card keeps Open and Download and offers no preview', async ({page}) => {
   const card = await pdfCard(page, false);
-  await expect(card.getByRole('button', {name: 'Preview'})).toHaveCount(0);
-  await expect(card.getByRole('button', {name: 'Open', exact: true})).toBeVisible();
-  await expect(card.getByRole('button', {name: 'Download', exact: true})).toBeVisible();
+  await card.getByRole('button', {name: 'More actions'}).click();
+  const menu = page.getByRole('menu', {name: 'More actions for manual.pdf'});
+  await expect(menu.getByRole('menuitem', {name: 'Preview'})).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', {name: 'Open', exact: true})).toBeVisible();
+  await expect(menu.getByRole('menuitem', {name: 'Download', exact: true})).toBeVisible();
 });
 
 test('a model service error offers Retry and one Details with its support code', async ({page}) => {

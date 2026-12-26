@@ -10,11 +10,11 @@
  * worker are the browser's controls. Source code, plain text and JSON show as a code preview
  * with line numbers and highlighting (code-preview.tsx); HTML and Markdown also
  * offer their source. */
-import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {createPortal} from 'react-dom';
 import {CodeView, decorateCode} from './code-preview';
 import {CHAR_LIMIT, FORMAT_DEPTH, languageOf} from './code-languages';
-import {ControlIcon} from './control-icons';
+import {ControlIcon, type ControlIconName} from './control-icons';
 import {drawDiagrams, markdownDocument} from './markdown-document';
 import {startDownload, type DownloadStatus} from './download-feedback';
 import {OfficePreview} from './office-preview';
@@ -406,28 +406,44 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
     setShareView(value => value + 1);
     if (kind === PAGE && !loaded) void load();
   };
+  const canPreview = previewable(kind) && !(shared && open);
+  const canOpenPdf = kind === 'application/pdf';
+  const primary = beside ? 'beside' : canPreview ? 'preview' : canOpenPdf ? 'open' : 'download';
+  const menuItems: FileCardMenuItem[] = [];
+  if (canPreview && primary !== 'preview') {
+    menuItems.push({key: 'preview', label: open ? 'Hide' : 'Preview', icon: open ? 'hide' : 'preview', onClick: () => setOpen(!open)});
+  }
+  if (canOpenPdf && primary !== 'open') {
+    menuItems.push({key: 'open', label: 'Open', icon: 'popout', title: 'Open in new tab', disabled: busy, onClick: openPdf});
+  }
+  if (primary !== 'download') {
+    menuItems.push({key: 'download', label: downloadLabel, icon: download.busy ? 'spinner' : 'download', title: downloadLabel, disabled: busy || download.busy, busy: download.busy, onClick: save});
+  }
+  if (canShare) {
+    menuItems.push({key: 'share', label: 'Share', icon: 'share', onClick: openShare});
+  }
   return <section className={'file-card' + (bare ? ' bare' : '') + (artifact && !bare ? ' file-card-artifact' : '')} aria-label={`File ${caption}`}>
     {bare ? <header className="file-card-head pane-tools">
       <span className="pane-views" ref={setViewSlot}/>
       <small className="muted pane-facts">{meta}</small>
       <span className="file-card-actions">
-        {kind === 'application/pdf' && <button type="button" className="secondary small-button" disabled={busy} onClick={openPdf}>Open</button>}
+        {canOpenPdf && <button type="button" className="secondary small-button file-card-action" title="Open in new tab" disabled={busy} onClick={openPdf}><ControlIcon name="popout"/><span>Open</span></button>}
         <button type="button" className="secondary small-button file-card-icon-action" aria-label={downloadLabel} title={downloadLabel} disabled={busy || download.busy} aria-busy={download.busy} onClick={save}><ControlIcon name={download.busy ? 'spinner' : 'download'}/></button>
-        {canShare && <button type="button" className="secondary small-button" aria-expanded={sharing} onClick={openShare}>Share</button>}
+        {canShare && <button type="button" className="secondary small-button file-card-action" title="Share" aria-expanded={sharing} onClick={openShare}><ControlIcon name="share"/><span>Share</span></button>}
       </span>
     </header> : <header className="file-card-head">
       <span className="file-card-icon" aria-hidden="true"><FileKindIcon kind={kind}/></span>
       <span className="file-card-name" title={name}>{caption}</span>
       <small className="muted">{[LABELS[kind] || (kind ? 'File' : ''), sizeLabel(size), version].filter(Boolean).join(' · ')}</small>
       <span className="file-card-actions">
-        {/* A shared file is for reading: once shown, it has no Hide (owner, 2026-11-10). */}
-        {previewable(kind) && !(shared && open) && <button type="button" className="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Preview'}</button>}
-        {kind === 'application/pdf' && <button type="button" className="secondary" disabled={busy} onClick={openPdf}>Open</button>}
         {/* Console v2: a file open in a file pane shows that pane's number in place of Open beside. */}
-        {beside && (pane > 0 ? <span className="pane-number num" title={`Open in file pane ${pane}`} aria-label={`Open in file pane ${pane}`}>{pane}</span>
-          : <button type="button" className="secondary" onClick={beside}>Open beside</button>)}
-        <button type="button" className="secondary file-card-icon-action" aria-label={downloadLabel} title={downloadLabel} disabled={busy || download.busy} aria-busy={download.busy} onClick={save}><ControlIcon name={download.busy ? 'spinner' : 'download'}/></button>
-        {canShare && <button type="button" className="secondary" aria-expanded={sharing} onClick={openShare}>Share</button>}
+        {primary === 'beside' && (pane > 0 ? <span className="pane-number num" title={`Open in file pane ${pane}`} aria-label={`Open in file pane ${pane}`}>{pane}</span>
+          : <button type="button" className="secondary file-card-action" title="Open beside" onClick={beside}><ControlIcon name="beside"/><span>Open beside</span></button>)}
+        {/* A shared file is for reading: once shown, it has no Hide (owner, 2026-11-10). */}
+        {primary === 'preview' && <button type="button" className="secondary file-card-action" aria-expanded={open} title={open ? 'Hide preview' : 'Preview'} onClick={() => setOpen(!open)}><ControlIcon name={open ? 'hide' : 'preview'}/><span>{open ? 'Hide' : 'Preview'}</span></button>}
+        {primary === 'open' && <button type="button" className="secondary file-card-action" title="Open in new tab" disabled={busy} onClick={openPdf}><ControlIcon name="popout"/><span>Open</span></button>}
+        {primary === 'download' && <button type="button" className="secondary file-card-action" aria-label={downloadLabel} title={downloadLabel} disabled={busy || download.busy} aria-busy={download.busy} onClick={save}><ControlIcon name={download.busy ? 'spinner' : 'download'}/><span>{downloadLabel}</span></button>}
+        {menuItems.length > 0 && <FileCardMenu caption={caption} items={menuItems} busy={primary !== 'download' && download.busy}/>}
       </span>
     </header>}
     {followed && <p className="muted file-preview-note">Shared: the link follows this file. A link for anyone shows a new version after you publish it in Shared.</p>}
@@ -442,6 +458,108 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
     {error && <p className="muted file-preview-note" role="status">{error} {signedOut ? <a href="/accounts/login/">Sign in</a> : 'You can try the download again.'}</p>}
     {download.message && <p className="muted file-preview-note" role="status" aria-live="polite">{download.message}</p>}
   </section>;
+}
+
+type FileCardMenuItem = {key: string; label: string; icon: ControlIconName; title?: string; disabled?: boolean; busy?: boolean; onClick: () => void};
+
+function FileCardMenu({caption, items, busy = false}: {caption: string; items: FileCardMenuItem[]; busy?: boolean}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{top: number; left: number} | null>(null);
+  const focusLast = useRef(false);
+  const close = (restore = false) => {
+    setPos(null);
+    if (restore) trigger.current?.focus();
+  };
+  const place = () => {
+    const rect = trigger.current?.getBoundingClientRect();
+    if (!rect || rect.bottom < 0 || rect.top > window.innerHeight) return null;
+    const width = box.current?.offsetWidth || 184;
+    const height = box.current?.offsetHeight || items.length * 36 + 12;
+    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+    const top = rect.bottom + 4 + height > window.innerHeight - 8 && rect.top - height - 4 > 8
+      ? rect.top - height - 4 : rect.bottom + 4;
+    return {top, left};
+  };
+  const open = (last = false) => {
+    if (pos) { close(); return; }
+    focusLast.current = last;
+    const next = place();
+    if (next) setPos(next);
+  };
+  const focusMenu = (last = false) => {
+    const menuItems = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+    if (menuItems.length) (last ? menuItems.at(-1) : menuItems[0])?.focus({preventScroll: true});
+    else box.current?.focus({preventScroll: true});
+  };
+  useLayoutEffect(() => {
+    if (!pos) return;
+    const next = place();
+    if (next && (Math.abs(pos.top - next.top) > 1 || Math.abs(pos.left - next.left) > 1)) {
+      setPos(next);
+    }
+  }, [Boolean(pos), items.length]);
+  useEffect(() => {
+    if (!pos) return;
+    focusMenu(focusLast.current);
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && (box.current?.contains(target) || trigger.current?.contains(target))) return;
+      close();
+    };
+    const onScroll = (event: Event) => {
+      const target = event.target as Node | null;
+      if (target && (target === box.current || box.current?.contains(target))) return;
+      const next = place();
+      if (!next) { close(Boolean(box.current?.contains(document.activeElement))); return; }
+      setPos(cur => cur && (Math.abs(cur.top - next.top) > 1 || Math.abs(cur.left - next.left) > 1) ? next : cur);
+    };
+    const onResize = () => close(Boolean(box.current?.contains(document.activeElement)));
+    window.addEventListener('pointerdown', onPointer, true);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer, true);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [Boolean(pos)]);
+  return <>
+    <button ref={trigger} type="button" className="secondary file-card-icon-action file-card-more"
+      aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded={!!pos} aria-busy={busy}
+      onClick={event => { event.stopPropagation(); open(); }}
+      onKeyDown={event => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const last = event.key === 'ArrowUp';
+          if (pos) focusMenu(last);
+          else open(last);
+        }
+        else if (event.key === 'Escape' && pos) { event.preventDefault(); close(true); }
+      }}>
+      <ControlIcon name={busy ? 'spinner' : 'more'}/>
+    </button>
+    {pos && createPortal(<div ref={box} tabIndex={-1} className="file-card-menu" role="menu" aria-label={`More actions for ${caption}`} style={pos}
+      onClick={event => event.stopPropagation()}
+      onKeyDown={event => {
+        const list = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+        const index = list.indexOf(document.activeElement as HTMLElement);
+        if (event.key === 'ArrowDown' && list.length) list[(index + 1) % list.length].focus();
+        else if (event.key === 'ArrowUp' && list.length) list[(index - 1 + list.length) % list.length].focus();
+        else if (event.key === 'Home' && list.length) list[0].focus();
+        else if (event.key === 'End' && list.length) list.at(-1)!.focus();
+        else if (event.key === 'Escape') close(true);
+        else if (event.key === 'Tab') { close(true); return; }
+        else return;
+        event.preventDefault(); event.stopPropagation();
+      }}>
+      {items.map(item => <button type="button" role="menuitem" tabIndex={-1} key={item.key}
+        title={item.title} disabled={item.disabled} aria-busy={item.busy}
+        onClick={() => { close(true); item.onClick(); }}>
+        <ControlIcon name={item.icon}/><span>{item.label}</span>
+      </button>)}
+    </div>, trigger.current?.closest('dialog[open]') || document.body)}
+  </>;
 }
 
 function FileKindIcon({kind}: {kind: string}) {

@@ -1,5 +1,5 @@
 /* The owner (2026-11-12): pane controls are small icons; each button keeps its words as its name and tooltip. */
-export type ControlIconName = 'pause' | 'play' | 'stop' | 'reload' | 'share' | 'popout' | 'print' | 'link' | 'download' | 'spinner';
+export type ControlIconName = 'pause' | 'play' | 'stop' | 'reload' | 'share' | 'popout' | 'print' | 'link' | 'download' | 'spinner' | 'preview' | 'hide' | 'beside' | 'more';
 
 const STROKE = {fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const};
 
@@ -17,5 +17,9 @@ export function ControlIcon({name}: {name: ControlIconName}) {
     {name === 'link' && <path d="M7 9a2.5 2.5 0 0 0 3.5 0l2.5-2.5a2.5 2.5 0 0 0-3.5-3.5L8.5 4M9 7a2.5 2.5 0 0 0-3.5 0L3 9.5a2.5 2.5 0 0 0 3.5 3.5l1-1" {...STROKE}/>}
     {name === 'download' && <path d="M8 2.5v8M5 7.5l3 3 3-3M2.5 11.5v2h11v-2" {...STROKE}/>}
     {name === 'spinner' && <circle cx="8" cy="8" r="5" strokeDasharray="22 10" {...STROKE}/>}
+    {name === 'preview' && <><path d="M1.75 8s2.25-4 6.25-4 6.25 4 6.25 4-2.25 4-6.25 4-6.25-4-6.25-4z" {...STROKE}/><circle cx="8" cy="8" r="1.75" {...STROKE}/></>}
+    {name === 'hide' && <><path d="M2 2l12 12M6.7 6.7a1.75 1.75 0 0 0 2.6 2.6M4.3 4.8C2.7 6 1.75 8 1.75 8s2.25 4 6.25 4c1.3 0 2.5-.4 3.5-1M6.6 4.2A6.5 6.5 0 0 1 8 4c4 0 6.25 4 6.25 4a11 11 0 0 1-1.6 2.1" {...STROKE}/></>}
+    {name === 'beside' && <><rect x="2" y="2.5" width="12" height="11" rx="1.5" {...STROKE}/><path d="M9.5 2.5v11" {...STROKE}/></>}
+    {name === 'more' && <><circle cx="3.5" cy="8" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="12.5" cy="8" r="1.25" fill="currentColor"/></>}
   </svg>;
 }
