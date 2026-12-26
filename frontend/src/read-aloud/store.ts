@@ -61,6 +61,7 @@ const listeners = new Set<() => void>();
 
 export function reportReadAloudProblem(_key: string, text: string, _provider = false) {
   showToast(text, {tone: 'error', dedupeKey: 'tts'});
+  changed();
 }
 let cachedPrefsKey = '';
 let cachedPrefsRaw: string | null = null;

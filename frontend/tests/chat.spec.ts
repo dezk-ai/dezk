@@ -691,7 +691,8 @@ test('React desktop controls present recovery, active shortcuts and a phone pane
   await expect(page.getByRole('button', {name: 'Try again', exact: true})).toBeVisible();
   await page.evaluate(() => (window as any).desktopControls.update({status: 'Unavailable', error: 'Desktop access is unavailable.', phase: 'failed', canOpen: true}));
   await expect(page.getByRole('button', {name: 'Try opening again'})).toBeVisible();
-  await expect(page.getByRole('alert')).toHaveText('Desktop access is unavailable.');
+  await expect(page.locator('#desktop-status')).toHaveText('Unavailable');
+  await expect(page.locator('.desktop-controls')).toHaveAttribute('data-phase', 'failed');
   await page.evaluate(() => (window as any).desktopControls.update({status: 'You have control', error: '', phase: 'ready', canOpen: false, shortcuts: true}));
   await page.getByRole('button', {name: 'Browser'}).click();
   // ADR 0110 amendment 2026-10-02: Send no longer hands the computer over, so

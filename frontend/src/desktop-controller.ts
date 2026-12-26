@@ -138,7 +138,7 @@ async function openDesktopSession(ctx: DesktopSessionContext, afterBot = false) 
       status: error.status === 401 ? 'Signed out' : error.status === 409 ? 'Computer busy' : 'Unavailable',
       phase: error.status === 401 ? 'unavailable' : error.status === 409 ? 'busy' : 'failed',
     });
-    if (currentEpoch(ctx.machine) === attempt && error.status !== 401) {
+    if (currentEpoch(ctx.machine) === attempt && error.status !== 401 && error.status !== 409) {
       showToast(error.message, {tone: 'error', dedupeKey: 'desktop'});
     }
     if (currentEpoch(ctx.machine) === attempt && error.status === 401 && typeof window.dispatchEvent === 'function') {

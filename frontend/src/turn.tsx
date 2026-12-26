@@ -135,11 +135,15 @@ function useProgressPulse(signal: string) {
 }
 function ActionButton({children, action, offline}: {children: ReactNode; action: () => Promise<void>; offline: boolean}) {
   const [busy, setBusy] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const pending = useRef(false);
-  return <button className="secondary" disabled={busy || offline} onClick={async () => {
-    if (pending.current) return;
+  return <button className="secondary" disabled={busy || offline || unconfirmed}
+    title={unconfirmed ? 'Refresh the page to see whether this worked.' : undefined}
+    onClick={async () => {
+    if (pending.current || unconfirmed) return;
     pending.current = true; setBusy(true);
     try { await action(); } catch {
+      setUnconfirmed(true);
       const msg = 'We couldn\u2019t confirm that. Refresh the page to see whether it worked before trying again.';
       showToast(msg, {tone: 'error', dedupeKey: 'turn-action'});
     }
