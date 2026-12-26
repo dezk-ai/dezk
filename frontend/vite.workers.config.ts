@@ -1,6 +1,6 @@
 import {defineConfig} from 'vite';
 import {createHash} from 'node:crypto';
-import {copyFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {stageWakeModels} from './stage-wake-models.mjs';
 
@@ -103,13 +103,52 @@ export default defineConfig(({mode}) => {
         mkdirSync(vadDir, {recursive: true});
         const ortDist = resolve(import.meta.dirname, 'node_modules/onnxruntime-web/dist');
         const vadDist = resolve(import.meta.dirname, 'node_modules/@ricky0123/vad-web/dist');
-        copyFileSync(resolve(ortDist, 'ort-wasm-simd-threaded.mjs'), resolve(vadDir, 'ort-wasm-simd-threaded.mjs'));
-        copyFileSync(resolve(ortDist, 'ort-wasm-simd-threaded.wasm'), resolve(vadDir, 'ort-wasm-simd-threaded.wasm'));
-        copyFileSync(resolve(vadDist, 'silero_vad_v5.onnx'), resolve(vadDir, 'silero_vad_v5.onnx'));
-        await stageWakeModels();
+        const stampPath = resolve(CACHE_DIR, 'vad-runtime-staged.json');
+        let runtimeStamp: Record<string, {srcSize: number; srcMtimeMs: number; outSize: number; outMtimeMs: number; hash: string}> = {};
+        try {
+          const parsed = JSON.parse(readFileSync(stampPath, 'utf8'));
+          if (parsed && typeof parsed === 'object') runtimeStamp = parsed;
+        } catch {
+          runtimeStamp = {};
+        }
+        const runtimeFiles: [string, string][] = [
+          [resolve(ortDist, 'ort-wasm-simd-threaded.mjs'), 'ort-wasm-simd-threaded.mjs'],
+          [resolve(ortDist, 'ort-wasm-simd-threaded.wasm'), 'ort-wasm-simd-threaded.wasm'],
+          [resolve(vadDist, 'silero_vad_v5.onnx'), 'silero_vad_v5.onnx'],
+        ];
+        const runtimeHashes: Record<string, string> = {};
+        for (const [src, name] of runtimeFiles) {
+          const dest = resolve(vadDir, name);
+          const srcStat = statSync(src);
+          let outStat: ReturnType<typeof statSync> | null = null;
+          try { outStat = statSync(dest); } catch { outStat = null; }
+          const prev = runtimeStamp[name];
+          if (prev && outStat && prev.srcSize === srcStat.size && prev.srcMtimeMs === srcStat.mtimeMs
+              && prev.outSize === outStat.size && prev.outMtimeMs === outStat.mtimeMs && prev.hash) {
+            runtimeHashes[name] = prev.hash;
+            continue;
+          }
+          copyFileSync(src, dest);
+          const newOutStat = statSync(dest);
+          const hash = createHash('sha256').update(readFileSync(dest)).digest('hex').slice(0, 16);
+          runtimeStamp[name] = {
+            srcSize: srcStat.size,
+            srcMtimeMs: srcStat.mtimeMs,
+            outSize: newOutStat.size,
+            outMtimeMs: newOutStat.mtimeMs,
+            hash,
+          };
+          runtimeHashes[name] = hash;
+        }
+        mkdirSync(CACHE_DIR, {recursive: true});
+        const stampTmp = `${stampPath}.tmp.${process.pid}`;
+        writeFileSync(stampTmp, JSON.stringify(runtimeStamp, null, 2) + '\n');
+        renameSync(stampTmp, stampPath);
+        const wakeHashes = await stageWakeModels();
+        const combinedHashes: Record<string, string> = {...runtimeHashes, ...wakeHashes};
         const fileHashes: Record<string, string> = {};
         for (const file of MODEL_FILES) {
-          fileHashes[file] = createHash('sha256').update(readFileSync(resolve(vadDir, file))).digest('hex').slice(0, 16);
+          fileHashes[file] = combinedHashes[file] ?? createHash('sha256').update(readFileSync(resolve(vadDir, file))).digest('hex').slice(0, 16);
         }
         writeFileSync(
           resolve(CACHE_DIR, spec.manifest),

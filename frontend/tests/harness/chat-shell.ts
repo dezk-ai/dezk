@@ -12,7 +12,15 @@ export {offered};
 export const root = resolve(import.meta.dirname, '../../..');
 const include = readFileSync(resolve(root, 'tenancy/templates/tenancy/chat_assets.html'), 'utf8');
 export const bundle = include.match(/chat-assets\/([^']+)/)![1];
-export const script = (name: string) => readFileSync(resolve(root, 'tenancy/static/tenancy', name), 'utf8');
+const scriptCache = new Map<string, string>();
+export const script = (name: string) => {
+  let cached = scriptCache.get(name);
+  if (cached === undefined) {
+    cached = readFileSync(resolve(root, 'tenancy/static/tenancy', name), 'utf8');
+    scriptCache.set(name, cached);
+  }
+  return cached;
+};
 export const turn = (cursor: number): Turn => ({message: `00000000-0000-4000-8000-${String(cursor).padStart(12, '0')}`,
   cursor, run: `10000000-0000-4000-8000-${String(cursor).padStart(12, '0')}`, text: `Question ${cursor}`,
   chunks: [`Answer ${cursor}\n\n${'Variable-height content. '.repeat(cursor % 7)}`], state: 'completed', outcome: 'completed', actions: []});
@@ -42,7 +50,15 @@ export async function shell(page: BrowserPage) {
 }
 
 // The removed template page's wiring, kept as a test harness (ADR 0084 step 4b).
-export const harness = (name: string) => readFileSync(resolve(import.meta.dirname, name), 'utf8');
+const harnessCache = new Map<string, string>();
+export const harness = (name: string) => {
+  let cached = harnessCache.get(name);
+  if (cached === undefined) {
+    cached = readFileSync(resolve(import.meta.dirname, name), 'utf8');
+    harnessCache.set(name, cached);
+  }
+  return cached;
+};
 
 /** The fields that an extension's server adds to the connector form, to the docs row and to the catalog data. */
 export type CatalogFields = {form?: Record<string, unknown>; row?: Record<string, unknown>; data?: Record<string, unknown>};

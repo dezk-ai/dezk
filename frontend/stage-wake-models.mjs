@@ -4,13 +4,14 @@
  * (fail-closed), extracts a compact Moonshine vocabulary JSON (~252 KB), and copies all assets
  * into tenancy/static/tenancy/chat-assets/vad/. */
 import {createHash} from 'node:crypto';
-import {copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = resolve(HERE, '../tenancy/static/tenancy/chat-assets/vad');
+const STAMP_PATH = resolve(HERE, 'node_modules/.cache/agent-platform/wake-models-staged.json');
 const HF_REV = 'a6da1241cd305dcd64eab1edbd615f2bb9aabb95';
 const HF_BASE = `https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/${HF_REV}`;
 const OWW_BASE = 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1';
@@ -60,6 +61,35 @@ function sha256File(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
+function statKey(path) {
+  try {
+    const st = statSync(path);
+    return {size: st.size, mtimeMs: st.mtimeMs};
+  } catch {
+    return null;
+  }
+}
+
+function statMatches(a, b) {
+  return a !== null && b !== null && a.size === b.size && a.mtimeMs === b.mtimeMs;
+}
+
+function loadStamp() {
+  try {
+    const parsed = JSON.parse(readFileSync(STAMP_PATH, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveStamp(stamp) {
+  mkdirSync(dirname(STAMP_PATH), {recursive: true});
+  const tmp = `${STAMP_PATH}.tmp.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(stamp, null, 2) + '\n');
+  renameSync(tmp, STAMP_PATH);
+}
+
 function resolveCacheDir() {
   const candidates = [
     process.env.DEZK_WAKE_MODEL_CACHE,
@@ -97,9 +127,17 @@ async function download(url) {
   }
 }
 
-async function ensureFile(cacheDir, spec) {
+async function ensureFile(cacheDir, spec, stamp) {
   const dest = join(cacheDir, spec.cacheName);
-  if (existsSync(dest) && sha256File(dest) === spec.sha256) return dest;
+  const cacheEntry = stamp.cache?.[spec.cacheName];
+  const destStat = statKey(dest);
+  if (destStat && cacheEntry && cacheEntry.sha256 === spec.sha256 && statMatches(cacheEntry, destStat)) {
+    return dest;
+  }
+  if (destStat && sha256File(dest) === spec.sha256) {
+    stamp.cache = {...stamp.cache, [spec.cacheName]: {...destStat, sha256: spec.sha256}};
+    return dest;
+  }
   const bytes = await download(spec.url);
   const actual = createHash('sha256').update(bytes).digest('hex');
   if (actual !== spec.sha256) {
@@ -108,32 +146,77 @@ async function ensureFile(cacheDir, spec) {
   const tmp = `${dest}.tmp.${process.pid}`;
   writeFileSync(tmp, bytes);
   renameSync(tmp, dest);
+  const updatedStat = statKey(dest);
+  if (updatedStat) stamp.cache = {...stamp.cache, [spec.cacheName]: {...updatedStat, sha256: actual}};
   return dest;
 }
 
 export async function stageWakeModels() {
   const cacheDir = resolveCacheDir();
   mkdirSync(OUT_DIR, {recursive: true});
+  const stamp = loadStamp();
+  const staged = {...stamp.staged};
+  const fileHashes = {};
   let tokenizerPath = '';
   for (const spec of REMOTE_FILES) {
-    const cached = await ensureFile(cacheDir, spec);
-    if (spec.outName) copyFileSync(cached, join(OUT_DIR, spec.outName));
-    else tokenizerPath = cached;
+    const cached = await ensureFile(cacheDir, spec, stamp);
+    if (spec.outName) {
+      const outPath = join(OUT_DIR, spec.outName);
+      const outStat = statKey(outPath);
+      if (!outStat || !staged[spec.outName] || staged[spec.outName].sha256 !== spec.sha256 || !statMatches(staged[spec.outName], outStat)) {
+        copyFileSync(cached, outPath);
+        const newStat = statKey(outPath);
+        if (newStat) staged[spec.outName] = {...newStat, sha256: spec.sha256};
+      }
+      fileHashes[spec.outName] = spec.sha256.slice(0, 16);
+    } else {
+      tokenizerPath = cached;
+    }
   }
   for (const spec of LOCAL_FILES) {
+    const outPath = join(OUT_DIR, spec.outName);
+    const srcStat = statKey(spec.src);
+    const outStat = statKey(outPath);
+    const prev = staged[spec.outName];
+    if (srcStat && outStat && prev && prev.sha256 === spec.sha256 && statMatches(prev, outStat)
+        && statMatches(prev.src, srcStat)) {
+      fileHashes[spec.outName] = spec.sha256.slice(0, 16);
+      continue;
+    }
     const actual = sha256File(spec.src);
     if (actual !== spec.sha256) {
       throw new Error(`SHA-256 mismatch for ${spec.src}: expected ${spec.sha256}, got ${actual}`);
     }
-    copyFileSync(spec.src, join(OUT_DIR, spec.outName));
+    copyFileSync(spec.src, outPath);
+    const newStat = statKey(outPath);
+    if (newStat && srcStat) staged[spec.outName] = {...newStat, src: srcStat, sha256: actual};
+    fileHashes[spec.outName] = actual.slice(0, 16);
   }
-  const tok = JSON.parse(readFileSync(tokenizerPath, 'utf8'));
-  const rawVocab = tok?.model?.vocab;
-  const vocab = Array.isArray(rawVocab)
-    ? rawVocab.map(entry => String(entry[0]))
-    : Object.entries(rawVocab || {}).sort((a, b) => Number(a[1]) - Number(b[1])).map(entry => entry[0]);
-  if (vocab.length < 1000) throw new Error(`Unexpected Moonshine vocab size: ${vocab.length}`);
-  writeFileSync(join(OUT_DIR, 'moonshine-vocab.json'), JSON.stringify(vocab));
+  const vocabName = 'moonshine-vocab.json';
+  const vocabPath = join(OUT_DIR, vocabName);
+  const tokStat = statKey(tokenizerPath);
+  const vocabStat = statKey(vocabPath);
+  const prevVocab = staged[vocabName];
+  if (tokStat && vocabStat && prevVocab && prevVocab.sha256 && statMatches(prevVocab, vocabStat)
+      && statMatches(prevVocab.src, tokStat)) {
+    fileHashes[vocabName] = prevVocab.sha256.slice(0, 16);
+  } else {
+    const tok = JSON.parse(readFileSync(tokenizerPath, 'utf8'));
+    const rawVocab = tok?.model?.vocab;
+    const vocab = Array.isArray(rawVocab)
+      ? rawVocab.map(entry => String(entry[0]))
+      : Object.entries(rawVocab || {}).sort((a, b) => Number(a[1]) - Number(b[1])).map(entry => entry[0]);
+    if (vocab.length < 1000) throw new Error(`Unexpected Moonshine vocab size: ${vocab.length}`);
+    const vocabBytes = JSON.stringify(vocab);
+    writeFileSync(vocabPath, vocabBytes);
+    const vocabHash = createHash('sha256').update(vocabBytes).digest('hex');
+    const newVocabStat = statKey(vocabPath);
+    if (newVocabStat && tokStat) staged[vocabName] = {...newVocabStat, src: tokStat, sha256: vocabHash};
+    fileHashes[vocabName] = vocabHash.slice(0, 16);
+  }
+  stamp.staged = staged;
+  saveStamp(stamp);
+  return fileHashes;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
