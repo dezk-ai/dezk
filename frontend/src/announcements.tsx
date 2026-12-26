@@ -42,6 +42,7 @@ export function Announcements({config, csrf}: {config: AnnouncementConfig; csrf:
   /* A Critical notice uses role="alert" only on the render where it first appears in this page. */
   const alerted = useRef(new Set<string>()), [fresh, setFresh] = useState<Set<string>>(() => new Set());
   const dialog = useRef<HTMLDialogElement>(null);
+  const dismissBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // A refresh drops the reply of a read already running, and the poll reads again after it.
     // A new banner can wait a minute (owner decision, 2026-10-29); a known start or end is read on time.
@@ -101,6 +102,7 @@ export function Announcements({config, csrf}: {config: AnnouncementConfig; csrf:
     if (!element || !popupKey) return;
     const previous = document.activeElement as HTMLElement | null;
     element.showModal();
+    dismissBtn.current?.focus();
     return () => {element.close(); if (previous?.isConnected) previous.focus();};
   }, [popupKey]);
   useEffect(() => {setError(''); setBusy(false);}, [popupKey]);
@@ -117,7 +119,6 @@ export function Announcements({config, csrf}: {config: AnnouncementConfig; csrf:
     } catch (_) {setError('Dismissal could not be saved. Try again.');}
     finally {setBusy(false);}
   }
-  const heading = (notice: Announcement) => `${scopeName(notice)} announcement · ${notice.importance} · ${notice.issuer}`;
   const until = (notice: Announcement) => {
     const end = Date.parse(notice.ends_at);
     return `until ${now && dayLabel(end) === dayLabel(now) ? timeOfDay(end) : savedStamp(end)}`;
@@ -163,11 +164,19 @@ export function Announcements({config, csrf}: {config: AnnouncementConfig; csrf:
     </section>}
     {popup && <dialog className="announcement-popup" ref={dialog} aria-labelledby="announcement-popup-title"
       onCancel={event => {event.preventDefault(); if (busy || error) closeForTab(); else void dismiss();}}>
-      <p className="eyebrow">{heading(popup)}</p><h2 id="announcement-popup-title">{popup.title}</h2>{content(popup)}
-      <p className="small">Dismissal keeps the banner available. A changed announcement can show a new popup.</p>
-      <p className="small">Dismiss is saved across refreshes. Close for this tab can show the popup again after reload.</p>
-      {error && <p className="error" role="alert">{error}</p>}<button type="button" disabled={busy} autoFocus onClick={() => {void dismiss();}}>Dismiss announcement</button>
-      <button type="button" onClick={closeForTab}>Close for this tab</button>
+      <div className="announcement-popup-head">
+        {popup.importance !== 'Information' && <span className={`announcement-popup-badge ${tone(popup)}`}>{popup.importance}</span>}
+        <h2 id="announcement-popup-title" className="announcement-popup-title">{popup.title}</h2>
+      </div>
+      {popup.message && <p className="announcement-message announcement-popup-body">{popup.message}</p>}
+      <p className="announcement-popup-until">Active {until(popup)}</p>
+      {error && <p className="error announcement-popup-error" role="alert">{error}</p>}
+      <div className="announcement-popup-actions">
+        <button type="button" className="secondary" onClick={closeForTab}
+          title="Hides this popup until you reload this tab.">Close for this tab</button>
+        <button type="button" ref={dismissBtn} disabled={busy} autoFocus onClick={() => {void dismiss();}}
+          title="Hides this popup across refreshes. The banner stays visible.">Dismiss announcement</button>
+      </div>
     </dialog>}
   </>;
 }
