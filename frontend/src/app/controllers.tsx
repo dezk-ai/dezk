@@ -19,6 +19,8 @@ import {NO_WORKING_MODEL, OPEN_MODEL_PICKER} from '../model-pill';
 import {wireMobileNavigation} from '../navigation';
 import {readActivity} from '../panes';
 import {railFolded, setRailFlyout, setRailView, type RailView} from '../rail-sections';
+import type {RightSidebarOverlay} from '../right-sidebar/model';
+import {dispatchRightSidebar} from '../right-sidebar/store';
 import {mountRoomShell} from '../rooms';
 import type {Drawer, Tab} from '../route';
 import {mountSessionWarning} from '../session-warning';
@@ -46,17 +48,16 @@ export type MountControllersParams = {
   drawers: ResolvedDrawer[];
   rails: ResolvedRail[];
   drawer: Drawer | null;
-  connectorsOpen?: boolean;
+  rightOverlay: RightSidebarOverlay | null;
   tab: Tab;
   onSetTab: (tab: Tab) => void;
   onOpen: (drawer: Drawer) => void;
-  onSetExpanded: (expanded: boolean) => void;
 };
 
 // The controllers and live shells start once on boot; hidden settings/admin/connections drawer islands
 // mount on first activation so initial boot avoids 12+ unnecessary React trees and DOM nodes.
 export function useMountControllers({
-  data, options, canOpenDesktop, drawers, rails, drawer, connectorsOpen, tab, onSetTab, onOpen, onSetExpanded,
+  data, options, canOpenDesktop, drawers, rails, drawer, rightOverlay, tab, onSetTab, onOpen,
 }: MountControllersParams) {
   const started = useRef(false);
   const clearedRef = useRef(false);
@@ -122,7 +123,7 @@ export function useMountControllers({
       csrf, available: canOpenDesktop,
       initialStatus: !desktop.provisioned ? 'Not set up yet' : canOpenDesktop ? 'Computer off' : 'Unavailable',
       initialCaption: 'Cloud computer', initialNote: desktopNote(shell),
-      expandScreen: on => onSetExpanded(on),
+      expandScreen: on => dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: on}),
     });
     if (shell.admin_assistant && byId('assistant-rail') && byId('assistant-main'))
       views.push(mountAssistantShell({rail: byId('assistant-rail')!, main: byId('assistant-main')!, shell}));
@@ -183,7 +184,7 @@ export function useMountControllers({
       return true;
     };
 
-    if ((drawer === 'connectors' || connectorsOpen) && snapshots.connections && byId('connections-view') && once('connections')) {
+    if (rightOverlay === 'connectors' && snapshots.connections && byId('connections-view') && once('connections')) {
       const view = mountConnections(byId('connections-view')!, snapshots.connections as Parameters<typeof mountConnections>[1], csrf);
       const connectors = byId('connectors')!;
       const observer = new MutationObserver(() => { if (connectors.hidden) view.reset(); else void view.refresh(); });
@@ -201,7 +202,7 @@ export function useMountControllers({
       }
     }
     prevDrawerRef.current = drawer;
-  }, [drawer, connectorsOpen]);
+  }, [drawer, rightOverlay]);
 }
 
 export type ChatCommandsParams = {

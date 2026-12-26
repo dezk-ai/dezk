@@ -1,9 +1,9 @@
 /* Application drawers, modals, and embedded pages: Connections, Account modal, Agent modal, Add an agent modal, Alerts, Shared, Activity, Admin/People. */
 import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
-import {AlertCenter} from '../alert-center';
 import type {AccountPage, Bootstrap} from '../app-types';
 import {SharedGallery} from '../inbound-apps';
 import {openBeside} from '../panes';
+import {closeRightSidebarOverlay, useRightSidebarOverlay} from '../right-sidebar/store';
 import type {Drawer, Tab} from '../route';
 import {SetupBadge} from '../setup-todos';
 import {useSlot} from '../slots';
@@ -11,21 +11,13 @@ import {Account} from './account';
 import {AdminMainPanels} from './admin-panels';
 import {AgentModal} from './agent-modal';
 import {classifyDrawer} from '../sidebar/model';
-import {extensionPages, type AgentSection, type ResolvedDrawer, type ResolvedRailTab} from './shell';
+import {type AgentSection, type ResolvedDrawer, type ResolvedRailTab} from './shell';
 
 const CloseIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" focusable="false">
     <path d="M18 6 6 18M6 6l12 12"/>
   </svg>
 );
-
-function DrawerFrame({id, title, open, wide, onClose, label, children}: {id: Drawer; title: ReactNode; open: boolean; wide?: boolean;
-    onClose: () => void; label?: string; children: ReactNode}) {
-  return <section className={'drawer' + (wide ? ' wide' : '')} id={id} aria-label={label} hidden={!open}>
-    <div className="drawer-head"><h2>{title}</h2><button className="icon close" type="button" data-close aria-label="Close" onClick={onClose}>×</button></div>
-    {children}
-  </section>;
-}
 
 function EmbeddedPage({id, title, backTarget, backAriaLabel, open, wide, onClose, label, children}: {
   id: Drawer; title: ReactNode; backTarget: string; backAriaLabel: string; open: boolean; wide?: boolean;
@@ -159,8 +151,6 @@ export type AppDrawersProps = {
   data: Bootstrap;
   csrf: string;
   drawer: Drawer | null;
-  connectorsOpen?: boolean;
-  onCloseConnectors?: () => void;
   tab: Tab;
   accountPage: AccountPage | null;
   agentSection: AgentSection;
@@ -174,32 +164,25 @@ export type AppDrawersProps = {
   shownTabs: Tab[];
   railTabs: ResolvedRailTab[];
   drawers: ResolvedDrawer[];
-  approvalRoutes: {list: string; decide: string; forget: string} | null | undefined;
   settingsNotices: readonly (readonly [string, string])[];
-  onSetDrawer: (drawer: Drawer | null) => void;
   onSetTab: (tab: Tab) => void;
   onSetAccountPage: (page: AccountPage | null) => void;
   onSetAgentSection: (section: AgentSection) => void;
   onClose: (restoreFocus?: boolean) => void;
-  onUnreadChange: (count: number) => void;
 };
 
 export const AppDrawers = memo(function AppDrawers({
-  data, csrf, drawer, connectorsOpen, onCloseConnectors, tab, accountPage, agentSection, assistantBot, skillUpdates, backTarget, backAriaLabel, companyTabs, peopleTabs, peoplePage,
-  shownTabs, railTabs, drawers, approvalRoutes, settingsNotices, onSetDrawer, onSetTab, onSetAccountPage, onSetAgentSection, onClose, onUnreadChange,
+  data, csrf, drawer, tab, accountPage, agentSection, assistantBot, skillUpdates, backTarget, backAriaLabel, companyTabs, peopleTabs, peoplePage,
+  shownTabs, railTabs, drawers, settingsNotices, onSetTab, onSetAccountPage, onSetAgentSection, onClose,
 }: AppDrawersProps) {
-  const {shell, member, notices} = data;
+  const {shell, member} = data;
   const organization = member?.organization;
+  const rightOverlay = useRightSidebarOverlay();
   const handleClose = useCallback(() => onClose(true), [onClose]);
-  const isConnectorsOpen = Boolean(connectorsOpen ?? drawer === 'connectors');
-  const handleCloseConnectors = useCallback(() => {
-    if (onCloseConnectors) onCloseConnectors();
-    else handleClose();
-  }, [onCloseConnectors, handleClose]);
   const handleScrimClick = useCallback(() => {
-    if (isConnectorsOpen) handleCloseConnectors();
+    if (rightOverlay) closeRightSidebarOverlay(true);
     else handleClose();
-  }, [isConnectorsOpen, handleCloseConnectors, handleClose]);
+  }, [rightOverlay, handleClose]);
   const handleManageComputer = useCallback(() => {
     onClose();
     window.dispatchEvent(new CustomEvent('platform:manage-computer'));
@@ -208,13 +191,9 @@ export const AppDrawers = memo(function AppDrawers({
   const drawerClass = classifyDrawer(drawer, drawerIds);
   const isEmbeddedPage = drawerClass === 'embedded-page';
   const modalScrim = drawerClass === 'modal';
-  // An extension's page may be a tab of Connections; the Account row stays.
-  const [connectorsTab, setConnectorsTab] = useState<string>('connections');
   const [adminOpened, setAdminOpened] = useState(drawer === 'settings');
   if (drawer === 'settings' && !adminOpened) setAdminOpened(true);
-  const tabPage = extensionPages().find(page => page.tab && member && page.shown(shell));
   const onOpenAppPane = useCallback((pane: Parameters<typeof openBeside>[0]) => { onClose(); openBeside(pane); }, [onClose]);
-  const onOpenConnections = useCallback(() => onSetDrawer('connectors'), [onSetDrawer]);
 
   const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
   useEffect(() => {
@@ -254,17 +233,6 @@ export const AppDrawers = memo(function AppDrawers({
     return () => document.removeEventListener('keydown', trapTab);
   }, [drawer]);
   return <div id="drawers">
-    <DrawerFrame id="connectors" title="Connections" open={isConnectorsOpen} onClose={handleCloseConnectors}>
-      {tabPage?.tab?.({tab: connectorsTab, setTab: setConnectorsTab})}
-      {/* The connections view stays mounted: its controller finds it by id and keeps open forms. */}
-      <div id="connectors-connections" hidden={tabPage !== undefined && connectorsTab === tabPage.id}>
-        {notices.connector && <p className="notice" id="connector-notice" role="status">{notices.connector}</p>}
-        {(approvalRoutes || shell.mcp_write_approvals) && <div id="saved-write-approvals-container"/>}
-        <div id="connections-view"></div>
-      </div>
-      {tabPage && connectorsTab === tabPage.id && isConnectorsOpen
-        && <section id={`connectors-${tabPage.id}`} aria-label={tabPage.name}>{tabPage.render?.({csrf})}</section>}
-    </DrawerFrame>
     <section className="drawer account-modal" id="account" role="dialog" aria-modal="true" aria-label="Account" hidden={drawer !== 'account'}>
       <button className="icon close account-modal-close" type="button" data-close aria-label="Close" onClick={handleClose}><CloseIcon/></button>
       <Account data={data} csrf={csrf} open={drawer === 'account'} page={accountPage} setPage={onSetAccountPage}/>
@@ -279,9 +247,6 @@ export const AppDrawers = memo(function AppDrawers({
     {member && <EmbeddedPage id="apps" title="Shared" backTarget={backTarget} backAriaLabel={backAriaLabel} label="Shared" open={drawer === 'apps'} onClose={handleClose}>
       <SharedGallery csrf={csrf} open={drawer === 'apps'} onOpen={onOpenAppPane}/>
     </EmbeddedPage>}
-    {shell.alerts && member && <DrawerFrame id="alerts" title="Alerts" open={drawer === 'alerts'} onClose={handleClose}>
-      <AlertCenter csrf={csrf} open={drawer === 'alerts'} onUnreadChange={onUnreadChange} onOpenConnections={onOpenConnections}/>
-    </DrawerFrame>}
     {shell.chat && <section className="drawer create-agent-modal" id="chat-bots" role="dialog" aria-modal="true" aria-labelledby="chat-bots-title" hidden={drawer !== 'chat-bots'} aria-hidden={drawer !== 'chat-bots' || undefined}>
       <button className="icon close create-agent-modal-close" type="button" data-close aria-label="Close" onClick={handleClose}><CloseIcon/></button>
       <div className="create-agent-head">
@@ -303,6 +268,6 @@ export const AppDrawers = memo(function AppDrawers({
           companyTabs={companyTabs} peopleTabs={peopleTabs} peoplePage={peoplePage} shownTabs={shownTabs}
           railTabs={railTabs} drawers={drawers} settingsNotices={settingsNotices} onSetTab={onSetTab} onClose={handleClose}/>
       : <section className="drawer page" id="settings" aria-label={peoplePage ? 'People' : 'Admin'} hidden/>)}
-    <div className={'scrim' + (modalScrim ? ' modal-scrim' : '')} id="scrim" hidden={!((drawer && !isEmbeddedPage) || isConnectorsOpen)} onClick={handleScrimClick}></div>
+    <div className={'scrim' + (modalScrim ? ' modal-scrim' : '')} id="scrim" hidden={!((drawer && !isEmbeddedPage) || Boolean(rightOverlay))} onClick={handleScrimClick}></div>
   </div>;
 });

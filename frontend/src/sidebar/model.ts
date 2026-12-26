@@ -3,6 +3,7 @@
 import type {Bootstrap} from '../app-types';
 import type {ResolvedDrawer, ResolvedRailTab} from '../app/shell';
 import type {NavIconDrawn, NavIconName} from '../nav-icons';
+import type {RightSidebarOverlay} from '../right-sidebar/model';
 import type {Drawer, Tab} from '../route';
 
 const PEOPLE_TABS: readonly string[] = ['people', 'groups'];
@@ -256,7 +257,7 @@ export function resolveSidebarDestinations({
   member,
   simple,
   drawer,
-  connectorsOpen,
+  rightOverlay,
   peopleTabs,
   peoplePage,
   activeRailTab,
@@ -270,7 +271,7 @@ export function resolveSidebarDestinations({
   member: Bootstrap['member'];
   simple: boolean;
   drawer: Drawer | null;
-  connectorsOpen?: boolean;
+  rightOverlay?: RightSidebarOverlay | null;
   peopleTabs: Tab[];
   peoplePage: boolean;
   activeRailTab: Tab | null;
@@ -295,7 +296,7 @@ export function resolveSidebarDestinations({
       tooltip: label,
       glyph: 'alerts',
       unreadCount: alertUnread > 0 ? alertUnread : undefined,
-      active: drawer === 'alerts',
+      active: rightOverlay !== undefined ? rightOverlay === 'alerts' : drawer === 'alerts',
       inAdvancedMenu: false,
     });
   }
@@ -309,7 +310,7 @@ export function resolveSidebarDestinations({
     ariaLabel: 'Connections',
     tooltip: 'Connections',
     glyph: 'connections',
-    active: connectorsOpen ?? drawer === 'connectors',
+    active: rightOverlay !== undefined ? rightOverlay === 'connectors' : drawer === 'connectors',
     inAdvancedMenu: false,
   });
   if (member) {

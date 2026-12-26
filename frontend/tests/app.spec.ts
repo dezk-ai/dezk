@@ -19348,3 +19348,130 @@ test('RoomAvatar builds composite tiles from agents and people up to 4', async (
   await expect(page.locator('#chat-bot-avatar .room-avatar-tile')).toHaveCount(3);
   expect(await page.evaluate(() => getComputedStyle(document.getElementById('chat-bot-avatar')!, '::after').content)).toBe('none');
 });
+
+test('Alerts and Connections enforce strict XOR in chat and hide the docked right panel', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  const data = bootstrap();
+  (data.shell as any).alerts = true;
+  await page.route('https://app.test/api/alerts/**', route => route.fulfill({json: {events: [], before: null, unread: 0}}));
+  await start(page, {data});
+
+  const alertsBtn = page.locator('#alerts-button');
+  const connectorsBtn = page.locator('#plugins-button');
+  const alerts = page.locator('#alerts');
+  const connectors = page.locator('#connectors');
+  const panel = page.locator('#panel');
+
+  await expect(panel).toBeVisible();
+  await expect(alerts).toBeHidden();
+  await expect(connectors).toBeHidden();
+
+  // Open Alerts -> Alerts visible, Connections hidden, docked #panel hidden.
+  await alertsBtn.click();
+  await expect(alerts).toBeVisible();
+  await expect(connectors).toBeHidden();
+  await expect(panel).toBeHidden();
+  await expect(alertsBtn).toHaveAttribute('aria-current', 'page');
+  await expect(connectorsBtn).not.toHaveAttribute('aria-current');
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get('drawer')).toBe('alerts');
+
+  // Click Connections -> strict XOR closes Alerts, opens Connections, keeps #panel hidden.
+  await connectorsBtn.click();
+  await expect(connectors).toBeVisible();
+  await expect(alerts).toBeHidden();
+  await expect(panel).toBeHidden();
+  await expect(connectorsBtn).toHaveAttribute('aria-current', 'page');
+  await expect(alertsBtn).not.toHaveAttribute('aria-current');
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get('drawer')).toBe('connectors');
+
+  // Click Alerts -> strict XOR closes Connections, opens Alerts.
+  await alertsBtn.click();
+  await expect(alerts).toBeVisible();
+  await expect(connectors).toBeHidden();
+  await expect(panel).toBeHidden();
+  await expect(alertsBtn).toHaveAttribute('aria-current', 'page');
+  await expect(connectorsBtn).not.toHaveAttribute('aria-current');
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get('drawer')).toBe('alerts');
+
+  // Toggle Alerts off -> closes overlay, clears hash, restores docked #panel on desktop.
+  await alertsBtn.click();
+  await expect(alerts).toBeHidden();
+  await expect(connectors).toBeHidden();
+  await expect(panel).toBeVisible();
+  await expect(alertsBtn).not.toHaveAttribute('aria-current');
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get('drawer')).toBeNull();
+});
+
+test('Alerts and Connections enforce strict XOR over Admin without closing Admin', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 720});
+  const data = bootstrap();
+  (data.shell as any).alerts = true;
+  data.shell.company_tabs = ['overview', 'models'];
+  await page.route('https://app.test/api/alerts/**', route => route.fulfill({json: {events: [], before: null, unread: 0}}));
+  await start(page, {data});
+
+  const admin = page.locator('#settings');
+  await page.locator('#settings-button').click();
+  await expect(admin).toBeVisible();
+
+  await page.locator('#alerts-button').click();
+  await expect(page.locator('#alerts')).toBeVisible();
+  await expect(page.locator('#connectors')).toBeHidden();
+  await expect(page.locator('#alerts-button')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#plugins-button')).not.toHaveAttribute('aria-current');
+  await expect(page.locator('#settings-button')).toHaveAttribute('aria-current', 'page');
+  await expect(admin).toBeVisible();
+
+  await page.locator('#plugins-button').click();
+  await expect(page.locator('#connectors')).toBeVisible();
+  await expect(page.locator('#alerts')).toBeHidden();
+  await expect(page.locator('#plugins-button')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#alerts-button')).not.toHaveAttribute('aria-current');
+  await expect(page.locator('#settings-button')).toHaveAttribute('aria-current', 'page');
+  await expect(admin).toBeVisible();
+  expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('drawer')).toBe('settings');
+
+  // First Escape closes Connections, leaving Admin open; second Escape closes Admin.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#connectors')).toBeHidden();
+  await expect(page.locator('#plugins-button')).not.toHaveAttribute('aria-current');
+  await expect(admin).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(admin).toBeHidden();
+});
+
+test('Computer panel and Alerts/Connections enforce strict XOR', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  const data = bootstrap();
+  (data.shell as any).alerts = true;
+  (data.shell.desktop as any).configured = true;
+  (data.shell.desktop as any).provisioned = true;
+  await page.route('https://app.test/api/alerts/**', route => route.fulfill({json: {events: [], before: null, unread: 0}}));
+  await start(page, {data});
+
+  const panel = page.locator('#panel');
+  const alerts = page.locator('#alerts');
+  const connectors = page.locator('#connectors');
+
+  await page.locator('#plugins-button').click();
+  await expect(connectors).toBeVisible();
+  await expect(panel).toBeHidden();
+
+  // Dispatching platform:manage-computer (same path as /computer and restart hints) while Connections is open
+  // must enforce strict XOR: Connections closes and the docked Computer panel opens immediately.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:manage-computer')));
+  await expect(connectors).toBeHidden();
+  await expect(alerts).toBeHidden();
+  await expect(panel.locator('#computer')).toBeVisible();
+  await expect(panel.locator('#manage-computer')).toHaveAttribute('open', '');
+  await expect(page.locator('#plugins-button')).not.toHaveAttribute('aria-current');
+
+  await page.locator('#alerts-button').click();
+  await expect(alerts).toBeVisible();
+  await expect(connectors).toBeHidden();
+  await expect(panel).toBeHidden();
+
+  await page.keyboard.press('Escape');
+  await expect(alerts).toBeHidden();
+  await expect(panel).toBeVisible();
+});

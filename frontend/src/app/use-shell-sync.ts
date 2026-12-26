@@ -1,18 +1,20 @@
 /* Shell-level policy sync, panel event listeners, route/drawer effects, and TopBar company page list. */
 import {useCallback, useEffect, useRef, useState, type MutableRefObject} from 'react';
 import type {AccountPage, Bootstrap} from '../app-types';
-import {PANEL_EVENT, type PanelDetail, type PanelView} from '../assistant-about';
 import {setDictation, setWakeWordPolicy} from '../dictation';
 import {setPagesAllowed} from '../page-preview';
 import type {PaneSpec} from '../pane-spec';
 import {setRailView, type RailView} from '../rail-sections';
 import {setReadAloudCompany} from '../read-aloud';
+import {isRightSidebarOverlay} from '../right-sidebar/model';
+import {closeRightSidebarOverlay, dispatchRightSidebar, getRightSidebarState, openRightSidebarOverlay, useRightSidebarOverlay} from '../right-sidebar/store';
 import {formatRoute, parseRoute, type Drawer, type Tab} from '../route';
 import type {SecurityOverview} from '../security';
 import {loadSetup} from '../setup-todos';
+import {classifyDrawer} from '../sidebar/model';
 import {useSlot} from '../slots';
 import {setStreamingDictation} from '../speech-stream';
-import {accountPageOf, agentSectionOf, isNonBotView, movedAccountSection, pageOfOldDrawer, PEOPLE_TABS, type AgentSection, type PanelState, type ResolvedRailTab, type ShellCaps} from './shell';
+import {accountPageOf, agentSectionOf, isNonBotView, movedAccountSection, pageOfOldDrawer, PEOPLE_TABS, type AgentSection, type ResolvedRailTab, type ShellCaps} from './shell';
 
 export function useShellPolicies(data: Bootstrap) {
   const {shell} = data;
@@ -28,35 +30,8 @@ export function useShellPolicies(data: Bootstrap) {
   useEffect(() => setStreamingDictation(shell.voice?.streaming_dictation), [shell.voice?.streaming_dictation]);
 }
 
-export function useAssistantPanel(
-  simple: boolean,
-  phone: boolean,
-  setSimplePanelOpen: (open: boolean) => void,
-  setPanel: (state: PanelState) => void,
-) {
-  const [openAssistants, setOpenAssistants] = useState<string[]>([]);
-  const [assistantView, setAssistantView] = useState<PanelView>('about');
-  const assistantOpen = openAssistants.length > 0;
-  useEffect(() => {
-    const listen = (event: Event) => {
-      const detail = (event as CustomEvent<PanelDetail>).detail || {};
-      const which = detail.assistant;
-      if (which && detail.open !== undefined)
-        setOpenAssistants(list => detail.open ? [...list.filter(item => item !== which), which] : list.filter(item => item !== which));
-      if (detail.view) setAssistantView(detail.view);
-      if (detail.show) { if (simple) setSimplePanelOpen(true); else setPanel('panel-shown'); }
-      if (detail.hide && phone) { if (simple) setSimplePanelOpen(false); else setPanel('panel-hidden'); }
-    };
-    window.addEventListener(PANEL_EVENT, listen);
-    return () => window.removeEventListener(PANEL_EVENT, listen);
-  }, [simple, phone]);
-  // A newly opened assistant starts at About.
-  useEffect(() => { if (!assistantOpen) setAssistantView('about'); }, [assistantOpen]);
-  return {assistantOpen, assistantView, setAssistantView};
-}
-
 export function usePanelEvents({
-  chatEnabled, drawerRef, opener, openedByKeyboard, pendingBotActionRef, setAgentSection, setDrawer, setManageOpen, openComputer,
+  chatEnabled, drawerRef, opener, openedByKeyboard, pendingBotActionRef, setAgentSection, setDrawer, openComputer,
 }: {
   chatEnabled: boolean;
   drawerRef: MutableRefObject<Drawer | null>;
@@ -65,7 +40,6 @@ export function usePanelEvents({
   pendingBotActionRef: MutableRefObject<string | null>;
   setAgentSection: (section: AgentSection) => void;
   setDrawer: (drawer: Drawer | null) => void;
-  setManageOpen: (open: boolean) => void;
   openComputer: () => void;
 }) {
   // How many of the shown agent's skills have a newer revision, from the Agent settings Skills tab.
@@ -121,12 +95,12 @@ export function usePanelEvents({
     return () => { window.removeEventListener('platform:bot-edit', edit); window.removeEventListener('platform:bot-skills', skills); };
   }, [chatEnabled]);
   // A restart hint or an older link opens the Computer panel with Manage computer open.
-  const manageHandlersRef = useRef({openComputer, setManageOpen});
-  manageHandlersRef.current = {openComputer, setManageOpen};
+  const manageHandlersRef = useRef({openComputer});
+  manageHandlersRef.current = {openComputer};
   useEffect(() => {
     const manage = () => {
       manageHandlersRef.current.openComputer();
-      manageHandlersRef.current.setManageOpen(true);
+      dispatchRightSidebar({type: 'SET_MANAGE_COMPUTER', open: true});
       requestAnimationFrame(() => document.getElementById('manage-computer')?.scrollIntoView({block: 'nearest'}));
     };
     window.addEventListener('platform:manage-computer', manage);
@@ -136,14 +110,13 @@ export function usePanelEvents({
 }
 
 export function useDrawerNavigation({
-  data, initial, caps, opener, pendingBotActionRef, setExpanded,
+  data, initial, caps, opener, pendingBotActionRef,
 }: {
   data: Bootstrap;
   initial: ReturnType<typeof parseRoute>;
   caps: ShellCaps;
   opener: MutableRefObject<Element | null>;
   pendingBotActionRef: MutableRefObject<string | null>;
-  setExpanded: (expanded: boolean) => void;
 }) {
   const {shell, member, notices} = data;
   const {drawers, companyTabs, companyTab} = caps;
@@ -158,9 +131,11 @@ export function useDrawerNavigation({
     || (notices.connector ? 'connectors' : null)
     || (shell.settings && (notices.settings || notices.network || notices.connector_result) ? 'settings' : null);
   const validOpening: Drawer | null = opening && available(opening) ? opening : null;
-  const [drawer, setDrawer] = useState<Drawer | null>(validOpening);
+  // Overlay drawers (Alerts, Connections) live exclusively in the right-sidebar store.
+  const [drawer, setDrawer] = useState<Drawer | null>(validOpening && !isRightSidebarOverlay(validOpening) ? validOpening : null);
   const drawerRef = useRef<Drawer | null>(drawer);
   drawerRef.current = drawer;
+  const rightOverlay = useRightSidebarOverlay();
   // The open Account page or Agent settings tab, carried in the route's section.
   const [accountPage, setAccountPage] = useState<AccountPage | null>(oldPage ? oldPage.id : validOpening === 'account' ? accountPageOf(initial.section) : null);
   const [agentSection, setAgentSection] = useState<AgentSection>(validOpening === 'agent-settings' ? agentSectionOf(initial.section) : 'edit');
@@ -184,6 +159,11 @@ export function useDrawerNavigation({
   const openedByKeyboard = useRef(false);
   const open = useCallback((name: Drawer) => {
     if (!isAvailable(name)) return;
+    if (isRightSidebarOverlay(name)) {
+      openRightSidebarOverlay(name);
+      return;
+    }
+    closeRightSidebarOverlay(false);
     if (!drawerRef.current) {
       const activeEl = document.activeElement;
       openedByKeyboard.current = Boolean(activeEl && activeEl !== document.body && activeEl.matches(':focus-visible'));
@@ -194,6 +174,9 @@ export function useDrawerNavigation({
   }, [isAvailable, opener]);
   const close = useCallback((restoreFocus = false) => {
     const closing = drawerRef.current;
+    const hadOverlay = getRightSidebarState().overlay !== null;
+    closeRightSidebarOverlay(restoreFocus && !closing);
+    if (!closing && hadOverlay) return;
     const previous = opener.current;
     opener.current = null;
     setDrawer(null);
@@ -226,8 +209,12 @@ export function useDrawerNavigation({
       }
     }
   }, [opener]);
-  const toggleDrawer = useCallback((name: Drawer, active = drawerRef.current === name) => {
-    if (active) { close(true); return; }
+  const toggleDrawer = useCallback((name: Drawer, active = isRightSidebarOverlay(name) ? getRightSidebarState().overlay === name : drawerRef.current === name) => {
+    if (active) {
+      if (isRightSidebarOverlay(name)) closeRightSidebarOverlay(true);
+      else close(true);
+      return;
+    }
     open(name);
   }, [close, open]);
   /* A link to an Account section that moved opens its new place, when this member may open it. */
@@ -236,8 +223,8 @@ export function useDrawerNavigation({
     if (!moved) return false;
     // The next frame: on the first load this runs before the panel's listener is attached.
     if ('manage' in moved) { if (!capsRef.current.member) return false; requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('platform:manage-computer'))); return true; }
-    if (moved.drawer === 'apps' && isAvailable('apps')) { setDrawer('apps'); return true; }
-    if (moved.drawer === 'settings' && isAvailable('settings') && capsRef.current.companyTabs.includes(moved.tab)) { setTab(moved.tab); setDrawer('settings'); return true; }
+    if (moved.drawer === 'apps' && isAvailable('apps')) { closeRightSidebarOverlay(false); setDrawer('apps'); return true; }
+    if (moved.drawer === 'settings' && isAvailable('settings') && capsRef.current.companyTabs.includes(moved.tab)) { closeRightSidebarOverlay(false); setTab(moved.tab); setDrawer('settings'); return true; }
     return false;
   }, [isAvailable]);
   /* The breadcrumb's list: the rail shows it and its current item takes focus. */
@@ -273,25 +260,26 @@ export function useDrawerNavigation({
   // Opening/closing drawers and Account pages update synchronously; rapid Admin tab switches coalesce
   // onto a macrotask so they do not block paint on FrameLoader::updateForSameDocumentNavigation.
   const routeMounted = useRef(false);
-  const lastSyncedDrawer = useRef<Drawer | null>(drawer);
+  const lastSyncedDrawer = useRef<Drawer | null>(drawer ?? rightOverlay);
   useEffect(() => {
+    const routeDrawer = drawer ?? rightOverlay;
     const syncHash = () => {
       const currentHash = location.hash.replace(/^#/, '');
       const route = parseRoute(location.hash), sectioned = drawer === 'settings' && (tab === 'security' || tab === 'network');
-      const next = formatRoute({...route, drawer, tab: drawer === 'settings' ? tab : null,
+      const next = formatRoute({...route, drawer: routeDrawer, tab: drawer === 'settings' ? tab : null,
         section: sectioned ? route.section : drawer === 'account' ? accountPage : drawer === 'agent-settings' ? agentSection : null});
       if (next !== currentHash) history.replaceState(null, '', next ? '#' + next : location.pathname + location.search);
     };
     const prevDrawer = lastSyncedDrawer.current;
-    lastSyncedDrawer.current = drawer;
+    lastSyncedDrawer.current = routeDrawer;
     const currentHash = location.hash.replace(/^#/, '');
     if (!routeMounted.current) {
       routeMounted.current = true;
-      if (!drawer && !currentHash) return;
+      if (!routeDrawer && !currentHash) return;
       syncHash();
       return;
     }
-    if (prevDrawer !== drawer || drawer !== 'settings') {
+    if (prevDrawer !== routeDrawer || routeDrawer !== 'settings') {
       syncHash();
       return;
     }
@@ -301,10 +289,17 @@ export function useDrawerNavigation({
       clearTimeout(timer);
       window.removeEventListener('pagehide', syncHash);
     };
-  }, [drawer, tab, accountPage, agentSection]);
+  }, [drawer, rightOverlay, tab, accountPage, agentSection]);
   useEffect(() => {
     const follow = () => {
       const route = parseRoute(location.hash);
+      if (route.drawer && isRightSidebarOverlay(route.drawer)) {
+        setDrawer(null);
+        if (isAvailable(route.drawer)) openRightSidebarOverlay(route.drawer);
+        else closeRightSidebarOverlay(false);
+        return;
+      }
+      closeRightSidebarOverlay(false);
       if (route.drawer === 'account' && followMoved(route.section)) return;
       const old = pageOfOldDrawer(route.drawer);
       if (old) { if (member) { setAccountPage(old.id); setDrawer('account'); } return; }
@@ -323,18 +318,41 @@ export function useDrawerNavigation({
       if (modalDialog && !modalDialog.classList.contains('drawer')) return;
       if ([...document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]:not(.drawer)')]
         .some(el => el.isConnected && !el.hasAttribute('hidden') && el.getClientRects().length > 0)) return;
-      // If Connections is open as the active target (alone, via drawer route, or over an embedded page),
-      // let app.tsx's Connections Escape handler run so both connectorsOpen and drawer stay in sync.
-      const conn = document.getElementById('connectors');
-      if (conn && !conn.hidden && (!drawerRef.current || drawerRef.current === 'connectors'
-        || drawerRef.current === 'settings' || drawerRef.current === 'activity' || drawerRef.current === 'apps' || extDrawer(drawerRef.current))) return;
-      if (!drawerRef.current) { setExpanded(false); return; }
+      const currentDrawer = drawerRef.current;
+      const activeOverlay = getRightSidebarState().overlay;
+      // 1. Centered modal drawer takes precedence over overlays and embedded pages underneath.
+      if (currentDrawer && classifyDrawer(currentDrawer, capsRef.current.drawers.map(item => item.id)) === 'modal') {
+        const menu = target?.closest?.('details[open]');
+        if (menu && menu.closest('.drawer')) { event.preventDefault(); menu.removeAttribute('open'); menu.querySelector<HTMLElement>('summary')?.focus(); return; }
+        event.preventDefault();
+        close(true);
+        dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: false});
+        return;
+      }
+      // 2. Active right-sidebar overlay (Alerts or Connections) closes before an embedded page underneath.
+      if (activeOverlay) {
+        const menu = target?.closest?.(`#${activeOverlay} details[open]`);
+        if (menu) {
+          event.preventDefault();
+          menu.removeAttribute('open');
+          menu.querySelector<HTMLElement>('summary')?.focus();
+          return;
+        }
+        event.preventDefault();
+        closeRightSidebarOverlay(true);
+        return;
+      }
+      // 3. Embedded page (Admin, Activity, Shared, extension pages).
+      if (!currentDrawer) {
+        dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: false});
+        return;
+      }
       // An open menu inside a drawer closes first, not the whole drawer (GUI sweep).
       const menu = target?.closest?.('details[open]');
       if (menu && menu.closest('.drawer')) { event.preventDefault(); menu.removeAttribute('open'); menu.querySelector<HTMLElement>('summary')?.focus(); return; }
       event.preventDefault();
       close(true);
-      setExpanded(false);
+      dispatchRightSidebar({type: 'SET_SCREEN_EXPANDED', expanded: false});
     };
     const shut = (event: Event) => close(Boolean((event as CustomEvent)?.detail?.restoreFocus));
     window.addEventListener('hashchange', follow);

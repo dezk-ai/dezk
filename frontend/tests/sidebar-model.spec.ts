@@ -154,4 +154,28 @@ test('resolveSidebarDestinations produces one canonical ordered list with unifor
   ]);
   expect(list.find(d => d.id === 'alerts')?.unreadCount).toBe(3);
   expect(list.find(d => d.id === 'settings')?.setupBadge).toBe(true);
+
+  const overAdmin = resolveSidebarDestinations({
+    shell, member, simple: false, drawer: 'settings', rightOverlay: 'connectors',
+    peopleTabs: ['people'], peoplePage: false, activeRailTab: null,
+    companyTabs: ['overview', 'people', 'security'], companyTab: 'overview',
+    railTabs: [], drawers: [], alertUnread: 1,
+  });
+  expect(overAdmin.filter(d => d.presentation === 'overlay-drawer').map(d => [d.id, d.active])).toEqual([
+    ['alerts', false],
+    ['connectors', true],
+  ]);
+  expect(overAdmin.find(d => d.id === 'settings')?.active).toBe(true);
+
+  const alertsOverAdmin = resolveSidebarDestinations({
+    shell, member, simple: false, drawer: 'settings', rightOverlay: 'alerts',
+    peopleTabs: ['people'], peoplePage: false, activeRailTab: null,
+    companyTabs: ['overview', 'people', 'security'], companyTab: 'overview',
+    railTabs: [], drawers: [], alertUnread: 1,
+  });
+  expect(alertsOverAdmin.filter(d => d.presentation === 'overlay-drawer').map(d => [d.id, d.active])).toEqual([
+    ['alerts', true],
+    ['connectors', false],
+  ]);
+  expect(alertsOverAdmin.find(d => d.id === 'settings')?.active).toBe(true);
 });

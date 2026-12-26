@@ -20,6 +20,8 @@ import {initFilesPreferences} from './files-preferences';
 import {interfaceMode, useSimpleMode} from './interface-mode';
 import {FINE_HOVER_QUERY, useMediaQuery, useMenuFolds, usePhone} from './media-queries';
 import {openBeside, Panes, usePanes} from './panes';
+import {isRightSidebarOverlay, type RightSidebarOverlay} from './right-sidebar/model';
+import {dispatchRightSidebar, initRightSidebarStore, toggleRightSidebarOverlay, useRightSidebar} from './right-sidebar/store';
 import {classifyDrawer, resolveBackTarget} from './sidebar/model';
 import {dispatchSidebar, useSidebarView} from './sidebar/store';
 import {type RailView} from './sidebar/model';
@@ -36,9 +38,9 @@ import {ChatStage} from './app/chat-stage';
 import {useActivityView, useChatCommands, useMountControllers} from './app/controllers';
 import {AppDrawers} from './app/drawers';
 import {NavigationRail} from './app/rail';
-import {extensionPages, isNonBotView, PEOPLE_TABS, resolveShellCaps, useBodyClass, useIsAssistantBot, type AgentSection, type Options, type PanelState} from './app/shell';
-import {readSavedPanelWidth, SidePanel} from './app/side-panel';
-import {buildCompanyPages, useAssistantPanel, useDrawerNavigation, usePanelEvents, useShellPolicies} from './app/use-shell-sync';
+import {RightSidebar} from './app/right-sidebar';
+import {extensionPages, isNonBotView, PEOPLE_TABS, resolveShellCaps, useBodyClass, useIsAssistantBot, type AgentSection, type Options} from './app/shell';
+import {buildCompanyPages, useDrawerNavigation, usePanelEvents, useShellPolicies} from './app/use-shell-sync';
 
 export type {AccountIdentityProps, AccountPageEntry, AccountPageProps, ApprovalListData, Bootstrap, MovedSection,
   PeoplePanelProps, SettingsTabData, SettingsTabProps, ShellDrawer, ShellRail, ShellStart} from './app-types';
@@ -58,91 +60,48 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
 
   const caps = resolveShellCaps(data);
   const {commandPages, drawers, rails, approvalRoutes, settingsNotices, companyTabs, companyTab, railTabs, peopleTabs} = caps;
-  const [panel, setPanel] = useState<PanelState>('');
-  const [panelWidth, setPanelWidth] = useState<number | null>(() => readSavedPanelWidth());
-  const [simplePanelOpen, setSimplePanelOpen] = useState(false);
-  const [expanded, setExpanded] = useState(false);
   const [alertUnread, setAlertUnread] = useState(0);
   const [serviceUnavailable, setServiceUnavailable] = useState(false);
-  // Manage computer (status, network, maintenance) is a closed section under the panel's screen.
-  const [manageOpen, setManageOpen] = useState(false);
   const opener = useRef<Element | null>(null);
   const pendingBotActionRef = useRef<string | null>(null);
   const desktop = shell.desktop;
   const canOpenDesktop = desktop.provisioned && desktop.configured && !desktop.locked_down;
   const filesAvailable = Boolean(member && shell.chat && desktop.configured && !desktop.locked_down);
   const phone = usePhone();
+  const alertsAvailable = Boolean(shell.alerts && member);
+  const desktopInPane = Boolean(shell.chat && !panes.popout && panes.shown.some(pane => pane.kind === 'desktop'));
+  const roomOpen = useBodyClass('room-open');
+  const extensionAssistantOpen = useBodyClass('extension-assistant-open');
+  // Initialize the centralized right-sidebar store once per App mount so repeated startApp() calls never leak state.
+  useState(() => {
+    const initialOverlay: RightSidebarOverlay | null =
+      initial.drawer && isRightSidebarOverlay(initial.drawer)
+        ? (initial.drawer === 'alerts' && !alertsAvailable ? null : initial.drawer)
+        : data.notices.connector ? 'connectors' : null;
+    initRightSidebarStore({
+      overlay: initialOverlay,
+      context: {simple, phone, desktopInPane, roomOpen, extensionAssistantOpen, alertsAvailable},
+    }, {notify: false});
+  });
+  const rightSidebar = useRightSidebar();
+  const {assistantOpen, activeOverlay, anyOverlayOpen, panelClass} = rightSidebar.derived;
+  const panelWidth = rightSidebar.state.panelWidth;
+  useLayoutEffect(() => {
+    dispatchRightSidebar({
+      type: 'SYNC_CONTEXT',
+      context: {simple, phone, desktopInPane, roomOpen, extensionAssistantOpen, alertsAvailable},
+    });
+  }, [simple, phone, desktopInPane, roomOpen, extensionAssistantOpen, alertsAvailable]);
   // A link with a Files pane opens the rail on the Files tree, on a wide screen.
   useState(() => { if (filesAvailable && initial.panes.includes('files') && !initial.popout && !phone) dispatchSidebar({type: 'SELECT_VIEW', view: 'files'}); });
   const chosenView = useSidebarView();
   useEffect(() => subscribeServiceHealth(setServiceUnavailable), []);
 
-  const nav = useDrawerNavigation({data, initial, caps, opener, pendingBotActionRef, setExpanded});
+  const nav = useDrawerNavigation({data, initial, caps, opener, pendingBotActionRef});
   const {drawer, drawerRef, setDrawer, openedByKeyboard, accountPage, setAccountPage, agentSection, setAgentSection, tab, setTab, open, close, toggleDrawer, crumbList} = nav;
-  // Connections is an independent right-side drawer: opening it highlights its button
-  // without closing Admin/embedded pages or deselecting other sidebar resources.
-  const [connectorsOpen, setConnectorsOpen] = useState(() => initial.drawer === 'connectors' || Boolean(data.notices.connector));
-  const connectorsOpenRef = useRef(connectorsOpen);
-  connectorsOpenRef.current = connectorsOpen;
-  const connectorsOpenerRef = useRef<Element | null>(null);
   const drawerIds = useMemo(() => drawers.map(item => item.id), [drawers]);
-  const drawerIdsRef = useRef(drawerIds);
-  drawerIdsRef.current = drawerIds;
-  const closeConnectors = useCallback((restoreFocus = false) => {
-    const prevOpener = connectorsOpenerRef.current;
-    connectorsOpenerRef.current = null;
-    setConnectorsOpen(false);
-    if (drawerRef.current === 'connectors') {
-      close(restoreFocus);
-      return;
-    }
-    if (restoreFocus) {
-      const target = (prevOpener instanceof HTMLElement && prevOpener !== document.body && prevOpener.isConnected && prevOpener.getClientRects().length
-        ? prevOpener : document.getElementById('plugins-button'));
-      if (target instanceof HTMLElement) {
-        target.dataset.quietTooltip = '';
-        try { target.focus({preventScroll: true}); }
-        finally { delete target.dataset.quietTooltip; }
-      }
-    }
-  }, [close, drawerRef]);
-  const toggleConnectors = useCallback(() => {
-    if (connectorsOpenRef.current) { closeConnectors(true); return; }
-    const active = document.activeElement;
-    connectorsOpenerRef.current = active && active !== document.body ? active : document.getElementById('plugins-button');
-    setConnectorsOpen(true);
-  }, [closeConnectors]);
-  const prevDrawerRef = useRef(drawer);
-  useEffect(() => {
-    const prev = prevDrawerRef.current;
-    prevDrawerRef.current = drawer;
-    if (drawer === 'connectors') {
-      setConnectorsOpen(true);
-    } else if (prev === 'connectors' || (drawer && classifyDrawer(drawer, drawerIdsRef.current) === 'overlay-drawer')) {
-      setConnectorsOpen(false);
-    }
-  }, [drawer]);
-  useEffect(() => {
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || !connectorsOpen) return;
-      if (document.querySelector('dialog[open], .confirm-backdrop, #account-menu')) return;
-      const currentDrawer = drawerRef.current;
-      if (currentDrawer && currentDrawer !== 'connectors' && classifyDrawer(currentDrawer, drawerIdsRef.current) !== 'embedded-page') return;
-      const menu = (event.target as Element | null)?.closest?.('#connectors details[open]');
-      if (menu) {
-        event.preventDefault();
-        menu.removeAttribute('open');
-        menu.querySelector<HTMLElement>('summary')?.focus();
-        return;
-      }
-      event.preventDefault();
-      closeConnectors(true);
-    };
-    document.addEventListener('keydown', onEscape);
-    return () => document.removeEventListener('keydown', onEscape);
-  }, [connectorsOpen, closeConnectors, drawerRef]);
   useActivityView(drawer);
-  useMountControllers({data, options, canOpenDesktop, drawers, rails, drawer, connectorsOpen, tab, onSetTab: setTab, onOpen: open, onSetExpanded: setExpanded});
+  useMountControllers({data, options, canOpenDesktop, drawers, rails, drawer, rightOverlay: activeOverlay, tab, onSetTab: setTab, onOpen: open});
 
   const organization = member?.organization;
   const peoplePage = peopleTabs.includes(tab);
@@ -152,7 +111,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const filesRail = railView === 'files' && !phone && !panes.popout;
   const drawerClass = classifyDrawer(drawer, drawerIds);
   const embeddedPage = drawerClass === 'embedded-page';
-  const activeDestination = drawerClass === 'embedded-page' || drawerClass === 'overlay-drawer';
+  const activeDestination = drawerClass === 'embedded-page' || drawerClass === 'overlay-drawer' || anyOverlayOpen;
   const splitPanes = Boolean(panes.shown.length && shell.chat && !panes.popout && !filesRail);
   useLayoutEffect(() => {
     dispatchSidebar({type: 'SYNC_CONTEXT', context: {splitPanes, embeddedPage, activeDestination, phone}});
@@ -169,33 +128,16 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const shownName = member?.display_name && member.display_name.trim().toLowerCase() !== data.account.email.trim().toLowerCase()
     ? member.display_name : emailName;
   const assistantsOn = Boolean(shell.admin_assistant || rails.length);
-  const {assistantOpen, assistantView, setAssistantView} = useAssistantPanel(simple, phone, setSimplePanelOpen, setPanel);
   const assistantBot = useIsAssistantBot(Boolean(shell.assistant_bots));
-  const [computerPulse, setComputerPulse] = useState(0);
-  const desktopInPane = Boolean(shell.chat && !panes.popout && panes.shown.some(pane => pane.kind === 'desktop'));
-  const wasDesktopInPane = useRef(desktopInPane);
-  useEffect(() => {
-    const entered = desktopInPane && !wasDesktopInPane.current;
-    wasDesktopInPane.current = desktopInPane;
-    if (entered) {
-      if (simple) setSimplePanelOpen(false);
-      else setPanel(prev => (prev === 'panel-shown' ? '' : prev));
-    }
-  }, [desktopInPane, simple]);
   // Owner request 2026-10-23: the top bar computer chip opens the Computer panel, as /computer does.
   const openComputer = useCallback((pulse = false) => {
     setDrawer(null);
-    if (!desktopInPane || !pulse) {
-      if (simple) setSimplePanelOpen(true);
-      else setPanel('panel-shown');
-    }
-    if (pulse) setComputerPulse(count => count + 1);
+    dispatchRightSidebar({type: 'OPEN_COMPUTER', pulse});
     requestAnimationFrame(() => document.getElementById(desktopInPane && pulse ? 'screen' : 'computer')?.scrollIntoView({block: 'nearest'}));
-  }, [setDrawer, desktopInPane, simple]);
+  }, [setDrawer, desktopInPane]);
   const openAgentSettings = useCallback((section: AgentSection = 'edit', nextOpener?: Element | null) => {
     if (!shell.chat) {
-      if (simple) setSimplePanelOpen(true);
-      else setPanel('panel-shown');
+      dispatchRightSidebar({type: 'SHOW_DOCK'});
       return;
     }
     if (isNonBotView()) return;
@@ -208,25 +150,18 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     }
     setAgentSection(section);
     setDrawer('agent-settings');
-  }, [shell.chat, simple]);
+  }, [shell.chat]);
   const toggleAgentSettings = useCallback((nextOpener?: Element | null) => {
     if (drawerRef.current === 'agent-settings') { close(true); return; }
     openAgentSettings('edit', nextOpener);
   }, [close, openAgentSettings]);
   const handleShowPanel = useCallback(() => {
-    if (simple) setSimplePanelOpen(true);
-    else setPanel('panel-shown');
-  }, [simple]);
-  const handleHidePanel = useCallback(() => {
-    if (simple) setSimplePanelOpen(false);
-    else setPanel('panel-hidden');
-  }, [simple]);
-  const skillUpdates = usePanelEvents({chatEnabled: shell.chat, drawerRef, opener, openedByKeyboard, pendingBotActionRef, setAgentSection, setDrawer, setManageOpen, openComputer});
+    dispatchRightSidebar({type: 'SHOW_DOCK'});
+  }, []);
+  const skillUpdates = usePanelEvents({chatEnabled: shell.chat, drawerRef, opener, openedByKeyboard, pendingBotActionRef, setAgentSection, setDrawer, openComputer});
   useChatCommands({shell, member, simple, phone, menuFolds, filesAvailable, commandPages, opener, openFiles, openComputer, crumbList, setAccountPage, setDrawer});
 
   // Rooms and assistants hide the computer chip; opening Activity/People/Admin keeps it visible.
-  const roomOpen = useBodyClass('room-open');
-  const extensionAssistantOpen = useBodyClass('extension-assistant-open');
   useEffect(() => {
     if ((roomOpen || assistantOpen || extensionAssistantOpen) && drawer === 'agent-settings') {
       setDrawer(null);
@@ -307,7 +242,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const accountMenuPages = useMemo(() => extensionPages().filter(page => page.menu).map(page => ({id: page.id, name: page.name})), []);
   const accountMenu = useMemo(() => <AccountMenu name={shownName} email={data.account.email} logoutUrl={data.account.logout_url} privacyUrl={data.account.privacy_url} csrf={csrf}
     pages={accountMenuPages} onOpen={handleOpenAccount}/>, [shownName, data.account.email, data.account.logout_url, data.account.privacy_url, csrf, accountMenuPages, handleOpenAccount]);
-  const handleAlerts = useCallback(() => open('alerts'), [open]);
+  const handleAlerts = useCallback(() => toggleRightSidebarOverlay('alerts'), []);
   const handleActivity = useCallback(() => open('activity'), [open]);
   const phoneAccount = useMemo(() => ({name, csrf, logoutUrl: data.account.logout_url,
     // The role text already names Activity viewer when the member holds it.
@@ -327,17 +262,17 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
       companyPages={companyPages}
       overModal={overModal}
       account={accountMenu}/>
-    <div className={'app' + (simple ? simplePanelOpen ? ' panel-shown' : ' panel-hidden' : panel ? ' ' + panel : '') + (!shell.chat ? ' chat-disabled' : '') + (panes.shown.length && shell.chat ? ' split' : '') + (desktopInPane ? ' desktop-in-pane' : '') + (splitTopBar ? ' split-top-bar' : '') + (panes.popout && shell.chat ? ' popout' : '') + (filesRail ? ' files-view' : '')} id="app"
+    <div className={'app' + (panelClass ? ' ' + panelClass : '') + (!shell.chat ? ' chat-disabled' : '') + (panes.shown.length && shell.chat ? ' split' : '') + (desktopInPane ? ' desktop-in-pane' : '') + (splitTopBar ? ' split-top-bar' : '') + (panes.popout && shell.chat ? ' popout' : '') + (filesRail ? ' files-view' : '')} id="app"
       style={appStyle}>
       <NavigationRail shell={shell} member={member} csrf={csrf} simple={simple} phone={phone} popout={Boolean(panes.popout)} menuFolds={menuFolds}
         railView={railView} filesAvailable={filesAvailable} filesRail={filesRail}
         roomOpen={roomOpen} assistantOpen={assistantOpen} drawer={drawer === 'agent-settings' ? null : drawer}
-        connectorsOpen={connectorsOpen} onToggleConnectors={toggleConnectors} activeRailTab={activeRailTab}
+        activeRailTab={activeRailTab}
         companyTabs={companyTabs} companyTab={companyTab} peopleTabs={peopleTabs} peoplePage={peoplePage}
         railTabs={railTabs} drawers={drawers} rails={rails} alertUnread={alertUnread}
         onOpen={open} onToggleDrawer={toggleDrawer} onClose={close} onSetTab={setTab} onOpenFiles={openFiles}/>
       <ChatStage shell={shell} member={member} organization={organization} phone={phone} simple={simple}
-        agentSettingsOpen={drawer === 'agent-settings'} drawerOpen={Boolean(drawer)} roomOpen={roomOpen} assistantOpen={assistantOpen}
+        agentSettingsOpen={drawer === 'agent-settings'} drawerOpen={Boolean(drawer || anyOverlayOpen)} roomOpen={roomOpen} assistantOpen={assistantOpen}
         extensionAssistantOpen={extensionAssistantOpen}
         headerControls={headerControls} showComputer={showComputer} computerChip={computerChip}
         skillUpdates={skillUpdates}
@@ -345,20 +280,15 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         onShowPanel={handleShowPanel}
         onOpenAgentSettings={openAgentSettings} onToggleAgentSettings={toggleAgentSettings}/>
       {shell.chat && <Panes state={panes} csrf={csrf} choices={paneChoices}/>}
-      <SidePanel data={data} csrf={csrf}
-        panelWidth={panelWidth} onResizePanel={setPanelWidth} expanded={expanded} onSetExpanded={setExpanded}
-        computerPulse={computerPulse}
-        manageOpen={manageOpen} onSetManageOpen={setManageOpen} assistantsOn={assistantsOn}
-        assistantOpen={assistantOpen} assistantView={assistantView} onSetAssistantView={setAssistantView}
+      <RightSidebar data={data} csrf={csrf} assistantsOn={assistantsOn}
         roomOpen={roomOpen} extensionAssistantOpen={extensionAssistantOpen}
-        onHidePanel={handleHidePanel}/>
+        approvalRoutes={approvalRoutes} onUnreadChange={setAlertUnread}/>
       <AppDrawers data={data} csrf={csrf} drawer={drawer} tab={tab} accountPage={accountPage}
-        connectorsOpen={connectorsOpen} onCloseConnectors={closeConnectors}
         agentSection={agentSection} assistantBot={assistantBot} skillUpdates={skillUpdates} backTarget={backTarget.label} backAriaLabel={backTarget.ariaLabel}
         companyTabs={companyTabs} peopleTabs={peopleTabs} peoplePage={peoplePage} shownTabs={shownTabs}
-        railTabs={railTabs} drawers={drawers} approvalRoutes={approvalRoutes} settingsNotices={settingsNotices}
-        onSetDrawer={setDrawer} onSetTab={setTab} onSetAccountPage={setAccountPage} onSetAgentSection={setAgentSection}
-        onClose={close} onUnreadChange={setAlertUnread}/>
+        railTabs={railTabs} drawers={drawers} settingsNotices={settingsNotices}
+        onSetTab={setTab} onSetAccountPage={setAccountPage} onSetAgentSection={setAgentSection}
+        onClose={close}/>
       <dialog id="mobile-navigation" aria-label="Navigation"></dialog>
     </div>
     <PhoneTabs alerts={Boolean(shell.alerts && member)} unread={alertUnread} onAlerts={handleAlerts}

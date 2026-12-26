@@ -4,6 +4,8 @@ import {createPortal} from 'react-dom';
 import type {Bootstrap} from '../app-types';
 import {SharedApps} from '../bots';
 import {NavGlyph, NavIcon} from '../nav-icons';
+import {isRightSidebarOverlay} from '../right-sidebar/model';
+import {toggleRightSidebarOverlay, useRightSidebarOverlay} from '../right-sidebar/store';
 import {railToggleTip, resolveSidebarDestinations, resolveSidebarPanelItems, type RailView, type SidebarDestination} from '../sidebar/model';
 import {dispatchSidebar, useSidebar} from '../sidebar/store';
 import type {Drawer, Tab} from '../route';
@@ -170,8 +172,6 @@ export type NavigationRailProps = {
   roomOpen: boolean;
   assistantOpen: boolean;
   drawer: Drawer | null;
-  connectorsOpen?: boolean;
-  onToggleConnectors?: () => void;
   activeRailTab: Tab | null;
   companyTabs: Tab[];
   companyTab: Tab;
@@ -190,10 +190,11 @@ export type NavigationRailProps = {
 
 export const NavigationRail = memo(function NavigationRail({
   shell, member, csrf, simple, phone, popout = false, menuFolds, railView, filesAvailable, filesRail,
-  roomOpen, assistantOpen, drawer, connectorsOpen, onToggleConnectors, activeRailTab, companyTabs, companyTab, peopleTabs, peoplePage,
+  roomOpen, assistantOpen, drawer, activeRailTab, companyTabs, companyTab, peopleTabs, peoplePage,
   railTabs, drawers, rails, alertUnread, onOpen, onClose, onSetTab, onOpenFiles,
 }: NavigationRailProps) {
   const {state: sidebarState, derived: sidebar} = useSidebar();
+  const rightOverlay = useRightSidebarOverlay();
   const menuCollapsed = sidebarState.menuSectionCollapsed;
   // The Company group shows only the entries this member's capabilities open (ADR 0178).
   const company = Boolean(member) || drawers.length > 0 || shell.settings || Boolean(shell.activity);
@@ -233,14 +234,17 @@ export const NavigationRail = memo(function NavigationRail({
     };
   }, [advancedOpen]);
   const destinations = resolveSidebarDestinations({
-    shell, member, simple, drawer, connectorsOpen, peopleTabs, peoplePage, activeRailTab,
+    shell, member, simple, drawer, rightOverlay, peopleTabs, peoplePage, activeRailTab,
     companyTabs, companyTab, railTabs, drawers, alertUnread,
   });
   const workDestinations = destinations.filter(item => item.group === 'work');
   const companyDestinations = destinations.filter(item => item.group === 'company');
   const advancedItems = destinations.filter(item => item.inAdvancedMenu);
   const activateDestination = (item: SidebarDestination) => {
-    if (item.id === 'connectors' && onToggleConnectors) { onToggleConnectors(); return; }
+    if (item.presentation === 'overlay-drawer' && isRightSidebarOverlay(item.drawer)) {
+      toggleRightSidebarOverlay(item.drawer);
+      return;
+    }
     if (item.active) { onClose(true); return; }
     if (item.targetTab) onSetTab(item.targetTab);
     onOpen(item.drawer);
