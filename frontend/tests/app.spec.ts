@@ -571,9 +571,6 @@ const rememberedBotChat = '20000000-0000-4000-8000-0000000000d1';
 
 async function reenterLastBotApp(page: Page, refresh = false) {
   if (refresh) await page.reload(); else await page.goto('https://app.test/');
-  await page.addStyleTag({content: asset('home.css')});
-  await page.addScriptTag({content: asset('chat-assets/' + bundle)});
-  await page.addScriptTag({content: asset('app.js')});
 }
 
 function lastBotFixture(options: {scope?: () => string | undefined; beta?: () => string;
@@ -1283,13 +1280,8 @@ test('a refused pick says why and keeps the current model', async ({page}) => {
 const otherBot = '30000000-0000-4000-8000-000000000002';
 
 const otherConversation = '20000000-0000-4000-8000-000000000002';
-
-const reloadChat = (page: Page) => page.reload().then(async () => {
-  await page.addStyleTag({content: asset('home.css')});
-  await page.addScriptTag({content: asset('chat-assets/' + bundle)});
-  await page.addScriptTag({content: asset('app.js')});
-});
-
+// Assets load automatically from the harness HTML on reload.
+const reloadChat = (page: Page) => page.reload();
 function goneBotChat(state: {gone: boolean, writer?: {suspended?: boolean}, failOther?: boolean}, opened: string[] = []) {
   return (action: string, body: any): ChatAnswer => {
     if (action === 'history_page') {

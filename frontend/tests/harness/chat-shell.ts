@@ -13,6 +13,7 @@ export const root = resolve(import.meta.dirname, '../../..');
 const include = readFileSync(resolve(root, 'tenancy/templates/tenancy/chat_assets.html'), 'utf8');
 export const bundle = include.match(/chat-assets\/([^']+)/)![1];
 const scriptCache = new Map<string, string>();
+const scriptBufferCache = new Map<string, Buffer>();
 export const script = (name: string) => {
   let cached = scriptCache.get(name);
   if (cached === undefined) {
@@ -21,13 +22,27 @@ export const script = (name: string) => {
   }
   return cached;
 };
+const scriptBuffer = (name: string) => {
+  let cached = scriptBufferCache.get(name);
+  if (cached === undefined) {
+    cached = readFileSync(resolve(root, 'tenancy/static/tenancy', name));
+    scriptBufferCache.set(name, cached);
+  }
+  return cached;
+};
 export const turn = (cursor: number): Turn => ({message: `00000000-0000-4000-8000-${String(cursor).padStart(12, '0')}`,
   cursor, run: `10000000-0000-4000-8000-${String(cursor).padStart(12, '0')}`, text: `Question ${cursor}`,
   chunks: [`Answer ${cursor}\n\n${'Variable-height content. '.repeat(cursor % 7)}`], state: 'completed', outcome: 'completed', actions: []});
 // Synthetic browser harness. No provider grants, credentials, model or VM.
 export async function shell(page: BrowserPage) {
-  await page.route('https://chat.test/**', route => route.fulfill({contentType: 'text/html', body: `
-    <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+  await page.route('https://chat.test/**', route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/__harness/home.css') return route.fulfill({contentType: 'text/css; charset=utf-8', body: scriptBuffer('home.css')});
+    if (pathname === '/static/tenancy/chat-assets/' + bundle) return route.fulfill({contentType: 'application/javascript; charset=utf-8', body: scriptBuffer('chat-assets/' + bundle)});
+    return route.fulfill({contentType: 'text/html; charset=utf-8', body: `
+    <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="/__harness/home.css">
+    <script src="/static/tenancy/chat-assets/${bundle}" defer></script></head><body>
     <div id="csrf-source" hidden><input value="csrf"></div><div id="app" class="app"><aside class="rail"></aside>
     <main class="chat"><header class="chat-head"><span id="chat-bot-line"></span><span id="chat-status"></span><a id="conversation-link"></a></header>
     <section id="bots" class="thread" data-chat-enabled="true"><div id="chat-history"></div>
@@ -37,10 +52,10 @@ export async function shell(page: BrowserPage) {
     <form id="chat-form" class="composer"><button type="button" id="new-conversation">+</button><textarea id="chat-text"></textarea><button id="send-chat">Send</button></form>
     <select id="chat-bot" hidden><option value="">Assistant</option></select><div id="chat-bots" class="drawer" hidden><div id="bot-editor"></div></div><div id="chat-job-root"></div><div id="chat-schedules"><ul id="chat-schedule-list"></ul></div></main>
     <aside class="panel"><section id="chat-bot-edit" aria-label="Edit agent"></section><iframe id="desktop-frame" src="about:blank"></iframe></aside></div>
-    <section id="approval-management" class="drawer" hidden><h2>Connections</h2><div id="saved-write-approvals-container"></div></section><div id="toast-root"></div></body></html>`}));
+    <section id="approval-management" class="drawer" hidden><h2>Connections</h2><div id="saved-write-approvals-container"></div></section><div id="toast-root"></div></body></html>`});
+  });
+  if (page.url().startsWith('https://chat.test/')) await page.goto('about:blank');
   await page.goto('https://chat.test/');
-  await page.addStyleTag({content: script('home.css')});
-  await page.addScriptTag({content: script('chat-assets/' + bundle)});
   // docs/editions.md (amendment of 2026-11-26): the fixture server offers the slot entries of an extension's specs (none in the open specs).
   await offerSlots(page);
   await page.evaluate(() => {
