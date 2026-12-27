@@ -1,0 +1,171 @@
+"""Subagent forked context normalization and tool capability attenuation.
+
+Wraps parent conversation history in `<background_context>`, keeping the last
+`MAX_VERBATIM_TURNS` logical turns verbatim (with host/noise tags stripped and
+large tool outputs stubbed) and summarizing older turns as single-line metadata.
+Also provides `intersect_tool_capabilities` so delegated children can never
+escalate permissions beyond their parent.
+"""
+from collections.abc import Iterable
+import re
+
+MAX_VERBATIM_TURNS = 3
+DEFAULT_MAX_CONTEXT_BYTES = 16 * 1024
+_TOOL_RESULT_STUB_CHARS = 500
+
+NOISE_TAGS = (
+    'platform_runtime',
+    'member_steering',
+    'main_agent_steering',
+    'system-reminder',
+    'git_status',
+    'project_layout',
+    'user_info',
+)
+
+_NOISE_PATTERNS = tuple(
+    re.compile(rf'<{re.escape(tag)}\b[^>]*>[\s\S]*?</{re.escape(tag)}>', re.IGNORECASE)
+    for tag in NOISE_TAGS
+)
+_BLANK_LINES_RE = re.compile(r'\n{3,}')
+
+
+def strip_noise_tags(text: str) -> str:
+    """Remove host/runtime XML noise blocks and collapse excessive blank lines."""
+    if not isinstance(text, str) or not text:
+        return ''
+    cleaned = text
+    for pattern in _NOISE_PATTERNS:
+        cleaned = pattern.sub('', cleaned)
+    cleaned = _BLANK_LINES_RE.sub('\n\n', cleaned)
+    return cleaned.strip()
+
+
+def _excerpt(text: str, *, limit: int = 100) -> str:
+    compact = ' '.join(strip_noise_tags(text).split())
+    if len(compact) > limit:
+        return compact[:limit - 3] + '...'
+    return compact
+
+
+def _group_turns(messages: list[dict]) -> list[list[dict]]:
+    turns: list[list[dict]] = []
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        role = message.get('role')
+        if role not in ('user', 'assistant', 'tool'):
+            continue
+        if role == 'user' or not turns:
+            turns.append([message])
+        else:
+            turns[-1].append(message)
+    return turns
+
+
+def _summarize_turn(turn_index: int, turn: list[dict]) -> str:
+    user_text = ''
+    assistant_text = ''
+    tool_names: list[str] = []
+    for message in turn:
+        role = message.get('role')
+        if role == 'user' and not user_text:
+            user_text = _excerpt(str(message.get('content') or ''))
+        elif role == 'assistant':
+            content = str(message.get('content') or '')
+            if content.strip():
+                assistant_text = _excerpt(content)
+            for tc in message.get('tool_calls') or ():
+                if isinstance(tc, dict):
+                    fn = tc.get('function') if isinstance(tc.get('function'), dict) else {}
+                    name = fn.get('name') or tc.get('name')
+                    if isinstance(name, str) and name:
+                        tool_names.append(name)
+        elif role == 'tool':
+            name = message.get('name')
+            if isinstance(name, str) and name and name not in tool_names:
+                tool_names.append(name)
+    tools_label = f"[{', '.join(tool_names)}]" if tool_names else '[]'
+    return f'Turn {turn_index}: user="{user_text}" | tools={tools_label} | assistant="{assistant_text}"'
+
+
+def _render_verbatim_turn(turn_index: int, turn: list[dict]) -> str:
+    lines = [f'### Turn {turn_index}']
+    for message in turn:
+        role = message.get('role')
+        if role == 'user':
+            text = strip_noise_tags(str(message.get('content') or ''))
+            if text:
+                lines.append(f'USER: {text}')
+        elif role == 'assistant':
+            text = strip_noise_tags(str(message.get('content') or ''))
+            if text:
+                lines.append(f'ASSISTANT: {text}')
+            for tc in message.get('tool_calls') or ():
+                if isinstance(tc, dict):
+                    fn = tc.get('function') if isinstance(tc.get('function'), dict) else {}
+                    name = fn.get('name') or tc.get('name') or 'tool'
+                    lines.append(f'TOOL_CALL: {name}')
+        elif role == 'tool':
+            name = message.get('name') or 'tool'
+            raw = strip_noise_tags(str(message.get('content') or ''))
+            if len(raw) > _TOOL_RESULT_STUB_CHARS:
+                raw = f'[tool output truncated: {name}, {len(raw)} chars]'
+            lines.append(f'TOOL_RESULT ({name}): {raw}')
+    return '\n'.join(lines)
+
+
+def normalize_forked_context(
+    messages: list[dict],
+    *,
+    max_verbatim_turns: int = MAX_VERBATIM_TURNS,
+    max_bytes: int = DEFAULT_MAX_CONTEXT_BYTES,
+) -> str:
+    """Format parent `messages` into a bounded `<background_context>` block."""
+    turns = _group_turns(messages)
+    if not turns or max_bytes <= 0:
+        return ''
+    split = max(0, len(turns) - max(0, max_verbatim_turns))
+    older_turns = turns[:split]
+    recent_turns = turns[split:]
+
+    older_lines = [_summarize_turn(idx + 1, turn) for idx, turn in enumerate(older_turns)]
+    recent_blocks = [_render_verbatim_turn(split + idx + 1, turn) for idx, turn in enumerate(recent_turns)]
+
+    def _assemble(o_lines: list[str], r_blocks: list[str]) -> str:
+        sections = []
+        if o_lines:
+            sections.append('Earlier turns (summary):\n' + '\n'.join(o_lines))
+        if r_blocks:
+            sections.append('Recent turns:\n' + '\n\n'.join(r_blocks))
+        body = '\n\n'.join(sections)
+        return f'<background_context>\n{body}\n</background_context>'
+
+    rendered = _assemble(older_lines, recent_blocks)
+    # Trim oldest summary lines, then oldest verbatim turns, to stay strictly inside max_bytes.
+    while len(rendered.encode('utf-8')) > max_bytes and older_lines:
+        older_lines.pop(0)
+        rendered = _assemble(older_lines, recent_blocks)
+    while len(rendered.encode('utf-8')) > max_bytes and len(recent_blocks) > 1:
+        recent_blocks.pop(0)
+        rendered = _assemble(older_lines, recent_blocks)
+    if len(rendered.encode('utf-8')) > max_bytes:
+        close = '\n</background_context>'
+        open_tag = '<background_context>\n'
+        keep = max(0, max_bytes - len((open_tag + close).encode('utf-8')))
+        inner = rendered[len(open_tag):-len(close)].encode('utf-8')[:keep].decode('utf-8', errors='ignore')
+        rendered = open_tag + inner + close
+    return rendered
+
+
+def intersect_tool_capabilities(
+    parent_tools: Iterable[str],
+    requested_tools: Iterable[str] | None,
+    *,
+    blocked_tools: Iterable[str] = (),
+) -> frozenset[str]:
+    """Attenuate child tools so a subagent can never exceed its parent's capabilities."""
+    parent_set = set(parent_tools)
+    effective = parent_set if requested_tools is None else (parent_set & set(requested_tools))
+    effective -= set(blocked_tools)
+    return frozenset(effective)
