@@ -174,8 +174,7 @@ def stamp(sender, request, user, **kwargs):
     request.session[AUTH_SEEN] = now
     request.session[AUTH_METHOD] = method
     _marked(request, again=False)
-    request.session.set_expiry(
-        timezone.now() + timedelta(seconds=settings.SIGN_IN_ABSOLUTE_SECONDS or settings.SESSION_COOKIE_AGE))
+    request.session.set_expiry(timezone.now() + timedelta(seconds=settings.SIGN_IN_ABSOLUTE_SECONDS))
     request.session[START_COMPUTER] = True
     # The company's limits come with the sign-in, so later requests read no row.
     # The membership the page selects first, as `views.selected` does with no choice yet.
