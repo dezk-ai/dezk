@@ -32,6 +32,7 @@ except ModuleNotFoundError as exc:
 from . import turn_scope
 from .bridge import _bounded_result, over_record_bound
 from .catalog import BRIDGE_BY_NAME
+from .file_lock import FileLockTimeout, extract_mutation_paths, file_mutation_lock
 from .protocol import HostProtocolError, canonical_json
 from .tool_frames import (
     CONTEXT_EXPORT, MAX_CONTEXT_BYTES, build_context_exported,
@@ -140,19 +141,34 @@ class HermesTools:
         # ADR 0300: models can repeat call IDs across turns, and Hermes keys its hook gate and its
         # result spill by this ID, so concurrent turns would skip a hook or share a spill file.
         record_id, call_id = call_id, self.scope.task(call_id)
+        def _dispatch_call():
+            if name in CHECKPOINTED_TOOLS:
+                _ensure_file_checkpoint(self.agent_view, name, arguments, task_id)
+            if name == 'memory' and arguments.get('target') == 'memory' and not self.own_note:
+                # Hermes's agent gives this store no memory target when `memory_enabled` is false.
+                dispatched = canonical_json({'success': False, 'error': 'This agent has no own note in this turn.'}).decode()
+            elif name in STORE_TOOLS:
+                dispatched = self.registry.dispatch(name, arguments, store=self.stores[name])
+            else:
+                dispatched = self.model_tools.handle_function_call(
+                    name, arguments, task_id=task_id, tool_call_id=call_id,
+                    session_id=self.scope.key, enabled_tools=self.enabled)
+            if name in CHECKPOINTED_TOOLS and file_mutation_result_landed(name, dispatched):
+                for path in _extract_landed_file_mutation_paths(name, arguments, dispatched):
+                    self.checkpoints.record_agent_write(path)
+            return dispatched
+
         if name in CHECKPOINTED_TOOLS:
-            _ensure_file_checkpoint(self.agent_view, name, arguments, task_id)
-        if name == 'memory' and arguments.get('target') == 'memory' and not self.own_note:
-            # Hermes's agent gives this store no memory target when `memory_enabled` is false.
-            result = canonical_json({'success': False, 'error': 'This agent has no own note in this turn.'}).decode()
-        elif name in STORE_TOOLS:
-            result = self.registry.dispatch(name, arguments, store=self.stores[name])
+            try:
+                with file_mutation_lock(extract_mutation_paths(name, arguments)):
+                    result = _dispatch_call()
+            except FileLockTimeout:
+                result = canonical_json({
+                    'success': False,
+                    'error': 'File is currently locked by another running turn; retry shortly.',
+                }).decode()
         else:
-            result = self.model_tools.handle_function_call(name, arguments, task_id=task_id, tool_call_id=call_id,
-                                                           session_id=self.scope.key, enabled_tools=self.enabled)
-        if name in CHECKPOINTED_TOOLS and file_mutation_result_landed(name, result):
-            for path in _extract_landed_file_mutation_paths(name, arguments, result):
-                self.checkpoints.record_agent_write(path)
+            result = _dispatch_call()
         # ADR 0129 amendment (2026-12-19): a result that the turn record cannot hold whole goes to a file, as
         # Hermes saves a result over its own threshold: the model gets a preview and the path, and reads the
         # part that it needs. Before, a result between the record bound and that threshold was cut and lost.
