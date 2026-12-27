@@ -422,22 +422,38 @@ test('bot sidebar reset and delete retain confirmation and unsaved instructions'
   await expect(resetConfirm.getByRole('button').first()).toBeFocused();
   await resetConfirm.getByRole('button', {name: 'Keep conversation'}).click();
   await expect(editor.getByRole('textbox', {name: 'Agent instructions'})).toHaveValue('Unsaved instructions');
-  // Rail menu no longer has Reset context…, and Delete agent… opens its modal confirmation.
+  // Rail menu no longer has Reset context…, and Delete agent… opens only its modal confirmation.
   await page.keyboard.press('Escape');
   await expect(page.locator('#agent-settings')).toBeHidden();
   await trigger.click();
   await expect(page.getByRole('menuitem', {name: 'Reset context…'})).toHaveCount(0);
   await page.getByRole('menuitem', {name: 'Delete agent…', exact: true}).click();
+  await expect(page.locator('#agent-settings')).toBeHidden();
   const confirm = page.getByRole('dialog', {name: 'Delete Research?'});
+  await expect(confirm).toBeVisible();
   await expect(confirm).toContainText('Delete Research?');
   await expect(confirm.getByRole('button').first()).toBeFocused();
   await confirm.getByRole('button', {name: 'Keep agent'}).click();
-  await expect(editor.getByRole('textbox', {name: 'Agent instructions'})).toHaveValue('Unsaved instructions');
+  await expect(confirm).toHaveCount(0);
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await expect(trigger).toBeFocused();
   expect(writes).toEqual([]);
+  await trigger.click();
+  await page.getByRole('menuitem', {name: 'Edit agent', exact: true}).click();
+  await expect(editor.getByRole('textbox', {name: 'Agent instructions'})).toHaveValue('Unsaved instructions');
   await page.locator('#agent-settings .agent-modal-close').click();
   await expect(page.locator('#agent-settings')).toBeHidden();
   await trigger.click();
+  await page.getByRole('menuitem', {name: 'Delete agent…', exact: true}).click();
+  await expect(confirm).toBeVisible();
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(confirm).toHaveCount(0);
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
   await page.getByRole('menuitem', {name: 'Delete agent…'}).click();
+  await expect(page.locator('#agent-settings')).toBeHidden();
   // The owner (2026-11-10): a deleted agent's model pick is cleared, so it holds no place.
   const forgets: unknown[] = [];
   await page.route('https://app.test/account/model/api/**', route => {
@@ -445,8 +461,46 @@ test('bot sidebar reset and delete retain confirmation and unsaved instructions'
     return route.fallback();
   });
   await page.getByRole('dialog', {name: 'Delete Research?'}).getByRole('button', {name: 'Delete agent', exact: true}).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(page.locator('#agent-settings')).toBeHidden();
   await expect.poll(() => writes).toEqual(['bot_delete']);
   await expect.poll(() => forgets).toEqual([{bot, forget: true}]);
+});
+
+test('rail menu deletes a non-current agent without opening Edit agent and disables confirm on failure', async ({page}) => {
+  const other = '30000000-0000-4000-8000-000000000199';
+  const writes: unknown[] = [];
+  let bots = [{id: bot, name: 'Alpha', default: true}, {id: other, name: 'Beta'}];
+  await start(page, {chat: (action, body) => {
+    if (action === 'bots') return {json: bots};
+    if (action === 'bot_delete') {
+      writes.push(body);
+      if (writes.length === 1) return {status: 500, json: {error: 'Temporary failure'}};
+      bots = bots.filter(item => item.id !== body.bot);
+      return {json: {deleted: true}};
+    }
+    return undefined;
+  }});
+  await expect(page.locator(`#bot-list [data-bot="${bot}"]`)).toHaveAttribute('aria-pressed', 'true');
+  const trigger = page.getByRole('button', {name: 'Actions for Beta', exact: true});
+  await trigger.click();
+  await page.getByRole('menuitem', {name: 'Delete agent…', exact: true}).click();
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  const confirm = page.getByRole('dialog', {name: 'Delete Beta?'});
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole('button', {name: 'Delete agent', exact: true}).click();
+  await expect(confirm.getByRole('alert')).toContainText('Refresh before trying again');
+  await expect(confirm.getByRole('button', {name: 'Delete agent', exact: true})).toBeDisabled();
+  await expect(confirm.getByRole('button', {name: 'Keep agent'})).toBeFocused();
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  expect(writes).toEqual([{bot: other}]);
+  await confirm.getByRole('button', {name: 'Keep agent'}).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await expect(trigger).toBeFocused();
+  // Alpha remains selected and Beta is still in the rail after the failed delete.
+  await expect(page.locator(`#bot-list [data-bot="${bot}"]`)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator(`#bot-list [data-bot="${other}"]`)).toBeVisible();
 });
 
 test('bot sidebar phone menus preserve navigation and shared/default action limits', async ({page}) => {

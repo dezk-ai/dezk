@@ -39,36 +39,48 @@ type Props = {
   modal?: boolean;
 };
 
-export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConfirm, submit, className = 'secondary',
-  title, ariaLabel, disabled, danger, id, initiallyOpen = false, groupLabel = 'Confirm', wait = false, heading, modal = false}: Props) {
-  const [asking, setAsking] = useState(initiallyOpen);
-  const [pending, setPending] = useState(false);
+type DialogProps = {
+  /** Optional headline shown above the question. */
+  heading?: string;
+  /** The question, stating the consequence. */
+  question: ReactNode;
+  /** The confirming button's text. */
+  confirm: string;
+  /** The cancelling button's text. */
+  cancel?: string;
+  /** Style the confirming button as destructive. */
+  danger?: boolean;
+  /** Disable the confirming button. */
+  disabled?: boolean;
+  /** Disable both buttons and ignore Escape/backdrop clicks while an action is in flight. */
+  pending?: boolean;
+  /** Optional alert message rendered inside the modal. */
+  error?: string;
+  /** Accessible label fallback when `heading` is omitted. */
+  groupLabel?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+};
+
+export function ConfirmDialog({heading, question, confirm, cancel = 'Keep', danger, disabled, pending = false,
+  error, groupLabel = 'Confirm', onConfirm, onCancel}: DialogProps) {
   const yes = useRef<HTMLButtonElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const no = useRef<HTMLButtonElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
-  const returnFocus = useRef(false);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
   useEffect(() => {
-    if (asking) yes.current?.focus();
-    else if (returnFocus.current) {returnFocus.current = false; trigger.current?.focus();}
-  }, [asking]);
+    yes.current?.focus();
+  }, []);
   useEffect(() => {
-    if (!asking) return;
-    const onClosed = () => {
-      if (trigger.current?.closest('#agent-settings')) {
-        returnFocus.current = false;
-        setAsking(false);
-      }
-    };
-    window.addEventListener('platform:agent-settings-closed', onClosed);
-    return () => window.removeEventListener('platform:agent-settings-closed', onClosed);
-  }, [asking]);
+    if (error && !pending) no.current?.focus();
+  }, [error, pending]);
   useEffect(() => {
-    if (!asking || !modal) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        if (!pending) { returnFocus.current = true; setAsking(false); }
+        if (!pending) onCancelRef.current();
         return;
       }
       if (event.key !== 'Tab' || !modalRef.current) return;
@@ -85,7 +97,44 @@ export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConf
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [asking, modal, pending]);
+  }, [pending]);
+  return createPortal(<div className="confirm-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !pending) onCancelRef.current(); }}>
+    <div ref={modalRef} className="room-confirm confirm-modal" role="dialog" aria-modal="true" aria-label={heading || groupLabel}>
+      {heading && <h3 className="confirm-modal-title">{heading}</h3>}
+      <p className="confirm-modal-question">{question}</p>
+      {error && <p className="confirm-modal-error" role="alert">{error}</p>}
+      <div className="confirm-modal-actions">
+        <button ref={yes} type="button"
+          className={danger ? 'secondary small-button danger' : 'small-button'} disabled={disabled || pending}
+          onClick={() => { if (!pending) onConfirm(); }}>{confirm}</button>
+        <button ref={no} type="button" className="secondary small-button" disabled={pending} onClick={() => onCancelRef.current()}>{cancel}</button>
+      </div>
+    </div>
+  </div>, document.body);
+}
+
+export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConfirm, submit, className = 'secondary',
+  title, ariaLabel, disabled, danger, id, initiallyOpen = false, groupLabel = 'Confirm', wait = false, heading, modal = false}: Props) {
+  const [asking, setAsking] = useState(initiallyOpen);
+  const [pending, setPending] = useState(false);
+  const yes = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (!modal && asking) yes.current?.focus();
+    else if (!asking && returnFocus.current) {returnFocus.current = false; trigger.current?.focus();}
+  }, [asking, modal]);
+  useEffect(() => {
+    if (!asking) return;
+    const onClosed = () => {
+      if (trigger.current?.closest('#agent-settings')) {
+        returnFocus.current = false;
+        setAsking(false);
+      }
+    };
+    window.addEventListener('platform:agent-settings-closed', onClosed);
+    return () => window.removeEventListener('platform:agent-settings-closed', onClosed);
+  }, [asking]);
   const triggerButton = <button ref={trigger} id={id} type="button" className={className} title={title} aria-label={ariaLabel}
     disabled={disabled} onClick={() => setAsking(true)}>{label}</button>;
   if (!asking) return triggerButton;
@@ -115,18 +164,9 @@ export function ConfirmButton({label, question, confirm, cancel = 'Keep', onConf
     };
     return <>
       {triggerButton}
-      {createPortal(<div className="confirm-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) keep(); }}>
-        <div ref={modalRef} className="room-confirm confirm-modal" role="dialog" aria-modal="true" aria-label={heading || groupLabel}>
-          {heading && <h3 className="confirm-modal-title">{heading}</h3>}
-          <p className="confirm-modal-question">{question}</p>
-          <div className="confirm-modal-actions">
-            <button ref={yes} type="button"
-              className={danger ? 'secondary small-button danger' : 'small-button'} disabled={disabled || pending}
-              onClick={submit ? submitForm : () => { if (!pending) run(); }}>{confirm}</button>
-            <button type="button" className="secondary small-button" disabled={pending} onClick={keep}>{cancel}</button>
-          </div>
-        </div>
-      </div>, document.body)}
+      <ConfirmDialog heading={heading} question={question} confirm={confirm} cancel={cancel}
+        danger={danger} disabled={disabled} pending={pending} groupLabel={groupLabel}
+        onConfirm={submit ? submitForm : run} onCancel={keep}/>
     </>;
   }
   return <span className="room-confirm" role="group" aria-label={groupLabel}

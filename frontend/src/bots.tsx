@@ -4,7 +4,7 @@ import {useServiceUnavailable} from './service-health';
 import {useRailView} from './rail-sections';
 import {useSimpleMode} from './interface-mode';
 import {createRoot} from 'react-dom/client';
-import {ConfirmButton} from './confirm';
+import {ConfirmButton, ConfirmDialog} from './confirm';
 import {createPortal} from 'react-dom';
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type LiHTMLAttributes, type RefObject} from 'react';
 import {moveBot, orderBots, useBotOrder} from './bot-order';
@@ -197,9 +197,9 @@ function useMutation() {
     catch {setError('The change could not be confirmed. Refresh before trying again.'); return false;}
     finally {locked.current = false; setBusy(false);}
   }
-  return {busy, error, run};
+  return {busy, error, run, clearError: () => setError('')};
 }
-type BotIntent = {action: 'reset' | 'delete'; sequence: number};
+type BotIntent = {action: 'reset'; sequence: number};
 type RailApp = {id: string; name: string; visibility?: string};
 // Owner, 2026-11-07: an agent's running apps as a menu by its opener, in the icon strip and the chat header.
 // A choice opens the app in a pane beside the chat; Esc or Tab returns to the opener; a click outside closes it.
@@ -314,7 +314,7 @@ export function AgentApps() {
 /** A state that an extension marks on an agent in the rail (`bot.state`): its words in the row and in the agent's label. */
 type BotMark = {state: string; note: string};
 
-function BotRailRow({bot, preview, current, mark, running = false, actions, disabled, reorder, apps = []}: {bot: Bot; preview: string; current: boolean; mark?: BotMark; running?: boolean; actions: BotActions; disabled: boolean; reorder?: Reorder; apps?: RailApp[]}) {
+function BotRailRow({bot, preview, current, mark, running = false, actions, disabled, reorder, apps = [], onDelete}: {bot: Bot; preview: string; current: boolean; mark?: BotMark; running?: boolean; actions: BotActions; disabled: boolean; reorder?: Reorder; apps?: RailApp[]; onDelete: (bot: Bot, opener: HTMLElement | null) => void}) {
   const attention = !!mark;
   const [colleagues] = useColleagues(!!bot.shared);
   const simple = useSimpleMode();
@@ -326,7 +326,7 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
   const close = (focus = false) => {setMenu(null); if (focus) trigger.current?.focus();};
   const state = bot.suspended ? 'Suspended' : mark ? mark.state : running ? 'Running' : 'Idle';
   const sharedBy = bot.shared ? 'Shared by ' + colleagueName(colleagues, bot.owner) : '';
-  const entries: {label: string; action?: BotIntent['action']; section?: 'routines' | 'skills'; move?: number}[] = [
+  const entries: {label: string; action?: 'delete'; section?: 'routines' | 'skills'; move?: number}[] = [
     {label: bot.shared || bot.default || bot.kind ? 'View agent' : 'Edit agent'},
     ...(!bot.kind && !bot.suspended ? [{label: 'Routines', section: 'routines' as const}, {label: 'Skills', section: 'skills' as const}] : []),
     ...(reorder && reorder.index > 0 ? [{label: 'Move up', move: -1}] : []),
@@ -360,14 +360,17 @@ function BotRailRow({bot, preview, current, mark, running = false, actions, disa
   const edit = (index: number) => {
     const entry = entries[index];
     close();
-    // The existing editor owns the confirmation and effect; the menu only opens it.
     if (trigger.current?.closest('dialog[open]')) document.getElementById('close-navigation')?.click();
+    if (entry.action === 'delete') {
+      onDelete(bot, trigger.current);
+      return;
+    }
     if (entry.section) {
       if (!current) actions.choose(bot.id);
       window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: bot.id, section: entry.section, opener: trigger.current}}));
       return;
     }
-    window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: bot.id, action: entry.action, opener: trigger.current}}));
+    window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {bot: bot.id, opener: trigger.current}}));
   };
   return <li className="bot-rail-row" data-current={current} data-accent={accentOf(bot.id)} {...reorder?.row}>
     <button type="button" className={'bot-item' + (current ? ' active' : '')} data-bot={bot.id} data-rail-tooltip={bot.name + (mark ? ' · ' + mark.note : '') + (apps.length ? ` · ${apps.length} app${apps.length === 1 ? '' : 's'}` : '')}
@@ -526,10 +529,10 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
         </button>
       </div>
     </section>}
-    {editable && <details className="bot-danger-zone" open={intent?.action === 'delete' || undefined}>
+    {editable && <details className="bot-danger-zone">
       <summary>Delete agent</summary>
       <p className="muted small">Stops this agent’s routines. Past conversations remain in history.</p>
-      <ConfirmButton key={intent?.action === 'delete' ? intent.sequence : 'delete'} initiallyOpen={intent?.action === 'delete'} modal
+      <ConfirmButton modal
         label={deletion.busy ? 'Deleting…' : 'Delete agent'} className="danger" danger confirm="Delete agent" cancel="Keep agent"
         heading={`Delete ${bot.name}?`}
         disabled={busy || !!deletion.error} question="This stops its routines and removes it from your agent list. Past conversations remain in history. This cannot be undone."
@@ -637,6 +640,8 @@ export function mountBots(actions: BotActions) {
     const dialogRef = useRef<HTMLDialogElement>(null);
     const searchButton = useRef<HTMLButtonElement>(null), roomSearchButton = useRef<HTMLButtonElement>(null), searchInput = useRef<HTMLInputElement>(null);
     const [intent, setIntent] = useState<BotIntent | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<{id: string; opener: HTMLElement | null} | null>(null);
+    const railDeletion = useMutation();
     const sequence = useRef(0), view = useRailView(), phone = usePhone();
     // The status pills read the apps; the rail shows their copy.
     const runningApps = useRunningApps();
@@ -705,7 +710,7 @@ export function mountBots(actions: BotActions) {
         if (isNonBotView()) return;
         const {bot: id, action} = (event as CustomEvent)?.detail || {};
         setEditId(typeof id === 'string' ? id : null);
-        setIntent(action === 'reset' || action === 'delete' ? {action, sequence: ++sequence.current} : null);
+        setIntent(action === 'reset' ? {action, sequence: ++sequence.current} : null);
       };
       const resetEdit = () => { setEditId(null); setIntent(null); };
       const onHash = () => {
@@ -818,6 +823,44 @@ export function mountBots(actions: BotActions) {
           end();
         },
         onDragEnd: end}};
+    };
+    const deleteBot = deleteTarget ? state.bots.find(bot => bot.id === deleteTarget.id) ?? null : null;
+    useEffect(() => {
+      if (deleteTarget && !deleteBot) {
+        setDeleteTarget(null);
+        railDeletion.clearError();
+      }
+    }, [deleteTarget, deleteBot]);
+    const openDelete = (bot: Bot, opener: HTMLElement | null) => {
+      railDeletion.clearError();
+      setDeleteTarget({id: bot.id, opener});
+    };
+    const cancelDelete = () => {
+      const opener = deleteTarget?.opener;
+      setDeleteTarget(null);
+      railDeletion.clearError();
+      requestAnimationFrame(() => {
+        if (opener?.isConnected && opener.getClientRects().length > 0) {
+          opener.focus();
+          return;
+        }
+        const fallback = [...document.querySelectorAll<HTMLElement>('#open-navigation, #bot-list .bot-item.active, #bot-list .bot-item')]
+          .find(el => el.getClientRects().length > 0);
+        fallback?.focus();
+      });
+    };
+    const confirmDelete = async () => {
+      if (!deleteBot) return;
+      const id = deleteBot.id;
+      const ok = await railDeletion.run(() => actions.mutate('bot_delete', {bot: id}));
+      if (ok) {
+        setDeleteTarget(null);
+        requestAnimationFrame(() => {
+          if (!document.activeElement || document.activeElement === document.body) {
+            document.querySelector<HTMLElement>('#bot-list .bot-item.active, #bot-list .bot-item')?.focus();
+          }
+        });
+      }
     };
     const current = state.bots.find(bot => bot.id === state.current);
     const edited = editId === null ? current : state.bots.find(bot => bot.id === editId);
@@ -944,7 +987,7 @@ export function mountBots(actions: BotActions) {
       </>}
       {rail && createPortal(<>{matching.map(bot =>
         <BotRailRow key={bot.id} bot={bot} preview={previewOf(bot)} current={bot.id === state.current} mark={markOf(bot.id)}
-          running={!!state.running?.includes(bot.id)} actions={actions} disabled={state.disabled} reorder={reorder(bot)} apps={appsBy.get(bot.id)}/>)}
+          running={!!state.running?.includes(bot.id)} actions={actions} disabled={state.disabled} reorder={reorder(bot)} apps={appsBy.get(bot.id)} onDelete={openDelete}/>)}
         {moved && <li className="visually-hidden" role="status">{moved}</li>}
         {botOrder.failed && <li className="muted small rail-no-match" role="alert">The new order could not be saved. Refresh before trying again.</li>}
         {!collapsible && query && !matching.length && conversationSearch.query !== filterQuery && <li className="muted small rail-no-match" role="status">No agents match “{filter.trim()}”.</li>}
@@ -955,6 +998,17 @@ export function mountBots(actions: BotActions) {
         : <p className="muted">Select an agent to view its settings.</p>, editPane)}
       {editorTarget && createPortal(<BotEditor actions={actions} disabled={state.disabled}/>, editorTarget)}
       {avatar && createPortal(<Icon icon={current?.icon} name={current?.name || 'Assistant'}/>, avatar)}
+      {deleteBot && <ConfirmDialog
+        heading={`Delete ${deleteBot.name}?`}
+        question="This stops its routines and removes it from your agent list. Past conversations remain in history. This cannot be undone."
+        confirm={railDeletion.busy ? 'Deleting…' : 'Delete agent'}
+        cancel="Keep agent"
+        danger
+        disabled={state.disabled || !!railDeletion.error}
+        pending={railDeletion.busy}
+        error={railDeletion.error || undefined}
+        onConfirm={() => void confirmDelete()}
+        onCancel={cancelDelete}/>}
     </>;
   }
   return {update(state: State) {root.render(<Bots key={state.disabled ? 'disabled' : 'active'} state={state}/>);}};

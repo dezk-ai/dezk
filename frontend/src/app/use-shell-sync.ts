@@ -79,7 +79,7 @@ export function usePanelEvents({
         });
         return;
       }
-      pendingBotActionRef.current = action === 'reset' || action === 'delete' ? action : null;
+      pendingBotActionRef.current = action === 'reset' ? action : null;
       setAgentSection(action === 'reset' ? 'edit' : section);
       setDrawer('agent-settings');
     };
