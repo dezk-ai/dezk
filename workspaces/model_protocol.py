@@ -465,39 +465,122 @@ def validate_delegate_tool_request(value):
 
 INTEGER_TEXT = re.compile(r'-?[0-9]{1,15}')
 NUMBER_TEXT = re.compile(r'-?[0-9]{1,15}(\.[0-9]{1,15})?')
+EXACT_FLOAT_INT_LIMIT = 1 << 53
+_MAX_COERCE_DEPTH = 4
+_TRUE_TEXT = frozenset({'true', 'yes', '1'})
+_FALSE_TEXT = frozenset({'false', 'no', '0'})
+
+
+def _schema_type(declared):
+    """Resolve a JSON Schema field's effective `(type_name, schema)` for coercion."""
+    if not isinstance(declared, dict):
+        return None, None
+    kind = declared.get('type')
+    if isinstance(kind, str):
+        return kind, declared
+    if isinstance(kind, list):
+        non_null = [item for item in kind if item != 'null' and isinstance(item, str)]
+        if len(non_null) == 1:
+            return non_null[0], declared
+    for union_key in ('anyOf', 'oneOf'):
+        branches = declared.get(union_key)
+        if not isinstance(branches, list):
+            continue
+        non_null = [branch for branch in branches
+                    if isinstance(branch, dict) and branch.get('type') != 'null']
+        if len(non_null) == 1 and any(isinstance(b, dict) and b.get('type') == 'null' for b in branches):
+            return _schema_type(non_null[0])
+    return None, declared
+
+
+def _coerce_value(value, declared, depth=0):
+    if depth > _MAX_COERCE_DEPTH or not isinstance(declared, dict):
+        return value
+    kind, schema = _schema_type(declared)
+    if not isinstance(kind, str):
+        return value
+    if kind == 'boolean':
+        if isinstance(value, str):
+            text = value.strip().lower()
+            if text in _TRUE_TEXT:
+                return True
+            if text in _FALSE_TEXT:
+                return False
+        elif type(value) is int and value in (0, 1):
+            return bool(value)
+        return value
+    if kind == 'integer':
+        if isinstance(value, str):
+            text = value.strip()
+            if INTEGER_TEXT.fullmatch(text):
+                return int(text)
+            if NUMBER_TEXT.fullmatch(text) and '.' in text:
+                whole, frac = text.split('.', 1)
+                if frac and set(frac) == {'0'}:
+                    return int(whole)
+        elif (type(value) is float and math.isfinite(value)
+              and value.is_integer() and abs(value) <= EXACT_FLOAT_INT_LIMIT):
+            return int(value)
+        return value
+    if kind == 'number':
+        if isinstance(value, str):
+            text = value.strip()
+            if NUMBER_TEXT.fullmatch(text):
+                return float(text) if '.' in text else int(text)
+        return value
+    if kind == 'object':
+        if isinstance(value, str):
+            text = value.strip()
+            if text.startswith('{'):
+                try:
+                    parsed = json.loads(text)
+                except ValueError:
+                    return value
+                if isinstance(parsed, dict):
+                    value = parsed
+        if isinstance(value, dict) and isinstance(schema.get('properties'), dict):
+            props = schema['properties']
+            return {
+                key: _coerce_value(item, props[key], depth + 1) if key in props else item
+                for key, item in value.items()
+            }
+        return value
+    if kind == 'array':
+        item_schema = schema.get('items') if isinstance(schema.get('items'), dict) else None
+        if isinstance(value, str):
+            text = value.strip()
+            if text.startswith('['):
+                try:
+                    parsed = json.loads(text)
+                except ValueError:
+                    return value
+                if isinstance(parsed, list):
+                    value = parsed
+            elif text and not text.startswith('{') and item_schema is not None:
+                item_kind, _ = _schema_type(item_schema)
+                if item_kind == 'string':
+                    return [value]
+        if isinstance(value, list) and item_schema is not None:
+            return [_coerce_value(item, item_schema, depth + 1) for item in value]
+        return value
+    return value
 
 
 def coerced_arguments(arguments, parameters):
-    """A model's top-level arguments, with each text value that its schema declares as a list, an object,
-    a whole number, a number or true/false read as that type when the text is exactly one.
+    """A model's arguments, with common LLM type slips coerced to match the declared schema.
 
-    In a live run (2026-11-13) Haiku 5.5 sent app.run's command as JSON text, its port as "8795" and
-    owner_only as "true", and repeated the refused call. Any other value is left as it came, so the tool's
-    own checks still decide; the call recorded for the model is not changed."""
+    Handles JSON-encoded arrays/objects, numeric strings, whole-number floats within exact
+    integer range (<= 2^53), case-insensitive/numeric booleans, bare strings for string arrays,
+    nullable unions, and bounded recursive coercion for nested objects and arrays. Unrecognized
+    values are left as they came so each tool's own checks still decide; the input dict and the
+    call recorded for the model are not mutated."""
     properties = parameters.get('properties') if isinstance(parameters, dict) else None
     if not isinstance(arguments, dict) or not isinstance(properties, dict):
         return arguments
-    result = dict(arguments)
-    for name, value in arguments.items():
-        declared = properties.get(name)
-        kind = declared.get('type') if isinstance(declared, dict) else None
-        if not isinstance(value, str) or not isinstance(kind, str):
-            continue
-        text = value.strip()
-        if kind in ('array', 'object') and text[:1] in ('[', '{'):
-            try:
-                parsed = json.loads(text)
-            except ValueError:
-                continue
-            if isinstance(parsed, list if kind == 'array' else dict):
-                result[name] = parsed
-        elif kind == 'integer' and INTEGER_TEXT.fullmatch(text):
-            result[name] = int(text)
-        elif kind == 'number' and NUMBER_TEXT.fullmatch(text):
-            result[name] = float(text) if '.' in text else int(text)
-        elif kind == 'boolean' and text in ('true', 'false'):
-            result[name] = text == 'true'
-    return result
+    return {
+        name: _coerce_value(value, properties[name], 0) if name in properties else value
+        for name, value in arguments.items()
+    }
 
 
 def validate_tool_call(value, outstanding=None):
