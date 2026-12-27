@@ -329,13 +329,14 @@ class SessionLimitPolicy(models.Model):
     """One revision of a company's sign-in session limits.
 
     The idle limit and the maximum session length, in seconds, from closed
-    choices. The newest revision is current; with none, the platform defaults
-    apply. The platform ceilings bound both. Rows never change."""
+    choices (None disables a limit). The newest revision is current; with none,
+    the platform defaults apply. Any configured platform ceiling bounds both.
+    Rows never change."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="session_limit_policies")
     revision = models.PositiveIntegerField()
-    idle_seconds = models.PositiveIntegerField()
-    absolute_seconds = models.PositiveIntegerField()
+    idle_seconds = models.PositiveIntegerField(null=True, blank=True)
+    absolute_seconds = models.PositiveIntegerField(null=True, blank=True)
     created_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 

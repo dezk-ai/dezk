@@ -67,7 +67,9 @@ def source_is_current(enrollment, now, *, sources=None):
     # ends with it even when the page makes no further request.
     if not session_is_current(data, now.timestamp()):
         return False
+    from tenancy.session_limits import of_session
     enrollment._source_login_expiry = session.expire_date
+    enrollment._unlimited_session = of_session(data)[1] is None
     user = enrollment.user
     return bool(user.is_active and data.get(SESSION_KEY) == str(user.pk)
                 and constant_time_compare(data.get(HASH_SESSION_KEY, ''), user.get_session_auth_hash())
@@ -476,7 +478,12 @@ def eligibility_renews(payload, previous):
 
 def refresh_values(enrollment, now):
     enrollment.validated_at = now
-    enrollment.absolute_login_expiry = min(enrollment.absolute_login_expiry, enrollment._source_login_expiry)
+    if (getattr(enrollment, '_unlimited_session', False)
+            and enrollment.absolute_login_expiry - now < LOGIN_WINDOW
+            and enrollment._source_login_expiry > enrollment.absolute_login_expiry):
+        enrollment.absolute_login_expiry = enrollment._source_login_expiry
+    else:
+        enrollment.absolute_login_expiry = min(enrollment.absolute_login_expiry, enrollment._source_login_expiry)
     if not standing_eligibility(enrollment) and enrollment.session_limit - now < LOGIN_WINDOW_RENEW_BELOW:
         enrollment.session_limit = max(enrollment.session_limit,
                                        min(now + LOGIN_WINDOW, enrollment.absolute_login_expiry))

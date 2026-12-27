@@ -403,6 +403,7 @@ class FixtureLoginSessionTests(_DjangoTestCase):
         from datetime import timedelta
         from django.conf import settings
         from django.contrib.sessions.models import Session
+        from django.test import override_settings
         from django.utils import timezone
         from publication.desktop import enroll_desktop, source_is_current
         from tenancy.models import Membership, Organization, User
@@ -417,7 +418,9 @@ class FixtureLoginSessionTests(_DjangoTestCase):
         enrollment = enroll_desktop(request, member, workspace, 'synthetic-csrf')
         now = timezone.now()
         self.assertTrue(source_is_current(enrollment, now))
-        self.assertFalse(source_is_current(enrollment, now + timedelta(seconds=settings.SIGN_IN_IDLE_SECONDS + 1)))
+        self.assertTrue(source_is_current(enrollment, now + timedelta(seconds=28800 + 1)))
+        with override_settings(SIGN_IN_IDLE_CEILING=28800):
+            self.assertFalse(source_is_current(enrollment, now + timedelta(seconds=28800 + 1)))
         del request.session[AUTH_SEEN]
         request.session.save()
         self.assertFalse(source_is_current(enrollment, now))

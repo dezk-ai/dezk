@@ -96,10 +96,23 @@ class PresenceTests(TestCase):
         self.assertEqual(last_seen_by_membership(self.organization), {member.pk: self.base + 40.0})
 
     def test_a_session_idle_past_the_sign_in_limit_is_offline(self):
-        # Review: an idle session is not current (ADR 0098), so it shows no presence.
+        # With the default idle limit off, an old live session stays present.
+        from django.test import override_settings
+        from .models import SessionLimitPolicy
         member = self.member('worker')
         now = timezone.now()
-        self.session(member, now.timestamp() - settings.SIGN_IN_IDLE_SECONDS - 5)
-        self.assertEqual(last_seen_by_membership(self.organization, now=now), {})
-        self.session(member, now.timestamp() - settings.SIGN_IN_IDLE_SECONDS + 5)
+        old = self.session(member, now.timestamp() - 8 * 3600 - 5)
         self.assertEqual(list(last_seen_by_membership(self.organization, now=now)), [member.pk])
+        # Under a finite idle limit, an idle session is not current (ADR 0098), so it shows no presence.
+        with override_settings(SIGN_IN_IDLE_SECONDS=28800, SIGN_IN_IDLE_CEILING=48 * 3600):
+            self.assertEqual(last_seen_by_membership(self.organization, now=now), {})
+            fresh = self.session(member, now.timestamp() - 28800 + 5)
+            self.assertEqual(list(last_seen_by_membership(self.organization, now=now)), [member.pk])
+            fresh.flush()
+        # A company policy turning idle logout off overrides a finite default setting in one query.
+        SessionLimitPolicy.objects.create(
+            organization=self.organization, revision=1, idle_seconds=None, absolute_seconds=None, created_by=member)
+        with override_settings(SIGN_IN_IDLE_SECONDS=28800, SIGN_IN_IDLE_CEILING=None):
+            with self.assertNumQueries(1):
+                self.assertEqual(list(last_seen_by_membership(self.organization, now=now)), [member.pk])
+        self.assertTrue(SessionMembership.objects.filter(session_key=old.session_key).exists())

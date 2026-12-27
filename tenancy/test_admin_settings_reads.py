@@ -116,8 +116,9 @@ class SettingsReadTests(SettingsReadFixture):
         profile = read(self.owner, 'security_profile')
         self.profile_read_checks(profile)
         sessions = profile['sign_in_sessions']
-        self.assertEqual((sessions['idle_seconds'], sessions['company_chose'], sessions['idle_choices'][-1]),
-                         (8 * 3600, False, 48 * 3600))
+        self.assertEqual(
+            (sessions['idle_seconds'], sessions['company_chose'], sessions['idle_choices'][0], sessions['idle_choices'][-1]),
+            (None, False, None, 48 * 3600))
         retention = read(self.owner, 'retention')
         self.assertEqual(retention['conversation_days'], 120)
         self.retention_hold_checks(retention)

@@ -109,9 +109,9 @@ def ended_by(data, now):
     if type(signed_in) not in (int, float) or type(seen) not in (int, float) or data.get(AUTH_METHOD) not in METHODS:
         return 'invalid'
     idle, absolute = of_session(data)
-    if not now - signed_in < absolute:
+    if absolute is not None and not now - signed_in < absolute:
         return 'maximum'
-    if not now - seen < idle:
+    if idle is not None and not now - seen < idle:
         return 'idle'
     return None
 
@@ -174,7 +174,8 @@ def stamp(sender, request, user, **kwargs):
     request.session[AUTH_SEEN] = now
     request.session[AUTH_METHOD] = method
     _marked(request, again=False)
-    request.session.set_expiry(timezone.now() + timedelta(seconds=settings.SIGN_IN_ABSOLUTE_SECONDS))
+    request.session.set_expiry(
+        timezone.now() + timedelta(seconds=settings.SIGN_IN_ABSOLUTE_SECONDS or settings.SESSION_COOKIE_AGE))
     request.session[START_COMPUTER] = True
     # The company's limits come with the sign-in, so later requests read no row.
     # The membership the page selects first, as `views.selected` does with no choice yet.
@@ -204,9 +205,9 @@ def sign_in_again(request, user, method):
     request.session.cycle_key()
     request.session[AUTH_AT] = now
     request.session[AUTH_SEEN] = now
-    from .session_limits import of_session
+    from .session_limits import of_session, session_expiry
     _, absolute = of_session(request.session)
-    request.session.set_expiry(datetime.fromtimestamp(now + absolute, tz=dt_timezone.utc))
+    request.session.set_expiry(session_expiry(now, absolute, now=now))
     set_method(request, method)
     request.session[START_COMPUTER] = True
     _marked(request, again=True)
@@ -401,6 +402,10 @@ class SessionLimitMiddleware:
             return self.get_response(request) if self.sign_in_path(request.path) else self.ended(request, reason)
         if _counts_as_activity(request) and now - data[AUTH_SEEN] >= SEEN_WRITE_SECONDS:
             data[AUTH_SEEN] = now
+        from .session_limits import of_session
+        _, absolute = of_session(data)
+        if absolute is None and data.get_expiry_date().timestamp() - now < settings.SESSION_COOKIE_AGE / 2:
+            data.set_expiry(datetime.fromtimestamp(now + settings.SESSION_COOKIE_AGE, tz=dt_timezone.utc))
         response = self.get_response(request)
         marks = extension_marks()
         return response if marks is None else marks.responding(request, response)
@@ -438,16 +443,18 @@ def limits(request):
     """Template context: the idle limit the page paces its activity reports by."""
     from .session_limits import of_session
     session = getattr(request, 'session', None)
-    return {'sign_in_idle_seconds': of_session(session)[0] if session is not None else settings.SIGN_IN_IDLE_SECONDS}
+    idle = of_session(session)[0] if session is not None else settings.SIGN_IN_IDLE_SECONDS
+    return {'sign_in_idle_seconds': '' if idle is None else idle}
 
 
 def remaining(request):
-    """The seconds left before this session's idle and maximum limits."""
+    """The seconds left before this session's idle and maximum limits (None when off)."""
     from .session_limits import of_session
     idle, absolute = of_session(request.session)
     now = _now()
-    return {'idle_limit': idle, 'idle_remaining': max(0, int(request.session.get(AUTH_SEEN, now) + idle - now)),
-            'maximum_remaining': max(0, int(request.session.get(AUTH_AT, now) + absolute - now))}
+    return {'idle_limit': idle,
+            'idle_remaining': None if idle is None else max(0, int(request.session.get(AUTH_SEEN, now) + idle - now)),
+            'maximum_remaining': None if absolute is None else max(0, int(request.session.get(AUTH_AT, now) + absolute - now))}
 
 
 @never_cache

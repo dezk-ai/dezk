@@ -59,23 +59,35 @@ class SessionLimitTests(SignInTestCase):
 
 
     def test_company_session_limits_and_an_old_sign_in_saves_company_settings(self):
+        from datetime import timedelta
         from urllib.parse import parse_qs, urlsplit
-        # A session takes its company's limits, the platform defaults when the company
+        from django.utils import timezone
+        # A session takes its company's limits, the platform defaults (off) when the company
         # chose none; a saved change rewrites live sessions; an ended session says why.
         import json
         from .session_limits import AUTH_LIMITS
         worker = Membership.objects.get(user__username='worker')
         self.sign_in('worker')
-        self.assertEqual(self.client.get(reverse('session-limits')).json()['idle_limit'], 8 * 3600)
-        self.assertEqual(self.client.session[AUTH_LIMITS], [str(worker.pk), 8 * 3600, 7 * 86400])
+        default_limits = self.client.get(reverse('session-limits')).json()
+        self.assertEqual(default_limits, {'idle_limit': None, 'idle_remaining': None, 'maximum_remaining': None})
+        self.assertEqual(self.client.session[AUTH_LIMITS], [str(worker.pk), None, None])
+        # With both limits off, an old session stays signed in and slides its expiry forward.
+        self.age(signed_in=40 * 86400, seen=40 * 86400)
+        aged = self.client.session
+        aged.set_expiry(timezone.now() + timedelta(days=5))
+        aged.save()
+        self.assertEqual(self.client.get(reverse('session-limits')).status_code, 200)
+        self.assertGreater(self.client.session.get_expiry_date(), timezone.now() + timedelta(days=20))
+        self.sign_in('worker')
         self.assertEqual(self.client.get(reverse('session-limits-api')).status_code, 404)
         admin = self.member('sessions-admin', self.open, role=Membership.Role.SECURITY_ADMIN)
         browser = self.client_class()
         browser.post(reverse('login'), {'username': 'sessions-admin', 'password': PASSWORD})
         api = reverse('session-limits-api')
         snapshot = browser.get(api).json()
-        # 2026-11-22: the owner added a 48-hour inactivity choice under a 48-hour ceiling.
-        self.assertEqual((snapshot['revision'], snapshot['idle_choices'][-1]), (None, 48 * 3600))
+        # Both limits allow None ("Off") by default, alongside the 48-hour inactivity choice.
+        self.assertEqual((snapshot['revision'], snapshot['idle_choices'][0], snapshot['idle_choices'][-1],
+                          snapshot['absolute_choices'][0]), (None, None, 48 * 3600, None))
         # ADR 0098 amendment, 2026-10-30: a live session signed in hours ago still saves company settings.
         session = browser.session
         session[AUTH_AT] -= 5 * 3600
@@ -86,6 +98,24 @@ class SessionLimitTests(SignInTestCase):
                                                        'expected_revision': None}), content_type='application/json')
             self.assertEqual(answer.status_code, status, (idle, absolute))
         self.assertEqual((answer.json()['revision'], answer.json()['idle_seconds']), (1, 1800))
+        # Combinations of None ("Off") and finite values save cleanly; an operator ceiling rejects None.
+        revision = 1
+        for idle, absolute in ((None, 43200), (1800, None), (None, None), (1800, 43200)):
+            with self.captureOnCommitCallbacks(execute=True):
+                answer = browser.post(api, json.dumps({'idle_seconds': idle, 'absolute_seconds': absolute,
+                                                       'expected_revision': revision}), content_type='application/json')
+            self.assertEqual(answer.status_code, 200, (idle, absolute))
+            self.assertEqual((answer.json()['idle_seconds'], answer.json()['absolute_seconds']), (idle, absolute))
+            revision = answer.json()['revision']
+        with override_settings(SIGN_IN_IDLE_CEILING=3600, SIGN_IN_ABSOLUTE_CEILING=86400):
+            capped = browser.post(api, json.dumps({'idle_seconds': None, 'absolute_seconds': 43200,
+                                                   'expected_revision': revision}), content_type='application/json')
+            self.assertEqual(capped.status_code, 409)
+            capped = browser.post(api, json.dumps({'idle_seconds': 1800, 'absolute_seconds': None,
+                                                   'expected_revision': revision}), content_type='application/json')
+            self.assertEqual(capped.status_code, 409)
+            self.assertNotIn(None, browser.get(api).json()['idle_choices'])
+            self.assertNotIn(None, browser.get(api).json()['absolute_choices'])
         session = self.client.session
         self.assertEqual(session[AUTH_LIMITS], [str(worker.pk), 1800, 43200])
         self.assertAlmostEqual(session.get_expiry_date().timestamp(), session[AUTH_AT] + 43200, delta=2)
@@ -173,7 +203,7 @@ class SessionLimitTests(SignInTestCase):
         self.assertNotEqual(self.client.session.session_key, key)
         self.assertAlmostEqual(
             self.client.session.get_expiry_date().timestamp(),
-            self.client.session[AUTH_AT] + 7 * 86400,
+            self.client.session[AUTH_AT] + settings.SESSION_COOKIE_AGE,
             delta=2,
         )
         key = self.client.session.session_key

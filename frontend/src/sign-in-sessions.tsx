@@ -4,14 +4,33 @@
 import {useContext, useEffect, useState, type FormEvent} from 'react';
 import {SectionFeedbackContext} from './section-feedback';
 
-type Snapshot = {revision: number | null; idle_seconds: number; absolute_seconds: number; idle_choices: number[];
-  absolute_choices: number[]; default: {idle_seconds: number; absolute_seconds: number}; saved_at: string};
+type LimitValue = number | null;
+type Snapshot = {revision: number | null; idle_seconds: LimitValue; absolute_seconds: LimitValue; idle_choices: LimitValue[];
+  absolute_choices: LimitValue[]; default: {idle_seconds: LimitValue; absolute_seconds: LimitValue}; saved_at: string};
 const API = '/company/sign-in-sessions/api/';
 
-export function duration(seconds: number) {
+export function duration(seconds: LimitValue) {
+  if (seconds === null) return 'Off';
   if (seconds % 86400 === 0) return seconds === 86400 ? '1 day' : `${seconds / 86400} days`;
   if (seconds % 3600 === 0) return seconds === 3600 ? '1 hour' : `${seconds / 3600} hours`;
   return `${Math.round(seconds / 60)} minutes`;
+}
+
+const toOptionValue = (value: LimitValue) => value === null ? '' : String(value);
+const fromOptionValue = (value: FormDataEntryValue | null): LimitValue => value === null || value === '' ? null : Number(value);
+
+function defaultNote(defaults: {idle_seconds: LimitValue; absolute_seconds: LimitValue}) {
+  const {idle_seconds: idle, absolute_seconds: absolute} = defaults;
+  if (idle === null && absolute === null) {
+    return 'Not chosen yet: inactivity sign-out and maximum session length are off.';
+  }
+  if (idle === null) {
+    return `Not chosen yet: inactivity sign-out is off, and members are signed out after ${duration(absolute)} at most.`;
+  }
+  if (absolute === null) {
+    return `Not chosen yet: members are signed out after ${duration(idle)} of inactivity, with no maximum session length.`;
+  }
+  return `Not chosen yet: members are signed out after ${duration(idle)} of inactivity, and after ${duration(absolute)} at most.`;
 }
 
 export function SignInSessions({csrf}: {csrf: string}) {
@@ -40,8 +59,8 @@ export function SignInSessions({csrf}: {csrf: string}) {
     try {
       const response = await fetch(API, {method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
-        body: JSON.stringify({idle_seconds: Number(form.get('idle')), absolute_seconds: Number(form.get('absolute')),
-          expected_revision: data.revision})});
+        body: JSON.stringify({idle_seconds: fromOptionValue(form.get('idle')),
+          absolute_seconds: fromOptionValue(form.get('absolute')), expected_revision: data.revision})});
       const reply = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(reply.error || 'The change was refused.');
       setData(reply as Snapshot);
@@ -57,13 +76,13 @@ export function SignInSessions({csrf}: {csrf: string}) {
       <p className="muted">Choose how long members stay signed in. A shorter limit signs out sessions that are already past it.</p></div>
     {error && <p className="security-message error" role="alert">{error}</p>}
     <form className="security-form" onSubmit={event => void save(event)}>
-      <label>Sign out after inactivity <select name="idle" defaultValue={data.idle_seconds} key={`idle-${data.revision}`}>
-        {data.idle_choices.map(value => <option key={value} value={value}>{duration(value)}</option>)}</select></label>
-      <label>Maximum session length <select name="absolute" defaultValue={data.absolute_seconds} key={`absolute-${data.revision}`}>
-        {data.absolute_choices.map(value => <option key={value} value={value}>{duration(value)}</option>)}</select></label>
+      <label>Sign out after inactivity <select name="idle" defaultValue={toOptionValue(data.idle_seconds)} key={`idle-${data.revision}-${toOptionValue(data.idle_seconds)}`}>
+        {data.idle_choices.map(value => <option key={toOptionValue(value)} value={toOptionValue(value)}>{duration(value)}</option>)}</select></label>
+      <label>Maximum session length <select name="absolute" defaultValue={toOptionValue(data.absolute_seconds)} key={`absolute-${data.revision}-${toOptionValue(data.absolute_seconds)}`}>
+        {data.absolute_choices.map(value => <option key={toOptionValue(value)} value={toOptionValue(value)}>{duration(value)}</option>)}</select></label>
       <p className="muted small">{data.revision === null
-        ? `Not chosen yet: members are signed out after ${duration(data.default.idle_seconds)} of inactivity, and after ${duration(data.default.absolute_seconds)} at most.`
-        : `Saved ${new Date(data.saved_at).toLocaleString()}.`} Company setting changes still need a sign-in from the last 4 hours.</p>
+        ? defaultNote(data.default)
+        : `Saved ${new Date(data.saved_at).toLocaleString()}.`}</p>
       <button disabled={busy}>Save sign-in sessions</button>
     </form>
   </section>;

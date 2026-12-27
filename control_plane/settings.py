@@ -197,26 +197,25 @@ AUTH_USER_MODEL = 'tenancy.User'
 LOGIN_URL = '/accounts/login/'
 LOGIN_REDIRECT_URL = '/'
 SESSION_COOKIE_SECURE = True
-# ADR 0098 session limits. Each login fixes its session's expiry at the
-# absolute limit; the middleware and the renewal publisher enforce all three.
-# A live fixture may shorten, never lengthen, each limit so its check takes
-# seconds; values below 30 seconds or above the default are ignored.
-def _shorter(name, default):
+# ADR 0098 session limits. Both limits are optional and off by default; when
+# set, the middleware and the renewal publisher enforce them. An operator may
+# set a ceiling between 30 seconds and the maximum; values outside that range
+# or unset leave the limit off.
+def _ceiling(name, maximum):
     try:
         value = int(os.environ.get(name, ''))
     except ValueError:
-        return default
-    return value if 30 <= value <= default else default
+        return None
+    return value if 30 <= value <= maximum else None
 
 
-# The platform ceilings of a sign-in session. A company chooses its own
-# limits up to these; an operator may only lower them with these variables.
-SIGN_IN_IDLE_CEILING = _shorter('DEZK_SIGN_IN_IDLE_SECONDS', 48 * 60 * 60)
-SIGN_IN_ABSOLUTE_CEILING = _shorter('DEZK_SIGN_IN_ABSOLUTE_SECONDS', 30 * 24 * 60 * 60)
-# The limits of a company that chose none, within the ceilings.
-SIGN_IN_IDLE_SECONDS = min(8 * 60 * 60, SIGN_IN_IDLE_CEILING)
-SIGN_IN_ABSOLUTE_SECONDS = min(7 * 24 * 60 * 60, SIGN_IN_ABSOLUTE_CEILING)
-SESSION_COOKIE_AGE = SIGN_IN_ABSOLUTE_CEILING
+# The platform ceilings of a sign-in session. None means no ceiling (off).
+SIGN_IN_IDLE_CEILING = _ceiling('DEZK_SIGN_IN_IDLE_SECONDS', 48 * 60 * 60)
+SIGN_IN_ABSOLUTE_CEILING = _ceiling('DEZK_SIGN_IN_ABSOLUTE_SECONDS', 30 * 24 * 60 * 60)
+# The limits of a company that chose none, within the ceilings (None = off).
+SIGN_IN_IDLE_SECONDS = SIGN_IN_IDLE_CEILING
+SIGN_IN_ABSOLUTE_SECONDS = SIGN_IN_ABSOLUTE_CEILING
+SESSION_COOKIE_AGE = SIGN_IN_ABSOLUTE_CEILING or 30 * 24 * 60 * 60
 # Database sessions that keep a membership index (tenancy/session_store.py).
 SESSION_ENGINE = 'tenancy.session_store'
 SESSION_COOKIE_HTTPONLY = True
