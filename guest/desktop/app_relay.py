@@ -18,6 +18,7 @@ import os
 import selectors
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -216,16 +217,46 @@ class AppStartError(LookupError):
 
 
 def read_log_tail(home, port, *, max_bytes=LOG_TAIL_BYTES):
-    """Read and sanitize up to the last `max_bytes` of `~/.app-logs/<port>.log`."""
-    log_path = Path(home) / LOG_DIRECTORY / f'{port}.log'
+    """Read and sanitize up to the last `max_bytes` of `~/.app-logs/<port>.log`.
+
+    Refuses symlinks and non-regular files (such as FIFOs) so a workspace user
+    cannot point the relay at host-readable files or stall the connection.
+    """
+    logs_dir = Path(home) / LOG_DIRECTORY
     try:
-        size = log_path.stat().st_size
-        with open(log_path, 'rb') as handle:
-            if size > max_bytes:
-                handle.seek(size - max_bytes)
-            raw = handle.read(max_bytes)
+        dir_info = os.lstat(logs_dir)
     except OSError:
         return ''
+    if stat.S_ISLNK(dir_info.st_mode) or not stat.S_ISDIR(dir_info.st_mode):
+        return ''
+    log_path = logs_dir / f'{port}.log'
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        fd = os.open(str(log_path), flags)
+    except OSError:
+        return ''
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return ''
+        if info.st_size > max_bytes:
+            os.lseek(fd, info.st_size - max_bytes, os.SEEK_SET)
+        chunks = []
+        remaining = max_bytes
+        while remaining > 0:
+            block = os.read(fd, remaining)
+            if not block:
+                break
+            chunks.append(block)
+            remaining -= len(block)
+        raw = b''.join(chunks)
+    except OSError:
+        return ''
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
     text = raw.decode('utf-8', errors='replace')
     cleaned = ''.join(ch if (ch.isprintable() or ch in '\n\t') else ' ' for ch in text).rstrip()
     encoded = cleaned.encode('utf-8')
@@ -304,7 +335,7 @@ def serve(peer, home=HOME):
                 if exc.detail:
                     reply['detail'] = exc.detail
                     while len(json.dumps(reply, separators=(',', ':')).encode('utf-8')) + 1 > LINE_LIMIT:
-                        trimmed = reply['detail'][:-64].rstrip()
+                        trimmed = reply['detail'][64:].lstrip()
                         if not trimmed:
                             reply.pop('detail', None)
                             break

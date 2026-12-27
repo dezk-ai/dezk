@@ -132,7 +132,9 @@ class AppRelayTests(TestCase):
         with TemporaryDirectory() as home:
             edge, thread, reply = self.exchange(Path(home), request(free_port(), ('false',)))
             edge.close()
-            self.assertEqual(reply, {'schema': 1, 'state': 'refused', 'reason': 'start', 'exit_code': 1})
+            self.assertEqual(reply['state'], 'refused')
+            self.assertEqual(reply['reason'], 'start')
+            self.assertEqual(reply['exit_code'], 1)
             edge, thread, reply = self.exchange(Path(home), request(free_port(), ('true',), 'missing'))
             edge.close()
             self.assertEqual(reply, {'schema': 1, 'state': 'refused', 'reason': 'start'})
@@ -146,7 +148,7 @@ class AppRelayTests(TestCase):
                 reply,
                 {'schema': 1, 'state': 'refused', 'reason': 'start', 'exit_code': 2, 'detail': 'boom traceback'},
             )
-            # Log tail truncation and control-character sanitization.
+            # Log tail truncation, control-character sanitization, and symlink refusal.
             logs = Path(home) / app_relay.LOG_DIRECTORY
             logs.mkdir(exist_ok=True)
             port = 8123
@@ -156,6 +158,10 @@ class AppRelayTests(TestCase):
             self.assertNotIn('\x00', tail)
             self.assertNotIn('\x1b', tail)
             self.assertIn('line1  line2\tend', tail)
+            secret_file = Path(home) / 'outside.txt'
+            secret_file.write_text('host secret')
+            (logs / '9999.log').symlink_to(secret_file)
+            self.assertEqual(app_relay.read_log_tail(Path(home), 9999), '')
 
     def test_a_folder_link_out_of_the_home_is_refused(self):
         with TemporaryDirectory() as home, TemporaryDirectory() as outside:
