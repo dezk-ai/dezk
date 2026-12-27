@@ -51,26 +51,18 @@ test('Security switches inbound apps, states their reach, and stops one app',asy
 test('Security island shows an invitation only in its effect reply',async({page})=>{
   const actions:string[]=[];
   const sessionSaves:{idle_seconds:number|null;absolute_seconds:number|null}[]=[];
-  let sessionState={
-    revision:null as number|null,
-    idle_seconds:28800 as number|null,
-    absolute_seconds:604800 as number|null,
-    idle_choices:[null,1800,3600,14400,28800,86400,172800],
-    absolute_choices:[null,43200,86400,604800,2592000],
-    default:{idle_seconds:28800,absolute_seconds:604800},
-    saved_at:'',
-  };
+  let sessionState={revision:null as number|null,idle_seconds:28800 as number|null,absolute_seconds:604800 as number|null,
+    idle_choices:[null,1800,3600,14400,28800,86400,172800],absolute_choices:[null,43200,86400,604800,2592000],
+    default:{idle_seconds:28800,absolute_seconds:604800},saved_at:''};
   await page.route('https://security.test/**',async route=>{
     const url=new URL(route.request().url());
     if(url.pathname==='/company/security/api/') return route.fulfill({json:snapshot});
     if(url.pathname==='/company/sign-in-sessions/api/'){
       if(route.request().method()==='POST'){
-        const body=route.request().postDataJSON() as {idle_seconds:number|null;absolute_seconds:number|null};
-        const nextRevision=(sessionState.revision??0)+1;
-        sessionSaves.push({idle_seconds:body.idle_seconds,absolute_seconds:body.absolute_seconds});
-        sessionState={...sessionState,revision:nextRevision,
-          idle_seconds:body.idle_seconds,absolute_seconds:body.absolute_seconds,
-          saved_at:`2026-12-2${nextRevision}T20:00:00Z`};
+        const {idle_seconds,absolute_seconds}=route.request().postDataJSON();
+        const rev=(sessionState.revision??0)+1;
+        sessionSaves.push({idle_seconds,absolute_seconds});
+        sessionState={...sessionState,revision:rev,idle_seconds,absolute_seconds,saved_at:`2026-12-2${rev}T20:00:00Z`};
       }
       return route.fulfill({json:sessionState});
     }
@@ -91,62 +83,48 @@ test('Security island shows an invitation only in its effect reply',async({page}
   expect(actions).toEqual(['invite']);
   // Confirmations for turning off maximum session length and turning inactivity sign-out back on.
   const card=page.locator('#sign-in-sessions');
-  await expect(card).toBeVisible();
-  const maxSelect=card.locator('select[name="absolute"]');
-  const idleSelect=card.locator('select[name="idle"]');
-  const saveButton=card.getByRole('button',{name:'Save sign-in sessions'});
-  const note=card.locator('p.muted.small');
-  const savedText=(rev:number)=>page.evaluate(iso=>`Saved ${new Date(iso).toLocaleString()}.`,`2026-12-2${rev}T20:00:00Z`);
-  // Turning maximum session length off asks for danger confirmation; Escape stays on the section without saving.
+  const maxSelect=card.locator('select[name="absolute"]'),idleSelect=card.locator('select[name="idle"]');
+  const saveButton=card.getByRole('button',{name:'Save sign-in sessions'}),note=card.locator('p.muted.small');
+  const maxDialog=page.getByRole('dialog',{name:'Turn off maximum session length?'});
+  const idleDialog=page.getByRole('dialog',{name:'Turn on inactivity sign-out?'});
+  const saved=async(rev:number,idle:number|null,abs:number|null)=>{
+    await expect(note).toHaveText(await page.evaluate(iso=>`Saved ${new Date(iso).toLocaleString()}.`,`2026-12-2${rev}T20:00:00Z`));
+    await expect(idleSelect).toHaveValue(idle===null?'':String(idle));
+    await expect(maxSelect).toHaveValue(abs===null?'':String(abs));
+    expect(sessionSaves[rev-1]).toEqual({idle_seconds:idle,absolute_seconds:abs});
+  };
   await maxSelect.selectOption('');
   await saveButton.click();
-  const maxDialog=page.getByRole('dialog',{name:'Turn off maximum session length?'});
   await expect(maxDialog).toContainText('A stolen session cookie stays valid until sign-out, suspension, a password reset, a limit change, or 30 days without any request.');
   await expect(maxDialog.getByRole('button',{name:'Turn off limit'})).toBeFocused();
-  expect(sessionSaves).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(maxDialog).toHaveCount(0);
   expect(new URL(page.url()).hash).toBe('#section=sign-in');
   await expect(saveButton).toBeFocused();
   expect(sessionSaves).toEqual([]);
-  // Confirming saves maximum session length as Off.
   await saveButton.click();
   await maxDialog.getByRole('button',{name:'Turn off limit'}).click();
   await expect(maxDialog).toHaveCount(0);
-  await expect(note).toHaveText(await savedText(1));
-  await expect(maxSelect).toHaveValue('');
-  expect(sessionSaves[0]).toEqual({idle_seconds:28800,absolute_seconds:null});
-  // Turning inactivity sign-out off saves directly without a confirmation dialog.
+  await saved(1,28800,null);
   await idleSelect.selectOption('');
   await saveButton.click();
-  await expect(note).toHaveText(await savedText(2));
-  await expect(idleSelect).toHaveValue('');
-  expect(sessionSaves[1]).toEqual({idle_seconds:null,absolute_seconds:null});
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  // Turning inactivity sign-out back on opens its confirmation dialog; Cancel does not save.
+  await saved(2,null,null);
   await idleSelect.selectOption('28800');
   await saveButton.click();
-  const idleDialog=page.getByRole('dialog',{name:'Turn on inactivity sign-out?'});
   await expect(idleDialog).toContainText('Automatic logout after idle is a security boost, but it disrupts work and may cause a decrease in team productivity.');
   await expect(idleDialog.getByRole('button',{name:'Turn on inactivity sign-out'})).toBeFocused();
   await idleDialog.getByRole('button',{name:'Cancel'}).click();
   await expect(idleDialog).toHaveCount(0);
   expect(sessionSaves.length).toBe(2);
-  // Confirming saves inactivity sign-out back on.
   await saveButton.click();
   await idleDialog.getByRole('button',{name:'Turn on inactivity sign-out'}).click();
   await expect(idleDialog).toHaveCount(0);
-  await expect(note).toHaveText(await savedText(3));
-  await expect(idleSelect).toHaveValue('28800');
-  expect(sessionSaves[2]).toEqual({idle_seconds:28800,absolute_seconds:null});
-  // Turning both in one submit shows both confirmation dialogs sequentially before saving.
+  await saved(3,28800,null);
   await idleSelect.selectOption('');
   await maxSelect.selectOption('604800');
   await saveButton.click();
-  await expect(note).toHaveText(await savedText(4));
-  await expect(idleSelect).toHaveValue('');
-  await expect(maxSelect).toHaveValue('604800');
-  expect(sessionSaves[3]).toEqual({idle_seconds:null,absolute_seconds:604800});
+  await saved(4,null,604800);
   await idleSelect.selectOption('28800');
   await maxSelect.selectOption('');
   await saveButton.click();
@@ -156,8 +134,7 @@ test('Security island shows an invitation only in its effect reply',async({page}
   expect(sessionSaves.length).toBe(4);
   await idleDialog.getByRole('button',{name:'Turn on inactivity sign-out'}).click();
   await expect(idleDialog).toHaveCount(0);
-  await expect(note).toHaveText(await savedText(5));
-  expect(sessionSaves[4]).toEqual({idle_seconds:28800,absolute_seconds:null});
+  await saved(5,28800,null);
 });
 
 test('an emailed invitation batch reports refused addresses beside the form',async({page})=>{

@@ -84,18 +84,19 @@ class SessionLimitTests(SignInTestCase):
         session = browser.session
         session[AUTH_AT] -= 5 * 3600
         session.save()
+        def post_limits(idle, absolute, rev):
+            return browser.post(api, json.dumps({'idle_seconds': idle, 'absolute_seconds': absolute,
+                                                 'expected_revision': rev}), content_type='application/json')
         for idle, absolute, status in ((999, 43200, 409), (86400, 43200, 409), (1800, 43200, 200)):
             with self.captureOnCommitCallbacks(execute=True):
-                answer = browser.post(api, json.dumps({'idle_seconds': idle, 'absolute_seconds': absolute,
-                                                       'expected_revision': None}), content_type='application/json')
+                answer = post_limits(idle, absolute, None)
             self.assertEqual(answer.status_code, status, (idle, absolute))
         self.assertEqual((answer.json()['revision'], answer.json()['idle_seconds']), (1, 1800))
         # Combinations of None ("Off") and finite values save cleanly; an operator ceiling rejects None.
         revision = 1
         for idle, absolute in ((None, 43200), (1800, None), (None, None), (1800, 43200)):
             with self.captureOnCommitCallbacks(execute=True):
-                answer = browser.post(api, json.dumps({'idle_seconds': idle, 'absolute_seconds': absolute,
-                                                       'expected_revision': revision}), content_type='application/json')
+                answer = post_limits(idle, absolute, revision)
             self.assertEqual(answer.status_code, 200, (idle, absolute))
             self.assertEqual((answer.json()['idle_seconds'], answer.json()['absolute_seconds']), (idle, absolute))
             revision = answer.json()['revision']
@@ -111,12 +112,8 @@ class SessionLimitTests(SignInTestCase):
                 self.assertGreater(self.client.session.get_expiry_date(), timezone.now() + timedelta(days=20))
                 self.sign_in('worker')
         with override_settings(SIGN_IN_IDLE_CEILING=3600, SIGN_IN_ABSOLUTE_CEILING=86400):
-            capped = browser.post(api, json.dumps({'idle_seconds': None, 'absolute_seconds': 43200,
-                                                   'expected_revision': revision}), content_type='application/json')
-            self.assertEqual(capped.status_code, 409)
-            capped = browser.post(api, json.dumps({'idle_seconds': 1800, 'absolute_seconds': None,
-                                                   'expected_revision': revision}), content_type='application/json')
-            self.assertEqual(capped.status_code, 409)
+            self.assertEqual(post_limits(None, 43200, revision).status_code, 409)
+            self.assertEqual(post_limits(1800, None, revision).status_code, 409)
             self.assertNotIn(None, browser.get(api).json()['idle_choices'])
             self.assertNotIn(None, browser.get(api).json()['absolute_choices'])
         # A ceiling that bounds the saved value to an unlisted one shows that value, and saving it unchanged works.
@@ -125,14 +122,11 @@ class SessionLimitTests(SignInTestCase):
             self.assertEqual(bounded_view['idle_seconds'], 1000)
             self.assertIn(1000, bounded_view['idle_choices'])
             with self.captureOnCommitCallbacks(execute=True):
-                kept = browser.post(api, json.dumps({'idle_seconds': 1000, 'absolute_seconds': 43200,
-                                                     'expected_revision': revision}), content_type='application/json')
+                kept = post_limits(1000, 43200, revision)
             self.assertEqual(kept.status_code, 200)
             revision = kept.json()['revision']
         with self.captureOnCommitCallbacks(execute=True):
-            self.assertEqual(browser.post(api, json.dumps({'idle_seconds': 1800, 'absolute_seconds': 43200,
-                                                           'expected_revision': revision}),
-                                          content_type='application/json').status_code, 200)
+            self.assertEqual(post_limits(1800, 43200, revision).status_code, 200)
         session = self.client.session
         self.assertEqual(session[AUTH_LIMITS], [str(worker.pk), 1800, 43200])
         self.assertAlmostEqual(session.get_expiry_date().timestamp(), session[AUTH_AT] + 43200, delta=2)

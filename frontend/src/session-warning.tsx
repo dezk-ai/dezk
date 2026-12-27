@@ -49,16 +49,16 @@ function SessionWarning() {
     window.clearTimeout(timer.current);
     if (!limits || cancelled.current) return;
     lastLimits.current = limits;
-    const warn = limits.idle_remaining !== null && limits.idle_remaining <= WARN_SECONDS;
-    setIdle(warn ? limits.idle_remaining : null);
-    setMaximum(limits.maximum_remaining !== null && limits.maximum_remaining <= MAXIMUM_NOTICE_SECONDS ? limits.maximum_remaining : null);
+    const idleRem = limits.idle_remaining ?? Infinity;
+    const maxRem = limits.maximum_remaining ?? Infinity;
+    const warn = idleRem <= WARN_SECONDS;
+    setIdle(warn ? idleRem : null);
+    setMaximum(maxRem <= MAXIMUM_NOTICE_SECONDS ? maxRem : null);
     // While warning, read again often so another tab's input closes the warning.
-    // Poll at least hourly even when limits are off so the server can roll cookie expiry and pick up policy changes.
-    const nextIdle = limits.idle_remaining === null ? Infinity : limits.idle_remaining - WARN_SECONDS;
-    const nextMaximum = limits.maximum_remaining !== null && limits.maximum_remaining > MAXIMUM_NOTICE_SECONDS
-      ? limits.maximum_remaining - MAXIMUM_NOTICE_SECONDS : Infinity;
-    const next = warn ? Math.min(15, Math.max(1, limits.idle_remaining!))
-      : Math.max(5, Math.min(nextIdle, nextMaximum, 3600));
+    // Poll at least hourly even when limits are off so cookie expiry rolls and policy changes apply.
+    const next = warn ? Math.min(15, Math.max(1, idleRem))
+      : Math.max(5, Math.min(idleRem - WARN_SECONDS,
+        maxRem > MAXIMUM_NOTICE_SECONDS ? maxRem - MAXIMUM_NOTICE_SECONDS : Infinity, 3600));
     schedulePoll(next * 1000);
   };
 

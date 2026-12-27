@@ -478,12 +478,9 @@ def eligibility_renews(payload, previous):
 
 def refresh_values(enrollment, now):
     enrollment.validated_at = now
-    if (getattr(enrollment, '_unlimited_session', False)
-            and enrollment.absolute_login_expiry - now < LOGIN_WINDOW
-            and enrollment._source_login_expiry > enrollment.absolute_login_expiry):
-        enrollment.absolute_login_expiry = enrollment._source_login_expiry
-    else:
-        enrollment.absolute_login_expiry = min(enrollment.absolute_login_expiry, enrollment._source_login_expiry)
+    roll = getattr(enrollment, '_unlimited_session', False) and enrollment.absolute_login_expiry - now < LOGIN_WINDOW
+    enrollment.absolute_login_expiry = (enrollment._source_login_expiry if roll
+                                        else min(enrollment.absolute_login_expiry, enrollment._source_login_expiry))
     if not standing_eligibility(enrollment) and enrollment.session_limit - now < LOGIN_WINDOW_RENEW_BELOW:
         enrollment.session_limit = max(enrollment.session_limit,
                                        min(now + LOGIN_WINDOW, enrollment.absolute_login_expiry))

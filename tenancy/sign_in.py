@@ -401,10 +401,9 @@ class SessionLimitMiddleware:
             return self.get_response(request) if self.sign_in_path(request.path) else self.ended(request, reason)
         if _counts_as_activity(request) and now - data[AUTH_SEEN] >= SEEN_WRITE_SECONDS:
             data[AUTH_SEEN] = now
-        from .session_limits import of_session
-        _, absolute = of_session(data)
-        if absolute is None and data.get_expiry_date().timestamp() - now < settings.SESSION_COOKIE_AGE / 2:
-            data.set_expiry(datetime.fromtimestamp(now + settings.SESSION_COOKIE_AGE, tz=dt_timezone.utc))
+        from .session_limits import of_session, session_expiry
+        if of_session(data)[1] is None and data.get_expiry_date().timestamp() - now < settings.SESSION_COOKIE_AGE / 2:
+            data.set_expiry(session_expiry(now, None, now=now))
         response = self.get_response(request)
         marks = extension_marks()
         return response if marks is None else marks.responding(request, response)

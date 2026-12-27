@@ -25,29 +25,21 @@ ADMIN_ROLES = ('security_admin',)
 
 
 def _min_limit(*values):
-    present = [value for value in values if value is not None]
-    return min(present) if present else None
-
-
-def _valid_limit(value):
-    return value is None or (type(value) is int and value > 0)
+    return min((value for value in values if value is not None), default=None)
 
 
 def bounded(idle, absolute):
     """The limits that apply: never over a ceiling, and finite idle never over finite maximum."""
     absolute = _min_limit(absolute, settings.SIGN_IN_ABSOLUTE_CEILING)
     idle = _min_limit(idle, settings.SIGN_IN_IDLE_CEILING)
-    if idle is not None and absolute is not None:
-        idle = min(idle, absolute)
-    return idle, absolute
+    return (_min_limit(idle, absolute) if idle is not None else None), absolute
 
 
 def session_expiry(signed_in, absolute, now=None):
     """The session expiry timestamp: fixed from sign-in when limited, rolling cookie age when off."""
-    if absolute is not None:
-        return datetime.fromtimestamp(signed_in + absolute, tz=dt_timezone.utc)
-    base = now if now is not None else timezone.now().timestamp()
-    return datetime.fromtimestamp(base + settings.SESSION_COOKIE_AGE, tz=dt_timezone.utc)
+    ts = (signed_in + absolute if absolute is not None
+          else (timezone.now().timestamp() if now is None else now) + settings.SESSION_COOKIE_AGE)
+    return datetime.fromtimestamp(ts, tz=dt_timezone.utc)
 
 
 def current(organization_id):
@@ -69,7 +61,7 @@ def of_session(data):
     if value is None:
         return bounded(settings.SIGN_IN_IDLE_SECONDS, settings.SIGN_IN_ABSOLUTE_SECONDS)
     if (type(value) is not list or len(value) != 3
-            or not _valid_limit(value[1]) or not _valid_limit(value[2])):
+            or any(v is not None and (type(v) is not int or v <= 0) for v in value[1:])):
         return 0, 0
     return bounded(value[1], value[2])
 
@@ -130,11 +122,10 @@ def _choices(listed, ceiling, effective):
     """The listed choices under a ceiling ("Off" only without one), plus the value in force.
     An operator ceiling can bound a saved or default value to one that is not listed; showing
     it keeps the page from silently selecting another value."""
-    choices = (list(listed) if ceiling is None
-               else [value for value in listed if value is not None and value <= ceiling])
+    choices = [v for v in listed if ceiling is None or (v is not None and v <= ceiling)]
     if effective not in choices:
         choices.append(effective)
-    return sorted(choices, key=lambda value: -1 if value is None else value)
+    return sorted(choices, key=lambda v: -1 if v is None else v)
 
 
 def view(organization_id):
@@ -156,17 +147,13 @@ def save_limits(member, *, idle_seconds, absolute_seconds, expected_revision):
     if current_member is None or not has_any_role(current_member, ADMIN_ROLES):
         raise ValidationError('Only a security administrator can change sign-in sessions.')
     # The value in force is accepted too, so saving the page unchanged works under a ceiling.
-    in_force_idle, in_force_absolute = for_company(member.organization_id)
-    if ((idle_seconds is not None and type(idle_seconds) is not int)
-            or (idle_seconds not in IDLE_CHOICES and idle_seconds != in_force_idle)
-            or (absolute_seconds is not None and type(absolute_seconds) is not int)
-            or (absolute_seconds not in ABSOLUTE_CHOICES and absolute_seconds != in_force_absolute)):
+    in_force = for_company(member.organization_id)
+    pairs = ((idle_seconds, IDLE_CHOICES, in_force[0], settings.SIGN_IN_IDLE_CEILING),
+             (absolute_seconds, ABSOLUTE_CHOICES, in_force[1], settings.SIGN_IN_ABSOLUTE_CEILING))
+    if any((val is not None and type(val) is not int) or (val not in listed and val != current_val)
+           for val, listed, current_val, _ in pairs):
         raise ValidationError('Choose a listed inactivity limit and maximum session length.')
-    if (settings.SIGN_IN_IDLE_CEILING is not None
-            and (idle_seconds is None or idle_seconds > settings.SIGN_IN_IDLE_CEILING)):
-        raise ValidationError('This deployment does not allow sessions that long.')
-    if (settings.SIGN_IN_ABSOLUTE_CEILING is not None
-            and (absolute_seconds is None or absolute_seconds > settings.SIGN_IN_ABSOLUTE_CEILING)):
+    if any(ceiling is not None and (val is None or val > ceiling) for val, _, _, ceiling in pairs):
         raise ValidationError('This deployment does not allow sessions that long.')
     if idle_seconds is not None and absolute_seconds is not None and idle_seconds > absolute_seconds:
         raise ValidationError('The inactivity limit cannot be longer than the maximum session length.')

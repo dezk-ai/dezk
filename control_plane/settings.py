@@ -209,10 +209,9 @@ def _ceiling(name, maximum):
     if not raw:
         return None
     try:
-        value = int(raw)
+        return max(30, min(int(raw), maximum))
     except ValueError:
         return maximum
-    return max(30, min(value, maximum))
 
 
 # The operator ceilings of a sign-in session; None lets a company choose "Off".

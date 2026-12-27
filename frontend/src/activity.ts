@@ -53,9 +53,4 @@ export function startActivity(csrf: string, target: Window = window, every = INT
 
 const marker = typeof document === 'undefined' ? null
   : document.querySelector('meta[name="platform-activity"]') as HTMLMetaElement | null;
-if (marker?.content) {
-  // An empty or missing data-idle-seconds means inactivity sign-out is off: report at the default five minutes,
-  // which still keeps the session's rolling expiry moving while the member works.
-  const idleSeconds = marker.dataset.idleSeconds ? Number(marker.dataset.idleSeconds) : NaN;
-  startActivity(marker.content, window, interval(idleSeconds));
-}
+if (marker?.content) startActivity(marker.content, window, interval(Number(marker.dataset.idleSeconds)));
