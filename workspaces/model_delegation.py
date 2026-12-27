@@ -30,6 +30,7 @@ from .conversations import ConversationStore
 from .errors import ProviderDenied
 from .model_protocol import (MIN_ROUND_LIMIT, build_terminal_event, validate_delegate_request,
                              validate_delegate_tool_request)
+from .subagent_context import intersect_tool_capabilities, normalize_forked_context
 
 PARENT = 'parent'
 CHILD_REFUSED_TOOLS = DELEGATE_BLOCKED_TOOLS
@@ -68,11 +69,14 @@ def child_message(message, call_id, task):
     return str(uuid5(UUID(message), f'delegate\0{call_id}\0{task}'))
 
 
-def task_text(task):
-    """The child's only user message: the goal, and the context the parent's call gave."""
-    if task.get('context'):
-        return f"{task['goal']}\n\nContext from the main agent:\n{task['context']}"
-    return task['goal']
+def task_text(task, *, parent_messages=None):
+    """The child's only user message: the goal, the context the parent's call gave, and optional normalized history."""
+    text = f"{task['goal']}\n\nContext from the main agent:\n{task['context']}" if task.get('context') else task['goal']
+    if parent_messages:
+        background = normalize_forked_context(parent_messages)
+        if background:
+            text = f'{text}\n\n{background}'
+    return text
 
 
 def turn_other_messages(broker, grant):
@@ -107,9 +111,11 @@ def child_host_tools(parent):
     and the assistant's answered tools, or None. A child neither proposes a goal nor reports for its run."""
     from .model_broker import ANSWERED
     from .goal_tools import TOOL_NAME as GOAL_TOOL
-    blocked = extension_blocked_tools()
-    table = {name: entry for name, entry in (parent.host_tools or {}).items()
-             if child_host_tool(name) and name != GOAL_TOOL and name not in blocked and entry['execution'] != ANSWERED}
+    blocked = extension_blocked_tools() | {GOAL_TOOL}
+    parent_table = parent.host_tools or {}
+    allowed = intersect_tool_capabilities(parent_table.keys(), None, blocked_tools=blocked)
+    table = {name: entry for name, entry in parent_table.items()
+             if name in allowed and child_host_tool(name) and entry['execution'] != ANSWERED}
     return table or None
 
 

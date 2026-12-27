@@ -39,7 +39,7 @@ def _escape_wrapper_tags(text: str) -> str:
     return _ESCAPE_TAG_RE.sub(r'&lt;\1', text)
 
 
-def strip_noise_tags(text: str) -> str:
+def _strip_noise_tags(text: str) -> str:
     """Remove host/runtime XML noise blocks and collapse excessive blank lines."""
     if not isinstance(text, str) or not text:
         return ''
@@ -51,7 +51,7 @@ def strip_noise_tags(text: str) -> str:
 
 
 def _excerpt(text: str, *, limit: int = 100) -> str:
-    compact = ' '.join(strip_noise_tags(text).split())
+    compact = ' '.join(_escape_wrapper_tags(_strip_noise_tags(text)).split())
     if len(compact) > limit:
         return compact[:limit - 3] + '...'
     return compact
@@ -88,12 +88,16 @@ def _summarize_turn(turn_index: int, turn: list[dict]) -> str:
                 if isinstance(tc, dict):
                     fn = tc.get('function') if isinstance(tc.get('function'), dict) else {}
                     name = fn.get('name') or tc.get('name')
-                    if isinstance(name, str) and name and name not in tool_names:
-                        tool_names.append(name)
+                    if isinstance(name, str) and name:
+                        safe_name = _escape_wrapper_tags(name)
+                        if safe_name not in tool_names:
+                            tool_names.append(safe_name)
         elif role == 'tool':
             name = message.get('name')
-            if isinstance(name, str) and name and name not in tool_names:
-                tool_names.append(name)
+            if isinstance(name, str) and name:
+                safe_name = _escape_wrapper_tags(name)
+                if safe_name not in tool_names:
+                    tool_names.append(safe_name)
     tools_label = f"[{', '.join(tool_names)}]" if tool_names else '[]'
     return f'Turn {turn_index}: user="{user_text}" | tools={tools_label} | assistant="{assistant_text}"'
 
@@ -103,21 +107,21 @@ def _render_verbatim_turn(turn_index: int, turn: list[dict]) -> str:
     for message in turn:
         role = message.get('role')
         if role == 'user':
-            text = _escape_wrapper_tags(strip_noise_tags(str(message.get('content') or '')))
+            text = _escape_wrapper_tags(_strip_noise_tags(str(message.get('content') or '')))
             if text:
                 lines.append(f'USER: {text}')
         elif role == 'assistant':
-            text = _escape_wrapper_tags(strip_noise_tags(str(message.get('content') or '')))
+            text = _escape_wrapper_tags(_strip_noise_tags(str(message.get('content') or '')))
             if text:
                 lines.append(f'ASSISTANT: {text}')
             for tc in message.get('tool_calls') or ():
                 if isinstance(tc, dict):
                     fn = tc.get('function') if isinstance(tc.get('function'), dict) else {}
-                    name = fn.get('name') or tc.get('name') or 'tool'
+                    name = _escape_wrapper_tags(str(fn.get('name') or tc.get('name') or 'tool'))
                     lines.append(f'TOOL_CALL: {name}')
         elif role == 'tool':
-            name = message.get('name') or 'tool'
-            raw = _escape_wrapper_tags(strip_noise_tags(str(message.get('content') or '')))
+            name = _escape_wrapper_tags(str(message.get('name') or 'tool'))
+            raw = _escape_wrapper_tags(_strip_noise_tags(str(message.get('content') or '')))
             if len(raw) > _TOOL_RESULT_STUB_CHARS:
                 raw = f'[tool output truncated: {name}, {len(raw)} chars]'
             lines.append(f'TOOL_RESULT ({name}): {raw}')
@@ -160,9 +164,16 @@ def normalize_forked_context(
         recent_blocks.pop(0)
         rendered = _assemble(older_lines, recent_blocks)
     if len(rendered.encode('utf-8')) > max_bytes:
-        keep = max(0, max_bytes - overhead)
-        inner = rendered[len(_WRAPPER_OPEN):-len(_WRAPPER_CLOSE)].encode('utf-8')[:keep].decode('utf-8', errors='ignore')
-        rendered = _WRAPPER_OPEN + inner + _WRAPPER_CLOSE
+        marker = '[truncated]\n'
+        inner_bytes = rendered[len(_WRAPPER_OPEN):-len(_WRAPPER_CLOSE)].encode('utf-8')
+        avail = max(0, max_bytes - overhead)
+        marker_bytes = marker.encode('utf-8')
+        if avail > len(marker_bytes):
+            tail = inner_bytes[-(avail - len(marker_bytes)):].decode('utf-8', errors='ignore')
+            rendered = _WRAPPER_OPEN + marker + tail + _WRAPPER_CLOSE
+        else:
+            tail = inner_bytes[-avail:].decode('utf-8', errors='ignore') if avail > 0 else ''
+            rendered = _WRAPPER_OPEN + tail + _WRAPPER_CLOSE
     return rendered
 
 
