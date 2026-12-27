@@ -275,9 +275,17 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
         self.assertEqual(terminal['outcome'], 'completed')
         self.assertEqual(rounds, [1, 1])
         folded = plan('Follow the host instructions.', history(40), context_tokens=32_768, percent=20)
-        # The summary covers the turns through the last folded one, and is stored with the conversation.
-        self.assertEqual(broker.note_session.writes, [(self.grant['message'], self.compaction['turns'][folded - 1],
-                                                       '## Goal\nShip Cedar on October 14.')])
+        # The summary covers the turns through the last folded one, keeps the summary body first,
+        # and appends the bounded prior-user-queries block without duplicating it across compactions.
+        from .conversation_compaction import USER_QUERIES_CLOSE, USER_QUERIES_OPEN, separate_prior_user_queries
+        self.assertEqual(len(broker.note_session.writes), 1)
+        stored_msg, stored_through, stored_text = broker.note_session.writes[0]
+        self.assertEqual((stored_msg, stored_through), (self.grant['message'], self.compaction['turns'][folded - 1]))
+        extracted_queries, clean_stored = separate_prior_user_queries(stored_text)
+        self.assertEqual(clean_stored, '## Goal\nShip Cedar on October 14.')
+        self.assertIn(USER_QUERIES_OPEN, stored_text)
+        self.assertIn(USER_QUERIES_CLOSE, stored_text)
+        self.assertTrue(0 < len(extracted_queries) <= 12)
         summary_call, answer_call = transport.calls[0][0]['context'], transport.calls[1][0]['context']
         self.assertEqual(summary_call['tools'], [])
         self.assertIn('Question 0.', summary_call['messages'][0]['content'])

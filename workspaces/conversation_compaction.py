@@ -129,13 +129,13 @@ def assemble_user_queries_preamble(
 
 
 def attach_user_queries(summary_text: str, queries_block: str) -> str:
-    """Attach `queries_block` to `summary_text` without duplicating existing blocks."""
+    """Attach `queries_block` after `summary_text` without duplicating existing blocks."""
     _, clean = separate_prior_user_queries(summary_text)
     if not queries_block:
         return clean
     if not clean:
         return queries_block
-    return f'{queries_block}\n\n{clean}'
+    return f'{clean}\n\n{queries_block}'
 
 
 def threshold_tokens(context_tokens, percent):
