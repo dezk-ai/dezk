@@ -142,12 +142,13 @@ class HermesWorkspaceNotesTests(TestCase):
 
     def _check_memory_v2(self):
         from guest.hermes.memory_v2 import (
-            MAX_NOTE_DEFERRALS,
-            MemoryConflictError,
+            _MAX_NOTE_DEFERRALS as MAX_NOTE_DEFERRALS,
+            _MemoryConflictError as MemoryConflictError,
             ObservationInbox,
-            TopicSummary,
-            apply_topic_splice,
-            content_sha256,
+            _TopicSummary as TopicSummary,
+            _apply_topic_splice as apply_topic_splice,
+            _content_sha256 as content_sha256,
+            load_topic_summaries,
             render_manifest,
         )
 
@@ -166,7 +167,7 @@ class HermesWorkspaceNotesTests(TestCase):
         self.assertIn('More topics:', capped)
         self.assertIn('more)', capped)
 
-        root = self.home / 'memory-v2'
+        root = self.home / 'memories'
         inbox = ObservationInbox(root)
         inbox.capture('obs-1', {'note': 'prefer pytest'})
         inbox.capture('obs-2', {'note': 'use dark theme'})
@@ -180,12 +181,13 @@ class HermesWorkspaceNotesTests(TestCase):
             self.assertEqual(res['deferrals'], attempt)
         self.assertTrue(inbox.defer('obs-1', 'unplaceable', counted=True)['archived'])
         self.assertTrue((inbox.archived_dir / 'obs-1.json').exists())
-        self.assertTrue(inbox.consume('obs-2'))
-        self.assertFalse(inbox.consume('obs-2'))
 
-        topic = root / 'apps.md'
-        h1 = apply_topic_splice(topic, base_hash=None, new_content='# Apps\nv1\n')
+        topics_dir = root / 'topics'
+        topics_dir.mkdir(parents=True, exist_ok=True)
+        topic = topics_dir / 'apps.md'
+        h1 = inbox.consolidate_topic('obs-2', topic, base_hash=None, new_content='# Apps\nv1\n')
         self.assertEqual(h1, content_sha256('# Apps\nv1\n'))
+        self.assertEqual(inbox.list_pending(), [])
         with self.assertRaises(MemoryConflictError):
             apply_topic_splice(topic, base_hash=None, new_content='# Dup\n')
         with self.assertRaises(MemoryConflictError):
@@ -193,6 +195,12 @@ class HermesWorkspaceNotesTests(TestCase):
         h2 = apply_topic_splice(topic, base_hash=h1, new_content='# Apps\nv2\n')
         self.assertEqual(topic.read_text(encoding='utf-8'), '# Apps\nv2\n')
         self.assertNotEqual(h1, h2)
+        loaded = load_topic_summaries(topics_dir)
+        self.assertEqual([(t.slug, t.title, t.summary) for t in loaded], [('apps', 'Apps', 'v2')])
+        with mock.patch.dict(os.environ, {'HERMES_HOME': str(self.home)}):
+            inspect = json.loads(read_workspace_notes(READ))
+        self.assertIn('**Apps** (apps.md): v2', inspect['topics_manifest'])
+        self.assertEqual(inspect['pending_observations'], 0)
 
     def test_no_argument_names_a_path_a_user_or_another_workspace(self):
         # The read reaches only fixed files under this guest's own HERMES_HOME.

@@ -10,27 +10,28 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 
-DEFAULT_MANIFEST_BYTES = 8192
-DETAILED_BUDGET_NUMERATOR = 3
-DETAILED_BUDGET_DENOMINATOR = 4
-MAX_NOTE_DEFERRALS = 3
+_DEFAULT_MANIFEST_BYTES = 8192
+_DETAILED_BUDGET_NUMERATOR = 3
+_DETAILED_BUDGET_DENOMINATOR = 4
+_MAX_NOTE_DEFERRALS = 3
 
 
-class MemoryConflictError(RuntimeError):
+class _MemoryConflictError(RuntimeError):
     """Raised when an optimistic topic splice sees a missing/stale `base_hash`."""
 
 
 @dataclass(frozen=True)
-class TopicSummary:
+class _TopicSummary:
     slug: str
     title: str
     summary: str
     filename: str
 
 
-def content_sha256(text: str) -> str:
+def _content_sha256(text: str) -> str:
     """Return the lowercase hex SHA-256 digest of UTF-8 `text`."""
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
@@ -52,14 +53,46 @@ def _atomic_write(path: Path, text: str) -> None:
         raise
 
 
-def render_manifest(topics: list[TopicSummary], *, byte_budget: int = DEFAULT_MANIFEST_BYTES) -> str:
+def load_topic_summaries(topics_dir: Path) -> list[_TopicSummary]:
+    """Read regular `.md` topic files in `topics_dir` into lightweight summaries."""
+    root = Path(topics_dir)
+    if not root.is_dir() or root.is_symlink():
+        return []
+    summaries: list[_TopicSummary] = []
+    for path in sorted(root.glob('*.md')):
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            continue
+        try:
+            text = path.read_text(encoding='utf-8')
+        except (OSError, UnicodeError):
+            continue
+        title = path.stem.replace('-', ' ').replace('_', ' ').title()
+        summary = ''
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith('# '):
+                title = stripped[2:].strip() or title
+            elif not summary:
+                summary = stripped[:160]
+                break
+        summaries.append(_TopicSummary(slug=path.stem, title=title, summary=summary, filename=path.name))
+    return summaries
+
+
+def render_manifest(topics: list[_TopicSummary], *, byte_budget: int = _DEFAULT_MANIFEST_BYTES) -> str:
     """Render a two-tier `MEMORY.md` manifest strictly within `byte_budget` UTF-8 bytes."""
     if not topics or byte_budget <= 0:
         return ''
-    detail_budget = byte_budget * DETAILED_BUDGET_NUMERATOR // DETAILED_BUDGET_DENOMINATOR
+    detail_budget = byte_budget * _DETAILED_BUDGET_NUMERATOR // _DETAILED_BUDGET_DENOMINATOR
     detailed_lines: list[str] = []
     used_detail = 0
-    remaining: list[TopicSummary] = []
+    remaining: list[_TopicSummary] = []
 
     for topic in topics:
         line = f'- **{topic.title}** ({topic.filename}): {topic.summary}\n'
@@ -142,7 +175,7 @@ class ObservationInbox:
             record['deferrals'] = int(record.get('deferrals', 0)) + 1
         record['last_defer_reason'] = reason
         encoded = json.dumps(record, sort_keys=True, ensure_ascii=False)
-        if counted and record['deferrals'] >= MAX_NOTE_DEFERRALS:
+        if counted and record['deferrals'] >= _MAX_NOTE_DEFERRALS:
             self.archived_dir.mkdir(parents=True, exist_ok=True)
             _atomic_write(self.archived_dir / path.name, encoded)
             path.unlink()
@@ -157,20 +190,26 @@ class ObservationInbox:
         path.unlink()
         return True
 
+    def consolidate_topic(self, obs_id: str, topic_path: Path, *, base_hash: str | None, new_content: str) -> str:
+        """Apply an optimistic topic splice and consume `obs_id` on success."""
+        new_hash = _apply_topic_splice(topic_path, base_hash=base_hash, new_content=new_content)
+        self.consume(obs_id)
+        return new_hash
 
-def apply_topic_splice(path: Path, *, base_hash: str | None, new_content: str) -> str:
+
+def _apply_topic_splice(path: Path, *, base_hash: str | None, new_content: str) -> str:
     """Atomically write `new_content` to `path` if `base_hash` matches current bytes."""
     target = Path(path)
     if base_hash is None:
         if target.exists():
-            raise MemoryConflictError(f'Topic already exists: {target}')
+            raise _MemoryConflictError(f'Topic already exists: {target}')
     else:
         if not target.exists():
-            raise MemoryConflictError(f'Topic disappeared before splice: {target}')
-        current_hash = content_sha256(target.read_text(encoding='utf-8'))
+            raise _MemoryConflictError(f'Topic disappeared before splice: {target}')
+        current_hash = _content_sha256(target.read_text(encoding='utf-8'))
         if current_hash != base_hash:
-            raise MemoryConflictError(
+            raise _MemoryConflictError(
                 f'Stale base_hash for {target}: expected {base_hash[:12]}, got {current_hash[:12]}'
             )
     _atomic_write(target, new_content)
-    return content_sha256(new_content)
+    return _content_sha256(new_content)

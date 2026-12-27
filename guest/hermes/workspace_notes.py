@@ -19,6 +19,7 @@ from pathlib import Path
 import stat
 from uuid import UUID
 
+from .memory_v2 import ObservationInbox, load_topic_summaries, render_manifest
 from .protocol import LOCAL_TOOL_DECLARATIONS
 
 
@@ -137,10 +138,17 @@ def read_workspace_notes(arguments, *, path=None, bot_path=None, profile=None):
     user = Path(profile) if profile is not None else profile_path(shared.parent.parent)
     try:
         bot = _read(Path(bot_path)) if bot_path is not None else None
+        extras = {}
+        memories_dir = shared.parent
+        topics = load_topic_summaries(memories_dir / "topics")
+        if topics:
+            extras["topics_manifest"] = render_manifest(topics)
+        if (memories_dir / "observations" / "_inbox").is_dir():
+            extras["pending_observations"] = len(ObservationInbox(memories_dir).list_pending())
         return _result(action="inspect_all", edits=EDITS,
                        shared={**_view(_read(shared), NOTES_BUDGET), "writable": False},
                        bot={**_view(bot, NOTES_BUDGET), "available": bot_path is not None},
-                       profile=_view(_read(user), PROFILE_BUDGET))
+                       profile=_view(_read(user), PROFILE_BUDGET), **extras)
     except (OSError, UnicodeError, ValueError) as exc:
         return _failure(str(exc))
 
