@@ -115,6 +115,12 @@ CASES = (
     C('tool call as text after say', 'issue #877, live run 2026-11-06', 'what did Maya say about the budget?',
       '<tool_call>\n<function=mcp__slack__slack_search_public>\n<parameter=query>budget</parameter>\n</function>\n</tool_call>',
       'correct:tool_call_as_text'),
+    C('tool call as text with a prefix on each tag', 'live run 2026-12-27', 'start one coding run',
+      'Reading the procedure directly.\n\n<atem:function_calls>\n<atem:invoke name="catalog_skills.view">\n'
+      '<atem:parameter name="name">remote-coding</atem:parameter>\n</atem:invoke>\n</atem:function_calls>',
+      'correct:tool_call_as_text'),
+    C('other XML with an invoke tag', 'live run 2026-12-27', 'show the process step',
+      '```xml\n<invoke name="Check" partnerLink="shop" operation="check"/>\n```', 'complete'),
     C('tool call as text again', 'issue #877', STOCKS, '<function=search>{}</function>',
       'fail:tool_call_as_text:action-not-completed', correction_available=False),
     # Qwen 3.8 in a live run, 2026-11-17, stopped on wordings the promise check misses; the backstop asks once.

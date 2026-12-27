@@ -18,7 +18,8 @@ const wordEnd = (text: string, from: number) => {
 const NO_SOURCES: string[] = [];
 // A whole reply that arrives at once is revealed at about 330 characters a second, between these bounds.
 const WHOLE_REVEAL_MS_PER_CHAR = 3, WHOLE_REVEAL_MAX_MS = 2500;
-const TEXT_TOOL_CALL = /(?:^|\n)[ \t]*<tool_call>\s*(?:<function|\{)[\s\S]*$/;
+// The forms that the host recognizes too (workspaces/model_follow_through.py).
+const TEXT_TOOL_CALL = /(?:^|\n)[ \t]*(?:<tool_call>\s*(?:<function|\{)|<(?:[\w-]+:)?function_calls>\s*<(?:[\w-]+:)?invoke\b)[\s\S]*$/;
 
 /** Split streaming markdown at the last blank line outside open fences and tables so
  * earlier blocks keep their DOM nodes while only the trailing block re-parses. */

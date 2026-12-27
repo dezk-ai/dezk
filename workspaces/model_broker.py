@@ -64,6 +64,7 @@ from .completion_policy import (CORRECTION as CORRECTION, FINAL_CORRECTION as FI
                                 SILENT_RETRY_CORRECTION as SILENT_RETRY_CORRECTION,
                                 CONTINUE_SAME_REQUEST as CONTINUE_SAME_REQUEST, ENDING_CHECK as ENDING_CHECK,
                                 ENDING_CHECK_OPEN as ENDING_CHECK_OPEN,
+                                ENDING_CHECK_TOKENS as ENDING_CHECK_TOKENS,
                                 OUTPUT_LIMIT_CONTINUATIONS as OUTPUT_LIMIT_CONTINUATIONS,
                                 OUTPUT_LIMIT_CORRECTION as OUTPUT_LIMIT_CORRECTION,
                                 REASONING_LIMIT_CORRECTION as REASONING_LIMIT_CORRECTION,

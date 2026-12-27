@@ -11,12 +11,17 @@ _WORDING = re.compile(r'\b(?:say|quote|repeat|translate|rewrite|wording|phrase|s
 
 # A call in a model's own tool syntax, sent as answer text: nothing ran (Qwen 3.8, 2026-11-06).
 # Qwen 3.8 also wrote one on its own line after five paragraphs of answer (live run, 2026-11-18).
-_TEXT_TOOL_CALL = re.compile(r'^[ \t]*(?:```\w*\s*)?(?:<tool_call>\s*(?:<function|\{)|<function[ =])', re.I | re.M)
+# Muse Glimmer 1.5 wrote the `invoke` form, with a prefix before each tag name (live run, 2026-12-27). An `invoke` tag
+# outside `function_calls` counts only with a name and no other attribute, so other XML with that tag is left alone.
+_TEXT_TOOL_CALL = re.compile(
+    r'^[ \t]*(?:```\w*\s*)?(?:<tool_call>\s*(?:<function|\{)|<function[ =]'
+    r'|<(?:[\w-]+:)?function_calls>\s*<(?:[\w-]+:)?invoke\b|<(?:[\w-]+:)?invoke name="[^"\n]+">)', re.I | re.M)
 
 
 def tool_call_as_text(answer, user_text):
     """Whether a line of the answer starts a tool call written out, unless the member asked about such text."""
-    return bool(_TEXT_TOOL_CALL.search(answer)) and '<tool_call>' not in user_text
+    return (bool(_TEXT_TOOL_CALL.search(answer)) and '<tool_call>' not in user_text
+            and not _TEXT_TOOL_CALL.search(user_text))
 
 
 class RepeatedProse:

@@ -88,6 +88,10 @@ ENDING_CHECK = (
     'that. An answer that reports its results, asks a question, states a limitation, or offers optional more work '
     'is FINISHED. Reply with one line only: FINISHED, or NOT FINISHED: and the step that the assistant can do now '
     'without the member, in at most 20 words.')
+# The output allowance of the ending check. The verdict is one line, but a model that thinks before it answers needs
+# room for that too: with 64 tokens Muse Glimmer 1.5 used all of them and gave no verdict (live run, 2026-12-27).
+# A model that answers at once stops after its line, so the room costs it nothing.
+ENDING_CHECK_TOKENS = 1024
 # Added to the stopped_early correction with the step that the ending check named.
 ENDING_CHECK_OPEN = ' The host check names this step as still open: {step}'
 FINAL_CORRECTION = ('Report the evidence already obtained and any remaining limitation honestly. '
