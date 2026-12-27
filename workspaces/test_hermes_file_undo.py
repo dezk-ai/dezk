@@ -193,6 +193,7 @@ class HermesFileUndoTests(TestCase):
         self.assertEqual(registered["toolset"], "file_undo")
         self.assertFalse(registered["schema"]["parameters"]["additionalProperties"])
         self._check_file_mutation_locks()
+        self._check_hashline_edits()
 
     def _check_file_mutation_locks(self):
         from contextlib import contextmanager
@@ -387,3 +388,342 @@ class HermesFileUndoTests(TestCase):
             with mock.patch.object(tool_runner, "file_mutation_lock", side_effect=broken_lock):
                 fout = json.loads(make_instance().call("write_file", {"path": "/tmp/demo.py"}, task_id="t1", call_id="c3"))
             self.assertTrue(fout["success"])
+
+    def _check_hashline_edits(self):
+        import os
+        import sys
+        import tempfile
+        import types
+        from guest.hermes import tool_runner
+        from guest.hermes.hashline_edit import (
+            HashlineError,
+            _HashlineEdit as HashlineEdit,
+            _apply_hashline_edits as apply_hashline_edits,
+            _detect_anchor_prefix_in_content as detect_anchor_prefix_in_content,
+            _find_shifted as find_shifted,
+            _find_with_confusables as find_with_confusables,
+            _line_hash as line_hash,
+            _normalize_confusables_with_map as normalize_confusables_with_map,
+            _parse_anchor as parse_anchor,
+            _seek_sequence as seek_sequence,
+            augment_hashline_tool_definitions,
+            format_hashlines,
+            install_hashline_patch_wrapper,
+            plan_hashline_patch,
+        )
+
+        # Core format (6-hex hashes), anchor parsing, and multi-edit bottom-up application.
+        text = 'line1\nline2\nline3\nline4\nline5\n'
+        lines = text.splitlines()
+        self.assertEqual(len(line_hash('line1')), 6)
+        self.assertEqual(format_hashlines(text).splitlines()[0], f'1:{line_hash("line1")}→line1')
+        # Hermes read_file line-number prefixes are stripped cleanly so anchors match raw disk lines.
+        prefixed = '     5|line1\n     6|line2\n'
+        self.assertEqual(
+            format_hashlines(prefixed, start_line=1, strip_prefixes=True),
+            f'5:{line_hash("line1")}→line1\n6:{line_hash("line2")}→line2',
+        )
+        # Non-consecutive `N|` text is left untouched.
+        raw_pipe = '1|alpha\n9|beta\n'
+        self.assertEqual(
+            format_hashlines(raw_pipe, start_line=1, strip_prefixes=True),
+            f'1:{line_hash("1|alpha")}→1|alpha\n2:{line_hash("9|beta")}→9|beta',
+        )
+        self.assertEqual(parse_anchor(f'2:{line_hash("line2")}'), (2, line_hash('line2')))
+        with self.assertRaises(HashlineError):
+            parse_anchor('0:abcdef')
+
+        updated, excerpt = apply_hashline_edits(
+            text,
+            [
+                HashlineEdit(start_anchor=f'1:{line_hash(lines[0])}', replacement='NEW1a\nNEW1b'),
+                HashlineEdit(start_anchor=f'4:{line_hash(lines[3])}', end_anchor=f'5:{line_hash(lines[4])}',
+                             replacement='MERGED'),
+            ],
+        )
+        self.assertEqual(updated, 'NEW1a\nNEW1b\nline2\nline3\nMERGED\n')
+        self.assertIn(f'5:{line_hash("MERGED")}→MERGED', excerpt)
+
+        # replace with '' produces one empty line; only op='delete' removes lines.
+        out_blank, _ = apply_hashline_edits(
+            'a\nb\nc\n',
+            [HashlineEdit(start_anchor=f'2:{line_hash("b")}', op='replace', replacement='')],
+        )
+        self.assertEqual(out_blank, 'a\n\nc\n')
+        out_del, _ = apply_hashline_edits(
+            'a\nb\nc\n',
+            [HashlineEdit(start_anchor=f'2:{line_hash("b")}', op='delete')],
+        )
+        self.assertEqual(out_del, 'a\nc\n')
+
+        # Mixed endings, CRLF, and embedded Unicode line separators are preserved per line.
+        crlf = 'alpha\r\nbeta\u2028kept\r\ngamma\r\n'
+        crlf_lines = ['alpha\r', 'beta\u2028kept\r', 'gamma\r']
+        out_crlf, _ = apply_hashline_edits(
+            crlf,
+            [HashlineEdit(start_anchor=f'1:{line_hash(crlf_lines[0])}', replacement='ALPHA')],
+        )
+        self.assertEqual(out_crlf, 'ALPHA\r\nbeta\u2028kept\r\ngamma\r\n')
+        mixed = 'a\r\nb\nc\r\n'
+        out_mixed, _ = apply_hashline_edits(
+            mixed,
+            [HashlineEdit(start_anchor=f'2:{line_hash("b")}', replacement='B')],
+        )
+        self.assertEqual(out_mixed, 'a\r\nB\nc\r\n')
+        # Deleting the last line of a CRLF file with no trailing newline leaves no stray '\r'.
+        out_del_last, _ = apply_hashline_edits(
+            'a = 1\r\nb = 2',
+            [HashlineEdit(start_anchor=f'2:{line_hash("b = 2")}', op='delete')],
+        )
+        self.assertEqual(out_del_last, 'a = 1')
+
+        # insert_after overlapping replace is rejected in BOTH orders.
+        a = 'x\ny\nz\n'
+        xl = a.splitlines()
+        ins = HashlineEdit(start_anchor=f'1:{line_hash(xl[0])}', op='insert_after', replacement='new')
+        rep = HashlineEdit(start_anchor=f'1:{line_hash(xl[0])}', end_anchor=f'2:{line_hash(xl[1])}', replacement='R')
+        for pair in ((ins, rep), (rep, ins)):
+            with self.assertRaises(HashlineError) as ctx:
+                apply_hashline_edits(a, list(pair))
+            self.assertEqual(ctx.exception.code, 'overlapping_edits')
+        with self.assertRaises(HashlineError) as ctx:
+            apply_hashline_edits(a, [HashlineEdit(start_anchor=f'1:{line_hash(xl[0])}',
+                                                  end_anchor=f'2:{line_hash(xl[1])}', op='insert_after',
+                                                  replacement='new')])
+        self.assertEqual(ctx.exception.code, 'invalid_anchor')
+
+        # Shift recovery and anchor-prefix guard.
+        self.assertEqual(find_shifted(['one', 'two', 'three'], 3, line_hash('two'), radius=2), ('found', 2))
+        self.assertEqual(find_shifted(['dup', 'mid', 'dup'], 2, line_hash('dup'), radius=2), ('ambiguous', None))
+        self.assertEqual(detect_anchor_prefix_in_content('22:abcdef:123456→return 1'), '22:abcdef:123456→')
+
+        # Confusable matching remaps full ellipsis and skips partial matches inside expanded chars.
+        hay = 'say \u201chello\u201d \u2014 wait\u2026\u00a0ok'
+        norm, idx_map = normalize_confusables_with_map(hay)
+        self.assertEqual(norm, 'say "hello" - wait... ok')
+        self.assertEqual(idx_map[-1], len(hay))
+        start, end = find_with_confusables(hay, '"hello" - wait...')
+        self.assertEqual(hay[start:end], '\u201chello\u201d \u2014 wait\u2026')
+        self.assertIsNone(find_with_confusables('wait\u2026ok', '..'))
+
+        # 4-pass seek_sequence + eof.
+        seq_lines = ['def alpha():', '    return \u201chi\u201d  ', 'other', 'def beta():', '    return 1']
+        self.assertEqual(seek_sequence(seq_lines, ['def beta():', '    return 1']), 3)
+        self.assertEqual(seek_sequence(seq_lines, ['    return \u201chi\u201d']), 1)
+        self.assertEqual(seek_sequence(seq_lines, ['return 1']), 4)
+        self.assertEqual(seek_sequence(seq_lines, ['return "hi"']), 1)
+        self.assertEqual(seek_sequence(['x', 'y', 'x'], ['x'], eof=True), 2)
+
+        # Expected fallback: seek_sequence, inline confusable, and multi-line insert_after at end_idx.
+        old_s, new_s, _ = plan_hashline_patch(
+            'def greet():\n    return \u201chi\u201d\n',
+            [{'start_anchor': '1:000000', 'expected': 'return "hi"', 'replacement': '    return "bye"'}],
+        )
+        self.assertEqual(old_s, '    return \u201chi\u201d\n')
+        self.assertEqual(new_s, '    return "bye"\n')
+        old_i, new_i, _ = plan_hashline_patch(
+            'say \u201chi\u201d ok\nother\n',
+            [{'start_anchor': '1:000000', 'expected': '"hi"', 'replacement': '"bye"'}],
+        )
+        self.assertEqual(old_i, 'say \u201chi\u201d ok\n')
+        self.assertEqual(new_i, 'say "bye" ok\n')
+        out_ins_exp, excerpt_ins_exp = apply_hashline_edits(
+            'head\nmid\ntail\n',
+            [HashlineEdit(start_anchor='1:000000', op='insert_after', expected='head\nmid', replacement='AFTER')],
+        )
+        self.assertEqual(out_ins_exp, 'head\nmid\nAFTER\ntail\n')
+        self.assertIn(f'3:{line_hash("AFTER")}→AFTER', excerpt_ins_exp)
+
+        # Schema advertisement does not mutate input definitions.
+        raw_defs = [
+            {'type': 'function', 'function': {'name': 'read_file', 'parameters': {'properties': {'path': {}}, 'required': ['path']}}},
+            {'type': 'function', 'function': {'name': 'patch', 'parameters': {'properties': {'path': {}, 'old_string': {}, 'new_string': {}}, 'required': ['path', 'old_string', 'new_string']}}},
+        ]
+        aug = augment_hashline_tool_definitions(raw_defs)
+        self.assertIn('hashlines', aug[0]['function']['parameters']['properties'])
+        self.assertNotIn('hashlines', raw_defs[0]['function']['parameters']['properties'])
+        self.assertIn('hashline_edits', aug[1]['function']['parameters']['properties'])
+        self.assertEqual(aug[1]['function']['parameters']['required'], ['path'])
+
+        # Hermes-registered patch wrapper + HermesTools.call() delegation.
+        with tempfile.TemporaryDirectory() as tmp:
+            demo = Path(tmp) / 'demo.py'
+            with open(demo, 'w', encoding='utf-8', newline='') as handle:
+                handle.write('a = 1\r\nb = 2')
+            outside = Path(tempfile.gettempdir()) / 'dezk-hashline-outside-symlink-target.txt'
+            link = Path(tmp) / 'link.py'
+            os.symlink(outside, link)
+            orig_calls = []
+            refuse = {'value': False}
+
+            def orig_patch(args, **kw):
+                orig_calls.append((args, kw))
+                if refuse['value']:
+                    return json.dumps({'success': False, 'error': 'blocked by write guard'})
+                return json.dumps({'success': True, 'path': str(demo)})
+
+            entry = types.SimpleNamespace(
+                name='patch', toolset='file', schema={}, handler=orig_patch, description='patch',
+                check_fn=None, requires_env=(), is_async=False, max_result_size_chars=None,
+                emoji=None, dynamic_schema_overrides=None,
+            )
+
+            class FakeRegistry:
+                def __init__(self):
+                    self.entries = {'patch': entry}
+                    self.registrations = 0
+
+                def get_entry(self, name):
+                    return self.entries.get(name)
+
+                def register(self, **kwargs):
+                    self.registrations += 1
+                    self.entries[kwargs['name']] = types.SimpleNamespace(**kwargs)
+
+            fake_registry = FakeRegistry()
+            install_hashline_patch_wrapper(fake_registry, max_file_bytes=1024)
+            install_hashline_patch_wrapper(fake_registry, max_file_bytes=1024)
+            self.assertEqual(fake_registry.registrations, 1)  # idempotent
+            wrapped = fake_registry.get_entry('patch').handler
+
+            fake_modules = {
+                'agent': types.ModuleType('agent'),
+                'agent.tool_executor': types.SimpleNamespace(_ensure_file_checkpoint=lambda *a, **kw: None),
+                'agent.turn_explainers': types.SimpleNamespace(
+                    file_mutation_result_landed=lambda name, res: json.loads(res).get('success') is True,
+                    _extract_landed_file_mutation_paths=lambda name, args, res: [str(demo)],
+                ),
+                'tools': types.ModuleType('tools'),
+                'tools.terminal_tool_lifecycle': types.SimpleNamespace(
+                    get_active_env=lambda task_id: types.SimpleNamespace(cwd=tmp),
+                ),
+                'tools.tool_result_storage': types.SimpleNamespace(maybe_persist_tool_result=lambda *, content, **kw: content),
+            }
+            with mock.patch.dict(sys.modules, fake_modules):
+                # Normal patch passes straight through.
+                plain = json.loads(wrapped({'path': 'demo.py', 'old_string': 'a', 'new_string': 'x'}, task_id='t1'))
+                self.assertTrue(plain['success'])
+                self.assertNotIn('anchors', plain)
+                # Empty hashline_edits and no-op edits are rejected with no anchors leaked.
+                for bad_edits in ([], [{'start_anchor': f'2:{line_hash("b = 2")}', 'replacement': 'b = 2'}]):
+                    err = json.loads(wrapped({'path': 'demo.py', 'hashline_edits': bad_edits}, task_id='t1'))
+                    self.assertFalse(err['success'])
+                    self.assertNotIn('anchors', err)
+                # Reject ~, .., and symlinks without touching targets.
+                for bad_path in ('~/.bashrc', '../etc/passwd', 'link.py'):
+                    err = json.loads(wrapped(
+                        {'path': bad_path, 'hashline_edits': [{'start_anchor': '1:000000', 'replacement': 'x'}]},
+                        task_id='t1',
+                    ))
+                    self.assertFalse(err['success'])
+                    self.assertNotIn('anchors', err)
+                # Editing line 1 of 'a\nb\r' leaves untouched line 2's trailing '\r' alone.
+                out_untouched_cr, _ = apply_hashline_edits(
+                    'a\nb\r',
+                    [HashlineEdit(start_anchor=f'1:{line_hash("a")}', replacement='A')],
+                )
+                self.assertEqual(out_untouched_cr, 'A\nb\r')
+                # insert_after at last line of CRLF file with no trailing newline keeps CRLF separator.
+                out_eof_ins, _ = apply_hashline_edits(
+                    'a = 1\r\nb = 2',
+                    [HashlineEdit(start_anchor=f'2:{line_hash("b = 2")}', op='insert_after', replacement='c = 3')],
+                )
+                self.assertEqual(out_eof_ins, 'a = 1\r\nb = 2\r\nc = 3')
+                # Mismatched shift offsets between start_anchor and end_anchor are rejected.
+                shifted_text = 'p\nq\nr\ns\nt\n'
+                with self.assertRaises(HashlineError) as ctx:
+                    apply_hashline_edits(
+                        shifted_text,
+                        [HashlineEdit(start_anchor=f'1:{line_hash("q")}', end_anchor=f'2:{line_hash("s")}',
+                                      replacement='X')],
+                    )
+                self.assertEqual(ctx.exception.code, 'anchor_not_found')
+                # Inline confusable fallback rejects two matches on the same line.
+                with self.assertRaises(HashlineError) as ctx:
+                    apply_hashline_edits(
+                        'say \u201chi\u201d and \u201chi\u201d\n',
+                        [HashlineEdit(start_anchor='1:000000', expected='"hi"', replacement='"bye"')],
+                    )
+                self.assertEqual(ctx.exception.code, 'anchor_ambiguous')
+
+                # Successful hashline edit re-dispatches converted {path, old_string, new_string}
+                # through model_tools.handle_function_call with a distinct :hashline tool_call_id.
+                redispatched = []
+                def fake_model_handle(tool_name, args, **kw):
+                    redispatched.append((tool_name, args, kw))
+                    return wrapped(args, **kw)
+                # Mixing hashline_edits with old_string/new_string/replace_all/mode is rejected.
+                for mixed_key in ('old_string', 'new_string', 'replace_all', 'mode'):
+                    mixed_err = json.loads(wrapped(
+                        {'path': 'demo.py', mixed_key: 'x', 'hashline_edits': [
+                            {'start_anchor': f'2:{line_hash("b = 2")}', 'replacement': 'b = 20'},
+                        ]},
+                        task_id='t1', tool_call_id='c-mix',
+                    ))
+                    self.assertFalse(mixed_err['success'])
+                    self.assertNotIn('anchors', mixed_err)
+                with mock.patch.dict(sys.modules, {'model_tools': types.SimpleNamespace(handle_function_call=fake_model_handle)}):
+                    ok = json.loads(wrapped(
+                        {'path': 'demo.py', 'hashline_edits': [
+                            {'start_anchor': f'2:{line_hash("b = 2")}', 'replacement': 'b = 20'},
+                        ]},
+                        task_id='t1', tool_call_id='c-ok', session_id='sess-1',
+                    ))
+                    self.assertTrue(ok['success'])
+                    self.assertIn(f'2:{line_hash("b = 20")}→b = 20', ok['anchors'])
+                    self.assertEqual(redispatched[-1][0], 'patch')
+                    self.assertEqual(redispatched[-1][1], {'path': 'demo.py', 'old_string': 'b = 2', 'new_string': 'b = 20'})
+                    self.assertEqual(redispatched[-1][2]['tool_call_id'], 'c-ok:hashline')
+                    self.assertEqual(redispatched[-1][2]['session_id'], 'sess-1')
+                    self.assertEqual(orig_calls[-1][0], {'path': 'demo.py', 'old_string': 'b = 2', 'new_string': 'b = 20'})
+                    # Refusal from orig_handler propagates without anchors.
+                    refuse['value'] = True
+                    blocked = json.loads(wrapped(
+                        {'path': 'demo.py', 'hashline_edits': [
+                            {'start_anchor': f'2:{line_hash("b = 2")}', 'replacement': 'b = 30'},
+                        ]},
+                        task_id='t1', tool_call_id='c-deny', session_id='sess-1',
+                    ))
+                    self.assertFalse(blocked['success'])
+                    self.assertNotIn('anchors', blocked)
+
+                # HermesTools.call() dispatches patch directly into model_tools.handle_function_call
+                # (never opening the file before the hook gate) and strips hashlines from read_file.
+                dispatched = []
+                writes = []
+                inst = object.__new__(tool_runner.HermesTools)
+                inst.own_note = True
+                inst.enabled = ['read_file', 'patch']
+                inst.agent_view = object()
+                inst.checkpoints = types.SimpleNamespace(record_agent_write=writes.append)
+                inst.scope = types.SimpleNamespace(key='s1', task=lambda cid: f's-{cid}')
+                inst.budget = types.SimpleNamespace(resolve_threshold=lambda name: float('inf'))
+
+                def fake_dispatch(tool_name, args, **kw):
+                    dispatched.append((tool_name, args, kw))
+                    if tool_name == 'read_file':
+                        if args.get('error'):
+                            return 'plain error string'
+                        return json.dumps({'success': True, 'content': '     5|a = 1\n     6|b = 2\n'})
+                    return json.dumps({'success': False, 'error': 'hook ran first'})
+
+                inst.model_tools = types.SimpleNamespace(handle_function_call=fake_dispatch)
+                inst.registry = fake_registry
+                inst.stores = {}
+                read_out = json.loads(inst.call('read_file', {'hashlines': True, 'offset': 5}, task_id='t1', call_id='c1'))
+                self.assertNotIn('hashlines', dispatched[-1][1])
+                self.assertIn(f'5:{line_hash("a = 1")}→a = 1', read_out['content'])
+                self.assertIn(f'6:{line_hash("b = 2")}→b = 2', read_out['content'])
+                # Non-JSON read_file errors are NOT hashline-formatted.
+                err_out = inst.call('read_file', {'hashlines': True, 'error': True}, task_id='t1', call_id='c1e')
+                self.assertEqual(err_out, 'plain error string')
+                # Patch with hashline_edits reaches handle_function_call unchanged.
+                raw_payload = {'path': '/nonexistent/hook-check', 'hashline_edits': [
+                    {'start_anchor': '1:000000', 'replacement': 'x'},
+                ]}
+                hook_res = json.loads(inst.call('patch', raw_payload, task_id='t1', call_id='c2'))
+                self.assertEqual(hook_res['error'], 'hook ran first')
+                self.assertEqual(dispatched[-1][0], 'patch')
+                self.assertEqual(dispatched[-1][1], raw_payload)
+                self.assertEqual(dispatched[-1][2]['tool_call_id'], 's-c2')
+                self.assertEqual(writes, [])

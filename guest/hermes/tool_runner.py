@@ -34,6 +34,11 @@ from . import turn_scope
 from .bridge import _bounded_result, over_record_bound
 from .catalog import BRIDGE_BY_NAME
 from .file_lock import FileLockError, FileLockTimeout, extract_mutation_paths, file_mutation_lock
+from .hashline_edit import (
+    augment_hashline_tool_definitions,
+    format_hashlines,
+    install_hashline_patch_wrapper,
+)
 from .protocol import HostProtocolError, canonical_json
 from .tool_frames import (
     CONTEXT_EXPORT, MAX_CONTEXT_BYTES, build_context_exported,
@@ -117,12 +122,17 @@ class HermesTools:
         from tools.registry import registry
         from tools.todo_tool import TodoStore
         self.model_tools, self.registry, self.budget = model_tools, registry, DEFAULT_BUDGET
+        # Wrap Hermes's registered `patch` handler so ADR 0300 pre_tool_call hooks
+        # and write-safety checks always run before any hashline file read or write.
+        install_hashline_patch_wrapper(registry, max_file_bytes=CHECKPOINT_LIMITS['max_file_size_mb'] * 1024 * 1024)
         definitions = model_tools.get_tool_definitions(enabled_toolsets=toolsets, disabled_toolsets=disabled,
                                                        quiet_mode=True)
         bridge.plugins_loaded(self.company)
         bridge.proxy_mcp_loaded(proxy_names)
         bootstrap.set_lazy_install_gate(self.config, True)
-        self.definitions = self.split_tools(definitions, bridge.host_tools, bridge.plugin_tools, proxy_names)
+        self.definitions = augment_hashline_tool_definitions(
+            self.split_tools(definitions, bridge.host_tools, bridge.plugin_tools, proxy_names)
+        )
         self.enabled = sorted(item['function']['name'] for item in definitions)
         self.memory = MemoryStore()
         self.memory.load_from_disk()
@@ -142,26 +152,30 @@ class HermesTools:
         # ADR 0300: models can repeat call IDs across turns, and Hermes keys its hook gate and its
         # result spill by this ID, so concurrent turns would skip a hook or share a spill file.
         record_id, call_id = call_id, self.scope.task(call_id)
+        dispatch_args = arguments
+        if name == 'read_file' and isinstance(arguments, dict) and 'hashlines' in arguments:
+            dispatch_args = {k: v for k, v in arguments.items() if k != 'hashlines'}
+
         def _dispatch_call():
             if name in CHECKPOINTED_TOOLS:
-                _ensure_file_checkpoint(self.agent_view, name, arguments, task_id)
-            if name == 'memory' and arguments.get('target') == 'memory' and not self.own_note:
+                _ensure_file_checkpoint(self.agent_view, name, dispatch_args, task_id)
+            if name == 'memory' and dispatch_args.get('target') == 'memory' and not self.own_note:
                 # Hermes's agent gives this store no memory target when `memory_enabled` is false.
                 dispatched = canonical_json({'success': False, 'error': 'This agent has no own note in this turn.'}).decode()
             elif name in STORE_TOOLS:
-                dispatched = self.registry.dispatch(name, arguments, store=self.stores[name])
+                dispatched = self.registry.dispatch(name, dispatch_args, store=self.stores[name])
             else:
                 dispatched = self.model_tools.handle_function_call(
-                    name, arguments, task_id=task_id, tool_call_id=call_id,
+                    name, dispatch_args, task_id=task_id, tool_call_id=call_id,
                     session_id=self.scope.key, enabled_tools=self.enabled)
             if name in CHECKPOINTED_TOOLS and file_mutation_result_landed(name, dispatched):
-                for path in _extract_landed_file_mutation_paths(name, arguments, dispatched):
+                for path in _extract_landed_file_mutation_paths(name, dispatch_args, dispatched):
                     self.checkpoints.record_agent_write(path)
             return dispatched
 
         if name in CHECKPOINTED_TOOLS:
             try:
-                with file_mutation_lock(extract_mutation_paths(name, arguments)):
+                with file_mutation_lock(extract_mutation_paths(name, dispatch_args)):
                     result = _dispatch_call()
             except FileLockTimeout:
                 result = canonical_json({
@@ -173,6 +187,20 @@ class HermesTools:
                 result = _dispatch_call()
         else:
             result = _dispatch_call()
+        if name == 'read_file' and isinstance(arguments, dict) and arguments.get('hashlines') is True and isinstance(result, str):
+            offset = arguments.get('offset', 1)
+            start_line = offset if (type(offset) is int and offset >= 1) else 1
+            try:
+                import json as _json
+                parsed = _json.loads(result)
+                if (isinstance(parsed, dict) and parsed.get('success') is not False
+                        and isinstance(parsed.get('content'), str)):
+                    parsed['content'] = format_hashlines(
+                        parsed['content'], start_line=start_line, strip_prefixes=True,
+                    )
+                    result = canonical_json(parsed).decode()
+            except ValueError:
+                pass
         # ADR 0129 amendment (2026-12-19): a result that the turn record cannot hold whole goes to a file, as
         # Hermes saves a result over its own threshold: the model gets a preview and the path, and reads the
         # part that it needs. Before, a result between the record bound and that threshold was cut and lost.
