@@ -105,9 +105,20 @@ class AppContractTests(TestCase):
         self.assertEqual(checked_relay_reply(b'{"schema":1,"state":"connected"}\n')['state'], 'connected')
         self.assertEqual(checked_relay_reply(b'{"schema":1,"state":"refused","reason":"start"}\n')['reason'],
                          'start')
+        enriched = checked_relay_reply(
+            b'{"schema":1,"state":"refused","reason":"start","exit_code":2,"detail":"boom\\tline"}\n')
+        self.assertEqual(enriched['exit_code'], 2)
+        self.assertEqual(enriched['detail'], 'boom\tline')
         for bad in (b'{"schema":1,"state":"connected"}', b'{"schema":1,"state":"open"}\n',
                     b'{"schema":1,"state":"connected","port":1}\n', b'{"schema":1,"state":"refused"}\n',
-                    b'{"schema":1,"state":"refused","reason":"other"}\n', b'not json\n', b'x' * 5000 + b'\n'):
+                    b'{"schema":1,"state":"refused","reason":"other"}\n',
+                    b'{"schema":1,"state":"refused","reason":"start","extra":1}\n',
+                    b'{"schema":1,"state":"refused","reason":"start","exit_code":true}\n',
+                    b'{"schema":1,"state":"refused","reason":"start","exit_code":300}\n',
+                    b'{"schema":1,"state":"refused","reason":"start","detail":"bad\\u0000"}\n',
+                    json.dumps({'schema': 1, 'state': 'refused', 'reason': 'start',
+                                'detail': 'a' * 1100}).encode() + b'\n',
+                    b'not json\n', b'x' * 5000 + b'\n'):
             with self.subTest(bad=bad[:40]), self.assertRaises(AppUnavailable):
                 checked_relay_reply(bad)
         # A halt names only a stopped app; the relay's stop line names only its port.

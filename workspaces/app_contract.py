@@ -80,6 +80,7 @@ IDENTITY_ACCESS = 'X-Dezk-App-Access'
 RELAY_REQUEST_FIELDS = frozenset({'schema', 'port', 'command', 'cwd'})
 RELAY_STATES = ('connected', 'started', 'refused')
 RELAY_REASONS = ('port', 'start', 'timeout')
+RELAY_DETAIL_LIMIT = 1024
 # The owner's or an administrator's stop also ends the program that serves the port.
 # The control plane names only the stopped app; the edge takes the owner and port from its record.
 # The relay answers `stopped` when it ended a program, or `idle` when none listened.
@@ -434,8 +435,20 @@ def checked_relay_reply(line):
     if type(value) is not dict or value.get('schema') != SCHEMA or value.get('state') not in RELAY_STATES:
         raise AppUnavailable('guest')
     if value['state'] == 'refused':
-        if set(value) != {'schema', 'state', 'reason'} or value['reason'] not in RELAY_REASONS:
+        keys = set(value)
+        required = {'schema', 'state', 'reason'}
+        optional = {'detail', 'exit_code'}
+        if not required <= keys <= (required | optional) or value['reason'] not in RELAY_REASONS:
             raise AppUnavailable('guest')
+        if 'detail' in value:
+            detail = value['detail']
+            if (type(detail) is not str or len(detail.encode('utf-8')) > RELAY_DETAIL_LIMIT
+                    or any(not (ch.isprintable() or ch in '\n\t') for ch in detail)):
+                raise AppUnavailable('guest')
+        if 'exit_code' in value:
+            exit_code = value['exit_code']
+            if type(exit_code) is not int or not -255 <= exit_code <= 255:
+                raise AppUnavailable('guest')
     elif set(value) != {'schema', 'state'}:
         raise AppUnavailable('guest')
     return value

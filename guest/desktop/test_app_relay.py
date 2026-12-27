@@ -132,10 +132,38 @@ class AppRelayTests(TestCase):
         with TemporaryDirectory() as home:
             edge, thread, reply = self.exchange(Path(home), request(free_port(), ('false',)))
             edge.close()
-            self.assertEqual(reply, {'schema': 1, 'state': 'refused', 'reason': 'start'})
+            self.assertEqual(reply['state'], 'refused')
+            self.assertEqual(reply['reason'], 'start')
+            self.assertEqual(reply['exit_code'], 1)
             edge, thread, reply = self.exchange(Path(home), request(free_port(), ('true',), 'missing'))
             edge.close()
             self.assertEqual(reply, {'schema': 1, 'state': 'refused', 'reason': 'start'})
+            # Crashing command reports exit code and sanitized startup log tail.
+            edge, thread, reply = self.exchange(
+                Path(home),
+                request(free_port(), (sys.executable, '-c', 'import sys; sys.stderr.write("boom traceback\\n"); sys.exit(2)')),
+            )
+            edge.close()
+            self.assertEqual(reply['state'], 'refused')
+            self.assertEqual(reply['reason'], 'start')
+            self.assertEqual(reply['exit_code'], 2)
+            self.assertTrue(reply['detail'].endswith('boom traceback'))
+            # Log tail truncation, control-character sanitization, and symlink/hard-link refusal.
+            logs = Path(home) / app_relay.LOG_DIRECTORY
+            logs.mkdir(exist_ok=True)
+            port = 8123
+            (logs / f'{port}.log').write_bytes(b'prefix-' * 300 + b'line1\x00\x1bline2\tend\n')
+            tail = app_relay.read_log_tail(Path(home), port, max_bytes=64)
+            self.assertLessEqual(len(tail.encode('utf-8')), 64)
+            self.assertNotIn('\x00', tail)
+            self.assertNotIn('\x1b', tail)
+            self.assertIn('line1  line2\tend', tail)
+            secret_file = Path(home) / 'outside.txt'
+            secret_file.write_text('host secret')
+            (logs / '9999.log').symlink_to(secret_file)
+            self.assertEqual(app_relay.read_log_tail(Path(home), 9999), '')
+            os.link(secret_file, logs / '9998.log')
+            self.assertEqual(app_relay.read_log_tail(Path(home), 9998), '')
 
     def test_a_folder_link_out_of_the_home_is_refused(self):
         with TemporaryDirectory() as home, TemporaryDirectory() as outside:
