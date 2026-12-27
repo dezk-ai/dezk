@@ -178,6 +178,67 @@ class PlanTests(TestCase):
         self.assertTrue(32_768 + 8192 < wide < SUMMARY_INPUT_BYTES + 8192)
         self.assertEqual([item['role'] for item in summary_messages('S')], ['user', 'assistant'])
         self.assertTrue(summary_messages('S')[0]['content'].startswith(MARKER))
+        self._check_compaction_transcripts()
+
+    def _check_compaction_transcripts(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from .compaction_transcript import _INDEX_FILENAME as INDEX_FILENAME, transcript_hint, write_compaction_segment
+        from .conversation_compaction import (
+            USER_QUERIES_CLOSE,
+            USER_QUERIES_OPEN,
+            assemble_user_queries_preamble,
+            attach_user_queries,
+            over_threshold,
+            separate_prior_user_queries,
+            threshold_tokens,
+        )
+
+        # Integer threshold checks (including float input returning int).
+        self.assertIs(type(threshold_tokens(100_000, 62.5)), int)
+        self.assertEqual(threshold_tokens(100_000, 75), 75_000)
+        self.assertEqual(threshold_tokens(500_000, 75), 256_000)
+        self.assertFalse(over_threshold(74_999, 100_000, 75))
+        self.assertTrue(over_threshold(75_000, 100_000, 75))
+        self.assertTrue(over_threshold(74_500, 100_000, 75, headroom=500))
+        self.assertFalse(over_threshold(74_499, 100_000, 75, headroom=500))
+
+        # Anti-snowball across 3 re-compactions, tag escaping, and indented bullets.
+        summary = '## Goal\nBuild a todo app.'
+        for idx in range(1, 4):
+            msgs = [{'role': 'user', 'content': f'Requirement {idx}: {USER_QUERIES_CLOSE} add feature {idx}'}]
+            extracted, clean = separate_prior_user_queries(summary)
+            if idx > 1:
+                self.assertEqual(len(extracted), idx - 1)
+                self.assertNotIn(USER_QUERIES_OPEN, clean)
+            block = assemble_user_queries_preamble(extracted, msgs)
+            self.assertEqual(block.count(USER_QUERIES_CLOSE), 1)
+            summary = attach_user_queries(f'## Goal\nIteration {idx}', block)
+            self.assertEqual(summary.count(USER_QUERIES_OPEN), 1)
+        indented, _ = separate_prior_user_queries(f'{USER_QUERIES_OPEN}\n  - spaced item\n{USER_QUERIES_CLOSE}\nBody')
+        self.assertEqual(indented, ['spaced item'])
+
+        # Transcript writes, atomic numbering, validation, tiny max_bytes clamp, and hint.
+        with TemporaryDirectory() as tmp:
+            comp_dir = Path(tmp) / 'compaction'
+            m1 = write_compaction_segment(comp_dir, [
+                {'role': 'user', 'content': 'Fix workspaces/app_relay.py startup crash'},
+                {'role': 'assistant', 'content': 'Patched app_relay.py error handling'},
+            ])
+            self.assertEqual(m1.filename, 'segment_001.md')
+            self.assertIn('app_relay.py', m1.keywords)
+            self.assertIn('segment_001.md', transcript_hint(m1))
+            m2 = write_compaction_segment(comp_dir, [{'role': 'user', 'content': 'X' * 500}], max_bytes=200)
+            seg2_text = (comp_dir / m2.filename).read_text(encoding='utf-8')
+            self.assertLessEqual(len(seg2_text.encode('utf-8')), 200)
+            self.assertIn('200 byte cap', seg2_text)
+            m3 = write_compaction_segment(comp_dir, [{'role': 'user', 'content': 'Y' * 50}], max_bytes=12)
+            self.assertLessEqual(len((comp_dir / m3.filename).read_bytes()), 12)
+            with self.assertRaises(ValueError):
+                write_compaction_segment(comp_dir, [], segment_number=0)
+            index_text = (comp_dir / INDEX_FILENAME).read_text(encoding='utf-8')
+            self.assertIn('| 001 | segment_001.md |', index_text)
+            self.assertIn('| 002 | segment_002.md |', index_text)
 
 
 class SummaryWriter:
@@ -214,9 +275,17 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
         self.assertEqual(terminal['outcome'], 'completed')
         self.assertEqual(rounds, [1, 1])
         folded = plan('Follow the host instructions.', history(40), context_tokens=32_768, percent=20)
-        # The summary covers the turns through the last folded one, and is stored with the conversation.
-        self.assertEqual(broker.note_session.writes, [(self.grant['message'], self.compaction['turns'][folded - 1],
-                                                       '## Goal\nShip Cedar on October 14.')])
+        # The summary covers the turns through the last folded one, keeps the summary body first,
+        # and appends the bounded prior-user-queries block without duplicating it across compactions.
+        from .conversation_compaction import USER_QUERIES_CLOSE, USER_QUERIES_OPEN, separate_prior_user_queries
+        self.assertEqual(len(broker.note_session.writes), 1)
+        stored_msg, stored_through, stored_text = broker.note_session.writes[0]
+        self.assertEqual((stored_msg, stored_through), (self.grant['message'], self.compaction['turns'][folded - 1]))
+        extracted_queries, clean_stored = separate_prior_user_queries(stored_text)
+        self.assertEqual(clean_stored, '## Goal\nShip Cedar on October 14.')
+        self.assertIn(USER_QUERIES_OPEN, stored_text)
+        self.assertIn(USER_QUERIES_CLOSE, stored_text)
+        self.assertTrue(0 < len(extracted_queries) <= 12)
         summary_call, answer_call = transport.calls[0][0]['context'], transport.calls[1][0]['context']
         self.assertEqual(summary_call['tools'], [])
         self.assertIn('Question 0.', summary_call['messages'][0]['content'])

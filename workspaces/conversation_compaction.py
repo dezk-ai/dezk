@@ -68,10 +68,86 @@ def default_percent(context_tokens):
     return LARGE_WINDOW_PERCENT if context_tokens >= LARGE_WINDOW_TOKENS else DEFAULT_PERCENT
 
 
+USER_QUERIES_OPEN = '<dezk_user_queries>'
+USER_QUERIES_CLOSE = '</dezk_user_queries>'
+
+
+def separate_prior_user_queries(summary_text: str) -> tuple[list[str], str]:
+    """Strip any `<dezk_user_queries>` block from `summary_text`.
+
+    Returns `(prior_queries, clean_summary)` so re-summarization never sees or
+    snowballs earlier query blocks.
+    """
+    if not isinstance(summary_text, str) or USER_QUERIES_OPEN not in summary_text:
+        return [], summary_text
+    start = summary_text.find(USER_QUERIES_OPEN)
+    end = summary_text.find(USER_QUERIES_CLOSE, start)
+    if end == -1:
+        return [], summary_text
+    block = summary_text[start + len(USER_QUERIES_OPEN):end]
+    queries = [line.strip()[2:].strip() for line in block.splitlines() if line.strip().startswith('- ')]
+    before = summary_text[:start].rstrip()
+    after = summary_text[end + len(USER_QUERIES_CLOSE):].lstrip()
+    clean = f'{before}\n\n{after}'.strip() if before and after else (before or after)
+    return queries, clean
+
+
+def assemble_user_queries_preamble(
+    prior_queries: list[str],
+    new_messages: list[dict],
+    *,
+    max_queries: int = 12,
+    max_chars_per_query: int = 240,
+) -> str:
+    """Build a deduplicated, bounded `<dezk_user_queries>` block."""
+    items: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw):
+        if not isinstance(raw, str):
+            return
+        compact = ' '.join(raw.split()).replace(USER_QUERIES_OPEN, '').replace(USER_QUERIES_CLOSE, '').strip()
+        if not compact:
+            return
+        if len(compact) > max_chars_per_query:
+            compact = compact[:max_chars_per_query - 3] + '...'
+        if compact in seen:
+            return
+        seen.add(compact)
+        items.append(compact)
+
+    for query in prior_queries:
+        _add(query)
+    for message in new_messages:
+        if message.get('role') == 'user':
+            _add(message.get('content'))
+    if not items:
+        return ''
+    kept = items[-max_queries:]
+    body = '\n'.join(f'- {q}' for q in kept)
+    return f'{USER_QUERIES_OPEN}\n{body}\n{USER_QUERIES_CLOSE}'
+
+
+def attach_user_queries(summary_text: str, queries_block: str) -> str:
+    """Attach `queries_block` after `summary_text` without duplicating existing blocks."""
+    _, clean = separate_prior_user_queries(summary_text)
+    if not queries_block:
+        return clean
+    if not clean:
+        return queries_block
+    return f'{clean}\n\n{queries_block}'
+
+
 def threshold_tokens(context_tokens, percent):
     """The history size that compacts: a share of the model's window, and never more than
     THRESHOLD_CAP_TOKENS (Hermes's threshold_tokens), which keeps the request under MAX_CONTEXT_BYTES."""
-    return min(int(context_tokens * percent / 100), THRESHOLD_CAP_TOKENS)
+    return min(int(max(0, context_tokens) * max(0, percent) // 100), THRESHOLD_CAP_TOKENS)
+
+
+def over_threshold(used_tokens: int, context_tokens: int, percent: int, *, headroom: int = 0) -> bool:
+    """Integer-arithmetic threshold check to avoid float rounding drift."""
+    threshold = threshold_tokens(context_tokens, percent)
+    return used_tokens >= max(0, threshold - max(0, headroom))
 
 # One long turn of many tool calls grows past the threshold although the conversation is new, so the
 # summary of earlier turns cannot help (live run, 2026-11-17: Qwen 3.8, 22 rounds and 39 web sources, failed with
@@ -339,8 +415,8 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
     if turns < 2:
         return 0
     threshold = threshold_tokens(context_tokens, percent)
-    if not force and len(messages) <= MESSAGE_LIMIT and estimate_tokens(
-            {'instructions': instructions, 'messages': messages}) < threshold:
+    if not force and len(messages) <= MESSAGE_LIMIT and not over_threshold(
+            estimate_tokens({'instructions': instructions, 'messages': messages}), context_tokens, percent):
         return 0
     # At most half the threshold, so the compacted history is under it again. Hermes's 10K floor assumes
     # a window of 64K or more; with the broker's window at 224 messages a small threshold no longer stops it.
