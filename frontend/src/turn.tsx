@@ -707,7 +707,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     {silentRun ? <p className="muted chat-silent-run" role="note">Nothing to report.</p>
       : ignoredChatter
       ? (!active && <p className="muted chat-ignored-chatter" role="note">Ignored background speech.</p>)
-      : (!showClarificationCard || answerText) && <Answer text={shownAnswer} unverified={turn.outcome === 'unverified' || ungrounded}
+      : (!showClarificationCard || answerText) && <Answer text={shownAnswer} asked={turn.text} unverified={turn.outcome === 'unverified' || ungrounded}
           evidence={turn.citation_details} sources={turn.sources} message={turn.message} offset={turn.chunks.slice(0, setAside).join('').length}
           live={['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete'}/>}
     {showClarificationCard && <ClarificationCard key={turn.message} questions={turn.clarification!} disabled={offline} onSend={reply => actions.retry(reply)}/>}
@@ -772,7 +772,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
         <p className="muted small chat-set-aside-label">{turn.answer_restarted
           ? 'Interrupted draft, before the connection to the model dropped · not checked against your data'
           : 'Earlier draft, before the agent used its tools · not checked against your data'}</p>
-        <Answer text={turn.chunks.slice(0, setAside).join('')} unverified evidence={turn.citation_details} sources={turn.sources} message={turn.message}/>
+        <Answer text={turn.chunks.slice(0, setAside).join('')} asked={turn.text} unverified evidence={turn.citation_details} sources={turn.sources} message={turn.message}/>
       </section>
     </details>}
     {simple && checks}

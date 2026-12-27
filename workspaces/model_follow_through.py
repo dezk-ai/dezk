@@ -18,7 +18,7 @@ _TEXT_TOOL_CALL = re.compile(
     r'|<(?:[\w-]+:)?function_calls>\s*<(?:[\w-]+:)?invoke\b|<(?:[\w-]+:)?invoke name="[^"\n]+">)', re.I | re.M)
 
 # A member who names one of these tags, also in the middle of a sentence, asks about such text.
-_TOOL_CALL_TAG = re.compile(r'<tool_call>|<(?:[\w-]+:)?(?:function_calls>|invoke name=")', re.I)
+_TOOL_CALL_TAG = re.compile(r'<tool_call>|<function[ =]|<(?:[\w-]+:)?(?:function_calls>|invoke name="[^"\n]+">)', re.I)
 
 
 def tool_call_as_text(answer, user_text):
