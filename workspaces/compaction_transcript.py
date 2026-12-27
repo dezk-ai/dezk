@@ -6,6 +6,7 @@ table, letting agents search earlier details on demand after compaction.
 """
 from collections import Counter
 from dataclasses import dataclass
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -106,21 +107,31 @@ def _render_segment(messages: list[dict], *, segment_number: int, max_bytes: int
 
 def _update_index(directory: Path, meta: _SegmentMetadata) -> None:
     index_path = directory / _INDEX_FILENAME
+    lock_path = directory / '.index.lock'
     row = f"| {meta.segment_number:03d} | {meta.filename} | {meta.turns} | {meta.byte_size} | {', '.join(meta.keywords)} |\n"
     header = (
         '# Compaction Transcript Index\n\n'
         '| Segment | File | Turns | Bytes | Keywords |\n'
         '| --- | --- | --- | --- | --- |\n'
     )
-    if index_path.exists():
-        existing = index_path.read_text(encoding='utf-8')
-        prefix = existing if existing.endswith('\n') else existing + '\n'
-        lines = [line for line in prefix.splitlines(keepends=True)
-                 if not line.startswith(f'| {meta.segment_number:03d} |')]
-        updated = ''.join(lines) + row
-    else:
-        updated = header + row
-    _atomic_write(index_path, updated)
+    lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        if index_path.exists():
+            existing = index_path.read_text(encoding='utf-8')
+            prefix = existing if existing.endswith('\n') else existing + '\n'
+            lines = [line for line in prefix.splitlines(keepends=True)
+                     if not line.startswith(f'| {meta.segment_number:03d} |')]
+            updated = ''.join(lines) + row
+        else:
+            updated = header + row
+        _atomic_write(index_path, updated)
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(lock_fd)
 
 
 def _claim_segment_file(target_dir: Path, segment_number: int | None) -> tuple[int, str, int]:
@@ -130,7 +141,7 @@ def _claim_segment_file(target_dir: Path, segment_number: int | None) -> tuple[i
             raise ValueError(f'segment_number must be an integer >= 1, got {segment_number!r}')
         filename = f'segment_{segment_number:03d}.md'
         path = target_dir / filename
-        fd = os.open(str(path), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         return segment_number, filename, fd
     number = _next_segment_number(target_dir)
     while True:
@@ -155,14 +166,22 @@ def write_compaction_segment(
         raise ValueError(f'max_bytes must be >= 0, got {max_bytes!r}')
     target_dir = Path(directory)
     target_dir.mkdir(parents=True, exist_ok=True)
+    # Extract keywords before claiming the file so errors never leave empty segments behind.
+    keywords = _extract_keywords(messages)
     number, filename, fd = _claim_segment_file(target_dir, segment_number)
-    rendered, turns = _render_segment(messages, segment_number=number, max_bytes=max_bytes)
     try:
+        rendered, turns = _render_segment(messages, segment_number=number, max_bytes=max_bytes)
         with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            fd = -1
             handle.write(rendered)
             handle.flush()
             os.fsync(handle.fileno())
     except BaseException:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             os.unlink(target_dir / filename)
         except OSError:
@@ -173,7 +192,7 @@ def write_compaction_segment(
         filename=filename,
         turns=turns,
         byte_size=len(rendered.encode('utf-8')),
-        keywords=_extract_keywords(messages),
+        keywords=keywords,
     )
     _update_index(target_dir, meta)
     return meta

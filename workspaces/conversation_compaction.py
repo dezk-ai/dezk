@@ -147,7 +147,7 @@ def threshold_tokens(context_tokens, percent):
 def over_threshold(used_tokens: int, context_tokens: int, percent: int, *, headroom: int = 0) -> bool:
     """Integer-arithmetic threshold check to avoid float rounding drift."""
     threshold = threshold_tokens(context_tokens, percent)
-    return threshold > 0 and used_tokens >= max(1, threshold - max(0, headroom))
+    return used_tokens >= max(0, threshold - max(0, headroom))
 
 # One long turn of many tool calls grows past the threshold although the conversation is new, so the
 # summary of earlier turns cannot help (live run, 2026-11-17: Qwen 3.8, 22 rounds and 39 web sources, failed with
@@ -414,6 +414,7 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
     turns = (len(messages) - 1 - start) // 2
     if turns < 2:
         return 0
+    threshold = threshold_tokens(context_tokens, percent)
     if not force and len(messages) <= MESSAGE_LIMIT and not over_threshold(
             estimate_tokens({'instructions': instructions, 'messages': messages}), context_tokens, percent):
         return 0

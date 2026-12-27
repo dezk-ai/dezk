@@ -265,16 +265,31 @@ class TurnsAndCompactionMixin:
                       focus=command.group(1) if command is not None else None)
         try:
             raw_summary = (await self._summary(channel, grant, text, canceled=canceled)).strip()
-            queries_block = assemble_user_queries_preamble(prior_queries, folded_messages)
-            combined = attach_user_queries(raw_summary, queries_block)
-            candidate = combined if len(combined.encode('utf-8')) <= SUMMARY_TEXT_BYTES else raw_summary
-            transcript_dir = getattr(self, 'compaction_transcript_dir', None)
-            if transcript_dir is not None:
-                meta = write_compaction_segment(transcript_dir, folded_messages)
-                hinted = f'{candidate}\n\n{transcript_hint(meta)}'
-                if len(hinted.encode('utf-8')) <= SUMMARY_TEXT_BYTES:
-                    candidate = hinted
+            candidate = raw_summary
+            for max_q in (12, 6, 3, 1):
+                queries_block = assemble_user_queries_preamble(prior_queries, folded_messages, max_queries=max_q)
+                combined = attach_user_queries(raw_summary, queries_block)
+                if len(combined.encode('utf-8')) <= SUMMARY_TEXT_BYTES:
+                    candidate = combined
+                    break
             summary = summary_checked(candidate)
+        except (mb.ProviderDenied, ValueError):
+            if canceled is not None and canceled.is_set():
+                raise
+            self.compaction_outcome = 'failed'
+            return prefix
+        transcript_dir = getattr(self, 'compaction_transcript_dir', None)
+        if transcript_dir is not None:
+            try:
+                from pathlib import Path
+                meta = await mb.asyncio.to_thread(write_compaction_segment, transcript_dir, folded_messages)
+                root_label = Path(transcript_dir).name or 'compaction'
+                hinted = f'{summary}\n\n{transcript_hint(meta, root_label=root_label)}'
+                if len(hinted.encode('utf-8')) <= SUMMARY_TEXT_BYTES:
+                    summary = hinted
+            except OSError:
+                pass
+        try:
             self.note_session.summary_write(grant, compaction['turns'][fold - 1], summary)
         except (mb.ProviderDenied, ValueError):
             if canceled is not None and canceled.is_set():
