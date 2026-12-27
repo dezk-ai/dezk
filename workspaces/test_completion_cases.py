@@ -119,6 +119,8 @@ CASES = (
       'Reading the procedure directly.\n\n<atem:function_calls>\n<atem:invoke name="catalog_skills.view">\n'
       '<atem:parameter name="name">remote-coding</atem:parameter>\n</atem:invoke>\n</atem:function_calls>',
       'correct:tool_call_as_text'),
+    C('tool call form that the member asked about', 'review of #644', 'what does <x:invoke name="a"> mean?',
+      'It opens a call:\n\n<x:invoke name="a">\n</x:invoke>', 'complete'),
     C('other XML with an invoke tag', 'live run 2026-12-27', 'show the process step',
       '```xml\n<invoke name="Check" partnerLink="shop" operation="check"/>\n```', 'complete'),
     C('tool call as text again', 'issue #877', STOCKS, '<function=search>{}</function>',

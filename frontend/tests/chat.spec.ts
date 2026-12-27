@@ -1685,13 +1685,15 @@ test('text written before the bot used its tools is kept apart from the answer',
   // The blank lines between the draft and the answer do not show as empty lines at the top of a plain answer.
   // A tool call the model wrote as text after the answer ran nothing and is not shown.
   expect(await page.locator('.chat-answer').first().evaluate(node => node.textContent)).toBe('GitLab says you are alice.');
-  await page.evaluate(() => {
-    const w = window as any;
-    w.turns[0] = {...w.turns[0], chunks: [w.turns[0].chunks[0], w.turns[0].chunks[1],
-      '\n<atem:function_calls>\n<atem:invoke name="catalog_skills">\n</atem:invoke>\n</atem:function_calls>']};
-    w.view.update('one', [...w.turns], false);
-  });
-  await expect(page.locator('.chat-answer').first()).toHaveText('GitLab says you are alice.');
+  const call = '<atem:invoke name="catalog_skills">\n</atem:invoke>';
+  for (const written of [`<atem:function_calls>\n${call}\n</atem:function_calls>`, call]) {
+    await page.evaluate(text => {
+      const w = window as any;
+      w.turns[0] = {...w.turns[0], chunks: [w.turns[0].chunks[0], w.turns[0].chunks[1], '\n' + text]};
+      w.view.update('one', [...w.turns], false);
+    }, written);
+    await expect(page.locator('.chat-answer').first()).toHaveText('GitLab says you are alice.');
+  }
   await expect(page.locator('.chat-no-actions')).toHaveCount(0);
   await expect(page.locator('.chat-answer-restarted')).toHaveCount(0);
   // Owner, 2026-11-19: a reply stream broke and the agent started the answer again. The page shows
