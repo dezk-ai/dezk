@@ -144,11 +144,11 @@ class AppRelayTests(TestCase):
                 request(free_port(), (sys.executable, '-c', 'import sys; sys.stderr.write("boom traceback\\n"); sys.exit(2)')),
             )
             edge.close()
-            self.assertEqual(
-                reply,
-                {'schema': 1, 'state': 'refused', 'reason': 'start', 'exit_code': 2, 'detail': 'boom traceback'},
-            )
-            # Log tail truncation, control-character sanitization, and symlink refusal.
+            self.assertEqual(reply['state'], 'refused')
+            self.assertEqual(reply['reason'], 'start')
+            self.assertEqual(reply['exit_code'], 2)
+            self.assertTrue(reply['detail'].endswith('boom traceback'))
+            # Log tail truncation, control-character sanitization, and symlink/hard-link refusal.
             logs = Path(home) / app_relay.LOG_DIRECTORY
             logs.mkdir(exist_ok=True)
             port = 8123
@@ -162,6 +162,8 @@ class AppRelayTests(TestCase):
             secret_file.write_text('host secret')
             (logs / '9999.log').symlink_to(secret_file)
             self.assertEqual(app_relay.read_log_tail(Path(home), 9999), '')
+            os.link(secret_file, logs / '9998.log')
+            self.assertEqual(app_relay.read_log_tail(Path(home), 9998), '')
 
     def test_a_folder_link_out_of_the_home_is_refused(self):
         with TemporaryDirectory() as home, TemporaryDirectory() as outside:

@@ -219,42 +219,46 @@ class AppStartError(LookupError):
 def read_log_tail(home, port, *, max_bytes=LOG_TAIL_BYTES):
     """Read and sanitize up to the last `max_bytes` of `~/.app-logs/<port>.log`.
 
-    Refuses symlinks and non-regular files (such as FIFOs) so a workspace user
-    cannot point the relay at host-readable files or stall the connection.
+    Opens the logs directory via `O_DIRECTORY | O_NOFOLLOW` and then the log file
+    with `dir_fd`, `O_NOFOLLOW | O_NONBLOCK`, and verifies it is a single-link
+    regular file owned by the current effective UID so workspace users cannot
+    race directory swaps, follow symlinks/hard links, or hang on FIFOs.
     """
     logs_dir = Path(home) / LOG_DIRECTORY
     try:
-        dir_info = os.lstat(logs_dir)
-    except OSError:
-        return ''
-    if stat.S_ISLNK(dir_info.st_mode) or not stat.S_ISDIR(dir_info.st_mode):
-        return ''
-    log_path = logs_dir / f'{port}.log'
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    try:
-        fd = os.open(str(log_path), flags)
+        dir_fd = os.open(str(logs_dir), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError:
         return ''
     try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
+        try:
+            fd = os.open(f'{port}.log', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+        except OSError:
             return ''
-        if info.st_size > max_bytes:
-            os.lseek(fd, info.st_size - max_bytes, os.SEEK_SET)
-        chunks = []
-        remaining = max_bytes
-        while remaining > 0:
-            block = os.read(fd, remaining)
-            if not block:
-                break
-            chunks.append(block)
-            remaining -= len(block)
-        raw = b''.join(chunks)
-    except OSError:
-        return ''
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
+                return ''
+            if info.st_size > max_bytes:
+                os.lseek(fd, info.st_size - max_bytes, os.SEEK_SET)
+            chunks = []
+            remaining = max_bytes
+            while remaining > 0:
+                block = os.read(fd, remaining)
+                if not block:
+                    break
+                chunks.append(block)
+                remaining -= len(block)
+            raw = b''.join(chunks)
+        except OSError:
+            return ''
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
     finally:
         try:
-            os.close(fd)
+            os.close(dir_fd)
         except OSError:
             pass
     text = raw.decode('utf-8', errors='replace')
