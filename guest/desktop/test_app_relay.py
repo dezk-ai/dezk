@@ -136,9 +136,7 @@ class AppRelayTests(TestCase):
             edge, thread, reply = self.exchange(Path(home), request(free_port(), ('true',), 'missing'))
             edge.close()
             self.assertEqual(reply, {'schema': 1, 'state': 'refused', 'reason': 'start'})
-
-    def test_crashing_command_reports_exit_code_and_sanitized_log_tail(self):
-        with TemporaryDirectory() as home:
+            # Crashing command reports exit code and sanitized startup log tail.
             edge, thread, reply = self.exchange(
                 Path(home),
                 request(free_port(), (sys.executable, '-c', 'import sys; sys.stderr.write("boom traceback\\n"); sys.exit(2)')),
@@ -148,11 +146,9 @@ class AppRelayTests(TestCase):
                 reply,
                 {'schema': 1, 'state': 'refused', 'reason': 'start', 'exit_code': 2, 'detail': 'boom traceback'},
             )
-
-    def test_read_log_tail_truncates_and_sanitizes_control_chars(self):
-        with TemporaryDirectory() as home:
+            # Log tail truncation and control-character sanitization.
             logs = Path(home) / app_relay.LOG_DIRECTORY
-            logs.mkdir()
+            logs.mkdir(exist_ok=True)
             port = 8123
             (logs / f'{port}.log').write_bytes(b'prefix-' * 300 + b'line1\x00\x1bline2\tend\n')
             tail = app_relay.read_log_tail(Path(home), port, max_bytes=64)
