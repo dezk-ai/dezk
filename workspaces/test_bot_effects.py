@@ -1527,7 +1527,8 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         for job in jobs:
             self.assertIn(job, [item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)])
             bind(job)
-        self.assertEqual([(item['id'], item['state']) for item in host('job.due')], [(job, 'pending') for job in jobs])
+        # The jobs of one call have the same creation time, so their order is not fixed.
+        self.assertEqual(sorted((item['id'], item['state']) for item in host('job.due')), sorted((job, 'pending') for job in jobs))
         woken = host('job.wake', id=jobs[1])
         self.assertEqual(host('job.wake', id=jobs[1]), woken)
         self.assertEqual((woken['conversation'], woken['message']), job_rows()[jobs[1]][1:3])
