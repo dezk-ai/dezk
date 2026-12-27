@@ -33,6 +33,7 @@ from . import turn_scope
 from .bridge import _bounded_result, over_record_bound
 from .catalog import BRIDGE_BY_NAME
 from .protocol import HostProtocolError, canonical_json
+from .secret_redactor import redact_json_strings, redact_secrets
 from .tool_frames import (
     CONTEXT_EXPORT, MAX_CONTEXT_BYTES, build_context_exported,
     MAX_EXPORTED_BYTES, MAX_EXPORTED_NOTES, MAX_NOTE_BYTES, NOTES_EXPORT, TURN_CLOSE, FrameDenied, build_notes_exported,
@@ -42,6 +43,8 @@ from .tool_frames import (
 # A file frame is larger than an ordinary frame; the host binds what it sends.
 MAX_DEMULTIPLEXED_BYTES = 6_000_000
 CHECKPOINTED_TOOLS = ('write_file', 'patch')
+# File tools return raw source text the model may write back; never rewrite their output to [REDACTED].
+_RAW_OUTPUT_TOOLS = frozenset({'read_file', 'write_file', 'patch'})
 # Host tools that the host relays through this runner and that the bridge serves itself, with no Hermes entry.
 RELAYED_HOST_TOOLS = ('room.skill.run',)
 # Hermes refuses these in its dispatcher, because they use a store of the agent.
@@ -162,9 +165,13 @@ class HermesTools:
         if isinstance(result, str):
             from .bootstrap import without_rpc_tokens
             result = without_rpc_tokens(result)
+            if name not in _RAW_OUTPUT_TOOLS:
+                result = redact_secrets(result)
             if (self.budget.resolve_threshold(name) != float('inf') and over_record_bound(
                     {'role': 'tool', 'tool_call_id': record_id, 'name': name, 'content': result})):
                 threshold = 0
+        elif isinstance(result, (dict, list)) and name not in _RAW_OUTPUT_TOOLS:
+            result = redact_json_strings(result)
         return maybe_persist_tool_result(content=result, tool_name=name, tool_use_id=call_id,
                                          env=get_active_env(task_id), config=self.budget, threshold=threshold)
 
