@@ -145,6 +145,8 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         self.assertEqual(transport.calls[2][0]['messages'][-2]['role'], 'tool')
         check = transport.calls[3][0]
         self.assertEqual((check.get('tools') or [], check['messages'][0]['role']), ([], 'system'))
+        # Room to think before the one-line verdict: a model that used up 64 tokens gave none.
+        self.assertEqual(check['max_tokens'], 1024)
         self.assertIn('Tools called in this turn: terminal (ok)', check['messages'][-1]['content'])
         self.assertIn('Assistant answer:\nCreated and checked.', check['messages'][-1]['content'])
         # Compact outcome helper reports failed and empty results distinctly for the ending checker.

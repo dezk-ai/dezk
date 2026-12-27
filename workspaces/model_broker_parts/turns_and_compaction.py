@@ -43,7 +43,7 @@ class TurnsAndCompactionMixin:
             raise mb.ProviderDenied('Ending check tools are prohibited.')
         try:
             outcome, chunks = await self._single_call(channel, grant, f'host-ending-check-{round_number}', reviewed,
-                                                      canceled=canceled, output_tokens=64, lean=True)
+                                                      canceled=canceled, output_tokens=mb.ENDING_CHECK_TOKENS, lean=True)
         except mb.ProviderDenied as exc:
             outcome, chunks = 'failed', []
             self.call_refusal = self.call_refusal or f'{type(exc).__name__}: {str(exc)[:160]}'
@@ -80,11 +80,11 @@ class TurnsAndCompactionMixin:
             observer.unobserved(transport)
         lean_request = bool(lean and getattr(profile, 'leans_reasoning', False) is True)
         thinking_lean = bool(lean and getattr(profile, 'preserves_thinking', False) is True)
-        effective_output = max(output_tokens, 256) if (output_tokens is not None and thinking_lean) else output_tokens
-        if effective_output is not None or thinking_lean:
+        if output_tokens is not None or thinking_lean:
             profile = mb.copy.copy(self.profile)
-            if effective_output is not None:
-                profile.max_output_tokens = effective_output
+            if output_tokens is not None:
+                # Never more than the administrator allows for this model.
+                profile.max_output_tokens = min(output_tokens, profile.max_output_tokens)
             if thinking_lean and hasattr(profile, 'effort'):
                 profile.effort = 'low'
             if hasattr(transport, 'profile'):
@@ -118,7 +118,7 @@ class TurnsAndCompactionMixin:
         child.round_limits = self.round_limits
         child.turn_usage, child.turn_rates = self.turn_usage, self.turn_rates
         child.side_spend = self.job_spend
-        child.capped_output = effective_output is not None
+        child.capped_output = output_tokens is not None
         child.lean_reasoning = lean_request
         self.call_refusal = None
         try:
