@@ -132,10 +132,34 @@ class AppRelayTests(TestCase):
         with TemporaryDirectory() as home:
             edge, thread, reply = self.exchange(Path(home), request(free_port(), ('false',)))
             edge.close()
-            self.assertEqual(reply, {'schema': 1, 'state': 'refused', 'reason': 'start'})
+            self.assertEqual(reply, {'schema': 1, 'state': 'refused', 'reason': 'start', 'exit_code': 1})
             edge, thread, reply = self.exchange(Path(home), request(free_port(), ('true',), 'missing'))
             edge.close()
             self.assertEqual(reply, {'schema': 1, 'state': 'refused', 'reason': 'start'})
+
+    def test_crashing_command_reports_exit_code_and_sanitized_log_tail(self):
+        with TemporaryDirectory() as home:
+            edge, thread, reply = self.exchange(
+                Path(home),
+                request(free_port(), (sys.executable, '-c', 'import sys; sys.stderr.write("boom traceback\\n"); sys.exit(2)')),
+            )
+            edge.close()
+            self.assertEqual(
+                reply,
+                {'schema': 1, 'state': 'refused', 'reason': 'start', 'exit_code': 2, 'detail': 'boom traceback'},
+            )
+
+    def test_read_log_tail_truncates_and_sanitizes_control_chars(self):
+        with TemporaryDirectory() as home:
+            logs = Path(home) / app_relay.LOG_DIRECTORY
+            logs.mkdir()
+            port = 8123
+            (logs / f'{port}.log').write_bytes(b'prefix-' * 300 + b'line1\x00\x1bline2\tend\n')
+            tail = app_relay.read_log_tail(Path(home), port, max_bytes=64)
+            self.assertLessEqual(len(tail.encode('utf-8')), 64)
+            self.assertNotIn('\x00', tail)
+            self.assertNotIn('\x1b', tail)
+            self.assertIn('line1  line2\tend', tail)
 
     def test_a_folder_link_out_of_the_home_is_refused(self):
         with TemporaryDirectory() as home, TemporaryDirectory() as outside:

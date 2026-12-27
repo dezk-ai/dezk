@@ -32,6 +32,7 @@ START_SECONDS = 20
 STOP_SECONDS = 3
 HOME = Path(os.environ.get('HOME', '/run/workspace/home'))
 LOG_DIRECTORY = '.app-logs'
+LOG_TAIL_BYTES = 1024
 # The workspace user's login environment (the bot's PATH, /opt/hermes-venv first, and
 # package settings) comes from /etc/profile; the approved arguments pass through as
 # positional parameters, so no shell ever interprets them.
@@ -204,6 +205,35 @@ def _start(home, port, command, cwd):
         return process
 
 
+class AppStartError(LookupError):
+    """Refusal with optional exit code and sanitized startup log tail."""
+
+    def __init__(self, reason, *, exit_code=None, detail=''):
+        super().__init__(reason)
+        self.reason = reason
+        self.exit_code = exit_code
+        self.detail = detail
+
+
+def read_log_tail(home, port, *, max_bytes=LOG_TAIL_BYTES):
+    """Read and sanitize up to the last `max_bytes` of `~/.app-logs/<port>.log`."""
+    log_path = Path(home) / LOG_DIRECTORY / f'{port}.log'
+    try:
+        size = log_path.stat().st_size
+        with open(log_path, 'rb') as handle:
+            if size > max_bytes:
+                handle.seek(size - max_bytes)
+            raw = handle.read(max_bytes)
+    except OSError:
+        return ''
+    text = raw.decode('utf-8', errors='replace')
+    cleaned = ''.join(ch if (ch.isprintable() or ch in '\n\t') else ' ' for ch in text).rstrip()
+    encoded = cleaned.encode('utf-8')
+    if len(encoded) > max_bytes:
+        cleaned = encoded[-max_bytes:].decode('utf-8', errors='ignore').rstrip()
+    return cleaned
+
+
 def open_app(home, request, *, start_seconds=START_SECONDS, clock=time.monotonic):
     """Return (state, upstream) for a checked request; raise LookupError(reason) when refused."""
     port = request['port']
@@ -214,16 +244,17 @@ def open_app(home, request, *, start_seconds=START_SECONDS, clock=time.monotonic
     try:
         process = _start(home, port, request['command'], request['cwd'])
     except (OSError, ValueError):
-        raise LookupError('start') from None
+        raise AppStartError('start') from None
     deadline = clock() + start_seconds
     while clock() < deadline:
         try:
             return 'started', _connect(port, timeout=0.5)
         except OSError:
             if process.poll() is not None:
-                raise LookupError('start') from None
+                raise AppStartError('start', exit_code=process.returncode,
+                                    detail=read_log_tail(home, port)) from None
             time.sleep(0.1)
-    raise LookupError('timeout')
+    raise AppStartError('timeout', detail=read_log_tail(home, port))
 
 
 def bridge(first, second):
@@ -266,8 +297,20 @@ def serve(peer, home=HOME):
         try:
             state, upstream = open_app(home, request)
         except LookupError as exc:
+            reply = {'schema': 1, 'state': 'refused', 'reason': str(exc.args[0])}
+            if isinstance(exc, AppStartError):
+                if type(exc.exit_code) is int and -255 <= exc.exit_code <= 255:
+                    reply['exit_code'] = exc.exit_code
+                if exc.detail:
+                    reply['detail'] = exc.detail
+                    while len(json.dumps(reply, separators=(',', ':')).encode('utf-8')) + 1 > LINE_LIMIT:
+                        trimmed = reply['detail'][:-64].rstrip()
+                        if not trimmed:
+                            reply.pop('detail', None)
+                            break
+                        reply['detail'] = trimmed
             try:
-                _reply(peer, {'schema': 1, 'state': 'refused', 'reason': str(exc.args[0])})
+                _reply(peer, reply)
             except OSError:
                 pass
             return
