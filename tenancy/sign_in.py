@@ -17,7 +17,7 @@ These are application guards over the Django session; none is a boundary.
 """
 import hashlib
 import hmac
-from datetime import datetime, timedelta, timezone as dt_timezone
+from datetime import timedelta
 from functools import wraps
 from urllib.parse import urlencode
 
