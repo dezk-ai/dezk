@@ -65,16 +65,22 @@ type DialogProps = {
 export function ConfirmDialog({heading, question, confirm, cancel = 'Keep', danger, disabled, pending = false,
   error, groupLabel = 'Confirm', onConfirm, onCancel}: DialogProps) {
   const yes = useRef<HTMLButtonElement>(null);
+  const no = useRef<HTMLButtonElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
   useEffect(() => {
     yes.current?.focus();
   }, []);
+  useEffect(() => {
+    if (error && !pending) no.current?.focus();
+  }, [error, pending]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        if (!pending) onCancel();
+        if (!pending) onCancelRef.current();
         return;
       }
       if (event.key !== 'Tab' || !modalRef.current) return;
@@ -91,8 +97,8 @@ export function ConfirmDialog({heading, question, confirm, cancel = 'Keep', dang
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [pending, onCancel]);
-  return createPortal(<div className="confirm-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !pending) onCancel(); }}>
+  }, [pending]);
+  return createPortal(<div className="confirm-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !pending) onCancelRef.current(); }}>
     <div ref={modalRef} className="room-confirm confirm-modal" role="dialog" aria-modal="true" aria-label={heading || groupLabel}>
       {heading && <h3 className="confirm-modal-title">{heading}</h3>}
       <p className="confirm-modal-question">{question}</p>
@@ -101,7 +107,7 @@ export function ConfirmDialog({heading, question, confirm, cancel = 'Keep', dang
         <button ref={yes} type="button"
           className={danger ? 'secondary small-button danger' : 'small-button'} disabled={disabled || pending}
           onClick={() => { if (!pending) onConfirm(); }}>{confirm}</button>
-        <button type="button" className="secondary small-button" disabled={pending} onClick={onCancel}>{cancel}</button>
+        <button ref={no} type="button" className="secondary small-button" disabled={pending} onClick={() => onCancelRef.current()}>{cancel}</button>
       </div>
     </div>
   </div>, document.body);

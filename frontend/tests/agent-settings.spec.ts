@@ -491,6 +491,7 @@ test('rail menu deletes a non-current agent without opening Edit agent and disab
   await confirm.getByRole('button', {name: 'Delete agent', exact: true}).click();
   await expect(confirm.getByRole('alert')).toContainText('Refresh before trying again');
   await expect(confirm.getByRole('button', {name: 'Delete agent', exact: true})).toBeDisabled();
+  await expect(confirm.getByRole('button', {name: 'Keep agent'})).toBeFocused();
   await expect(page.locator('#agent-settings')).toBeHidden();
   expect(writes).toEqual([{bot: other}]);
   await confirm.getByRole('button', {name: 'Keep agent'}).click();
