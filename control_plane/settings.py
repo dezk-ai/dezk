@@ -199,14 +199,17 @@ LOGIN_REDIRECT_URL = '/'
 SESSION_COOKIE_SECURE = True
 # ADR 0098 session limits. Both limits are optional and off by default; when
 # set, the middleware and the renewal publisher enforce them. An operator may
-# set a ceiling between 30 seconds and the maximum; values outside that range
-# or unset leave the limit off.
+# set a ceiling with these variables (clamped to [30, maximum]; malformed
+# non-empty values fail closed to maximum). Unset or empty leaves no ceiling.
 def _ceiling(name, maximum):
-    try:
-        value = int(os.environ.get(name, ''))
-    except ValueError:
+    raw = os.environ.get(name, '').strip()
+    if not raw:
         return None
-    return value if 30 <= value <= maximum else None
+    try:
+        value = int(raw)
+    except ValueError:
+        return maximum
+    return max(30, min(value, maximum))
 
 
 # The platform ceilings of a sign-in session. None means no ceiling (off).

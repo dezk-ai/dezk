@@ -53,4 +53,7 @@ export function startActivity(csrf: string, target: Window = window, every = INT
 
 const marker = typeof document === 'undefined' ? null
   : document.querySelector('meta[name="platform-activity"]') as HTMLMetaElement | null;
-if (marker?.content) startActivity(marker.content, window, interval(Number(marker.dataset.idleSeconds)));
+if (marker?.content) {
+  const idleSeconds = marker.dataset.idleSeconds ? Number(marker.dataset.idleSeconds) : NaN;
+  startActivity(marker.content, window, interval(idleSeconds));
+}

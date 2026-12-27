@@ -401,7 +401,6 @@ class KnownMembersAtStartTests(_DjangoTestCase):
 class FixtureLoginSessionTests(_DjangoTestCase):
     def test_normal_login_stamps_allow_enrollment_and_expire_normally(self):
         from datetime import timedelta
-        from django.conf import settings
         from django.contrib.sessions.models import Session
         from django.test import override_settings
         from django.utils import timezone
