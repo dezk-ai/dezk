@@ -2832,6 +2832,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   html[data-rail-split] #app.split:not(.popout) .mobile-navigation-control { display: none; }
   html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail { padding-left: 47px; overflow: hidden; background: var(--bg); }
   html:is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout]) #app:not(.popout) > .rail > :not(.rail-strip, #rail-menu) {
+    min-width: 260px;
     opacity: 0; visibility: hidden; pointer-events: none;
     transition: opacity 150ms ease, visibility 0s linear 200ms;
   }
