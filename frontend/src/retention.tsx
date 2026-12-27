@@ -1,7 +1,7 @@
 /* ADR 0147 slice 4: the company's conversation retention period, in the Security
  * tab for security administrators. The server checks the role and every bound;
  * this page only offers them. */
-import {useContext, useEffect, useState, type FormEvent} from 'react';
+import {useContext, useEffect, useRef, useState, type FormEvent} from 'react';
 import {ReasonAction} from './reason-action';
 import {SectionFeedbackContext} from './section-feedback';
 // docs/editions.md: an extension may replace the notes (`text`) and add cards after the period (`retention.card`).
@@ -33,7 +33,11 @@ export function Retention({csrf}: {csrf: string}) {
   const [notice, setNotice] = useState('');
   // In a Security section, save feedback shows in the section's sticky header.
   const section = useContext(SectionFeedbackContext);
+  const periodForm = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (data && periodForm.current) section?.baseline(periodForm.current);
+  }, [data?.revision, data?.conversation_days, section]);
   useEffect(() => {
     let live = true;
     fetch(API, {credentials: 'same-origin', cache: 'no-store'}).then(async response => {
@@ -79,8 +83,8 @@ export function Retention({csrf}: {csrf: string}) {
         ? 'No company period is set; conversations follow the platform default.'
         : <>Conversations are kept for <strong>{period(data.conversation_days)}</strong>.</>}
         {data.changed_by && <span className="muted"> Set by {data.changed_by} on {new Date(data.changed_at!).toLocaleDateString()}.</span>}</p>
-      <form className="security-row-form retention-form" onSubmit={savePeriod}>
-        <label>Days to keep conversations <input name="days" type="number" required min={data.minimum_days} max={data.maximum_days}
+      <form ref={periodForm} className="security-row-form retention-form" onSubmit={savePeriod}>
+        <label>Days to keep conversations <input key={data.revision ?? 'initial'} name="days" type="number" required min={data.minimum_days} max={data.maximum_days}
           step={1} list="retention-presets" defaultValue={data.conversation_days ?? data.minimum_days}/></label>
         <datalist id="retention-presets">{PRESETS.filter(([value]) => value <= data.maximum_days)
           .map(([value, label]) => <option key={value} value={value}>{label}</option>)}</datalist>

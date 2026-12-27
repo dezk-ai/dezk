@@ -372,6 +372,11 @@ const ceiling={revision:1,allowed_models:null,allowed_origins:null,can_manage:tr
 
 test('a retention save reports in the sticky section header, and an edited period holds Back',async({page})=>{
   await sections(page,{retention:kept});
+  await page.route('https://security.test/company/retention/api/',route=>{
+    if(route.request().method()!=='POST') return route.fallback();
+    const body=route.request().postDataJSON() as {conversation_days:number};
+    return route.fulfill({json:{...kept,revision:2,conversation_days:body.conversation_days}});
+  });
   await page.locator('#security-row-retention').click();
   const head=page.locator('.security-section-head'), bar=page.locator('#security-unsaved');
   await page.getByLabel('Days to keep conversations').fill('730');
@@ -382,6 +387,8 @@ test('a retention save reports in the sticky section header, and an edited perio
   await page.getByRole('button',{name:'Save period'}).click();
   await expect(head.getByRole('status')).toHaveText('Retention period saved.');
   await expect(page.locator('#retention').getByRole('status')).toHaveCount(0);
+  await expect(page.getByLabel('Days to keep conversations')).toHaveValue('730');
+  await expect(page.locator('#retention-period-reason')).toHaveValue('');
   // A refused save reports there too.
   await page.route('https://security.test/company/retention/api/',route=>route.request().method()==='POST'
     ?route.fulfill({status:400,json:{error:'The period is outside your plan.'}}):route.fallback());

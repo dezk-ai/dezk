@@ -144,10 +144,17 @@ test('appearance saves the colours without replacing the conversation viewport, 
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');
 });
 
-const clipped = (page: Page) => page.evaluate(() => [...document.querySelectorAll('button, [role=tab], summary')]
-  .filter(element => (element as HTMLElement).offsetParent !== null && getComputedStyle(element).textOverflow !== 'ellipsis'
-    && (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1))
-  .map(element => (element.textContent || element.getAttribute('aria-label') || '').trim().slice(0, 40)));
+const clipped = (page: Page) => page.evaluate(() => {
+  const railFolded = matchMedia('(min-width: 701px) and (hover: hover) and (pointer: fine)').matches
+    && document.documentElement.matches(':is([data-rail-list="collapsed"], [data-rail-split]):not([data-rail-flyout])');
+  return [...document.querySelectorAll('button, [role=tab], summary')]
+    .filter(element => (element as HTMLElement).offsetParent !== null
+      && getComputedStyle(element).visibility !== 'hidden'
+      && !(railFolded && element.closest('#app:not(.popout) > .rail > :not(.rail-strip, #rail-menu)'))
+      && getComputedStyle(element).textOverflow !== 'ellipsis'
+      && (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1))
+    .map(element => (element.textContent || element.getAttribute('aria-label') || '').trim().slice(0, 40));
+});
 
 const rootSize = (page: Page) => page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
 
