@@ -216,8 +216,8 @@ def _ceiling(name, maximum):
 SIGN_IN_IDLE_CEILING = _ceiling('DEZK_SIGN_IN_IDLE_SECONDS', 48 * 60 * 60)
 SIGN_IN_ABSOLUTE_CEILING = _ceiling('DEZK_SIGN_IN_ABSOLUTE_SECONDS', 30 * 24 * 60 * 60)
 # The limits of a company that chose none, within the ceilings (None = off).
-SIGN_IN_IDLE_SECONDS = SIGN_IN_IDLE_CEILING
-SIGN_IN_ABSOLUTE_SECONDS = SIGN_IN_ABSOLUTE_CEILING
+SIGN_IN_IDLE_SECONDS = None if SIGN_IN_IDLE_CEILING is None else min(8 * 60 * 60, SIGN_IN_IDLE_CEILING)
+SIGN_IN_ABSOLUTE_SECONDS = None if SIGN_IN_ABSOLUTE_CEILING is None else min(7 * 24 * 60 * 60, SIGN_IN_ABSOLUTE_CEILING)
 SESSION_COOKIE_AGE = SIGN_IN_ABSOLUTE_CEILING or 30 * 24 * 60 * 60
 # Database sessions that keep a membership index (tenancy/session_store.py).
 SESSION_ENGINE = 'tenancy.session_store'
