@@ -213,18 +213,16 @@ class RenewalTests(PublisherFixture, TestCase):
         self.assertEqual(node_authority.current_node_authority(self.binding), before)
 
     def test_a_natural_login_limit_is_not_extended(self):
-        from django.test import override_settings
         row = DesktopEligibility.objects.filter(schedule=None).order_by('user__username', 'pk').first()
         limit = self.clock[0] + timedelta(seconds=3)
         DesktopEligibility.objects.filter(pk=row.pk).update(absolute_login_expiry=limit)
-        with override_settings(SIGN_IN_ABSOLUTE_CEILING=7 * 86400):
-            self.refresh()
-            row.refresh_from_db()
-            self.assertLessEqual(row.valid_until, limit)
-            self.advance(3)
-            self.refresh()
-            row.refresh_from_db()
-            self.assertIsNotNone(row.revoked_at)
+        self.refresh()
+        row.refresh_from_db()
+        self.assertLessEqual(row.valid_until, limit)
+        self.advance(3)
+        self.refresh()
+        row.refresh_from_db()
+        self.assertIsNotNone(row.revoked_at)
 
 
 class DueSelectionTests(PublisherFixture, TestCase):

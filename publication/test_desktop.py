@@ -214,18 +214,17 @@ class DesktopPublicationTests(TestCase):
 
     def test_idle_or_over_age_login_stops_renewing_edge_authority(self):
         # ADR 0098: the publisher reads the login's own idle and age stamps.
+        from django.conf import settings
         from django.contrib.sessions.models import Session
-        from django.test import override_settings
         self.issuer.publish_pending(self.organization.pk)
         now = timezone.now()
         self.assertTrue(self.issuer.refresh(self.enrollment.pk, now=now))
         session = Session.objects.get(session_key=self.enrollment.session_key)
         data = session.get_decoded()
-        data['auth_seen'] = now.timestamp() - 28800 - 1
+        data['auth_seen'] = now.timestamp() - settings.SIGN_IN_IDLE_SECONDS - 1
         Session.objects.filter(pk=session.pk).update(
             session_data=Session.objects.encode(data))
-        with override_settings(SIGN_IN_IDLE_CEILING=28800):
-            self.assertFalse(self.issuer.refresh(self.enrollment.pk, now=now + timedelta(seconds=1)))
+        self.assertFalse(self.issuer.refresh(self.enrollment.pk, now=now + timedelta(seconds=1)))
         self.enrollment.refresh_from_db()
         self.assertIsNotNone(self.enrollment.revoked_at)
 
@@ -289,20 +288,24 @@ class DesktopPublicationTests(TestCase):
         self.assertEqual(self.enrollment.session_limit, down + timedelta(minutes=30))
         self.assertTrue(DesktopEligibilityPublication.objects.filter(
             eligibility=self.enrollment).latest('revision').renewal)
-        # When both limits are off and absolute_login_expiry is within LOGIN_WINDOW, refresh rolls it forward.
         later = down
-        rolling = later + timedelta(minutes=20)
-        DesktopEligibility.objects.filter(pk=self.enrollment.pk).update(absolute_login_expiry=rolling)
-        self._keep_login_active(later)
-        Session.objects.filter(session_key=self.enrollment.session_key).update(expire_date=later + timedelta(days=30))
-        self.assertTrue(self.issuer.refresh(self.enrollment.pk, now=later))
-        self.enrollment.refresh_from_db()
-        self.assertEqual(self.enrollment.absolute_login_expiry, later + timedelta(days=30))
-        # An idle login stops renewing and its window ends when an idle limit is set.
-        from django.test import override_settings
-        idle = later + timedelta(seconds=28800 + 1)
-        with override_settings(SIGN_IN_IDLE_CEILING=28800):
-            self.assertFalse(self.issuer.refresh(self.enrollment.pk, now=idle))
+        # A company that turned both limits off: near its advertised end, the login's
+        # expiry rolls forward to the session's own rolling expiry instead of ending.
+        unlimited = self.enroll()
+        session = Session.objects.get(session_key=unlimited.session_key)
+        data = session.get_decoded()
+        data['auth_limits'] = [data.get('company_membership'), None, None]
+        data['auth_seen'] = data['auth_at'] = later.timestamp()
+        Session.objects.filter(pk=session.pk).update(session_data=Session.objects.encode(data),
+                                                     expire_date=later + timedelta(days=30))
+        DesktopEligibility.objects.filter(pk=unlimited.pk).update(absolute_login_expiry=later + timedelta(minutes=20))
+        self.assertTrue(self.issuer.refresh(unlimited.pk, now=later))
+        unlimited.refresh_from_db()
+        self.assertEqual(unlimited.absolute_login_expiry, later + timedelta(days=30))
+        # An idle login stops renewing and its window ends as before.
+        from django.conf import settings
+        idle = later + timedelta(seconds=settings.SIGN_IN_IDLE_SECONDS + 1)
+        self.assertFalse(self.issuer.refresh(self.enrollment.pk, now=idle))
 
     def _keep_login_active(self, now):
         session = Session.objects.get(session_key=self.enrollment.session_key)
@@ -339,10 +342,9 @@ class DesktopPublicationTests(TestCase):
         self.assertTrue(allowed())
 
     def test_expiry_and_password_change_cannot_refresh_original_login(self):
-        from django.test import override_settings
-        idle = timezone.now() + timedelta(seconds=28800 + 1)
-        with override_settings(SIGN_IN_IDLE_CEILING=28800):
-            self.assertFalse(self.issuer.refresh(self.enrollment.pk, now=idle))
+        from django.conf import settings
+        idle = timezone.now() + timedelta(seconds=settings.SIGN_IN_IDLE_SECONDS + 1)
+        self.assertFalse(self.issuer.refresh(self.enrollment.pk, now=idle))
         enrollment = self.enroll()
         self.user.set_password('changed-synthetic-password')
         self.user.save(update_fields=('password',))

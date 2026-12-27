@@ -122,25 +122,26 @@ class Traced:
 
 class SessionBoundTests(PublisherFixture, TestCase):
     def test_a_login_session_bounds_the_fingerprint_at_its_idle_and_absolute_limits(self):
+        from django.conf import settings
         from django.contrib.sessions.models import Session
-        from django.test import override_settings
         from tenancy.sign_in import AUTH_AT, AUTH_SEEN
         rows = [{'session_data': row.session_data} for row in Session.objects.all()]
         data = Session.objects.first().get_decoded()
-        self.assertEqual(list(node_sources._session_bounds(rows[:1])), [])
-        with override_settings(SIGN_IN_IDLE_CEILING=28800, SIGN_IN_ABSOLUTE_CEILING=7 * 86400):
-            bounds = sorted(node_sources._session_bounds(rows[:1]))
-            self.assertEqual([item.timestamp() for item in bounds], sorted([
-                data[AUTH_AT] + 7 * 86400, data[AUTH_SEEN] + 28800]))
-            # The statement is compiled once and binds the company and the time; each fingerprint, the bound
-            # included, equals the one of a fresh compilation, in one query, and a missing company has none.
-            from datetime import timedelta
-            since = min(bounds) - timedelta(seconds=1)
-            for renewable in (True, False):
-                with mock.patch.dict(node_sources._STATEMENTS, {(connection.vendor, connection.alias, renewable): None}):
-                    fresh = node_sources.fingerprint(self.organization.pk, since=since, renewable_bounds=renewable)
-                self.assertIsNotNone(node_sources._statement(renewable))
-                with self.assertNumQueries(1):
-                    cached = node_sources.fingerprint(str(self.organization.pk), since=since, renewable_bounds=renewable)
-                self.assertEqual((cached, cached.bound), (fresh, min(bounds)))
-                self.assertIsNone(node_sources.fingerprint(uuid4(), since=since, renewable_bounds=renewable))
+        bounds = sorted(node_sources._session_bounds(rows[:1]))
+        self.assertEqual([item.timestamp() for item in bounds], sorted([
+            data[AUTH_AT] + settings.SIGN_IN_ABSOLUTE_SECONDS, data[AUTH_SEEN] + settings.SIGN_IN_IDLE_SECONDS]))
+        # A session whose company turned both limits off has no time bound.
+        off = {**data, 'auth_limits': [None, None, None]}
+        self.assertEqual(list(node_sources._session_bounds([{'session_data': Session.objects.encode(off)}])), [])
+        # The statement is compiled once and binds the company and the time; each fingerprint, the bound
+        # included, equals the one of a fresh compilation, in one query, and a missing company has none.
+        from datetime import timedelta
+        since = min(bounds) - timedelta(seconds=1)
+        for renewable in (True, False):
+            with mock.patch.dict(node_sources._STATEMENTS, {(connection.vendor, connection.alias, renewable): None}):
+                fresh = node_sources.fingerprint(self.organization.pk, since=since, renewable_bounds=renewable)
+            self.assertIsNotNone(node_sources._statement(renewable))
+            with self.assertNumQueries(1):
+                cached = node_sources.fingerprint(str(self.organization.pk), since=since, renewable_bounds=renewable)
+            self.assertEqual((cached, cached.bound), (fresh, min(bounds)))
+            self.assertIsNone(node_sources.fingerprint(uuid4(), since=since, renewable_bounds=renewable))

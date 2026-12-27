@@ -126,17 +126,23 @@ def apply_to_company(organization_id):
     return changed
 
 
+def _choices(listed, ceiling, effective):
+    """The listed choices under a ceiling ("Off" only without one), plus the value in force.
+    An operator ceiling can bound a saved or default value to one that is not listed; showing
+    it keeps the page from silently selecting another value."""
+    choices = (list(listed) if ceiling is None
+               else [value for value in listed if value is not None and value <= ceiling])
+    if effective not in choices:
+        choices.append(effective)
+    return sorted(choices, key=lambda value: -1 if value is None else value)
+
+
 def view(organization_id):
     policy = current(organization_id)
     idle, absolute = for_company(organization_id)
-    idle_choices = (list(IDLE_CHOICES) if settings.SIGN_IN_IDLE_CEILING is None
-                    else [value for value in IDLE_CHOICES if value is not None and value <= settings.SIGN_IN_IDLE_CEILING])
-    absolute_choices = (list(ABSOLUTE_CHOICES) if settings.SIGN_IN_ABSOLUTE_CEILING is None
-                        else [value for value in ABSOLUTE_CHOICES
-                              if value is not None and value <= settings.SIGN_IN_ABSOLUTE_CEILING])
     return {'revision': None if policy is None else policy.revision, 'idle_seconds': idle, 'absolute_seconds': absolute,
-            'idle_choices': idle_choices,
-            'absolute_choices': absolute_choices,
+            'idle_choices': _choices(IDLE_CHOICES, settings.SIGN_IN_IDLE_CEILING, idle),
+            'absolute_choices': _choices(ABSOLUTE_CHOICES, settings.SIGN_IN_ABSOLUTE_CEILING, absolute),
             'default': {'idle_seconds': settings.SIGN_IN_IDLE_SECONDS, 'absolute_seconds': settings.SIGN_IN_ABSOLUTE_SECONDS},
             'saved_at': '' if policy is None else policy.created_at.isoformat()}
 
@@ -149,9 +155,12 @@ def save_limits(member, *, idle_seconds, absolute_seconds, expected_revision):
     current_member = Membership.objects.select_for_update().filter(pk=member.pk).first()
     if current_member is None or not has_any_role(current_member, ADMIN_ROLES):
         raise ValidationError('Only a security administrator can change sign-in sessions.')
-    if ((idle_seconds is not None and type(idle_seconds) is not int) or idle_seconds not in IDLE_CHOICES
+    # The value in force is accepted too, so saving the page unchanged works under a ceiling.
+    in_force_idle, in_force_absolute = for_company(member.organization_id)
+    if ((idle_seconds is not None and type(idle_seconds) is not int)
+            or (idle_seconds not in IDLE_CHOICES and idle_seconds != in_force_idle)
             or (absolute_seconds is not None and type(absolute_seconds) is not int)
-            or absolute_seconds not in ABSOLUTE_CHOICES):
+            or (absolute_seconds not in ABSOLUTE_CHOICES and absolute_seconds != in_force_absolute)):
         raise ValidationError('Choose a listed inactivity limit and maximum session length.')
     if (settings.SIGN_IN_IDLE_CEILING is not None
             and (idle_seconds is None or idle_seconds > settings.SIGN_IN_IDLE_CEILING)):

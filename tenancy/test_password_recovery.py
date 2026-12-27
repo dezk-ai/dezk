@@ -276,7 +276,7 @@ class PasswordRecoveryTests(RecoveryFixture, TestCase):
                 self.member.status = Membership.Status.ACTIVE; self.member.save()
                 if change == 'duplicate': duplicate.delete()
 
-    @override_settings(SECURITY_AUDIT_SOCKET='/synthetic/audit', SECURITY_AUDIT_UID=123, SIGN_IN_IDLE_CEILING=28800)
+    @override_settings(SECURITY_AUDIT_SOCKET='/synthetic/audit', SECURITY_AUDIT_UID=123)
     def test_expired_password_session_can_still_open_recovery(self):
         self.client.force_login(self.user)
         session = self.client.session; session[AUTH_AT] = 1; session[AUTH_SEEN] = 1; session.save()
