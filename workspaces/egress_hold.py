@@ -51,7 +51,7 @@ class CallTokenRegistry:
         expected = self._tokens.get(call_id)
         if expected is None or not isinstance(token, str):
             return False
-        return hmac.compare_digest(expected, token)
+        return hmac.compare_digest(expected.encode('utf-8'), token.encode('utf-8', 'surrogatepass'))
 
     def revoke(self, call_id: str) -> bool:
         return self._tokens.pop(call_id, None) is not None
@@ -68,6 +68,12 @@ class EgressHoldQueue:
         max_held_per_call: int = DEFAULT_MAX_HELD_PER_CALL,
         on_hold: Callable[[HeldRequest], None] | None = None,
     ):
+        if hold_timeout <= 0:
+            raise ValueError(f'hold_timeout must be > 0, got {hold_timeout!r}')
+        if max_held < 1:
+            raise ValueError(f'max_held must be >= 1, got {max_held!r}')
+        if max_held_per_call < 1:
+            raise ValueError(f'max_held_per_call must be >= 1, got {max_held_per_call!r}')
         self.hold_timeout = hold_timeout
         self.max_held = max_held
         self.max_held_per_call = max_held_per_call

@@ -110,3 +110,57 @@ class EgressToolTests(TestCase):
         small = big[:8]
         self.assertLessEqual(len(self.call(self.table(FakeEgressEffect(listing=small)), 'egress.list', {}).encode()),
                              RESULT_LIMIT)
+        self._check_egress_hold()
+
+    def _check_egress_hold(self):
+        import asyncio
+        from .egress_hold import CallTokenRegistry, EgressHoldCapacityError, EgressHoldQueue
+
+        registry = CallTokenRegistry()
+        token = registry.mint('call-1')
+        self.assertTrue(registry.verify('call-1', token))
+        self.assertFalse(registry.verify('call-1', token + 'x'))
+        self.assertFalse(registry.verify('call-1', 'tökén-non-ascii'))
+        self.assertFalse(registry.verify('call-2', token))
+        self.assertTrue(registry.revoke('call-1'))
+        self.assertFalse(registry.verify('call-1', token))
+
+        for kwargs in ({'hold_timeout': 0}, {'max_held': 0}, {'max_held_per_call': 0}):
+            with self.assertRaises(ValueError):
+                EgressHoldQueue(**kwargs)
+
+        async def run_scenarios():
+            seen = []
+            queue = EgressHoldQueue(on_hold=seen.append)
+            task_allow = asyncio.create_task(queue.hold('c1', 'registry.npmjs.org', 443))
+            await asyncio.sleep(0)
+            self.assertEqual(seen[0].host, 'registry.npmjs.org')
+            self.assertTrue(queue.resolve(seen[0].hold_id, allow=True))
+            self.assertFalse(queue.resolve(seen[0].hold_id, allow=False))
+            self.assertTrue(await task_allow)
+
+            task_deny = asyncio.create_task(queue.hold('c1', 'evil.example', 443))
+            await asyncio.sleep(0)
+            self.assertTrue(queue.resolve(seen[1].hold_id, allow=False))
+            self.assertFalse(await task_deny)
+
+            timeout_q = EgressHoldQueue(hold_timeout=0.05, max_held=1)
+            self.assertFalse(await timeout_q.hold('c1', 'slow.example', 443))
+            self.assertEqual(timeout_q.pending(), ())
+
+            cap_q = EgressHoldQueue(max_held=3, max_held_per_call=2)
+            t1 = asyncio.create_task(cap_q.hold('c1', 'a.example', 443))
+            t2 = asyncio.create_task(cap_q.hold('c1', 'b.example', 443))
+            await asyncio.sleep(0)
+            with self.assertRaises(EgressHoldCapacityError):
+                await cap_q.hold('c1', 'c.example', 443)
+            t3 = asyncio.create_task(cap_q.hold('c2', 'd.example', 443))
+            await asyncio.sleep(0)
+            with self.assertRaises(EgressHoldCapacityError):
+                await cap_q.hold('c3', 'e.example', 443)
+            self.assertEqual(cap_q.revoke_call('c1'), 2)
+            self.assertEqual(await asyncio.gather(t1, t2), [False, False])
+            cap_q.resolve(cap_q.pending('c2')[0].hold_id, allow=True)
+            self.assertTrue(await t3)
+
+        asyncio.run(run_scenarios())
