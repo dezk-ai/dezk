@@ -229,7 +229,10 @@ class TurnsAndCompactionMixin:
         store it with the conversation; send the summary and the tail. A failed, canceled or refused summary
         call leaves the stored summary and the history as they were; a cancellation still ends the turn."""
         mb = _mb()
-        from ..conversation_compaction import (default_percent, plan, previous_summary, prompt, summary_checked,
+        from ..compaction_transcript import transcript_hint, write_compaction_segment
+        from ..conversation_compaction import (SUMMARY_TEXT_BYTES, assemble_user_queries_preamble,
+                                               attach_user_queries, default_percent, plan, previous_summary,
+                                               prompt, separate_prior_user_queries, summary_checked,
                                                summary_messages)
         prefix, compaction = context['prefix'], context.get('compaction')
         self.compaction_outcome = None
@@ -252,12 +255,26 @@ class TurnsAndCompactionMixin:
         if not fold:
             return prefix
         start = 2 if compaction['summary'] else 0
-        text = prompt(previous_summary(prefix['messages']) if compaction['summary'] else None,
-                      prefix['messages'][start:start + 2 * fold], context_tokens=endpoint['context_tokens'],
+        folded_messages = prefix['messages'][start:start + 2 * fold]
+        if compaction['summary']:
+            prior_queries, clean_prev = separate_prior_user_queries(previous_summary(prefix['messages']))
+        else:
+            prior_queries, clean_prev = [], None
+        text = prompt(clean_prev, folded_messages, context_tokens=endpoint['context_tokens'],
                       percent=percent, today=mb.time.strftime('%Y-%m-%d', mb.time.gmtime(self.wall())),
                       focus=command.group(1) if command is not None else None)
         try:
-            summary = summary_checked((await self._summary(channel, grant, text, canceled=canceled)).strip())
+            raw_summary = (await self._summary(channel, grant, text, canceled=canceled)).strip()
+            queries_block = assemble_user_queries_preamble(prior_queries, folded_messages)
+            combined = attach_user_queries(raw_summary, queries_block)
+            candidate = combined if len(combined.encode('utf-8')) <= SUMMARY_TEXT_BYTES else raw_summary
+            transcript_dir = getattr(self, 'compaction_transcript_dir', None)
+            if transcript_dir is not None:
+                meta = write_compaction_segment(transcript_dir, folded_messages)
+                hinted = f'{candidate}\n\n{transcript_hint(meta)}'
+                if len(hinted.encode('utf-8')) <= SUMMARY_TEXT_BYTES:
+                    candidate = hinted
+            summary = summary_checked(candidate)
             self.note_session.summary_write(grant, compaction['turns'][fold - 1], summary)
         except (mb.ProviderDenied, ValueError):
             if canceled is not None and canceled.is_set():

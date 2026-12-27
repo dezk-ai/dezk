@@ -11,8 +11,8 @@ from pathlib import Path
 import re
 import tempfile
 
-MAX_SEGMENT_BYTES = 5 * 1024 * 1024
-INDEX_FILENAME = 'INDEX.md'
+_MAX_SEGMENT_BYTES = 5 * 1024 * 1024
+_INDEX_FILENAME = 'INDEX.md'
 _SEGMENT_RE = re.compile(r'^segment_(\d{3,})\.md$')
 _KEYWORD_RE = re.compile(r'[A-Za-z0-9_./-]{4,}')
 _STOPWORDS = frozenset({
@@ -25,7 +25,7 @@ _STOPWORDS = frozenset({
 
 
 @dataclass(frozen=True)
-class SegmentMetadata:
+class _SegmentMetadata:
     segment_number: int
     filename: str
     turns: int
@@ -33,7 +33,7 @@ class SegmentMetadata:
     keywords: tuple[str, ...]
 
 
-def extract_keywords(messages: list[dict], *, limit: int = 8) -> tuple[str, ...]:
+def _extract_keywords(messages: list[dict], *, limit: int = 8) -> tuple[str, ...]:
     """Deterministically pick top paths, identifiers, and significant words."""
     counts: Counter[str] = Counter()
     for message in messages:
@@ -104,8 +104,8 @@ def _render_segment(messages: list[dict], *, segment_number: int, max_bytes: int
     return text, turn_idx
 
 
-def _update_index(directory: Path, meta: SegmentMetadata) -> None:
-    index_path = directory / INDEX_FILENAME
+def _update_index(directory: Path, meta: _SegmentMetadata) -> None:
+    index_path = directory / _INDEX_FILENAME
     row = f"| {meta.segment_number:03d} | {meta.filename} | {meta.turns} | {meta.byte_size} | {', '.join(meta.keywords)} |\n"
     header = (
         '# Compaction Transcript Index\n\n'
@@ -148,8 +148,8 @@ def write_compaction_segment(
     messages: list[dict],
     *,
     segment_number: int | None = None,
-    max_bytes: int = MAX_SEGMENT_BYTES,
-) -> SegmentMetadata:
+    max_bytes: int = _MAX_SEGMENT_BYTES,
+) -> _SegmentMetadata:
     """Persist compacted `messages` as `segment_NNN.md` and update `INDEX.md`."""
     if max_bytes < 0:
         raise ValueError(f'max_bytes must be >= 0, got {max_bytes!r}')
@@ -168,21 +168,21 @@ def write_compaction_segment(
         except OSError:
             pass
         raise
-    meta = SegmentMetadata(
+    meta = _SegmentMetadata(
         segment_number=number,
         filename=filename,
         turns=turns,
         byte_size=len(rendered.encode('utf-8')),
-        keywords=extract_keywords(messages),
+        keywords=_extract_keywords(messages),
     )
     _update_index(target_dir, meta)
     return meta
 
 
-def transcript_hint(meta: SegmentMetadata, *, root_label: str = 'compaction') -> str:
+def transcript_hint(meta: _SegmentMetadata, *, root_label: str = 'compaction') -> str:
     """Return a concise model-facing pointer to a persisted compaction segment."""
     return (
         f'Full evicted turns saved to {root_label}/{meta.filename} '
-        f'(index: {root_label}/{INDEX_FILENAME}); search with search_files '
+        f'(index: {root_label}/{_INDEX_FILENAME}); search with search_files '
         f'if you need exact earlier output.'
     )

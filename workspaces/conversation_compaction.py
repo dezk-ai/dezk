@@ -414,9 +414,8 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
     turns = (len(messages) - 1 - start) // 2
     if turns < 2:
         return 0
-    threshold = threshold_tokens(context_tokens, percent)
-    if not force and len(messages) <= MESSAGE_LIMIT and estimate_tokens(
-            {'instructions': instructions, 'messages': messages}) < threshold:
+    if not force and len(messages) <= MESSAGE_LIMIT and not over_threshold(
+            estimate_tokens({'instructions': instructions, 'messages': messages}), context_tokens, percent):
         return 0
     # At most half the threshold, so the compacted history is under it again. Hermes's 10K floor assumes
     # a window of 64K or more; with the broker's window at 224 messages a small threshold no longer stops it.

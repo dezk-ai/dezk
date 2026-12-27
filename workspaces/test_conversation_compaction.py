@@ -183,7 +183,7 @@ class PlanTests(TestCase):
     def _check_compaction_transcripts(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
-        from .compaction_transcript import INDEX_FILENAME, transcript_hint, write_compaction_segment
+        from .compaction_transcript import _INDEX_FILENAME as INDEX_FILENAME, transcript_hint, write_compaction_segment
         from .conversation_compaction import (
             USER_QUERIES_CLOSE,
             USER_QUERIES_OPEN,
