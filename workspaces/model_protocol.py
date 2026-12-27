@@ -469,6 +469,8 @@ EXACT_FLOAT_INT_LIMIT = 1 << 53
 _MAX_COERCE_DEPTH = 4
 _TRUE_TEXT = frozenset({'true', 'yes', '1'})
 _FALSE_TEXT = frozenset({'false', 'no', '0'})
+# Never wrap a bare string into a 1-element list for argv-style fields (e.g. app.run `command`).
+_NO_SCALAR_WRAP_FIELDS = frozenset({'command', 'argv', 'args'})
 
 
 def _schema_type(declared):
@@ -493,7 +495,7 @@ def _schema_type(declared):
     return None, declared
 
 
-def _coerce_value(value, declared, depth=0):
+def _coerce_value(value, declared, depth=0, field_name=None):
     if depth > _MAX_COERCE_DEPTH or not isinstance(declared, dict):
         return value
     kind, schema = _schema_type(declared)
@@ -541,7 +543,7 @@ def _coerce_value(value, declared, depth=0):
         if isinstance(value, dict) and isinstance(schema.get('properties'), dict):
             props = schema['properties']
             return {
-                key: _coerce_value(item, props[key], depth + 1) if key in props else item
+                key: _coerce_value(item, props[key], depth + 1, key) if key in props else item
                 for key, item in value.items()
             }
         return value
@@ -556,7 +558,8 @@ def _coerce_value(value, declared, depth=0):
                     return value
                 if isinstance(parsed, list):
                     value = parsed
-            elif text and not text.startswith('{') and item_schema is not None:
+            elif (text and not text.startswith('{') and item_schema is not None
+                  and field_name not in _NO_SCALAR_WRAP_FIELDS):
                 item_kind, _ = _schema_type(item_schema)
                 if item_kind == 'string':
                     return [value]
@@ -570,15 +573,15 @@ def coerced_arguments(arguments, parameters):
     """A model's arguments, with common LLM type slips coerced to match the declared schema.
 
     Handles JSON-encoded arrays/objects, numeric strings, whole-number floats within exact
-    integer range (<= 2^53), case-insensitive/numeric booleans, bare strings for string arrays,
-    nullable unions, and bounded recursive coercion for nested objects and arrays. Unrecognized
-    values are left as they came so each tool's own checks still decide; the input dict and the
-    call recorded for the model are not mutated."""
+    integer range (<= 2^53), case-insensitive/numeric booleans, bare strings for non-argv
+    string arrays, nullable unions, and bounded recursive coercion (depth <= 4) for nested
+    objects and arrays. Unrecognized values are left as they came so each tool's own checks
+    still decide; the input dict and the call recorded for the model are not mutated."""
     properties = parameters.get('properties') if isinstance(parameters, dict) else None
     if not isinstance(arguments, dict) or not isinstance(properties, dict):
         return arguments
     return {
-        name: _coerce_value(value, properties[name], 0) if name in properties else value
+        name: _coerce_value(value, properties[name], 0, name) if name in properties else value
         for name, value in arguments.items()
     }
 
