@@ -23,7 +23,7 @@ _APPLY_PATCH_HEADER = re.compile(
     re.MULTILINE,
 )
 _UNIFIED_DIFF_HEADER = re.compile(
-    r'^(?:---|\+\+\+)\s+[ab]/([^\t\r\n]+)',
+    r'^(?:---|\+\+\+)\s+(?:[ab]/)?([^\t\r\n]+)',
     re.MULTILINE,
 )
 
@@ -59,9 +59,19 @@ def _ensure_lock_dir(lock_dir: Path) -> Path:
     return lock_dir
 
 
-def path_lock_key(path: str | os.PathLike) -> str:
-    """Hash a path string using lexical normalization (no `realpath` I/O)."""
-    normalized = os.path.abspath(os.path.expanduser(str(path)))
+def path_lock_key(path: str | os.PathLike, *, base_dir: str | os.PathLike | None = None) -> str:
+    """Hash a path string resolved against `base_dir` (lexical, no `realpath` I/O).
+
+    Relative paths are resolved against `base_dir` (defaulting to `$HOME` or
+    `/run/workspace/home`) so `src/a.py`, `a/src/a.py`, and
+    `/run/workspace/home/src/a.py` share one lock key.
+    """
+    expanded = os.path.expanduser(str(path))
+    if not os.path.isabs(expanded):
+        base = str(base_dir) if base_dir is not None else os.environ.get('HOME', '/run/workspace/home')
+        normalized = os.path.normpath(os.path.join(base, expanded))
+    else:
+        normalized = os.path.normpath(expanded)
     return hashlib.sha256(normalized.encode('utf-8')).hexdigest()
 
 

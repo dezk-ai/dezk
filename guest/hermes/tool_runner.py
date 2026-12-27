@@ -14,6 +14,7 @@ These are application guards. The operating-system boundary is the per-user micr
 from contextlib import nullcontext
 import contextvars
 import importlib
+import logging
 import os
 from pathlib import Path
 import queue
@@ -32,7 +33,7 @@ except ModuleNotFoundError as exc:
 from . import turn_scope
 from .bridge import _bounded_result, over_record_bound
 from .catalog import BRIDGE_BY_NAME
-from .file_lock import FileLockTimeout, extract_mutation_paths, file_mutation_lock
+from .file_lock import FileLockError, FileLockTimeout, extract_mutation_paths, file_mutation_lock
 from .protocol import HostProtocolError, canonical_json
 from .tool_frames import (
     CONTEXT_EXPORT, MAX_CONTEXT_BYTES, build_context_exported,
@@ -165,8 +166,11 @@ class HermesTools:
             except FileLockTimeout:
                 result = canonical_json({
                     'success': False,
-                    'error': 'File is currently locked by another running turn; retry shortly.',
+                    'error': 'File is currently locked by another running task; retry shortly.',
                 }).decode()
+            except FileLockError as exc:
+                logging.getLogger(__name__).warning('Advisory file lock unavailable: %s', exc)
+                result = _dispatch_call()
         else:
             result = _dispatch_call()
         # ADR 0129 amendment (2026-12-19): a result that the turn record cannot hold whole goes to a file, as
