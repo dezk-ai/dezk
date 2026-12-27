@@ -125,11 +125,11 @@ class ModelProtocolTests(SimpleTestCase):
             'owner_only': 'true',
             'count': 3.0,
             'meta': '{"env": "dev"}',
-            'cfg': '{"retries": "3", "tags": "web", "limits": ["10", 20.0]}',
+            'cfg': '{"retries": "3", "tags": ["web"], "limits": ["10", 20.0]}',
         }
         out = coerced_arguments(raw, schema)
         self.assertEqual(out['command'], ['python3', 'app.py'])
-        self.assertEqual(out['queries'], ['browser'])
+        self.assertEqual(out['queries'], 'browser')
         self.assertEqual(out['port'], 8795)
         self.assertEqual(out['ratio'], 0.25)
         self.assertIs(out['owner_only'], True)
@@ -138,8 +138,9 @@ class ModelProtocolTests(SimpleTestCase):
         self.assertEqual(out['cfg'], {'retries': 3, 'tags': ['web'], 'limits': [10, 20]})
         self.assertEqual(raw['port'], '8795')
 
-        # Argv-style fields must not wrap bare strings into a 1-element list.
+        # Non-JSON bare strings for array fields remain untouched (strict-executor contract).
         self.assertEqual(coerced_arguments({'command': 'python3 app.py'}, schema)['command'], 'python3 app.py')
+        self.assertEqual(coerced_arguments({'queries': 'not a list'}, schema)['queries'], 'not a list')
         # Whole float guards.
         self.assertEqual(coerced_arguments({'port': '8000.00'}, schema)['port'], 8000)
         for bad in (8000.5, math.nan, math.inf, -math.inf, float(EXACT_FLOAT_INT_LIMIT + 2), True, False):
