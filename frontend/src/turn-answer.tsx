@@ -20,6 +20,8 @@ const NO_SOURCES: string[] = [];
 const WHOLE_REVEAL_MS_PER_CHAR = 3, WHOLE_REVEAL_MAX_MS = 2500;
 // The forms that the host recognizes too (workspaces/model_follow_through.py).
 const TEXT_TOOL_CALL = /(?:^|\n)[ \t]*(?:<tool_call>\s*(?:<function|\{)|<(?:[\w-]+:)?function_calls>\s*<(?:[\w-]+:)?invoke\b|<(?:[\w-]+:)?invoke name="[^"\n]+">)[\s\S]*$/i;
+// A member who names one of these tags asks about such text, so the answer shows it in full.
+const TOOL_CALL_TAG = /<tool_call>|<function[ =]|<(?:[\w-]+:)?(?:function_calls>|invoke name="[^"\n]+">)/i;
 
 /** Split streaming markdown at the last blank line outside open fences and tables so
  * earlier blocks keep their DOM nodes while only the trailing block re-parses. */
@@ -70,7 +72,7 @@ function plainParagraphNodes(text: string): DocumentFragment {
 /** `reveal`: the built-in assistants get each reply whole, not streamed; a reply that arrived
  * while the page was open types out from its start, so it does not appear all at once. `onPaint`
  * runs after each revealed step, for a page that keeps the newest text in view. */
-export const Answer = memo(function Answer({text, unverified, live = false, evidence, sources = NO_SOURCES, message = '', offset = 0, reveal = false, onPaint}: {text: string; unverified: boolean; live?: boolean; evidence?: CitationDetails; sources?: string[]; message?: string; offset?: number; reveal?: boolean; onPaint?: () => void}) {
+export const Answer = memo(function Answer({text, unverified, live = false, evidence, sources = NO_SOURCES, message = '', offset = 0, reveal = false, asked = '', onPaint}: {text: string; unverified: boolean; live?: boolean; evidence?: CitationDetails; sources?: string[]; message?: string; offset?: number; reveal?: boolean; asked?: string; onPaint?: () => void}) {
   const ref = useRef<HTMLDivElement>(null);
   // Text already on the page when it mounts is shown at once; only what a
   // live turn adds afterwards is revealed, and the rest of it after the turn ends.
@@ -85,7 +87,7 @@ export const Answer = memo(function Answer({text, unverified, live = false, evid
     const paint = (value: string) => {
       const container = ref.current!;
       // A tool call the model wrote as text ran nothing; the answer stops before it.
-      const clean = value.replace(TEXT_TOOL_CALL, '');
+      const clean = TOOL_CALL_TAG.test(asked) ? value : value.replace(TEXT_TOOL_CALL, '');
       if (live && !evidence?.references?.length) {
         const [settled, tail] = splitSettledBlocks(clean);
         if (settled) {
@@ -157,6 +159,6 @@ export const Answer = memo(function Answer({text, unverified, live = false, evid
     };
     frame = requestAnimationFrame(step);
     return () => { cancelAnimationFrame(frame); clearTimeout(finish); };
-  }, [text, unverified, live, evidence, sources, message, offset]);
+  }, [text, asked, unverified, live, evidence, sources, message, offset]);
   return <div ref={ref} className={'chat-answer' + (unverified ? ' unverified' : '')}/>;
 });

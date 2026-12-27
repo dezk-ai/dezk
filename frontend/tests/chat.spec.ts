@@ -1694,6 +1694,15 @@ test('text written before the bot used its tools is kept apart from the answer',
     }, written);
     await expect(page.locator('.chat-answer').first()).toHaveText('GitLab says you are alice.');
   }
+  // A member who asks about such a tag gets the whole answer.
+  await page.evaluate(() => {
+    const w = window as any; w.asked = w.turns[0].text;
+    w.turns[0] = {...w.turns[0], text: 'What does <atem:invoke name="a"> mean?'}; w.view.update('one', [...w.turns], false);
+  });
+  await expect(page.locator('.chat-answer').first()).toContainText('<atem:invoke name="catalog_skills">');
+  await page.evaluate(() => {
+    const w = window as any; w.turns[0] = {...w.turns[0], text: w.asked}; w.view.update('one', [...w.turns], false);
+  });
   await expect(page.locator('.chat-no-actions')).toHaveCount(0);
   await expect(page.locator('.chat-answer-restarted')).toHaveCount(0);
   // Owner, 2026-11-19: a reply stream broke and the agent started the answer again. The page shows
