@@ -30,6 +30,15 @@ _NOISE_PATTERNS = tuple(
 _BLANK_LINES_RE = re.compile(r'\n{3,}')
 
 
+_WRAPPER_OPEN = '<background_context>\n'
+_WRAPPER_CLOSE = '\n</background_context>'
+_ESCAPE_TAG_RE = re.compile(r'<(/?background_context\b)', re.IGNORECASE)
+
+
+def _escape_wrapper_tags(text: str) -> str:
+    return _ESCAPE_TAG_RE.sub(r'&lt;\1', text)
+
+
 def strip_noise_tags(text: str) -> str:
     """Remove host/runtime XML noise blocks and collapse excessive blank lines."""
     if not isinstance(text, str) or not text:
@@ -79,7 +88,7 @@ def _summarize_turn(turn_index: int, turn: list[dict]) -> str:
                 if isinstance(tc, dict):
                     fn = tc.get('function') if isinstance(tc.get('function'), dict) else {}
                     name = fn.get('name') or tc.get('name')
-                    if isinstance(name, str) and name:
+                    if isinstance(name, str) and name and name not in tool_names:
                         tool_names.append(name)
         elif role == 'tool':
             name = message.get('name')
@@ -94,11 +103,11 @@ def _render_verbatim_turn(turn_index: int, turn: list[dict]) -> str:
     for message in turn:
         role = message.get('role')
         if role == 'user':
-            text = strip_noise_tags(str(message.get('content') or ''))
+            text = _escape_wrapper_tags(strip_noise_tags(str(message.get('content') or '')))
             if text:
                 lines.append(f'USER: {text}')
         elif role == 'assistant':
-            text = strip_noise_tags(str(message.get('content') or ''))
+            text = _escape_wrapper_tags(strip_noise_tags(str(message.get('content') or '')))
             if text:
                 lines.append(f'ASSISTANT: {text}')
             for tc in message.get('tool_calls') or ():
@@ -108,7 +117,7 @@ def _render_verbatim_turn(turn_index: int, turn: list[dict]) -> str:
                     lines.append(f'TOOL_CALL: {name}')
         elif role == 'tool':
             name = message.get('name') or 'tool'
-            raw = strip_noise_tags(str(message.get('content') or ''))
+            raw = _escape_wrapper_tags(strip_noise_tags(str(message.get('content') or '')))
             if len(raw) > _TOOL_RESULT_STUB_CHARS:
                 raw = f'[tool output truncated: {name}, {len(raw)} chars]'
             lines.append(f'TOOL_RESULT ({name}): {raw}')
@@ -123,7 +132,8 @@ def normalize_forked_context(
 ) -> str:
     """Format parent `messages` into a bounded `<background_context>` block."""
     turns = _group_turns(messages)
-    if not turns or max_bytes <= 0:
+    overhead = len((_WRAPPER_OPEN + _WRAPPER_CLOSE).encode('utf-8'))
+    if not turns or max_bytes < overhead:
         return ''
     split = max(0, len(turns) - max(0, max_verbatim_turns))
     older_turns = turns[:split]
@@ -150,11 +160,9 @@ def normalize_forked_context(
         recent_blocks.pop(0)
         rendered = _assemble(older_lines, recent_blocks)
     if len(rendered.encode('utf-8')) > max_bytes:
-        close = '\n</background_context>'
-        open_tag = '<background_context>\n'
-        keep = max(0, max_bytes - len((open_tag + close).encode('utf-8')))
-        inner = rendered[len(open_tag):-len(close)].encode('utf-8')[:keep].decode('utf-8', errors='ignore')
-        rendered = open_tag + inner + close
+        keep = max(0, max_bytes - overhead)
+        inner = rendered[len(_WRAPPER_OPEN):-len(_WRAPPER_CLOSE)].encode('utf-8')[:keep].decode('utf-8', errors='ignore')
+        rendered = _WRAPPER_OPEN + inner + _WRAPPER_CLOSE
     return rendered
 
 
