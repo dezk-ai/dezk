@@ -12,21 +12,21 @@ import secrets
 import time
 from uuid import uuid4
 
-DEFAULT_HOLD_TIMEOUT = 120.0
-DEFAULT_MAX_HELD = 32
-DEFAULT_MAX_HELD_PER_CALL = 4
+_DEFAULT_HOLD_TIMEOUT = 120.0
+_DEFAULT_MAX_HELD = 32
+_DEFAULT_MAX_HELD_PER_CALL = 4
 
 
-class EgressHoldError(RuntimeError):
+class _EgressHoldError(RuntimeError):
     """Base error for egress hold-and-ask queue failures."""
 
 
-class EgressHoldCapacityError(EgressHoldError):
+class EgressHoldCapacityError(_EgressHoldError):
     """Raised when global or per-call parked-request capacity is exhausted."""
 
 
 @dataclass(frozen=True)
-class HeldRequest:
+class _HeldRequest:
     hold_id: str
     call_id: str
     host: str
@@ -42,7 +42,7 @@ class CallTokenRegistry:
 
     def mint(self, call_id: str) -> str:
         if not isinstance(call_id, str) or not call_id:
-            raise EgressHoldError('call_id must be a non-empty string')
+            raise _EgressHoldError('call_id must be a non-empty string')
         token = secrets.token_urlsafe(32)
         self._tokens[call_id] = token
         return token
@@ -63,10 +63,10 @@ class EgressHoldQueue:
     def __init__(
         self,
         *,
-        hold_timeout: float = DEFAULT_HOLD_TIMEOUT,
-        max_held: int = DEFAULT_MAX_HELD,
-        max_held_per_call: int = DEFAULT_MAX_HELD_PER_CALL,
-        on_hold: Callable[[HeldRequest], None] | None = None,
+        hold_timeout: float = _DEFAULT_HOLD_TIMEOUT,
+        max_held: int = _DEFAULT_MAX_HELD,
+        max_held_per_call: int = _DEFAULT_MAX_HELD_PER_CALL,
+        on_hold: Callable[[_HeldRequest], None] | None = None,
     ):
         if hold_timeout <= 0:
             raise ValueError(f'hold_timeout must be > 0, got {hold_timeout!r}')
@@ -78,9 +78,9 @@ class EgressHoldQueue:
         self.max_held = max_held
         self.max_held_per_call = max_held_per_call
         self.on_hold = on_hold
-        self._pending: dict[str, tuple[HeldRequest, asyncio.Future[bool]]] = {}
+        self._pending: dict[str, tuple[_HeldRequest, asyncio.Future[bool]]] = {}
 
-    def pending(self, call_id: str | None = None) -> tuple[HeldRequest, ...]:
+    def pending(self, call_id: str | None = None) -> tuple[_HeldRequest, ...]:
         items = [entry[0] for entry in self._pending.values()]
         if call_id is not None:
             items = [item for item in items if item.call_id == call_id]
@@ -102,7 +102,7 @@ class EgressHoldQueue:
                 f'Per-call egress hold capacity reached ({self.max_held_per_call}) for {call_id}'
             )
         hold_id = str(uuid4())
-        req = HeldRequest(hold_id=hold_id, call_id=call_id, host=host, port=port, created_at=time.monotonic())
+        req = _HeldRequest(hold_id=hold_id, call_id=call_id, host=host, port=port, created_at=time.monotonic())
         loop = asyncio.get_running_loop()
         future: asyncio.Future[bool] = loop.create_future()
         self._pending[hold_id] = (req, future)

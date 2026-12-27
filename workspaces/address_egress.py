@@ -16,6 +16,7 @@ import threading
 import time
 from uuid import UUID, uuid4
 
+from .egress_hold import CallTokenRegistry, EgressHoldCapacityError, EgressHoldQueue
 from .hostname_egress_generation_policy import GenerationHostnamePolicyStore
 from .hostname_passthrough import relay_stream
 from .hostname_policy import decide, decide_address
@@ -191,7 +192,9 @@ class GenerationAddressGateway:
 
     def __init__(self, configuration, *, connection_factory=socket.create_connection,
                  clock=time.time, audit_capacity=4096,
-                 host_addresses=host_interface_addresses, records_factory=None, shared=None):
+                 host_addresses=host_interface_addresses, records_factory=None, shared=None,
+                 hold_queue: EgressHoldQueue | None = None,
+                 token_registry: CallTokenRegistry | None = None):
         if (not isinstance(configuration, dict)
                 or set(configuration) - OPTIONAL_CONFIGURATION_FIELDS != CONFIGURATION_FIELDS
                 or ('observation_profile_fd' in configuration and
@@ -201,6 +204,8 @@ class GenerationAddressGateway:
                 or not callable(connection_factory) or not callable(clock)
                 or not callable(host_addresses)):
             raise AddressEgressError("Invalid direct-address gateway configuration.")
+        self.hold_queue = hold_queue
+        self.token_registry = token_registry
         self._select(records_factory, shared)
         # `shared` is this child's DNS authority, opened on the same three store paths; the
         # gateway uses its policy, binding and window stores and the authority closes them.
@@ -244,6 +249,17 @@ class GenerationAddressGateway:
         except BaseException:
             self.close()
             raise
+
+    def revoke_call(self, call_id: str) -> int:
+        """Revoke any per-call egress token and cancel parked holds for `call_id`."""
+        if self.token_registry is not None:
+            self.token_registry.revoke(call_id)
+        if self.hold_queue is None:
+            return 0
+        try:
+            return self.hold_queue.revoke_call(call_id)
+        except EgressHoldCapacityError:
+            return 0
 
     def _select(self, records_factory, shared):
         """This child's selected hostname records (issue 461); a subclass can select another source of its stores."""
