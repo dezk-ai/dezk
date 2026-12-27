@@ -93,6 +93,78 @@ class ModelProtocolTests(SimpleTestCase):
         for invalid in ([], {"value": math.nan}, {"value": "\ud800"}):
             with self.subTest(invalid=invalid), self.assertRaises(ProviderDenied):
                 encode_context(invalid)
+        self._check_lenient_coercion()
+
+    def _check_lenient_coercion(self):
+        from .model_protocol import EXACT_FLOAT_INT_LIMIT, coerced_arguments
+
+        schema = {
+            'properties': {
+                'command': {'type': 'array', 'items': {'type': 'string'}},
+                'queries': {'type': 'array', 'items': {'type': 'string'}},
+                'port': {'type': ['integer', 'null']},
+                'ratio': {'type': 'number'},
+                'owner_only': {'anyOf': [{'type': 'boolean'}, {'type': 'null'}]},
+                'count': {'oneOf': [{'type': 'null'}, {'type': 'integer'}]},
+                'meta': {'type': 'object'},
+                'cfg': {
+                    'type': 'object',
+                    'properties': {
+                        'retries': {'type': 'integer'},
+                        'tags': {'type': 'array', 'items': {'type': 'string'}},
+                        'limits': {'type': 'array', 'items': {'type': 'integer'}},
+                    },
+                },
+            }
+        }
+        raw = {
+            'command': '["python3", "app.py"]',
+            'queries': 'browser',
+            'port': '8795',
+            'ratio': '0.25',
+            'owner_only': 'true',
+            'count': 3.0,
+            'meta': '{"env": "dev"}',
+            'cfg': '{"retries": "3", "tags": ["web"], "limits": ["10", 20.0]}',
+        }
+        out = coerced_arguments(raw, schema)
+        self.assertEqual(out['command'], ['python3', 'app.py'])
+        self.assertEqual(out['queries'], 'browser')
+        self.assertEqual(out['port'], 8795)
+        self.assertEqual(out['ratio'], 0.25)
+        self.assertIs(out['owner_only'], True)
+        self.assertEqual(out['count'], 3)
+        self.assertEqual(out['meta'], {'env': 'dev'})
+        self.assertEqual(out['cfg'], {'retries': 3, 'tags': ['web'], 'limits': [10, 20]})
+        self.assertEqual(raw['port'], '8795')
+
+        # Non-JSON bare strings for array fields remain untouched (strict-executor contract).
+        self.assertEqual(coerced_arguments({'command': 'python3 app.py'}, schema)['command'], 'python3 app.py')
+        self.assertEqual(coerced_arguments({'queries': 'not a list'}, schema)['queries'], 'not a list')
+        # Whole float guards.
+        self.assertEqual(coerced_arguments({'port': '8000.00'}, schema)['port'], 8000)
+        for bad in (8000.5, math.nan, math.inf, -math.inf, float(EXACT_FLOAT_INT_LIMIT + 2), True, False):
+            res = coerced_arguments({'port': bad}, schema)['port']
+            if isinstance(bad, float) and math.isnan(bad):
+                self.assertTrue(math.isnan(res))
+            else:
+                self.assertIs(res, bad)
+        # Lenient booleans.
+        for truthy in ('True', ' true ', 'yes', 'YES', '1', 1):
+            self.assertIs(coerced_arguments({'owner_only': truthy}, schema)['owner_only'], True)
+        for falsy in ('FALSE', ' false ', 'no', 'NO', '0', 0):
+            self.assertIs(coerced_arguments({'owner_only': falsy}, schema)['owner_only'], False)
+        for untouched in ('maybe', '', 2, -1, None):
+            self.assertIs(coerced_arguments({'owner_only': untouched}, schema)['owner_only'], untouched)
+        # Depth bound (> 4).
+        deep_schema, deep_val = {'type': 'integer'}, '99'
+        for _ in range(6):
+            deep_schema = {'type': 'object', 'properties': {'n': deep_schema}}
+            deep_val = {'n': deep_val}
+        leaf = coerced_arguments({'n': deep_val['n']}, {'properties': {'n': deep_schema['properties']['n']}})['n']
+        for _ in range(5):
+            leaf = leaf['n']
+        self.assertEqual(leaf, '99')
 
     def test_round_and_aggregate_limits_are_explicit(self):
         for round_number in (0, 101, True):
