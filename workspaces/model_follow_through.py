@@ -17,11 +17,13 @@ _TEXT_TOOL_CALL = re.compile(
     r'^[ \t]*(?:```\w*\s*)?(?:<tool_call>\s*(?:<function|\{)|<function[ =]'
     r'|<(?:[\w-]+:)?function_calls>\s*<(?:[\w-]+:)?invoke\b|<(?:[\w-]+:)?invoke name="[^"\n]+">)', re.I | re.M)
 
+# A member who names one of these tags, also in the middle of a sentence, asks about such text.
+_TOOL_CALL_TAG = re.compile(r'<tool_call>|<(?:[\w-]+:)?(?:function_calls>|invoke name=")', re.I)
+
 
 def tool_call_as_text(answer, user_text):
     """Whether a line of the answer starts a tool call written out, unless the member asked about such text."""
-    return (bool(_TEXT_TOOL_CALL.search(answer)) and '<tool_call>' not in user_text
-            and not _TEXT_TOOL_CALL.search(user_text))
+    return bool(_TEXT_TOOL_CALL.search(answer)) and not _TOOL_CALL_TAG.search(user_text)
 
 
 class RepeatedProse:
