@@ -138,6 +138,61 @@ class HermesWorkspaceNotesTests(TestCase):
                 self.assertEqual(memory, {"memory_enabled": own_note, "user_profile_enabled": True,
                                           "write_approval": False, "memory_char_limit": NOTES_BUDGET,
                                           "user_char_limit": PROFILE_BUDGET, "nudge_interval": 0, "provider": ""})
+        self._check_memory_v2()
+
+    def _check_memory_v2(self):
+        from guest.hermes.memory_v2 import (
+            MAX_NOTE_DEFERRALS,
+            MemoryConflictError,
+            ObservationInbox,
+            TopicSummary,
+            apply_topic_splice,
+            content_sha256,
+            render_manifest,
+        )
+
+        small = [
+            TopicSummary(slug='apps', title='Apps', summary='SQLite web apps', filename='apps.md'),
+            TopicSummary(slug='auth', title='Auth', summary='SSO setup notes', filename='auth.md'),
+        ]
+        rendered = render_manifest(small, byte_budget=1024)
+        self.assertIn('**Apps** (apps.md): SQLite web apps', rendered)
+        self.assertNotIn('More topics:', rendered)
+
+        many = [TopicSummary(slug=f't{i}', title=f'Topic {i}', summary='S' * 40, filename=f'topic_{i}.md')
+                for i in range(25)]
+        capped = render_manifest(many, byte_budget=360)
+        self.assertLessEqual(len(capped.encode('utf-8')), 360)
+        self.assertIn('More topics:', capped)
+        self.assertIn('more)', capped)
+
+        root = self.home / 'memory-v2'
+        inbox = ObservationInbox(root)
+        inbox.capture('obs-1', {'note': 'prefer pytest'})
+        inbox.capture('obs-2', {'note': 'use dark theme'})
+        self.assertEqual([item['obs_id'] for item in inbox.list_pending()], ['obs-1', 'obs-2'])
+        res = inbox.defer('obs-1', 'batch_capacity', counted=False)
+        self.assertFalse(res['archived'])
+        self.assertEqual(res['deferrals'], 0)
+        for attempt in range(1, MAX_NOTE_DEFERRALS):
+            res = inbox.defer('obs-1', 'unplaceable', counted=True)
+            self.assertFalse(res['archived'])
+            self.assertEqual(res['deferrals'], attempt)
+        self.assertTrue(inbox.defer('obs-1', 'unplaceable', counted=True)['archived'])
+        self.assertTrue((inbox.archived_dir / 'obs-1.json').exists())
+        self.assertTrue(inbox.consume('obs-2'))
+        self.assertFalse(inbox.consume('obs-2'))
+
+        topic = root / 'apps.md'
+        h1 = apply_topic_splice(topic, base_hash=None, new_content='# Apps\nv1\n')
+        self.assertEqual(h1, content_sha256('# Apps\nv1\n'))
+        with self.assertRaises(MemoryConflictError):
+            apply_topic_splice(topic, base_hash=None, new_content='# Dup\n')
+        with self.assertRaises(MemoryConflictError):
+            apply_topic_splice(topic, base_hash='0' * 64, new_content='# Bad\n')
+        h2 = apply_topic_splice(topic, base_hash=h1, new_content='# Apps\nv2\n')
+        self.assertEqual(topic.read_text(encoding='utf-8'), '# Apps\nv2\n')
+        self.assertNotEqual(h1, h2)
 
     def test_no_argument_names_a_path_a_user_or_another_workspace(self):
         # The read reaches only fixed files under this guest's own HERMES_HOME.
