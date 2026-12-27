@@ -85,7 +85,7 @@ def separate_prior_user_queries(summary_text: str) -> tuple[list[str], str]:
     if end == -1:
         return [], summary_text
     block = summary_text[start + len(USER_QUERIES_OPEN):end]
-    queries = [line[2:].strip() for line in block.splitlines() if line.strip().startswith('- ')]
+    queries = [line.strip()[2:].strip() for line in block.splitlines() if line.strip().startswith('- ')]
     before = summary_text[:start].rstrip()
     after = summary_text[end + len(USER_QUERIES_CLOSE):].lstrip()
     clean = f'{before}\n\n{after}'.strip() if before and after else (before or after)
@@ -106,7 +106,7 @@ def assemble_user_queries_preamble(
     def _add(raw):
         if not isinstance(raw, str):
             return
-        compact = ' '.join(raw.split())
+        compact = ' '.join(raw.split()).replace(USER_QUERIES_OPEN, '').replace(USER_QUERIES_CLOSE, '').strip()
         if not compact:
             return
         if len(compact) > max_chars_per_query:
@@ -141,7 +141,7 @@ def attach_user_queries(summary_text: str, queries_block: str) -> str:
 def threshold_tokens(context_tokens, percent):
     """The history size that compacts: a share of the model's window, and never more than
     THRESHOLD_CAP_TOKENS (Hermes's threshold_tokens), which keeps the request under MAX_CONTEXT_BYTES."""
-    return min(max(0, context_tokens) * max(0, percent) // 100, THRESHOLD_CAP_TOKENS)
+    return min(int(max(0, context_tokens) * max(0, percent) // 100), THRESHOLD_CAP_TOKENS)
 
 
 def over_threshold(used_tokens: int, context_tokens: int, percent: int, *, headroom: int = 0) -> bool:
@@ -497,13 +497,12 @@ def prompt(previous, messages, *, context_tokens, percent, focus=None, today=Non
     # small window under the providers' estimate of two bytes a token (request_tokens).
     turns = turns_text(messages, min(SUMMARY_INPUT_BYTES, context_tokens))
     if previous:
-        _, clean_previous = separate_prior_user_queries(previous)
         text = f"""{preamble}
 
 You are updating a context compaction summary. A previous compaction produced the summary below. New conversation turns have occurred since then and need to be incorporated.
 
 PREVIOUS SUMMARY:
-{clean_previous}
+{previous}
 
 NEW TURNS TO INCORPORATE:
 {turns}

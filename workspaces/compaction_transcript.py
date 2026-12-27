@@ -94,10 +94,13 @@ def _render_segment(messages: list[dict], *, segment_number: int, max_bytes: int
     text = ''.join(parts)
     encoded = text.encode('utf-8')
     if len(encoded) > max_bytes:
-        note = '\n\n[Transcript truncated at 5 MiB cap]\n'
+        note = f'\n\n[Transcript truncated at {max_bytes} byte cap]\n'
         note_bytes = note.encode('utf-8')
-        keep = max(0, max_bytes - len(note_bytes))
-        text = encoded[:keep].decode('utf-8', errors='ignore') + note
+        if len(note_bytes) >= max_bytes:
+            text = encoded[:max(0, max_bytes)].decode('utf-8', errors='ignore')
+        else:
+            keep = max_bytes - len(note_bytes)
+            text = encoded[:keep].decode('utf-8', errors='ignore') + note
     return text, turn_idx
 
 
@@ -120,6 +123,26 @@ def _update_index(directory: Path, meta: SegmentMetadata) -> None:
     _atomic_write(index_path, updated)
 
 
+def _claim_segment_file(target_dir: Path, segment_number: int | None) -> tuple[int, str, int]:
+    """Atomically claim `segment_NNN.md` with `O_CREAT | O_EXCL` so concurrent writers never collide."""
+    if segment_number is not None:
+        if type(segment_number) is not int or segment_number < 1:
+            raise ValueError(f'segment_number must be an integer >= 1, got {segment_number!r}')
+        filename = f'segment_{segment_number:03d}.md'
+        path = target_dir / filename
+        fd = os.open(str(path), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        return segment_number, filename, fd
+    number = _next_segment_number(target_dir)
+    while True:
+        filename = f'segment_{number:03d}.md'
+        path = target_dir / filename
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            return number, filename, fd
+        except FileExistsError:
+            number += 1
+
+
 def write_compaction_segment(
     directory: Path,
     messages: list[dict],
@@ -128,12 +151,23 @@ def write_compaction_segment(
     max_bytes: int = MAX_SEGMENT_BYTES,
 ) -> SegmentMetadata:
     """Persist compacted `messages` as `segment_NNN.md` and update `INDEX.md`."""
+    if max_bytes < 0:
+        raise ValueError(f'max_bytes must be >= 0, got {max_bytes!r}')
     target_dir = Path(directory)
     target_dir.mkdir(parents=True, exist_ok=True)
-    number = _next_segment_number(target_dir) if segment_number is None else segment_number
-    filename = f'segment_{number:03d}.md'
+    number, filename, fd = _claim_segment_file(target_dir, segment_number)
     rendered, turns = _render_segment(messages, segment_number=number, max_bytes=max_bytes)
-    _atomic_write(target_dir / filename, rendered)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            handle.write(rendered)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        try:
+            os.unlink(target_dir / filename)
+        except OSError:
+            pass
+        raise
     meta = SegmentMetadata(
         segment_number=number,
         filename=filename,
