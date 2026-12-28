@@ -46,6 +46,7 @@ class RepeatedProseTests(TestCase):
             for label, sample, stops in (
                 ('summarize', 'Alpha status line.\nBeta status line.\n' * 7, False),
                 ('summarize', 'Alpha status line.\nBeta status line.\n' * 8, True),
+                ('summarize', '| Passed | OK |\n| Failed | — |\n' * 8, False),
                 ('list steps', ''.join(f'{i}. Checking status now.\n' for i in range(1, 8)), False),
                 ('list steps', ''.join(f'{i}. Checking status now.\n' for i in range(1, 9)), True),
                 ('list steps', ''.join(f'{i}. Unique step number {i}.\n' for i in range(1, 15)), False),

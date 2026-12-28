@@ -96,13 +96,17 @@ class RepeatedProse:
             self.previous = line
             if self.count >= 16:
                 return True
-            if len(self.last_two) == 2 and line == self.last_two[0] and line != self.last_two[1]:
-                self.alt_lines = self.alt_lines + 1 if self.alt_lines >= 3 else 3
-            else:
+            if line.startswith('|'):
+                self.last_two = []
                 self.alt_lines = 0
-            self.last_two = [self.last_two[-1], line] if self.last_two else [line]
-            if self.alt_lines >= 16:
-                return True
+            else:
+                if len(self.last_two) == 2 and line == self.last_two[0] and line != self.last_two[1]:
+                    self.alt_lines = self.alt_lines + 1 if self.alt_lines >= 3 else 3
+                else:
+                    self.alt_lines = 0
+                self.last_two = [self.last_two[-1], line] if self.last_two else [line]
+                if self.alt_lines >= 16:
+                    return True
             numbered = _NUMBERED_ITEM.match(line)
             body = numbered.group(1).strip() if numbered else ''
             if 8 <= len(body) <= 160 and any(c.isalpha() for c in body):
