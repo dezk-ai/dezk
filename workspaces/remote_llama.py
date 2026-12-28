@@ -26,7 +26,8 @@ from .conversations import bounded_text
 from .denials import (DiagnosticDenied, metadata_refusal, model_preflight_denied,
                       response_retry_after, retry_after_seconds)
 from .errors import ProviderDenied
-from .local_model import PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE, TextBatcher
+from .local_model import (KeptConnection, PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE,
+                          TextBatcher)
 from .model_family import resolve as resolve_family
 from .completion_policy import CORRECTION
 from .model_protocol import (MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_CONTEXT_MESSAGES, MAX_TOOL_CALLS, NAME,
@@ -724,7 +725,7 @@ def remote_llama_configuration(value, context_tokens=None):
     return dict(value)
 
 
-class RemoteLlamaTransport:
+class RemoteLlamaTransport(KeptConnection):
     retry_pre_send_connect_timeout = True
     # The observer of this transport's provider streams (local_model.StreamObserver), or None.
     stream_observer = None
@@ -741,7 +742,6 @@ class RemoteLlamaTransport:
         self.sock_read_timeout = sock_read_timeout
         self.text_batch_seconds = text_batch_seconds
         self._readers = set()
-        self._connector = None
         self._last_stream_end = None
         self.timings = []
 
@@ -757,20 +757,6 @@ class RemoteLlamaTransport:
         # Fixed stage names and clocks only; no prompts, responses, or credentials.
         self.timings.append({'stage': stage, 'at': time.time()})
         del self.timings[:-64]
-
-    def _session(self, timeout, trace=None):
-        """A session on this transport's kept connection. A transport serves one turn of one member, so
-        its rounds share a socket and no other turn does. No cookie or credential stays in it."""
-        if self._connector is None or self._connector.closed:
-            self._connector = aiohttp.TCPConnector(use_dns_cache=False)
-        return aiohttp.ClientSession(timeout=timeout, trust_env=False, connector=self._connector,
-                                     connector_owner=False, cookie_jar=aiohttp.DummyCookieJar(),
-                                     trace_configs=[] if trace is None else [trace])
-
-    async def _close_connector(self):
-        connector, self._connector = self._connector, None
-        if connector is not None:
-            await connector.close()
 
     def _headers(self):
         headers = {'Accept': 'text/event-stream'}
