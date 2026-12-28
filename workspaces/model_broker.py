@@ -92,7 +92,7 @@ from .tool_provenance import (BROWSER_TOOL_NAMES as BROWSER_TOOL_NAMES,
                               browser_page_result as browser_page_result,
                               personal_connector_call_operation as personal_connector_call_operation)
 from .model_family import Presentation
-from .model_follow_through import RepeatedProse as RepeatedProse
+from .model_follow_through import RepeatedProse as RepeatedProse, strip_text_tool_call as strip_text_tool_call
 from .model_protocol import call_observer as call_observer
 from .model_protocol import (CORRECTION_LIMITS, MODEL_CORRECTION_LIMIT, DEFAULT_ROUNDS,
                              DEFAULT_RUN_SECONDS as DEFAULT_RUN_SECONDS, DEFAULT_TURN_ROUNDS,

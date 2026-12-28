@@ -26,11 +26,50 @@ COMBINED_READ_ANSWER = (f'Calendar: Synthetic meeting. cite{CALENDAR_SOURC
 
 class RepeatedProseTests(TestCase):
     def test_repeated_prose_is_detected_across_arbitrary_stream_chunks(self):
-        from .model_follow_through import RepeatedProse
+        from .model_follow_through import RepeatedProse, strip_text_tool_call
         text = 'Next report at 5pm.\n' + 'Standing by.\n\n' * 20
         for size in (1, 7, 10000):
             detector = RepeatedProse('change the schedule to every 5 minutes')
             self.assertTrue(any(detector.feed(text[i:i + size]) for i in range(0, len(text), size)))
+
+        with self.subTest('narrowed_wording_keeps_guard_active_on_ordinary_prompts'):
+            for prompt in ('rewrite this function', 'what does the error say?',
+                           'fix the wording in README', 'translate this error message'):
+                self.assertTrue(RepeatedProse(prompt).enabled, prompt)
+            for prompt in ('Repeat this sentence twenty times', 'repeat the word hello 50 times',
+                           'say hello 20 times', 'write "I will not" 100 times', 'repeat after me: hello world',
+                           'quote verbatim from the notice', 'give me the exact wording of the error',
+                           'copy it word for word'):
+                self.assertFalse(RepeatedProse(prompt).enabled, prompt)
+
+        with self.subTest('alternating_two_line_and_numbered_list_loops'):
+            for label, sample, stops in (
+                ('summarize', 'Alpha status line.\nBeta status line.\n' * 7, False),
+                ('summarize', 'Alpha status line.\nBeta status line.\n' * 8, True),
+                ('summarize', '| Passed | OK |\n| Failed | — |\n' * 8, False),
+                ('list steps', ''.join(f'{i}. Checking status now.\n' for i in range(1, 8)), False),
+                ('list steps', ''.join(f'{i}. Checking status now.\n' for i in range(1, 9)), True),
+                ('list steps', ''.join(f'{i}. Unique step number {i}.\n' for i in range(1, 15)), False),
+            ):
+                for size in (1, 7, len(sample)):
+                    d = RepeatedProse(label)
+                    self.assertEqual(any(d.feed(sample[i:i + size]) for i in range(0, len(sample), size)), stops)
+
+        with self.subTest('strip_text_tool_call_handles_all_syntaxes_and_preserves_fences'):
+            for raw in (
+                'Summary.\n\n<tool_call>\n<function=search>\n</tool_call>',
+                'Summary.\n\n<function=search>{"q":"x"}</function>',
+                'Summary.\n\n<invoke name="search">\n</invoke>',
+                'Summary.\n\n<atem:function_calls>\n<atem:invoke name="a">\n</atem:invoke>',
+                'Summary.\n\n<tool_call>',
+            ):
+                self.assertEqual(strip_text_tool_call(raw, user_text='find info'), ('Summary.', True), raw)
+            for raw, user in (
+                ('It uses <function=search> syntax.', 'what does <function=search> do?'),
+                ('Example:\n\n```xml\n<invoke name="search">\n</invoke>\n```\n\nDone.', 'explain tool XML'),
+                ('Example:\n\n```xml\n<tool_call>\n```\n\nAfter.', 'explain tool XML'),
+            ):
+                self.assertEqual(strip_text_tool_call(raw, user_text=user), (raw, False))
 
 
 class FollowThroughTests(ModelBrokerV2Fixture):
@@ -228,6 +267,35 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         self.assertEqual((await broker.respond_v2('trusted',
             self.request(3, tools=[self.declaration()])))['outcome'], 'denied')
         self.assertEqual(len(transport.calls), 2)
+        with self.subTest('hold_final_strips_function_and_invoke_tags'):
+            from testing.model_broker_v2_fixture import ToolProfile
+            from .model_family import Presentation
+            from .model_protocol import DEFAULT_ROUNDS
+            for payload in (
+                'Here is the result.\n\n<function=search>{"q":"x"}</function>',
+                'Here is the result.\n\n<invoke name="search"><parameter name="q">x</parameter></invoke>',
+            ):
+                self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
+                self.records, self.chunks, self.delivered = [], [], []
+                self.content_outcomes, self.content_flags = [], []
+                profile = ToolProfile()
+                profile.presentation = Presentation('f', 1, max_rounds=DEFAULT_ROUNDS, final_tools=False)
+                tools = [self.declaration('terminal')]
+                call_ids = [str(uuid4()) for _ in range(DEFAULT_ROUNDS - 1)]
+                batches = [completed(tool_event(cid, 'terminal', {'command': f'echo {i}'}))
+                           for i, cid in enumerate(call_ids)]
+                batches.append(completed(text_event(payload)))
+                hold_broker = self.broker(BatchTransport(batches), profile=profile)
+                for r in range(1, DEFAULT_ROUNDS):
+                    seg = [] if r == 1 else [{
+                        'role': 'tool', 'tool_call_id': call_ids[r - 2], 'name': 'terminal', 'content': f'ok-{r}',
+                    }]
+                    await hold_broker.respond_v2('trusted', self.request(r, tools=tools, segment=seg))
+                final = await hold_broker.respond_v2('trusted', self.request(DEFAULT_ROUNDS, tools=tools, segment=[{
+                    'role': 'tool', 'tool_call_id': call_ids[-1], 'name': 'terminal', 'content': 'ok-last',
+                }]))
+                self.assertEqual(final['outcome'], 'completed')
+                self.assertEqual(''.join(text for _, text in self.chunks), 'Here is the result.')
 
 
     async def test_supplied_note_review_finishes_without_an_unrelated_calendar_read(self):
