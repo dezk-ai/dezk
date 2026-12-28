@@ -1420,14 +1420,14 @@ async function mountComposerForFiles(page: BrowserPage) {
   await page.evaluate(() => {
     const w = window as any; w.sent = [];
     w.composer = w.PlatformChatView.mountComposer(document.querySelector('#chat-form'), {
-      submit: async (text: string, files: File[]) => { w.sent.push([text, (files || []).map(file => file.name)]); return true; },
+      submit: async (text: string, files: File[]) => { w.sent.push([text, (files || []).map(file => file.name)]); w.files = files; return true; },
       create: async () => {}, error: () => {},
     });
     w.composer.setAvailability({disabled: false, canCreate: true});
   });
 }
 
-test('pasting a screenshot attaches it under its own name and pasted text still pastes', async ({page}) => {
+test('pasting a screenshot attaches it under its own name, pasted text still pastes, and text that does not fit becomes a file', async ({page}) => {
   await mountComposerForFiles(page);
   const paste = (name: string, text = '') => page.evaluate(([name, text]) => {
     const data = new DataTransfer();
@@ -1450,6 +1450,35 @@ test('pasting a screenshot attaches it under its own name and pasted text still 
     document.querySelector('#chat-text')!.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
   });
   await expect(page.locator('.composer-attachments .chip')).toHaveCount(3);
+  // A real copy and paste, so the browser applies the field's own limit.
+  const pasteText = async (text: string) => {
+    await page.evaluate(value => {
+      const source = document.body.appendChild(document.createElement('textarea'));
+      source.id = 'paste-source'; source.value = value; source.select(); document.execCommand('copy'); source.remove();
+    }, text);
+    await input.focus();
+    await page.keyboard.press('ControlOrMeta+V');
+  };
+  await pasteText('just words');
+  await expect(input).toHaveValue('just words');
+  // The limit is in bytes: 9,000 of these letters are 18,000 bytes. The end of the text is in the file.
+  const long = 'ż'.repeat(9000) + ' the end';
+  await pasteText(long);
+  await expect(input).toHaveValue('just words');
+  const chip = page.locator('.composer-attachments .chip').nth(3);
+  await expect(chip).toContainText(/^Pasted text \d{4}-\d{2}-\d{2} [\d-]+\.txt 18 KiB/);
+  await expect(page.locator('#chat-command-status')).toHaveText('The pasted text is too long for a message, so it is attached as a text file.');
+  await pasteText(long);
+  await expect(page.locator('.composer-attachments .chip')).toHaveCount(5);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).files?.at(-1).text())).toBe(long);
+  await expect(page.locator('.composer-attachments .chip')).toHaveCount(0);
+  // Without room for another file the text is refused, not cut.
+  await page.locator('#chat-attach').setInputFiles([1, 2, 3, 4, 5, 6, 7, 8].map(n => ({name: `${n}.txt`, mimeType: 'text/plain', buffer: Buffer.from('x')})));
+  await pasteText(long);
+  await expect(page.locator('#chat-command-status')).toHaveText('The pasted text is too long for a message, and a file cannot be attached now. Nothing was pasted.');
+  await expect(page.locator('.composer-attachments .chip')).toHaveCount(8);
+  await expect(input).toHaveValue('');
 });
 
 test('files dropped over the chat attach to the message, with a visible drop target', async ({page}) => {
