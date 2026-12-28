@@ -10,7 +10,7 @@ class _RetryTransportProxy:
         self._transport, self._events_fn = transport, events_fn
 
     def events(self, payload, secret):
-        return self._events_fn(payload, secret)
+        return self._events_fn(self.__dict__['_transport'], payload, secret)
 
     def __copy__(self):
         return _RetryTransportProxy(
@@ -19,7 +19,7 @@ class _RetryTransportProxy:
         )
 
     def __getattr__(self, name):
-        if name.startswith('_'):
+        if name in ('_transport', '_events_fn'):
             raise AttributeError(name)
         return getattr(self.__dict__['_transport'], name)
 
@@ -125,12 +125,12 @@ class TurnsAndCompactionMixin:
             'alignment_digest': mb.hashlib.sha256(mb.canonical_bytes(reviewed['alignment'])).hexdigest(),
             'payload_digest': mb.hashlib.sha256(mb.encode_context(payload)).hexdigest(),
         }
-        chunks, raw_events, delays = [], transport.events, (0.5, 1.5)
+        chunks, delays = [], (0.5, 1.5)
 
-        async def _events_with_retry(req_payload, req_secret):
+        async def _events_with_retry(target, req_payload, req_secret):
             attempts = 0
             while True:
-                emitted_any, stream = False, raw_events(req_payload, req_secret)
+                emitted_any, stream = False, target.events(req_payload, req_secret)
                 try:
                     async for event in stream:
                         emitted_any = True
@@ -138,7 +138,7 @@ class TurnsAndCompactionMixin:
                     return
                 except Exception as exc:
                     connect_timeout = (isinstance(exc, mb.aiohttp.ConnectionTimeoutError)
-                                       and getattr(transport, 'retry_pre_send_connect_timeout', False) is True)
+                                       and getattr(target, 'retry_pre_send_connect_timeout', False) is True)
                     if (emitted_any or attempts >= len(delays)
                             or not (mb.retryable_provider_refusal(exc) or connect_timeout)
                             or (canceled is not None and canceled.is_set())):

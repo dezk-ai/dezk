@@ -281,12 +281,15 @@ class PlanTests(TestCase):
 
             class _ScriptedTransport:
                 retry_pre_send_connect_timeout = True
+                _session = 'sess-1'
 
                 def __init__(self, fail_all=False):
                     self.calls, self.fail_all = 0, fail_all
 
                 def __copy__(self):
-                    return self
+                    clone = _ScriptedTransport(self.fail_all)
+                    clone._session = self._session
+                    return clone
 
                 async def events(self, payload, credential):
                     self.calls += 1
@@ -298,10 +301,18 @@ class PlanTests(TestCase):
                         yield ev
 
             async def _check_aux():
-                now, lean_calls = [100.0], []
+                import copy
+                now, lean_calls, seen_transports = [100.0], [], []
                 grant = {'message': str(uuid4()), 'owner': {}, 'run': str(uuid4()), 'generation': 1,
                          'bot_version': '1', 'run_deadline': 2000.0}
                 async def fake_sleep(amount): now[0] += amount
+
+                class _CopyingFakeChild(_FakeChild):
+                    def __init__(self, **kw):
+                        super().__init__(**kw)
+                        self.transport = copy.copy(kw['transport'])
+                        seen_transports.append(self.transport)
+
                 t1 = _ScriptedTransport()
                 b1, orig_events, orig_single = _StubBroker(t1, now), t1.events, _StubBroker._single_call
                 async def cap(*a, **kw):
@@ -311,14 +322,18 @@ class PlanTests(TestCase):
                 t2 = _ScriptedTransport(fail_all=True)
                 b2, orig_events2 = _StubBroker(t2, now), t2.events
                 reviewed = b2.agent_review(grant, {'instructions': 'Check.', 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []})
-                with patch('workspaces.model_broker.ModelBroker', _FakeChild), patch(
+                with patch('workspaces.model_broker.ModelBroker', _CopyingFakeChild), patch(
                         'workspaces.model_broker._CallLedger', lambda l, r: l), patch(
                         'workspaces.model_broker.asyncio.sleep', side_effect=fake_sleep):
                     summary = await b1._summary('trusted', grant, 'Turn 1 history', canceled=None)
                     out1 = await b2._single_call('trusted', grant, 'test-retry-cap-1', reviewed, canceled=None)
                     out2 = await b2._single_call('trusted', grant, 'test-retry-cap-2', reviewed, canceled=None)
-                self.assertEqual((summary, lean_calls, t1.calls, t1.events == orig_events), ('summary ok', [True], 3, True))
-                self.assertEqual((out1, out2, t2.calls, t2.events == orig_events2), (('unknown', []), ('unknown', []), 6, True))
+                self.assertEqual((summary, lean_calls, t1.calls, t1.events == orig_events), ('summary ok', [True], 0, True))
+                self.assertEqual(seen_transports[0]._transport.calls, 3)
+                self.assertEqual(seen_transports[0]._session, 'sess-1')
+                self.assertEqual((out1, out2, t2.calls, t2.events == orig_events2), (('unknown', []), ('unknown', []), 0, True))
+                self.assertEqual([tr._transport.calls for tr in seen_transports[1:]], [3, 3])
+                self.assertIsNot(seen_transports[1]._transport, seen_transports[2]._transport)
 
             asyncio.run(_check_aux())
 
