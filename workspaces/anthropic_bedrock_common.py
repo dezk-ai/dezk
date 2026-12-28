@@ -150,36 +150,21 @@ def section_label(section):
     return "other"
 
 
-def parse_tool_arguments(raw_json):
-    """Parse accumulated tool JSON object arguments or fail closed."""
-    try:
-        arguments = strict_json_loads(raw_json or "{}")
-    except (ValueError, RecursionError):
-        raise ClaudeResponseDenied("invalid-tool-call-output", field="response") from None
-    if not isinstance(arguments, dict):
-        raise ClaudeResponseDenied("invalid-tool-call-output", field="response")
-    return arguments
-
-
-def _parse_tool_arguments_or_malformed(raw_json, *, thinking):
-    """Parse tool JSON arguments; on non-thinking streams recover from malformed syntax/non-object JSON.
-
-    Duplicate keys and non-finite floats (NaN/Infinity/overflow) raise ``StrictJSONError`` /
-    ``DuplicateKeyError`` and remain strictly denied on all streams to prevent parameter smuggling.
-    """
+def parse_tool_arguments(raw_json, *, allow_malformed=False):
+    """Parse tool JSON object arguments; reject duplicate keys and non-finite floats even when recovering."""
     try:
         arguments = strict_json_loads(raw_json or "{}")
     except (DuplicateKeyError, StrictJSONError):
         raise ClaudeResponseDenied("invalid-tool-call-output", field="response") from None
     except (ValueError, RecursionError):
-        if thinking:
-            raise ClaudeResponseDenied("invalid-tool-call-output", field="response") from None
-        return None, True
+        if allow_malformed:
+            return None
+        raise ClaudeResponseDenied("invalid-tool-call-output", field="response") from None
     if not isinstance(arguments, dict):
-        if thinking:
-            raise ClaudeResponseDenied("invalid-tool-call-output", field="response")
-        return None, True
-    return arguments, False
+        if allow_malformed:
+            return None
+        raise ClaudeResponseDenied("invalid-tool-call-output", field="response")
+    return arguments
 
 
 def block_declared_tool_name(name, declared_tools, closed_tools):
@@ -522,8 +507,8 @@ class BaseClaudeStreamDecoder:
         for position, call in enumerate(calls):
             marker = "oversized" if call.get("oversized") else "truncated" if truncated else None
             if marker is None:
-                arguments, malformed = _parse_tool_arguments_or_malformed(call["arguments"], thinking=self.thinking)
-                if malformed:
+                arguments = parse_tool_arguments(call["arguments"], allow_malformed=not self.thinking)
+                if arguments is None:
                     marker = "malformed"
             if marker is not None:
                 raw = json.dumps(

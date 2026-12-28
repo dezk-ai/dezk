@@ -1207,49 +1207,37 @@ class OpenAIAPIServerSettingTests(TestCase):
         # Bedrock HTTP 408 and pre-start transient EventStream exceptions are retryable; post-start stays fatal.
         from .model_ledger import retryable_provider_refusal
         with self.assertRaises(ModelStreamSelectionDenied) as timeout_err:
-            asyncio.run(run_transport_case(408, 'application/json', [b'{"message":"timeout"}'],
-                                           {'Retry-After': '1'}))
-        self.assertEqual((timeout_err.exception.status, timeout_err.exception.retry_after), (408, 1.0))
-        self.assertTrue(retryable_provider_refusal(timeout_err.exception))
-        for exc_type, expected_status in (
-            ('serviceUnavailableException', 503),
-            ('modelStreamErrorException', 503),
-            ('internalServerException', 500),
-        ):
-            with self.subTest(bedrock_exc=exc_type):
-                fr = encode_frame([(':message-type', 'exception'), (':exception-type', exc_type)],
-                                  b'{"message":"transient"}')
-                with self.assertRaises(ModelStreamSelectionDenied) as caught:
-                    BedrockStreamDecoder('s-tr', {}, model=profile.model).feed(fr)
-                self.assertEqual(caught.exception.status, expected_status)
-                self.assertTrue(retryable_provider_refusal(caught.exception))
+            asyncio.run(run_transport_case(408, 'application/json', [b'{"message":"timeout"}'], {'Retry-After': '1'}))
+        self.assertEqual((timeout_err.exception.status, timeout_err.exception.retry_after,
+                          retryable_provider_refusal(timeout_err.exception)), (408, 1.0, True))
+        for exc_type, expected_status in (('serviceUnavailableException', 503), ('modelStreamErrorException', 503),
+                                          ('internalServerException', 500)):
+            fr = encode_frame([(':message-type', 'exception'), (':exception-type', exc_type)], b'{"message":"t"}')
+            with self.subTest(bedrock_exc=exc_type), self.assertRaises(ModelStreamSelectionDenied) as caught:
+                BedrockStreamDecoder('s-tr', {}, model=profile.model).feed(fr)
+            self.assertEqual((caught.exception.status, retryable_provider_refusal(caught.exception)),
+                             (expected_status, True))
         late_dec = BedrockStreamDecoder('s-late', {}, model=profile.model)
         late_dec.feed(ev('messageStart', {'role': 'assistant'}))
         with self.assertRaises(ProviderDenied) as late_exc:
-            late_dec.feed(encode_frame([(':message-type', 'exception'),
-                                        (':exception-type', 'serviceUnavailableException')], b'{}'))
+            late_dec.feed(encode_frame([(':message-type', 'exception'), (':exception-type', 'serviceUnavailableException')], b'{}'))
         self.assertFalse(retryable_provider_refusal(late_exc.exception))
         # Bedrock keeps full toolConfig on allow_tools=False with history, and transport still denies toolUse.
-        with self.subTest('bedrock-allow-tools-false-keeps-toolconfig-and-denies-calls'):
-            cid_br = str(uuid4())
-            br_ctx = {
-                'instructions': 'Host prompt.',
-                'tools': [TOOL],
-                'messages': [
-                    {'role': 'user', 'content': 'Search'},
-                    {'role': 'assistant', 'tool_calls': [
-                        {'id': cid_br, 'type': 'function',
-                         'function': {'name': 'connector.mail.search', 'arguments': {'query': 'hi'}}}]},
-                    {'role': 'tool', 'tool_call_id': cid_br, 'name': 'connector.mail.search', 'content': 'ok'},
-                    {'role': 'user', 'content': 'Summarize'},
-                ],
-            }
-            br_profile = BedrockProfileV2(bedrock_ep)
-            br_profile.enable_prompt_cache()
-            br_working, _, _ = br_profile.request(br_ctx, allow_tools=True)
-            br_final, _, _ = br_profile.request(br_ctx, allow_tools=False)
-            self.assertEqual(br_final['toolConfig']['tools'], br_working['toolConfig']['tools'])
-            self.assertIs(br_final['allow_tools'], False)
-            with self.assertRaises(ProviderDenied):
-                asyncio.run(run_transport_case(200, 'application/vnd.amazon.eventstream',
-                                               [disallowed_tool_stream], req_payload=br_final))
+        cid_br = str(uuid4())
+        br_ctx = {
+            'instructions': 'Host prompt.', 'tools': [TOOL],
+            'messages': [
+                {'role': 'user', 'content': 'Search'},
+                {'role': 'assistant', 'tool_calls': [{'id': cid_br, 'type': 'function', 'function': {'name': 'test_number', 'arguments': {}}}]},
+                {'role': 'tool', 'tool_call_id': cid_br, 'name': 'test_number', 'content': 'ok'},
+                {'role': 'user', 'content': 'Summarize'},
+            ],
+        }
+        br_profile = BedrockProfileV2(bedrock_ep)
+        br_profile.enable_prompt_cache()
+        br_working, _, _ = br_profile.request(br_ctx, allow_tools=True)
+        br_final, _, _ = br_profile.request(br_ctx, allow_tools=False)
+        self.assertEqual((br_final['toolConfig']['tools'], br_final['allow_tools']),
+                         (br_working['toolConfig']['tools'], False))
+        with self.assertRaises(ProviderDenied):
+            asyncio.run(run_transport_case(200, 'application/vnd.amazon.eventstream', [disallowed_tool_stream], req_payload=br_final))
