@@ -259,7 +259,7 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
           {divider && <p className="chat-time-divider num"><time dateTime={divider.iso}>{divider.text}</time></p>}
           {row.kind === 'notice' ? <NoticeRow notice={row.notice}/>
           : past.open.has(row.turn.message) ? <PastTurn turn={row.turn as ChatTurn}/>
-          : <TurnView turn={row.turn as ChatTurn} conversation={state.conversation} actions={options.actions} offline={offline} approvals={approvals.cards(row.turn.run as string | undefined, !running(row.turn as ChatTurn))} botName={state.botName} waitsBehind={!!stoppable && row.turn.state === 'queued' && row.turn !== stoppable} isLast={moment === null && row.turn.message === state.turns.at(-1)?.message}/>}
+          : <TurnView turn={row.turn as ChatTurn} conversation={state.conversation} actions={options.actions} offline={offline} approvals={approvals.cards(row.turn.run as string | undefined, !running(row.turn as ChatTurn))} botName={state.botName} waitsBehind={!!stoppable && row.turn.state === 'queued' && row.turn.outcome === 'incomplete' && row.turn !== stoppable} isLast={moment === null && row.turn.message === state.turns.at(-1)?.message}/>}
         </div>; })}
       </div>
     </div>

@@ -91,12 +91,16 @@ test('chat commands: /retry sends the failed message again, and nothing to retry
 
 test('chat commands: /stop, Stop and Escape end the running reply, and a message waiting behind it has its own Cancel', async ({page}) => {
   const cancels: unknown[] = [];
-  const running = {message: '00000000-0000-4000-8000-000000000001', cursor: 1, run: '10000000-0000-4000-8000-000000000001',
+  let running = {message: '00000000-0000-4000-8000-000000000001', cursor: 1, run: '10000000-0000-4000-8000-000000000001',
     text: 'Question 1', chunks: [], state: 'admitted', outcome: 'incomplete', actions: []};
   const waiting = {...running, message: '00000000-0000-4000-8000-000000000002', cursor: 2, run: '10000000-0000-4000-8000-000000000002',
     text: 'Question 2', state: 'queued', waiting: 'agent'};
   await start(page, {hash: '#conversation=' + conversation, chat: (action, body) => {
-    if (action === 'cancel') { cancels.push(body); return {json: {}}; }
+    if (action === 'cancel') {
+      cancels.push(body);
+      if (cancels.length === 3) running = {...running, state: 'canceling'};
+      return {json: {}};
+    }
     if (action === 'history_page') return {json: {turns: [running, waiting], next_before: null}};
   }});
   await expect(page.getByRole('button', {name: 'Stop', exact: true})).toHaveCount(1);
@@ -110,6 +114,13 @@ test('chat commands: /stop, Stop and Escape end the running reply, and a message
   await page.locator('#chat-text').blur();
   await page.keyboard.press('Escape');
   await expect.poll(() => cancels).toEqual([{run: running.run}, {run: running.run}, {run: running.run}]);
+  // Once Turn 1 is canceling, Stop disables and Escape / /stop leave Turn 2 alone.
+  await expect(page.locator('#chat-composer').getByRole('button', {name: 'Stopping…'})).toBeDisabled();
+  await page.locator('#chat-text').blur();
+  await page.keyboard.press('Escape');
+  await typeAndSend(page, '/stop');
+  await expect(page.locator('.chat-command-notice')).toHaveText('The reply is already stopping.');
+  expect(cancels).toHaveLength(3);
   // Stop leaves the waiting message, so that message has a control of its own; the running one has none.
   const cancel = page.locator('.chat-turn').getByRole('button', {name: 'Cancel message'});
   await expect(cancel).toHaveCount(1);

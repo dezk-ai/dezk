@@ -3,7 +3,7 @@ import type {Bot, mountBots} from '../bots';
 import type {mount} from '../chat-mount';
 import type {ClientError} from '../client';
 import type {mountComposer} from '../composer';
-import type {Page, PageHistory, Turn} from '../history';
+import {uuid, type Page, type PageHistory, type Turn} from '../history';
 import type {mountJobs} from '../jobs';
 import type {mountRoutines} from '../routines';
 import {parseRoute} from '../route';
@@ -117,8 +117,7 @@ export type SkillsViewHandle = ReturnType<typeof mountSkills>;
 export type BotsViewHandle = ReturnType<typeof mountBots>;
 export type ComputerStartHandle = ReturnType<typeof typingStart>;
 
-export const uuid = (value: unknown): value is string =>
-  typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+export {uuid};
 
 const SCOPE = /^[0-9a-f]{24}$/;
 

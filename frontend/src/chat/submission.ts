@@ -79,7 +79,7 @@ export function createSubmissionController(ctx: ChatContext) {
   async function stopRunning() {
     const owner = state.conversation;
     const turn = runningOf(state.lastTurns);
-    if (state.machine.stopped || !owner || !turn) return;
+    if (state.machine.stopped || !owner || !turn || turn.state === 'canceling' || state.machine.submission.stopping) return;
     state.dispatch({type: 'STOP_RUN_START'});
     try {
       await ctx.transport.request('cancel', {run: turn.run});

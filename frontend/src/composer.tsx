@@ -315,7 +315,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     const close = (event: PointerEvent) => {
       if (!(event.target as Element | null)?.closest('.promptbar-model-wrap, .promptbar-model-menu')) setModelOpen(false);
     };
-    const esc = (event: KeyboardEvent) => { if (event.key === 'Escape') { setModelOpen(false); input.current?.focus(); } };
+    const esc = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setModelOpen(false); input.current?.focus(); } };
     document.addEventListener('pointerdown', close);
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };

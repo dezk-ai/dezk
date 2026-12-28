@@ -286,8 +286,11 @@ export function registerChatCommands(ctx: ChatContext): void {
 
   setCommandHandler('stop', () => {
     const turn = runningOf(state.lastTurns);
-    if (!usable() || !turn || turn.state === 'canceling') {
+    if (!usable() || !turn) {
       throw new CommandRefused('Nothing is running in this conversation.');
+    }
+    if (turn.state === 'canceling') {
+      throw new CommandRefused('The reply is already stopping.');
     }
     document.dispatchEvent(new CustomEvent(RUN_STOP_EVENT));
     return 'Stopping the reply.';

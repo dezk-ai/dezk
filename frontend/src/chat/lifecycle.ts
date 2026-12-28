@@ -1,7 +1,7 @@
 /* Conversation lifecycle: opening, resetting, sign-out cleanup, fallback opening, and window event recovery. */
 import {clearSharedChatToken} from '../chat-token';
 import type {ClientError} from '../client';
-import {PageHistory, runningOf} from '../history';
+import {PageHistory} from '../history';
 import {forgetRunningReplies, stopReading} from '../read-aloud';
 import {formatRoute, parseRoute} from '../route';
 import {RUN_STOP_EVENT} from '../run-strip';
@@ -336,13 +336,7 @@ function bindLifecycleEvents(ctx: ChatContext): void {
 
   // /stop and Escape cancel the same turn as Stop in the composer.
   document.addEventListener(RUN_STOP_EVENT, () => {
-    const owner = state.conversation;
-    const turn = runningOf(state.lastTurns);
-    if (state.machine.stopped || !owner || !turn || turn.state === 'canceling') return;
-    void ctx.transport.request('cancel', {run: turn.run})
-      .then(() => ctx.ops.readHistory(owner))
-      .then(turns => { if (!state.machine.stopped && owner === state.conversation) ctx.ops.render(turns); })
-      .catch(exc => failure(exc.message));
+    void ctx.ops.stopRunning().catch(exc => failure(exc.message));
   });
 
   // An assistant's rail entry opens its bot, which has no row in the list.
