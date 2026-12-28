@@ -15,6 +15,7 @@ export function createRecapController(ctx: ChatContext) {
 
   /** The member came to ``owner``. After a real absence, the line says what happened since. */
   function arrive(owner: string) {
+    if (roomOpen()) { setRecapVisit(null); return false; }
     const visit = recapVisit();
     if (visit && visit.conversation !== owner) setRecapVisit(null);
     if (document.hidden) return false;
@@ -55,7 +56,7 @@ export function createRecapController(ctx: ChatContext) {
   }
 
   function bindEvents() {
-    for (const name of ['keydown', 'pointerdown', 'pointermove', 'wheel']) window.addEventListener(name, used, {passive: true});
+    for (const name of ['keydown', 'pointerdown', 'wheel']) window.addEventListener(name, used, {passive: true});
   }
   return {arrive, comeBack, show, bindEvents};
 }

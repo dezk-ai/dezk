@@ -1,4 +1,4 @@
-import {Fragment, useEffect, useId, useRef, useState, type ReactNode} from 'react';
+import {Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 // docs/editions.md (amendment of 2026-11-26): an extension adds the card and the saved approvals of a write that is not an MCP tool
 // call through the slot `approval.card` (`data.place` is card or rule). The open server lists MCP tool calls only.
@@ -150,9 +150,13 @@ export function useApprovals(conversation: string, botNames: Record<string, stri
     if (elsewhere.length === 0) setElsewhereOpen(false);
   }, [elsewhere.length]);
   const ruleBusy = pendingKey !== null || offline;
+  const waitingRuns = useMemo(
+    () => proposals.filter(p => p.conversation === conversation && p.state === 'waiting' && clock < p.expires_at * 1000).map(p => p.run),
+    [proposals, conversation, clock],
+  );
   return {
     /** The runs of this conversation with a write that waits for the member, one entry for each write. */
-    waiting: proposals.filter(p => p.conversation === conversation && p.state === 'waiting' && clock < p.expires_at * 1000).map(p => p.run),
+    waiting: waitingRuns,
     cards(run: string | undefined, ended = false) {
       // Decided cards are one line. The owner (2026-11-25): they go inside the turn's steps arrow,
       // and only a waiting card shows under the answer; it scrolls into view so the member sees what waits.

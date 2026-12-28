@@ -3,7 +3,7 @@ import {flushSync} from 'react-dom';
 import {createRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref} from 'react';
 import {useVirtualizer, observeElementRect, type Virtualizer} from '@tanstack/react-virtual';
 import {runningOf, type Turn} from './history';
-import {TurnView, running, type ChatTurn, type TurnActions} from './turn';
+import {TurnView, focusTurn, running, type ChatTurn, type TurnActions} from './turn';
 import {useApprovals} from './approvals';
 import {useServiceUnavailable} from './service-health';
 import {publishTurns} from './panes';
@@ -17,7 +17,6 @@ import {messageText} from './text';
 import {clearLocalNotices, useLocalNotices, type LocalNotice} from './command-notices';
 import {clearRecap, recapOf, useRecapState, type RecapItem} from './recap';
 import {RecapLine} from './recap-line';
-import {focusTurn} from './turn-focus';
 
 type Options = {actions: TurnActions; loadOlder: () => Promise<void>};
 type State = {conversation: string; turns: Turn[]; hasOlder: boolean; botNames: Record<string, string>; botName?: string | null; loading?: boolean};
@@ -121,8 +120,8 @@ function timeDivider(rows: Row[], index: number): {text: string; iso: string} | 
   return {text: `${dayLabel(at * 1000)} · ${timeOfDay(at * 1000)}`, iso: new Date(at * 1000).toISOString()};
 }
 
-// The height of the "Where was I" line on a phone and the space around it (appearance.css).
-const RECAP_ROOM = 56;
+// The height of the "Where was I" pill bar and the space around it (appearance.css).
+const RECAP_ROOM = 60;
 
 type ApprovalsHandle = ReturnType<typeof useApprovals>;
 type Reveal = (message: string) => boolean;
@@ -189,10 +188,10 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
     return instance.options.estimateSize(index);
   }, []);
   // ADR 0106 amendment (Proposed): the line lies over the end of the list, which gets the same room.
-  const recapState = useRecapState(), waiting = approvals.waiting.join();
+  const recapState = useRecapState();
   const recap = useMemo(() => moment === null && recapState.visit?.conversation === live.conversation
-    ? recapOf(live.turns, live.hasOlder, recapState, waiting ? waiting.split(',') : []) : null,
-    [moment, live.conversation, live.turns, live.hasOlder, recapState, waiting]);
+    ? recapOf(live.turns, live.hasOlder, recapState, approvals.waiting) : null,
+    [moment, live.conversation, live.turns, live.hasOlder, recapState, approvals.waiting]);
   const virtual = useVirtualizer({count: rows.length, getScrollElement: () => scroll.current,
     estimateSize, getItemKey: key, overscan: 4, paddingStart: START, paddingEnd: recap ? RECAP_ROOM : 0,
     initialRect, initialOffset, measureElement,
