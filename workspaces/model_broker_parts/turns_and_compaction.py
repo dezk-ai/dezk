@@ -12,8 +12,16 @@ class _RetryTransportProxy:
     def events(self, payload, secret):
         return self._events_fn(payload, secret)
 
+    def __copy__(self):
+        return _RetryTransportProxy(
+            _mb().copy.copy(self.__dict__['_transport']),
+            self.__dict__['_events_fn'],
+        )
+
     def __getattr__(self, name):
-        return getattr(self._transport, name)
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return getattr(self.__dict__['_transport'], name)
 
 
 class TurnsAndCompactionMixin:
@@ -148,11 +156,11 @@ class TurnsAndCompactionMixin:
                     while (remaining := waited_until - self.monotonic()) > 0:
                         self.check(channel, grant)
                         if canceled is not None and canceled.is_set():
-                            raise mb.ProviderDenied('Local model cancellation.')
+                            raise mb.ProviderDenied('Local model cancellation.') from None
                         await mb.asyncio.sleep(min(.1, remaining))
                     self.check(channel, grant)
                     if canceled is not None and canceled.is_set():
-                        raise mb.ProviderDenied('Local model cancellation.')
+                        raise mb.ProviderDenied('Local model cancellation.') from None
 
         # The ledger keeps one single-call row for each message. Each host-only call keys its row with its
         # own request identifier, so the cache warm-up, the summary and every ending check of a turn each have
