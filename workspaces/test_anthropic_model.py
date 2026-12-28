@@ -846,11 +846,11 @@ class AnthropicDecoderTests(TestCase):
                    {"role": "tool", "tool_call_id": bridged, "name": "tool_call", "content": "found"}]
         replayed, _, _ = thinking.request({"instructions": "fixed", "messages": history, "tools": [bridge]})
         self.assertEqual(replayed["messages"][1]["content"], provider)
-        # Non-empty thinking delta and seeded signature replace then append cleanly.
+        # Non-empty thinking and signature deltas append incrementally to seeded values.
         seeded = stream(
-            frame("content_block_start", index=0, content_block={"type": "thinking", "thinking": "seed ", "signature": "stale"}),
+            frame("content_block_start", index=0, content_block={"type": "thinking", "thinking": "seed ", "signature": "sig-0"}),
             frame("content_block_delta", index=0, delta={"type": "thinking_delta", "thinking": "step"}),
-            frame("content_block_delta", index=0, delta={"type": "signature_delta", "signature": "sig-1"}),
+            frame("content_block_delta", index=0, delta={"type": "signature_delta", "signature": "-1"}),
             frame("content_block_delta", index=0, delta={"type": "signature_delta", "signature": "-2"}),
             frame("content_block_stop", index=0),
             frame("content_block_start", index=1, content_block={"type": "tool_use", "id": "toolu_1", "name": TOOL_ALIAS, "input": {}}),
@@ -860,7 +860,7 @@ class AnthropicDecoderTests(TestCase):
         evts = dec.feed(seeded)
         dec.finish()
         self.assertEqual((evts[-1]["type"], dec.provider_blocks[0]),
-                         ("response.completed", {"type": "thinking", "thinking": "seed step", "signature": "sig-1-2"}))
+                         ("response.completed", {"type": "thinking", "thinking": "seed step", "signature": "sig-0-1-2"}))
         # An empty signature_delta on a seeded thinking block must keep the seeded signature.
         empty_sig = stream(
             frame("content_block_start", index=0, content_block={"type": "thinking", "thinking": "seed", "signature": "keep-sig"}),

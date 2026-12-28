@@ -697,7 +697,6 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
                 "type": "thinking",
                 "thinking": block["thinking"],
                 "signature": block["signature"],
-                **({"signature_seeded": True} if block["signature"] else {}),
             }
         elif not self.thinking and block.get("type") in ("thinking", "redacted_thinking"):
             # Thinking is disabled in every non-Opus request, yet Claude
@@ -762,10 +761,7 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
               and set(delta) == {"type", "signature"} and isinstance(delta["signature"], str)):
             if delta["signature"]:
                 self._charge_thinking_bytes(delta["signature"])
-                if block.pop("signature_seeded", False):
-                    block["signature"] = delta["signature"]
-                else:
-                    block["signature"] += delta["signature"]
+                block["signature"] += delta["signature"]
         elif block["type"] == "dropped":
             pass
         elif (block["type"] == "tool_use"
