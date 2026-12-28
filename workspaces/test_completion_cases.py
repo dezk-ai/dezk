@@ -129,6 +129,13 @@ CASES = (
       '```xml\n<invoke name="Check" partnerLink="shop" operation="check"/>\n```', 'complete'),
     C('tool call as text again', 'issue #877', STOCKS, '<function=search>{}</function>',
       'fail:tool_call_as_text:action-not-completed', correction_available=False),
+    # The ledger allows a correction again only after a round that called tools.
+    C('tool call as text after a corrected call', 'live run 2026-12-28', 'show me the new page',
+      'Showing it now.\n\n<invoke name="file_show">', 'correct:tool_call_as_text', prior=tool('file.undo'),
+      corrected=frozenset({'tool_call_as_text'})),
+    C('tool call as text after the default corrections', 'live run 2026-12-28', 'show me the new page',
+      'Showing it now.\n\n<invoke name="file_show">', 'fail:tool_call_as_text:action-not-completed',
+      prior=tool('file.undo'), corrected=frozenset({'tool_call_as_text'}), repeats_spent=True),
     # Qwen 3.8 in a live run, 2026-11-17, stopped on wordings the promise check misses; the backstop asks once.
     C('qwen continuing with batch', 'issue #1227', 'find 15 venues and write venues.csv', '5 confirmed. Continuing with batch 2.',
       'correct:stopped_early', prior=tool('web_search'), early=True, check_ending=True),
