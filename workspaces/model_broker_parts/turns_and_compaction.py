@@ -1,4 +1,5 @@
 """Summary/ending calls, cache warmup, compaction, delegated turns, and respond/respond_v2."""
+import sys
 
 from . import _mb
 
@@ -363,8 +364,8 @@ class TurnsAndCompactionMixin:
             facts = checked_facts(''.join(chunks), batch['messages']) if outcome == 'completed' else []
             if facts:
                 self.note_session.memory_save(grant, facts)
-        except (mb.ProviderDenied, OSError, TimeoutError):
-            pass
+        except Exception as exc:  # The member has the answer: no fault of this extra call may fail the turn.
+            print(f'memory-capture: {type(exc).__name__}', file=sys.stderr, flush=True)
         finally:
             self.last_diagnostic, self.last_failure, self.call_refusal = kept
 

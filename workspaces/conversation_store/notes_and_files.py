@@ -440,8 +440,7 @@ class NotesAndFilesMixin:
                 self._note_replace(cipher, subject, 'bot', value['bot'], ENTRY_DELIMITER.join(kept),
                                    _conv().time.time(), conversation)
             self.records.execute(Op.REMEMBERED_DELETE, (conversation, subject, message))
-        removed = len(entries) - len(kept)
-        return {'removed': removed, 'changed': len(value['facts']) - removed}
+        return {'removed': len(entries) - len(kept), 'changed': len(saved) - (len(entries) - len(kept))}
 
     def member_note_read(self, subject, scope, bot=''):
         """One note of the member, authorized as a history read, for the chat notes view."""

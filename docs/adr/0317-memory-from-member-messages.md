@@ -86,7 +86,7 @@ The members of that room would else read what the member said in a private chat.
 
 The turn that saved facts lists them under its answer, with one Undo.
 Undo removes exactly these entries.
-An entry that the agent changed since then stays, and the page says so.
+Undo leaves an entry that the agent changed or removed itself since then as it is, and the page says so.
 The model has no action for the undo.
 
 ### 6. Storage, deletion and replay

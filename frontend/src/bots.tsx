@@ -444,11 +444,12 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
   const [draftModel, setDraftModel] = useState<ModelDraft>({});
   // ADR 0317: the member's saved choice, null until it is read.
   const [memory, setMemory] = useState<boolean | null>(null), [draftMemory, setDraftMemory] = useState(false);
+  const [memoryUnread, setMemoryUnread] = useState(false);
   const remembers = !!actions.memoryCapture && !bot.kind && (!bot.tools || bot.tools.includes('memory'));
   useEffect(() => {
     let shown = true;
-    setMemory(null); setDraftMemory(false);
-    if (remembers) actions.memoryCapture!(bot.id).then(on => {if (shown) {setMemory(on); setDraftMemory(on);}}, () => undefined);
+    setMemory(null); setDraftMemory(false); setMemoryUnread(false);
+    if (remembers) actions.memoryCapture!(bot.id).then(on => {if (shown) {setMemory(on); setDraftMemory(on);}}, () => {if (shown) setMemoryUnread(true);});
     return () => {shown = false;};
   }, [bot.id, remembers]);
   // What the last save sent, until the agent list confirms it; a slow list must not show the saved draft as unsaved.
@@ -529,6 +530,7 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
       <h4 id={'bot-memory-' + bot.id}>Memory</h4>
       <label className="check"><input type="checkbox" aria-describedby={'bot-memory-about-' + bot.id} checked={draftMemory} disabled={busy || memory === null}
         onChange={event => {const on = event.currentTarget.checked; edit(() => setDraftMemory(on));}}/> Save lasting facts from what I write</label>
+      {memoryUnread && <p className="small" role="alert">This choice could not be read. Close and open this agent to try again.</p>}
       <details className="small"><summary className="muted" id={'bot-memory-about-' + bot.id}>Preferences, decisions, names and dates; you can undo each save.</summary>
         <p className="muted small">After some answers, the agent's model reads your latest messages to this agent and saves lasting facts to the agent's notes.
           It reads only your own messages, not answers, files or web pages. You see each saved fact under the answer, with Undo.

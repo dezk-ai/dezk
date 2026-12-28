@@ -814,6 +814,7 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
                 ('a tool call', True, batch, completed(tool_event(str(uuid4()))), [True], []),
                 ('a broken stream', True, batch, [{'type': 'error'}], [True], []),
                 ('a refused call', True, batch, None, [True], []),
+                ('an unknown fault', True, batch, None, [True], []),
                 ('a routed turn', True, batch, None, [], []),
                 ('little time', True, batch, None, [False], [])):
             with self.subTest(name=name):
@@ -829,10 +830,10 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
                 broker.note_session = notes = CaptureNotes(given)
                 if name == 'little time':
                     self.grant['run_deadline'] = 1030
-                if name == 'a refused call':
-                    async def refused(*args, broker=broker, **options):
+                if name in ('a refused call', 'an unknown fault'):
+                    async def refused(*args, broker=broker, name=name, **options):
                         broker.last_diagnostic = {'code': 'cost'}  # As a refusal at a spend limit.
-                        raise ProviderDenied('Refused.')
+                        raise ProviderDenied('Refused.') if name == 'a refused call' else KeyError('saved')
                     broker._single_call = refused
                 broker.turn('trusted')
                 if name == 'a routed turn':
