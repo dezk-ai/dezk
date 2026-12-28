@@ -944,7 +944,7 @@ _PLAIN_ERROR_PREFIX = re.compile(
     rf'^\s*(?:error(?:\s*\([^)]*\))?:|(?:{_NETWORK_FAILURE.pattern}|{_TOOL_FAILURE.pattern}))', re.I)
 _PLAIN_ERROR_MAX_CHARS = 500
 _SHELL_NOOP_SENTINEL = '__dezk_shell_noop_true__'
-_SHELL_TOOL_NAMES = frozenset({'terminal', 'terminal.run', 'execute_code'})
+_SHELL_TOOL_NAMES = frozenset({'terminal', 'terminal.run'})
 SHELL_NOOP_FINAL_ROUNDS = 4
 SHELL_NOOP_FINAL_NOTICE = (
     '[Host notice: the last {count} rounds only ran bare shell `true` no-ops.] '
