@@ -266,7 +266,9 @@ def window_messages(messages, limit=MESSAGE_WINDOW, step=None):
     When the current turn alone is longer than ``limit`` (a long tool-heavy
     turn), the window keeps that turn's user message and its newest steps,
     starting at a message that is not a tool result, so no result is ever
-    sent without the call it answers."""
+    sent without the call it answers. Backing up to include an owning
+    assistant call is bounded to never exceed ``limit``; when doing so would
+    exceed ``limit``, remaining orphan tool results are dropped instead."""
     if len(messages) <= limit:
         return list(messages), 0
     if step is not None:
@@ -283,8 +285,10 @@ def window_messages(messages, limit=MESSAGE_WINDOW, step=None):
     # Each call of a round is its own message, so the start can fall after the round's first call;
     # move past every result whose call is cut, until no kept result is without its call.
     # If advancing would run past the end of the transcript, back up to include the owning
-    # assistant tool_calls message (or drop any remaining orphan tool result below).
+    # assistant tool_calls message only when doing so stays within ``limit`` (otherwise drop
+    # any remaining orphan tool result below via ``seen_call_ids``).
     min_start = question + 1 if question is not None else 0
+    min_backup = max(min_start, len(messages) - limit + (question is not None))
     while True:
         cut = {call['id'] for message in messages[:start]
                for call in message.get('tool_calls') or ()
@@ -305,11 +309,11 @@ def window_messages(messages, limit=MESSAGE_WINDOW, step=None):
         owners = [
             call_owner[messages[idx].get('tool_call_id')]
             for idx in orphans
-            if call_owner.get(messages[idx].get('tool_call_id'), -1) >= min_start
+            if call_owner.get(messages[idx].get('tool_call_id'), -1) >= min_backup
         ]
         if owners:
             candidate = min(owners)
-            while True:
+            while candidate >= min_backup:
                 earlier_calls = {
                     call['id']: idx
                     for idx, message in enumerate(messages[min_start:candidate], min_start)
@@ -325,7 +329,8 @@ def window_messages(messages, limit=MESSAGE_WINDOW, step=None):
                 if not extra_owners:
                     break
                 candidate = min(extra_owners)
-            start = candidate
+            if candidate >= min_backup:
+                start = candidate
         break
     seen_call_ids = set()
     tail = []
