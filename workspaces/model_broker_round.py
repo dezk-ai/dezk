@@ -1504,12 +1504,14 @@ class _RespondV2Round:
                     self._retain_buffered(part)
             else:
                 held = ''.join(self.buffered_text)
-                if self.hold_final and mb.TOOL_CALL_TEXT in held:
-                    held = held[:held.index(mb.TOOL_CALL_TEXT)].rstrip()
-                    self.round_text = [held]
-                    mb.logging.getLogger(__name__).warning(
-                        'Final round wrote a tool call as text: round=%s limit=%s time_final=%s',
-                        self.round_number, self.round_limit, self.time_final)
+                if self.hold_final:
+                    stripped, did_strip = mb.strip_text_tool_call(held, user_text=self.user_text)
+                    if did_strip:
+                        held = stripped
+                        self.round_text = [held]
+                        mb.logging.getLogger(__name__).warning(
+                            'Final round wrote a tool call as text: round=%s limit=%s time_final=%s',
+                            self.round_number, self.round_limit, self.time_final)
                 await self._emit_buffered(held)
         self.buffered_text.clear()
         if (self.hold_final and not self.held_turn and self.outcome == 'completed' and not self.observed

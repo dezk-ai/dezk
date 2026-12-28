@@ -6,7 +6,18 @@ import re
 # The field that names the new routine in each schedule tool's result.
 ROUTINE_RESULT = {'cronjob_manage': 'job_id', 'schedule.propose': 'id'}
 
-_WORDING = re.compile(r'\b(?:say|quote|repeat|translate|rewrite|wording|phrase|sentence|dialogue)\b', re.I)
+_WORDING = re.compile(
+    r'\b(?:'
+    r'repeat\s+(?:after\s+me|this\s+(?:sentence|line|phrase|word|text)|the\s+(?:following|same|sentence|line|phrase|text)|it\s+(?:\w+\s+){0,2}times)'
+    r'|quote\s+verbatim'
+    r'|verbatim'
+    r'|word\s+for\s+word'
+    r'|exact\s+(?:wording|words|phrase|sentence|text|quote)'
+    r'|say\s+it\s+(?:\w+\s+){0,2}times'
+    r')\b',
+    re.I,
+)
+_NUMBERED_ITEM = re.compile(r'^\d+[.)]\s+(.*)$')
 
 
 # A call in a model's own tool syntax, sent as answer text: nothing ran (Qwen 3.8, 2026-11-06).
@@ -26,8 +37,24 @@ def tool_call_as_text(answer, user_text):
     return bool(_TEXT_TOOL_CALL.search(answer)) and not _TOOL_CALL_TAG.search(user_text)
 
 
+def strip_text_tool_call(text, *, user_text=''):
+    """Strip from the first text-tool-call match (or literal ``<tool_call>``).
+
+    Returns ``(stripped_text, did_strip)``. Leaves the text unchanged when the
+    user explicitly asked about tool-call syntax tags.
+    """
+    if user_text and _TOOL_CALL_TAG.search(user_text):
+        return text, False
+    match = _TEXT_TOOL_CALL.search(text)
+    if match is not None:
+        return text[:match.start()].rstrip(), True
+    if '<tool_call>' in text:
+        return text[:text.index('<tool_call>')].rstrip(), True
+    return text, False
+
+
 class RepeatedProse:
-    """Bound a degenerate run of identical prose lines, independent of delta size.
+    """Bound a degenerate run of identical prose lines, alternating pairs, or repeated numbered items.
 
     This is a streaming quality guard, not task verification.
     Quoted/repetition requests and fenced code are left to the normal output bound.
@@ -36,6 +63,16 @@ class RepeatedProse:
         self.enabled = not bool(_WORDING.search(user_text))
         self.pending = self.previous = self.fence = ''
         self.count = 0
+        self.last_two = []
+        self.alt_lines = 0
+        self.numbered_prev = ''
+        self.numbered_count = 0
+
+    def _reset_runs(self):
+        self.previous, self.count = '', 0
+        self.last_two = []
+        self.alt_lines = 0
+        self.numbered_prev, self.numbered_count = '', 0
 
     def feed(self, text):
         if not self.enabled:
@@ -47,15 +84,34 @@ class RepeatedProse:
             if line.startswith(('```', '~~~')):
                 marker = line[:3]
                 self.fence = '' if self.fence == marker else self.fence or marker
-                self.previous, self.count = '', 0
+                self._reset_runs()
                 continue
             if self.fence or not line:
                 continue
             if not 8 <= len(line) <= 160 or not any(c.isalpha() for c in line):
-                self.previous, self.count = '', 0
+                self._reset_runs()
                 continue
             self.count = self.count + 1 if line == self.previous else 1
             self.previous = line
             if self.count >= 16:
                 return True
+            if len(self.last_two) == 2 and line == self.last_two[0] and line != self.last_two[1]:
+                self.alt_lines = self.alt_lines + 1 if self.alt_lines >= 3 else 3
+            else:
+                self.alt_lines = 0
+            self.last_two = [self.last_two[-1], line] if self.last_two else [line]
+            if self.alt_lines >= 16:
+                return True
+            numbered = _NUMBERED_ITEM.match(line)
+            if numbered:
+                body = numbered.group(1).strip()
+                if 8 <= len(body) <= 160 and any(c.isalpha() for c in body):
+                    self.numbered_count = self.numbered_count + 1 if body == self.numbered_prev else 1
+                    self.numbered_prev = body
+                    if self.numbered_count >= 8:
+                        return True
+                else:
+                    self.numbered_prev, self.numbered_count = '', 0
+            else:
+                self.numbered_prev, self.numbered_count = '', 0
         return False
