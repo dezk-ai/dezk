@@ -323,11 +323,12 @@ class TurnsAndCompactionMixin:
         self._compacted, self._kept_runtime = None, (None, [])
         return await self._respond_v2(channel, request, canceled=canceled, deliver=deliver)
 
-    def _overflows(self, raw_context, options=None):
-        """ADR 0290 section 4: whether the profile's own check refuses this context as too large."""
+    def _overflows(self, raw_context, options=None, *, allow_tools=True):
+        """ADR 0290 section 4: whether the profile's own check refuses this context as too large.
+        An ``allow_tools`` entry in ``options`` takes precedence over the keyword default."""
         mb = _mb()
         try:
-            self.profile.request(mb.deepcopy(raw_context), **(options or {}))
+            self.profile.request(mb.deepcopy(raw_context), **{'allow_tools': allow_tools, **(options or {})})
         except mb.DiagnosticDenied as exc:
             return exc.diagnostic['code'] in ('model-context-limit', 'model-context-size-limit')
         except (mb.ProviderDenied, ValueError, TypeError):

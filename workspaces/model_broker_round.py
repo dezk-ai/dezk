@@ -563,21 +563,38 @@ class _RespondV2Round:
             broker._kept_runtime[1].append((len(self.turn_messages), mb.deepcopy(runtime_message)))
         self.raw_context['messages'].append(runtime_message)
 
+    def _probe_context_with_images(self, raw_context):
+        mb, broker = _mb(), self.broker
+        probed = mb.deepcopy(raw_context)
+        for enabled, attr, args in (
+            (self.context is not None, '_with_turn_images', (self.grant, self.context)),
+            (True, '_with_workspace_images', (self.grant, self.provider_records)),
+        ):
+            helper = getattr(broker, attr, None) if enabled else None
+            if callable(helper):
+                try:
+                    probed = helper(*args, probed)
+                except mb.ProviderDenied:
+                    pass  # Defer image errors to review_and_build_payload.
+        return probed
+
     def check_overflow_and_fit_context(self):
         mb = _mb()
         broker = self.broker
         self.scale_options = broker._bound_options(self.grant, self.round_number)
+        allow_tools = self.round_number != self.last_round
+        probed = self._probe_context_with_images(self.raw_context)
         if (getattr(broker, '_forced_compaction', None) != broker._turn_key(self.grant) and broker._may_compact()
                 and self.context.get('compaction') is not None
-                and broker._overflows(self.raw_context, self.scale_options)):
+                and broker._overflows(probed, self.scale_options, allow_tools=allow_tools)):
             broker._forced_compaction = broker._overflow_compaction = broker._turn_key(self.grant)
             return mb._REBUILD
         window = (getattr(broker.profile, 'endpoint', None) or {}).get('context_tokens')
         from .conversation_compaction import fitted_tool_results, request_tokens
         # Follow-up: still too large after compaction; the turn's tool results shorten until it fits. The
         # profile's own check runs only for a context of half its window or more.
-        if (type(window) is int and request_tokens(self.raw_context) >= window // 2
-                and broker._overflows(self.raw_context, self.scale_options)):
+        if (type(window) is int and request_tokens(probed) >= window // 2
+                and broker._overflows(probed, self.scale_options, allow_tools=allow_tools)):
             if len(self.unkept) < self.built:
                 # The runtime blocks of earlier rounds go first: they only keep the server's prompt cache.
                 # On dev a LOCALLLM turn at a 32,768-token window was refused at round 10 with 23 KB of them
@@ -586,9 +603,20 @@ class _RespondV2Round:
                 kept = broker._kept_runtime[1]
                 broker._kept_runtime = (broker._kept_runtime[0],
                                         kept[-1:] if kept and kept[-1][0] == len(self.turn_messages) else [])
+                probed = self._probe_context_with_images(self.raw_context)
+            orig, base = self.raw_context['messages'], probed['messages']
+
+            def _candidate(each):
+                if len(each) != len(base) or len(each) != len(orig):
+                    return self._probe_context_with_images({**self.raw_context, 'messages': each})
+                return {**probed, 'messages': [
+                    base[i] if each[i] is orig[i] else ({**each[i], 'images': base[i]['images']}
+                                                       if 'images' in base[i] and 'images' not in each[i] else each[i])
+                    for i in range(len(each))]}
+
             messages, fitted = fitted_tool_results(
-                self.raw_context['messages'],
-                lambda each: not broker._overflows({**self.raw_context, 'messages': each}, self.scale_options))
+                orig,
+                lambda each: not broker._overflows(_candidate(each), self.scale_options, allow_tools=allow_tools))
             if fitted:
                 self.raw_context['messages'] = messages
                 if type(self.round_number) is int:
