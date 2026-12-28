@@ -2791,7 +2791,8 @@ function searchResult(overrides: Record<string, unknown> = {}) {
     title: 'Offsite plan', renamed: true, at: 1_800_000_000, bot, bot_name: 'Assistant', ...overrides};
 }
 
-function searchChat(searches: any[], pages: Record<string, {results: unknown[]; cursor: string | null}> = {}) {
+const recentTurn = (n: number) => `00000000-0000-4000-8000-0000000001${n}`;
+function searchChat(searches: any[], pages: Record<string, {results: unknown[]; cursor: string | null}> = {}, recent = 1) {
   return (action: string, body: any): ChatAnswer => {
     if (action === 'conversation_search') {
       searches.push(body);
@@ -2801,7 +2802,9 @@ function searchChat(searches: any[], pages: Record<string, {results: unknown[]; 
     // Two pages of history: the match is on the older page, so the page loads it to show the turn.
     if (action === 'history_page') return {json: body.before === null
       ? {turns: [{message: '00000000-0000-4000-8000-000000000002', cursor: 2, run: '10000000-0000-4000-8000-000000000002',
-        text: 'Question 2', chunks: ['Answer 2'], state: 'completed', outcome: 'completed', actions: []}], next_before: 2}
+        text: 'Question 2', chunks: ['Answer 2'], state: 'completed', outcome: 'completed', actions: []},
+        ...Array.from({length: recent - 1}, (_, i) => i + 10).map(n => ({message: recentTurn(n), cursor: n, run: `10000000-0000-4000-8000-0000000001${n}`,
+          text: `Question ${n}`, chunks: [`Answer ${n}`], state: 'completed', outcome: 'completed', actions: []}))], next_before: 2}
       : {turns: [{message: olderTurn, cursor: 1, run: '10000000-0000-4000-8000-000000000009',
         text: 'Plan the offsite', chunks: ['The Lisbon venue holds forty people.'], state: 'completed', outcome: 'completed', actions: []}],
         next_before: null}};
@@ -2813,8 +2816,9 @@ const railSearch = (page: Page) => page.getByRole('searchbox', {name: 'Search ag
 test('conversation search: Enter in the list search shows only the server results and opens the match', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const searches: any[] = [];
-  await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches)});
-  await expect(page.getByText('Question 2', {exact: true})).toBeVisible();
+  await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches, {
+    budget: {results: [searchResult({message: recentTurn(25), turn: 25, snippet: 'Budget for March', match: [0, 6]})], cursor: null}}, 41)});
+  await expect(page.getByText('Question 49', {exact: true})).toBeVisible();
   const box = await openRailSearch(page);
   await expect(box).toHaveAccessibleDescription('Filters your agents. Press Enter to search your conversations.');
   // One character only filters the bots and sends nothing.
@@ -2834,13 +2838,23 @@ test('conversation search: Enter in the list search shows only the server result
   await expect(item.locator('mark')).toHaveText('Lisbon');
   await expect(results.getByRole('status')).toHaveText('1 match.');
   await expect(page.getByRole('button', {name: 'Search conversations for “Lisbon”'})).toHaveCount(0);
-  // The result opens the conversation at the matching turn, loading the older page it is on.
+  // The result opens the conversation at the matching turn, loading the older page it is on. The list draws only the
+  // turns near the reader, so it must bring that turn into view.
   await item.getByRole('button').click();
   const turn = page.locator(`article.chat-turn[data-message="${olderTurn}"]`);
   await expect(turn).toBeFocused();
   await expect(turn).toHaveClass(/search-hit/);
   await expect(turn).toBeInViewport();
   await expect(page.locator('#rail-search-modal')).toBeHidden();
+  // A match among the turns that are loaded already, but not drawn.
+  await openRailSearch(page);
+  await box.fill('budget');
+  await box.press('Enter');
+  const loaded = page.locator(`article.chat-turn[data-message="${recentTurn(25)}"]`);
+  await expect(loaded).toHaveCount(0);
+  await page.getByRole('region', {name: 'Conversations with “budget”'}).getByRole('listitem').getByRole('button').click();
+  await expect(loaded).toBeFocused();
+  await expect(loaded).toBeInViewport();
   // Reopen and verify Clear empties the box and the results.
   await openRailSearch(page);
   await box.fill('Lisbon');

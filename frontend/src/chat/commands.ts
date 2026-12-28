@@ -126,7 +126,10 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
       if (active && active.before !== null && typeof result.turn === 'number' && typeof oldest === 'number' && result.turn < oldest) {
         await active.older();
         if (!state.machine.stopped && owner === state.conversation && active === state.pages) ctx.ops.render(active.turns);
-      } else await sleep(100);
+      } else {
+        ctx.views.view.reveal(result.message);
+        await sleep(100);
+      }
     }
     if (owner === state.conversation) throw new SearchRefused('The conversation is open, but the matching message could not be shown.');
   });
