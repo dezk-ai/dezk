@@ -80,6 +80,9 @@ Pinned Hermes lists skills in a compact index and loads a skill with certainty o
   ADR 0270 can move at most two keyword-matched rows to the front.
 - The rows change only when an offer or a published revision changes, so the block stays in the cached prompt prefix.
 - The guidance uses the pinned Hermes wording: read a skill that is even partly relevant before the answer or action, also for a task that the model knows how to do.
+- A skill with source `computer` is the exception, because most of these are the general guides of the image.
+  The model reads one only when it carries knowledge that the model lacks for the task, or when the member asks for it.
+  A skill that a member installs or writes on the computer has the same source, so select or attach a skill that the model must always follow.
 - The guidance says that skill text read in an earlier turn is not kept, so the model reads the skill again for each new question.
 - The guidance tells the model to use the directory that `skill_view` returns for a path that a public skill names.
 - A catalog row is read in one call, `catalog_skills.view` with its name.

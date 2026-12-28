@@ -37,6 +37,20 @@ Only the wire changes, as pinned Hermes builds it in its `codex_responses` mode 
 GPT-6 Sol and GPT-6 Luna stay on Chat Completions.
 This amendment does not cover `previous_response_id`, stored responses, reasoning summaries, or provider-side tools.
 
+## Amendment — 2026-12-28: no early count of rounds and time
+
+The runtime block at the end of each request gave the round number, the round limit and the time left after every step.
+On 50 spreadsheet tasks, replayed on GPT-6 Luna with the same requests and tools, that count made the model take more steps.
+Without the count, and with the rule of ADR 0088 for the skills of the computer, a task took 6.6 model calls and not 9.8.
+30 tasks passed, and 31 before, so the results did not differ clearly.
+
+- The block gives the count only when more than half of the rounds, or at least half of the turn time, is used.
+- The clock, each notice about a limit or repeated work, and the final-round notice do not change.
+- The limits do not change, and the host still enforces them.
+
+The replay counts model calls, and it does not measure time.
+No other model family was measured.
+
 ## Amendment — 2026-12-02: default step limit
 
 The host uses 50 steps per turn when the model and its family give no step limit.

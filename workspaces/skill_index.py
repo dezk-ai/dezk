@@ -49,6 +49,9 @@ COMMAND = re.compile(r'/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})(?=\s|$)')
 COMPOSER_COMMAND = re.compile(r'Use your skill ([A-Za-z0-9][A-Za-z0-9._:-]{0,63})\.(?=\s|$)')
 LABELS = {'conversation': 'attached', 'personal': 'personal', 'bot': 'bot', 'company': 'company',
           'platform': 'platform', 'guide': 'guide', 'catalog': 'catalog', 'computer': 'computer'}
+# As Hermes says it for a one-shot run (agent/prompt_builder.py).
+COMPUTER_RULE = ('Read an entry marked [computer] only when it carries knowledge that you lack for this task (an API, a '
+                 'tool\'s commands, a project\'s conventions), or when the member asks for it. ')
 # A public skill's text names Hermes's default home, which a Dezk computer does not use.
 LOCAL_PATHS = ('A skill read with skill_view is a folder on this computer, and its result gives that folder as '
                'directory. Where the skill text names a path under ~/.hermes/skills/, use the same file in that '
@@ -327,7 +330,11 @@ def guidance(rows, tool_names, *, local=False, public=False, unread=None, reques
             else:
                 left += 1
         routes = dict.fromkeys(row['read'] for row in readable)
-        parts.append(
+        # The skills of the computer are mostly the general how-to guides of the image. To read one before each task
+        # cost GPT-6 Luna about one more step and gave no better results, so only the other sources keep the strict rule.
+        computer = any(row['source'] == 'computer' for row in readable)
+        strict = any(row['source'] != 'computer' for row in readable)
+        parts.append((
             # Hermes 0.21.5 wording (agent/prompt_builder.py): the model loads a skill even for a task it
             # already knows how to do, because the skill defines how the work is done here.
             'Before replying, scan the skills below. If one matches the task or is even partly relevant, '
@@ -335,9 +342,13 @@ def guidance(rows, tool_names, *, local=False, public=False, unread=None, reques
             'Err on the side of reading. Knowing how to do the task without it is not a reason to skip it: '
             'a skill defines how the work is done here, including checks and delivery steps that are easy to miss. '
             'This applies to every kind of task. Read each relevant skill for the current question; '
-            'another skill, this list or an earlier answer is not a substitute. Skill text read in an '
-            'earlier turn is not kept in this conversation, so read the skill again for each new question; '
-            'reuse only skill text read during this turn. A message that starts with /name asks for that '
+            'another skill, this list or an earlier answer is not a substitute. '
+            if strict else 'The skills below are saved on this computer. ')
+            + (COMPUTER_RULE if computer else '') +
+            'Skill text read in an earlier turn is not kept in this conversation, so read the skill again for each '
+            + ('new question; ' if strict else 'new question that needs it; ')
+            + 'reuse only skill text read during this turn. '
+            'A message that starts with /name asks for that '
             + ('skill; the host reads it for you at the start of the turn, so follow that text.\n' if unread is None
                else 'skill; read it first and follow that text.\n')
             +
@@ -379,7 +390,9 @@ def guidance(rows, tool_names, *, local=False, public=False, unread=None, reques
                          'same-named skill from another source.')
         # Hermes 0.21.5 ends its skills section with this line, after the list. Haiku 5.5 saw a matching
         # catalog entry and wrote a static file without reading it.
-        parts.append('Only answer without reading a skill when none of the listed skills is relevant to the task.')
+        if strict:
+            parts.append('Only answer without reading a skill when none of the listed skills is relevant to the task.'
+                         + (' This does not apply to entries marked [computer].' if computer else ''))
     if local:
         parts.append('Skills saved on this computer since its last turn may not be listed here. When a '
                      'specialized task needs a local skill that is not listed, or the member asks about '
