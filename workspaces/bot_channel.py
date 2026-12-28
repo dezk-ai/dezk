@@ -728,13 +728,14 @@ class _TurnV2Session:
                                            task_id=task_id))
             try:
                 return await self._tool_outcome(call, round_number, delegation)
-            except ProviderDenied:
-                # The turn deadline, a stop, or a lost authority: stop the call, then fail the turn.
-                # The turn ends either way, so a failed send changes nothing.
-                try:
-                    await self.send(build_tool_cancel(call['id']))
-                except (ProviderDenied, OSError, TimeoutError):
-                    pass
+            except BaseException:
+                # The turn deadline, a stop, cancellation, or a lost authority: stop the call,
+                # then propagate. The turn ends either way, so a failed cancel send changes nothing.
+                if self.writer is not None and not getattr(self.writer, 'is_closing', lambda: False)():
+                    try:
+                        await self.send(build_tool_cancel(call['id']))
+                    except BaseException:
+                        pass
                 raise
 
     def _reader_of(self, delegation):
@@ -915,11 +916,11 @@ class _TurnV2Session:
             if exported['complete']:
                 self.broker.notes_imported(self.channel, exported['notes'])
 
-    async def _close_guest_turn(self, outcome):
-        if not self.guest_ready:
-            return outcome  # No computer started, so nothing observed this turn.
+    async def _close_guest_turn(self, outcome, *, wait_for_observation=True):
+        if not self.guest_ready or self.writer is None or getattr(self.writer, 'is_closing', lambda: False)():
+            return outcome  # No computer started or channel already closed.
         await self.send(TURN_CLOSE)
-        if self.observation_binding is not None:
+        if wait_for_observation and self.observation_binding is not None:
             try:
                 value = await asyncio.wait_for(self.receive(), 2)
                 if value.get('operation') != 'model.observation':
@@ -942,6 +943,8 @@ class _TurnV2Session:
                 getattr(self.broker, 'background_jobs', False), getattr(self.broker, 'background_default', False))]
         if callable(getattr(self.broker, 'room_note_tools', None)):
             self.tools = self.broker.room_note_tools(self.tools)
+        outcome = None
+        succeeded = False
         try:
             outcome = await TurnLoop(
                 turn, self.tools, round_limit=self.broker.round_limit,
@@ -966,6 +969,8 @@ class _TurnV2Session:
                 run_background=self.run_background if getattr(self.broker, 'background_jobs', False) else None,
                 background_default=getattr(self.broker, 'background_default', False),
             ).run()
+            succeeded = True
+            return outcome
         finally:
             if self.attach_task is not None and not self.attach_task.done():
                 self.attach_task.cancel()
@@ -973,7 +978,13 @@ class _TurnV2Session:
                     await self.attach_task
                 except BaseException:
                     pass
-        return await self._close_guest_turn(outcome)
+            if succeeded:
+                await self._close_guest_turn(outcome, wait_for_observation=True)
+            else:
+                try:
+                    await self._close_guest_turn(None, wait_for_observation=False)
+                except BaseException:
+                    pass
 
 
 async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SECONDS, attach=None):

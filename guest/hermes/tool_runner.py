@@ -229,14 +229,29 @@ class HermesTools:
         from tools.code_kernel import shutdown_kernels_for_owner
         from tools.process_registry import process_registry
         from tools.terminal_tool_lifecycle import cleanup_vm
+        logger = logging.getLogger(__name__)
         tasks = set(task_ids)
-        for process in process_registry.list_sessions():
+        try:
+            processes = list(process_registry.list_sessions())
+        except Exception as exc:
+            logger.warning('Failed to list processes during close: %s', exc)
+            processes = []
+        for process in processes:
             if (process.get('status') == 'running' and not process.get('persist_on_release')
                     and (process.get('owner_task_id') or process.get('task_id')) in tasks):
-                process_registry.kill_process(process['session_id'])
+                try:
+                    process_registry.kill_process(process['session_id'])
+                except Exception as exc:
+                    logger.warning('Failed to kill process %s during close: %s', process.get('session_id'), exc)
         for task_id in sorted(tasks):
-            shutdown_kernels_for_owner(task_id)
-            cleanup_vm(task_id)
+            try:
+                shutdown_kernels_for_owner(task_id)
+            except Exception as exc:
+                logger.warning('Failed to shut down kernels for task %s during close: %s', task_id, exc)
+            try:
+                cleanup_vm(task_id)
+            except Exception as exc:
+                logger.warning('Failed to clean up VM for task %s during close: %s', task_id, exc)
         from . import bootstrap
         try:
             if self.mcp_manager is not None:

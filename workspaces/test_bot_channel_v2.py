@@ -815,8 +815,9 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         with self.assertRaises(ProviderDenied):
             await serve_turn_v2(reader, writer, broker, 'host-bound', turn_seconds=2)
         self.assertEqual(len(broker.calls), 1)
-        self.assertEqual(json.loads(bytes(writer.data).splitlines()[-1]),
-                         {'operation': 'tool.cancel', 'schema': 1, 'call_id': broker.call_id})
+        self.assertEqual(
+            [json.loads(line) for line in bytes(writer.data).splitlines()[-2:]],
+            [{'operation': 'tool.cancel', 'schema': 1, 'call_id': broker.call_id}, TURN_CLOSE])
 
         # A lost channel names itself, for the log and the turn, with no frame content.
         class Lost(Writer):

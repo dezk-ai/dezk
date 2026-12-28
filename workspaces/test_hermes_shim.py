@@ -1047,7 +1047,7 @@ class HermesBootstrapTests(SimpleTestCase):
         with mock.patch("guest.hermes.bootstrap.time.sleep") as sleep:
             self.assertEqual(wrapped(arguments), complete)
         self.assertEqual(entry.handler.call_args_list, [mock.call(arguments)] * 3)
-        self.assertEqual(sleep.call_args_list, [mock.call(3)] * 2)
+        self.assertEqual(sleep.call_args_list, [mock.call(0.25)] * 2)
         # Provider errors, declined/unknown outcomes and normal data are never retried.
         for terminal in (json.dumps({"error": "declined"}), json.dumps({"error": "unknown"}),
                          json.dumps({"result": "already completed"}), "not JSON", {"_multimodal": True}):
