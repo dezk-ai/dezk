@@ -7,7 +7,7 @@ class TurnsAndCompactionMixin:
     """Domain mixin for auxiliary single calls, compaction, delegated turns, and respond loops."""
 
     async def _summary(self, channel, grant, prompt, *, canceled):
-        """One host-only auxiliary call using the existing single-call ledger slot."""
+        """Host-only summary call with one retry on empty or short output for substantial input."""
         mb = _mb()
         from ..conversation_compaction import (MIN_SUMMARY_CHARS, SUBSTANTIAL_SUMMARY_INPUT_CHARS,
                                                clean_compaction_summary)
@@ -27,20 +27,21 @@ class TurnsAndCompactionMixin:
         if outcome != 'completed' or not chunks:
             raise mb.ProviderDenied('Host context summary unavailable.')
         cleaned = clean_compaction_summary(''.join(chunks))
-        degenerate = not cleaned or (len(cleaned) < MIN_SUMMARY_CHARS
-                                     and len(prompt) >= SUBSTANTIAL_SUMMARY_INPUT_CHARS)
-        if degenerate:
+        if not cleaned or (len(cleaned) < MIN_SUMMARY_CHARS and len(prompt) >= SUBSTANTIAL_SUMMARY_INPUT_CHARS):
+            kept = (getattr(self, 'last_diagnostic', None), getattr(self, 'last_failure', None))
             try:
                 retry_outcome, retry_chunks = await self._single_call(
                     channel, grant, 'host-context-summary-retry', reviewed, canceled=canceled)
             except (mb.ProviderDenied, OSError, TimeoutError):
-                if canceled is not None and canceled.is_set() or not cleaned:
+                if (canceled is not None and canceled.is_set()) or not cleaned:
                     raise
+                self.last_diagnostic, self.last_failure = kept
                 return cleaned
             if retry_outcome == 'completed' and retry_chunks:
                 retry_cleaned = clean_compaction_summary(''.join(retry_chunks))
                 if retry_cleaned and (not cleaned or len(retry_cleaned) > len(cleaned)):
-                    cleaned = retry_cleaned
+                    return retry_cleaned
+            self.last_diagnostic, self.last_failure = kept
         if not cleaned:
             raise mb.ProviderDenied('Host context summary unavailable.')
         return cleaned

@@ -145,18 +145,10 @@ def threshold_tokens(context_tokens, percent):
     return min(int(max(0, context_tokens) * max(0, percent) // 100), THRESHOLD_CAP_TOKENS)
 
 
-def exceeds_threshold(used_tokens: int, context_tokens: int, percent: int) -> bool:
-    """Single-source integer threshold check avoiding float drift and honoring THRESHOLD_CAP_TOKENS."""
-    if context_tokens <= 0 or percent <= 0:
-        return False
-    if used_tokens >= THRESHOLD_CAP_TOKENS:
-        return True
-    return used_tokens * 100 >= context_tokens * percent
-
-
 def over_threshold(used_tokens: int, context_tokens: int, percent: int, *, headroom: int = 0) -> bool:
     """Integer-arithmetic threshold check to avoid float rounding drift."""
-    return exceeds_threshold(used_tokens + max(0, headroom), context_tokens, percent)
+    threshold = threshold_tokens(context_tokens, percent)
+    return used_tokens >= max(0, threshold - max(0, headroom))
 
 # One long turn of many tool calls grows past the threshold although the conversation is new, so the
 # summary of earlier turns cannot help (live run, 2026-11-17: Qwen 3.8, 22 rounds and 39 web sources, failed with
@@ -325,38 +317,23 @@ MIN_CUT_CHARACTERS = 500
 MIN_SUMMARY_CHARS = 500
 SUBSTANTIAL_SUMMARY_INPUT_CHARS = 40_000
 
-_LEADING_ANALYSIS_RE = re.compile(r'^\s*<analysis>.*?</analysis>\s*', re.IGNORECASE | re.DOTALL)
+_LEADING_ANALYSIS_RE = re.compile(r'^(?:\s*<analysis>.*?</analysis>\s*)+', re.IGNORECASE | re.DOTALL)
 _LEADING_SUMMARY_OPEN_RE = re.compile(r'^\s*<summary>', re.IGNORECASE)
 _SUMMARY_CLOSE_RE = re.compile(r'</summary>', re.IGNORECASE)
 _CONTROL_TAG_RE = re.compile(r'<(/?(?:summary|analysis))>', re.IGNORECASE)
 
 
 def clean_compaction_summary(text: str) -> str:
-    """Clean model output for a compaction summary.
-
-    Strips leading ``<analysis>...</analysis>`` blocks, unwraps a leading
-    ``<summary>...</summary>`` wrapper (preserving any text after the closing
-    tag), and neutralizes any remaining echoed control tags with a zero-width
-    space.
-    """
+    """Strip leading <analysis> blocks, unwrap a leading <summary> block (keeping trailing text), and neutralize echoed control tags."""
     if not isinstance(text, str):
         return ''
-    cleaned = text
-    while True:
-        stripped = _LEADING_ANALYSIS_RE.sub('', cleaned, count=1)
-        if stripped == cleaned:
-            break
-        cleaned = stripped
-    open_match = _LEADING_SUMMARY_OPEN_RE.match(cleaned)
-    if open_match is not None:
-        close_matches = list(_SUMMARY_CLOSE_RE.finditer(cleaned, open_match.end()))
-        if close_matches:
-            last_close = close_matches[-1]
-            inner = cleaned[open_match.end():last_close.start()]
-            after = cleaned[last_close.end():]
-            cleaned = f'{inner.rstrip()}\n{after.lstrip()}' if after.strip() else inner
-    cleaned = _CONTROL_TAG_RE.sub('<\u200b\\1>', cleaned)
-    return cleaned.strip()
+    cleaned = _LEADING_ANALYSIS_RE.sub('', text, count=1)
+    if (open_match := _LEADING_SUMMARY_OPEN_RE.match(cleaned)) and (
+        closes := list(_SUMMARY_CLOSE_RE.finditer(cleaned, open_match.end()))
+    ):
+        inner, after = cleaned[open_match.end():closes[-1].start()], cleaned[closes[-1].end():]
+        cleaned = f'{inner.rstrip()}\n{after.lstrip()}' if after.strip() else inner
+    return _CONTROL_TAG_RE.sub('<\u200b\\1>', cleaned).strip()
 
 
 def _with_inner(content, inner):
@@ -378,40 +355,31 @@ def fitted_tool_results(messages, fits):
     if not results or fits(fitted):
         return fitted, 0
     count = 0
+
+    def _apply(indices, condense):
+        nonlocal count
+        for index in indices:
+            message, content = fitted[index], fitted[index]['content']
+            name = message.get('name') or 'tool'
+            if name in KEPT_TOOL_RESULTS or len(content) <= CLEAR_MIN_CHARACTERS or _is_placeholder(content):
+                continue
+            placeholder = ((condense and condensed_web_result(name, content))
+                           or CLEARED_TOOL_OUTPUT.format(name=name, size=len(_unwrapped(content))))
+            if len(placeholder) < len(content):
+                fitted[index] = {**message, 'content': placeholder}
+                count += 1
+                if fits(fitted):
+                    return True
+        return False
+
     older = results[:-1]
-    # Pass 1: condense older web results first (oldest first), stopping as soon as it fits.
-    for index in older:
-        message, content = fitted[index], fitted[index]['content']
-        name = message.get('name') or 'tool'
-        if (name not in WEB_TOOLS or name in KEPT_TOOL_RESULTS
-                or len(content) <= CLEAR_MIN_CHARACTERS or _is_placeholder(content)):
-            continue
-        placeholder = (condensed_web_result(name, content)
-                       or CLEARED_TOOL_OUTPUT.format(name=name, size=len(_unwrapped(content))))
-        if len(placeholder) >= len(content):
-            continue
-        fitted[index] = {**message, 'content': placeholder}
-        count += 1
-        if fits(fitted):
-            return fitted, count
-    # Pass 2: clear remaining older non-kept results largest-first (ties oldest-first), incrementally.
-    candidates = [
-        index for index in older
-        if (fitted[index].get('name') not in KEPT_TOOL_RESULTS
-            and len(fitted[index]['content']) > CLEAR_MIN_CHARACTERS
-            and not _is_placeholder(fitted[index]['content']))
-    ]
-    candidates.sort(key=lambda idx: (-len(fitted[idx]['content']), idx))
-    for index in candidates:
-        message, content = fitted[index], fitted[index]['content']
-        name = message.get('name') or 'tool'
-        placeholder = CLEARED_TOOL_OUTPUT.format(name=name, size=len(_unwrapped(content)))
-        if len(placeholder) >= len(content):
-            continue
-        fitted[index] = {**message, 'content': placeholder}
-        count += 1
-        if fits(fitted):
-            return fitted, count
+    web = [i for i in older if fitted[i].get('name') in WEB_TOOLS]
+    if _apply(web, True):
+        return fitted, count
+    rest = sorted((i for i in older if fitted[i].get('name') not in KEPT_TOOL_RESULTS),
+                  key=lambda i: (-len(fitted[i]['content']), i))
+    if _apply(rest, False):
+        return fitted, count
     newest = results[-1]
     message = fitted[newest]
     inner = _unwrapped(message['content'])
@@ -494,19 +462,16 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
         return 0
     threshold = threshold_tokens(context_tokens, percent)
     tool_tokens = estimate_tokens(tools) if tools else 0
-    estimate_payload = {'instructions': instructions, 'messages': messages}
-    if tools:
-        estimate_payload['tools'] = tools
+    payload = {'instructions': instructions, 'messages': messages, **({'tools': tools} if tools else {})}
     if not force and len(messages) <= MESSAGE_LIMIT and not over_threshold(
-            estimate_tokens(estimate_payload), context_tokens, percent):
+            estimate_tokens(payload), context_tokens, percent):
         return 0
-    # Subtract declared tool schema overhead from the message threshold so large tool lists
-    # do not leave messages + tools over the threshold after compaction (re-compacting every turn).
+    # Subtract tool schema overhead from the message threshold; skip non-forced, non-overflow compaction
+    # if tools alone fill the threshold so every turn does not re-compact and bust prompt cache.
     message_threshold = max(0, threshold - tool_tokens)
-    if not force and len(messages) <= MESSAGE_LIMIT and (
-            message_threshold <= 0
-            or (tail_tokens is None
-                and estimate_tokens(messages[-3:]) + estimate_tokens(instructions) + tool_tokens >= threshold)):
+    if (not force and tail_tokens is None and len(messages) <= MESSAGE_LIMIT
+            and (message_threshold <= 0
+                 or estimate_tokens(messages[-3:]) + estimate_tokens(instructions) + tool_tokens >= threshold)):
         return 0
     # At most half the threshold (net of tool schemas), so the compacted history is under it again. Hermes's 10K
     # floor assumes a window of 64K or more; with the broker's window at 224 messages a small threshold no longer stops it.
@@ -585,11 +550,9 @@ def prompt(previous, messages, *, context_tokens, percent, focus=None, today=Non
         'keys, tokens, passwords, secrets, credentials, or connection strings in the summary; replace any that '
         'appear with [REDACTED].')
     # 2026-11-22: the turns take at most one byte for each token of the window, so the summary call itself fits a
-    # small window under the providers' estimate of two bytes a token (request_tokens). Subtract the previous
-    # summary size so iterative compaction on 32K models never overflows the summarizer's context window.
-    input_budget = min(SUMMARY_INPUT_BYTES, context_tokens)
-    if previous:
-        input_budget = max(0, input_budget - len(previous.encode('utf-8')))
+    # Subtract the previous summary size while keeping at least half the turn budget so folded turns are not dropped.
+    base_budget = min(SUMMARY_INPUT_BYTES, context_tokens)
+    input_budget = max(base_budget // 2, base_budget - len(previous.encode('utf-8'))) if previous else base_budget
     turns = turns_text(messages, input_budget)
     if previous:
         text = f"""{preamble}
@@ -640,11 +603,7 @@ def summary_checked(text):
 
 def previous_summary(messages):
     """The summary text of a history that starts with a summary pair."""
-    if not messages or not isinstance(messages[0], dict):
-        return ''
-    content = messages[0].get('content')
+    content = messages[0].get('content') if messages and isinstance(messages[0], dict) else None
     if not isinstance(content, str) or not content.startswith(MARKER):
         return ''
-    if content.startswith(MARKER + '\n\n'):
-        return content[len(MARKER) + 2:]
-    return content[len(MARKER):].lstrip('\n')
+    return content[len(MARKER) + 2:] if content.startswith(MARKER + '\n\n') else content[len(MARKER):].lstrip('\n')
