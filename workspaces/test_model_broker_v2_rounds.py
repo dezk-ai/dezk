@@ -1031,6 +1031,9 @@ class ContextLimitDiagnosticsTests(TestCase):
             def _with_workspace_images(self, grant, records, assembled):
                 return self._attach(assembled, self._ws, self._ws_err)
 
+            def _track_cleared(self, grant, messages):
+                pass
+
         def _round(broker, messages, rnum=8, last=8):
             rnd = _RespondV2Round(broker, 'ch', {})
             rnd.grant, rnd.context = {'message': 'm1'}, {'compaction': {'turns': [], 'summary': False}}
