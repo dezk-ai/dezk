@@ -96,6 +96,8 @@ class _RespondV2Round:
         self.connect_retry_used = self.stream_retry_used = self.timeout_retry_used = False
         self.server_retries = 0
         self.last_content_at = None
+        self._round_start_answer_bytes = 0
+        self._round_start_decoded_text_bytes = 0
 
     def prepare_authority_and_context(self):
         mb = _mb()
@@ -992,6 +994,8 @@ class _RespondV2Round:
         if hasattr(broker.transport, 'cache_scope'):
             owner = self.grant['owner']
             broker.transport.cache_scope = (owner['tenant'], owner['subject'], self.grant['conversation'])
+        self._round_start_answer_bytes = self.answer_bytes
+        self._round_start_decoded_text_bytes = self.decoded_text_bytes
         self.stream = broker.transport.events(self.payload, secret)
         self.last_content_at = broker.monotonic()
         del secret
@@ -1004,6 +1008,8 @@ class _RespondV2Round:
         broker.check(self.channel, self.grant)
         if self.round_calls is not None:
             self.round_calls.begin()
+        self._round_start_answer_bytes = self.answer_bytes
+        self._round_start_decoded_text_bytes = self.decoded_text_bytes
         self.stream = broker.transport.events(self.payload, secret)
         self.last_content_at = broker.monotonic()
         del secret
@@ -1045,11 +1051,11 @@ class _RespondV2Round:
 
     async def _retry_connect_timeout(self):
         broker = self.broker
-        delay = _jittered_stream_retry_delay(broker)
         if (not self.connect_retry_used and self.provider_sequence == -1
                 and getattr(broker.transport, 'retry_pre_send_connect_timeout', False) is True
-                and broker.wall() + delay + 6 < self.grant['run_deadline']
+                and broker.wall() + 0.5 + 6 < self.grant['run_deadline']
                 and (self.canceled is None or not self.canceled.is_set())):
+            delay = _jittered_stream_retry_delay(broker)
             # The HTTP client timed out acquiring a connection before
             # sending the POST. Keep the same durable round and its sink
             # reservation; every other timeout remains uncertain.
@@ -1074,11 +1080,11 @@ class _RespondV2Round:
         # shows the new answer in its place and says that the answer restarted.
         mb = _mb()
         broker = self.broker
-        delay = _jittered_stream_retry_delay(broker)
         if (self.stream_retry_used or self.terminal or self.observed or self.host_results
-                or self.answered_pending or broker.wall() + delay + 6 >= self.grant['run_deadline']
+                or self.answered_pending or broker.wall() + 0.5 + 6 >= self.grant['run_deadline']
                 or (self.canceled is not None and self.canceled.is_set())):
             raise
+        delay = _jittered_stream_retry_delay(broker)
         self.stream_retry_used = True
         facts = getattr(exc, 'stream_break', None)
         retry = {'round': self.round_number, 'stream_break': dict(facts) if isinstance(facts, dict)
@@ -1088,11 +1094,12 @@ class _RespondV2Round:
             broker.answer_restart = self.answer_sequence
             retry['text_set_aside'] = self.answer_sequence
         broker.provider_retries.append(retry)
-        # The new reply starts the answer again: its text alone is checked and shown,
-        # and discarded draft bytes do not consume the round's answer_limit budget.
+        # The new reply starts this round's answer again: restore the byte counters saved
+        # when the round's stream began so earlier rounds stay counted while discarded draft
+        # bytes do not consume the round's answer_limit budget.
         self.round_text, self.buffered_text, self.separator = [], [], ''
-        self.answer_bytes = 0
-        self.decoded_text_bytes = 0
+        self.answer_bytes = self._round_start_answer_bytes
+        self.decoded_text_bytes = self._round_start_decoded_text_bytes
         self.repeated_prose = mb.RepeatedProse(self.user_text)
         await self.stream.aclose()
         await self._wait_retry_delay(delay)
@@ -1211,6 +1218,8 @@ class _RespondV2Round:
                 if value.get('delta'):
                     self.last_content_at = self.broker.monotonic()
                 await self._handle_text_delta(value)
+                if value.get('delta'):
+                    self.last_content_at = self.broker.monotonic()
             elif kind == 'response.output_item.done' and value.get('item', {}).get('type') == 'function_call':
                 self.last_content_at = self.broker.monotonic()
                 await self._handle_function_call(value)
@@ -1221,11 +1230,16 @@ class _RespondV2Round:
             elif kind == 'response.output_item.done':
                 if value.get('item', {}).get('type') != 'message':
                     raise mb.ProviderDenied('Unsupported provider output item.')
+                self.last_content_at = self.broker.monotonic()
+            elif kind in ('response.reasoning.delta', 'response.reasoning_text.delta',
+                          'response.reasoning_summary_text.delta'):
+                if value.get('delta'):
+                    self.last_content_at = self.broker.monotonic()
             elif kind in ('response.output_item.added', 'response.content_part.added',
-                          'response.content_part.done'):
-                pass
-            elif kind not in ('response.created', 'response.in_progress',
-                              'response.output_text.done', 'response.refusal.done'):
+                          'response.content_part.done', 'response.output_text.done',
+                          'response.refusal.done'):
+                self.last_content_at = self.broker.monotonic()
+            elif kind not in ('response.created', 'response.in_progress'):
                 raise mb.ProviderDenied('Unsupported provider event.')
 
     async def _handle_text_delta(self, value):

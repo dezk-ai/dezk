@@ -822,7 +822,12 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
 
 class RoundCacheTests(TestCase):
     def test_a_round_reports_cache_only_inside_its_input(self):
+        import asyncio
         from .model_broker import round_cache
+        from .model_broker_round import STREAM_IDLE_TIMEOUT_SECONDS, _RespondV2Round, _StreamIdleTimeoutError
+        from .model_ledger import retryable_provider_refusal
+        from .model_protocol import LEGACY_ANSWER_BYTES
+        from .remote_llama import ModelStreamSelectionDenied
         usage = {'input_tokens': 100, 'output_tokens': 4}
         self.assertIsNone(round_cache(None, usage))
         self.assertEqual(round_cache({'read': 60, 'write': 40}, usage), {'read': 60, 'write': 40})
@@ -830,6 +835,214 @@ class RoundCacheTests(TestCase):
                       {'read': True, 'write': 0}, {'read': -1, 'write': 0}, [1, 2]):
             with self.subTest(value=value), self.assertRaises(ProviderDenied):
                 round_cache(value, usage)
+
+        # HTTP 408 retry classification across transports.
+        with self.subTest('http-408-retry-classification'):
+            self.assertTrue(retryable_provider_refusal(ModelStreamSelectionDenied(408, 'provider-error-other')))
+            self.assertTrue(retryable_provider_refusal(
+                AnthropicStreamSelectionDenied(408, 'http-status', 'provider-error-other')))
+            self.assertFalse(retryable_provider_refusal(AnthropicStreamSelectionDenied(200, 'content-type')))
+
+        def make_stub_round(transport, now_box, *, answer_bytes=0, decoded_text_bytes=0, rand=None):
+            broker = SimpleNamespace(
+                transport=transport, now_box=now_box, provider_retries=[], answer_restart=None,
+                provider_retry_delays=(2.0, 8.0, 20.0),
+                retry_random=rand if rand is not None else (lambda: 0.5),
+                wall=lambda: now_box[0], monotonic=lambda: now_box[0],
+                check=lambda channel, grant: grant, credential=lambda grant, request: None,
+                _revalidate_model_policy=lambda *a, **kw: None,
+                _text_parts=lambda delta: [delta] if delta else [],
+                _store_answer=lambda grant, rnd, seq, aseq, text: {'seq': aseq, 'text': text},
+                profile=SimpleNamespace(charge=lambda u: u['input_tokens'] + u['output_tokens'],
+                                        max_output_tokens=1024, scales_bound=False),
+            )
+            rnd = _RespondV2Round.__new__(_RespondV2Round)
+            rnd.broker = broker
+            rnd.channel = 'trusted'
+            rnd.grant = {'run_deadline': 2000.0, 'owner': {'tenant': str(uuid4())}, 'run': str(uuid4())}
+            rnd.request = {'request': str(uuid4()), 'round': 1}
+            rnd.round_number, rnd.last_round = 1, 8
+            rnd.canceled = rnd.deliver = rnd.round_calls = None
+            rnd.metadata, rnd.policy_input, rnd.payload = {}, {}, {}
+            rnd.spent = {'provider_seconds': 0.0, 'review_seconds': 0.0, 'alignment_seconds': 0.0}
+            rnd.connect_retry_used = rnd.stream_retry_used = rnd.timeout_retry_used = False
+            rnd.server_retries, rnd.provider_sequence, rnd.terminal = 0, -1, False
+            rnd.observed, rnd.host_results, rnd.answered_pending = [], [], []
+            rnd.answer_sequence = rnd.round_answer_start = 0
+            rnd.answer_bytes = rnd._round_start_answer_bytes = answer_bytes
+            rnd.decoded_text_bytes = rnd._round_start_decoded_text_bytes = decoded_text_bytes
+            rnd.answer_limit = LEGACY_ANSWER_BYTES
+            rnd.round_text, rnd.buffered_text, rnd.separator = [], [], ''
+            rnd.user_text, rnd.held_turn, rnd.hold_final = 'hello', False, False
+            rnd.observation_start, rnd.observation_receipts = 0, []
+            rnd.input_bound, rnd.declared, rnd.correction_used = 1000, [], False
+            rnd.last_content_at = broker.monotonic()
+            rnd.outcome = 'unknown'
+            rnd.usage = rnd.charge = rnd.cache = rnd.terminal_diagnostic = None
+            rnd.repeated_prose = SimpleNamespace(feed=lambda text: False)
+            return broker, rnd
+
+        async def check_idle_and_retries():
+            # 1. Idle timeout aborts keepalive-only stall and retries once.
+            class StallingThenOkTransport:
+                stream_idle_timeout_seconds = 0.05
+
+                def __init__(self, now_box):
+                    self.calls = 0
+                    self.now_box = now_box
+
+                async def events(self, payload, credential):
+                    self.calls += 1
+                    if self.calls == 1:
+                        yield text_event('draft ')
+                        yield {'type': 'response.in_progress', 'sequence_number': 1}
+                        self.now_box[0] += 0.2
+                        await asyncio.Event().wait()
+                    else:
+                        for ev in completed(text_event('final answer')):
+                            yield ev
+
+            now, slept = [100.0], []
+
+            async def fake_sleep(amount):
+                slept.append(amount)
+                now[0] += amount
+
+            transport = StallingThenOkTransport(now)
+            broker, rnd = make_stub_round(transport, now)
+            rnd.stream = transport.events({}, None)
+            orig_wait = asyncio.wait
+
+            async def tick_wait(aws, timeout=None):
+                res = await orig_wait(aws, timeout=0.01)
+                if not res[0]:
+                    now[0] += 0.06
+                return res
+
+            with patch('workspaces.model_broker.asyncio.wait', side_effect=tick_wait), patch(
+                    'workspaces.model_broker.asyncio.sleep', side_effect=fake_sleep):
+                await rnd.consume_provider_stream()
+            self.assertEqual(rnd.outcome, 'completed')
+            self.assertEqual(transport.calls, 2)
+            self.assertEqual(broker.provider_retries[0]['stream_break'],
+                             {'error': _StreamIdleTimeoutError.__name__})
+            self.assertEqual(broker.answer_restart, 1)
+            self.assertTrue(0.2 <= sum(slept) <= 0.5)
+            self.assertGreater(STREAM_IDLE_TIMEOUT_SECONDS, 0)
+
+            # 2. Reasoning/summary deltas and output_item.added refresh last_content_at;
+            #    slow local _handle_text_delta also refreshes after completion.
+            class ProgressTransport:
+                stream_idle_timeout_seconds = 0.05
+
+                def __init__(self, now_box):
+                    self.now_box = now_box
+
+                async def events(self, payload, credential):
+                    yield {'type': 'response.reasoning_summary_text.delta', 'delta': 'plan', 'sequence_number': 0}
+                    self.now_box[0] += 0.04
+                    yield {'type': 'response.output_item.added', 'sequence_number': 1}
+                    yield {'type': 'response.output_text.delta', 'delta': 'hi', 'sequence_number': 2}
+                    yield {'type': 'response.completed', 'sequence_number': 3,
+                           'response': {'usage': {'input_tokens': 1, 'output_tokens': 1}}}
+
+            now_p = [200.0]
+            p_transport = ProgressTransport(now_p)
+            p_broker, p_rnd = make_stub_round(p_transport, now_p)
+            p_rnd.stream = p_transport.events({}, None)
+            orig_handle_text = p_rnd._handle_text_delta
+
+            async def slow_handle_text(value):
+                await orig_handle_text(value)
+                now_p[0] += 0.2
+
+            p_rnd._handle_text_delta = slow_handle_text
+            before_slow = now_p[0]
+            await p_rnd.consume_provider_stream()
+            self.assertEqual(p_rnd.outcome, 'completed')
+            self.assertGreaterEqual(p_rnd.last_content_at, before_slow + 0.2)
+
+            # 3. Stream-break retry restores byte counters saved when the round started, not 0.
+            chunk_size = LEGACY_ANSWER_BYTES // 2 + 100
+
+            class HalfThenFullTransport:
+                def __init__(self):
+                    self.calls = 0
+
+                async def events(self, payload, credential):
+                    self.calls += 1
+                    if self.calls == 1:
+                        yield text_event('a' * chunk_size)
+                        raise aiohttp.ClientPayloadError('dropped')
+                    for ev in completed(text_event('b' * chunk_size)):
+                        yield ev
+
+            now_b = [100.0]
+            b_transport = HalfThenFullTransport()
+            b_broker, b_rnd = make_stub_round(
+                b_transport, now_b, answer_bytes=500, decoded_text_bytes=200, rand=lambda: 0.0)
+            b_rnd.stream = b_transport.events({}, None)
+
+            async def b_sleep(amount):
+                now_b[0] += amount
+
+            with patch('workspaces.model_broker.asyncio.sleep', side_effect=b_sleep):
+                await b_rnd.consume_provider_stream()
+            self.assertEqual(b_rnd.outcome, 'completed')
+            self.assertEqual(b_transport.calls, 2)
+            self.assertEqual(b_rnd.answer_bytes, 500 + chunk_size)
+            self.assertEqual(b_rnd.decoded_text_bytes, 200 + chunk_size)
+
+            # 4. Connect-timeout retry applies jittered backoff, and no retry does not consume retry_random.
+            class ConnectTimeoutThenOk:
+                retry_pre_send_connect_timeout = True
+
+                def __init__(self):
+                    self.calls = 0
+
+                async def events(self, payload, credential):
+                    self.calls += 1
+                    if self.calls == 1:
+                        raise aiohttp.ConnectionTimeoutError()
+                    for ev in completed(text_event('ok')):
+                        yield ev
+
+            now_c, slept_c = [100.0], []
+
+            async def c_sleep(amount):
+                slept_c.append(amount)
+                now_c[0] += amount
+
+            c_transport = ConnectTimeoutThenOk()
+            c_broker, c_rnd = make_stub_round(c_transport, now_c, rand=lambda: 0.5)
+            c_rnd.stream = c_transport.events({}, None)
+            with patch('workspaces.model_broker.asyncio.sleep', side_effect=c_sleep):
+                await c_rnd.consume_provider_stream()
+            self.assertEqual(c_rnd.outcome, 'completed')
+            self.assertEqual(c_transport.calls, 2)
+            self.assertTrue(slept_c and 0.2 <= sum(slept_c) <= 0.5)
+
+            rng_calls = []
+
+            def track_rng():
+                rng_calls.append(1)
+                return 0.5
+
+            no_retry_transport = ConnectTimeoutThenOk()
+            _, nr_rnd = make_stub_round(no_retry_transport, [1999.0], rand=track_rng)
+            nr_rnd.stream = no_retry_transport.events({}, None)
+            with self.assertRaises(Exception):
+                await nr_rnd.consume_provider_stream()
+            self.assertEqual(rng_calls, [])
+
+            _, nr_break = make_stub_round(HalfThenFullTransport(), [1999.0], rand=track_rng)
+            nr_break.stream = nr_break.broker.transport.events({}, None)
+            with self.assertRaises(aiohttp.ClientPayloadError):
+                await nr_break.consume_provider_stream()
+            self.assertEqual(rng_calls, [])
+
+        with self.subTest('stream-idle-timeout-and-retry-hygiene'):
+            asyncio.run(check_idle_and_retries())
 
 
 # --- Merged from workspaces/test_model_reply_observation.py ---
