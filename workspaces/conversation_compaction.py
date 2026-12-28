@@ -550,7 +550,8 @@ def prompt(previous, messages, *, context_tokens, percent, focus=None, today=Non
         'keys, tokens, passwords, secrets, credentials, or connection strings in the summary; replace any that '
         'appear with [REDACTED].')
     # 2026-11-22: the turns take at most one byte for each token of the window, so the summary call itself fits a
-    # Subtract the previous summary size while keeping at least half the turn budget so folded turns are not dropped.
+    # single request. Subtract the previous summary size while keeping at least half the turn budget so folded turns
+    # are not dropped.
     base_budget = min(SUMMARY_INPUT_BYTES, context_tokens)
     input_budget = max(base_budget // 2, base_budget - len(previous.encode('utf-8'))) if previous else base_budget
     turns = turns_text(messages, input_budget)

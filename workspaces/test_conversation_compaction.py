@@ -285,6 +285,25 @@ class PlanTests(TestCase):
             self.assertEqual((bf.last_diagnostic, bf.last_failure), (None, None))
         with self.assertRaises(ProviderDenied):
             asyncio.run(DummyBroker([('completed', ['<analysis>x</analysis>']), ('completed', ['<analysis>y</analysis>'])])._summary('ch', {'run': 'r'}, 'short', canceled=None))
+        # Canceled before or during retry aborts instead of returning the short cleaned summary.
+        import threading
+        pre_cancel = threading.Event()
+        pre_cancel.set()
+        bc = DummyBroker([('completed', ['Short valid.']), ('completed', [long_summary])])
+        with self.assertRaisesRegex(ProviderDenied, 'cancellation'):
+            asyncio.run(bc._summary('ch', {'run': 'r'}, big_prompt, canceled=pre_cancel))
+        self.assertEqual(bc.calls, ['host-context-summary'])
+        mid_cancel = threading.Event()
+        bm = DummyBroker([('completed', ['Short valid.']), ('completed', [''])])
+        orig_single = bm._single_call
+        async def canceling_single(ch, g, name, rev, *, canceled):
+            res = await orig_single(ch, g, name, rev, canceled=canceled)
+            if name == 'host-context-summary-retry':
+                mid_cancel.set()
+            return res
+        bm._single_call = canceling_single
+        with self.assertRaisesRegex(ProviderDenied, 'cancellation'):
+            asyncio.run(bm._summary('ch', {'run': 'r'}, big_prompt, canceled=mid_cancel))
 
     def _check_compaction_transcripts(self):
         from pathlib import Path

@@ -28,6 +28,8 @@ class TurnsAndCompactionMixin:
             raise mb.ProviderDenied('Host context summary unavailable.')
         cleaned = clean_compaction_summary(''.join(chunks))
         if not cleaned or (len(cleaned) < MIN_SUMMARY_CHARS and len(prompt) >= SUBSTANTIAL_SUMMARY_INPUT_CHARS):
+            if canceled is not None and canceled.is_set():
+                raise mb.ProviderDenied('Local model cancellation.')
             kept = (getattr(self, 'last_diagnostic', None), getattr(self, 'last_failure', None))
             try:
                 retry_outcome, retry_chunks = await self._single_call(
@@ -37,6 +39,8 @@ class TurnsAndCompactionMixin:
                     raise
                 self.last_diagnostic, self.last_failure = kept
                 return cleaned
+            if canceled is not None and canceled.is_set():
+                raise mb.ProviderDenied('Local model cancellation.')
             if retry_outcome == 'completed' and retry_chunks:
                 retry_cleaned = clean_compaction_summary(''.join(retry_chunks))
                 if retry_cleaned and (not cleaned or len(retry_cleaned) > len(cleaned)):
