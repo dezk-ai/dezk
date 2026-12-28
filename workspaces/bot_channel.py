@@ -728,13 +728,13 @@ class _TurnV2Session:
                                            task_id=task_id))
             try:
                 return await self._tool_outcome(call, round_number, delegation)
-            except BaseException:
+            except (ProviderDenied, asyncio.CancelledError):
                 # The turn deadline, a stop, cancellation, or a lost authority: stop the call,
                 # then propagate. The turn ends either way, so a failed cancel send changes nothing.
                 if self.writer is not None and not getattr(self.writer, 'is_closing', lambda: False)():
                     try:
                         await self.send(build_tool_cancel(call['id']))
-                    except BaseException:
+                    except (ProviderDenied, OSError, TimeoutError, asyncio.CancelledError):
                         pass
                 raise
 
@@ -970,7 +970,6 @@ class _TurnV2Session:
                 background_default=getattr(self.broker, 'background_default', False),
             ).run()
             succeeded = True
-            return outcome
         finally:
             if self.attach_task is not None and not self.attach_task.done():
                 self.attach_task.cancel()
@@ -978,13 +977,12 @@ class _TurnV2Session:
                     await self.attach_task
                 except BaseException:
                     pass
-            if succeeded:
-                await self._close_guest_turn(outcome, wait_for_observation=True)
-            else:
+            if not succeeded:
                 try:
                     await self._close_guest_turn(None, wait_for_observation=False)
                 except BaseException:
                     pass
+        return await self._close_guest_turn(outcome, wait_for_observation=True)
 
 
 async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SECONDS, attach=None):

@@ -629,7 +629,13 @@ def _wait_for_mcp_approval(handler):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return json.dumps({"error": "Approval wait ended. Check the approval result before trying again."})
-            time.sleep(min(0.25, remaining))
+            wait_left = min(3, remaining)
+            while wait_left > 0:
+                step = min(0.25, wait_left)
+                time.sleep(step)
+                if _is_interrupted():
+                    return json.dumps({"error": "Tool call canceled while waiting for approval."})
+                wait_left -= step
     return call
 
 
