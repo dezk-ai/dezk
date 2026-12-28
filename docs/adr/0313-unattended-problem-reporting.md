@@ -80,6 +80,7 @@ For such a run:
 - No alert is sent. A completed run sent none before, and an alert that the agent asks for with its alert tool is still sent.
 
 An empty answer stays a failure (`model-answer-empty`).
+Proposed amendment of 2026-12-28: the agent is first asked once more for its answer (ADR 0289), and a second empty answer fails.
 
 A run with a failed step does not end silently.
 The `silent_after_failure` row of the completion policy applies when the run called `routine.report_problem`, or when the latest result of one of its tools failed.
