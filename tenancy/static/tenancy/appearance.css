@@ -2595,8 +2595,9 @@ body:is(.room-open) .chat-notices { display: none; }
 .chat-notice[data-tone="error"] { color: var(--fail); }
 .chat-notice::before { content: "● "; font-size: 0.625rem; vertical-align: 1px; }
 .chat-notices .pill-details, .composer-line .pill-details { top: auto; bottom: calc(100% + 6px); }
-/* Owner, 2026-11-03: rating and sharing show when the pointer is over the answer or the keyboard is
- * in it; a touch screen always shows them. Opacity keeps the row still. */
+/* Owner, 2026-11-03 (updated 2026-12-28): Copy, the 3-dot menu, and the meta line show when the
+ * pointer is over the answer or the keyboard is in it (keeping the menu trigger visible while open);
+ * a touch screen always shows them. Opacity keeps the row still. */
 @media (hover: hover) and (pointer: fine) {
   .chat-turn:not(:hover, :focus-within) .chat-turn-footer :is(.chat-copy, .chat-more:not([aria-expanded="true"]), .chat-turn-meta) { opacity: 0; }
   .chat-turn .chat-turn-footer :is(.chat-copy, .chat-more, .chat-turn-meta) { transition: opacity 120ms ease; }

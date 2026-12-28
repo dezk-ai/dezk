@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {Answer} from './turn-answer';
 
 /* ADR 0133, 2026-10-10: a member shares one of their bot's finished answers
@@ -21,16 +21,18 @@ export function ShareToRoom({conversation, message, request, offline, onClose, o
   const [rooms, setRooms] = useState<{id: string; name: string}[] | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [status, setStatus] = useState(''), [busy, setBusy] = useState(false);
+  const requestRef = useRef(request);
+  requestRef.current = request;
   useEffect(() => {
     let alive = true;
-    request('rooms', {})
+    requestRef.current('rooms', {})
       .then(listed => {
         if (!alive) return;
         setRooms((listed as {id: string; name: string}[]).map(room => ({id: room.id, name: room.name})));
       })
       .catch(() => { if (alive) setStatus('Your rooms could not be loaded.'); });
     return () => { alive = false; };
-  }, [request]);
+  }, []);
   async function choose(room: string) {
     if (!room) { setPreview(null); return; }
     setBusy(true); setStatus('');

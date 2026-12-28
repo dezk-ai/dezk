@@ -567,6 +567,50 @@ function ShownFileCard({file, conversation, message, slides}: {file: ShownFile; 
     beside={() => openBeside(file.path ? {kind: 'file', path: file.path} : {kind: 'version', message, file: file.id})}/>;
 }
 
+const TurnListenStop = memo(function TurnListenStop({spoken, message}: {spoken: string; message: string}) {
+  const listenState = useReplyListen(spoken, message);
+  if (!listenState || (!listenState.mine && !listenState.isLoading)) return null;
+  return (
+    <button type="button" className={'quiet small-button chat-listen' + (listenState.isLoading ? ' is-loading' : '')}
+      aria-pressed={listenState.mine} aria-busy={listenState.isLoading || undefined}
+      onClick={() => stopReading(true)}>
+      {listenState.isLoading && <span className="chat-listen-spin" aria-hidden="true"/>}
+      {listenState.isLoading ? 'Loading…' : 'Stop reading'}
+    </button>
+  );
+});
+
+const TurnMoreMenu = memo(function TurnMoreMenu({
+  spoken,
+  message,
+  conversation,
+  items,
+}: {
+  spoken: string;
+  message: string;
+  conversation: string;
+  items: ActionMenuItem[];
+}) {
+  const listenState = useReplyListen(spoken, message);
+  const allItems = useMemo(() => {
+    if (!listenState) return items;
+    const online = listenState.online && !listenState.mine;
+    const listenItem: ActionMenuItem = {
+      key: 'listen',
+      label: listenState.isLoading ? 'Loading…' : listenState.mine ? 'Stop reading' : 'Listen',
+      hint: online ? 'online voice' : undefined,
+      ariaLabel: online ? 'Listen with an online voice' : undefined,
+      title: online ? 'Your browser sends the reply text to the company that makes the browser. Account › Read aloud offers other voices.' : undefined,
+      icon: listenState.isLoading ? 'spinner' : listenState.mine ? 'stop' : 'listen',
+      busy: listenState.isLoading,
+      onClick: () => listenState.mine ? stopReading(true) : speak(spoken, message, conversation),
+    };
+    return [listenItem, ...items];
+  }, [listenState, spoken, message, conversation, items]);
+  if (!allItems.length) return null;
+  return <ActionMenu ariaLabel="More actions for this answer" items={allItems} triggerClassName="quiet small-button chat-more" menuClassName="file-card-menu action-menu"/>;
+});
+
 export const TurnView = memo(function TurnView({turn, conversation, actions, offline = false, approvals, botName, isLast = false}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null; isLast?: boolean}) {
   const simple = useSimpleMode();
   const a = turn.alignment;
@@ -596,7 +640,6 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const shownAnswer = withoutSilentMarker(turn, answerText);
   // ADR 0305: the reply's text for Listen; the chat view follows completions for Auto-read (followTurns).
   const spoken = uuid(turn.message) && !ignoredChatter && !silentRun ? replyText(turn) : '';
-  const listenState = useReplyListen(spoken, turn.message);
   // Copy gives a finished answer as the member sees it, in Markdown.
   const copied = spoken ? withoutWrittenCall(shownAnswer, turn.text).trim() : '';
   const {botSteps, platformSteps, calls} = useMemo(() => {
@@ -688,19 +731,6 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   );
   const moreItems: ActionMenuItem[] = [];
   if (!active) {
-    if (listenState) {
-      const online = listenState.online && !listenState.mine;
-      moreItems.push({
-        key: 'listen',
-        label: listenState.isLoading ? 'Loading…' : listenState.mine ? 'Stop reading' : 'Listen',
-        hint: online ? 'online voice' : undefined,
-        ariaLabel: online ? 'Listen with an online voice' : undefined,
-        title: online ? 'Your browser sends the reply text to the company that makes the browser. Account › Read aloud offers other voices.' : undefined,
-        icon: listenState.isLoading ? 'spinner' : listenState.mine ? 'stop' : 'listen',
-        busy: listenState.isLoading,
-        onClick: () => listenState.mine ? stopReading(true) : speak(spoken, turn.message, conversation),
-      });
-    }
     if (canShare) {
       moreItems.push({
         key: 'share',
@@ -806,22 +836,21 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
       <InstructionProposalCard key={id} id={id} actions={actions as ProposalActions}/>)}
     {actions.skillDraft && actions.closeSkillDraft && draftsList.map(id =>
       <SkillDraftCard key={id} id={id} conversation={conversation} actions={actions as SkillDraftActions}/>)}
-    {/* A finished turn keeps its footer quiet: contextual status/recovery, active stop pill, sources,
-      * icon-only Copy, and a single 3-dot menu for all secondary actions. */}
+    {/* The owner (2026-10-21): the steps start collapsed, also on a failed run or one with an
+      * approval; the failure text and a waiting approval card stay outside them, and decided
+      * approval cards are inside them (owner, 2026-11-25). Simple mode hides the support code. */}
+    {/* The owner (2026-11-16, 2026-11-17): keep the line under an answer quiet — no rating or
+      * no-tools noise; Retry, Continue, sources and a warning status stay. */}
+    {/* The owner (2026-12-28): Listen, Share to a room, beside views, Background information, and
+      * Earlier/Interrupted draft moved into the ⋯ menu, while icon-only Copy and active Stop reading
+      * stay inline. */}
     {!active && <div className="chat-turn-footer">
       <p className={'muted chat-turn-status' + (turn.outcome === 'unverified' || turnState(turn) === 'check' ? ' warning' : '') + (turnStatus(turn) === 'Completed' ? ' plain' : '')} data-state={turnState(turn)}><span className={'state-mark ' + turnState(turn)} aria-hidden="true"></span>{pausedAtExtensionLimit(turn) ? turnCards({turn, running: running(turn), place: 'status'}) : turnStatus(turn)}</p>
       {failed(turn) && ['provider-authentication', 'model-credential-unavailable'].includes(turn.failure?.code || '') && actions.openModelKeys
         && <button type="button" className="secondary small-button" onClick={actions.openModelKeys}>Check model keys</button>}
       {paused(turn) ? <RetryButton turn={turn} offline={offline} run={() => actions.retry(CONTINUE_TEXT)}>Continue</RetryButton>
         : failed(turn) && turn.text && <RetryButton turn={turn} offline={offline} icon label={contextLimited(turn) || modelConfiguration(turn) ? 'Retry after changes' : 'Retry'} run={() => actions.retry(turn.text, (turn.attachments || []).flatMap(item => item.id || []))}/>}
-      {listenState && (listenState.mine || listenState.isLoading) && (
-        <button type="button" className={'quiet small-button chat-listen' + (listenState.isLoading ? ' is-loading' : '')}
-          aria-pressed={listenState.mine} aria-busy={listenState.isLoading || undefined}
-          onClick={() => stopReading(true)}>
-          {listenState.isLoading && <span className="chat-listen-spin" aria-hidden="true"/>}
-          {listenState.isLoading ? 'Loading…' : 'Stop reading'}
-        </button>
-      )}
+      <TurnListenStop spoken={spoken} message={turn.message}/>
       {showFooterMetadata && !!turn.sources?.length && <details className="chat-sources">
         <summary>{sourceBadge}</summary>
         <div className="chat-sources-head">
@@ -833,7 +862,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
         {turn.sources.map((source, index) => <SourceRecord key={index} source={source} index={index} message={turn.message} cited={!!turn.citations?.includes(source)}/>)}
       </details>}
       {copied && <CopyButton text={copied} className="quiet small-button chat-copy" iconOnly ariaLabel="Copy answer"/>}
-      {moreItems.length > 0 && <ActionMenu ariaLabel="More actions for this answer" items={moreItems} triggerClassName="quiet small-button chat-more" menuClassName="file-card-menu action-menu"/>}
+      <TurnMoreMenu spoken={spoken} message={turn.message} conversation={conversation} items={moreItems}/>
       {shareStatus && <span className="muted small chat-share-status" role="status">{shareStatus}</span>}
       {!simple && (asked || took) && (
         <span className="chat-turn-meta muted num">

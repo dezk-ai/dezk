@@ -1626,23 +1626,36 @@ test('a turn the member canceled says so, without an internal code', async ({pag
   // Non-canceled failures keep their compact sources disclosure so members can inspect what was read before retrying.
   const sourcesSummary = page.locator('.chat-turn-footer details.chat-sources > summary');
   await expect(sourcesSummary).toHaveText('1 source');
-  // Background information starts closed out of the footer and opens on its own full-width line below it.
+  // Background information starts closed out of the footer and opens on its own full-width line below it without shifting the footer controls.
+  const footer = page.locator('.chat-turn-footer');
+  const moreButton = footer.getByRole('button', {name: 'More actions'});
   await expect(page.locator('details.chat-loaded-only')).toHaveCount(0);
-  await page.getByRole('button', {name: 'More actions'}).click();
+  const footerBefore = await footer.boundingBox();
+  const sourcesBefore = await sourcesSummary.boundingBox();
+  const moreBefore = await moreButton.boundingBox();
+  expect(footerBefore).not.toBeNull();
+  expect(sourcesBefore).not.toBeNull();
+  expect(moreBefore).not.toBeNull();
+  await moreButton.click();
   await page.getByRole('menuitem', {name: 'Background information'}).click();
   const loadedDetails = page.locator('details.chat-loaded-only');
   const loadedSummary = loadedDetails.locator('summary');
-  await expect(loadedSummary).toHaveText('Background information loaded');
-  const sourcesBox = await sourcesSummary.boundingBox();
-  const before = await loadedSummary.boundingBox();
-  expect(sourcesBox).not.toBeNull();
-  expect(before).not.toBeNull();
-  expect(before!.y).toBeGreaterThanOrEqual(sourcesBox!.y + sourcesBox!.height);
   await expect(loadedDetails).toHaveAttribute('open', '');
-  const after = await loadedSummary.boundingBox();
-  expect(after).not.toBeNull();
-  expect(after!.x).toBe(before!.x);
-  expect(after!.y).toBe(before!.y);
+  await expect(loadedSummary).toHaveText('Background information loaded');
+  const footerAfter = await footer.boundingBox();
+  const sourcesAfter = await sourcesSummary.boundingBox();
+  const moreAfter = await moreButton.boundingBox();
+  const loadedBox = await loadedSummary.boundingBox();
+  expect(footerAfter).not.toBeNull();
+  expect(sourcesAfter).not.toBeNull();
+  expect(moreAfter).not.toBeNull();
+  expect(loadedBox).not.toBeNull();
+  expect(loadedBox!.y).toBeGreaterThanOrEqual(footerBefore!.y + footerBefore!.height);
+  expect(footerAfter!.height).toBe(footerBefore!.height);
+  expect(sourcesAfter!.x).toBe(sourcesBefore!.x);
+  expect(sourcesAfter!.y).toBe(sourcesBefore!.y);
+  expect(moreAfter!.x).toBe(moreBefore!.x);
+  expect(moreAfter!.y).toBe(moreBefore!.y);
 });
 
 

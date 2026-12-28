@@ -14,7 +14,7 @@
  * from the stored reply with the company's key, one part after another (platformSpeechRead, /chat/speech), under the
  * same stop and tap rules; the browser voices are not used. The host, not this page, decides the text it speaks. */
 import {createRoot} from 'react-dom/client';
-import {memo, useMemo, useState} from 'react';
+import {memo, useMemo, useState, useSyncExternalStore} from 'react';
 import {setAutoRead, setReadRate, speak, stopReading} from './read-aloud/engine';
 import {
   chosenVoice,
@@ -23,10 +23,12 @@ import {
   offeredVoices,
   providerVoiceChoices,
   providerVoiceOverride,
+  readAloudOffered,
   readAloudState,
   readRate,
   savePreferences,
   setProviderVoiceChoice,
+  subscribe,
   synth,
   useReadAloud,
 } from './read-aloud/store';
@@ -133,12 +135,18 @@ export {
 
 /* "Listen" on an agent reply; while that reply is spoken it is "Stop reading". It makes no request. */
 export function useReplyListen(text: string, message: string) {
-  const {offered, speaking: current, loading: pending} = useReadAloud();
   const hasSpeech = useMemo(() => Boolean(text && speechText(text)), [text]);
-  if (!offered || !hasSpeech) return null;
-  const mine = current === message, isLoading = pending === message;
-  const online = !readAloudState.provider && chosenVoice()?.localService === false;
-  return {mine, isLoading, online};
+  const snapshot = useSyncExternalStore(subscribe, () => {
+    if (!hasSpeech || !readAloudOffered()) return '';
+    const mine = readAloudState.speaking === message;
+    const isLoading = readAloudState.loading === message;
+    const online = !readAloudState.provider && chosenVoice()?.localService === false;
+    return `${mine ? 1 : 0}${isLoading ? 1 : 0}${online ? 1 : 0}`;
+  });
+  return useMemo(() => {
+    if (!snapshot) return null;
+    return {mine: snapshot[0] === '1', isLoading: snapshot[1] === '1', online: snapshot[2] === '1'};
+  }, [snapshot]);
 }
 
 export const ListenButton = memo(function ListenButton({text, message, conversation = ''}: {text: string; message: string; conversation?: string}) {
