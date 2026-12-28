@@ -161,6 +161,7 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
             call_id = str(uuid4())
             transport = BatchTransport([completed(text_event(TOOL_TEXT)), completed(tool_event(call_id)),
                                         completed(text_event('done'))])
+            transport.cache_scope = None
             ledger = fixture.model_ledger()
             self.addCleanup(ledger.close)
             broker = fixture.broker(transport, profile=profile, ledger=ledger)
@@ -174,6 +175,9 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
                 'role': 'tool', 'tool_call_id': call_id, 'name': 'terminal', 'content': '/workspace',
             }], tools=tools), deliver=fixture.deliver)
             self.assertEqual(third['outcome'], 'completed')
+            # A transport with a provider cache key gets the turn's member and conversation from its grant.
+            self.assertEqual(transport.cache_scope, (
+                fixture.owner['tenant'], fixture.owner['subject'], fixture.grant['conversation']))
             contexts = [call[0]['context'] for call in transport.calls]
             self.assertEqual(len({context['instructions'] for context in contexts}), 1)
             self.assertIn('# Finish the requested action', json.dumps(contexts[1]['messages'][-2]))

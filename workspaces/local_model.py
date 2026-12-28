@@ -549,7 +549,11 @@ class OllamaDecoder:
                     raise ProviderDenied('Model terminal usage unavailable.')
                 self.terminal = True
                 kind = 'response.completed' if value['done_reason'] == 'stop' else 'response.incomplete'
-                events.append(self.event(kind, response={'usage': usage}))
+                response = {'usage': usage}
+                cached = value.get('prompt_eval_cached_count')
+                if type(cached) is int and 0 <= cached <= usage['input_tokens']:
+                    response['cache'] = {'read': cached, 'write': 0}
+                events.append(self.event(kind, response=response))
         if len(self.buffer) > FRAME_LIMIT:
             raise ProviderDenied('Model frame limit exceeded.')
         if self.batch.due():
@@ -610,6 +614,14 @@ class OllamaTransport(KeptConnection):
     (`model_endpoint_transport.EndpointOllamaTransport`) names the server, the
     model, the context and the gate, and provides `preflight` and `_validate`.
     Nothing else is ever addressed."""
+
+    # The server runs on this host, behind its model gate. After an unknown end the gate refuses the next call,
+    # so only a server elsewhere gets the broker's retries after a timeout or a server error.
+    on_this_host = True
+
+    @property
+    def retry_pre_send_connect_timeout(self):
+        return not self.on_this_host
 
     # The observer of this transport's provider streams (:class:`StreamObserver`), or None.
     stream_observer = None
@@ -750,6 +762,20 @@ class OllamaTransport(KeptConnection):
             wire['tools'] = []
         return wire
 
+    async def _refusal(self, response):
+        """The denial for an HTTP refusal; the broker retries a busy server, and a failed one on another host."""
+        from .denials import response_retry_after
+        from .remote_llama import ModelStreamSelectionDenied
+        busy = response.status in (429, 503)
+        if busy:
+            # Ollama refuses a full queue before any computation, so the gate has nothing to wait for.
+            gate_value(gate_completion(await self._gate.terminal(), 'terminal'), 'terminal')
+        if busy or (500 <= response.status <= 599 and not self.on_this_host):
+            return ModelStreamSelectionDenied(
+                response.status, 'rate-limit' if response.status == 429 else 'provider-error-other',
+                retry_after=response_retry_after(response))
+        return ProviderDenied('Local model did not return the selected stream.')
+
     async def _read(self, payload, timeout, queue):
         timing = getattr(self, 'call_timing', None)
         refused = None
@@ -758,7 +784,9 @@ class OllamaTransport(KeptConnection):
                 if timing is not None:
                     timing.request_started()
                 async with session.post(self.base_url + '/api/chat', json=self._wire(payload), allow_redirects=False) as response:
-                    if response.status != 200 or response.content_type != 'application/x-ndjson':
+                    if response.status != 200:
+                        raise await self._refusal(response)
+                    if response.content_type != 'application/x-ndjson':
                         raise ProviderDenied('Local model did not return the selected stream.')
                     request_scope = hashlib.sha256(json.dumps(
                         payload, sort_keys=True, separators=(',', ':'),

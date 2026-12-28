@@ -942,6 +942,9 @@ class _RespondV2Round:
         self.attempted, self.outcome = True, 'unknown'
         if self.round_calls is not None:
             self.round_calls.begin()
+        if hasattr(broker.transport, 'cache_scope'):
+            owner = self.grant['owner']
+            broker.transport.cache_scope = (owner['tenant'], owner['subject'], self.grant['conversation'])
         self.stream = broker.transport.events(self.payload, secret)
         del secret
         return None

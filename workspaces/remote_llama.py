@@ -281,7 +281,7 @@ REQUEST_FIELDS = frozenset({
     'model', 'messages', 'tools', 'tool_choice', 'stream', 'stream_options', 'max_tokens',
     'max_completion_tokens', 'max_output_tokens', 'temperature', 'top_p', 'parallel_tool_calls',
     'top_k', 'min_p', 'presence_penalty', 'chat_template_kwargs', 'reasoning_effort', 'stop',
-    'instructions', 'input', 'store', 'reasoning', 'include',
+    'instructions', 'input', 'store', 'reasoning', 'include', 'prompt_cache_key',
 })
 ERROR_BODY_LIMIT = 4096
 
