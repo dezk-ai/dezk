@@ -13,6 +13,7 @@ from .model_prices import MICRO, RATE_FIELDS
 
 from testing.model_broker_v2_fixture import (ModelBrokerV2Fixture, BatchTransport, ToolProfile,
                                       completed, text_event, tool_event)
+from testing.provider_stream_fixture import PRIVATE, provider_session, provider_streams
 from .conversations import ANSWER_LIMIT
 from .model_reply_observation import reply_observation
 from .model_broker import MESSAGE_WINDOW, dropped_turn_steps, window_messages
@@ -843,12 +844,13 @@ class RoundCacheTests(TestCase):
                 AnthropicStreamSelectionDenied(408, 'http-status', 'provider-error-other')))
             self.assertFalse(retryable_provider_refusal(AnthropicStreamSelectionDenied(200, 'content-type')))
 
-        def make_round(transport, now_box, *, answer_bytes=0, decoded_text_bytes=0, rand=lambda: 0.5):
+        def make_round(transport, now_box, *, answer_bytes=0, decoded_text_bytes=0, rand=lambda: 0.5,
+                       payload=None, credential=None):
             broker = SimpleNamespace(
                 transport=transport, provider_retries=[], answer_restart=None,
                 provider_retry_delays=(2.0, 8.0, 20.0), retry_random=rand,
                 wall=lambda: now_box[0], monotonic=lambda: now_box[0],
-                check=lambda c, g: g, credential=lambda g, r: None,
+                check=lambda c, g: g, credential=lambda g, r: credential,
                 _revalidate_model_policy=lambda *a, **kw: None,
                 _text_parts=lambda d: [d] if d else [],
                 _store_answer=lambda g, r, s, a, t: {'seq': a, 'text': t},
@@ -859,7 +861,7 @@ class RoundCacheTests(TestCase):
             rnd.__dict__.update(
                 broker=broker, channel='trusted', grant={'run_deadline': 2000.0, 'owner': {'tenant': str(uuid4())}, 'run': str(uuid4())},
                 request={'request': str(uuid4()), 'round': 1}, round_number=1, last_round=8,
-                canceled=None, deliver=None, round_calls=None, metadata={}, policy_input={}, payload={},
+                canceled=None, deliver=None, round_calls=None, metadata={}, policy_input={}, payload=payload or {},
                 spent={'provider_seconds': 0.0, 'review_seconds': 0.0, 'alignment_seconds': 0.0},
                 connect_retry_used=False, stream_retry_used=False, timeout_retry_used=False,
                 server_retries=0, provider_sequence=-1, terminal=False,
@@ -870,11 +872,11 @@ class RoundCacheTests(TestCase):
                 answer_limit=LEGACY_ANSWER_BYTES, round_text=[], buffered_text=[], separator='',
                 user_text='hello', held_turn=False, hold_final=False,
                 observation_start=0, observation_receipts=[], input_bound=1000, declared=[],
-                correction_used=False, last_content_at=now_box[0], outcome='unknown',
+                correction_used=False, last_content_at=now_box[0], progress_seen=None, outcome='unknown',
                 usage=None, charge=None, cache=None, terminal_diagnostic=None,
                 repeated_prose=SimpleNamespace(feed=lambda t: False),
             )
-            rnd.stream = transport.events({}, None)
+            rnd.stream = transport.events(rnd.payload, credential)
             return broker, rnd
 
         class _ScriptedTransport:
@@ -1010,8 +1012,71 @@ class RoundCacheTests(TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'boom'):
                     await r_err._poll_stream_event()
 
+        async def check_real_decoder(case, beats, working):
+            # Thinking and tool arguments give the broker no event, but they show that the model works, also when
+            # Claude hides the thinking text. A keepalive or another empty delta does not. The provider's clock
+            # moves only after the broker looked.
+            orig_wait, orig_sleep = asyncio.wait, asyncio.sleep
+            now, looks, calls, events, stored = [100.0], [0], [], [], []
+
+            async def chunks():
+                calls.append(case.name)
+                if len(calls) > 1:
+                    yield case.answer
+                    return
+                for beat in beats:
+                    yield beat
+                    looked = looks[0]
+                    while looks[0] == looked:
+                        await orig_sleep(0)
+                    now[0] += 0.6 if working else 1.1 / len(beats)
+                if not working:
+                    await asyncio.Event().wait()
+                yield case.call_end
+
+            async def quick_wait(aws, timeout=None):
+                return await orig_wait(aws, timeout=0.001)
+
+            async def fake_sleep(amount):
+                now[0] += amount
+
+            def look(_channel, grant):
+                looks[0] += 1
+                return grant
+
+            case.transport.stream_idle_timeout_seconds = 1.0
+            broker, rnd = make_round(case.transport, now, payload=case.payload, credential=case.credential)
+            broker.check, broker._store_answer = look, lambda g, r, s, a, text: stored.append(text)
+            rnd._handle_function_call = mock.AsyncMock()
+            poll = rnd._poll_stream_event
+
+            async def seen_event():
+                events.append(await poll())
+                return events[-1]
+
+            rnd._poll_stream_event = seen_event
+            with patch('aiohttp.ClientSession', provider_session(case.content_type, chunks)), patch(
+                    'workspaces.model_broker.asyncio.wait', side_effect=quick_wait), patch(
+                    'workspaces.model_broker.asyncio.sleep', side_effect=fake_sleep):
+                try:
+                    await asyncio.wait_for(rnd.consume_provider_stream(), 5)
+                finally:
+                    await case.transport.stop_readers()
+            # A silent provider gets its one retry also after thinking: nothing was stored and no tool ran.
+            self.assertEqual((rnd.outcome, len(calls), broker.provider_retries, ''.join(stored)),
+                             ('completed', 1, [], '') if working else
+                             ('completed', 2, [{'round': 1, 'provider_timeout': 'pre-output'}], 'done'))
+            self.assertEqual(rnd._handle_function_call.await_count > 0, working)
+            self.assertNotIn(PRIVATE, repr(events))
+
         with self.subTest('stream-idle-timeout-and-retry-hygiene'):
             asyncio.run(check_idle_and_retries())
+        for sent in ('thinking', 'hidden', 'quiet'):
+            for case in provider_streams():
+                if beats := getattr(case, sent):
+                    beats = case.thinking[:1] + beats if sent == 'quiet' else beats + case.call
+                    with self.subTest('real-decoder-progress', stream=case.name, sent=sent):
+                        asyncio.run(check_real_decoder(case, beats, sent != 'quiet'))
 
 
 # --- Merged from workspaces/test_model_reply_observation.py ---

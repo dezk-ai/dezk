@@ -415,9 +415,21 @@ class TextBatcher:
         return text
 
 
+class StreamProgress:
+    """How many times one provider stream brought model output: answer text, thinking text or a piece of a tool call.
+
+    The decoder counts. Its transport shows the newest stream's count as ``stream_progress``, and the broker reads it
+    to tell a working model from a stalled stream: thinking and tool arguments give the broker no event. A keepalive
+    or an empty delta does not count. A count only, never the output."""
+
+    def __init__(self):
+        self.count = 0
+
+
 class OllamaDecoder:
     def __init__(self, model, call_scope='', declared_tools=None, text_batch_seconds=TEXT_BATCH_SECONDS):
         self.batch = TextBatcher(text_batch_seconds)
+        self.progress = StreamProgress()
         # The model every frame must name: the registered endpoint's model
         # (ADR 0076), which its transport checked at preflight.
         if not isinstance(model, str) or not 1 <= len(model) <= 128:
@@ -474,6 +486,7 @@ class OllamaDecoder:
             if content:
                 self.batch.add(content)
             if content or message.get('thinking') or message.get('tool_calls'):
+                self.progress.count += 1
                 decoded_output(self)
             calls = message.get('tool_calls', [])
             if calls or value['done'] or self.batch.due():
@@ -625,6 +638,7 @@ class OllamaTransport(KeptConnection):
 
     # The observer of this transport's provider streams (:class:`StreamObserver`), or None.
     stream_observer = None
+    stream_progress = None
 
     def __init__(self, gate, *, base_url, model, context_length, sock_read_timeout=30,
                  text_batch_seconds=TEXT_BATCH_SECONDS):
@@ -792,6 +806,7 @@ class OllamaTransport(KeptConnection):
                         payload, sort_keys=True, separators=(',', ':'),
                         ensure_ascii=False, allow_nan=False).encode()).hexdigest()
                     decoder = self._decoder(request_scope, {item['function']['name'] for item in payload['tools']})
+                    self.stream_progress = decoder.progress
                     drained = 0
                     async for chunk in response.content.iter_chunked(4096):
                         if refused is not None:

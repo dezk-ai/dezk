@@ -15,7 +15,9 @@ from .conversations import bounded_text
 from .denials import DiagnosticDenied
 from .errors import ProviderDenied
 from .identifiers import DuplicateKeyError, StrictJSONError, strict_loads
-from .local_model import PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE, TextBatcher
+from .local_model import (
+    PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE, StreamProgress, TextBatcher,
+)
 from .model_performance_timing import producer_event, stream_break
 from .model_protocol import (
     MAX_ANSWER_BYTES,
@@ -383,6 +385,7 @@ class BaseClaudeStreamDecoder:
         self.model = model
         self.thinking = bool(thinking)
         self.batch = TextBatcher(text_batch_seconds)
+        self.progress = StreamProgress()
         self.text_emitted = False
         self.total = 0
         self.sequence = 0
@@ -397,6 +400,17 @@ class BaseClaudeStreamDecoder:
 
     def _count_tool_uses(self):
         return sum(item is not None and item["type"] == "tool_use" for item in self.blocks.values())
+
+    def _note_progress(self, output):
+        """Count a block start or a delta that holds any text besides its type, at the top or one level down.
+
+        A thinking delta counts also when it is empty: Claude hides its thinking text by default, and then these
+        deltas alone show that it works. The decoder has already refused a delta for a block that is not open."""
+        thinking = output.get("type") in ("thinking_delta", "signature_delta") or "reasoningContent" in output
+        parts = [output, *(value for value in output.values() if isinstance(value, dict))]
+        if thinking or any(isinstance(value, str) and value
+                           for part in parts for name, value in part.items() if name != "type"):
+            self.progress.count += 1
 
     def _charge_thinking_bytes(self, text):
         self.thinking_bytes += len(text.encode())
@@ -559,6 +573,7 @@ class BaseClaudeTransport:
 
     retry_pre_send_connect_timeout = True
     stream_observer = None
+    stream_progress = None
     _transport_label = "Anthropic"
 
     def _init_transport_state(self, sock_read_timeout, text_batch_seconds):
@@ -626,6 +641,7 @@ class BaseClaudeTransport:
         return self._connector
 
     async def _consume_stream_chunks(self, response, decoder, request, began, queue, timing, state):
+        self.stream_progress = decoder.progress
         drained = 0
         captured = False
         first_text = first_queued = False

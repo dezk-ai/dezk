@@ -459,8 +459,10 @@ class BedrockStreamDecoder(BaseClaudeStreamDecoder):
             self._event_message_start(value)
         elif kind == 'contentBlockStart':
             self._event_content_block_start(value)
+            self._note_progress(value['start'])
         elif kind == 'contentBlockDelta':
             self._event_content_block_delta(value, events)
+            self._note_progress(value['delta'])
         elif kind == 'contentBlockStop':
             self._event_content_block_stop(value)
         elif kind == 'messageStop':

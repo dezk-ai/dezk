@@ -618,10 +618,12 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
             try:
                 events.extend(self._event(value))
                 if value["type"] == "content_block_start":
+                    self._note_progress(value["content_block"])
                     if value.get("content_block", {}).get("type") in ("thinking", "redacted_thinking"):
                         unobserved_output(self)
                 elif value["type"] == "content_block_delta":
                     delta = value.get("delta", {})
+                    self._note_progress(delta)
                     if delta.get("type") in ("text_delta", "input_json_delta") and (
                             delta.get("text") or delta.get("partial_json")):
                         decoded_output(self)
