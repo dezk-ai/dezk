@@ -957,14 +957,16 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.coordinator.content, self.coordinator.turn_queued = content, woken.append
 
         reply = {'conversation': self.conversation, 'turn': turn, 'question': 1, 'text': 'A'}
-        self.assertEqual(await (await self.post('question_answer', reply)).json(), {'answered': False})  # Not yet asked.
+        jobs = lambda: self.post('jobs', {'conversation': self.conversation})
+        # The job asked, and its worker has not ended yet: the page reads again soon.
+        self.assertEqual((await (await jobs()).json())[0], {'id': job, 'usage': None, 'waits_until': now + 300, 'asks': True})
+        self.assertEqual(await (await self.post('question_answer', reply)).json(), {'answered': False})
         with closing(self.allowed_queue()) as queue, patch.object(queue, 'wall', return_value=now + 301):
             slot = queue.acquire(self.owner, 'bot')['slot']
             self.assertTrue(queue.retire(self.owner, slot, resume=('member-answer', now + 301, now + 1301)))
         shown_question = {'number': 1, 'questions': questions, 'turn': turn}
-        jobs = lambda: self.post('jobs', {'conversation': self.conversation})
         self.assertEqual((await (await jobs()).json())[0], {
-            'id': job, 'usage': None, 'waits_until': now + 1301, 'question': shown_question})
+            'id': job, 'usage': None, 'waits_until': now + 1301, 'paused': 1000.0, 'question': shown_question})
         self.assertEqual(await (await self.post('goal', {'conversation': self.conversation})).json(),
                          {'running': True, 'waits_until': now + 1301, 'asks': True})
         (shown,) = await (await self.post('history', {'conversation': self.conversation})).json()

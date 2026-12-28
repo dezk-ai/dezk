@@ -512,13 +512,14 @@ class WorkspaceAdmission(FleetAdmissionMixin):
 
     def agent_jobs(self, owner, agent, *, limit=JOB_LIST_LIMIT):
         """This owner's jobs of one agent, newest first, at most ``limit``. ``waits_until`` is the time until which a
-        job waits, or None, and ``waits_for`` is the closed reason: a model provider's code or ``member-answer``."""
+        job waits, or None, and ``waits_for`` is then the closed reason: a model provider's code or ``member-answer``.
+        ``paused`` is the time that the job waited for its member's answers, with the rest of a wait that goes on."""
         binding, now = owner_checked(owner), self.wall()
         identifier(agent)
         if type(limit) is not int or not 1 <= limit <= JOB_LIST_LIMIT:
             raise ProviderDenied('Invalid job list limit.')
         return [{**dict(row), 'limits': json.loads(row['limits']),
-                 'waits_until': row['waits_until'] if (row['waits_until'] or 0) > now else None} for row in
+                 **({} if (row['waits_until'] or 0) > now else {'waits_until': None, 'waits_for': None})} for row in
                 self._execute(AdmissionOperation.AGENT_JOBS_SELECT, (binding, agent, limit)).fetchall()]
 
     def active_jobs(self, owner, agent):
