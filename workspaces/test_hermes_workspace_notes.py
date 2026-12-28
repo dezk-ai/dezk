@@ -195,8 +195,60 @@ class HermesWorkspaceNotesTests(TestCase):
         h2 = apply_topic_splice(topic, base_hash=h1, new_content='# Apps\nv2\n')
         self.assertEqual(topic.read_text(encoding='utf-8'), '# Apps\nv2\n')
         self.assertNotEqual(h1, h2)
+        # Raw-byte CRLF hashing round-trips cleanly.
+        crlf_topic = topics_dir / 'crlf.md'
+        ch1 = apply_topic_splice(crlf_topic, base_hash=None, new_content='# CRLF\r\nv1\r\n')
+        self.assertEqual(crlf_topic.read_bytes(), b'# CRLF\r\nv1\r\n')
+        ch2 = apply_topic_splice(crlf_topic, base_hash=ch1, new_content='# CRLF\r\nv2\r\n')
+        self.assertNotEqual(ch1, ch2)
+        # Concurrent splice / creation races let exactly one writer win.
+        import threading
+        race_topic = topics_dir / 'race.md'
+        barrier = threading.Barrier(2)
+        outcomes = []
+        def try_create(val):
+            barrier.wait()
+            try:
+                apply_topic_splice(race_topic, base_hash=None, new_content=f'# {val}\n')
+                outcomes.append('ok')
+            except MemoryConflictError:
+                outcomes.append('conflict')
+        ts = [threading.Thread(target=try_create, args=(i,)) for i in range(2)]
+        for t in ts: t.start()
+        for t in ts: t.join()
+        self.assertEqual(sorted(outcomes), ['conflict', 'ok'])
+        race_hash = content_sha256(race_topic.read_bytes())
+        barrier = threading.Barrier(2)
+        outcomes = []
+        def try_update(val):
+            barrier.wait()
+            try:
+                apply_topic_splice(race_topic, base_hash=race_hash, new_content=f'# u{val}\n')
+                outcomes.append('ok')
+            except MemoryConflictError:
+                outcomes.append('conflict')
+        ts = [threading.Thread(target=try_update, args=(i,)) for i in range(2)]
+        for t in ts: t.start()
+        for t in ts: t.join()
+        self.assertEqual(sorted(outcomes), ['conflict', 'ok'])
+        # Symlink in inbox is skipped and path traversal in consolidate_topic is rejected.
+        outside = self.home / 'secret.json'
+        outside.write_text('{"obs_id": "evil"}')
+        sym = inbox.inbox_dir / 'evil.json'
+        os.symlink(outside, sym)
+        self.assertEqual(inbox.list_pending(), [])
+        sym.unlink()
+        with self.assertRaises(ValueError):
+            inbox.consolidate_topic('obs-x', root / '..' / 'escape.md', base_hash=None, new_content='x')
+        with self.assertRaises(ValueError):
+            inbox.consolidate_topic('obs-x', topics_dir / 'nested' / 'bad.md', base_hash=None, new_content='x')
+        # Multibyte fallback in render_manifest never exceeds byte_budget UTF-8 bytes.
+        emoji_topic = [TopicSummary(slug='e', title='🚀' * 20, summary='✨' * 20, filename='e.md'),
+                       TopicSummary(slug='e2', title='b', summary='b', filename='very_long_filename_here.md')]
+        mb_out = render_manifest(emoji_topic, byte_budget=40)
+        self.assertLessEqual(len(mb_out.encode('utf-8')), 40)
         loaded = load_topic_summaries(topics_dir)
-        self.assertEqual([(t.slug, t.title, t.summary) for t in loaded], [('apps', 'Apps', 'v2')])
+        self.assertIn(('apps', 'Apps', 'v2'), [(t.slug, t.title, t.summary) for t in loaded])
         with mock.patch.dict(os.environ, {'HERMES_HOME': str(self.home)}):
             inspect = json.loads(read_workspace_notes(READ))
         self.assertIn('**Apps** (apps.md): v2', inspect['topics_manifest'])

@@ -143,7 +143,12 @@ def read_workspace_notes(arguments, *, path=None, bot_path=None, profile=None):
         topics = load_topic_summaries(memories_dir / "topics")
         if topics:
             extras["topics_manifest"] = render_manifest(topics)
-        if (memories_dir / "observations" / "_inbox").is_dir():
+        inbox_dir = memories_dir / "observations" / "_inbox"
+        try:
+            inbox_info = inbox_dir.lstat()
+        except OSError:
+            inbox_info = None
+        if inbox_info is not None and not stat.S_ISLNK(inbox_info.st_mode) and stat.S_ISDIR(inbox_info.st_mode):
             extras["pending_observations"] = len(ObservationInbox(memories_dir).list_pending())
         return _result(action="inspect_all", edits=EDITS,
                        shared={**_view(_read(shared), NOTES_BUDGET), "writable": False},
