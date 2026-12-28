@@ -506,8 +506,9 @@ class ModelBroker(
         self.correction_limit_final_round = None
         # Per round, the tool results that clearing hid and the messages the window dropped.
         self.hidden_context = {}
-        # Per turn key, tool call IDs whose results were cleared/condensed so re-reading is not punished.
-        self._cleared_tool_call_ids = {}
+        # Current turn key and tool call IDs whose results were cleared/condensed so re-reading is not punished.
+        # Kept for one turn only (replaced when the turn changes) so long-lived brokers stay bounded.
+        self._cleared_tool_call_ids = (None, set())
         self.repeat_stop = None
         self.provider_retries = []
         self.answer_restart = None
@@ -521,6 +522,29 @@ class ModelBroker(
         self._host_tools_all, self._proxy_families, self._proxy_view = self.host_tools, (), None
         self._init_diagnostics_and_plugins(
             timing, monotonic, agent_plugin, record_plugins, record_plugin_loads)
+
+    def _track_cleared(self, grant, messages):
+        """Record tool_call_ids whose output was replaced with a clearing/condensing placeholder.
+
+        Kept for the current turn key only so memory stays bounded on a long-lived broker.
+        """
+        from .conversation_compaction import is_cleared_placeholder
+        key = self._turn_key(grant)
+        current = getattr(self, '_cleared_tool_call_ids', (None, set()))
+        if current[0] != key:
+            current = (key, set())
+            self._cleared_tool_call_ids = current
+        cleared = current[1]
+        for message in messages:
+            if (message.get('role') == 'tool' and isinstance(message.get('tool_call_id'), str)
+                    and is_cleared_placeholder(message.get('content'))):
+                cleared.add(message['tool_call_id'])
+
+    def _cleared_ids_for(self, grant):
+        """Tool call IDs cleared/condensed during the current turn (empty for any other turn)."""
+        key = self._turn_key(grant)
+        current = getattr(self, '_cleared_tool_call_ids', (None, frozenset()))
+        return current[1] if current[0] == key else frozenset()
 
     def _init_limits(self, profile, ledger, correction_limit, context_preload, attachment_images):
         if ledger.units != profile.units:

@@ -939,6 +939,17 @@ _TOOL_FAILURE = re.compile(
 
 
 READ_SEARCH_TOOLS = frozenset({'read_file', 'search_files', 'project_context', 'skill_view', 'workspace_notes'})
+# Short plain-text error messages from read/search tools (unlike large file contents that mention error strings).
+_PLAIN_ERROR_PREFIX = re.compile(
+    r'^\s*(?:error(?:\s*\([^)]*\))?:|'
+    r'(?:permission denied|operation not permitted|command not found|'
+    r'no such file or directory|is not recognized as an internal|access is denied|'
+    r'could not resolve host|name or service not known|connection refused|'
+    r'connection reset|connection timed out|network is unreachable|'
+    r'failed to connect|no route to host|operation timed out|\bnxdomain\b))',
+    re.I,
+)
+_PLAIN_ERROR_MAX_CHARS = 500
 _SHELL_NOOP_SENTINEL = '__dezk_shell_noop_true__'
 _SHELL_TOOL_NAMES = frozenset({'terminal', 'terminal.run', 'execute_code'})
 SHELL_NOOP_FINAL_ROUNDS = 4
@@ -976,29 +987,36 @@ def tool_result_failure(content, name=None):
     says: a turn asked to show a failing fetch ran `curl ... || echo MARKER`
     and every such round was counted fruitless because curl's own error line
     was in the output (the standing suite's curl_failure case, 2026-09-26).
-    Successful read/search tools skip raw-text regex matches unless the JSON
+    Successful read/search tools skip raw-text regex matches unless the unwrapped JSON
     payload explicitly indicates failure (``success: False``, truthy ``error``,
-    or non-zero integer ``exit_code``).
+    or non-zero integer ``exit_code``), or the unwrapped plain-text result is a short
+    error envelope (e.g. ``Error: ...`` or ``No such file or directory: ...``).
     """
     if not isinstance(content, str):
         return None
+    from .conversation_compaction import unwrapped
+    inner = unwrapped(content)
     try:
-        value = json.loads(content)
+        value = json.loads(inner)
     except ValueError:
         value = None
     if isinstance(value, dict) and type(value.get('exit_code')) is int and value['exit_code'] == 0:
         return None
     if name in READ_SEARCH_TOOLS:
-        explicit_failure = isinstance(value, dict) and (
-            value.get('success') is False
-            or bool(value.get('error'))
-            or (type(value.get('exit_code')) is int and value['exit_code'] != 0)
-        )
-        if not explicit_failure:
+        if isinstance(value, dict):
+            explicit_failure = (
+                value.get('success') is False
+                or bool(value.get('error'))
+                or (type(value.get('exit_code')) is int and value['exit_code'] != 0)
+            )
+            if not explicit_failure:
+                return None
+        elif not (isinstance(inner, str) and len(inner) <= _PLAIN_ERROR_MAX_CHARS
+                  and _PLAIN_ERROR_PREFIX.match(inner)):
             return None
-    if _NETWORK_FAILURE.search(content):
+    if _NETWORK_FAILURE.search(inner):
         return 'network'
-    if _TOOL_FAILURE.search(content):
+    if _TOOL_FAILURE.search(inner):
         return 'tool'
     return None
 
@@ -1099,16 +1117,18 @@ def repeated_work_rounds(records, cleared_call_ids=()):
     rounds made the same calls. A round with a poll or wait call ends the count.
     Calls whose earlier result was cleared or condensed are exempt so obeying a
     cleared-output placeholder is never punished as repeated work.
-    Derived from the transcript alone (plus any tracked cleared call IDs), so a
-    replay rebuilds it exactly."""
-    from .conversation_compaction import _is_placeholder
+    Placeholders present in the transcript are detected directly during replay;
+    results cleared or fitted only in memory for the current round are passed via
+    ``cleared_call_ids`` (bounded per turn on the live broker) and are not
+    persisted in the transcript."""
+    from .conversation_compaction import is_cleared_placeholder
     cleared_ids = set(cleared_call_ids) if cleared_call_ids else set()
     results = {}
     for item in records:
         record = item.get('record') or {}
         if record.get('type') == 'tool_result' and isinstance(record.get('tool_call_id'), str):
             raw_content = record.get('content')
-            if _is_placeholder(raw_content):
+            if is_cleared_placeholder(raw_content):
                 cleared_ids.add(record['tool_call_id'])
             results[record['tool_call_id']] = json.dumps(raw_content, sort_keys=True, default=str)
     by_round = {}

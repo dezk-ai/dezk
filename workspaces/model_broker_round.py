@@ -252,7 +252,7 @@ class _RespondV2Round:
         self.provider_records = self.prior + self.expected
         # Rounds that only repeat earlier work end the turn early. An application guard.
         model_records_for_limits = mb.without_context_preload(self.provider_records)
-        cleared_ids = getattr(broker, '_cleared_tool_call_ids', {}).get(broker._turn_key(self.grant), frozenset())
+        cleared_ids = broker._cleared_ids_for(self.grant) if hasattr(broker, '_cleared_ids_for') else frozenset()
         self.repeat_rounds = (mb.repeated_work_rounds(model_records_for_limits, cleared_call_ids=cleared_ids)
                               if round_number < round_limit and not self.time_final else 0)
         self.repeat_final = self.repeat_rounds >= mb.REPEATED_WORK_FINAL_ROUNDS
@@ -335,19 +335,14 @@ class _RespondV2Round:
                 and 'programmatic_parent' not in item['record']
                 and item['record'].get('id') not in self.thinking_calls)]
         # A long tool-heavy turn clears its oldest tool results before it outgrows the model's window.
-        from .conversation_compaction import _is_placeholder, cleared_tool_results, hidden_context
+        from .conversation_compaction import cleared_tool_results, hidden_context
         endpoint = getattr(broker.profile, 'endpoint', None) or {}
         if endpoint.get('context_tokens'):
             turn_messages, _ = cleared_tool_results(
                 self.prefix, turn_messages, context_tokens=endpoint['context_tokens'],
                 percent=endpoint.get('compact_at'))
-            cleared_map = getattr(broker, '_cleared_tool_call_ids', None)
-            if cleared_map is not None:
-                turn_cleared = cleared_map.setdefault(broker._turn_key(self.grant), set())
-                for message in turn_messages:
-                    if (message.get('role') == 'tool' and isinstance(message.get('tool_call_id'), str)
-                            and _is_placeholder(message.get('content'))):
-                        turn_cleared.add(message['tool_call_id'])
+            if hasattr(broker, '_track_cleared'):
+                broker._track_cleared(self.grant, turn_messages)
         self.turn_messages = turn_messages
         messages, omitted = mb.window_messages(
             self.prefix['messages'] + turn_messages,
@@ -608,14 +603,8 @@ class _RespondV2Round:
                 lambda each: not broker._overflows({**self.raw_context, 'messages': each}, self.scale_options))
             if fitted:
                 self.raw_context['messages'] = messages
-                cleared_map = getattr(broker, '_cleared_tool_call_ids', None)
-                if cleared_map is not None:
-                    from .conversation_compaction import _is_placeholder
-                    turn_cleared = cleared_map.setdefault(broker._turn_key(self.grant), set())
-                    for message in messages:
-                        if (message.get('role') == 'tool' and isinstance(message.get('tool_call_id'), str)
-                                and _is_placeholder(message.get('content'))):
-                            turn_cleared.add(message['tool_call_id'])
+                if hasattr(broker, '_track_cleared'):
+                    broker._track_cleared(self.grant, messages)
                 if type(self.round_number) is int:
                     broker.hidden_context.setdefault(
                         self.round_number, {'round': self.round_number, 'cleared': 0, 'condensed': 0,
