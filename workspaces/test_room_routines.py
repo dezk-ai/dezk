@@ -1,10 +1,13 @@
 """ADR 0133, 2026-10-10: room routines, set up in a room and approved by the bot's owner."""
+import json
+from types import SimpleNamespace
 from unittest import TestCase
 from uuid import uuid4
 
+from .conversation_service_parts.rooms_and_activity import RoomAndActivityMixin
 from .firecracker import ProviderDenied
 from .room_store import ROUTINES_PER_ROOM
-from .schedule_store import ScheduleRefused
+from .schedule_store import ScheduleRefused, rfc3339
 from testing.service_schema_test_support import ContentServiceFixture
 from .test_room_store import RoomStoreTests, current
 
@@ -119,16 +122,81 @@ class RoomRoutineTests(ContentServiceFixture, TestCase):
         self.assertIn('not that it was never set up', prompt)
         self.assertNotIn('An old routine.', prompt)
         # The tool lists the same, so the bot can check before it answers.
-        from types import SimpleNamespace
         from .bot_effects import BotEffectsService
         effects = SimpleNamespace(content=SimpleNamespace(wall=lambda: NOW + 300))
         self.assertEqual(BotEffectsService.room_routine_effect(effects, self.store, turn, 'schedule.list', {}, {}), listed)
+        # A routine's own run is not told the room's routines.
+        run = self.store.prompt(self.store.turn(self.store.fire_due(NOW + 3600)[0]['turn']))
+        self.assertNotIn('Routines of this room', run)
+        self.assertNotIn('This room has no routine', run)
 
-    def test_a_routine_run_is_not_told_the_rooms_routines(self):
-        self.decide(self.propose()['id'], 'approve')
-        turn = self.store.turn(self.store.fire_due(NOW + 3600)[0]['turn'])
-        self.assertNotIn('Routines of this room', self.store.prompt(turn))
-        self.assertNotIn('This room has no routine', self.store.prompt(turn))
+    def test_a_checked_routine_waits_for_a_new_post(self):
+        """ADR 0042, amendment of 2026-12-28: the host looks for a new post that the run could read, with no model call."""
+        spec = {'prompt': 'List the open decisions.', 'due': 3600, 'every': 3600,
+                'check': {'kind': 'new-messages', 'max_seconds': 6 * 3600}}
+        proposed, now = self.propose(spec), NOW
+        self.decide(proposed['id'], 'approve')
+        check = lambda: self.routine(proposed['id'])['check']
+
+        def slot(answer='Two decisions are open.'):
+            """An hour later: whether the routine ran. A run answers, or fails with no answer."""
+            nonlocal now
+            now += 3600
+            fired = self.store.fire_due(now)
+            self.assertEqual([item['routine'] for item in fired], [proposed['id']])  # The room's page hears of a skip too.
+            turn = fired[0]['turn']
+            if turn is None:
+                return False
+            self.store.bind(turn, 'f' * 64, str(uuid4()))
+            self.store.woken(turn, str(uuid4()), str(uuid4()))
+            if answer is None:
+                self.store.failed(turn, 'model-service-error', now=now)
+            else:
+                self.store.answer_routine(turn, answer, [], now=now)
+            return True
+
+        self.assertTrue(slot())
+        # The run's own post and answer are not new to it.
+        self.assertFalse(slot())
+        self.assertEqual(check(), {'kind': 'new-messages', 'max_seconds': 21600, 'checked': rfc3339(now), 'skipped': 1})
+        self.assertIn('"check": {', json.dumps(self.store.routines(self.room)))
+        # A question of a member is new, and so is the answer that another turn posts after the run.
+        asked = self.running_turn()
+        self.assertTrue(slot(None))
+        self.assertTrue(slot())  # The run before this one failed, so it saw to nothing.
+        self.assertFalse(slot())
+        self.store.answered(asked, 'Decision 4 is closed.', now=now)
+        self.assertTrue(slot())
+        # A post that the agent's owner may not read is not the routine's to notice.
+        post = self.store.post(self.tenant, self.sales, self.room, str(uuid4()), 'For later', now=now)
+        self.content_rows('UPDATE posts SET audience=? WHERE id=?', (json.dumps([self.sales]), post['id']))
+        # At least one run in each chosen span.
+        self.assertEqual([slot() for _ in range(6)], [False] * 5 + [True])
+        # Only the agent's owner changes the check. With none, the routine runs at each due time.
+        changed = []
+        service = SimpleNamespace(rooms=self.store, capabilities=None, consumer=SimpleNamespace(check=lambda content: None),
+                                  wall=lambda: now, room_changed=lambda tenant, room: changed.append(room))
+        change = lambda subject, value, decision='check': RoomAndActivityMixin.room_action(
+            service, 'room_routine', {'room': self.room, 'routine': proposed['id'], 'decision': decision, 'check': value},
+            {'tenant': self.tenant, 'subject': subject}, None)
+        with self.assertRaisesRegex(ProviderDenied, "agent's owner"):
+            change(self.sales, None)
+        with self.assertRaisesRegex(ScheduleRefused, 'check'):
+            change(self.finance, {'kind': 'new-mail'})
+        with self.assertRaises(ProviderDenied):
+            change(self.finance, None, 'approve')
+        self.assertEqual(changed, [])
+        self.assertEqual((change(self.finance, None), changed), ({'state': 'active'}, [self.room]))
+        self.assertNotIn('check', self.routine(proposed['id']))
+        self.assertTrue(slot())
+        self.assertTrue(slot())
+        change(self.finance, {'kind': 'new-messages'})
+        # A check that this version cannot make runs the routine, and the room is told once.
+        self.content_rows("UPDATE routines SET run_check=replace(run_check, 'new-messages', 'later-kind')")
+        told = lambda: sum('check before each run does not work' in post['text'] for post in self.store.history(
+            self.tenant, self.sales, self.room)['posts'])
+        self.assertEqual([(slot(), told()) for _ in range(4)], [(True, 0), (True, 0), (True, 1), (True, 1)])
+        self.assertTrue(check()['failing'])
 
     def test_an_approved_routine_runs_as_a_room_turn_asked_by_its_creator(self):
         proposed = self.propose()
@@ -333,7 +401,6 @@ class RoomRoutineEffectTests(ContentServiceFixture, TestCase):
 
     def setUp(self):
         RoomRoutineTests.setUp(self)
-        from types import SimpleNamespace
         from .bot_effects import BotEffectsService
         self.changed, self.reviewers = [], []
         def changed(tenant, room, owner=None):
@@ -373,7 +440,6 @@ class RoomRoutineEffectTests(ContentServiceFixture, TestCase):
         self.assertIn('(Tue, Wed, Thu, Fri, Sat at 08:00 America/New_York; next run', self.store._routine_line(listed))
 
     def publish(self, turn, text, calls=(), *, discarded=(), working=(), outcome='completed', failure=None):
-        from types import SimpleNamespace
         row = self.store.turn(turn)
         records = [{'record': {'type': 'tool_call', 'name': name}} for name in calls]
         conversation_store = SimpleNamespace(

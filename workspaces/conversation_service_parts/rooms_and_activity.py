@@ -40,8 +40,10 @@ class RoomAndActivityMixin:
         if action == 'room_routine':
             # ADR 0133, 2026-10-10: the bot owner approves or declines a room
             # routine; the owner or its creator cancels it.
+            if (request['decision'] == 'check') != ('check' in request):
+                raise cs.ProviderDenied('Content operation denied.')
             result = self.rooms.routine_decision(tenant, subject, request['room'], request['routine'],
-                                                 request['decision'], now=self.wall())
+                                                 request['decision'], now=self.wall(), check=request.get('check'))
             self.room_changed(tenant, request['room'])
             return result
         if action == 'room_folder':

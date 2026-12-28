@@ -399,15 +399,18 @@ class BotGateway:
             raise ProviderDenied('Invalid room consent decision.')
         return self.content({'action': 'room_consent', 'cookie': cookie, 'room': room, 'turn': turn, 'decision': decision})
 
-    def room_routine(self, cookie, room, routine, decision):
-        """The bot owner's approval of a room routine, or a cancel (ADR 0133, 2026-10-10)."""
+    def room_routine(self, cookie, room, routine, decision, check=...):
+        """The bot owner's approval of a room routine, or a cancel (ADR 0133, 2026-10-10), or its ``check``
+        (ADR 0042, amendment of 2026-12-28); the content service checks the bounds of the check."""
         _session(cookie)
         identifier(room)
         identifier(routine)
-        if decision not in ('approve', 'decline', 'cancel'):
+        if decision not in ('approve', 'decline', 'cancel', 'check') or (decision == 'check') != (check is not ...):
             raise ProviderDenied('Invalid routine decision.')
+        if check not in (..., None) and (type(check) is not dict or len(check) > 2):
+            raise ProviderDenied('Invalid routine check.')
         return self.content({'action': 'room_routine', 'cookie': cookie, 'room': room, 'routine': routine,
-                             'decision': decision})
+                             'decision': decision, **({} if check is ... else {'check': check})})
 
     # ADR 0133, 2026-10-10: sharing an answer, the room folder, owner context.
     def room_share_preview(self, cookie, room, conversation, message):
@@ -853,7 +856,7 @@ def _session(cookie):
         raise ProviderDenied('Authenticated conversation session required.')
 
 
-SCHEDULE_EDIT_FIELDS = {'prompt', 'due', 'every', 'until', 'calendar', 'name'}
+SCHEDULE_EDIT_FIELDS = {'prompt', 'due', 'every', 'until', 'calendar', 'name', 'check'}
 
 
 def _schedule_edit(conversation, schedule, spec, timezone):

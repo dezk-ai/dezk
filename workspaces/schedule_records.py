@@ -13,8 +13,8 @@ class ScheduleOperation(Enum):
     PROPOSE_INSERT = (
         'INSERT INTO schedules (id, tenant, subject, workspace, conversation, session_digest,\n              '
         '  permission_revision, proposer_run, prompt, due, every, until, state, created, bot, timezone, '
-        'calendar, preload_tools,\n                name)\n                VALUES '
-        "(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s,%s,%s,%s)")
+        'calendar, preload_tools,\n                name, run_check)\n                VALUES '
+        "(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s,%s,%s,%s,%s)")
     PROPOSE_SELECT = (
         'SELECT\n                SUM(CASE WHEN conversation=%s THEN 1 ELSE 0 END), COUNT(*) FROM schedules\n '
         "               WHERE tenant=%s AND subject=%s AND state='pending' ")
@@ -185,7 +185,25 @@ class ScheduleOperation(Enum):
         "state='pending'")
     EDIT_UPDATE = (
         'UPDATE schedules SET prompt=%s, name=%s, due=%s, every=%s, until=%s, calendar=%s, timezone=%s, '
-        'revision=revision+1 WHERE id=%s')
+        'run_check=%s, revision=revision+1 WHERE id=%s')
+    # ADR 0042, amendment of 2026-12-28: the check before a run (``workspaces.routine_checks``).
+    CHECK_SET_UPDATE = 'UPDATE schedules SET run_check=%s, revision=revision+1 WHERE id=%s'
+    CHECK_RAN_UPDATE = 'UPDATE schedules SET run_check=%s WHERE id=%s'
+    CHECK_SKIP_UPDATE = 'UPDATE schedules SET due=%s, run_check=%s WHERE id=%s'
+    CHECK_CURSOR_SELECT = (
+        'SELECT cursor FROM conversation_turns WHERE tenant=%s AND subject=%s AND conversation=%s AND message=%s')
+    # A run that failed, stopped at its limits or reported a problem did not see to what was new.
+    CHECK_COMPLETED_SELECT = (
+        "SELECT 1 FROM tenant_activity f WHERE f.tenant=%s AND f.message=%s AND f.operation='turn.finished' "
+        "AND f.outcome='completed' AND NOT EXISTS (SELECT 1 FROM tenant_activity p WHERE p.tenant=f.tenant AND "
+        "p.message=f.message AND (p.operation='routine.problem' OR p.operation='turn.paused' AND p.outcome='stopped'))")
+    # The member's own turns: not the runs of a routine, the reports of a job, or the messages of another agent.
+    CHECK_NEW_SELECT = (
+        'SELECT 1 FROM conversation_turns t WHERE t.tenant=%s AND t.subject=%s AND t.conversation=%s AND '
+        't.expired_at IS NULL AND t.cursor>%s '
+        'AND NOT EXISTS (SELECT 1 FROM schedule_turns s WHERE s.message=t.message) '
+        'AND NOT EXISTS (SELECT 1 FROM agent_jobs j WHERE j.report_turn=t.message) '
+        'AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE t.message IN (m.target_turn, m.reply_turn)) LIMIT 1')
     SKIP_UPDATE = "UPDATE schedules SET state='expired', reason='room-not-approved', ended_at=%s WHERE id=%s"
     SKIP_UPDATE_2 = 'UPDATE schedules SET due=%s WHERE id=%s'
     PROPOSED_BY_SELECT = (

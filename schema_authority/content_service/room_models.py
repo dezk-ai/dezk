@@ -117,8 +117,10 @@ class RoomRoutine(models.Model):
     fired_count = models.BigIntegerField(db_default=0)
     last_turn = models.TextField(null=True)
     ended_at = models.FloatField(null=True)
+    # The optional check before a run, as in ``Schedule.run_check``.
+    run_check = models.TextField(null=True)
     runtime_privileges = frozenset(('SELECT', 'INSERT'))
-    runtime_updates = frozenset(('state', 'reason', 'ended_at', 'approved_at', 'approved_audience', 'approved_profile', 'approved_profile_version', 'due', 'fired_count', 'last_turn', 'prompt'))
+    runtime_updates = frozenset(('state', 'reason', 'ended_at', 'approved_at', 'approved_audience', 'approved_profile', 'approved_profile_version', 'due', 'fired_count', 'last_turn', 'prompt', 'run_check'))
 
     class Meta:
         db_table = 'routines'

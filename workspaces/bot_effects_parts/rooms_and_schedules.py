@@ -93,6 +93,8 @@ class RoomsAndSchedulesMixin:
             return rooms.routines(turn['room'], now=self.content.wall())
         if action == 'schedule.cancel':
             return {'refused': "A room routine is canceled by its creator or the agent's owner from the room's routines list."}
+        if action == 'schedule.check':
+            return {'refused': "The agent's owner changes the check of a room routine in the room's routines list."}
         if isinstance(request['spec'], dict) and 'room' in request['spec']:
             # The model names the room it is in; that adds nothing, and any other room is refused.
             try:
@@ -349,7 +351,11 @@ class RoomsAndSchedulesMixin:
         else:
             from ..schedule_store import ScheduleRefused
             try:
-                result = schedules.cancel(owner, conversation, request['schedule'], running_message=message)
+                result = (schedules.cancel(owner, conversation, request['schedule'], running_message=message)
+                          if action == 'schedule.cancel' else
+                          # ADR 0042, amendment of 2026-12-28: the check is the one part that the agent can change.
+                          schedules.set_check(owner, conversation, request['schedule'], request['check'],
+                                              running_message=message))
             except ScheduleRefused as exc:
                 result = {'refused': str(exc)}
         if action != 'schedule.list' and not (isinstance(result, dict) and 'refused' in result):

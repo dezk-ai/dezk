@@ -35,10 +35,12 @@ class Schedule(models.Model):
     paused_at = models.FloatField(null=True)
     revision = models.BigIntegerField(db_default=0)
     name = models.TextField(null=True)
+    # The optional check before a run, as the JSON text of ``workspaces.routine_checks``. NULL is no check.
+    run_check = models.TextField(null=True)
     runtime_privileges = frozenset({'SELECT', 'INSERT', 'DELETE'})
     runtime_updates = frozenset({'conversation', 'authority_digest', 'state', 'reason', 'ended_at',
         'paused_at', 'due', 'fired_at', 'fired_message', 'fired_count', 'prompt', 'name', 'every',
-        'until', 'calendar', 'timezone', 'revision', 'stopped_reason', 'stopped_at'})
+        'until', 'calendar', 'timezone', 'revision', 'stopped_reason', 'stopped_at', 'run_check'})
 
     class Meta:
         db_table = 'schedules'

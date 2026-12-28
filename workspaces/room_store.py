@@ -22,7 +22,8 @@ from uuid import UUID, uuid4, uuid5
 
 from .alert_changes import CHANGES
 from .conversations import bounded_text, identifier
-from .schedule_store import readable_utc, rfc3339
+from .routine_checks import BROKEN, check_view, checked_check, new_state, nothing_new, ran, skipped
+from .schedule_store import readable_utc, rfc3339, routine_label
 from .errors import ProviderDenied
 from .synchronized import LeafLock, synchronized
 
@@ -1386,6 +1387,7 @@ class RoomStore:
                 'mine': subject == row['owner'], 'created_by_me': subject == row['creator']}
         if row['calendar'] is not None:
             view['calendar'] = json.loads(row['calendar'])
+        view.update(check_view(row['run_check']))
         if subject == row['owner'] and row['state'] in ('approval', 'paused'):
             # What the owner approves: the bot's sources now and the members now.
             bot = next((b for b in json.loads(room_row['bots']) if b['id'] == row['room_bot']), None)
@@ -1423,7 +1425,8 @@ class RoomStore:
             self.records.execute(RoomOperation.PROPOSE_ROUTINE_INSERT, (
                 routine, row['room'], row['tenant'], row['room_bot'], row['owner'], row['bot'], row['bot_name'],
                 row['asker'], turn, checked['prompt'], checked['due'], checked['every'], checked['until'],
-                checked['zone_id'], json.dumps(checked['rule'], sort_keys=True) if checked['rule'] else None, now))
+                checked['zone_id'], json.dumps(checked['rule'], sort_keys=True) if checked['rule'] else None, now,
+                checked['run_check']))
         result = {'id': routine, 'state': 'approval', 'due': rfc3339(checked['due']),
                   'every_seconds': checked['every'],
                   'note': "The routine waits for the agent owner's approval in the room; each run then posts to the room."}
@@ -1443,7 +1446,7 @@ class RoomStore:
         result = [{'id': row['id'], 'prompt': row['prompt'], 'due': rfc3339(row['due']),
                    'every_seconds': row['every'], 'state': row['state'], 'reason': row['reason'],
                    **({'when': calendar_words(json.loads(row['calendar']), row['due'], 'next run')}
-                      if row['calendar'] is not None else {})}
+                      if row['calendar'] is not None else {}), **check_view(row['run_check'])}
                   for row in self.records.execute(RoomOperation.ROUTINES_SELECT_2,
                                              (room,))]
         size = 0
@@ -1494,10 +1497,10 @@ class RoomStore:
         return following
 
     @stored()
-    def routine_decision(self, tenant, subject, room, routine, decision, now=None):
-        """The bot owner approves or declines a routine; the owner or its creator
+    def routine_decision(self, tenant, subject, room, routine, decision, now=None, check=None):
+        """The bot owner approves or declines a routine, or sets its ``check`` (None removes it); the owner or its creator
         cancels it. A routine of a room the subject is not in is not found."""
-        if decision not in ('approve', 'decline', 'cancel'):
+        if decision not in ('approve', 'decline', 'cancel', 'check'):
             raise ProviderDenied('Invalid routine decision.')
         now = time.time() if now is None else now
         room_row, members = self._room(tenant, subject, room)
@@ -1515,7 +1518,11 @@ class RoomStore:
                 self._alert_transition('routines', routine, now)
                 return {'state': 'ended', 'reason': 'canceled'}
             if subject != row['owner']:
-                raise ProviderDenied("Only the agent's owner approves or declines a routine.")
+                raise ProviderDenied("Only the agent's owner approves, declines or changes a routine.")
+            if decision == 'check':
+                checked = checked_check(check, row['every'], json.loads(row['calendar'] or 'null'))
+                self.records.execute(RoomOperation.ROUTINE_CHECK_UPDATE, (new_state(checked), routine))
+                return {'state': row['state']}
             if decision == 'decline':
                 if row['state'] != 'approval':
                     raise ProviderDenied('Routine is not awaiting approval.')
@@ -1540,12 +1547,37 @@ class RoomStore:
             self._alert_transition('routines', routine, now)
             return {'state': 'active', 'due': rfc3339(due)}
 
+    def _nothing_new(self, row, last, following):
+        """Whether the routine's check finds no new post that its owner may read, or None when the check fails.
+        A routine's own answers, and those that they asked other agents for, are not new."""
+        def changed(seen):
+            return any(row['owner'] in json.loads(post['audience']) and not self._from_routine(post)
+                       for post in self.records.execute(RoomOperation.ROUTINE_CHECK_SELECT, (row['room'], seen)))
+        if row['run_check'] is None or following is None:
+            return False
+        try:
+            return nothing_new(row['run_check'], place=row['room'], following=following, changed=changed,
+                               completed=lambda: last is not None and last['state'] == 'answered')
+        except (ProviderDenied, LookupError, TypeError, ValueError):
+            return None
+
+    def _from_routine(self, post):
+        """Whether the chain of asks that ends at this post starts with a routine's run."""
+        for _ in range(AGENT_ASK_HOPS + 2):
+            if post is None or post['author_kind'] != 'bot' or not post['turn']:
+                break
+            asked = self.records.execute(RoomOperation.TURN_POST_SELECT, (post['turn'],)).fetchone()
+            post = (None if asked is None else
+                    self.records.execute(RoomOperation.WRITE_POST_SELECT_2, (asked['post'],)).fetchone())
+        return post is not None and post['author_kind'] == 'routine'
+
     @stored()
     def fire_due(self, now=None):
         """Write a run, a routine post and the room turn answering it, for each
         approved routine that is due. A run is skipped, never replayed, when
         it is late, when the last run is still unanswered, or at the owner's
-        room turn limit; a routine that may not run pauses or ends instead."""
+        room turn limit; a routine that may not run pauses or ends instead.
+        A run whose check finds nothing new is skipped too, and named with no turn."""
         from .schedule_store import LATE_SECONDS
         now = time.time() if now is None else now
         fired = []
@@ -1568,6 +1600,12 @@ class RoomStore:
                     self.records.execute(*(advance if following is not None else (
                         RoomOperation.FIRE_MISSED, (now, row['id']))))
                     continue
+                unchanged = self._nothing_new(row, last, following)
+                if unchanged:
+                    self.records.execute(*advance)
+                    self.records.execute(RoomOperation.ROUTINE_CHECK_UPDATE, (skipped(row['run_check'], now), row['id']))
+                    fired.append({'routine': row['id'], 'turn': None, 'room': row['room'], 'tenant': row['tenant']})
+                    continue
                 members = json.loads(room_row['members'])
                 creator = next((m['name'] for m in members if m['subject'] == row['creator']), 'A member')
                 bot = next(b for b in json.loads(room_row['bots']) if b['id'] == row['room_bot'])
@@ -1581,6 +1619,16 @@ class RoomStore:
                     bot['profile_version'], row['id'], self.contexts(row['room']).get(row['room_bot'], {}).get('version', 0)))
                 self.records.execute(RoomOperation.FIRE_DUE_UPDATE, (turn, row['id']))
                 self.records.execute(*advance)
+                if row['run_check'] is not None:
+                    state, tell = ran(row['run_check'], place=row['room'], seen=post['sequence'], now=now,
+                                      broken=unchanged is None)
+                    self.records.execute(RoomOperation.ROUTINE_CHECK_UPDATE, (state, row['id']))
+                    if tell:
+                        self._write_post(
+                            row['room'], row['tenant'], 'notice', row['room_bot'], row['bot_name'],
+                            BROKEN.format(label=routine_label(None, row['prompt']),
+                                          then="The agent's owner can set the check again or remove it."),
+                            [m['subject'] for m in members], now, str(uuid4()), reply_to=post['id'])
                 fired.append({'routine': row['id'], 'turn': turn, 'room': row['room'], 'tenant': row['tenant']})
         return fired
 

@@ -102,6 +102,7 @@ class ScheduleStoreTests(_ScheduleStoreFixture, unittest.TestCase):
                 ({'due': 600, 'prompt': 'x', 'until': 300}, 'end is out of bounds'),
                 ({'due': 'soon', 'prompt': 'x'}, 'Invalid schedule due time'),
                 ({'due': 600, 'prompt': 'x', 'extra': 1}, 'Invalid schedule proposal'),
+                ({'due': 600, 'prompt': 'x', 'check': {'kind': 'new-messages'}}, 'Only a repeating routine'),
                 ({'due': True, 'prompt': 'x'}, 'Invalid schedule due time')):
             with self.subTest(spec=spec), self.assertRaisesRegex(ProviderDenied, reason):
                 self.propose(spec)
@@ -560,13 +561,23 @@ class ScheduleEditTests(_ScheduleStoreFixture, unittest.TestCase):
         self.assertNotIn('continuations', routine)  # ADR 0131, amendment: no limits to show
         self.assertEqual(self.store.chain(message)['schedule']['id'], view['id'])
         self.assertEqual(self.store.list(self.owner, self.conversation), [routine])
-
-    def test_a_stale_revision_is_a_conflict_that_changes_nothing(self):
-        view = self.propose({'due': 600, 'every': 3600, 'prompt': 'hourly check'})
-        first = self.edit(view, {'prompt': 'first edit', 'every': 3600})['routine']
-        conflict = self.edit(view, {'prompt': 'second edit from an old form', 'every': 600})
-        self.assertEqual(conflict, {'saved': False, 'conflict': True, 'routine': first})
-        self.assertEqual(self.store.list(self.owner, self.conversation), [first])
+        # An edit from an older revision is a conflict that changes nothing.
+        self.assertEqual(self.edit(view, {'prompt': 'second edit from an old form', 'every': 600}),
+                         {'saved': False, 'conflict': True, 'routine': routine})
+        self.assertEqual(self.store.list(self.owner, self.conversation), [routine])
+        # ADR 0042, amendment of 2026-12-28: the default span of a check is longer than the interval. An edit that does
+        # not name the check keeps it, with a span that fits. Null removes it, and a one-time routine has none.
+        for check, every, span in (({'kind': 'new-messages'}, 3600, 86400), (..., 7200, 86400),
+                                   (..., 7 * 86400, 30 * 86400), ({'kind': 'new-messages'}, 86400, 7 * 86400),
+                                   (None, 3600, None), ({'kind': 'new-messages'}, 3600, 86400), (..., None, None)):
+            spec = {'prompt': 'Check the queue', **({'due': 600} if every is None else {'every': every}),
+                    **({} if check is ... else {'check': check})}
+            with self.subTest(check=check, every=every):
+                previewed = self.store.preview(self.owner, self.conversation, view['id'], spec, 'UTC', now=self.now)
+                routine = self.edit(routine, spec)['routine']
+                self.assertEqual(routine.get('check'),
+                                 None if span is None else {'kind': 'new-messages', 'max_seconds': span})
+                self.assertEqual(previewed.get('check'), routine.get('check'))
 
     def test_bounds_refuse_with_the_field_at_fault(self):
         from .schedule_store import ScheduleRefused
@@ -579,7 +590,11 @@ class ScheduleEditTests(_ScheduleStoreFixture, unittest.TestCase):
                  ({'prompt': 'x', 'every': 3600, 'until': rfc3339(self.now + 600)}, 'UTC', 'until'),
                  ({'prompt': 'x', 'calendar': {**rule, 'start_local': '9am'}}, 'UTC', 'calendar'),
                  ({'prompt': 'x', 'every': 3600}, 'Mars/Olympus', 'timezone'),
-                 ({'prompt': 'a daily report', 'due': 600}, 'UTC', 'every'))
+                 ({'prompt': 'a daily report', 'due': 600}, 'UTC', 'every'),
+                 *(({'prompt': 'x', 'every': 3600, 'check': check}, 'UTC', 'check') for check in (
+                     'new-messages', {'kind': 'new-mail'}, {'kind': 'new-messages', 'seen': 7},
+                     {'kind': 'new-messages', 'max_seconds': 3600}, {'kind': 'new-messages', 'max_seconds': 30 * 86400 + 1},
+                     {'kind': 'new-messages', 'max_seconds': True})))
         for spec, zone_id, field in cases:
             with self.subTest(spec=spec, zone=zone_id), self.assertRaises(ScheduleRefused) as caught:
                 self.edit(view, spec, zone_id)
@@ -679,10 +694,8 @@ class ScheduleNameTests(_ScheduleStoreFixture, unittest.TestCase):
             self.assertEqual(caught.exception.field, 'name')
             self.assertNotIn('\n', caught.exception.member)
         self.assertEqual(len(self.store.list(self.owner, self.conversation)), 1)
-
-    def test_markup_in_a_name_is_kept_as_text(self):
-        name = '<img src=x onerror=alert(1)> **bold**'
-        self.assertEqual(self.propose({'due': 600, 'prompt': 'p', 'name': name})['name'], name)
+        markup = '<img src=x onerror=alert(1)> **bold**'  # Markup is kept as text.
+        self.assertEqual(self.propose({'due': 600, 'prompt': 'p', 'name': markup})['name'], markup)
 
     def test_the_owner_names_renames_and_clears_with_a_revision_and_the_conflict_check(self):
         from .schedule_store import ScheduleRefused

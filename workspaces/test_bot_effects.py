@@ -8,6 +8,7 @@ import time
 from collections import Counter
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
+from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -2653,6 +2654,92 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
             posts = content.content.rooms.history(self.owner['tenant'], self.owner['subject'], room)['posts']
             self.assertEqual(len(posts), 1 if quiet else 2)
         self.assertEqual(self.paused_alerts(), [])
+
+    def test_a_checked_routine_wakes_only_after_a_new_message(self):
+        """ADR 0042, amendment of 2026-12-28: the host looks for a new message of the member before a due run, with no
+        model call. A skipped run is recorded and shown, and any doubt runs the routine."""
+        content, conversation, run_revisions = self.services['content'], self.context['conversation'], count(3)
+        content.content.wall = lambda: self.now
+        plain = self.model.content(self.model.authorize(self.model), 'schedule.propose', spec={
+            'due': 4200, 'every': 3600, 'prompt': 'Look at the queue'})
+        proposed, woken = self.wake({'due': 600, 'every': 3600, 'prompt': 'List the open questions',
+                                     'check': {'kind': 'new-messages', 'max_seconds': 4 * 3600}})
+        content.handle({'action': 'schedule.bind', 'schedule': plain['id'], 'authority_digest': woken['session_digest'],
+                        'conversation': conversation}, 200)
+
+        def slot(outcome='completed'):
+            """An hour later: wake each due routine and finish the checked one. Whether that one was due."""
+            self.now += 3600
+            self.authority_session(woken['session_digest'], revision=next(run_revisions))
+            due = [item['id'] for item in content.handle({'action': 'schedule.due'}, 300)]
+            self.assertIn(plain['id'], due)  # A routine with no check runs at each due time, as before.
+            for schedule in due:
+                turn = content.handle({'action': 'schedule.wake', 'schedule': schedule, 'request': str(uuid4())}, 300)
+                if schedule == proposed['id']:
+                    run(turn, outcome)
+            return proposed['id'] in due
+
+        def run(woken, outcome='completed'):
+            model, grant = self.woken_session(woken)
+            model.agent_context(grant)
+            if outcome == 'completed':
+                model.append(grant, 0, 'None.')
+            model.finish(grant, outcome)
+            self.run.retire()
+
+        def listed():
+            return next(item for item in self.user('schedules', conversation=conversation) if item['id'] == proposed['id'])
+
+        run(woken)  # The first run has nothing to compare with, so it is never skipped.
+        self.assertEqual(listed()['check'], {'kind': 'new-messages', 'max_seconds': 14400})
+        version, ran = self.user('changes', conversation=conversation)['version'], listed()['fired_count']
+        # The other routine's run is no message of the member.
+        self.assertFalse(slot())
+        self.assertGreater(self.user('changes', conversation=conversation)['version'], version)
+        shown = listed()
+        self.assertEqual((shown['check'], shown['fired_count'], shown['due']),
+                         ({'kind': 'new-messages', 'max_seconds': 14400, 'checked': rfc3339(self.now), 'skipped': 1},
+                          ran, rfc3339(self.now + 3600)))
+        self.user('submit', conversation=conversation, request=str(uuid4()), text='What about the invoice?')
+        self.assertTrue(slot('failed'))
+        # A run that failed did not see to the message, so the next slot runs too, with nothing newer.
+        self.assertTrue(slot())
+        self.assertNotIn('skipped', listed()['check'])
+        # At least one run in each chosen span, and none sooner.
+        self.assertEqual([slot() for _ in range(4)], [False, False, False, True])
+        # New chat moves a routine to another conversation, where its last run saw nothing.
+        self.operator.execute("UPDATE content_service.schedules SET run_check=replace(run_check, %s, %s)",
+                              (conversation, str(uuid4())))
+        self.assertTrue(slot())
+
+    def test_a_broken_routine_check_runs_the_routine_and_tells_the_member(self):
+        content, conversation, revisions = self.services['content'], self.context['conversation'], count(3)
+        check = {'kind': 'new-messages', 'max_seconds': 86400}
+        proposed, woken = self.wake({'due': 600, 'every': 3600, 'prompt': 'List the open questions', 'check': check})
+        model, grant = self.woken_session(woken)
+        # The run itself cannot change its routine; the member's turn can remove the check and set it again.
+        self.assertIn('cannot change', model.content(grant, 'schedule.check', schedule=proposed['id'], check=None)['refused'])
+        model.agent_context(grant)
+        model.finish(grant, 'completed')
+        self.run.retire()
+        listed = lambda: self.user('schedules', conversation=conversation)[0]
+        schedules, owner = content.content.schedules, self.owner
+        self.assertNotIn('check', schedules.set_check(owner, conversation, proposed['id'], None))
+        self.assertEqual((listed().get('check'), listed()['revision']), (None, 1))
+        self.assertEqual(schedules.set_check(owner, conversation, proposed['id'], {'kind': 'new-messages'})['check'], check)
+        with self.assertRaisesRegex(ProviderDenied, 'not found'):
+            schedules.set_check({**owner, 'subject': str(uuid4())}, conversation, proposed['id'], None)
+        # A check of a newer version, after a return to this one: the routine runs each time, and the member hears of it once.
+        self.operator.execute("UPDATE content_service.schedules SET run_check=replace(run_check, 'new-messages', 'later-kind')")
+        for alerts in (0, 0, 1, 1):
+            self.now += 3600
+            self.authority_session(woken['session_digest'], revision=next(revisions))
+            self.assertEqual([item['id'] for item in content.handle({'action': 'schedule.due'}, 300)], [proposed['id']])
+            content.handle({'action': 'schedule.wake', 'schedule': proposed['id'], 'request': str(uuid4())}, 300)
+            self.assertEqual((len(self.paused_alerts()), listed()['check'].get('failing', False)), (alerts, bool(alerts)))
+        self.assertEqual(self.paused_alerts()[0]['text'],
+                         'The check before each run does not work: "List the open questions". The routine runs every '
+                         'time without it. Edit the routine to set the check again or remove it.')
 
     def test_the_schedule_limits_action_is_gone(self):
         # ADR 0131, amendment: no continuation, so no limits to set.

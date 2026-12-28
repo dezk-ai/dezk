@@ -228,6 +228,9 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                                  'snippet': 'Budget review', 'match': [0, 6], 'title': 'Budget review', 'renamed': True,
                                  'at': 1, 'bot': None, 'bot_name': None}] if 'budget' in request['query'].casefold() else [],
                     'cursor': None}
+        if request['action'] == 'room_routine':
+            self.schedule_edits.append({key: value for key, value in request.items() if key != 'cookie'})
+            return {'state': 'active'}
         if request['conversation'] != self.conversation:
             raise ProviderDenied('Not found.')
         if request['action'] == 'submit':
@@ -2326,6 +2329,17 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             with self.subTest(action=action, body=bad):
                 self.assertIn((await self.post(action, bad)).status, (400, 404))
         self.assertEqual(len(self.schedule_edits), 2)
+        # ADR 0042, amendment of 2026-12-28: the check of a private routine is in its spec; a room routine's has its own decision.
+        check = {'kind': 'new-messages', 'max_seconds': 86400}
+        self.assertEqual((await self.post('schedule_edit', {**body, 'revision': 2, 'spec': {**spec, 'check': check}})).status, 200)
+        room = {'room': str(uuid4()), 'routine': SCHEDULE, 'decision': 'check'}
+        for value in (check, None):
+            self.assertEqual((await self.post('room_routine', {**room, 'check': value})).status, 200)
+            self.assertEqual(self.schedule_edits[-1], {'action': 'room_routine', **room, 'check': value})
+        for bad in (room, {**room, 'check': 'new-messages'}, {**room, 'decision': 'approve', 'check': None}):
+            with self.subTest(body=bad):
+                self.assertIn((await self.post('room_routine', bad)).status, (400, 404))
+        self.assertEqual(len(self.schedule_edits), 5)
         self.allowed = False
         self.assertEqual((await self.post('schedule_edit', {**body, 'revision': 2})).status, 403)
 

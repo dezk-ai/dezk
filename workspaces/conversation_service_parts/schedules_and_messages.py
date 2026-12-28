@@ -5,6 +5,7 @@ import uuid
 
 from ..agent_goals import END_TEXT, resumable, run_spend, run_task
 from ..job_reports import JOB_LIMITS, SUMMARY_BYTES
+from ..routine_checks import BROKEN
 from . import _cs
 
 # ADR 0131: the host diagnostics that mean a turn stopped at its time or round
@@ -21,7 +22,7 @@ LIMITS_RELAY_CLAUSE = ' Its room does not get the continued answer; you can shar
 # What the owner's edit form says beside a field whose bound has no wording of its own.
 SCHEDULE_EDIT_REFUSALS = {'due': 'Enter a valid date and time.', 'until': 'Enter a valid end date and time.',
                           'every': 'Enter a valid interval.', 'calendar': 'Check the days and times.',
-                          'prompt': 'Check the task.', 'name': 'Check the name.'}
+                          'prompt': 'Check the task.', 'name': 'Check the name.', 'check': 'Choose a check from the list.'}
 
 
 def paused_alert_text(template, row, **values):
@@ -120,6 +121,10 @@ class ScheduleAndMessageMixin:
                 if found is None or found[0]['payload']['owner']['subject'] != row['subject']:
                     continue
                 payload = found[0]['payload']
+                # ADR 0042, amendment of 2026-12-28: the optional check runs here, under the routine's own authority.
+                if self._routine_check(self.schedules.skip_unchanged, row, found[1], now):
+                    self.changed(payload['owner'], row['conversation'])
+                    continue
                 due.append({'id': row['id'], 'conversation': row['conversation'], 'due': row['due'],
                             'owner': payload['owner'], 'session_digest': row['authority_digest'],
                             'permission_revision': payload['permission_revision']})
@@ -143,6 +148,7 @@ class ScheduleAndMessageMixin:
         owner = content['payload']['owner']
         if owner['subject'] != row['subject'] or owner['tenant'] != row['tenant']:
             raise cs.ProviderDenied('Schedule owner conflicts.')
+        check_broken = self._routine_check(self.schedules.nothing_new, row, access, self.wall()) is None
         store = self.open_conversation(owner['tenant'], authorize=access.authorize, resolve_key=access.resolve_key,
                                        owner=owner)
         try:
@@ -152,7 +158,8 @@ class ScheduleAndMessageMixin:
         finally:
             store.close()
         self.changed(owner, row['conversation'])
-        self.schedules.fired(row['id'], message, now=self.wall())
+        if self.schedules.fired(row['id'], message, now=self.wall(), check_broken=check_broken):
+            self._broken_check_alert(owner, access, row, message)
         self.consumer.check(content)
         # ADR 0052: the wake runs under the conversation's bot, current at the wake.
         bot_version = None
@@ -164,6 +171,30 @@ class ScheduleAndMessageMixin:
         return {'message': message, 'conversation': row['conversation'], 'owner': owner,
                 'session_digest': row['authority_digest'],
                 'permission_revision': content['payload']['permission_revision'], 'bot_version': bot_version}
+
+    def _routine_check(self, read, row, access, now):
+        """One answer of a routine's check, or None when the check fails. A failed check never holds the routine back."""
+        if row['run_check'] is None:
+            return False
+        try:
+            if access.authorize(row['tenant'], row['subject'], 'history', row['conversation'], None) is not True:
+                raise _cs().ProviderDenied('Content access denied.')
+            return read(row['id'], now)
+        except Exception as exc:
+            logging.getLogger(__name__).warning('Routine check failed: schedule=%s reason=%s', row['id'], type(exc).__name__)
+            return None
+
+    def _broken_check_alert(self, owner, access, row, message):
+        cs = _cs()
+        store = self.open_conversation(owner['tenant'], authorize=access.authorize, resolve_key=access.resolve_key,
+                                       owner=owner)
+        try:
+            store.record_paused_alert(owner['subject'], row['conversation'], message, cs.paused_alert_text(
+                BROKEN, row, then='Edit the routine to set the check again or remove it.'), cause='check')
+        except cs.ProviderDenied:
+            pass  # The run goes on, and the routine list shows the same.
+        finally:
+            store.close()
 
     def agent_message_failed(self, row, state):
         """ADR 0260 section 4: a fixed note in the sender's conversation, and no model turn."""

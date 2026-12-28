@@ -21,6 +21,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from . import routine_checks
 from .agent_goals import REPORTED, RESULTS, RESUMABLE, after_run, goal_limits
 from .errors import ProviderDenied
 from .identifiers import canonical_uuid, workspace_owner
@@ -250,8 +251,8 @@ def checked_spec(spec, now, zone_id=None):
     if not isinstance(spec, dict):
         raise ProviderDenied('Invalid schedule proposal.')
     keys = set(spec)
-    allowed = ({'prompt', 'calendar', 'every', 'until', 'preload_tools', 'name'} if 'calendar' in spec else
-               {'due', 'prompt', 'every', 'until', 'preload_tools', 'name'})
+    allowed = ({'prompt', 'calendar', 'every', 'until', 'preload_tools', 'name', 'check'} if 'calendar' in spec else
+               {'due', 'prompt', 'every', 'until', 'preload_tools', 'name', 'check'})
     if not keys <= allowed:
         raise ProviderDenied('Invalid schedule proposal.')
     # A missing field is the model's to correct, not a failed turn (GUI sweep,
@@ -340,7 +341,8 @@ def checked_spec(spec, now, zone_id=None):
             raise ScheduleRefused('Schedule end is out of bounds.', 'until',
                                   'Choose an end after the first run and within one year.')
     return {'prompt': prompt.strip(), 'due': due, 'every': every, 'until': until, 'rule': rule,
-            'zone_id': zone_id, 'preload_tools': preload_tools, 'name': name}
+            'zone_id': zone_id, 'preload_tools': preload_tools, 'name': name,
+            'run_check': routine_checks.new_state(routine_checks.checked_check(spec.get('check'), every, rule))}
 
 
 AGENT_MESSAGE_SECONDS = 86400  # ADR 0260 section 4: a pending message expires after 24 hours.
@@ -392,7 +394,7 @@ class ScheduleStore:
                  session_digest, permission_revision, run, prompt.strip(), due, every, until, now,
                  _uuid(bot, 'bot') if bot is not None else None, zone_id,
                  json.dumps(rule, sort_keys=True) if rule is not None else None,
-                 json.dumps(preload_tools, separators=(',', ':')), checked['name']))
+                 json.dumps(preload_tools, separators=(',', ':')), checked['name'], checked['run_check']))
         result = self.view(self.records.execute(ScheduleOperation.PROPOSE_SELECT_2, (identifier,)).fetchone())
         if rule is not None:
             result['when'] = calendar_words(rule, due)
@@ -416,6 +418,7 @@ class ScheduleStore:
             result['stopped'] = {'reason': row['stopped_reason'], 'at': rfc3339(row['stopped_at'])}
         if row['paused_at'] is not None:
             result['paused'] = rfc3339(row['paused_at'])
+        result.update(routine_checks.check_view(row['run_check']))
         return result
 
     @stored(readonly=True)
@@ -874,8 +877,9 @@ class ScheduleStore:
         return self.records.execute(ScheduleOperation.DUE_SELECT, (now,)).fetchall()
 
     @stored()
-    def fired(self, identifier, message, now=None):
-        """Record the wake; a repeating schedule is re-armed at its next due time."""
+    def fired(self, identifier, message, now=None, check_broken=False):
+        """Record the wake; a repeating schedule is re-armed at its next due time. ``check_broken`` says that the
+        schedule's check failed. Return whether to tell the member of that now."""
         now = time.time() if now is None else now
         with self.records.transaction():
             row = self.records.execute(ScheduleOperation.FIRED_SELECT, (identifier,)).fetchone()
@@ -893,8 +897,68 @@ class ScheduleStore:
                              if row['calendar'] is not None else next_due(row['due'], row['every'], now, row['timezone']))
                 if row['until'] is None or following <= row['until']:
                     self.records.execute(ScheduleOperation.FIRED_UPDATE_2, (following, now, message, identifier))
-                    return
+                    return self._check_ran(row, message, now, check_broken)
             self.records.execute(ScheduleOperation.FIRED_UPDATE, (now, message, now, identifier))
+        return False
+
+    # ADR 0042, amendment of 2026-12-28: the optional check before a run.
+    def _check_ran(self, row, message, now, broken):
+        """The accepted run is what the next check compares with: it reads every earlier turn of its conversation."""
+        if row['run_check'] is None:
+            return False
+        turn = self.records.execute(ScheduleOperation.CHECK_CURSOR_SELECT, (
+            row['tenant'], row['subject'], row['conversation'], message)).fetchone()
+        state, tell = routine_checks.ran(row['run_check'], place=row['conversation'],
+                                         seen=None if turn is None else turn['cursor'], now=now, broken=broken)
+        self.records.execute(ScheduleOperation.CHECK_RAN_UPDATE, (state, row['id']))
+        return tell
+
+    def _nothing_new(self, row, now):
+        """The next due time when the row's check finds nothing new, else None. It raises for a check that fails.
+        It reads metadata of the schedule's own conversation only."""
+        if row is None or row['run_check'] is None or row['due'] > now:
+            return None
+        following = (next_calendar_due(max(row['due'], now), json.loads(row['calendar']), row['every'])
+                     if row['calendar'] is not None else next_due(row['due'], row['every'], now, row['timezone']))
+        if row['until'] is not None and following > row['until']:
+            return None  # The last run always runs.
+        return following if routine_checks.nothing_new(
+            row['run_check'], place=row['conversation'], following=following,
+            completed=lambda: self.records.execute(ScheduleOperation.CHECK_COMPLETED_SELECT, (
+                row['tenant'], row['fired_message'])).fetchone() is not None,
+            changed=lambda seen: self.records.execute(ScheduleOperation.CHECK_NEW_SELECT, (
+                row['tenant'], row['subject'], row['conversation'], seen)).fetchone() is not None) else None
+
+    @stored(readonly=True)
+    def nothing_new(self, identifier, now):
+        """Whether the check of a due schedule finds nothing new. It raises for a check that fails."""
+        row = self.records.execute(ScheduleOperation.PENDING_ONE, (_uuid(identifier, 'schedule'),)).fetchone()
+        return self._nothing_new(row, now) is not None
+
+    @stored()
+    def skip_unchanged(self, identifier, now):
+        """Move a due schedule to its next time when its check finds nothing new, and record the skip. Return whether
+        it did. It raises for a check that fails."""
+        with self.records.transaction():
+            row = self.records.execute(ScheduleOperation.PENDING_ONE, (_uuid(identifier, 'schedule'),)).fetchone()
+            following = self._nothing_new(row, now)
+            if following is None:
+                return False
+            self.records.execute(ScheduleOperation.CHECK_SKIP_UPDATE, (
+                following, routine_checks.skipped(row['run_check'], now), identifier))
+            return True
+
+    @stored()
+    def set_check(self, owner, conversation, identifier, check, *, running_message=None):
+        """Set or remove (None) the check of the owner's routine, for the agent's tool. Nothing else changes.
+        A run that the routine started cannot change it, as it cannot cancel it."""
+        with self.records.transaction():
+            row = self._owned(owner, conversation, identifier)
+            if running_message is not None and row['fired_message'] == running_message:
+                raise ScheduleRefused('This routine started the current run, so the run cannot change it. Tell the user.')
+            checked = routine_checks.checked_check(check, row['every'], json.loads(row['calendar'] or 'null'))
+            self.records.execute(ScheduleOperation.CHECK_SET_UPDATE, (routine_checks.new_state(checked), identifier))
+        return self.view(self.records.execute(ScheduleOperation.PROPOSE_SELECT_2, (identifier,)).fetchone())
 
     @stored()
     def pause(self, owner, conversation, identifier, paused, now=None):
@@ -933,14 +997,18 @@ class ScheduleStore:
         checked from now, for the owner's prompt, timing and zone. The routine
         keeps its preload hints, its limits, and whether it is paused.
         A spec without ``name`` keeps the routine's name; an empty name
-        removes it."""
-        if not isinstance(spec, dict) or not set(spec) <= {'prompt', 'due', 'every', 'until', 'calendar', 'name'}:
+        removes it. A spec without ``check`` keeps the routine's check; None
+        removes it. An edited routine always runs at its next due time."""
+        if not isinstance(spec, dict) or not set(spec) <= {'prompt', 'due', 'every', 'until', 'calendar', 'name', 'check'}:
             raise ProviderDenied('Invalid schedule edit.')
         if timezone is not None and (not isinstance(timezone, str) or zone_name(timezone) != timezone):
             raise ScheduleRefused('Invalid schedule time zone.', 'timezone', 'Choose a time zone from the list.')
         checked = checked_spec(spec, now, timezone)
         if 'name' not in spec:
             checked['name'] = row['name']
+        if 'check' not in spec:
+            checked['run_check'] = routine_checks.new_state(
+                routine_checks.kept_check(row['run_check'], checked['every'], checked['rule']))
         if row['paused_at'] is not None and checked['every'] is None:
             raise ScheduleRefused('A paused routine must keep repeating.', 'every',
                                   'A paused routine must keep repeating. Resume it first, or cancel it.')
@@ -965,6 +1033,7 @@ class ScheduleStore:
         return self.view({**dict(row), 'prompt': checked['prompt'], 'name': checked['name'],
                           'due': checked['due'], 'every': checked['every'],
                           'until': checked['until'], 'timezone': checked['zone_id'],
+                          'run_check': checked['run_check'],
                           'calendar': json.dumps(checked['rule'], sort_keys=True) if checked['rule'] is not None else None})
 
     @stored()
@@ -984,7 +1053,7 @@ class ScheduleStore:
             self.records.execute(ScheduleOperation.EDIT_UPDATE,
                             (checked['prompt'], checked['name'], checked['due'], checked['every'], checked['until'],
                              json.dumps(checked['rule'], sort_keys=True) if checked['rule'] is not None else None,
-                             checked['zone_id'], identifier))
+                             checked['zone_id'], checked['run_check'], identifier))
         row = self.records.execute(ScheduleOperation.PROPOSE_SELECT_2, (identifier,)).fetchone()
         return {'saved': True, 'routine': self.view(row)}
 

@@ -393,8 +393,8 @@ class RetentionAlertsMixin:
     # outcomes of the earlier alerts of the turn that suppress it.
     # docs/editions.md: an extension's stop of a scheduled run adds its own cause
     # (``workspaces.schedule_store.schedule_stops``, ``paused_alert_causes``).
-    PAUSED_ALERT_OUTCOMES = {'limits': 'stopped', 'agent-message': 'agent-message'}
-    PAUSED_ALERT_SUPPRESSED_BY = {'limits': ('stopped',), 'agent-message': ('agent-message',)}
+    PAUSED_ALERT_OUTCOMES = {'limits': 'stopped', 'agent-message': 'agent-message', 'check': 'check'}
+    PAUSED_ALERT_SUPPRESSED_BY = {'limits': ('stopped',), 'agent-message': ('agent-message',), 'check': ('check',)}
 
     def paused_alert_causes(self):
         """The two tables of the paused alert causes of this edition: the open ones, with the causes of an

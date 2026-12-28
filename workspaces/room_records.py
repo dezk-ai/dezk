@@ -177,8 +177,8 @@ class RoomOperation(Enum):
     FOLLOW_UPDATE = 'UPDATE routines SET state=%s, reason=%s, ended_at=%s WHERE id=%s'
     PROPOSE_ROUTINE_INSERT = (
         'INSERT INTO routines (id, room, tenant, room_bot, owner, bot, bot_name, creator,\n                '
-        'proposer_turn, prompt, due, every, until, timezone, calendar, state, created)\n                '
-        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'approval',%s)")
+        'proposer_turn, prompt, due, every, until, timezone, calendar, state, created, run_check)\n                '
+        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'approval',%s,%s)")
     PROPOSE_ROUTINE_SELECT = "SELECT count(*) FROM routines WHERE room=%s AND state!='ended'"
     ROUTINES_SELECT = (
         "SELECT * FROM routines WHERE room=%s AND state='ended' AND ended_at>%s ORDER BY ended_at DESC")
@@ -198,6 +198,10 @@ class RoomOperation(Enum):
         '   state, created, instructions_version, profile, profile_version, routine, context_version)\n      '
         "              VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'requested',%s,%s,%s,%s,%s,%s)")
     FIRE_DUE_UPDATE = 'UPDATE routines SET fired_count=fired_count+1, last_turn=%s WHERE id=%s'
+    # ADR 0042, amendment of 2026-12-28: the check before a run (``workspaces.routine_checks``).
+    ROUTINE_CHECK_UPDATE = 'UPDATE routines SET run_check=%s WHERE id=%s'
+    ROUTINE_CHECK_SELECT = (
+        "SELECT author_kind, turn, audience FROM posts WHERE room=%s AND sequence>%s AND author_kind IN ('member','bot')")
     FIRE_DUE_SELECT = "SELECT * FROM routines WHERE state='active' AND due<=%s ORDER BY due"
     FIRE_DUE_SELECT_2 = 'SELECT state FROM turns WHERE id=%s'
     FIRE_DUE_SELECT_3 = 'SELECT count(*) FROM turns WHERE room=%s AND owner=%s AND created>%s'

@@ -1163,7 +1163,7 @@ _ACTION_SCHEMAS = {
     ),
     'room_stream': (frozenset({'room'}),),
     'room_consent': (frozenset({'room', 'turn', 'decision'}),),
-    'room_routine': (frozenset({'room', 'routine', 'decision'}),),
+    'room_routine': (frozenset({'room', 'routine', 'decision'}), frozenset({'room', 'routine', 'decision', 'check'})),
     'room_share_preview': (frozenset({'room', 'conversation', 'message'}),),
     'room_share': (frozenset({'room', 'conversation', 'message', 'request', 'digest'}),),
     'room_folder': (frozenset({'room'}),),

@@ -97,7 +97,8 @@ class DispatchMixin:
                       frozenset({'action', 'cookie', 'room', 'request', 'text', 'asks', 'quote'})),
         'room_changes': (frozenset({'action', 'cookie', 'room'}),),
         'room_consent': (frozenset({'action', 'cookie', 'room', 'turn', 'decision'}),),
-        'room_routine': (frozenset({'action', 'cookie', 'room', 'routine', 'decision'}),),
+        'room_routine': (frozenset({'action', 'cookie', 'room', 'routine', 'decision'}),
+                         frozenset({'action', 'cookie', 'room', 'routine', 'decision', 'check'})),
         # ADR 0133, 2026-10-10: sharing an answer, the room folder, owner context.
         'room_share_preview': (frozenset({'action', 'cookie', 'room', 'conversation', 'message'}),),
         'room_share': (frozenset({'action', 'cookie', 'room', 'conversation', 'message', 'request', 'digest'}),),

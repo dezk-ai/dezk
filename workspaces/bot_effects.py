@@ -420,7 +420,7 @@ class BotEffectsService(
                     'context', 'append', 'finish', 'agent.context', 'agent.round', 'steering.close', 'agent.append', 'agent.answer', 'agent.sources',
                     'agent.note.read', 'agent.note.write', 'agent.note.import', 'agent.message', 'agent.job', 'agent.jobs', 'agent.summary',
                     'agent.plan', 'agent.goal', 'agent.goal.propose',
-                    'alignment', 'source', 'citations', 'plugins', 'plugin_loads', 'schedule.propose', 'schedule.list', 'schedule.cancel',
+                    'alignment', 'source', 'citations', 'plugins', 'plugin_loads', 'schedule.propose', 'schedule.list', 'schedule.cancel', 'schedule.check',
                     'room.files.list', 'room.files.read', 'room.files.write', 'room.files.stage', 'room.skill.helper',
                     'desktop.alert', 'routine.problem', 'egress.propose', 'egress.list', 'app.propose', 'app.run', 'app.list',
                     'bot.propose_instructions', 'personal_skill.draft',
