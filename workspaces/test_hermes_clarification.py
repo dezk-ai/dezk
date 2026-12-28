@@ -170,12 +170,17 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
             self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
             self.records, self.chunks, self.delivered = [], [], []
             self.content_outcomes, self.content_flags = [], []
-            with self.assertRaises(ProviderDenied):
-                await self.broker(BatchTransport([completed(
-                    tool_event(dup_id, 'clarify', {'questions': [{'question': 'One?'}]}, sequence=0),
-                    tool_event(dup_id, 'read_file', {'path': '/run/workspace/home/a'}, sequence=1),
-                )])).respond_v2(None, self.request(tools=[declaration(), self.declaration('read_file')]),
-                                deliver=self.deliver)
+            broker = self.broker(BatchTransport([completed(
+                tool_event(dup_id, 'clarify', {'questions': [{'question': 'One?'}]}, sequence=0),
+                tool_event(dup_id, 'read_file', {'path': '/run/workspace/home/a'}, sequence=1),
+            )]))
+            res = await broker.respond_v2(
+                None, self.request(tools=[declaration(), self.declaration('read_file')]),
+                deliver=self.deliver)
+            self.assertEqual((res['outcome'], broker.last_diagnostic['code']), ('unknown', 'outcome-unconfirmed'))
+            self.assertEqual(broker.last_failure['type'], 'ProviderDenied')
+            self.assertEqual(broker.last_failure['frames'][-1]['function'], 'validate_host_event')
+            self.assertEqual((self.delivered, self.records, self.chunks), ([], [], []))
 
 
 # --- Merged from workspaces/test_hermes_company_plugins.py ---
