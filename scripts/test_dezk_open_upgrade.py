@@ -1142,14 +1142,20 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
                     f'RUN_ROOT_FILE={root}/run-root\nUNIT=fixture\n'
                     'id() { echo 0; }\ntake_lock() { :; }\nunfinished_upgrade() { :; }\n'
                     f'systemctl() {{ :; }}\nwait_ready() {{ echo "{second_path}" > "{link}"; }}\n'
-                    'write_config\nprint_admin_link\npublic_origin=\nreissue_link\n',
-                    'world_options', 'write_config', 'installed_option', 'print_admin_link', 'reissue_link',
+                    'write_config\nprint_admin_link\npublic_origin=\nreissue_link\nlog() { echo "$1"; }\n'
+                    'wait_ready() { rm "$STATE_ROOT/operator/reset-first-administrator-authenticator"; }\n'
+                    'reset_authenticator\nwait_ready() { :; }\n(reset_authenticator) || echo "refused $?"\n',
+                    'world_options', 'write_config', 'installed_option', 'print_admin_link', 'admin_request',
+                    'reissue_link', 'reset_authenticator',
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(address + first_path, result.stdout)
                 self.assertIn(address + second_path, result.stdout)
                 self.assertEqual('quick-setup/#remote-access' in result.stdout, not origin)
+                self.assertEqual(result.stdout.count('sets up an authenticator app again'), 1)
+                self.assertIn('refused 1', result.stdout)
                 self.assertFalse(link.exists())
+                self.assertFalse((path / 'operator/reset-first-administrator-authenticator').exists())
         with self.subTest(case='admin link after failed rollback'):
             admin_state = root / 'admin-state'
             (admin_state / 'pins').mkdir(parents=True)
@@ -1160,7 +1166,8 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
             result = shell(f'STATE_ROOT={admin_state}\nUPGRADES={op.parent}\nCONFIG={config}\n'
                            f'RUN_ROOT_FILE={run_root}\nUNIT=dummy\nid() {{ echo 0; }}\ntake_lock() {{ :; }}\n'
                            f'systemctl() {{ touch {admin_state}/restarted; }}\nwait_ready() {{ :; }}\n'
-                           'print_admin_link() { :; }\nreissue_link\n', 'unfinished_upgrade', 'reissue_link')
+                           'print_admin_link() { :; }\nreissue_link\n', 'unfinished_upgrade', 'admin_request',
+                           'reissue_link')
             self.assertEqual((result.returncode, (admin_state / 'restarted').exists(),
                               (admin_state / 'operator/reissue-first-administrator').exists()), (1, False, False))
             self.assertIn(str(op), result.stderr)

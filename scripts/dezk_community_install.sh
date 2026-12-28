@@ -33,6 +33,8 @@
 #   --company-name NAME       The name of the company (default "My company").
 #   --synthetic-member        A check world: the synthetic member with a generated password, no administrator.
 #   --reissue-admin-link      On an installed host: print a new set-up link while the administrator has no password.
+#   --reset-admin-authenticator
+#                             On an installed host: remove the authenticator app of the first administrator, who lost it.
 #   --manifest-sha256 HEX     Refuse a bundle whose community.json has another SHA-256 digest.
 #   --port N                  The loopback HTTPS port of the web interface (default 18443). An install keeps it.
 #   --public-origin URL       An existing HTTPS address that forwards to the loopback web port.
@@ -105,10 +107,10 @@ BUNDLE_NAMES=' release.json source.tar.gz python.tar.gz wheels.tar.gz desktop.sq
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 fail() { echo "dezk-community-install: $*" >&2; exit 1; }
 
-usage() { sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 bundle='' manifest_expected='' port=18443 reserve=4 model=() key_file='' key_env='' upgrade=''
-admin_email='' company='My company' synthetic=0 reissue=0 port_given='' reserve_given='' public_origin=''
+admin_email='' company='My company' synthetic=0 reissue=0 reset=0 port_given='' reserve_given='' public_origin=''
 model_url='' model_name='' model_kind='' loopback='' key='' key_id='' world_exists='' copy='' backup='' operation='' upgrade_started='' upgrade_result=''
 while [ $# -gt 0 ]; do
   case $1 in
@@ -124,6 +126,7 @@ while [ $# -gt 0 ]; do
     --company-name) company=${2:?}; shift 2 ;;
     --synthetic-member) synthetic=1; shift ;;
     --reissue-admin-link) reissue=1; shift ;;
+    --reset-admin-authenticator) reset=1; shift ;;
     --model-base-url) model_url=${2:?}; model+=("$1" "$2"); shift 2 ;;
     --model) model_name=${2:?}; model+=("$1" "$2"); shift 2 ;;
     --model-kind) model_kind=${2:?}; model+=("$1" "$2"); shift 2 ;;
@@ -132,7 +135,8 @@ while [ $# -gt 0 ]; do
     *) [ -z "$bundle" ] || usage; bundle=$1; shift ;;
   esac
 done
-[ "$reissue" = 0 ] || [ -n "$bundle" ] || bundle=/dev/null
+[ "$reissue" = 0 ] || [ "$reset" = 0 ] || fail 'Give --reissue-admin-link or --reset-admin-authenticator, not both.'
+[ "$reissue$reset" = 00 ] || [ -n "$bundle" ] || bundle=/dev/null
 [ -n "$bundle" ] || usage
 # Every option is checked here, before the script reads the bundle or changes the host.
 [ -z "$manifest_expected" ] || [[ $manifest_expected =~ ^[0-9a-f]{64}$ ]] || fail '--manifest-sha256 needs a SHA-256 digest of 64 lowercase hex digits.'
@@ -141,7 +145,7 @@ done
 [[ $port =~ ^[0-9]+$ && $reserve =~ ^[0-9]+$ ]] || fail 'The port and the memory reserve are numbers.'
 [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || fail '--port needs a port number from 1 to 65535.'
 if [ -n "$public_origin" ]; then
-  [ -z "$upgrade" ] && [ "$reissue" = 0 ] || fail 'This command keeps the installed browser address.'
+  [ -z "$upgrade" ] && [ "$reissue$reset" = 00 ] || fail 'This command keeps the installed browser address.'
   public_origin=${public_origin%/}
   origin_host=${public_origin#https://}
   origin_host=${origin_host%%:*}
@@ -1345,8 +1349,8 @@ print_admin_link() {
   fi
 }
 
-reissue_link() {
-  # A new link while the first administrator has no password; the next start of the world issues it.
+admin_request() {
+  # Leave one request file for the first administrator; the next start of the world does it.
   [ "$(id -u)" = 0 ] || fail 'Run as root.'
   take_lock
   unfinished_upgrade refuse
@@ -1355,15 +1359,36 @@ reissue_link() {
   port=$(installed_option "${DEZK_OPTIONS:-}" --port); port=${port:-18443}
   public_origin=$(installed_option "${DEZK_OPTIONS:-}" --public-origin)
   install -d -m 700 "$STATE_ROOT/operator"
-  install -m 600 /dev/null "$STATE_ROOT/operator/reissue-first-administrator"
+  install -m 600 /dev/null "$STATE_ROOT/operator/$1"
   local since before
   since=$(date '+%Y-%m-%d %H:%M:%S')
   before=$(cat "$RUN_ROOT_FILE" 2> /dev/null || true)
   systemctl restart "$UNIT"
   wait_ready "$before" "$since"
+}
+
+reissue_link() {
+  # A new link while the first administrator has no password.
+  admin_request reissue-first-administrator
   print_admin_link
 }
 
+reset_authenticator() {
+  # The administrator then signs in with the password and sets up an authenticator app again.
+  admin_request reset-first-administrator-authenticator
+  local request=$STATE_ROOT/operator/reset-first-administrator-authenticator
+  if [ -e "$request" ]; then
+    # A release without this command leaves the request, and a later start would then do it by surprise.
+    rm -f "$request"
+    fail 'The installed release cannot reset an authenticator. Upgrade it first.'
+  fi
+  log 'The first administrator signs in with the password and sets up an authenticator app again.'
+}
+
+if [ "$reset" = 1 ]; then
+  reset_authenticator
+  exit 0
+fi
 if [ "$reissue" = 1 ]; then
   reissue_link
   exit 0

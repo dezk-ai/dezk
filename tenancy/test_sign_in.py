@@ -58,6 +58,7 @@ class SessionLimitTests(SignInTestCase):
         return '_auth_user_id' in self.client.session
 
 
+    @override_settings(SIGN_IN_IDLE_CEILING=None, SIGN_IN_ABSOLUTE_CEILING=None)
     def test_company_session_limits_and_an_old_sign_in_saves_company_settings(self):
         from datetime import timedelta
         from urllib.parse import parse_qs, urlsplit

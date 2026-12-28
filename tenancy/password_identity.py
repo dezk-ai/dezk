@@ -27,7 +27,36 @@ def without_admins(memberships):
     """The memberships that a password alone may reach. A membership in another status stays."""
     if settings.ADMIN_PASSWORD_SIGN_IN:
         return memberships
-    return memberships.exclude(Q(status=Membership.Status.ACTIVE) & role_query(ADMIN_ROLES))
+    return memberships.exclude(Q(status__in=_coded_statuses()) & role_query(ADMIN_ROLES))
+
+
+def _coded_statuses():
+    """The statuses in which an administrator needs a code. CASA 3.3.1: a setup account needs one too, except on
+    the enrollment-only launch of an install, which has no seed custody, no agent and no member data."""
+    return ((Membership.Status.ACTIVE,) if settings.PILOT_BOOTSTRAP_ONLY
+            else (Membership.Status.ACTIVE, Membership.Status.SETUP))
+
+
+def _provider_codes():
+    """Whether a provider sign-in of an administrator needs a code. The enrollment-only launch of an install asks for
+    none, also from an active administrator: it has no seed custody and opens no company page. The full launch checks
+    the same session again at its next request."""
+    return not (settings.ADMIN_PASSWORD_SIGN_IN or settings.PILOT_BOOTSTRAP_ONLY)
+
+
+def without_unproved_admins(memberships):
+    """CASA 3.3.1: the memberships that a provider sign-in without a second factor may reach. A server with no seed
+    custody checks no code, so it opens no administrator membership either."""
+    if not _provider_codes():
+        return memberships
+    return memberships.exclude(Q(status__in=_coded_statuses()) & role_query(ADMIN_ROLES))
+
+
+def admins_awaiting_code(memberships):
+    """CASA 3.3.1: the memberships that ``without_unproved_admins`` leaves out."""
+    if not _provider_codes():
+        return memberships.none()
+    return memberships.filter(Q(status__in=_coded_statuses()) & role_query(ADMIN_ROLES)).distinct()
 
 
 def _current(user, now):
@@ -45,13 +74,13 @@ def _password_candidates(user, now):
 
 def factor_memberships(user, *, now=None):
     """ADR 0245: the memberships that need a code: a company on the authenticator policy,
-    and an active administrator in a password-allowed company."""
+    and an administrator in a password-allowed company."""
     now = now or timezone.now()
     rows = _current(user, now)
     needed = Q(organization__sign_in_policy=SIGN_IN_PASSWORD_TOTP)
     if not settings.ADMIN_PASSWORD_SIGN_IN:
         needed |= Q(organization__sign_in_policy=Organization.SignInPolicy.PASSWORD_ALLOWED,
-                    status=Membership.Status.ACTIVE) & role_query(ADMIN_ROLES)
+                    status__in=_coded_statuses()) & role_query(ADMIN_ROLES)
     return rows.filter(needed).distinct()
 
 

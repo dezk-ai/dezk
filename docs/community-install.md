@@ -452,7 +452,7 @@ The link is the only way to the account, so treat it as a password: give it only
 The link works once, for 24 hours.
 The database keeps only the SHA-256 digest of its secret, and the script writes the link to no log.
 The administrator opens the link, chooses a password, and then sets up an authenticator app with the code or key that the page shows.
-The page then shows ten recovery codes one time.
+There are no recovery codes.
 After that, the administrator signs in with the email address, the password and a code from the app.
 A used or expired link opens no page.
 
@@ -466,7 +466,17 @@ It restarts the service and prints a new link, and the earlier links stop workin
 Use the script of the bundle that the host has installed.
 The script of an earlier bundle can wait for a ready line that the installed release does not print, and then it stops after 15 minutes with no link.
 It refuses when the administrator has set a password.
-If the administrator loses the password or the authenticator, another administrator of the company resets the authenticator on the People page; this guide does not cover more recovery.
+If the administrator loses the authenticator, another administrator of the company resets it on the People page.
+An administrator who is alone runs the script again on the host with only `--reset-admin-authenticator`:
+
+```sh
+sudo bundle/dezk_community_install.sh --reset-admin-authenticator
+```
+
+It restarts the service, removes the authenticator of the first administrator and ends their sessions.
+The administrator then signs in with the password and sets up an authenticator app again.
+Root on the host can do this, so protect root access as you protect the account.
+This guide does not cover a lost password on an install without a mail server.
 
 The administrator adds members on the People page: Invite a person, with the member's email address.
 The page shows a private link one time; it works once, for 24 hours.

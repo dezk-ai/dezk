@@ -94,13 +94,12 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
     def test_login_and_setup_pages_use_email_and_offer_recovery(self):
         import base64
         import time
-        from datetime import timedelta
         from unittest.mock import patch
         from workspaces.errors import ProviderDenied
         from workspaces.sign_in_seed_contract import matched_step, totp
-        from .models import SignInFactor, SignInFailure, SignInRecoveryCode
+        from .first_administrator import reset_authenticator
+        from .models import SignInFactor, SignInFailure
         from .sign_in import AUTH_METHOD, CODE_FAILURES
-        from .sign_in_factor import RECOVERY_LIFETIME
         from .sign_in_step import NEXT, SETUP
 
         # The page offers recovery only where the install can send a recovery link.
@@ -212,15 +211,12 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             self.assertEqual(second_tab.context['mode'], 'retry')
             self.assertTrue(second_tab.context['already_shown'])
             self.assertEqual(len(creates), 3)
-            # Confirm enrollment: recovery mode names the account, upgrades session, and clears SETUP.
+            # Confirm enrollment: it upgrades the session, clears SETUP and shows no recovery codes (CASA 1.3.1).
             confirmed = self.client.post(reverse('second-factor'),
                                          {'code': current_code(), 'setup': fresh_setup.context['setup_token']})
-            self.assertEqual(confirmed.context['mode'], 'recovery')
-            self.assertEqual(len(confirmed.context['codes']), 10)
+            self.assertEqual((confirmed.status_code, confirmed['Location']), (302, reverse('home')))
             self.assertEqual(self.client.session[AUTH_METHOD], 'password_totp')
             self.assertNotIn(SETUP, self.client.session)
-            check_account_and_signout(confirmed)
-            self.assertContains(confirmed, 'href="/"')
             # The first administrator of a new company goes on to the setup to-do list, once.
             operator = User.objects.create_user(username='install-operator', is_staff=True)
             _, _, secret = provision(Organization.objects.create(name='New', slug='new'),
@@ -229,7 +225,7 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             first.post(reverse('password-invitation'), {'invitation': secret, 'password': PASSWORD, 'confirm': PASSWORD})
             token = first.get(reverse('second-factor')).context['setup_token']
             enrolled = first.post(reverse('second-factor'), {'code': current_code(), 'setup': token})
-            self.assertContains(enrolled, 'href="/#drawer=settings&amp;tab=overview"')
+            self.assertEqual(enrolled['Location'], '/#drawer=settings&tab=overview')
             self.assertNotIn(NEXT, first.session)
             creates.pop()
 
@@ -245,14 +241,18 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             self.assertEqual(len(creates), creates_before)
             self.assertIsNotNone(SignInFactor.objects.filter(user=self.user, confirmed_at__isnull=False).first())
 
-            # Renew mode names the account and offers sign-out.
-            SignInRecoveryCode.objects.filter(factor__user=self.user).update(
-                created_at=timezone.now() - RECOVERY_LIFETIME + timedelta(days=5))
-            # Use a valid code on the next step (clock + 30s) to enter renew mode cleanly.
+            # Root on the host removes the authenticator of an administrator who is alone; the session ends, and the
+            # next password sign-in sets up a new one.
             next_step_code = totp(seeds[creates[-1]], time.time() + 30)[0]
-            renew_page = self.client.post(reverse('second-factor'), {'code': next_step_code})
-            self.assertEqual(renew_page.context['mode'], 'renew')
-            check_account_and_signout(renew_page)
+            self.assertEqual(self.client.post(reverse('second-factor'), {'code': next_step_code})['Location'], reverse('home'))
+            self.assertEqual(self.client.session[AUTH_METHOD], 'password_totp')
+            member = Membership.objects.get(user=self.user)
+            self.assertEqual([reset_authenticator(member, operator=operator) for _ in range(2)], [True, False])
+            self.assertNotIn('_auth_user_id', self.client.session)
+            self.assertRedirects(self.login(self.user.email), reverse('second-factor'), fetch_redirect_response=False)
+            token = self.client.get(reverse('second-factor')).context['setup_token']
+            self.client.post(reverse('second-factor'), {'code': current_code(), 'setup': token})
+            self.assertEqual(self.client.session[AUTH_METHOD], 'password_totp')
 
             # Limited (429) mode names the account and POST sign-out still ends the locked half-session cleanly.
             self.client.post(reverse('logout'))

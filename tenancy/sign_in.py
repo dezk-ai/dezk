@@ -43,6 +43,9 @@ from workspaces.metric_hooks import auth_outcome as auth_metric_outcome
 AUTH_AT = 'auth_at'
 AUTH_SEEN = 'auth_seen'
 AUTH_METHOD = 'auth_method'
+# CASA 3.3.1: True when a session of a provider passed a second factor: an authenticator code, or the MFA assertion
+# that a company requires of its provider. The method `password_totp` carries its own code.
+AUTH_FACTOR = 'auth_second_factor'
 # The first app page after an interactive sign-in starts the member's computer once.
 START_COMPUTER = 'start_computer_after_sign_in'
 # The sign-in methods of the open edition. A tree with extensions adds the methods of its named part
@@ -84,7 +87,7 @@ def is_sign_in_path(path):
 SEEN_WRITE_SECONDS = 30
 USERNAME_FAILURES = 10
 USERNAME_GLOBAL_FAILURES = 100
-# CASA 1.1.1: refused authenticator and recovery codes have their own lower limit in the same window.
+# CASA 1.1.1: refused authenticator codes have their own lower limit in the same window.
 CODE_FAILURES = 5
 ADDRESS_FAILURES = 50
 FAILURE_WINDOW = timedelta(minutes=15)
@@ -124,6 +127,16 @@ def set_method(request, method):
     if method not in METHODS:
         raise ValueError('Unknown sign-in method.')
     request.session[AUTH_METHOD] = method
+
+
+def second_factor_proved(request):
+    """Whether this session passed a second factor since its last sign-in."""
+    return method_of(request) == 'password_totp' or request.session.get(AUTH_FACTOR) is True
+
+
+def prove_second_factor(request):
+    """Record the second factor of a provider's session. Each new sign-in removes it."""
+    request.session[AUTH_FACTOR] = True
 
 
 @routed_write
@@ -173,6 +186,7 @@ def stamp(sender, request, user, **kwargs):
     request.session[AUTH_AT] = now
     request.session[AUTH_SEEN] = now
     request.session[AUTH_METHOD] = method
+    request.session.pop(AUTH_FACTOR, None)
     _marked(request, again=False)
     request.session.set_expiry(timezone.now() + timedelta(seconds=settings.SIGN_IN_ABSOLUTE_SECONDS))
     request.session[START_COMPUTER] = True
@@ -208,6 +222,7 @@ def sign_in_again(request, user, method):
     _, absolute = of_session(request.session)
     request.session.set_expiry(session_expiry(now, absolute, now=now))
     set_method(request, method)
+    request.session.pop(AUTH_FACTOR, None)
     request.session[START_COMPUTER] = True
     _marked(request, again=True)
     from .audit_sink import signed_in
@@ -246,8 +261,23 @@ def available_memberships(queryset, request):
     # tree does not know resolves none, so a session never reaches every company of its person.
     method = method_of(request)
     if part is not None and method in part.METHODS:
-        return part.memberships(method, queryset, request)
+        reached = part.memberships(method, queryset, request)
+        if second_factor_proved(request):
+            return reached
+        # CASA 3.3.1: an administrator's membership needs a code after a provider sign-in too.
+        from .password_identity import without_unproved_admins
+        return without_unproved_admins(reached)
     return queryset.none()
+
+
+def provider_factor_memberships(request):
+    """The administrator memberships that this provider session reaches only after a code (CASA 3.3.1)."""
+    part, method = extension_methods(), method_of(request)
+    if part is None or method not in part.METHODS or second_factor_proved(request):
+        return Membership.objects.none()
+    from .password_identity import admins_awaiting_code
+    reached = Membership.objects.filter(user=request.user, organization__locked_at__isnull=True)
+    return admins_awaiting_code(part.memberships(method, reached, request))
 
 
 def extension_methods():
