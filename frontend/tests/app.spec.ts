@@ -3031,8 +3031,8 @@ test('conversation search: Enter in the list search shows only the server result
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const searches: any[] = [];
   await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches, {
-    budget: {results: [searchResult({message: recentTurn(25), turn: 25, snippet: 'Budget for March', match: [0, 6]})], cursor: null}}, 41)});
-  await expect(page.getByText('Question 49', {exact: true})).toBeVisible();
+    budget: {results: [searchResult({message: recentTurn(50), turn: 50, snippet: 'Budget for March', match: [0, 6]})], cursor: null}}, 81)});
+  await expect(page.getByText('Question 89', {exact: true})).toBeVisible();
   const box = await openRailSearch(page);
   await expect(box).toHaveAccessibleDescription('Filters your agents. Press Enter to search your conversations.');
   // One character only filters the bots and sends nothing.
@@ -3064,7 +3064,7 @@ test('conversation search: Enter in the list search shows only the server result
   await openRailSearch(page);
   await box.fill('budget');
   await box.press('Enter');
-  const loaded = page.locator(`article.chat-turn[data-message="${recentTurn(25)}"]`);
+  const loaded = page.locator(`article.chat-turn[data-message="${recentTurn(50)}"]`);
   await expect(loaded).toHaveCount(0);
   await page.getByRole('region', {name: 'Conversations with “budget”'}).getByRole('listitem').getByRole('button').click();
   await expect(loaded).toBeFocused();
