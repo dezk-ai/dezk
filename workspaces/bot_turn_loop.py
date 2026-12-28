@@ -69,9 +69,11 @@ def recorded(content, name):
     if not isinstance(content, str):
         return content
     encoded = content.encode('utf-8')
-    if len(encoded) <= MAX_RECORD_BYTES and _json_utf8_size(content) <= MAX_RECORD_BYTES:
+    json_size = _json_utf8_size(content)
+    if len(encoded) <= MAX_RECORD_BYTES and json_size <= MAX_RECORD_BYTES:
         return content
-    marker = (f'\n[cut: the {name} result was {len(encoded) // 1024} KiB and a result holds at most '
+    reported_size = max(len(encoded), json_size)
+    marker = (f'\n[cut: the {name} result was {reported_size // 1024} KiB and a result holds at most '
               f'{MAX_RECORD_BYTES // 1024} KiB. Showing start and end. Ask for less, for example write '
               'the output to a file and read one part of it.]\n')
 
