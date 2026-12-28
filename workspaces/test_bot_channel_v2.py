@@ -1996,3 +1996,20 @@ class GuestTurnDeadlineTests(IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ProviderDenied, 'Guest turn deadline expired'):
             await serve_turn_v2(reader, writer, broker, 'host-bound', turn_seconds=0.05)
         self.assertTrue(writer.closed)
+
+        from workspaces.bot_turn_loop import _json_size, recorded
+        from workspaces.model_protocol import MAX_RECORD_BYTES
+
+        with self.subTest('recorded_truncates_by_json_size_and_keeps_head_and_tail'):
+            for label, body, tool in (
+                ('escaped', '"\\\n' * 6000, 'terminal'),
+                ('raw_256kib', 'A' * (256 * 1024), 'web_fetch'),
+                ('multibyte_utf8', 'é🚀中' * 10000, 'web_fetch'),
+            ):
+                content = 'HEAD_MARKER\n' + body + '\nTAIL_END'
+                result = recorded(content, tool)
+                self.assertLessEqual(_json_size(result), MAX_RECORD_BYTES, label)
+                self.assertTrue(result.startswith('HEAD_MARKER\n') and result.endswith('\nTAIL_END'), label)
+                self.assertIn(f'[cut: the {tool} result was {_json_size(content) // 1024} KiB ', result, label)
+            self.assertEqual(recorded({'ok': True}, 'tool'), {'ok': True})
+            self.assertEqual(recorded('hello', 'tool'), 'hello')

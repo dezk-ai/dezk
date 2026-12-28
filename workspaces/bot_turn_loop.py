@@ -57,19 +57,34 @@ def background_call(call, default=False):
 MAX_CONCURRENT_READ_CALLS = 8
 
 
+def _json_size(text):
+    # Matches agent_record_bytes (ensure_ascii=False); always >= len(text.encode('utf-8')) + 2.
+    return len(json.dumps(text, ensure_ascii=False).encode('utf-8'))
+
+
 def recorded(content, name):
     """A result that a round can carry. The guest may return up to 256 KiB and a host web read has no
     bound of its own, but a segment record holds at most MAX_RECORD_BYTES, and a larger one ended the turn
-    (stock quotes in a live run, 2026-11-12). The model reads the first part and a note that tells it to ask for less."""
-    if not isinstance(content, str):
+    (stock quotes in a live run, 2026-11-12). Bounds JSON-encoded size too and keeps head and tail."""
+    if not isinstance(content, str) or _json_size(content) <= MAX_RECORD_BYTES:
         return content
-    encoded = content.encode('utf-8')
-    if len(encoded) <= MAX_RECORD_BYTES:
-        return content
-    note = (f'\n[cut: the {name} result was {len(encoded) // 1024} KiB and a result holds at most '
-            f'{MAX_RECORD_BYTES // 1024} KiB. Ask for less, for example write the output to a file and read '
-            'one part of it.]')
-    return encoded[:MAX_RECORD_BYTES - len(note.encode('utf-8'))].decode('utf-8', 'ignore') + note
+    marker = (f'\n[cut: the {name} result was {_json_size(content) // 1024} KiB and a result holds at most '
+              f'{MAX_RECORD_BYTES // 1024} KiB. Showing start and end. Ask for less, for example write '
+              'the output to a file and read one part of it.]\n')
+    if _json_size(marker) > MAX_RECORD_BYTES:
+        out = marker.encode('utf-8')[:MAX_RECORD_BYTES].decode('utf-8', 'ignore')
+        while out and _json_size(out) > MAX_RECORD_BYTES:
+            out = out[:-1]
+        return out
+    low, high, best = 0, len(content) // 2, marker
+    while low <= high:
+        mid = (low + high) // 2
+        cand = (content[:mid] if mid else '') + marker + (content[-mid:] if mid else '')
+        if _json_size(cand) <= MAX_RECORD_BYTES:
+            best, low = cand, mid + 1
+        else:
+            high = mid - 1
+    return best
 
 
 def local_call(call):
