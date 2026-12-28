@@ -195,7 +195,8 @@ function McpApprovalCard({proposal: p, now, waiting, ended, busy, choices, decid
     <div className="approval-foot"><div className="approval-line"><h3>{p.payload.tool} on {name}</h3><span>{outcome
       ? (MCP_OUTCOMES[outcome] ? 'Result: ' + MCP_OUTCOMES[outcome] : UNKNOWN_RESULT)
       : p.marked_read ? MARKED_READ
-      : ended && UNSENT_STATES.has(p.state) ? TURN_ENDED
+      // The end of the turn withdraws a request that waits; a request that the platform refused has an outcome.
+      : p.state === 'refused' || ended && UNSENT_STATES.has(p.state) ? TURN_ENDED
       : p.state === 'waiting' ? 'Approval expired. Ask the agent again.' : p.state === 'approved' ? 'Approved. Waiting for the agent to send this request.'
       : STATES[p.state] || UNKNOWN_RESULT}</span></div>
       <RawRequest proposal={p} label="Show raw request"/></div>

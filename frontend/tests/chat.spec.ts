@@ -1527,6 +1527,10 @@ test('an MCP tool write shows its connector, tool and exact arguments and sends 
   await expect(page.locator('#chat-history .approval-card')).toHaveCount(1);
   await job.getByRole('button', {name: 'Deny', exact: true}).click();
   await expect.poll(() => decision).toEqual({nonce: 'job-waits', revision: 1, approved: false});
+  // The job was stopped: its request is withdrawn, and the card goes.
+  await expect(job).toHaveCount(1);
+  jobs = [{...elsewhere, nonce: 'job-waits', bot_version: 'v1', state: 'refused'}];
+  await expect(job).toHaveCount(0, {timeout: 7000});
 });
 
 test('a declined MCP card says Declined once, with no second status line', async ({page}) => {
@@ -1563,7 +1567,9 @@ test('a finished MCP write card says what the server reported, in words', async 
     {...base, nonce: 'e', state: 'waiting', expires_at: Date.now() / 1000 + 200, effect_outcome: null},
     {...base, nonce: 'f', state: 'approved', expires_at: Date.now() / 1000 + 200, effect_outcome: null},
     // A card whose tool was marked Read ran as a Read call, outside the card.
-    {...base, nonce: 'g', state: 'approved', expires_at: Date.now() / 1000 + 200, effect_outcome: null, marked_read: true}];
+    {...base, nonce: 'g', state: 'approved', expires_at: Date.now() / 1000 + 200, effect_outcome: null, marked_read: true},
+    // The end of the turn withdrew this request while it waited.
+    {...base, nonce: 'h', state: 'refused', expires_at: Date.now() / 1000 + 200, effect_outcome: null}];
   await shell(page);
   await page.route('https://chat.test/approvals', route => route.fulfill({json: {proposals: [], rules: []}}));
   await page.route('https://chat.test/mcp-approvals', route => route.fulfill({json: {proposals, rules: []}}));
@@ -1574,11 +1580,12 @@ test('a finished MCP write card says what the server reported, in words', async 
     w.view.update('one', [value], false);
   }, turn(1));
   const cards = page.locator('.approval-card[data-kind="mcp"]');
-  await expect(cards).toHaveCount(7);
+  await expect(cards).toHaveCount(8);
   // Decided MCP write cards render directly under the finished turn.
   await expect(cards.first()).toBeVisible();
   await expect(cards.nth(4)).toContainText('The turn ended, so nothing was sent.');
   await expect(cards.nth(5)).toContainText('The turn ended, so nothing was sent.');
+  await expect(cards.nth(7)).toContainText('The turn ended, so nothing was sent.');
   await expect(cards.nth(6)).toContainText('Marked Read, so it runs without an approval. The agent\u2019s answer shows its result.');
   await expect(page.getByRole('button', {name: 'Deny'})).toHaveCount(0);
   await expect(cards.nth(0)).toContainText('Result: confirmed. The server reported success.');

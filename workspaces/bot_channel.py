@@ -1004,4 +1004,8 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         session.terminal_outcome = await session.drive_turn(turn)
         return session.terminal_outcome
     finally:
+        # However the turn ended, it waits for no approval any more.
+        end_calls = getattr(getattr(broker, 'host_mcp_call', None), 'end', None)
+        if callable(end_calls):
+            end_calls()
         await session.close()

@@ -295,7 +295,33 @@ class MCPWriteApprovalContract:
             'latest': running['id'], 'rows': [{'id': running['id'], 'subject': self.owner['subject'], 'outcome': 'decided',
                                                'conversation': self.invocation['conversation']}]})
         self.approvals.run_current = None
+        # The end of the turn that waits withdraws its request: the card and the alert end, and nobody can approve it.
+        # Only the worker can ask, and only for the exact call of its own owner and dispatch.
+        from .connector_proxy_mcp import write_request
+        call = {'action': 'mcp.withdraw', 'owner': self.owner, 'dispatch': self.dispatch, 'label': 'docs',
+                'tool': 'read_page', 'arguments': {'id': 'p1'}}
+        stopped = self.propose(request=write_request(self.dispatch, 'docs', 'read_page', {'id': 'p1'}), unattended=True)
+        for other in ({'owner': {**self.owner, 'subject': str(uuid4())}}, {'dispatch': str(uuid4())}, {'tool': 'search'},
+                      {'arguments': {'id': 'p2'}}):
+            self.assertEqual(self.service.handle({**call, **other}, 100), {'withdrawn': False})
+        for bad, uid in ((call, 200), ({**call, 'request': stopped['request']}, 100), ({**call, 'arguments': None}, 100)):
+            with self.assertRaises(ProviderDenied):
+                self.service.handle(bad, uid)
+        self.assertEqual(self.approvals.row(stopped['request'])['state'], 'waiting')
+        self.assertEqual([self.service.handle(call, 100) for _ in range(2)], [{'withdrawn': True}, {'withdrawn': False}])
+        self.assertEqual([(row['id'], row['outcome']) for row in self.approvals.alert_rows(
+            tenant, stopped['id'], [stopped['id']])['rows']], [(stopped['id'], 'decided')])
+        with self.assertRaisesRegex(ProviderDenied, 'changed or decided'):
+            self.decide(True, nonce=stopped['nonce'])
+        self.assertEqual((self.propose(request=stopped['request'])['state'],
+                          self.approvals.transition(stopped['request'], 'approved', 'attempted')), ('refused', False))
+        # A decided request stays decided.
+        self.assertFalse(self.approvals.withdraw(self.owner, running['run'], running['request']))
+        self.assertEqual(self.approvals.row(running['request'])['state'], 'approved')
         self.clock.now += APPROVAL_SECONDS
+        # So does one that expired: its member is still told.
+        self.assertFalse(self.approvals.withdraw(self.owner, self.dispatch, self.approvals.row_by_nonce(
+            next(card['nonce'] for card in self.listing()['proposals'] if card['state'] == 'expired'))['request']))
         ended = lambda after, rows: [(row['id'], row['outcome'], row.get('unattended'))
                                      for row in self.approvals.alert_rows(tenant, after, rows)['rows']]
         self.assertEqual(ended(running['id'], [first, unwatched]), [(first, 'expired', None), (unwatched, 'expired', True)])

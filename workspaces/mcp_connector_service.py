@@ -126,6 +126,17 @@ class MCPConnectorService:
                 req["arguments"], tuple(req["opened"]) if "opened" in req else None,
                 unattended="unattended" in req)
             return {"result": text, "waiting": waiting, "opened": list(opened)}
+        if isinstance(req, dict) and req.get("action") == "mcp.withdraw" and self.approvals is not None:
+            # The turn of a waiting write ended. The dispatch can be over, so this needs no authority: it only ends
+            # the wait of the exact call that the worker's own grant and arguments name.
+            if (set(req) != {"action", "owner", "dispatch", "label", "tool", "arguments"}
+                    or not isinstance(req["label"], str) or not isinstance(req["tool"], str)
+                    or not isinstance(req["arguments"], dict)):
+                raise ProviderDenied("Invalid connector host call.")
+            from .connector_proxy_mcp import write_request
+            dispatch = _uuid(req["dispatch"], "dispatch")
+            return {"withdrawn": self.approvals.withdraw(
+                _owner(req["owner"]), dispatch, write_request(dispatch, req["label"], req["tool"], req["arguments"]))}
         # ADR 0230 slice 5e-4: the host MCP tools are gone; no `tool` call or write runs here otherwise.
         raise ProviderDenied("Invalid connector request.")
 

@@ -820,6 +820,7 @@ class RouteProxyCases(SeparateConnectorRecords):
         # context, so a host write reaches the member's card and waits; it is sent only after the approval.
         from types import SimpleNamespace
         from .connector_host import _mcp_approvals
+        from .connector_proxy_mcp import write_request
         from .connector_proxy_service import node_run_context, proxy_factory
         from .node_authority import NodeAuthorityBinding
         open_config = {"provider": "mcp", "proxy": {"socket": "/unused", "gateway_uid": 0, "workers": 1}}
@@ -851,6 +852,11 @@ class RouteProxyCases(SeparateConnectorRecords):
         approvals.decide(self.owner, card["nonce"], card["revision"], True)
         self.assertFalse(call_tool(hosted(context), "tracker", "create_issue", {"title": "Open"}, opened)[1])
         self.assertEqual(len(calls("Open")), 1)
+        # The end of the turn withdraws the exact call that waits. Its repeat, even a late one, sends nothing.
+        self.assertTrue(approvals.withdraw(self.owner, self.dispatch, write_request(
+            self.dispatch, "tracker", "create_issue", {"title": "Unwatched"})))
+        late, waiting, _ = call_tool(hosted(context), "tracker", "create_issue", {"title": "Unwatched"})
+        self.assertEqual((waiting, "nothing was sent" in late, calls("Unwatched")), (False, True, []))
         # A run of another owner, by the node dispatch, refuses before any card; so does a second run context.
         foreign = SimpleNamespace(check=lambda run: {"owner": {**self.owner, "subject": str(uuid4())}},
                                   path="/unused", server_uid=0,

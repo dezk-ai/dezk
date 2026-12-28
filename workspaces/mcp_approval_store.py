@@ -76,6 +76,11 @@ class MCPQueries(ProviderOperationQueries):
         return self._execute('UPDATE '+self.table+' SET state='+self.marker+',outcome=COALESCE('+self.marker+
             ',outcome) WHERE request='+self.marker+' AND state='+self.marker+self.condition,(state,outcome,request,expected)).rowcount==1
 
+    def withdraw(self, owner, run, request, now):
+        return self._execute('UPDATE '+self.table+" SET state='refused' WHERE request="+self.marker+' AND owner='+self.marker+
+            ' AND run='+self.marker+" AND state='waiting' AND expires_at>"+self.marker+self.condition,
+            (request,owner,run,now)).rowcount==1
+
     def approve_new(self, request, decision):
         return self._execute('UPDATE '+self.table+" SET state='approved',decision="+self.marker+' WHERE request='+
             self.marker+" AND state='waiting'"+self.condition,(decision,request)).rowcount==1

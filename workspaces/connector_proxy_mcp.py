@@ -440,6 +440,12 @@ def _rule_fingerprint(fingerprint, description):
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
+def write_request(dispatch, label, tool, arguments):
+    """The identifier of the proposal of one exact write call in one dispatch."""
+    arguments = json.dumps(arguments, sort_keys=True, separators=(",", ":"))
+    return str(uuid5(NAMESPACE, f"{dispatch}\n{label}\n{tool}\n{arguments}"))
+
+
 class MCPRouteWrites:
     """Propose an MCP write tool call for approval, and answer its state (ADR 0230).
 
@@ -463,8 +469,7 @@ class MCPRouteWrites:
             raise ProviderDenied("MCP route write run context unavailable.")
         context = self.run_context(dict(owner), dispatch)
         invocation = context["invocation"]
-        arguments = json.dumps(write["arguments"], sort_keys=True, separators=(",", ":"))
-        request = str(uuid5(NAMESPACE, f"{dispatch}\n{write['label']}\n{write['tool']}\n{arguments}"))
+        request = write_request(dispatch, write["label"], write["tool"], write["arguments"])
         value = {"owner": dict(owner), "run": dispatch, "request": request,
                  "operation": f"{write['label']}.{write['tool']}", "label": write["label"], "tool": write["tool"],
                  "arguments": dict(write["arguments"]), "grant": dict(grant) if grant is not None else None,

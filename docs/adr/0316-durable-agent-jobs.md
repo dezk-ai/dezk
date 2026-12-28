@@ -494,6 +494,13 @@ Its card is in the job's hidden conversation, which no chat opens, so the member
   An unattended turn is one without `member_turn`.
 - The worker passes that mark to the connector service from the trusted turn context, and the service stores it beside the proposal.
   The model and the guest cannot set it, and it authorizes nothing.
+- When the turn, job or goal ends while its request waits, the worker withdraws the request, whatever ended the turn.
+  The request becomes `refused`, so its card and its alert end at once, nobody can approve it, and no expiry alert follows.
+  The worker can withdraw only the exact call of its own owner and run, and only while the call waits.
+  An approval at the same moment has one winner, and a withdrawn call is never sent.
+- A failed poll alone withdraws nothing, because the turn can ask again.
+  A later attempt has its own run and repeats no call, so it needs no request of an earlier attempt.
+- A worker that is killed withdraws nothing, and its request expires as before.
 - An alert and its push name no connector, tool or argument.
   The push holds only the event and its kind.
 - The push of an unattended turn goes at once.

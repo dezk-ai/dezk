@@ -1,6 +1,7 @@
 """Guest tool review and host-executed tool tests for the model.respond v2 broker path."""
 from django.test import SimpleTestCase
 from copy import deepcopy
+import contextlib
 import hashlib
 import json
 from types import SimpleNamespace
@@ -1815,6 +1816,43 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
             self.assertIn('Approval wait ended', host_mcp_call(
                 self.grant, tool, {}, check=lambda: None, clock=lambda: clock.append(clock[-1] + APPROVAL_SECONDS) or clock[-1],
                 sleep=lambda _: None))
+        # The end of the turn withdraws a write that still waits. A failed poll does not, because the turn can ask again;
+        # neither does a write that has its answer or whose wait ran out, or a read.
+        waits, refused = {'result': 'w', 'waiting': True, 'opened': ['a', 'b']}, ProviderDenied('Host MCP calls are busy.')
+        done, read, options = {**waits, 'waiting': False}, {**tool, 'tool': 'search', 'read': True}, {'sleep': lambda _: None}
+        withdrawn = {'action': 'mcp.withdraw', 'owner': self.grant['owner'], 'dispatch': self.grant['run'],
+                     'label': 'docs', 'tool': 'create', 'arguments': {'title': 'x'}}
+
+        def expired(turn):
+            turn(self.grant, tool, {'title': 'x'}, check=lambda: None, clock=iter([0, APPROVAL_SECONDS]).__next__, **options)
+
+        def ask(turn, called=tool, check=lambda: None):
+            with contextlib.suppress(ProviderDenied):
+                turn(self.grant, called, {'title': 'x'}, check=check, **options)
+        for name, answers, steps, asked in (
+                ('stopped', [waits], [lambda turn: ask(turn, check=stopped)], [withdrawn]),
+                ('lost answer', [waits, refused], [ask], [withdrawn]),
+                ('asked again', [waits, refused, waits, done], [ask, ask], []),
+                ('decided', [waits, done], [ask], []), ('expired', [waits], [expired], []),
+                ('read', [refused], [lambda turn: ask(turn, read)], [])):
+            with self.subTest(end=name):
+                sent, turn = [], _turn_host_mcp_call()
+
+                def service(path, request, *, sent=sent, answers=answers, **_options):
+                    if request['action'] == 'mcp.withdraw':
+                        sent.append(request)
+                        raise ProviderDenied('A failed withdrawal leaves the expiry.')
+                    answer = answers.pop(0)
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+                with patch('workspaces.service_rpc.rpc', service):
+                    for step in steps:
+                        step(turn)
+                    self.assertEqual((sent, answers), ([], []))
+                    turn.end()
+                    turn.end()
+                self.assertEqual(sent, asked)
         broker.native_mcp_tools.update(big)
         stubs = [proxy_mcp_stub(name) for name in broker.native_mcp_tools]
         self.assertEqual(broker._declared_tools(stubs), [offered])

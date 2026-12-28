@@ -35,7 +35,8 @@ from .mcp_approval_records import MCPProposal
 APPROVAL_SECONDS = 240
 # The states a proposal passes through. `waiting` becomes `approved`,
 # `denied` or `expired`; `approved` becomes `attempted` exactly once, then
-# `completed`; `refused` ends a proposal whose authority lapsed before it ran.
+# `completed`; `refused` ends a proposal whose authority lapsed before it ran,
+# also one that its turn withdrew while it waited.
 STATES = ('waiting', 'approved', 'denied', 'expired', 'refused', 'attempted', 'completed')
 VALUE_FIELDS = {'owner', 'run', 'request', 'operation', 'label', 'tool', 'arguments', 'grant',
                 'connector_revision', 'origin'}
@@ -235,6 +236,17 @@ class MCPWriteApprovals:
             changed = self.records.transition(request,expected,state,None if outcome is None else _json(outcome))
             if changed:
                 self.records.wake(json.loads(self.records.row(request)['owner']))
+            return changed
+
+    def withdraw(self, owner, run, request):
+        """End the wait of a proposal whose turn ended: no card asks for it, nobody can approve it and no alert says
+        that it expired. False when it does not wait: the member decided first, it expired, or it is not of this
+        owner and run."""
+        owner = owner_checked(owner)
+        with self.records.transaction():
+            changed = self.records.withdraw(_json(owner), _uuid(run, 'run'), _uuid(request, 'request'), self.wall())
+            if changed:
+                self.records.wake(owner)
             return changed
 
     def row(self, request):
