@@ -26,6 +26,7 @@ import logging
 import re as re
 import math
 import random
+import statistics
 import threading
 import time
 import traceback as traceback
@@ -685,10 +686,11 @@ class ModelBroker(
         if round_number >= 2 and final is None and spend is not None and spend.near(rounds):
             wrapup, final = self.ledger.bind_pacing(grant, round_number, final=True, limit=2)
         if round_number >= 2 and final is None and type(deadline) in (int, float):
-            longest = max((sum(timing[key] for key in ROUND_TIMING_KEYS)
-                           for timing in self.pacing_timings(grant).values()), default=None)
-            if longest is not None:
-                projected = 1.5 * longest + 10
+            durations = [sum(timing[key] for key in ROUND_TIMING_KEYS)
+                         for timing in self.pacing_timings(grant).values()]
+            if durations:
+                typical = statistics.median(durations) if len(durations) >= 3 else max(durations)
+                projected = 1.5 * typical + 10
                 remaining = deadline - self.wall()
                 if self.attempt_continues():
                     # ADR 0316 amendment of 2026-12-20: a job attempt that a later attempt continues binds no time
