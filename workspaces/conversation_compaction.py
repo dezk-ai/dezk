@@ -363,8 +363,9 @@ def fitted_tool_results(messages, fits):
     """The messages with tool results shortened until ``fits(messages)``, and the count changed. Older
     web results condense first, then remaining non-kept older results clear largest-first (ties oldest-first),
     checking ``fits`` after each step. If still too large, the newest result keeps a head+tail slice that fits,
-    at least MIN_CUT_CHARACTERS, with CUT_TOOL_OUTPUT between them. The result depends only on its input and
-    ``fits``, so a replayed round builds the same context."""
+    at least MIN_CUT_CHARACTERS, with CUT_TOOL_OUTPUT between them. When the shortest slice is not enough, the
+    condensed web results clear too, largest first. The result depends only on its input and ``fits``, so a
+    replayed round builds the same context."""
     fitted = list(messages)
     results = [index for index, message in enumerate(fitted)
                if message.get('role') == 'tool' and isinstance(message.get('content'), str)]
@@ -402,16 +403,31 @@ def fitted_tool_results(messages, fits):
     newest = results[-1]
     message = fitted[newest]
     inner = _unwrapped(message['content'])
-    if len(inner) <= MIN_CUT_CHARACTERS:
-        return fitted, count
 
     def cut(kept):
+        if len(inner) <= MIN_CUT_CHARACTERS:
+            return message
         head = (kept + 1) // 2
         tail = kept - head
         tail_text = inner[-tail:] if tail > 0 else ''
         return {**message, 'content': _with_inner(
             message['content'],
             inner[:head] + CUT_TOOL_OUTPUT.format(head=head, tail=tail, size=len(inner)) + tail_text)}
+    fitted[newest] = cut(MIN_CUT_CHARACTERS)
+    if not fits(fitted):
+        # The last step, also for a web result that an earlier pass condensed: its sources go before the turn does.
+        stubs = [i for i in older if _unwrapped(fitted[i]['content']).startswith('[Old web_')]
+        for index in sorted(stubs, key=lambda i: (-len(fitted[i]['content']), i)):
+            stub, original = fitted[index], messages[index]
+            placeholder = CLEARED_TOOL_OUTPUT.format(name=stub.get('name') or 'tool',
+                                                     size=len(_unwrapped(original['content'])))
+            if len(placeholder) < len(stub['content']):
+                fitted[index] = {**stub, 'content': placeholder}
+                count += stub is original
+                if fits(fitted):
+                    break
+    if len(inner) <= MIN_CUT_CHARACTERS:
+        return fitted, count
     low, high = MIN_CUT_CHARACTERS, len(inner) - 1
     while low < high:
         middle = (low + high + 1) // 2
