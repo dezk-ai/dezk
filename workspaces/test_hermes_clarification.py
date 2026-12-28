@@ -144,6 +144,41 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
         self.assertEqual(terminal['outcome'], 'tool_results_required')
         self.assertEqual([event['type'] for event in self.delivered], ['tool_call', 'tool_result'])
         self.assertIn('Send clarify again', self.delivered[-1]['result']['content'])
+        # read_file then clarify refuses clarify without rendering a card.
+        with self.subTest('read_file_then_clarify'):
+            self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
+            self.records, self.chunks, self.delivered = [], [], []
+            self.content_outcomes, self.content_flags = [], []
+            transport = BatchTransport([completed(
+                tool_event(str(uuid4()), 'read_file', {'path': '/run/workspace/home/a'}, sequence=0),
+                tool_event(str(uuid4()), 'clarify', {'questions': [{'question': 'Continue?'}]}, sequence=1),
+            )])
+            res = await self.broker(transport).respond_v2(
+                None, self.request(tools=[declaration(), self.declaration('read_file')]), deliver=self.deliver)
+            self.assertEqual(res['outcome'], 'tool_results_required')
+            self.assertEqual(self.chunks, [])
+            clarify_results = [item['record']['content'] for item in self.records
+                               if item['record']['type'] == 'tool_result' and item['record']['name'] == 'clarify']
+            self.assertEqual(clarify_results, ['Call clarify alone, after other tools finish.'])
+        # Two clarify calls together refuse both without rendering a card.
+        with self.subTest('two_clarify_calls'):
+            self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
+            self.records, self.chunks, self.delivered = [], [], []
+            self.content_outcomes, self.content_flags = [], []
+            transport = BatchTransport([completed(
+                tool_event(str(uuid4()), 'clarify', {'questions': [{'question': 'One?'}]}, sequence=0),
+                tool_event(str(uuid4()), 'clarify', {'questions': [{'question': 'Two?'}]}, sequence=1),
+            )])
+            res = await self.broker(transport).respond_v2(
+                None, self.request(tools=[declaration()]), deliver=self.deliver)
+            self.assertEqual(res['outcome'], 'tool_results_required')
+            self.assertEqual(self.chunks, [])
+            clarify_results = [item['record']['content'] for item in self.records
+                               if item['record']['type'] == 'tool_result' and item['record']['name'] == 'clarify']
+            self.assertEqual(clarify_results, [
+                'Call clarify alone, after other tools finish.',
+                'Call clarify alone, after other tools finish.',
+            ])
 
 
 # --- Merged from workspaces/test_hermes_company_plugins.py ---

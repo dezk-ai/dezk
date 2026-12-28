@@ -644,6 +644,7 @@ class SSEDecoder:
             malformed = False
             parse_error = None
             raw_arguments = None
+            raw_arguments_truncated = False
             if not (truncated or oversized):
                 # Arguments that are not one JSON object run nothing, like a
                 # truncated call; the broker tells the model to resend them.
@@ -659,9 +660,11 @@ class SSEDecoder:
                     arguments = None
                 malformed = not isinstance(arguments, dict)
                 if malformed:
+                    from .model_ledger import MALFORMED_ECHO_BYTES, _json_type_name, _utf8_prefix
                     if parse_error is None:
-                        parse_error = f'expected a JSON object, got {type(arguments).__name__}'
-                    raw_arguments = raw_text.encode('utf-8')[:2048].decode('utf-8', errors='ignore')
+                        parse_error = f'expected a JSON object, got {_json_type_name(arguments)}'
+                    raw_arguments_truncated = len(raw_text.encode('utf-8')) > MALFORMED_ECHO_BYTES
+                    raw_arguments = _utf8_prefix(raw_text, MALFORMED_ECHO_BYTES)
             if truncated or oversized or malformed:
                 arguments = {}
                 raw_call = json.dumps({'name': name, 'truncated': call['arguments'], 'oversized': oversized,
@@ -682,6 +685,8 @@ class SSEDecoder:
                 item['malformed'] = True
                 if raw_arguments:
                     item['raw_arguments'] = raw_arguments
+                if raw_arguments_truncated:
+                    item['raw_arguments_truncated'] = True
                 if parse_error:
                     item['parse_error'] = parse_error
             events.append(self.event('response.output_item.done', item=item))

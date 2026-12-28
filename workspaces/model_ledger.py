@@ -196,7 +196,23 @@ def _utf8_prefix(text, limit=MALFORMED_ECHO_BYTES):
     return raw[:limit].decode('utf-8', errors='ignore')
 
 
-def malformed_call_refusal(raw_arguments=None, parse_error=None):
+def _json_type_name(value):
+    if value is None:
+        return 'null'
+    if isinstance(value, bool):
+        return 'boolean'
+    if isinstance(value, (int, float)):
+        return 'number'
+    if isinstance(value, list):
+        return 'array'
+    if isinstance(value, str):
+        return 'string'
+    if isinstance(value, dict):
+        return 'object'
+    return type(value).__name__
+
+
+def malformed_call_refusal(raw_arguments=None, parse_error=None, *, truncated=False):
     """Refusal for a tool call whose arguments were not one valid JSON object.
 
     Echoes up to 2 KiB (UTF-8-safe) of raw arguments and the exact
@@ -213,12 +229,13 @@ def malformed_call_refusal(raw_arguments=None, parse_error=None):
             parse_error = f'{exc.msg} (line {exc.lineno}, column {exc.colno})'
         else:
             if not isinstance(parsed, dict):
-                parse_error = f'expected a JSON object, got {type(parsed).__name__}'
+                parse_error = f'expected a JSON object, got {_json_type_name(parsed)}'
     if parse_error:
         parts.append(f'Parse error: {parse_error}.')
     if isinstance(raw_arguments, str) and raw_arguments:
         echo = _utf8_prefix(raw_arguments, MALFORMED_ECHO_BYTES)
-        suffix = ' [truncated at 2 KiB]' if len(raw_arguments.encode('utf-8')) > MALFORMED_ECHO_BYTES else ''
+        is_truncated = bool(truncated) or len(raw_arguments.encode('utf-8')) > MALFORMED_ECHO_BYTES
+        suffix = ' [truncated at 2 KiB]' if is_truncated else ''
         parts.append(f'Raw arguments{suffix}:\n{echo}')
     return '\n'.join(parts)
 

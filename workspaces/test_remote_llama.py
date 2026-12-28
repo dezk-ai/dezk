@@ -191,6 +191,104 @@ class SSEDecoderTests(TestCase):
         self.assertEqual(decoder.calls[0]['arguments'], '')
         self.assertEqual(events[-1]['type'], 'response.completed')
 
+        with self.subTest('malformed_call_refusal_echoes_error_and_json_types'):
+            from workspaces.model_broker import MALFORMED_CALL_REFUSAL, MALFORMED_ECHO_BYTES, malformed_call_refusal
+            self.assertEqual(malformed_call_refusal(), MALFORMED_CALL_REFUSAL)
+            bad_json = '{\n  "query": "abc"\n  "limit": 5\n}'
+            msg = malformed_call_refusal(bad_json)
+            self.assertTrue(msg.startswith(MALFORMED_CALL_REFUSAL))
+            self.assertIn('line 3', msg)
+            self.assertIn('column 3', msg)
+            self.assertIn('"query": "abc"', msg)
+            for raw, expected_type in (
+                ('[1, 2, 3]', 'array'),
+                ('null', 'null'),
+                ('"hello"', 'string'),
+                ('42', 'number'),
+                ('true', 'boolean'),
+            ):
+                self.assertIn(f'expected a JSON object, got {expected_type}', malformed_call_refusal(raw))
+            huge = 'a' + 'é' * 1500
+            truncated = malformed_call_refusal(huge)
+            self.assertIn('[truncated at 2 KiB]', truncated)
+            self.assertNotIn('\ufffd', truncated)
+            echo_part = truncated.split('Raw arguments [truncated at 2 KiB]:\n', 1)[1]
+            self.assertLessEqual(len(echo_part.encode('utf-8')), MALFORMED_ECHO_BYTES)
+
+        with self.subTest('sse_decoder_to_malformed_call_refusal_preserves_truncation_and_json_type'):
+            from workspaces.model_broker import MALFORMED_ECHO_BYTES, malformed_call_refusal
+            dec = SSEDecoder('scope', {'connector.mail.search'})
+            ev = dec.feed(sse(
+                chunk({'tool_calls': [{'index': 0, 'function': {
+                    'name': 'connector.mail.search', 'arguments': '{"q": bad}'}}]}),
+                chunk(finish='tool_calls'), chunk(usage={'prompt_tokens': 1, 'completion_tokens': 1})))
+            dec.finish()
+            item = ev[0]['item']
+            self.assertTrue(item['malformed'])
+            self.assertEqual(item['raw_arguments'], '{"q": bad}')
+            self.assertIn('line 1, column 7', item['parse_error'])
+            self.assertFalse(item.get('raw_arguments_truncated', False))
+            # Oversized malformed JSON through SSEDecoder -> malformed_call_refusal emits [truncated at 2 KiB].
+            long_bad = '{"q": "' + 'é' * 1500
+            dec_long = SSEDecoder('scope', {'connector.mail.search'})
+            ev_long = dec_long.feed(sse(
+                chunk({'tool_calls': [{'index': 0, 'function': {
+                    'name': 'connector.mail.search', 'arguments': long_bad}}]}),
+                chunk(finish='tool_calls'), chunk(usage={'prompt_tokens': 1, 'completion_tokens': 1})))
+            dec_long.finish()
+            item_long = ev_long[0]['item']
+            self.assertTrue(item_long['malformed'])
+            self.assertTrue(item_long['raw_arguments_truncated'])
+            self.assertLessEqual(len(item_long['raw_arguments'].encode('utf-8')), MALFORMED_ECHO_BYTES)
+            refusal_long = malformed_call_refusal(
+                item_long.get('raw_arguments'), item_long.get('parse_error'),
+                truncated=item_long.get('raw_arguments_truncated', False))
+            self.assertIn('[truncated at 2 KiB]', refusal_long)
+            self.assertNotIn('\ufffd', refusal_long)
+            # JSON null reports JSON type name `null`, not Python `NoneType`.
+            dec_null = SSEDecoder('scope', {'connector.mail.search'})
+            ev_null = dec_null.feed(sse(
+                chunk({'tool_calls': [{'index': 0, 'function': {
+                    'name': 'connector.mail.search', 'arguments': 'null'}}]}),
+                chunk(finish='tool_calls'), chunk(usage={'prompt_tokens': 1, 'completion_tokens': 1})))
+            dec_null.finish()
+            self.assertEqual(ev_null[0]['item']['parse_error'], 'expected a JSON object, got null')
+
+        with self.subTest('recover_invalid_arguments_keeps_explicit_executor_allowlist'):
+            from workspaces.attached_skill_tools import AttachedSkillToolExecutor
+            from workspaces.chat_attachments import AttachmentToolExecutor
+            from workspaces.connector_tools import ConnectorArgumentsDenied
+            from workspaces.model_broker import ModelBroker
+
+            decl = {
+                'type': 'function',
+                'function': {
+                    'name': 'connector.custom.read',
+                    'description': 'Test tool.',
+                    'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
+                },
+            }
+
+            class CustomConnectorReader:
+                def execute(self, grant, request, call):
+                    raise ConnectorArgumentsDenied('bad arg')
+
+            reader = CustomConnectorReader()
+            base_entry = {
+                'declaration': decl,
+                'action_class': 'connector',
+                'execution': 'guest-called',
+                'programmatic_read': True,
+                'recover_invalid_arguments': True,
+            }
+            with self.assertRaisesRegex(ProviderDenied, 'Invalid host tool table'):
+                ModelBroker._host_tools_checked({'connector.custom.read': {**base_entry, 'execute': reader.execute}})
+            # Allowlisted executors are still accepted.
+            for cls in (AttachedSkillToolExecutor, AttachmentToolExecutor):
+                inst = object.__new__(cls)
+                checked = ModelBroker._host_tools_checked({'connector.custom.read': {**base_entry, 'execute': inst.execute}})
+                self.assertTrue(checked['connector.custom.read']['recover_invalid_arguments'])
+
 
     def test_calls_past_the_per_response_bound_are_dropped_unrun(self):
         """Iteration 522: a ninth parallel call ended the turn."""
