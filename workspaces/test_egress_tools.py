@@ -110,3 +110,155 @@ class EgressToolTests(TestCase):
         small = big[:8]
         self.assertLessEqual(len(self.call(self.table(FakeEgressEffect(listing=small)), 'egress.list', {}).encode()),
                              RESULT_LIMIT)
+        self._check_egress_hold()
+
+    def _check_egress_hold(self):
+        import threading
+        from .egress_hold import CallTokenRegistry, EgressHoldCapacityError, EgressHoldQueue
+        from .address_egress import GenerationAddressGateway
+
+        registry = CallTokenRegistry()
+        token = registry.mint('call-1')
+        self.assertTrue(registry.verify('call-1', token))
+        self.assertFalse(registry.verify('call-1', token + 'x'))
+        self.assertFalse(registry.verify('call-1', 'tökén-non-ascii'))
+        self.assertFalse(registry.verify('call-2', token))
+        self.assertTrue(registry.revoke('call-1'))
+        self.assertFalse(registry.verify('call-1', token))
+
+        for kwargs in ({'hold_timeout': 0}, {'hold_timeout': float('nan')}, {'hold_timeout': -1},
+                       {'max_held': 0}, {'max_held_per_call': 0}):
+            with self.assertRaises(ValueError):
+                EgressHoldQueue(**kwargs)
+
+        # Thread-safe hold/resolve, timeout, capacity limits, and revoke_call.
+        seen = []
+        ready = threading.Event()
+        def record_hold(req):
+            seen.append(req)
+            ready.set()
+        queue = EgressHoldQueue(on_hold=record_hold)
+        results = {}
+        t_allow = threading.Thread(target=lambda: results.setdefault('allow', queue.hold('c1', 'registry.npmjs.org', 443)))
+        t_allow.start()
+        self.assertTrue(ready.wait(timeout=2.0))
+        self.assertEqual(seen[0].host, 'registry.npmjs.org')
+        self.assertTrue(queue.resolve(seen[0].hold_id, allow=True))
+        self.assertFalse(queue.resolve(seen[0].hold_id, allow=False))
+        t_allow.join(timeout=2.0)
+        self.assertTrue(results['allow'])
+
+        ready.clear()
+        t_deny = threading.Thread(target=lambda: results.setdefault('deny', queue.hold('c1', 'evil.example', 443)))
+        t_deny.start()
+        self.assertTrue(ready.wait(timeout=2.0))
+        self.assertTrue(queue.resolve(seen[1].hold_id, allow=False))
+        t_deny.join(timeout=2.0)
+        self.assertFalse(results['deny'])
+
+        timeout_q = EgressHoldQueue(hold_timeout=0.05, max_held=1)
+        self.assertFalse(timeout_q.hold('c1', 'slow.example', 443))
+        for bad_timeout in (0, -1, float('nan'), float('inf'), True):
+            with self.assertRaises(ValueError):
+                timeout_q.hold('c1', 'bad.example', 443, timeout=bad_timeout)
+        self.assertEqual(timeout_q.pending(), ())
+        timeout_q.revoke_call('revoked-before-hold')
+        self.assertFalse(timeout_q.hold('revoked-before-hold', 'late.example', 443))
+
+        cap_q = EgressHoldQueue(max_held=3, max_held_per_call=2)
+        ev1, ev2, ev3 = threading.Event(), threading.Event(), threading.Event()
+        def hold_and_store(key, cid, host, ev):
+            cap_q.on_hold = lambda _r: ev.set()
+            results[key] = cap_q.hold(cid, host, 443)
+        th1 = threading.Thread(target=hold_and_store, args=('t1', 'c1', 'a.example', ev1))
+        th1.start(); self.assertTrue(ev1.wait(timeout=2.0))
+        th2 = threading.Thread(target=hold_and_store, args=('t2', 'c1', 'b.example', ev2))
+        th2.start(); self.assertTrue(ev2.wait(timeout=2.0))
+        with self.assertRaises(EgressHoldCapacityError):
+            cap_q.hold('c1', 'c.example', 443)
+        th3 = threading.Thread(target=hold_and_store, args=('t3', 'c2', 'd.example', ev3))
+        th3.start(); self.assertTrue(ev3.wait(timeout=2.0))
+        with self.assertRaises(EgressHoldCapacityError):
+            cap_q.hold('c3', 'e.example', 443)
+        self.assertEqual(cap_q.revoke_call('c1'), 2)
+        th1.join(timeout=2.0); th2.join(timeout=2.0)
+        self.assertEqual([results['t1'], results['t2']], [False, False])
+        cap_q.resolve(cap_q.pending('c2')[0].hold_id, allow=True)
+        th3.join(timeout=2.0)
+        self.assertTrue(results['t3'])
+
+        # GenerationAddressGateway.handle() consults token_registry & hold_queue only on
+        # holdable 'not-granted' denials, requires token_registry, finishes audit on on_hold
+        # errors, and re-validates policy/binding after approval.
+        reserved_decisions = []
+        finished_outcomes = []
+        gw = object.__new__(GenerationAddressGateway)
+        gw.context = {'owner': {'tenant': 't', 'subject': 's'}, 'generation': 1}
+        gw._now = lambda: 100
+        gw.policies = type('P', (), {'require': lambda self, ctx, now: {'p': 1}})()
+        gw.bindings = type('B', (), {'current': lambda self, p, **kw: {'window': 'w', 'expires_at': 200}})()
+        gw.host_addresses = lambda: {'127.0.0.1'}
+        gw.audit = type('A', (), {
+            'reserve': lambda self, ctx, dec, now: reserved_decisions.append((dec['decision'], dec['reason'])) or len(reserved_decisions),
+            'finish': lambda self, att, outcome, bytes_relayed: finished_outcomes.append(outcome),
+        })()
+        gw.observations = None
+        gw.observed = None
+        gw.windows = type('W', (), {'consume': lambda self, *a, **kw: None})()
+        gw.connection_factory = lambda addr, timeout: (_ for _ in ()).throw(OSError('dial reached'))
+        gw.token_registry = CallTokenRegistry()
+        valid_tok = gw.token_registry.mint('call-gw')
+        held_seen = []
+        def auto_allow(req):
+            held_seen.append(req)
+            gw.hold_queue.resolve(req.hold_id, allow=True)
+        gw.hold_queue = EgressHoldQueue(on_hold=auto_allow)
+        from unittest import mock
+        # Non-holdable deny reasons ('policy-expired', 'platform-denied') never invoke hold_queue.
+        with mock.patch('workspaces.address_egress.decide_address', return_value={'decision': 'deny', 'reason': 'policy-expired'}):
+            self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token=valid_tok),
+                             {'outcome': 'denied', 'bytes': 0})
+            self.assertEqual(held_seen, [])
+        with mock.patch('workspaces.address_egress.decide_address', return_value={'decision': 'deny', 'reason': 'not-granted'}):
+            # Invalid token -> denied without calling hold_queue.
+            self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token='bad'),
+                             {'outcome': 'denied', 'bytes': 0})
+            self.assertEqual(held_seen, [])
+            # Valid token -> hold_queue approves, post-wait recheck passes, audited as approved-by-hold.
+            self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token=valid_tok),
+                             {'outcome': 'connect-failed', 'bytes': 0})
+            self.assertEqual(len(held_seen), 1)
+            self.assertEqual(reserved_decisions[-1], ('allow', 'approved-by-hold'))
+            # platform-denied bypasses hold_queue even with a valid token.
+            self.assertEqual(gw.handle(None, address='127.0.0.1', port=443, call_id='call-gw', call_token=valid_tok),
+                             {'outcome': 'denied', 'bytes': 0})
+            self.assertEqual(len(held_seen), 1)
+        # on_hold raising fails closed AND finishes the audit attempt.
+        def boom(_req):
+            raise RuntimeError('notify down')
+        gw.hold_queue = EgressHoldQueue(on_hold=boom)
+        before_audit = len(finished_outcomes)
+        with mock.patch('workspaces.address_egress.decide_address', return_value={'decision': 'deny', 'reason': 'not-granted'}):
+            self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token=valid_tok),
+                             {'outcome': 'denied', 'bytes': 0})
+        self.assertEqual(finished_outcomes[before_audit:], ['denied'])
+        # Post-approval recheck denies if policy became 'policy-expired' while waiting.
+        gw.hold_queue = EgressHoldQueue(on_hold=auto_allow)
+        with mock.patch('workspaces.address_egress.decide_address', side_effect=[
+            {'decision': 'deny', 'reason': 'not-granted'},
+            {'decision': 'deny', 'reason': 'policy-expired'},
+        ]):
+            self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token=valid_tok),
+                             {'outcome': 'denied', 'bytes': 0})
+        # revoke_call clears token and blocks future holds for that call_id.
+        gw.revoke_call('call-gw')
+        self.assertFalse(gw.token_registry.verify('call-gw', valid_tok))
+        self.assertFalse(gw.hold_queue.hold('call-gw', '93.184.216.34', 443))
+        # hold_queue without token_registry is rejected in __init__.
+        from .address_egress import AddressEgressError
+        valid_cfg = {
+            'schema': 1, 'context': {}, 'generation_policy_store': '/p',
+            'binding_store': '/b', 'window_audit_store': '/w', 'state_root': '/s',
+        }
+        with self.assertRaisesRegex(AddressEgressError, 'requires a token registry'):
+            GenerationAddressGateway(valid_cfg, hold_queue=EgressHoldQueue())

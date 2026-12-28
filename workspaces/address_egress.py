@@ -16,6 +16,7 @@ import threading
 import time
 from uuid import UUID, uuid4
 
+from .egress_hold import CallTokenRegistry, EgressHoldQueue
 from .hostname_egress_generation_policy import GenerationHostnamePolicyStore
 from .hostname_passthrough import relay_stream
 from .hostname_policy import decide, decide_address
@@ -188,10 +189,14 @@ class GenerationAddressGateway:
     observation_errors = 0
     # A byte meter ``meter(path, outbound, inbound)`` that an extension gives the closed service, or None.
     meter = None
+    hold_queue = None
+    token_registry = None
 
     def __init__(self, configuration, *, connection_factory=socket.create_connection,
                  clock=time.time, audit_capacity=4096,
-                 host_addresses=host_interface_addresses, records_factory=None, shared=None):
+                 host_addresses=host_interface_addresses, records_factory=None, shared=None,
+                 hold_queue: EgressHoldQueue | None = None,
+                 token_registry: CallTokenRegistry | None = None):
         if (not isinstance(configuration, dict)
                 or set(configuration) - OPTIONAL_CONFIGURATION_FIELDS != CONFIGURATION_FIELDS
                 or ('observation_profile_fd' in configuration and
@@ -201,6 +206,10 @@ class GenerationAddressGateway:
                 or not callable(connection_factory) or not callable(clock)
                 or not callable(host_addresses)):
             raise AddressEgressError("Invalid direct-address gateway configuration.")
+        if hold_queue is not None and token_registry is None:
+            raise AddressEgressError("Direct-address hold queue requires a token registry.")
+        self.hold_queue = hold_queue
+        self.token_registry = token_registry
         self._select(records_factory, shared)
         # `shared` is this child's DNS authority, opened on the same three store paths; the
         # gateway uses its policy, binding and window stores and the authority closes them.
@@ -244,6 +253,16 @@ class GenerationAddressGateway:
         except BaseException:
             self.close()
             raise
+
+    HOLDABLE_DENY_REASONS = frozenset({"not-granted"})
+
+    def revoke_call(self, call_id: str) -> int:
+        """Revoke any per-call egress token and cancel parked holds for `call_id`."""
+        if self.token_registry is not None:
+            self.token_registry.revoke(call_id)
+        if self.hold_queue is None:
+            return 0
+        return self.hold_queue.revoke_call(call_id)
 
     def _select(self, records_factory, shared):
         """This child's selected hostname records (issue 461); a subclass can select another source of its stores."""
@@ -291,7 +310,7 @@ class GenerationAddressGateway:
         except Exception:
             self.observation_errors += 1
 
-    def handle(self, guest, *, address, port):
+    def handle(self, guest, *, address, port, call_id=None, call_token=None):
         now = self._now()
         policy = self.policies.require(self.context, now=now)
         binding = self.bindings.current(
@@ -309,10 +328,44 @@ class GenerationAddressGateway:
                 "decision": "deny",
                 "reason": "platform-denied",
             }
-        attempt = self.audit.reserve(self.context, decision, now=now)
         if decision["decision"] != "allow":
-            self.audit.finish(attempt, outcome="denied", bytes_relayed=0)
-            return {"outcome": "denied", "bytes": 0}
+            approved = False
+            if (self.hold_queue is not None
+                    and self.token_registry is not None
+                    and decision.get("reason") in self.HOLDABLE_DENY_REASONS
+                    and isinstance(call_id, str) and call_id
+                    and self.token_registry.verify(call_id, call_token or "")):
+                try:
+                    approved = self.hold_queue.hold(call_id, address, port)
+                except Exception:
+                    approved = False
+                if approved:
+                    # Re-check policy, binding, host addresses, and token after waiting for approval.
+                    try:
+                        now = self._now()
+                        policy = self.policies.require(self.context, now=now)
+                        binding = self.bindings.current(
+                            policy,
+                            owner=self.context["owner"],
+                            generation=self.context["generation"],
+                            now=now,
+                        )
+                        recheck = decide_address(
+                            policy, address=address, protocol="tcp", port=port, at=now)
+                        if (not self.token_registry.verify(call_id, call_token or "")
+                                or address in self.host_addresses()
+                                or (recheck["decision"] != "allow"
+                                    and recheck.get("reason") not in self.HOLDABLE_DENY_REASONS)):
+                            approved = False
+                        else:
+                            decision = {**recheck, "decision": "allow", "reason": "approved-by-hold"}
+                    except Exception:
+                        approved = False
+            if not approved:
+                attempt = self.audit.reserve(self.context, decision, now=now)
+                self.audit.finish(attempt, outcome="denied", bytes_relayed=0)
+                return {"outcome": "denied", "bytes": 0}
+        attempt = self.audit.reserve(self.context, decision, now=now)
         self._observe(address, port, now)
         upstream = None
         outcome = "failed"
