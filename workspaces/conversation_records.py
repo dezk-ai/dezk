@@ -587,6 +587,40 @@ class ConversationOperation(Enum):
     AGENT_GOAL_RUN_UPDATE = (
         'UPDATE agent_goals SET job=%(p0)s,runs=runs+1,settled=false,next_run=NULL WHERE tenant=%(tenant)s '
         "AND id=%(p1)s AND runs=%(p2)s AND settled AND state='active'")
+    # ADR 0316 section 5: the event triggers. The hold changes nothing; it takes the row of an active trigger, so two
+    # deliveries, or a delivery and a pause, of one trigger come one after the other.
+    EVENT_TRIGGER_COUNTS = (
+        'SELECT count(*) FILTER (WHERE agent=%(p1)s),count(*) FROM event_subscriptions WHERE tenant=%(tenant)s '
+        'AND subject=%(p0)s')
+    EVENT_TRIGGER_INSERT = (
+        'INSERT INTO event_subscriptions (tenant,id,subject,workspace,agent,conversation,nonce,ciphertext,limits,'
+        'state,session_digest,permission_revision,created,approved,authority) VALUES (%(tenant)s,%(p0)s,%(p1)s,'
+        "%(p2)s,%(p3)s,%(p4)s,%(p5)s,%(p6)s,%(p7)s,'active',%(p8)s,%(p9)s,%(p10)s,%(p10)s,%(p11)s)")
+    EVENT_TRIGGER_HOLD_UPDATE = (
+        "UPDATE event_subscriptions SET state='active' WHERE tenant=%(tenant)s AND id=%(p0)s AND authority=%(p1)s "
+        "AND state='active'")
+    EVENT_DELIVERY_SELECT = (
+        'SELECT 1 FROM event_deliveries WHERE tenant=%(tenant)s AND subscription=%(p0)s AND delivery=%(p1)s')
+    EVENT_HOUR_COUNTS = (
+        'SELECT count(*) FILTER (WHERE received>%(p1)s),count(*) FILTER (WHERE started>%(p1)s) '
+        'FROM event_deliveries WHERE tenant=%(tenant)s AND subscription=%(p0)s')
+    EVENT_WAITING_SELECT = (
+        'SELECT delivery,first,joined FROM event_deliveries WHERE tenant=%(tenant)s AND subscription=%(p0)s '
+        "AND state='waiting'")
+    EVENT_JOINED_UPDATE = (
+        "UPDATE event_deliveries SET state='joined',nonce=NULL,ciphertext=NULL WHERE tenant=%(tenant)s "
+        "AND subscription=%(p0)s AND delivery=%(p1)s AND state='waiting'")
+    EVENT_DELIVERY_INSERT = (
+        'INSERT INTO event_deliveries (tenant,subscription,delivery,subject,received,first,joined,state,nonce,'
+        'ciphertext) VALUES (%(tenant)s,%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,%(p5)s,%(p6)s,%(p7)s,%(p8)s)')
+    EVENT_STARTED_UPDATE = (
+        "UPDATE event_deliveries SET state='started',started=%(p2)s,job=%(p3)s,nonce=NULL,ciphertext=NULL "
+        "WHERE tenant=%(tenant)s AND subscription=%(p0)s AND delivery=%(p1)s AND state='waiting'")
+    EVENT_JOB_INSERT = (
+        'INSERT INTO agent_jobs (tenant,id,subject,workspace,agent,conversation,message,call,task_index,nonce,'
+        'ciphertext,limits,state,run,session_digest,permission_revision,created,subscription) VALUES '
+        "(%(tenant)s,%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,%(p5)s,'event',0,%(p6)s,%(p7)s,%(p8)s,'pending',"
+        '%(p5)s,%(p9)s,%(p10)s,%(p11)s,%(p5)s)')
     # ADR 0275: an entry is stored in the transaction of its write, within the turn budget.
     DELIVERY_TURN_ENTRY_INSERT = (
         'INSERT INTO delivery_turn_entries (tenant,entry,turn,operation,round,position,digest,result_digest,'
