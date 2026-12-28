@@ -124,7 +124,7 @@ class HermesRuntimeSeamGateTests(SimpleTestCase):
                 self.assertEqual([k for k in stripped if k in os.environ], [])
                 self.assertEqual(os.environ['KEEP_ME'], 'safe')
 
-        with self.subTest('install_upstream_seams_avoids_nested_lock_and_restrips'):
+        with self.subTest('install_upstream_seams_reenters_rlock_and_restrips'):
             cfg, env_loader = SimpleNamespace(), SimpleNamespace()
             noop = lambda: None
             mods = {
@@ -139,14 +139,14 @@ class HermesRuntimeSeamGateTests(SimpleTestCase):
                 'guest.hermes.workspace_notes': SimpleNamespace(install_memory_paths=noop, install_workspace_notes_tool=noop),
             }
             with (mock.patch.dict(bootstrap._PROCESS, {}, clear=True), mock.patch.dict('sys.modules', mods),
-                  mock.patch.object(turn_scope, 'SURFACE', threading.Lock()),
+                  mock.patch.object(turn_scope, 'SURFACE', threading.RLock()),
                   mock.patch.object(bootstrap, 'turn_config', side_effect=[{'n': 1}, {'n': 2}]),
                   mock.patch.object(bootstrap, 'pin_ambient_local_tools') as pin,
                   mock.patch.object(bootstrap, 'install_programmatic_read_tool'),
                   mock.patch.object(bootstrap, 'close_kernel_stdin'),
                   mock.patch.object(bootstrap, 'hide_kernel_rpc_token'),
                   mock.patch.object(bootstrap, 'activate_durable_packages'),
-                  mock.patch.object(bootstrap, '_clear_provider_environment_unlocked') as clr):
+                  mock.patch.object(bootstrap, 'clear_provider_environment') as clr):
                 self.assertEqual(bootstrap.install_upstream_seams('http://127.0.0.1:1/v1'), {'n': 1})
                 self.assertEqual(bootstrap._PROCESS.get('config'), {'n': 1})
                 self.assertEqual(bootstrap.install_upstream_seams('http://127.0.0.1:1/v1'), {'n': 2})

@@ -105,8 +105,8 @@ def fixed_config(base_url, defaults, deferred_tools=(), own_note=False):
     return config
 
 
-def _clear_provider_environment_unlocked():
-    """Remove inherited provider and proxy routing; caller holds ``turn_scope.SURFACE``."""
+def clear_provider_environment():
+    """Remove inherited provider and proxy routing before upstream modules import."""
     exact = {
         "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
         "http_proxy", "https_proxy", "all_proxy", "no_proxy",
@@ -120,20 +120,15 @@ def _clear_provider_environment_unlocked():
     }
     suffixes = ("_API_KEY", "_TOKEN", "_SECRET", "_KEY",
                 "_PASSWORD", "_PASSWD", "_CREDENTIAL", "_CREDENTIALS", "_AUTH", "_DSN")
-    for name in tuple(os.environ):
-        if name in exact or name.endswith(suffixes) or name.startswith("PRIVATE_KEY_"):
-            os.environ.pop(name, None)
-    os.environ["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
-    # No plugin discovery: user, project and package plugins are all writable by the workspace.
-    os.environ["HERMES_SAFE_MODE"] = "1"
-    os.environ["TERMINAL_ENV"] = "local"
-    os.environ["TERMINAL_CWD"] = WORKSPACE_HOME
-
-
-def clear_provider_environment():
-    """Remove inherited provider and proxy routing before upstream modules import."""
     with turn_scope.SURFACE:
-        _clear_provider_environment_unlocked()
+        for name in tuple(os.environ):
+            if name in exact or name.endswith(suffixes) or name.startswith("PRIVATE_KEY_"):
+                os.environ.pop(name, None)
+        os.environ["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
+        # No plugin discovery: user, project and package plugins are all writable by the workspace.
+        os.environ["HERMES_SAFE_MODE"] = "1"
+        os.environ["TERMINAL_ENV"] = "local"
+        os.environ["TERMINAL_CWD"] = WORKSPACE_HOME
 
 
 # The frozen configuration of the process, for a read that runs with no turn (ADR 0300 decision 5).
@@ -158,7 +153,7 @@ def install_upstream_seams(base_url, deferred_tools=(), bot_memory=None):
     because one tool runner serves several turns. The first call fixes the configuration for
     a read with no turn; each call returns the configuration of its own arguments."""
     with turn_scope.SURFACE:
-        _clear_provider_environment_unlocked()
+        clear_provider_environment()
         frozen = turn_config(base_url, deferred_tools, bot_memory)
         if 'config' in _PROCESS:
             activate_durable_packages()
