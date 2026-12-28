@@ -22,9 +22,10 @@ async function listed(url: string | undefined) {
   if (!response.ok) throw new Error();
   return response.text();
 }
+const ELSEWHERE = 'Your agent asked for this outside this chat, such as in a background job.';
 const NO_APPROVALS: {done: ReactNode; waiting: ReactNode} = {done: null, waiting: null};
 
-export function useApprovals(conversation: string, botNames: Record<string, string> = {}, offline = false) {
+export function useApprovals(conversation: string, botNames: Record<string, string> = {}, offline = false, botName: string | null = null) {
   const panel = document.getElementById('write-approvals');
   const savedPanel = document.getElementById('saved-write-approvals-container');
   const [proposals, setProposals] = useState<Proposal[]>([]), [rules, setRules] = useState<Rule[]>([]);
@@ -108,31 +109,37 @@ export function useApprovals(conversation: string, botNames: Record<string, stri
     } catch { if (active.current) setStatus(failure); }
     finally { locked.current = false; if (active.current) {setBusy(false); await refresh();} }
   }
+  // A turn that ended cannot run its proposals, so the card offers no decision.
+  const waits = (p: Proposal, ended = false) => !ended && p.state === 'waiting' && clock < p.expires_at * 1000;
+  const card = (p: Proposal, ended = false, note?: string) =>
+    <ApprovalCard key={p.nonce + ':' + p.revision} proposal={p} now={clock} waiting={waits(p, ended)} ended={ended} busy={busy || offline} choices={choices.current} note={note}
+      markRead={p.kind === 'mcp' && canMarkRead && panel!.dataset.mcpMarkReadUrl ? () => post(panel!.dataset.mcpMarkReadUrl!,
+        {connector: p.payload.connector || p.destination.connector, tool: p.payload.tool, nonce: p.nonce, revision: p.revision},
+        `${p.payload.tool} is now Read: this request and later ones run without an approval.`,
+        'The tool could not be changed. Open Connectors and try again.', 'platform:connector-changed') : undefined}
+      decide={approved => p.kind === 'mcp'
+        ? post(panel!.dataset.mcpDecideUrl!, {nonce: p.nonce, revision: p.revision, approved,
+          ...(approved && p.can_remember && choices.current.get(p.nonce + ':' + p.revision) ? {remember: true} : {})}, approved ? 'Approved. The agent will continue if it still has permission.' : '',
+          'The decision could not be confirmed. Refresh before trying again.')
+        : post(panel!.dataset.decideUrl!, decision(p, approved, approved && p.can_remember && !!choices.current.get(p.nonce + ':' + p.revision)),
+          approved ? 'Approved. The agent will continue if it still has permission.' : '',
+        'The decision could not be confirmed. Refresh before trying again.')}/>;
+  // ADR 0316 amendment: a background job or a goal runs in a conversation that no chat opens. Its waiting card shows
+  // in the open chat of its agent. An agent version that the page does not know shows in each chat.
+  const agent = (p: Proposal) => p.bot_version ? botNames[p.bot_version] : undefined;
+  const elsewhere = proposals.filter(p => p.kind === 'mcp' && p.conversation !== conversation && waits(p)
+    && (!agent(p) || agent(p) === botName));
   return {
     cards(run: string | undefined, ended = false) {
       // Decided cards are one line. The owner (2026-11-25): they go inside the turn's steps arrow,
       // and only a waiting card shows under the answer; it scrolls into view so the member sees what waits.
       const mine = proposals.filter(p => p.conversation === conversation && p.run === run);
       if (!mine.length) return NO_APPROVALS;
-      // A turn that ended cannot run its proposals, so the card offers no decision.
-      const waits = (p: Proposal) => !ended && p.state === 'waiting' && clock < p.expires_at * 1000;
-      const card = (p: Proposal) =>
-      <ApprovalCard key={p.nonce + ':' + p.revision} proposal={p} now={clock} waiting={waits(p)} ended={ended} busy={busy || offline} choices={choices.current}
-        markRead={p.kind === 'mcp' && canMarkRead && panel!.dataset.mcpMarkReadUrl ? () => post(panel!.dataset.mcpMarkReadUrl!,
-          {connector: p.payload.connector || p.destination.connector, tool: p.payload.tool, nonce: p.nonce, revision: p.revision},
-          `${p.payload.tool} is now Read: this request and later ones run without an approval.`,
-          'The tool could not be changed. Open Connectors and try again.', 'platform:connector-changed') : undefined}
-        decide={approved => p.kind === 'mcp'
-          ? post(panel!.dataset.mcpDecideUrl!, {nonce: p.nonce, revision: p.revision, approved,
-            ...(approved && p.can_remember && choices.current.get(p.nonce + ':' + p.revision) ? {remember: true} : {})}, approved ? 'Approved. The agent will continue if it still has permission.' : '',
-            'The decision could not be confirmed. Refresh before trying again.')
-          : post(panel!.dataset.decideUrl!, decision(p, approved, approved && p.can_remember && !!choices.current.get(p.nonce + ':' + p.revision)),
-            approved ? 'Approved. The agent will continue if it still has permission.' : '',
-          'The decision could not be confirmed. Refresh before trying again.')}/>;
-      const decided = mine.filter(p => !waits(p));
-      return {done: decided.length ? <div className="approval-done">{decided.map(card)}</div> : null,
-        waiting: mine.filter(waits).map(p => <InView key={p.nonce + ':' + p.revision}>{card(p)}</InView>)};},
-    summary: panel && <>{createPortal(<p id="write-approvals-status" role="status">{status}</p>, panel)}{savedPanel && rules.length + mcpRules.length > 0 && createPortal(<details id="saved-write-approvals">
+      const decided = mine.filter(p => !waits(p, ended));
+      return {done: decided.length ? <div className="approval-done">{decided.map(p => card(p, ended))}</div> : null,
+        waiting: mine.filter(p => waits(p, ended)).map(p => <InView key={p.nonce + ':' + p.revision}>{card(p, ended)}</InView>)};},
+    summary: panel && <>{createPortal(<>{elsewhere.length > 0 && <div className="approval-elsewhere">{elsewhere.map(p => card(p, false, ELSEWHERE))}</div>}
+      <p id="write-approvals-status" role="status">{status}</p></>, panel)}{savedPanel && rules.length + mcpRules.length > 0 && createPortal(<details id="saved-write-approvals">
       <summary>Saved approvals <span className="approval-rule-count">{rules.length + mcpRules.length}</span></summary>
       {extensionText('approvals.saved-intro') && <p className="approval-rule-intro">{extensionText('approvals.saved-intro')}</p>}
       <ul id="write-approval-rules">{rules.map(rule => <Fragment key={rule.id}>{placed('approval.card', 'rule', {rule, botNames, disabled: busy || offline,
@@ -178,7 +185,7 @@ function McpContent({proposal: p}: {proposal: Proposal}) {
       <dd>{typeof value === 'string' ? value : JSON.stringify(value, null, 2)}{named(name)}</dd></div>)}</dl>
     : <p className="approval-note">This tool takes no details.</p>;
 }
-function McpApprovalCard({proposal: p, now, waiting, ended, busy, choices, decide, markRead}: CardProps) {
+function McpApprovalCard({proposal: p, now, waiting, ended, busy, choices, decide, markRead, note}: CardProps) {
   const key = p.nonce + ':' + p.revision;
   const [remember, setRemember] = useState(choices.get(key) || false);
   const connector = p.payload.connector || p.destination.connector || 'MCP';
@@ -196,6 +203,7 @@ function McpApprovalCard({proposal: p, now, waiting, ended, busy, choices, decid
   return <section className="approval-card approval-card-mcp" data-approval={p.nonce} data-kind="mcp">
     <div className="approval-head"><h3><span className="approval-needed">Approval needed</span> · {name} wants to run {p.payload.tool}</h3>
       <Expiry at={p.expires_at} now={now}/></div>
+    {note && <p className="approval-note">{note}</p>}
     <McpContent proposal={p}/>
     <p className="approval-note">Sends this exact request once, with your connection. The platform cannot check what the server does.</p>
     {/* One remembered approval covers this tool with any details (owner, 2026-11-13). */}

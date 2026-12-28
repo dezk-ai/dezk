@@ -263,7 +263,7 @@ function Conversation({state: live, options, approvals, offline, onCommitted}: {
 
 function ChatShell({state, options, onCommitted}: {state: State; options: Options; onCommitted?: () => void}) {
   const offline = useServiceUnavailable();
-  const approvals = useApprovals(state.conversation, state.botNames, offline);
+  const approvals = useApprovals(state.conversation, state.botNames, offline, state.botName);
   if (state.loading) return null;
   return <Conversation key={state.conversation} state={state} options={options} approvals={approvals} offline={offline} onCommitted={onCommitted}/>;
 }

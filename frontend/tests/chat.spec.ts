@@ -1480,9 +1480,9 @@ test('an MCP tool write shows its connector, tool and exact arguments and sends 
     destination: {connector: 'tracker', origin: 'https://tracker.example.test', revision: 4}, effect_outcome: null};
   await shell(page);
   let decision: unknown;
-  let approvalState = 'waiting';
+  let approvalState = 'waiting', jobs: object[] = [];
   await page.route('https://chat.test/approvals', route => route.fulfill({json: {proposals: [], rules: []}}));
-  await page.route('https://chat.test/mcp-approvals', route => route.fulfill({json: {proposals: [{...proposal, state: approvalState}], rules: [], can_mark_read: true}}));
+  await page.route('https://chat.test/mcp-approvals', route => route.fulfill({json: {proposals: [...jobs, {...proposal, state: approvalState}], rules: [], can_mark_read: true}}));
   await page.route('https://chat.test/mcp-decide', route => { decision = route.request().postDataJSON(); approvalState = 'approved'; return route.fulfill({json: {}}); });
   let marked: unknown;
   await page.route('https://chat.test/mcp-mark-read', route => { marked = route.request().postDataJSON(); return route.fulfill({json: {}}); });
@@ -1514,6 +1514,19 @@ test('an MCP tool write shows its connector, tool and exact arguments and sends 
   await expect.poll(() => decision).toEqual({nonce: 'mcp-proposal', revision: 1, approved: true, remember: true});
   await expect(card).toContainText('Approved. Waiting for the agent to send this request.');
   await expect(card).not.toContainText('Waiting for the server to answer.');
+  // A background job runs in a conversation that no chat opens. Its waiting card shows in the open chat of its agent,
+  // and in no chat of another agent; an ended one shows nowhere.
+  const elsewhere = {...proposal, conversation: 'job', run: turn(9).run};
+  jobs = [{...elsewhere, nonce: 'job-waits', bot_version: 'v1'}, {...elsewhere, nonce: 'other-agent', bot_version: 'v2'},
+    {...elsewhere, nonce: 'job-ended', bot_version: 'v1', state: 'expired'}];
+  await page.evaluate(value => (window as any).view.update('one', [value], false, {v1: 'Helper', v2: 'Scout'}, 'Helper'), liveTurn(1));
+  const job = page.locator('#write-approvals .approval-card');
+  await expect(job).toHaveCount(1, {timeout: 7000});
+  await expect(job).toHaveAttribute('data-approval', 'job-waits');
+  await expect(job).toContainText('Your agent asked for this outside this chat, such as in a background job.');
+  await expect(page.locator('#chat-history .approval-card')).toHaveCount(1);
+  await job.getByRole('button', {name: 'Deny', exact: true}).click();
+  await expect.poll(() => decision).toEqual({nonce: 'job-waits', revision: 1, approved: false});
 });
 
 test('a declined MCP card says Declined once, with no second status line', async ({page}) => {
