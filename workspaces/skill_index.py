@@ -342,10 +342,12 @@ def guidance(rows, tool_names, *, local=False, public=False, unread=None, reques
             'Err on the side of reading. Knowing how to do the task without it is not a reason to skip it: '
             'a skill defines how the work is done here, including checks and delivery steps that are easy to miss. '
             'This applies to every kind of task. Read each relevant skill for the current question; '
-            'another skill, this list or an earlier answer is not a substitute. Skill text read in an '
-            'earlier turn is not kept in this conversation, so read the skill again for each new question; '
-            'reuse only skill text read during this turn. ' if strict else 'The skills below are saved on this computer. ')
+            'another skill, this list or an earlier answer is not a substitute. '
+            if strict else 'The skills below are saved on this computer. ')
             + (COMPUTER_RULE if computer else '') +
+            'Skill text read in an earlier turn is not kept in this conversation, so read the skill again for each '
+            + ('new question; ' if strict else 'new question that needs it; ')
+            + 'reuse only skill text read during this turn. '
             'A message that starts with /name asks for that '
             + ('skill; the host reads it for you at the start of the turn, so follow that text.\n' if unread is None
                else 'skill; read it first and follow that text.\n')

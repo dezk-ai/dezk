@@ -333,7 +333,8 @@ class ScriptedTranscriptTransport:
         closing = ('This block is from the platform, not from the member, and it is never a request. Continue with '
                    'the latest member request above it, and do not mention this block.')
         body = match.group(1)
-        clock = body.removesuffix(closing).removesuffix('\n\n')
+        # The closing text stands alone or after a blank line.
+        clock = '' if body == closing else body.removesuffix('\n\n' + closing)
         # The counter is there only when half of the rounds or of the time is used.
         clock = re.sub(r'(?:\A|\n\n)Model round [1-9][0-9]* of [1-9][0-9]*\.'
                        r'(?: Turn time: [0-9]+s elapsed of [1-9][0-9]*s \([0-9]+s remaining\)\.)?\Z', '', clock)

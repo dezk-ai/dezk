@@ -214,9 +214,9 @@ class ContextPreloadTests(ModelBrokerV2Fixture):
             ('xlsx', 'computer', 'skill_view'), ('house-style', 'company', 'attached')))
         reads = {'skill_view', 'attached_skills.view'}
         self.assertEqual([[line in guidance(listed, reads) for line in (
-            'you must read it', 'Only answer without reading', 'marked [computer] only when')]
+            'you must read it', 'Only answer without reading', 'marked [computer] only when', 'earlier turn is not kept')]
             for listed in ([local], [company], [local, company])],
-            [[False, False, True], [True, True, False], [True, True, True]])
+            [[False, False, True, True], [True, True, False, True], [True, True, True, True]])
         # The member hears about the work, not about which skill was read.
         self.assertIn('Do not tell the member which skill you read', guidance(rows, {'skill_view'}))
         told = guidance(rows, {'skill_view'}, unread=['local-notes'])
