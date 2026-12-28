@@ -24,6 +24,7 @@ import {RoutineRoomCard} from './routines';
 import {GoalCard} from './goals';
 import type {Turn} from './history';
 import {saidHead, saidLabel, saidTime, YOU} from './speaker';
+import {providerWait} from './time';
 import {ToolChipRow, ToolResultList, pairToolSteps, type PairedToolStep} from './tool-result';
 import {CheckIcon, SpinnerIcon} from './tool-result/icons';
 import {Answer, withoutWrittenCall} from './turn-answer';
@@ -88,7 +89,8 @@ export type ChatTurn = Turn & {
   source_details?: SourceDetail[];
   plugins?: {name: string; revision: number; reported?: string}[];
   connector_health?: {outcome: string; name?: string}[];
-  waiting?: string; sending?: boolean;
+  // `waits_until`: a turn that waits for its model provider tries again then, in seconds since 1970.
+  waiting?: string; waits_until?: number; sending?: boolean;
   // ADR 0316: a restart interrupted this turn and it continued from its recorded steps.
   resumed?: boolean;
   // ADR 0178: from the activity log, on a history page.
@@ -261,6 +263,7 @@ export function turnStatus(turn: ChatTurn) {
   // A wait reason that only an extension sets has its words in the text entry `turn.waiting.<reason>`.
   const extensionWait = turn.state === 'queued' && turn.waiting ? extensionText(`turn.waiting.${turn.waiting}`) : undefined;
   if (extensionWait) return extensionWait;
+  if (turn.state === 'queued' && turn.waiting === 'provider' && turn.waits_until) return providerWait(turn.waits_until) + '.';
   if (turn.state === 'queued' && turn.waiting === 'desktop')
     return 'Waiting · you have the agent\u2019s computer open. The agent starts when you release the computer or its session ends.';
   // ADR 0300: an agent runs one turn at a time; turns of other agents run beside it.
