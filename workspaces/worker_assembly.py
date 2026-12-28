@@ -435,15 +435,17 @@ APPROVAL_SECONDS, APPROVAL_POLL_SECONDS = 240, 2
 
 
 def host_mcp_call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=time.sleep,
-                  sessions=None, sessions_lock=None):
+                  sessions=None, sessions_lock=None, unattended=False):
     """ADR 0263: one remote MCP call, by the connector service. The grant names the run.
 
     A write that waits for the member repeats the same call, as the guest's wrapper does. The
     service sends an approved write at most once. `check` ends the wait when the turn is stopped.
+    `unattended` says that no member started the turn, for the alert of a write that waits.
     """
     from .service_rpc import RPC_MAX_RESPONSE_LIMIT, rpc
     request = {'action': 'mcp.call', 'owner': dict(grant['owner']), 'dispatch': grant['run'],
-               'label': tool['label'], 'tool': tool['tool'], 'arguments': arguments}
+               'label': tool['label'], 'tool': tool['tool'], 'arguments': arguments,
+               **({'unattended': True} if unattended else {})}
     key = None
     cached = None
     if sessions is not None:
@@ -498,9 +500,9 @@ def host_mcp_call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=
 def _turn_host_mcp_call():
     sessions, lock = {}, threading.Lock()
 
-    def call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=time.sleep):
+    def call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=time.sleep, unattended=False):
         return host_mcp_call(grant, tool, arguments, check=check, clock=clock, sleep=sleep,
-                             sessions=sessions, sessions_lock=lock)
+                             sessions=sessions, sessions_lock=lock, unattended=unattended)
     return call
 
 

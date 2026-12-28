@@ -1779,7 +1779,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         from tempfile import TemporaryDirectory
         from threading import Thread
         from .connector_host_mcp import HostCalls
-        from .worker_assembly import HOST_MCP_WAIT_SECONDS, host_mcp_call
+        from .worker_assembly import HOST_MCP_WAIT_SECONDS, _turn_host_mcp_call, host_mcp_call
         self.assertLess(HostCalls.WAIT_SECONDS, HOST_MCP_WAIT_SECONDS)
         with TemporaryDirectory() as root, socket.socket(socket.AF_UNIX) as server:
             path = f'{root}/s'
@@ -1803,7 +1803,10 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         with patch('workspaces.service_rpc.rpc', lambda path, request, **_options: (seen.append(request), replies.pop(0))[1]):
             self.assertEqual(host_mcp_call(self.grant, tool, {}, check=lambda: None, clock=lambda: 0,
                                            sleep=lambda _: None), 'done')
-        self.assertEqual(('opened' in seen[0], seen[1]['opened']), (False, ['a', 'b']))
+            self.assertEqual(('opened' in seen[0], seen[1]['opened'], 'unattended' in seen[1]), (False, ['a', 'b'], False))
+            replies.append({'result': 'done', 'waiting': False, 'opened': ['a', 'b']})
+            _turn_host_mcp_call()(self.grant, tool, {}, check=lambda: None, unattended=True)
+        self.assertIs(seen[2]['unattended'], True)
         def stopped():
             raise ProviderDenied('Stopped.')
         with patch('workspaces.service_rpc.rpc', lambda *a, **k: {'result': 'w', 'waiting': True, 'opened': ['a', 'b']}):

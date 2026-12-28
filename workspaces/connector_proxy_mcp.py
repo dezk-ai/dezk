@@ -455,9 +455,10 @@ class MCPRouteWrites:
             raise ProviderDenied("MCP route write store unavailable.")
         self.approvals, self.run_context, self.audit_sink = approvals, run_context, audit_sink
 
-    def propose(self, owner, dispatch, grant, write, look_up=None):
+    def propose(self, owner, dispatch, grant, write, look_up=None, unattended=False):
         """The proposal row of this exact call in this dispatch, created waiting when new.
-        ``look_up(rules, arguments)`` finds the card's names once, before a new proposal is inserted."""
+        ``look_up(rules, arguments)`` finds the card's names once, before a new proposal is inserted.
+        ``unattended`` is the host's word that no member started the turn; it is for the alert only."""
         if self.run_context is None:
             raise ProviderDenied("MCP route write run context unavailable.")
         context = self.run_context(dict(owner), dispatch)
@@ -477,7 +478,8 @@ class MCPRouteWrites:
         names = (look_up(write["names"], write["arguments"])
                  if look_up is not None and write.get("names") and self.approvals.row(request) is None else None)
         row = self.approvals.propose(value, {**{key: invocation[key] for key in ("conversation", "message", "bot_version")},
-                                             **rule, **({"names": names} if names else {})})
+                                             **rule, **({"names": names} if names else {}),
+                                             **({"unattended": True} if unattended else {})})
         stored = json.loads(row["value"])
         if row["state"] in ("waiting", "approved") and (stored["connector_revision"] != write["revision"]
                                                          or stored["origin"] != write["origin"]):

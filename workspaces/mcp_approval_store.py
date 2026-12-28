@@ -41,6 +41,26 @@ class MCPQueries(ProviderOperationQueries):
         return self._rows(self._execute('SELECT '+self.columns+' FROM '+self.table+' WHERE owner='+self.marker+
             self.condition+' ORDER BY '+self.order+' DESC LIMIT '+self.marker,(owner,limit)))
 
+    # The company of a row, as the index ``provider_operation_activity`` spells it.
+    tenant = "((owner)::jsonb->>'tenant')"
+    # What the alert of a row needs: never its value, which holds the tool and its arguments.
+    alert_columns = 'id,owner,context AS invocation,state,decision,expires_at'
+
+    def latest_id(self, tenant):
+        return int(self._execute('SELECT COALESCE(MAX(id),0) FROM '+self.table+' WHERE '+self.tenant+'='+self.marker+
+            self.condition,(tenant,)).fetchone()[0])
+
+    def alert_scan(self, tenant, after, limit):
+        """The rows of a company past a cursor, oldest first."""
+        return self._rows(self._execute('SELECT '+self.alert_columns+' FROM '+self.table+' WHERE '+self.tenant+'='+self.marker+
+            ' AND id>'+self.marker+self.condition+' ORDER BY id LIMIT '+self.marker,(tenant,after,limit)))
+
+    def alert_ended(self, tenant, rows, now):
+        """Those of ``rows`` that no longer wait for the member."""
+        return self._rows(self._execute('SELECT '+self.alert_columns+' FROM '+self.table+' WHERE '+self.tenant+'='+self.marker+
+            ' AND id=ANY('+self.marker+")"+self.condition+" AND (state<>'waiting' OR expires_at<="+self.marker+
+            ') ORDER BY id',(tenant,rows,now)))
+
     @staticmethod
     def _values(proposal):
         return (*('context' if name=='invocation' else name for name in FIELDS),'kind'),(*astuple(proposal),'mcp')

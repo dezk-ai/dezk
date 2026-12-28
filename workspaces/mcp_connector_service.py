@@ -12,7 +12,7 @@ the provider's other duties:
 - the member's MCP write approval cards (`mcp.write.list`, `mcp.write.decide`) and
   remembered approvals (`mcp.write.forget`)
   of the ADR 0127 amendment, which the route proxy's MCP writes use;
-- the reconnect alerts for the notifier (`alerts.since`, `alerts.changes`);
+- the reconnect and write approval alerts for the notifier (`alerts.since`, `alerts.changes`);
 - the run's route proxy MCP calls for the broker's answer check (`proxy.calls`);
 - the endpoint resolver, which the diagnostics of a route transport read.
 
@@ -31,6 +31,8 @@ from .service_rpc import caller_denied
 from .mcp_write_approval import MCPWriteApprovals, audit_input
 
 PROVIDER = "mcp"
+# The most open alerts that one read of the notifier asks about.
+OPEN_ALERT_LIMIT = 200
 
 
 class MCPConnectorService:
@@ -83,10 +85,16 @@ class MCPConnectorService:
             if req["action"] == "alerts.changes":
                 from .alert_changes import alert_changes
                 return alert_changes(True, req)
-            if (set(req) != {"action", "tenant", "source", "after"} or req["source"] != "reconnects"
+            writes = req.get("source") == "write-approvals"
+            if (set(req) != {"action", "tenant", "source", "after", *(("open",) if writes else ())}
+                    or not writes and req["source"] != "reconnects"
                     or not (req["after"] is None or (type(req["after"]) is int and req["after"] >= 0))
-                    or self.call_log is None):
+                    or writes and not (type(req["open"]) is list and len(req["open"]) <= OPEN_ALERT_LIMIT
+                                       and all(type(row) is int and row > 0 for row in req["open"]))
+                    or (self.approvals if writes else self.call_log) is None):
                 raise ProviderDenied("Invalid connector alert read.")
+            if writes:
+                return self.approvals.alert_rows(_uuid(req["tenant"], "tenant"), req["after"], req["open"])
             return self.call_log.alert_rows(_uuid(req["tenant"], "tenant"), req["after"], PROVIDER)
         if isinstance(req, dict) and req.get("action") == "calls":
             if self.export_uid is None or uid != self.export_uid:
@@ -106,14 +114,17 @@ class MCPConnectorService:
         if isinstance(req, dict) and req.get("action") == "mcp.call" and self.host_calls is not None:
             # ADR 0263: one call of a host-loop turn. The owner and dispatch are the worker's grant.
             # `opened` is the session of the same call while its write waits for the member.
-            if (set(req) - {"opened"} != {"action", "owner", "dispatch", "label", "tool", "arguments"}
+            # `unattended` marks a turn that no member started, for the alert of a write that waits.
+            if (set(req) - {"opened", "unattended"} != {"action", "owner", "dispatch", "label", "tool", "arguments"}
                     or not isinstance(req["label"], str) or not isinstance(req["tool"], str)
                     or not isinstance(req["arguments"], dict)
+                    or req.get("unattended", True) is not True
                     or "opened" in req and not (isinstance(req["opened"], list) and len(req["opened"]) == 2)):
                 raise ProviderDenied("Invalid connector host call.")
             text, waiting, opened = self.host_calls.run(
                 _owner(req["owner"]), _uuid(req["dispatch"], "dispatch"), req["label"], req["tool"],
-                req["arguments"], tuple(req["opened"]) if "opened" in req else None)
+                req["arguments"], tuple(req["opened"]) if "opened" in req else None,
+                unattended="unattended" in req)
             return {"result": text, "waiting": waiting, "opened": list(opened)}
         # ADR 0230 slice 5e-4: the host MCP tools are gone; no `tool` call or write runs here otherwise.
         raise ProviderDenied("Invalid connector request.")

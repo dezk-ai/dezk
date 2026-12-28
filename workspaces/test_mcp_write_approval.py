@@ -17,6 +17,7 @@ from uuid import uuid4
 from unittest.mock import patch
 
 from . import node_bot_runtime
+from .alert_changes import CHANGES
 from .connector_endpoint_registry import MCPEndpoints
 from .connector_host import current_write_run
 from .firecracker import ProviderDenied
@@ -82,12 +83,13 @@ class MCPWriteApprovalContract:
             self.invocation = {key: str(uuid4()) for key in ('conversation', 'message', 'bot_version')}
         return self._request
 
-    def propose(self, request=None, **overrides):
+    def propose(self, request=None, *, unattended=None, **overrides):
         """The proposal the route proxy records for one write tool call (`MCPRouteWrites`)."""
         value = {'owner': self.owner, 'run': self.dispatch, 'request': request or self.request_id,
                  'operation': 'docs.read_page', 'label': 'docs', 'tool': 'read_page', 'arguments': {'id': 'p1'},
                  'grant': None, 'connector_revision': 1, 'origin': self.fake.base, **overrides}
-        return self.approvals.propose(value, self.invocation)
+        return self.approvals.propose(value, {**self.invocation,
+                                              **({} if unattended is None else {'unattended': unattended})})
 
     def tool_calls(self):
         return [message for _, _, message in self.state.requests
@@ -121,6 +123,16 @@ class MCPWriteApprovalContract:
                 self.service.handle({'action': action, 'owner': self.owner, 'dispatch': self.dispatch,
                                      'operation': 'docs.read_page', 'arguments': {'id': 'p1'}, 'grant': None}, 100)
         self.assertEqual(self.tool_calls(), [])
+        # The worker's call says when no member watches the turn; the proxy workers get that mark, or none.
+        ran = []
+        self.service.host_calls = SimpleNamespace(run=lambda *_call, **options: ran.append(options) or ('ok', False, (None, 'r')))
+        call = {'action': 'mcp.call', 'owner': self.owner, 'dispatch': self.dispatch, 'label': 'docs',
+                'tool': 'read_page', 'arguments': {}}
+        self.service.handle(call, 100)
+        self.service.handle({**call, 'unattended': True}, 100)
+        self.assertEqual(ran, [{'unattended': False}, {'unattended': True}])
+        with self.assertRaisesRegex(ProviderDenied, 'Invalid connector host call'):
+            self.service.handle({**call, 'unattended': False}, 100)
 
     def test_an_approved_write_is_decided_once(self):
         self.propose()
@@ -239,7 +251,23 @@ class MCPWriteApprovalContract:
         self.assertEqual((broken['state'], json.loads(broken['outcome'])['code']), ('refused', 'audit-unavailable'))
 
     def test_an_expired_write_or_one_of_an_ended_turn_never_runs_and_cannot_be_approved_late(self):
+        tenant, before = self.owner['tenant'], self.approvals.alert_rows(self.owner['tenant'], None, [])
+        self.assertNotIn(tenant, CHANGES.since(None)['tenants'])
         nonce = self.propose()['nonce']
+        self.assertIn(tenant, CHANGES.since(None)['tenants'])
+        # The alert notifier learns of each waiting request once, with no connector, tool or argument.
+        first = self.approvals.row(self.request_id)['id']
+        waiting = lambda row, **fields: {'id': row, 'subject': self.owner['subject'], 'outcome': 'waiting',
+                                         'conversation': self.invocation['conversation'], **fields}
+        self.assertEqual(before['rows'], [])
+        self.assertEqual(self.approvals.alert_rows(tenant, before['latest'], []), {'latest': first, 'rows': [waiting(first)]})
+        self.assertEqual(self.approvals.alert_rows(tenant, first, [first]), {'latest': first, 'rows': []})
+        self.assertEqual(self.approvals.alert_rows(str(uuid4()), 0, [first]), {'latest': 0, 'rows': []})
+        with self.assertRaisesRegex(ProviderDenied, 'Invalid MCP write invocation'):
+            self.propose(request=str(uuid4()), unattended=False)
+        unwatched = self.propose(request=str(uuid4()), unattended=True)['id']
+        self.assertEqual(self.approvals.alert_rows(tenant, first, [first]),
+                         {'latest': unwatched, 'rows': [waiting(unwatched, unattended=True)]})
         # Once the node dispatch retires the turn's run, a late decision is refused.
         retired = set()
 
@@ -262,8 +290,17 @@ class MCPWriteApprovalContract:
         self.assertEqual((self.approvals.row(self.request_id)['state'], self.tool_calls(), self.audit.records),
                          ('waiting', [], []))
         self.assertEqual(self.decide(True, nonce=running['nonce'])['state'], 'approved')
+        # A decided request ends its alert, and a request that was decided first raises none.
+        self.assertEqual(self.approvals.alert_rows(tenant, unwatched, [first, running['id']]), {
+            'latest': running['id'], 'rows': [{'id': running['id'], 'subject': self.owner['subject'], 'outcome': 'decided',
+                                               'conversation': self.invocation['conversation']}]})
         self.approvals.run_current = None
         self.clock.now += APPROVAL_SECONDS
+        ended = lambda after, rows: [(row['id'], row['outcome'], row.get('unattended'))
+                                     for row in self.approvals.alert_rows(tenant, after, rows)['rows']]
+        self.assertEqual(ended(running['id'], [first, unwatched]), [(first, 'expired', None), (unwatched, 'expired', True)])
+        # A reader that was down learns of an unattended request that expired, and of no other ended one.
+        self.assertEqual(ended(0, []), [(unwatched, 'expired', True)])
         self.assertEqual(next(card['state'] for card in self.listing()['proposals'] if card['nonce'] == nonce), 'expired')
         with self.assertRaisesRegex(ProviderDenied, 'changed or decided'):
             self.decide(True, nonce=nonce)

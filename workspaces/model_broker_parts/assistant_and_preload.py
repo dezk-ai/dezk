@@ -308,8 +308,10 @@ class AssistantAndPreloadMixin:
             return
 
         def execute(tool):
+            # Only a write can wait for an approval, so only a write says that no member watches the turn.
+            unattended = {'unattended': True} if self._unattended_turn and tool.get('read') is not True else {}
             return lambda grant, _request, call: self.host_mcp_call(
-                grant, tool, call['arguments'], check=lambda: self.check(channel))
+                grant, tool, call['arguments'], check=lambda: self.check(channel), **unattended)
 
         tools = {}
         for name, tool in self.native_mcp_tools.items():
@@ -518,6 +520,7 @@ class AssistantAndPreloadMixin:
         self._room_turn = isinstance(context.get('bot'), dict) and 'families' in context['bot']
         self._scheduled_turn = context.get('scheduled_turn') is True
         self._job_turn = context.get('job_turn') is True
+        self._unattended_turn = context.get('member_turn') is not True
         self._goal_run = self._job_turn and context.get('goal_run') is True
         # ADR 0316 amendment of 2026-12-20: the end of the job's run time, by which an attempt pauses for the next.
         self._job_deadline = context.get('job_deadline') if self._job_turn else None
