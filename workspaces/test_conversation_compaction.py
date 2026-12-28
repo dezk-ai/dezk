@@ -195,10 +195,15 @@ class PlanTests(TestCase):
             self.assertEqual((c_inc, '[Old web_search result condensed' in f_inc[2]['content'], f_inc[4]['content'], f_inc[8]['content']),
                              (2, True, inc[4]['content'], inc[8]['content']))
             self.assertTrue(f_inc[6]['content'].startswith('[Old tool output cleared'))
-            # Pass 2 must not overwrite an already-condensed web result even when further fitting is needed.
-            f_keep, _ = fitted_tool_results(inc, lambda m: len(json.dumps(m)) <= 2_500)
+            # A condensed web result stays while a cut of the newest result is enough.
+            f_keep, _ = fitted_tool_results(inc, lambda m: len(json.dumps(m)) <= len(json.dumps(f_inc)) - 1_000)
             self.assertIn('[Old web_search result condensed', f_keep[2]['content'])
-            self.assertNotIn('[Old tool output cleared', f_keep[2]['content'])
+            # It clears when nothing else is enough, also when an earlier pass condensed it and the newest is short.
+            for given, changed in ((inc, 4), (f_inc[:2] + [f_inc[2]] + _tc(4, 'terminal', 'done'), 1)):
+                limit = lambda m: len(json.dumps(m)) <= 2_000
+                f_last, c_last = fitted_tool_results(given, limit)
+                self.assertEqual((limit(f_last), c_last, fitted_tool_results(f_last, limit)), (True, changed, (f_last, 0)))
+                self.assertTrue(f_last[2]['content'].startswith('[Old tool output cleared'))
 
         with self.subTest('fitted_tool_results_head_tail_cut'):
             big = 'HEADER_START_' + ('x' * 30_000) + '_TRACEBACK_END_VALUE_ERROR'
