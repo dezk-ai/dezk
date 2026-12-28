@@ -3,6 +3,24 @@
 from . import _mb
 
 
+class _RetryTransportProxy:
+    """Per-call wrapper around a shared transport adding transient retries for one child call.
+
+    Never mutates ``transport.events`` so concurrent or subsequent calls cannot stack wrappers
+    or inherit a stale grant, channel, or cancel event.
+    """
+
+    def __init__(self, transport, events_fn):
+        self._transport = transport
+        self._events_fn = events_fn
+
+    def events(self, payload, secret):
+        return self._events_fn(payload, secret)
+
+    def __getattr__(self, name):
+        return getattr(self._transport, name)
+
+
 class TurnsAndCompactionMixin:
     """Domain mixin for auxiliary single calls, compaction, delegated turns, and respond loops."""
 
@@ -105,23 +123,6 @@ class TurnsAndCompactionMixin:
             'payload_digest': mb.hashlib.sha256(mb.encode_context(payload)).hexdigest(),
         }
         chunks = []
-        # The ledger keeps one single-call row for each message. Each host-only call keys its row with its
-        # own request identifier, so the cache warm-up, the summary and every ending check of a turn each have
-        # one. Only the ledger row takes that key: the grant stays the turn's own, because the node policy
-        # compares every grant field with the run's admission.
-        child = mb.ModelBroker(
-            authorize=lambda _: self.check(channel, grant), context=lambda _: assembled,
-            # Custody binds a key to a provider round; the call is the single round of its request.
-            credential=lambda g, value: self.credential(g, {**value, 'round': 1}),
-            append=lambda g, n, text: chunks.append(text),
-            finish_content=lambda g, outcome, **flags: None, audit=self.audit,
-            ledger=mb._CallLedger(self.ledger, request['request']), profile=profile, transport=transport,
-            policy_store=self.policy_store, policy_adapter=self.policy_adapter, wall=self.wall)
-        child.round_limits = self.round_limits
-        child.turn_usage, child.turn_rates = self.turn_usage, self.turn_rates
-        child.side_spend = self.job_spend
-        child.capped_output = output_tokens is not None
-        child.lean_reasoning = lean_request
         raw_events = transport.events
         single_retry_delays = (0.5, 1.5)
 
@@ -167,7 +168,24 @@ class TurnsAndCompactionMixin:
                             break
                         await mb.asyncio.sleep(min(.1, remaining))
 
-        transport.events = _events_with_retry
+        # The ledger keeps one single-call row for each message. Each host-only call keys its row with its
+        # own request identifier, so the cache warm-up, the summary and every ending check of a turn each have
+        # one. Only the ledger row takes that key: the grant stays the turn's own, because the node policy
+        # compares every grant field with the run's admission.
+        child = mb.ModelBroker(
+            authorize=lambda _: self.check(channel, grant), context=lambda _: assembled,
+            # Custody binds a key to a provider round; the call is the single round of its request.
+            credential=lambda g, value: self.credential(g, {**value, 'round': 1}),
+            append=lambda g, n, text: chunks.append(text),
+            finish_content=lambda g, outcome, **flags: None, audit=self.audit,
+            ledger=mb._CallLedger(self.ledger, request['request']), profile=profile,
+            transport=_RetryTransportProxy(transport, _events_with_retry),
+            policy_store=self.policy_store, policy_adapter=self.policy_adapter, wall=self.wall)
+        child.round_limits = self.round_limits
+        child.turn_usage, child.turn_rates = self.turn_usage, self.turn_rates
+        child.side_spend = self.job_spend
+        child.capped_output = output_tokens is not None
+        child.lean_reasoning = lean_request
         self.call_refusal = None
         try:
             outcome = await child.respond(channel, request, canceled=canceled,
