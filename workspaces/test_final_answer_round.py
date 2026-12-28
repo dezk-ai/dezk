@@ -60,11 +60,13 @@ class FinalAnswerRoundTests(ModelBrokerV2Fixture):
         self.assertEqual(len({context['instructions'] for context in contexts}), 1)
         self.assertIn('reached its round limit', json.dumps(contexts[-1]['messages'][-1]))
         self.assertNotIn('model round 3 of', contexts[2]['instructions'])
-        self.assertEqual(contexts[2]['messages'][-1],
-                         {'role': 'user', 'content': '<platform_runtime>\n'
-                          f'Model round 3 of {DEFAULT_ROUNDS}. '
-                          'Turn time: 0s elapsed of 120s (120s remaining).\n\n'
-                          f'[Host notice: this is model round 3 of {DEFAULT_ROUNDS}.]\n\n{RUNTIME_NOT_A_REQUEST}\n</platform_runtime>'})
+        # The count of rounds and seconds comes only after half of the rounds, because it made a model take more steps.
+        self.assertEqual(contexts[2]['messages'][-1], {
+            'role': 'user', 'content': f'<platform_runtime>\n{RUNTIME_NOT_A_REQUEST}\n</platform_runtime>'})
+        late = DEFAULT_ROUNDS // 2 + 1
+        self.assertTrue(contexts[late - 1]['messages'][-1]['content'].startswith(
+            f'<platform_runtime>\nModel round {late} of {DEFAULT_ROUNDS}. Turn time: 0s elapsed of 120s (120s remaining).\n\n'
+            f'[Host notice: this is model round {late} of {DEFAULT_ROUNDS}.]\n\n'))
         # Each round's request begins with the whole request before it, earlier runtime blocks
         # included, so a server that resumes only from the end of a cached prompt (Gemma on llama.cpp) reuses
         # it. Replacing the block made every round of a live run read 13,800 tokens again.

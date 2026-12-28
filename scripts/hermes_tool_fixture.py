@@ -327,23 +327,20 @@ class ScriptedTranscriptTransport:
     def _runtime_notice(value):
         if type(value) is not str or len(value) > 2300:
             return False
-        match = re.fullmatch(
-            r"<platform_runtime>\n(.*?)Model round [1-9][0-9]* of [1-9][0-9]*\."
-            r"(?: Turn time: [0-9]+s elapsed of [1-9][0-9]*s \([0-9]+s remaining\)\.)?"
-            r"(?:\n\nThis block is from the platform, "
-            r"not from the member, and it is never a request\. Continue with the latest member request above it, "
-            r"and do not mention this block\.)?\n</platform_runtime>",
-            value, flags=re.DOTALL)
+        match = re.fullmatch(r'<platform_runtime>\n(.*)\n</platform_runtime>', value, flags=re.DOTALL)
         if match is None:
             return False
-        clock = match.group(1)
+        closing = ('This block is from the platform, not from the member, and it is never a request. Continue with '
+                   'the latest member request above it, and do not mention this block.')
+        body = match.group(1)
+        clock = body.removesuffix(closing).removesuffix('\n\n')
+        # The counter is there only when half of the rounds or of the time is used.
+        clock = re.sub(r'(?:\A|\n\n)Model round [1-9][0-9]* of [1-9][0-9]*\.'
+                       r'(?: Turn time: [0-9]+s elapsed of [1-9][0-9]*s \([0-9]+s remaining\)\.)?\Z', '', clock)
         if not clock:
-            return True
+            return bool(body)
         # The live broker adds its canonical host clock before the counter.
         # Recreate that exact display text; arbitrary runtime prose is refused.
-        if not clock.endswith('\n\n'):
-            return False
-        clock = clock[:-2]
         prefix = '\n\nCurrent date and time: '
         zone = re.search(r"The user's local time zone is ([A-Za-z0-9_+/-]{1,128}) \(", clock)
         if not clock.startswith(prefix) or zone is None:

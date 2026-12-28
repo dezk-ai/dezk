@@ -563,22 +563,22 @@ class _RespondV2Round:
             notice = notice + '\n\n' + suggestions if notice else suggestions
         if compacted := broker._compact_command_notice():
             notice = notice + '\n\n' + compacted if notice else compacted
-        if self.declared and stable_prefix and not self.preserves_thinking:
+        # A count of the rounds and seconds that are left, repeated after each step, made GPT-6 Luna take more steps
+        # for the same task. The model reads it only when half of one budget is used (ADR 0111).
+        spent = (type(self.round_time_sample) is tuple and self.round_time_sample[0] * 2 >= self.round_time_sample[1])
+        budget_shown = spent or round_number * 2 > round_limit
+        if budget_shown and self.declared and stable_prefix and not self.preserves_thinking:
             round_notice = f'[Host notice: this is model round {round_number} of {round_limit}.]'
             notice = round_notice + '\n\n' + notice if notice else round_notice
         # Always reserve the final standalone message for host-only runtime
         # guidance. Never append it to a tool result or infer provenance from
         # matching text supplied by a member. The fixed protocol in the host
         # instructions keeps cached prefixes and signed thinking unchanged.
-        runtime = ((self.host_clock + '\n\n' if self.host_clock else '')
-                   + f'Model round {round_number} of {round_limit}.'
-                   + self.turn_time_text
-                   + ('\n\n' + self.window_note if self.window_note else ''))
-        if notice:
-            runtime += '\n\n' + notice
+        budget = f'Model round {round_number} of {round_limit}.' + self.turn_time_text if budget_shown else ''
         # Haiku 5.5 took this last block for the member's message and left a request
         # unanswered (dev, 2026-11-06), so the block now says so at its end.
-        runtime += '\n\n' + mb.RUNTIME_NOT_A_REQUEST
+        runtime = '\n\n'.join(part for part in (
+            self.host_clock, budget, self.window_note, notice, mb.RUNTIME_NOT_A_REQUEST) if part)
         runtime_message = {'role': 'user', 'content': '<platform_runtime>\n' + runtime + '\n</platform_runtime>'}
         if self.keep_runtime and len(self.raw_context['messages']) == self.built:
             # No correction was appended, so the next round can send this block where it is now.

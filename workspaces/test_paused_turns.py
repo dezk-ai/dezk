@@ -70,7 +70,7 @@ class PausedTurnTests(ModelBrokerV2Fixture):
                                    wall=lambda: wall['now'])
         await timed_broker.respond_v2('trusted', self.request(2), deliver=self.deliver)
         timed_texts = [last_message(call) for call in timed_transport.calls]
-        self.assertIn('Turn time: 0s elapsed of 300s (300s remaining).', timed_texts[0])
+        self.assertNotIn('Turn time:', timed_texts[0])  # less than half of the time is used
         self.assertIn('Turn time: 270s elapsed of 300s (30s remaining).', timed_texts[1])
 
 

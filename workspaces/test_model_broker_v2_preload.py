@@ -209,6 +209,14 @@ class ContextPreloadTests(ModelBrokerV2Fixture):
         # A model with no host opening round is told what to read, and is not told that it was read.
         from .skill_index import guidance
         self.assertIn('the host reads it for you', guidance(rows, {'skill_view'}))
+        # Only the general guides of the computer can be skipped; each other source keeps the strict rule.
+        local, company = ({'name': name, 'description': '', 'source': source, 'read': read} for name, source, read in (
+            ('xlsx', 'computer', 'skill_view'), ('house-style', 'company', 'attached')))
+        reads = {'skill_view', 'attached_skills.view'}
+        self.assertEqual([[line in guidance(listed, reads) for line in (
+            'you must read it', 'Only answer without reading', 'marked [computer] only when')]
+            for listed in ([local], [company], [local, company])],
+            [[False, False, True], [True, True, False], [True, True, True]])
         # The member hears about the work, not about which skill was read.
         self.assertIn('Do not tell the member which skill you read', guidance(rows, {'skill_view'}))
         told = guidance(rows, {'skill_view'}, unread=['local-notes'])
