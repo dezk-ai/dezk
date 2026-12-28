@@ -1,9 +1,8 @@
 """ADR 0316 section 5: the encrypted parts of the event triggers, and the receipt and the start of an event."""
 
+import hashlib
 import json
 import uuid
-
-from cryptography.exceptions import InvalidTag
 
 from ..conversation_records import ConversationOperation as Op
 from ..conversation_validators import identifier
@@ -13,22 +12,19 @@ from . import _conv
 
 
 class EventTriggersMixin:
-    """A trigger's content and an event's text are encrypted under the key of the member, as a goal's content is."""
+    """A trigger's content and an event's text are encrypted under the member's (tenant, subject) key, as a goal's
+    content is."""
 
-    def _event_aad(self, kind, subject, *names):
-        return json.dumps([kind, 1, self.tenant, subject, *names], separators=(',', ':')).encode()
+    def _trigger_lock_key(self, subject):
+        """64-bit advisory lock key ordering event trigger creation per (tenant, subject)."""
+        return int.from_bytes(
+            hashlib.sha256(b'event-trigger-create\0' + self.tenant.encode() + b'\0' + subject.encode()).digest()[:8],
+            'big', signed=True)
 
     def _event_sealed(self, subject, conversation, text, aad):
         # A standing authority submits turns; it does not append to one.
         cipher, nonce = self.key(subject, 'submit', conversation), _conv().os.urandom(12)
         return nonce, cipher.encrypt(nonce, text.encode('utf-8'), aad)
-
-    def _event_opened(self, subject, conversation, row, aad):
-        cipher = self.key(subject, 'history', conversation)
-        try:
-            return cipher.decrypt(bytes(row['nonce']), bytes(row['ciphertext']), aad).decode('utf-8')
-        except (InvalidTag, ValueError, TypeError):
-            raise ProviderDenied('Content authentication failed.') from None
 
     def event_trigger_create(self, subject, conversation, content, limits, *, agent, workspace, session_digest,
                              permission_revision, now):
@@ -38,8 +34,9 @@ class EventTriggersMixin:
             identifier(value)
         trigger = str(uuid.uuid4())
         nonce, sealed = self._event_sealed(subject, conversation, json.dumps(content, ensure_ascii=False),
-                                           self._event_aad('event-trigger', subject, trigger))
+                                           self._record_aad('event-trigger', subject, trigger))
         with self.transaction():
+            self.records.execute(Op.EVENT_TRIGGER_LOCK, (self._trigger_lock_key(subject),))
             of_agent, of_owner = self.records.execute(Op.EVENT_TRIGGER_COUNTS, (subject, agent)).fetchone()
             if of_agent >= PER_AGENT or of_owner >= PER_OWNER:
                 return None
@@ -52,8 +49,8 @@ class EventTriggersMixin:
     def event_trigger_content(self, row):
         """The name, the instruction, the event types and the secret of one stored trigger. Only the receipt of an
         event may use the secret; no view returns it."""
-        return json.loads(self._event_opened(row['subject'], row['conversation'], row,
-                                             self._event_aad('event-trigger', row['subject'], row['id'])))
+        return json.loads(self._record_opened(row['subject'], row['conversation'], row,
+                                              self._record_aad('event-trigger', row['subject'], row['id'])))
 
     def event_receive(self, row, delivery, text, *, now):
         """Keep one verified delivery of an active trigger. ``text`` None is an event that the filter leaves out.
@@ -61,7 +58,7 @@ class EventTriggersMixin:
         ``duplicate`` for a delivery that was kept before, or ``busy``. Refuse a trigger that is not active now."""
         subject, trigger, conversation = row['subject'], row['id'], row['conversation']
         sealed = (None, None) if text is None else self._event_sealed(
-            subject, conversation, text, self._event_aad('event', subject, trigger, delivery))
+            subject, conversation, text, self._record_aad('event', subject, trigger, delivery))
         with self.transaction():
             if self.records.execute(Op.EVENT_TRIGGER_HOLD_UPDATE, (trigger, row['authority'])).rowcount != 1:
                 raise ProviderDenied('Event refused.')
@@ -84,8 +81,8 @@ class EventTriggersMixin:
         ``over-limit`` when the trigger used its jobs of the last hour, or None when it must wait or has changed."""
         subject, trigger, conversation = row['subject'], row['id'], row['conversation']
         content = self.event_trigger_content(row)
-        text = self._event_opened(subject, conversation, delivery,
-                                  self._event_aad('event', subject, trigger, delivery['delivery']))
+        text = self._record_opened(subject, conversation, delivery,
+                                   self._record_aad('event', subject, trigger, delivery['delivery']))
         # The name comes from the delivery, so one delivery can never start two jobs.
         job = str(uuid.uuid5(uuid.UUID(trigger), 'event\0' + delivery['delivery']))
         nonce, sealed = self._event_sealed(subject, conversation, json.dumps(

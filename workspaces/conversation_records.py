@@ -590,8 +590,10 @@ class ConversationOperation(Enum):
     AGENT_GOAL_RUN_UPDATE = (
         'UPDATE agent_goals SET job=%(p0)s,runs=runs+1,settled=false,next_run=NULL WHERE tenant=%(tenant)s '
         "AND id=%(p1)s AND runs=%(p2)s AND settled AND state='active'")
-    # ADR 0316 section 5: the event triggers. The hold changes nothing; it takes the row of an active trigger, so two
-    # deliveries, or a delivery and a pause, of one trigger come one after the other.
+    # ADR 0316 section 5: the event triggers. The advisory lock orders concurrent creates of one member across
+    # conversations; the hold changes nothing and takes the row of an active trigger, so two deliveries, or a
+    # delivery and a pause, of one trigger come one after the other.
+    EVENT_TRIGGER_LOCK = 'SELECT pg_advisory_xact_lock(%(p0)s)'
     EVENT_TRIGGER_COUNTS = (
         'SELECT count(*) FILTER (WHERE agent=%(p1)s),count(*) FROM event_subscriptions WHERE tenant=%(tenant)s '
         'AND subject=%(p0)s')
