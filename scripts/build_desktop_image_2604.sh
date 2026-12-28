@@ -112,12 +112,13 @@ chroot "$root" env DEBIAN_FRONTEND=noninteractive SOURCE_DATE_EPOCH="$source_dat
  apt-get --snapshot "$snapshot" -o Dpkg::Options::=--force-confold -y --no-install-recommends --with-new-pkgs upgrade >> "$build/apt.log" 2>&1
 # Desktop (ADR 0025 with the owner's 2026-10-30 choices), the browser's libraries, Python
 # environments, Git, the packages of the guest overlays, and the DOCX, Impress and Calc runtimes.
+# The built-in xlsx skill imports openpyxl.
 desktop_packages="labwc fuzzel wlrctl wlr-randr xwayland pcmanfm xterm dbus-daemon fonts-dejavu-core sudo
  libnss3 libatk-bridge2.0-0t64 libatk1.0-0t64 libx11-xcb1 libxcomposite1 libxdamage1 libxrandr2 libgbm1
  libasound2t64 libcups2t64 libxkbcommon0 libcairo2 libpango-1.0-0 libxfixes3 fonts-liberation
  libjansson4 libgtk-3-0t64 libgtk-layer-shell0 libjson-c5 libdrm2
  python3-venv git openssh-client $overlay_packages
- nodejs pandoc libreoffice-writer libreoffice-impress libreoffice-calc poppler-utils zip unzip python3-defusedxml python3-lxml"
+ nodejs pandoc libreoffice-writer libreoffice-impress libreoffice-calc poppler-utils zip unzip python3-defusedxml python3-lxml python3-openpyxl"
 # shellcheck disable=SC2086 # one word for each package
 prefetch install -y --no-install-recommends $desktop_packages
 # shellcheck disable=SC2086
@@ -402,10 +403,11 @@ def sha(path):
 names = ('labwc', 'libwlroots-0.19', 'fuzzel', 'wlrctl', 'wlr-randr', 'xwayland', 'pcmanfm', 'xterm', 'sudo',
          'python3-venv', 'python3.14', 'git', 'openssh-client', 'nodejs', 'pandoc',
          'libreoffice-writer', 'libreoffice-impress', 'libreoffice-calc', 'poppler-utils', 'zip', 'unzip', 'python3-defusedxml',
-         'python3-lxml', 'systemd', 'libc6', *overlays.packages('.'))
+         'python3-lxml', 'python3-openpyxl', 'systemd', 'libc6', *overlays.packages('.'))
 installed = dict(line.split('\t', 1) for line in (build / 'packages.txt').read_text().splitlines())
 packages = {name: version for full, version in installed.items() for name in [full.split(':', 1)[0]] if name in names}
-if not {'labwc', 'python3.14', 'libreoffice-impress', 'libreoffice-calc', 'nodejs', 'openssh-client'} <= set(packages):
+if not {'labwc', 'python3.14', 'libreoffice-impress', 'libreoffice-calc', 'nodejs', 'openssh-client',
+        'python3-openpyxl'} <= set(packages):
     raise SystemExit('Desktop package manifest is incomplete.')
 browser, chromium_version, chromium_debs = sys.argv[8:11]
 if browser == 'overlay':
