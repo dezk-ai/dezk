@@ -1997,37 +1997,19 @@ class GuestTurnDeadlineTests(IsolatedAsyncioTestCase):
             await serve_turn_v2(reader, writer, broker, 'host-bound', turn_seconds=0.05)
         self.assertTrue(writer.closed)
 
-        from workspaces.bot_turn_loop import recorded
+        from workspaces.bot_turn_loop import _json_size, recorded
         from workspaces.model_protocol import MAX_RECORD_BYTES
 
-        with self.subTest('recorded_heavy_json_escaping_fits_and_reports_larger_size'):
-            content = 'HEAD_MARKER\n' + ('"\\\n' * 6000) + '\nTAIL_TRACEBACK: BoomError'
-            raw_size = len(content.encode('utf-8'))
-            json_size = len(json.dumps(content, ensure_ascii=False).encode('utf-8'))
-            self.assertLessEqual(raw_size, MAX_RECORD_BYTES)
-            self.assertGreater(json_size, MAX_RECORD_BYTES)
-
-            result = recorded(content, 'terminal')
-            self.assertLessEqual(len(result.encode('utf-8')), MAX_RECORD_BYTES)
-            self.assertLessEqual(len(json.dumps(result, ensure_ascii=False).encode('utf-8')), MAX_RECORD_BYTES)
-            self.assertTrue(result.startswith('HEAD_MARKER\n'))
-            self.assertTrue(result.endswith('TAIL_TRACEBACK: BoomError'))
-            self.assertIn(f'[cut: the terminal result was {json_size // 1024} KiB ', result)
-
-        with self.subTest('recorded_oversize_raw_256kib_and_multibyte_utf8'):
-            for label, body in (
-                ('raw_256kib', 'A' * (256 * 1024)),
-                ('multibyte_utf8', 'é🚀中' * 10000),
+        with self.subTest('recorded_truncates_by_json_size_and_keeps_head_and_tail'):
+            for label, body, tool in (
+                ('escaped', '"\\\n' * 6000, 'terminal'),
+                ('raw_256kib', 'A' * (256 * 1024), 'web_fetch'),
+                ('multibyte_utf8', 'é🚀中' * 10000, 'web_fetch'),
             ):
-                content = 'HEAD_START\n' + body + '\nTAIL_END'
-                result = recorded(content, 'web_fetch')
-                self.assertLessEqual(len(result.encode('utf-8')), MAX_RECORD_BYTES, label)
-                self.assertLessEqual(len(json.dumps(result, ensure_ascii=False).encode('utf-8')),
-                                     MAX_RECORD_BYTES, label)
-                self.assertTrue(result.startswith('HEAD_START\n'), label)
-                self.assertTrue(result.endswith('\nTAIL_END'), label)
-                self.assertIn('[cut: the web_fetch result was ', result, label)
-
-        with self.subTest('recorded_non_string_and_small_strings_pass_through'):
+                content = 'HEAD_MARKER\n' + body + '\nTAIL_END'
+                result = recorded(content, tool)
+                self.assertLessEqual(_json_size(result), MAX_RECORD_BYTES, label)
+                self.assertTrue(result.startswith('HEAD_MARKER\n') and result.endswith('\nTAIL_END'), label)
+                self.assertIn(f'[cut: the {tool} result was {_json_size(content) // 1024} KiB ', result, label)
             self.assertEqual(recorded({'ok': True}, 'tool'), {'ok': True})
             self.assertEqual(recorded('hello', 'tool'), 'hello')

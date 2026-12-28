@@ -57,49 +57,31 @@ def background_call(call, default=False):
 MAX_CONCURRENT_READ_CALLS = 8
 
 
-def _json_utf8_size(text):
+def _json_size(text):
+    # Matches agent_record_bytes (ensure_ascii=False); always >= len(text.encode('utf-8')) + 2.
     return len(json.dumps(text, ensure_ascii=False).encode('utf-8'))
 
 
 def recorded(content, name):
     """A result that a round can carry. The guest may return up to 256 KiB and a host web read has no
     bound of its own, but a segment record holds at most MAX_RECORD_BYTES, and a larger one ended the turn
-    (stock quotes in a live run, 2026-11-12). Checks JSON-encoded size too so heavy escaping never overflows
-    MAX_RECORD_BYTES at validation, and keeps both head and tail so trailing errors/tracebacks survive."""
-    if not isinstance(content, str):
+    (stock quotes in a live run, 2026-11-12). Bounds JSON-encoded size too and keeps head and tail."""
+    if not isinstance(content, str) or _json_size(content) <= MAX_RECORD_BYTES:
         return content
-    encoded = content.encode('utf-8')
-    json_size = _json_utf8_size(content)
-    if len(encoded) <= MAX_RECORD_BYTES and json_size <= MAX_RECORD_BYTES:
-        return content
-    reported_size = max(len(encoded), json_size)
-    marker = (f'\n[cut: the {name} result was {reported_size // 1024} KiB and a result holds at most '
+    marker = (f'\n[cut: the {name} result was {_json_size(content) // 1024} KiB and a result holds at most '
               f'{MAX_RECORD_BYTES // 1024} KiB. Showing start and end. Ask for less, for example write '
               'the output to a file and read one part of it.]\n')
-
-    def build(head_chars, tail_chars):
-        head = content[:head_chars] if head_chars > 0 else ''
-        tail = content[-tail_chars:] if tail_chars > 0 else ''
-        return head + marker + tail
-
-    def fits(candidate):
-        return (_json_utf8_size(candidate) <= MAX_RECORD_BYTES
-                and len(candidate.encode('utf-8')) <= MAX_RECORD_BYTES)
-
-    if not fits(marker):
-        fallback = marker.encode('utf-8')[:MAX_RECORD_BYTES].decode('utf-8', 'ignore')
-        while fallback and not fits(fallback):
-            fallback = fallback[:-1]
-        return fallback
-
-    low, high = 0, len(content) // 2
-    best = build(0, 0)
+    if _json_size(marker) > MAX_RECORD_BYTES:
+        out = marker.encode('utf-8')[:MAX_RECORD_BYTES].decode('utf-8', 'ignore')
+        while out and _json_size(out) > MAX_RECORD_BYTES:
+            out = out[:-1]
+        return out
+    low, high, best = 0, len(content) // 2, marker
     while low <= high:
         mid = (low + high) // 2
-        candidate = build(mid, mid)
-        if fits(candidate):
-            best = candidate
-            low = mid + 1
+        cand = (content[:mid] if mid else '') + marker + (content[-mid:] if mid else '')
+        if _json_size(cand) <= MAX_RECORD_BYTES:
+            best, low = cand, mid + 1
         else:
             high = mid - 1
     return best
