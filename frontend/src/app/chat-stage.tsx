@@ -11,6 +11,7 @@ import {ComposerLine} from '../composer-line';
 import {ConversationTitle} from '../conversation-title';
 import {NavIcon} from '../nav-icons';
 import {PastConversations} from '../past-conversations';
+import {RegionBoundary} from '../region-boundary';
 import {RunStrip} from '../run-strip';
 import {slotText} from '../slots';
 import {isNonBotView, skillUpdatePhrase, useListedBots, type AgentSection, type ResolvedRail} from './shell';
@@ -44,6 +45,9 @@ function ChatStarters() {
     <div>{items.map(([label, prompt]) =>
       <button key={label} className="chip" type="button" data-prompt={prompt}>{label}</button>)}</div></section>;
 }
+
+/* A crash in a small part of the stage leaves the conversation and the message box, which are roots of their own, in the page. */
+const Part = ({name, children}: {name: string; children: ReactNode}) => <RegionBoundary name={name} className="floating">{children}</RegionBoundary>;
 
 export type ChatStageProps = {
   shell: Bootstrap['shell'];
@@ -87,16 +91,18 @@ export const ChatStage = memo(function ChatStage({
         }}></button>
       {/* ADR 0202 amendment of 2026-10-21: the conversation's title and its Rename control. */}
       {/* The owner (2026-11-03): on a wide screen the conversation title rides in the agent's float. */}
-      {shell.chat && phone && <ConversationTitle/>}
+      <Part name="The chat header">{shell.chat && phone && <ConversationTitle/>}</Part>
       {/* Console v2: on a phone the run strip sits under the bot's name. */}
-      <span className="chat-head-sub">{shell.chat && headerControls && <RunStrip/>}</span></div>
+      <span className="chat-head-sub"><Part name="The chat header">{shell.chat && headerControls && <RunStrip/>}</Part></span></div>
       <div className="chat-meta">{organization && <span className="pill" id="tenant-pill">{organization}</span>}
         <span id="chat-status" role="status">{shell.chat ? 'Connecting to your conversations…' : 'Chat unavailable'}</span>
         {/* Where the header is the control (a room, the split layout), it holds the computer chip too. */}
         {/* Owner, 2026-11-07: the shown agent's running apps, as a count that opens them. */}
-        {!phone && headerControls && !roomOpen && <AgentApps/>}
-        {!phone && headerControls && !roomOpen && <ConversationArtifacts/>}
-        {!phone && headerControls && showComputer && computerChip}
+        <Part name="The chat header">
+          {!phone && headerControls && !roomOpen && <AgentApps/>}
+          {!phone && headerControls && !roomOpen && <ConversationArtifacts/>}
+          {!phone && headerControls && showComputer && computerChip}
+        </Part>
         <a id="conversation-link" className="quiet-link" hidden>Saved link</a>
         {/* The owner (2026-11-02): on a wide screen the model and reach pills share the header's one line. */}
         {/* The owner (2026-11-02): a gear and a word open the Agent settings modal (or the side panel for rooms/assistants). */}
@@ -112,14 +118,14 @@ export const ChatStage = memo(function ChatStage({
     {/* The owner (2026-11-02): the pill opens the agent settings modal, and a second click closes it. */}
     {/* The owner (2026-11-03): Full mode floats the agent too; the float holds the agent, the conversation
         title and Simple mode's computer icon, and the idle header hides. */}
-    {shell.chat && !phone && <AgentPill open={agentSettingsOpen} skillUpdates={showUpdates}
+    <Part name="The chat header">{shell.chat && !phone && <AgentPill open={agentSettingsOpen} skillUpdates={showUpdates}
       onOpen={onToggleAgentSettings}
       computer={showComputer && !headerControls ? computerChip : undefined}>
       <ConversationTitle/>
       {!headerControls && <RunStrip/>}
       {!headerControls && <AgentApps/>}
       {!headerControls && <ConversationArtifacts/>}
-    </AgentPill>}
+    </AgentPill>}</Part>
     {shell.chat && !phone && !headerControls && <span className="new-chat-float">
       <button id="chat-agent-settings" type="button" className="icon new-chat-button"
         title="Agent settings" aria-label={'Agent settings' + updateSuffix}
@@ -128,7 +134,7 @@ export const ChatStage = memo(function ChatStage({
         <NavIcon name="settings"/>
       </button>
     </span>}
-    {member && phone && statusPills}
+    <Part name="The status line">{member && phone && statusPills}</Part>
     <section id="bots" className={'thread' + (drawerOpen ? ' drawer-open' : '')} data-chat-enabled={shell.chat ? 'true' : 'false'} aria-label="Conversation">
       {shell.chat ? <>
         {shell.assistant_bots && <div id="assistant-bot-top"></div>}
@@ -139,17 +145,17 @@ export const ChatStage = memo(function ChatStage({
           data-mcp-list-url={shell.mcp_write_approvals?.list} data-mcp-decide-url={shell.mcp_write_approvals?.decide}
           data-mcp-forget-url={shell.mcp_write_approvals?.forget} data-mcp-mark-read-url={shell.mcp_write_approvals?.mark_read}>
           <p id="write-approvals-status" role="status"></p></section>}
-        <ChatStarters/>
+        <Part name="The starting questions"><ChatStarters/></Part>
         <p id="chat-error" className="error" role="alert" hidden></p>
       </> : <p className="muted empty">Chat isn't set up for your company yet. Ask whoever runs Dezk for your company.</p>}
     </section>
     {/* A wide screen has no header pills; a limit warning and a connection notice sit above the composer. */}
-    {shell.chat && <PastConversations/>}
+    <Part name="The past conversations">{shell.chat && <PastConversations/>}</Part>
     {/* The owner (2026-11-16): on a wide screen the pills and the composer line share one line. */}
-    <div className="composer-bar">
+    <div className="composer-bar"><Part name="The status line">
       {!phone && <div className="chat-notices">{member && statusPills}<ConnectionNotice/></div>}
       {shell.chat && <ComposerLine/>}
-    </div>
+    </Part></div>
     {shell.chat && <div id="chat-composer"></div>}
     {rails.map(item => <div key={item.id} id={`${item.id}-main`} className="room-main-column assistant-main" hidden></div>)}
     {shell.rooms && <div id="room-main" className="room-main-column" hidden></div>}

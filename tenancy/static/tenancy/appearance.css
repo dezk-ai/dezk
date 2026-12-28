@@ -6687,3 +6687,27 @@ html[data-theme="contrast"] #room-settings-modal :is(.room-settings-close, selec
   text-underline-offset: 2px;
   cursor: pointer;
 }
+/* The message in the place of a region that stopped (region-boundary.tsx). */
+.region-stopped {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  color: var(--text);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.region-stopped p { margin: 0; }
+.region-stopped.floating {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 130;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+:is(#chat-history, #room-main) > .region-stopped { align-items: center; margin: auto; text-align: center; }

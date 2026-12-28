@@ -89,7 +89,8 @@ export function useMountControllers({
     // Start the member's computer after a fresh sign-in. The chip shows its progress or refusal;
     // the start opens no desktop, and the edge checks the start as it does a click on the chip.
     if (data.start_computer) void startComputerAfterSignIn();
-    if (shell.chat) {
+    // A region that stopped before it was drawn (region-boundary.tsx) has no elements for its controller.
+    if (shell.chat && byId('chat-composer')) {
       const status = byId('chat-status')!, error = byId('chat-error')!, botLine = byId('chat-bot-line')!;
       const chat = startChat({
         history: byId('chat-history')!, composer: byId('chat-composer')!, schedules: byId('chat-schedule-root'), jobs: byId('chat-job-root'),
@@ -113,7 +114,7 @@ export function useMountControllers({
         if (button) chat.draft(button.dataset.prompt!);
       });
     }
-    startDesktop({
+    if (byId('desktop-frame')) startDesktop({
       frame: byId('desktop-frame') as HTMLIFrameElement, placeholder: byId('desktop-placeholder')!,
       controlsRoot: byId('desktop-controls-view'),
       legacy: {status: byId('desktop-status'), note: byId('desktop-note')},
