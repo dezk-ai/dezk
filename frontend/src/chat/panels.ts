@@ -2,8 +2,9 @@
 import type {Proposal} from '../bot-proposals';
 import {mount} from '../chat-mount';
 import type {Page} from '../history';
+import {publishJobQuestions} from '../background-question';
 import {isGoal, publishGoal, type Goal} from '../goals';
-import {mountJobs, unended, type Job} from '../jobs';
+import {jobLabel, mountJobs, unended, type Job} from '../jobs';
 import {setRecapFacts} from '../recap';
 import type {RoutineEditResult} from '../routine-edit';
 import type {Routine} from '../routine-types';
@@ -35,11 +36,12 @@ export function mountChatPanels(ctx: ChatContext) {
       // ADR 0133, 2026-10-10: share a finished answer to a room, after a preview.
       // ADR 0133, 2026-10-11: and approve the room a private routine posts to.
       room: async (
-        action: 'rooms' | 'room_share_preview' | 'room_share' | 'schedules' | 'schedule_room' | 'goal' | 'goal_decide',
+        action: 'rooms' | 'room_share_preview' | 'room_share' | 'schedules' | 'schedule_room' | 'goal' | 'goal_decide' | 'question_answer',
         values: Record<string, unknown>,
       ) => {
         const result = await ctx.transport.request(action, values);
         if ((action === 'schedule_room' || action === 'goal_decide') && !state.machine.stopped) void refreshSchedules(state.machine.epoch);
+        if (action === 'question_answer') void answered(state.conversation, state.machine.epoch);
         return result;
       },
       // ADR 0052 amendment 2026-10-08: a bot's proposed instructions, read and decided by its owner.
@@ -178,7 +180,22 @@ export function mountChatPanels(ctx: ChatContext) {
       if (isEpochActive(state.machine, attempt)) await refreshJobs(attempt);
       return result;
     },
+    // ADR 0316 amendment of 2026-12-28: the member answers the question that a job waits for.
+    answer: async (action, values) => {
+      const owner = state.conversation, attempt = state.machine.epoch;
+      if (state.machine.stopped || owner !== values.conversation) throw new Error('Conversation changed.');
+      const result = await ctx.transport.request(action, values);
+      void answered(owner, attempt);
+      return result;
+    },
   });
+
+  /** An answer, also one that came too late, changes the job or the routine's turn that asked. */
+  async function answered(owner: string | null, attempt: number) {
+    void refreshJobs(attempt);
+    const turns = await readHistory(owner).catch(() => null);
+    if (turns && isEpochActive(state.machine, attempt) && owner === state.conversation) ctx.ops.render(turns);
+  }
   let jobRead = 0;
   let jobsVisible = false;
   let jobTimer: number | undefined;
@@ -195,6 +212,7 @@ export function mountChatPanels(ctx: ChatContext) {
       jobsShown = {owner, items: [], goal: null};
       lastJobsReadAt = 0;
       jobsView.update(owner || '', []);
+      publishJobQuestions(owner || '', []);
     }
     if (!owner) return;
     // A read that failed keeps what the last read of that part showed, and is tried again below.
@@ -207,16 +225,25 @@ export function mountChatPanels(ctx: ChatContext) {
     jobsView.update(owner, jobsShown.items, jobsShown.goal);
     publishGoal(owner, jobsShown.goal);
     setRecapFacts(owner, {jobs: jobsShown.items, goal: jobsShown.goal});
+    publishJobQuestions(owner, jobsShown.items.flatMap(job => unended(job) && !job.stopping && job.question && job.waits_until
+      ? [{question: job.question, until: job.waits_until, task: jobLabel(job)}] : []));
+    // The chat shows the question also when the section is hidden, so a job that has just asked is read again until it waits.
+    const asks = jobsShown.items.some(job => job.asks);
     const jobsShownEl = () => Boolean(jobsRoot && !jobsRoot.hidden && jobsRoot.style.display !== 'none');
     const wait = jobsShown.items.some(unended) ? JOBS_READ_MS : JOBS_IDLE_READ_MS;
     const again = () => {
       // A hidden section is read again when it comes into view.
       jobTimer = undefined;
-      if (!isEpochActive(state.machine, attempt) || serial !== jobRead || !jobsVisible || !jobsShownEl()) return;
+      if (!isEpochActive(state.machine, attempt) || serial !== jobRead || !asks && (!jobsVisible || !jobsShownEl())) return;
       if (document.hidden) jobTimer = window.setTimeout(again, wait);
       else void refreshJobs(attempt);
     };
     jobTimer = window.setTimeout(again, wait);
+  }
+  /** ADR 0316 amendment of 2026-12-28: this conversation changed and no turn runs in it. A job of its agent may ask a
+   * question, so its jobs are read again, but only while a job or a goal goes on. */
+  function followJobs(attempt: number) {
+    if (jobsShown.owner === state.conversation && (jobsShown.items.some(unended) || jobsShown.goal?.state === 'active')) void refreshJobs(attempt);
   }
   if (jobsRoot) {
     const parent = jobsRoot.parentElement;
@@ -320,5 +347,5 @@ export function mountChatPanels(ctx: ChatContext) {
     return acceptPage(data, active, attempt);
   }
 
-  return {view, routinesView, jobsView, refreshSchedules, refreshJobs, acceptPage, readHistory};
+  return {view, routinesView, jobsView, refreshSchedules, refreshJobs, followJobs, acceptPage, readHistory};
 }

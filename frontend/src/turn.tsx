@@ -11,6 +11,7 @@ import {openCitation, registerSources, type SourceDetail} from './source-card';
 import {CONTINUE_TEXT, findPasteMarkers, messageText, pasteFilenameForMarker, plural} from './text';
 import {AppApprovalCard} from './inbound-apps';
 import {InstructionProposalCard, type ProposalActions} from './bot-proposals';
+import {BackgroundQuestionCard, type BackgroundQuestion} from './background-question';
 import {ClarificationCard, clarificationProse, hasClarificationCard, type ClarificationQuestion} from './clarification-card';
 import {SkillDraftCard, type SkillDraftActions} from './skill-draft';
 import {FileCard, sizeLabel, type ShownFile} from './file-preview';
@@ -24,7 +25,7 @@ import {RoutineRoomCard} from './routines';
 import {GoalCard} from './goals';
 import type {Turn} from './history';
 import {saidHead, saidLabel, saidTime, YOU} from './speaker';
-import {providerWait} from './time';
+import {answerWait, providerWait} from './time';
 import {ToolChipRow, ToolResultList, pairToolSteps, type PairedToolStep} from './tool-result';
 import {CheckIcon, SpinnerIcon} from './tool-result/icons';
 import {Answer, withoutWrittenCall} from './turn-answer';
@@ -89,8 +90,8 @@ export type ChatTurn = Turn & {
   source_details?: SourceDetail[];
   plugins?: {name: string; revision: number; reported?: string}[];
   connector_health?: {outcome: string; name?: string}[];
-  // `waits_until`: a turn that waits for its model provider tries again then, in seconds since 1970.
-  waiting?: string; waits_until?: number; sending?: boolean;
+  // `waits_until`: a turn that waits for its model provider, or for the answer to `question`, waits until then, in seconds since 1970.
+  waiting?: string; waits_until?: number; question?: BackgroundQuestion; sending?: boolean;
   // ADR 0316: a restart interrupted this turn and it continued from its recorded steps.
   resumed?: boolean;
   // ADR 0178: from the activity log, on a history page.
@@ -264,6 +265,7 @@ export function turnStatus(turn: ChatTurn) {
   const extensionWait = turn.state === 'queued' && turn.waiting ? extensionText(`turn.waiting.${turn.waiting}`) : undefined;
   if (extensionWait) return extensionWait;
   if (turn.state === 'queued' && turn.waiting === 'provider' && turn.waits_until && turn.waits_until * 1000 > Date.now()) return providerWait(turn.waits_until) + '.';
+  if (turn.state === 'queued' && turn.waiting === 'answer' && turn.waits_until && turn.waits_until * 1000 > Date.now()) return answerWait(turn.waits_until) + '.';
   if (turn.state === 'queued' && turn.waiting === 'desktop')
     return 'Waiting · you have the agent\u2019s computer open. The agent starts when you release the computer or its session ends.';
   // ADR 0300: an agent runs one turn at a time; turns of other agents run beside it.
@@ -835,6 +837,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
           evidence={turn.citation_details} sources={turn.sources} message={turn.message} offset={turn.chunks.slice(0, setAside).join('').length}
           live={['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete'}/>}
     {showClarificationCard && <ClarificationCard key={turn.message} questions={turn.clarification!} disabled={offline} onSend={reply => actions.retry(reply)}/>}
+    {turn.state === 'queued' && turn.question && actions.room && <BackgroundQuestionCard conversation={conversation} question={turn.question} disabled={offline} answer={actions.room}/>}
     <CitationWarnings details={turn.citation_details}/>
     {/* A save to the notes is visible under the answer, not only among the steps. */}
     {!active && notesSaves(turn).map(line => <p key={line} className="muted chat-notes-saved"><span aria-hidden="true">✎ </span>{line}. Type /memory to see {line.endsWith('profile') ? 'it' : 'them'}.</p>)}
