@@ -1023,7 +1023,7 @@ class _RespondV2Round:
                 if self.canceled is not None and self.canceled.is_set():
                     self.outcome = 'canceled'
                     raise mb.ProviderDenied('Local model cancellation.')
-                if broker.monotonic() - self.last_content_at > idle_limit:
+                if not self.pending.done() and broker.monotonic() - self.last_content_at > idle_limit:
                     self.pending.cancel()
                     try:
                         await self.pending

@@ -988,6 +988,28 @@ class RoundCacheTests(TestCase):
                     await nr.consume_provider_stream()
             self.assertEqual(rng_calls, [])
 
+            # 5. Completed pending event/exception past idle_limit is never converted to idle timeout.
+            now_d = [300.0]
+
+            async def late_wait(aws, timeout=None):
+                res = await orig_wait(aws, timeout=timeout)
+                now_d[0] += 0.2
+                return res
+
+            async def one_event(_):
+                yield {'type': 'response.output_text.delta', 'delta': 'late', 'sequence_number': 0}
+
+            async def one_error(_):
+                raise RuntimeError('boom')
+                yield  # pragma: no cover
+
+            with patch('workspaces.model_broker.asyncio.wait', side_effect=late_wait):
+                _, r_ev = make_round(_ScriptedTransport(one_event), now_d)
+                self.assertEqual((await r_ev._poll_stream_event())['delta'], 'late')
+                _, r_err = make_round(_ScriptedTransport(one_error), now_d)
+                with self.assertRaisesRegex(RuntimeError, 'boom'):
+                    await r_err._poll_stream_event()
+
         with self.subTest('stream-idle-timeout-and-retry-hygiene'):
             asyncio.run(check_idle_and_retries())
 
