@@ -289,6 +289,19 @@ class DesktopPublicationTests(TestCase):
         self.assertTrue(DesktopEligibilityPublication.objects.filter(
             eligibility=self.enrollment).latest('revision').renewal)
         later = down
+        # A company that turned both limits off: near its advertised end, the login's
+        # expiry rolls forward to the session's own rolling expiry instead of ending.
+        unlimited = self.enroll()
+        session = Session.objects.get(session_key=unlimited.session_key)
+        data = session.get_decoded()
+        data['auth_limits'] = [data.get('company_membership'), None, None]
+        data['auth_seen'] = data['auth_at'] = later.timestamp()
+        Session.objects.filter(pk=session.pk).update(session_data=Session.objects.encode(data),
+                                                     expire_date=later + timedelta(days=30))
+        DesktopEligibility.objects.filter(pk=unlimited.pk).update(absolute_login_expiry=later + timedelta(minutes=20))
+        self.assertTrue(self.issuer.refresh(unlimited.pk, now=later))
+        unlimited.refresh_from_db()
+        self.assertEqual(unlimited.absolute_login_expiry, later + timedelta(days=30))
         # An idle login stops renewing and its window ends as before.
         from django.conf import settings
         idle = later + timedelta(seconds=settings.SIGN_IN_IDLE_SECONDS + 1)

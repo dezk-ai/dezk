@@ -19,15 +19,27 @@ from django.utils import timezone
 
 AUTH_LIMITS = 'auth_limits'
 MEMBERSHIP_KEY = 'company_membership'
-IDLE_CHOICES = (30 * 60, 60 * 60, 4 * 60 * 60, 8 * 60 * 60, 24 * 60 * 60, 48 * 60 * 60)
-ABSOLUTE_CHOICES = (12 * 60 * 60, 24 * 60 * 60, 7 * 24 * 60 * 60, 30 * 24 * 60 * 60)
+IDLE_CHOICES = (None, 30 * 60, 60 * 60, 4 * 60 * 60, 8 * 60 * 60, 24 * 60 * 60, 48 * 60 * 60)
+ABSOLUTE_CHOICES = (None, 12 * 60 * 60, 24 * 60 * 60, 7 * 24 * 60 * 60, 30 * 24 * 60 * 60)
 ADMIN_ROLES = ('security_admin',)
 
 
+def _min_limit(*values):
+    return min((value for value in values if value is not None), default=None)
+
+
 def bounded(idle, absolute):
-    """The limits that apply: never over a ceiling, and idle never over the maximum."""
-    absolute = min(absolute, settings.SIGN_IN_ABSOLUTE_CEILING)
-    return min(idle, settings.SIGN_IN_IDLE_CEILING, absolute), absolute
+    """The limits that apply: never over a ceiling, and finite idle never over finite maximum."""
+    absolute = _min_limit(absolute, settings.SIGN_IN_ABSOLUTE_CEILING)
+    idle = _min_limit(idle, settings.SIGN_IN_IDLE_CEILING)
+    return (_min_limit(idle, absolute) if idle is not None else None), absolute
+
+
+def session_expiry(signed_in, absolute, now=None):
+    """The session expiry timestamp: fixed from sign-in when limited, rolling cookie age when off."""
+    ts = (signed_in + absolute if absolute is not None
+          else (timezone.now().timestamp() if now is None else now) + settings.SESSION_COOKIE_AGE)
+    return datetime.fromtimestamp(ts, tz=dt_timezone.utc)
 
 
 def current(organization_id):
@@ -48,8 +60,8 @@ def of_session(data):
     value = data.get(AUTH_LIMITS)
     if value is None:
         return bounded(settings.SIGN_IN_IDLE_SECONDS, settings.SIGN_IN_ABSOLUTE_SECONDS)
-    if (type(value) is not list or len(value) != 3 or type(value[1]) is not int or type(value[2]) is not int
-            or value[1] < 0 or value[2] < 0):
+    if (type(value) is not list or len(value) != 3
+            or any(v is not None and (type(v) is not int or v <= 0) for v in value[1:])):
         return 0, 0
     return bounded(value[1], value[2])
 
@@ -72,7 +84,8 @@ def needs_binding(data):
 
 def bind(session, membership=None, organization_id=None):
     """Give a session the limits of its company (the defaults with none) and an expiry at
-    its maximum. It changes nothing when the session already holds those limits."""
+    its maximum (or rolling cookie age when off). It changes nothing when the session already
+    holds those limits."""
     signed_in = session.get('auth_at')
     if type(signed_in) not in (int, float):
         return False
@@ -82,7 +95,7 @@ def bind(session, membership=None, organization_id=None):
     if session.get(AUTH_LIMITS) == value:
         return False
     session[AUTH_LIMITS] = value
-    session.set_expiry(datetime.fromtimestamp(signed_in + absolute, tz=dt_timezone.utc))
+    session.set_expiry(session_expiry(signed_in, absolute))
     return True
 
 
@@ -105,12 +118,22 @@ def apply_to_company(organization_id):
     return changed
 
 
+def _choices(listed, ceiling, effective):
+    """The listed choices under a ceiling ("Off" only without one), plus the value in force.
+    An operator ceiling can bound a saved or default value to one that is not listed; showing
+    it keeps the page from silently selecting another value."""
+    choices = [v for v in listed if ceiling is None or (v is not None and v <= ceiling)]
+    if effective not in choices:
+        choices.append(effective)
+    return sorted(choices, key=lambda v: -1 if v is None else v)
+
+
 def view(organization_id):
     policy = current(organization_id)
     idle, absolute = for_company(organization_id)
     return {'revision': None if policy is None else policy.revision, 'idle_seconds': idle, 'absolute_seconds': absolute,
-            'idle_choices': [value for value in IDLE_CHOICES if value <= settings.SIGN_IN_IDLE_CEILING],
-            'absolute_choices': [value for value in ABSOLUTE_CHOICES if value <= settings.SIGN_IN_ABSOLUTE_CEILING],
+            'idle_choices': _choices(IDLE_CHOICES, settings.SIGN_IN_IDLE_CEILING, idle),
+            'absolute_choices': _choices(ABSOLUTE_CHOICES, settings.SIGN_IN_ABSOLUTE_CEILING, absolute),
             'default': {'idle_seconds': settings.SIGN_IN_IDLE_SECONDS, 'absolute_seconds': settings.SIGN_IN_ABSOLUTE_SECONDS},
             'saved_at': '' if policy is None else policy.created_at.isoformat()}
 
@@ -123,12 +146,16 @@ def save_limits(member, *, idle_seconds, absolute_seconds, expected_revision):
     current_member = Membership.objects.select_for_update().filter(pk=member.pk).first()
     if current_member is None or not has_any_role(current_member, ADMIN_ROLES):
         raise ValidationError('Only a security administrator can change sign-in sessions.')
-    if (type(idle_seconds) is not int or idle_seconds not in IDLE_CHOICES
-            or type(absolute_seconds) is not int or absolute_seconds not in ABSOLUTE_CHOICES):
+    # The value in force is accepted too, so saving the page unchanged works under a ceiling.
+    in_force = for_company(member.organization_id)
+    pairs = ((idle_seconds, IDLE_CHOICES, in_force[0], settings.SIGN_IN_IDLE_CEILING),
+             (absolute_seconds, ABSOLUTE_CHOICES, in_force[1], settings.SIGN_IN_ABSOLUTE_CEILING))
+    if any((val is not None and type(val) is not int) or (val not in listed and val != current_val)
+           for val, listed, current_val, _ in pairs):
         raise ValidationError('Choose a listed inactivity limit and maximum session length.')
-    if idle_seconds > settings.SIGN_IN_IDLE_CEILING or absolute_seconds > settings.SIGN_IN_ABSOLUTE_CEILING:
+    if any(ceiling is not None and (val is None or val > ceiling) for val, _, _, ceiling in pairs):
         raise ValidationError('This deployment does not allow sessions that long.')
-    if idle_seconds > absolute_seconds:
+    if idle_seconds is not None and absolute_seconds is not None and idle_seconds > absolute_seconds:
         raise ValidationError('The inactivity limit cannot be longer than the maximum session length.')
     policy = current(member.organization_id)
     if (policy.revision if policy else None) != expected_revision:

@@ -18,7 +18,7 @@ test('activity reports follow member input, not time', async ({page}) => {
     return route.fulfill({contentType: 'application/json', body: '{"idle_limit":3600}'});
   });
   await page.route('https://chat.test/', route => route.fulfill({contentType: 'text/html', body: `<!doctype html>
-    <html><head><meta name="platform-activity" content="csrf-activity"></head><body><input id="text">
+    <html><head><meta name="platform-activity" content="csrf-activity" data-idle-seconds=""></head><body><input id="text">
     <iframe id="frame" srcdoc="<body><div id='screen' style='width:200px;height:100px'>desktop</div></body>"></iframe></body></html>`}));
   await page.goto('https://chat.test/');
   await page.addScriptTag({content: bundle});

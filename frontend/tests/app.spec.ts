@@ -537,6 +537,15 @@ test('the standalone shell fits a phone and a signed-out chat shows recovery', a
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform-signed-out', {detail: {reason: 'idle'}})));
   await expect(page.getByText('Your sign-in has ended.')).toBeVisible();
   await expect(page.getByText('You were signed out because you were inactive.')).toBeVisible();
+  // When both limits are off, no idle warning dialog or maximum-length notice is rendered.
+  const unlimited = await page.context().newPage();
+  await unlimited.route('https://app.test/api/session/limits', route =>
+    route.fulfill({json: {idle_limit: null, idle_remaining: null, maximum_remaining: null}}));
+  const unlimitedLimits = unlimited.waitForResponse('https://app.test/api/session/limits');
+  await start(unlimited);
+  await unlimitedLimits;
+  await expect(unlimited.getByRole('alertdialog', {name: 'Are you still there?'})).toHaveCount(0);
+  await expect(unlimited.locator('.session-maximum-notice')).toHaveCount(0);
 });
 
 test('a reconnect alert names its connection and opens Connections', async ({page}) => {

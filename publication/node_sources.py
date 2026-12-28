@@ -201,7 +201,7 @@ def _session_bounds(rows):
         data = Session(session_data=row['session_data']).get_decoded()
         idle, absolute = of_session(data)
         for stamp, limit in ((AUTH_AT, absolute), (AUTH_SEEN, idle)):
-            if type(data.get(stamp)) in (int, float):
+            if limit is not None and type(data.get(stamp)) in (int, float):
                 yield _time(data[stamp] + limit)
 
 

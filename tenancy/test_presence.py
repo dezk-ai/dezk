@@ -97,9 +97,16 @@ class PresenceTests(TestCase):
 
     def test_a_session_idle_past_the_sign_in_limit_is_offline(self):
         # Review: an idle session is not current (ADR 0098), so it shows no presence.
+        from .models import SessionLimitPolicy
         member = self.member('worker')
         now = timezone.now()
         self.session(member, now.timestamp() - settings.SIGN_IN_IDLE_SECONDS - 5)
         self.assertEqual(last_seen_by_membership(self.organization, now=now), {})
-        self.session(member, now.timestamp() - settings.SIGN_IN_IDLE_SECONDS + 5)
+        fresh = self.session(member, now.timestamp() - settings.SIGN_IN_IDLE_SECONDS + 5)
         self.assertEqual(list(last_seen_by_membership(self.organization, now=now)), [member.pk])
+        fresh.flush()
+        # A company that turned inactivity sign-out off keeps the old live session present, in one query.
+        SessionLimitPolicy.objects.create(
+            organization=self.organization, revision=1, idle_seconds=None, absolute_seconds=None, created_by=member)
+        with self.assertNumQueries(1):
+            self.assertEqual(list(last_seen_by_membership(self.organization, now=now)), [member.pk])

@@ -130,6 +130,9 @@ class SessionBoundTests(PublisherFixture, TestCase):
         bounds = sorted(node_sources._session_bounds(rows[:1]))
         self.assertEqual([item.timestamp() for item in bounds], sorted([
             data[AUTH_AT] + settings.SIGN_IN_ABSOLUTE_SECONDS, data[AUTH_SEEN] + settings.SIGN_IN_IDLE_SECONDS]))
+        # A session whose company turned both limits off has no time bound.
+        off = {**data, 'auth_limits': [None, None, None]}
+        self.assertEqual(list(node_sources._session_bounds([{'session_data': Session.objects.encode(off)}])), [])
         # The statement is compiled once and binds the company and the time; each fingerprint, the bound
         # included, equals the one of a fresh compilation, in one query, and a missing company has none.
         from datetime import timedelta

@@ -13,7 +13,7 @@ import uuid
 
 from django.contrib.sessions.models import Session
 from django.conf import settings
-from django.db.models import CharField, F, FloatField, Func, Max, Subquery, Value
+from django.db.models import Case, CharField, Exists, F, FloatField, Func, IntegerField, Max, Q, Subquery, Value, When
 from django.db.models.functions import Cast, Coalesce, Least
 from django.utils import timezone
 
@@ -40,16 +40,24 @@ def last_seen_by_membership(organization, now=None):
     (ADR 0098, ``tenancy.sign_in.session_is_current``), so it does not count.
     """
     now = now or timezone.now()
-    # The company's own idle limit, read inside the same query.
-    chosen = SessionLimitPolicy.objects.filter(organization_id=organization.pk).order_by('-revision').values('idle_seconds')[:1]
-    idle = Least(Coalesce(Subquery(chosen), Value(settings.SIGN_IN_IDLE_SECONDS)), Value(settings.SIGN_IN_IDLE_CEILING))
+    # The company's own idle limit (None = off), read inside the same query.
+    policy_qs = SessionLimitPolicy.objects.filter(organization_id=organization.pk).order_by('-revision')
+    idle_expr = Case(
+        When(Exists(policy_qs), then=Subquery(policy_qs.values('idle_seconds')[:1])),
+        default=Value(settings.SIGN_IN_IDLE_SECONDS, output_field=IntegerField()),
+        output_field=IntegerField(),
+    )
+    ceiling = settings.SIGN_IN_IDLE_CEILING
+    idle = (Least(Coalesce(idle_expr, Value(ceiling)), Value(ceiling))
+            if ceiling is not None else idle_expr)
     members = (Membership.objects
                .filter(organization_id=organization.pk, status=Membership.Status.ACTIVE)
                .annotate(key=_MembershipKey('pk')).values('key'))
     live = Session.objects.filter(expire_date__gt=now).values('session_key')
     rows = (SessionMembership.objects
             .alias(idle=Cast(idle, FloatField()))
-            .filter(membership__in=members, session_key__in=live, last_seen__gte=Value(now.timestamp()) - F('idle'))
+            .filter(membership__in=members, session_key__in=live, last_seen__isnull=False)
+            .filter(Q(idle__isnull=True) | Q(last_seen__gte=Value(now.timestamp()) - F('idle')))
             .values('membership').annotate(seen=Max('last_seen')).order_by()
             .values_list('membership', 'seen'))
     return {uuid.UUID(membership): seen for membership, seen in rows}
