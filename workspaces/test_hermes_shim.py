@@ -198,7 +198,7 @@ class HermesShimTests(SimpleTestCase):
         self.assertLessEqual(len(content.encode()), MAX_RECORD_BYTES - 64)  # the host's 32 KiB record bound
         self.assertTrue(content.startswith("<item><item>"))
         self.assertIn(OMITTED.split("{omitted}")[0], content)
-        self.assertTrue(content.endswith("to see more]"))
+        self.assertTrue(content.endswith("<item>"))
         # Iteration 49 (2026-09-19): the first cut measured raw bytes; a feed full of quotes
         # and newlines grows a tenth when JSON-escaped and the cut record still overflowed.
         message = {"role": "tool", "tool_call_id": str(uuid4()), "content": '<title>"a"\n</title>' * 6000}

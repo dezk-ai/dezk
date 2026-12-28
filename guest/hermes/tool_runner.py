@@ -14,10 +14,14 @@ These are application guards. The operating-system boundary is the per-user micr
 from contextlib import nullcontext
 import contextvars
 import importlib
+import json
 import logging
 import os
 from pathlib import Path
 import queue
+import re
+import shlex
+import stat
 import sys
 import threading
 from uuid import UUID
@@ -35,6 +39,8 @@ from .bridge import _bounded_result, over_record_bound
 from .catalog import BRIDGE_BY_NAME
 from .file_lock import FileLockError, FileLockTimeout, extract_mutation_paths, file_mutation_lock
 from .hashline_edit import (
+    _CONFUSABLE_MAP,
+    _normalize_confusables_with_map,
     augment_hashline_tool_definitions,
     format_hashlines,
     install_hashline_patch_wrapper,
@@ -54,6 +60,170 @@ RELAYED_HOST_TOOLS = ('room.skill.run',)
 # Hermes refuses these in its dispatcher, because they use a store of the agent.
 STORE_TOOLS = ('todo_list', 'memory')
 CHECKPOINT_LIMITS = dict(max_snapshots=10, max_total_size_mb=128, max_file_size_mb=8)
+PATH_SANITIZED_TOOLS = frozenset({'read_file', 'write_file', 'patch', 'search_files'})
+_LITERAL_TRAILING_WS_RE = re.compile(r'(?:\\[nrt])+$')
+_PROC_CMD_RE = re.compile(r'(?:^|[;&|(\n])\s*(?:(?:sudo|env)\s+)*(pkill|pgrep)\b([^;&|\n)]*)')
+_PKILL_VALUE_FLAGS = frozenset({
+    '-u', '-U', '-G', '-g', '-P', '-s', '-t', '-F', '-O', '-n', '-o', '-c', '-d',
+    '--uid', '--euid', '--gid', '--parent', '--session', '--terminal', '--pidfile',
+    '--signal', '--ns', '--nslist', '--older', '--delimiter', '--cgroup',
+})
+_PATCH_MISMATCH_MARKERS = ('not found', 'could not find', 'did not match', 'no match', 'mismatch')
+_PATCH_HINT_MAX_BYTES = 200
+
+
+def _sanitize_path_arg(value):
+    """Strip surrounding whitespace/quotes and stray trailing literal \\n/\\r/\\t; restore dropped leading /."""
+    if not isinstance(value, str):
+        return value
+    cleaned = value.strip()
+    while True:
+        prev = cleaned
+        if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+            cleaned = cleaned[1:-1].strip()
+        cleaned = _LITERAL_TRAILING_WS_RE.sub('', cleaned).strip()
+        if cleaned == prev:
+            break
+    if cleaned.startswith('run/workspace/home/'):
+        cleaned = '/' + cleaned
+    return cleaned
+
+
+def _self_matching_pkill_error(command):
+    """Return a self-correcting error message if a terminal command has a self-matching pkill/pgrep -f."""
+    if not isinstance(command, str) or ('pkill' not in command and 'pgrep' not in command):
+        return None
+    for match in _PROC_CMD_RE.finditer(command):
+        tool = match.group(1)
+        args_str = match.group(2)
+        args_start = match.start(2)
+        try:
+            tokens = shlex.split(args_str)
+        except ValueError:
+            continue
+        has_full = False
+        after_dd = False
+        skip_next = False
+        pattern = None
+        for token in tokens:
+            if skip_next:
+                skip_next = False
+                continue
+            if after_dd:
+                pattern = token
+                break
+            if token == '--':
+                after_dd = True
+                continue
+            if token == '--full':
+                has_full = True
+                continue
+            if token in _PKILL_VALUE_FLAGS:
+                skip_next = True
+                continue
+            if token.startswith('--'):
+                continue
+            if token.startswith('-') and len(token) > 1:
+                if 'f' in token[1:]:
+                    has_full = True
+                continue
+            pattern = token
+            break
+        if not has_full or pattern is None or len(pattern) < 3 or '$' in pattern or '`' in pattern:
+            continue
+        # Remove the single pattern occurrence inside args_str and check if it appears elsewhere in command.
+        rel_idx = args_str.find(pattern)
+        if rel_idx == -1:
+            continue
+        pat_start = args_start + rel_idx
+        pat_end = pat_start + len(pattern)
+        elsewhere = command[:pat_start] + command[pat_end:]
+        if pattern in elsewhere:
+            return (
+                f'Blocked self-matching `{tool} -f` command: the literal pattern {pattern!r} '
+                f'appears elsewhere in this command string, so `{tool} -f` can match its own shell '
+                'wrapper via /proc/PID/cmdline (killing the terminal command itself). '
+                'Use `pkill -x <name>` (exact process name), track the process with a PID file '
+                '(`kill "$(cat app.pid)"`), or bracket the first character (`[p]attern`) instead.'
+            )
+    return None
+
+
+def _truncate_utf8(text, max_bytes):
+    raw = text.encode('utf-8')
+    if len(raw) <= max_bytes:
+        return text
+    return raw[:max(0, max_bytes - 3)].decode('utf-8', 'ignore') + '...'
+
+
+def _enrich_patch_error(result, arguments):
+    """Append nearest-match line hint, confusable detection, and stale-file nudge to patch mismatch errors."""
+    if not isinstance(result, str) or not isinstance(arguments, dict):
+        return result
+    old_string = arguments.get('old_string')
+    path_arg = arguments.get('path')
+    if not isinstance(old_string, str) or not old_string or not isinstance(path_arg, str) or not path_arg:
+        return result
+    try:
+        parsed = json.loads(result)
+    except ValueError:
+        return result
+    if not isinstance(parsed, dict) or parsed.get('success') is not False:
+        return result
+    error_text = parsed.get('error')
+    if not isinstance(error_text, str):
+        return result
+    lowered = error_text.lower()
+    if not any(marker in lowered for marker in _PATCH_MISMATCH_MARKERS):
+        return result
+    first_line = next((line for line in old_string.splitlines() if line.strip()), '')
+    hints = []
+    max_bytes = CHECKPOINT_LIMITS['max_file_size_mb'] * 1024 * 1024
+    try:
+        target = Path(path_arg)
+        info = os.stat(target)
+        if stat.S_ISREG(info.st_mode) and info.st_size <= max_bytes:
+            content = target.read_text(encoding='utf-8', errors='replace')
+            file_lines = content.splitlines()
+            if first_line:
+                id_tokens = re.findall(r'[A-Za-z0-9_./:-]+', first_line)
+                tokens = id_tokens if id_tokens else first_line.split()
+                longest = max(tokens, key=len) if tokens else first_line.strip()
+                norm_longest, _ = _normalize_confusables_with_map(longest)
+                best_exact = None
+                best_norm = None
+                for lineno, line in enumerate(file_lines, start=1):
+                    if best_exact is None and longest in line:
+                        best_exact = (lineno, line)
+                        break
+                    if best_norm is None:
+                        norm_line, _ = _normalize_confusables_with_map(line)
+                        if norm_longest and norm_longest in norm_line:
+                            best_norm = (lineno, line)
+                match = best_exact or best_norm
+                if match is not None:
+                    lineno, line = match
+                    hints.append(f'Nearest match: line {lineno}: {_truncate_utf8(line, _PATCH_HINT_MAX_BYTES)}')
+                    has_confusable = any(ch in _CONFUSABLE_MAP for ch in old_string) or any(
+                        ch in _CONFUSABLE_MAP for ch in line
+                    )
+                    if has_confusable:
+                        hints.append(
+                            'Typography confusables detected (e.g. smart quotes, em/en dash, or NBSP) '
+                            'between old_string and the file.'
+                        )
+                elif any(ch in _CONFUSABLE_MAP for ch in old_string) or any(
+                    ch in _CONFUSABLE_MAP for ch in content
+                ):
+                    hints.append(
+                        'Typography confusables detected (e.g. smart quotes, em/en dash, or NBSP) '
+                        'between old_string and the file.'
+                    )
+    except (OSError, UnicodeError, ValueError):
+        pass
+    hints.append('The file may have changed since you last read it.')
+    parsed['error'] = error_text.rstrip() + '\n' + '\n'.join(hints)
+    return canonical_json(parsed).decode()
 
 
 class HermesTools:
@@ -153,8 +323,17 @@ class HermesTools:
         # result spill by this ID, so concurrent turns would skip a hook or share a spill file.
         record_id, call_id = call_id, self.scope.task(call_id)
         dispatch_args = arguments
-        if name == 'read_file' and isinstance(arguments, dict) and 'hashlines' in arguments:
-            dispatch_args = {k: v for k, v in arguments.items() if k != 'hashlines'}
+        if isinstance(dispatch_args, dict):
+            if name in PATH_SANITIZED_TOOLS and 'path' in dispatch_args:
+                sanitized = _sanitize_path_arg(dispatch_args['path'])
+                if sanitized != dispatch_args['path']:
+                    dispatch_args = {**dispatch_args, 'path': sanitized}
+            if name == 'read_file' and 'hashlines' in dispatch_args:
+                dispatch_args = {k: v for k, v in dispatch_args.items() if k != 'hashlines'}
+            if name == 'terminal':
+                pkill_error = _self_matching_pkill_error(dispatch_args.get('command'))
+                if pkill_error is not None:
+                    return canonical_json({'success': False, 'error': pkill_error}).decode()
 
         def _dispatch_call():
             if name in CHECKPOINTED_TOOLS:
@@ -187,6 +366,8 @@ class HermesTools:
                 result = _dispatch_call()
         else:
             result = _dispatch_call()
+        if name == 'patch' and isinstance(result, str):
+            result = _enrich_patch_error(result, dispatch_args)
         if name == 'read_file' and isinstance(arguments, dict) and arguments.get('hashlines') is True and isinstance(result, str):
             offset = arguments.get('offset', 1)
             start_line = offset if (type(offset) is int and offset >= 1) else 1

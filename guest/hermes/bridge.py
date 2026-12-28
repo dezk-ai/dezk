@@ -183,7 +183,15 @@ def _copy_destination(destination):
 # 1129 and 1153, 2026-09-19). The host's per-record bound is MAX_RECORD_BYTES (32 KiB);
 # the result is cut to fit and says so, so the model can narrow the command.
 OMITTED = "\n[guest bridge: {omitted} bytes of this tool result were omitted to fit the 32 KiB record bound; " \
-          "narrow the command (head, grep, a smaller range) to see more]"
+          "narrow the command (head, grep, a smaller range) to see more]\n"
+_INLINE_BASE64_IMAGE_RE = re.compile(r'data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]{128,}')
+
+
+def _strip_inline_base64_images(text):
+    """Replace oversized inline base64 image data URIs with a compact placeholder."""
+    return _INLINE_BASE64_IMAGE_RE.sub(
+        lambda m: f'[inline base64 image stripped: {len(m.group(0))} bytes]', text
+    )
 
 
 def _encoded_size(text):
@@ -213,23 +221,42 @@ def over_record_bound(message):
 
 def _bounded_result(message):
     """The tool result's content, cut to fit the turn record bound with a note.
-    The bound is on the JSON-encoded record, so the cut is measured encoded:
-    a feed full of quotes and newlines grows a tenth when escaped, and a cut
-    measured on raw bytes still overflowed (iteration 49, 2026-09-19)."""
+    When oversized, inline ``data:image/...;base64,...`` URIs are stripped first;
+    if still over budget, keeps head + tail with the omission note in the middle
+    so trailing error lines survive. The bound is on the JSON-encoded record, so
+    the cut is measured encoded."""
     content = message["content"]
     budget = _record_budget(message)
     if _encoded_size(content) <= budget:
         canonical_json(message, limit=MAX_RECORD_BYTES)
         return content
+    stripped = _strip_inline_base64_images(content)
+    if stripped != content:
+        content = stripped
+        if _encoded_size(content) <= budget:
+            canonical_json({**message, "content": content}, limit=MAX_RECORD_BYTES)
+            return content
     raw = content.encode("utf-8")
     note = OMITTED.format(omitted=len(raw))
     keep_bytes = max(0, budget - _encoded_size(note) - 16)
-    keep = raw[:keep_bytes].decode("utf-8", "ignore")
-    bounded = keep + OMITTED.format(omitted=len(raw) - len(keep.encode("utf-8")))
-    while _encoded_size(bounded) > budget and keep:
+    head_bytes = (keep_bytes + 1) // 2
+    tail_bytes = keep_bytes - head_bytes
+    head = raw[:head_bytes].decode("utf-8", "ignore")
+    tail = raw[-tail_bytes:].decode("utf-8", "ignore") if tail_bytes > 0 else ""
+    omitted_bytes = max(0, len(raw) - len(head.encode("utf-8")) - len(tail.encode("utf-8")))
+    bounded = head + OMITTED.format(omitted=omitted_bytes) + tail
+    while _encoded_size(bounded) > budget and (head or tail):
         excess = _encoded_size(bounded) - budget
-        keep = keep.encode("utf-8")[:max(0, len(keep.encode("utf-8")) - excess - 8)].decode("utf-8", "ignore")
-        bounded = keep + OMITTED.format(omitted=len(raw) - len(keep.encode("utf-8")))
+        trim = max(excess + 8, 16)
+        head_trim = (trim + 1) // 2
+        tail_trim = trim - head_trim
+        head_raw = head.encode("utf-8")
+        tail_raw = tail.encode("utf-8")
+        head = head_raw[:max(0, len(head_raw) - head_trim)].decode("utf-8", "ignore")
+        new_tail_len = max(0, len(tail_raw) - tail_trim)
+        tail = tail_raw[-new_tail_len:].decode("utf-8", "ignore") if new_tail_len > 0 else ""
+        omitted_bytes = max(0, len(raw) - len(head.encode("utf-8")) - len(tail.encode("utf-8")))
+        bounded = head + OMITTED.format(omitted=omitted_bytes) + tail
     canonical_json({**message, "content": bounded}, limit=MAX_RECORD_BYTES)
     return bounded
 
