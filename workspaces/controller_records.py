@@ -216,12 +216,12 @@ class AdmissionOperation(Enum):
         "owner=%(p2)s AND conversation IS NULL AND state IN ('queued','running','resume_pending')")
     AGENT_JOBS_SELECT = (
         'SELECT id,owner,agent,origin_conversation,conversation,kind,state,attempts,limits,trigger_key,created,'
-        "started,ended,outcome,(SELECT max((turns.resume::jsonb->>'until')::float8) FROM controller_execution.turns "
-        "turns WHERE turns.store=jobs.store AND turns.job=jobs.id AND turns.state='queued') AS waits_until,(SELECT "
-        "max(turns.resume::jsonb->>'reason') FROM controller_execution.turns turns WHERE turns.store=jobs.store AND "
-        "turns.job=jobs.id AND turns.state='queued' AND (turns.resume::jsonb->>'until') IS NOT NULL) AS waits_for FROM "
-        'controller_execution.jobs jobs WHERE store=%(store)s AND owner=%(p0)s AND '
-        'agent=%(p1)s ORDER BY created DESC,id LIMIT %(p2)s')
+        "started,ended,outcome,CASE WHEN turn_state='queued' THEN (resume->>'until')::float8 END AS waits_until,"
+        "resume->>'reason' AS waits_for,COALESCE((resume->>'paused')::float8,0) AS paused FROM controller_execution.jobs "
+        'jobs LEFT JOIN LATERAL (SELECT turns.resume::jsonb AS resume,turns.state AS turn_state FROM '
+        'controller_execution.turns turns WHERE turns.store=jobs.store AND turns.job=jobs.id ORDER BY turns.position '
+        'DESC LIMIT 1) turn ON true WHERE store=%(store)s AND owner=%(p0)s AND agent=%(p1)s ORDER BY created DESC,id '
+        'LIMIT %(p2)s')
     # ADR 0316 section 3: each unended job of an owner, with the latest turn that serves it, if any.
     JOB_TURNS_SELECT = (
         'SELECT jobs.id,jobs.state,jobs.limits,jobs.created,turns.id AS turn,turns.state AS turn_state,'
