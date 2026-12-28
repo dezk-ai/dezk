@@ -84,7 +84,8 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.retired.add(slot)
         allowed = self.queue.provider_wait(self.owner, message, 'member-answer', until)
         waits = self.queue.retire(self.owner, slot, resume=('member-answer', clock[0], until))
-        self.assertEqual(allowed, until if waits else None)
+        self.assertEqual(allowed is not None, waits)
+        self.waits_until = allowed
         return message, waits
 
     def test_manual_handoff_receipt_stays_on_turn_outside_bot_authority_context(self):
@@ -408,7 +409,7 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 self.queue.acquire(self.owner, 'bot')
             self.allowed = True
             self.assertEqual(self.asks(clock, 86400, message=message, attempt=2), (message, True))
-            self.assertEqual(shown(), ('member-answer', clock[0] + 14400))
+            self.assertEqual((shown(), self.waits_until), (('member-answer', clock[0] + 14400), clock[0] + 14400))
             clock[0] += 14400
             slot = self.queue.acquire(self.owner, 'bot')['slot']
             self.assertEqual((slot, self.queue.turn_job(self.owner, message)['paused']), (attempt_run(message, 3), 86400))

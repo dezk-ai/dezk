@@ -1403,7 +1403,8 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             if row is None or row['owner'] != binding:
                 return None
             if reason not in PROVIDER_WAIT_CODES:
-                return until if type(self._next_attempt(row, reason, now, until)) is dict else None
+                record = self._next_attempt(row, reason, now, until)
+                return record['until'] if type(record) is dict else None  # The turn's own limit can be earlier.
             wait = 0
             if until is None or until < now + PROVIDER_WAIT_FIRST_SECONDS:
                 # The retries of the model round itself already covered a reset within seconds.
