@@ -186,6 +186,44 @@ TIME_FINAL_NOTICE = ('[Host notice: this turn has nearly reached its time limit.
 MALFORMED_CALL_REFUSAL = (
     'This tool call ran nothing because its arguments were not one valid JSON object. '
     'Call the tool again with its arguments as a JSON object, then continue.')
+MALFORMED_ECHO_BYTES = 2048
+
+
+def _utf8_prefix(text, limit=MALFORMED_ECHO_BYTES):
+    raw = text.encode('utf-8')
+    if len(raw) <= limit:
+        return text
+    return raw[:limit].decode('utf-8', errors='ignore')
+
+
+def malformed_call_refusal(raw_arguments=None, parse_error=None):
+    """Refusal for a tool call whose arguments were not one valid JSON object.
+
+    Echoes up to 2 KiB (UTF-8-safe) of raw arguments and the exact
+    ``JSONDecodeError`` line/column when supplied, so the model can repair the
+    JSON in one round. Without extra context, returns ``MALFORMED_CALL_REFUSAL``.
+    """
+    if not raw_arguments and not parse_error:
+        return MALFORMED_CALL_REFUSAL
+    parts = [MALFORMED_CALL_REFUSAL]
+    if parse_error is None and isinstance(raw_arguments, str):
+        try:
+            parsed = json.loads(raw_arguments)
+        except json.JSONDecodeError as exc:
+            parse_error = f'{exc.msg} (line {exc.lineno}, column {exc.colno})'
+        else:
+            if not isinstance(parsed, dict):
+                parse_error = f'expected a JSON object, got {type(parsed).__name__}'
+    if parse_error:
+        parts.append(f'Parse error: {parse_error}.')
+    if isinstance(raw_arguments, str) and raw_arguments:
+        echo = _utf8_prefix(raw_arguments, MALFORMED_ECHO_BYTES)
+        suffix = ' [truncated at 2 KiB]' if len(raw_arguments.encode('utf-8')) > MALFORMED_ECHO_BYTES else ''
+        parts.append(f'Raw arguments{suffix}:\n{echo}')
+    return '\n'.join(parts)
+
+
+CLARIFY_ALONE_REFUSAL = 'Call clarify alone, after other tools finish.'
 # The closed result of a call to a tool that this agent does not have.
 UNAVAILABLE_REFUSAL = ('This agent does not have that tool, so the call ran nothing. Continue with the tools '
                        'you have, or tell the member in plain words what you cannot do.')

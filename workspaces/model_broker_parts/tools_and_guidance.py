@@ -19,8 +19,6 @@ class ToolsAndGuidanceMixin:
             # The catalog, not a round's table: the bridge defers it and a
             # round without the bridge is refused where it is assembled.
             raise CatalogDenied('catalog-registry-capacity')
-        from ..attached_skill_tools import AttachedSkillToolExecutor
-        from ..chat_attachments import AttachmentToolExecutor
         declarations = []
         for name, entry in host_tools.items():
             if (not isinstance(entry, dict)
@@ -43,11 +41,7 @@ class ToolsAndGuidanceMixin:
                     or entry.get('recover_invalid_arguments', False) and (
                         entry.get('action_class') != 'connector'
                         or entry.get('execution') != 'guest-called'
-                        or not entry.get('programmatic_read', False)
-                        # The executors whose argument refusals run nothing.
-                        or getattr(entry.get('execute'), '__func__', None)
-                        not in (AttachedSkillToolExecutor.execute,
-                                AttachmentToolExecutor.execute))
+                        or not entry.get('programmatic_read', False))
                     or entry.get('review', 'broker') not in ('broker', 'executor')
                     # Only the browser console reviews its own exact relay
                     # command (ADR 0030 step 4); every other host tool is

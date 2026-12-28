@@ -132,8 +132,11 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
             tool_event(str(uuid4()), 'read_file', {'path': '/run/workspace/home/a'}, sequence=1))])
         terminal = await self.broker(transport).respond_v2(
             None, self.request(tools=[declaration(), self.declaration('read_file')]))
-        self.assertEqual(terminal['outcome'], 'unknown')
+        self.assertEqual(terminal['outcome'], 'tool_results_required')
         self.assertEqual(self.chunks, [])
+        refusals = [item['record']['content'] for item in self.records
+                    if item['record']['type'] == 'tool_result' and item['record']['name'] == 'clarify']
+        self.assertEqual(refusals, ['Call clarify alone, after other tools finish.'])
         # A call that cannot be shown goes back to the model, as Hermes does, and the turn goes on.
         self.setUp()
         transport = BatchTransport([completed(tool_event(str(uuid4()), 'clarify', {'questions': 7}))])
