@@ -165,6 +165,17 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
                 clarify_results = [item['record']['content'] for item in self.records
                                    if item['record']['type'] == 'tool_result' and item['record']['name'] == 'clarify']
                 self.assertEqual(clarify_results, ['Call clarify alone, after other tools finish.'] * expected_count)
+        with self.subTest('buffered_clarify_rejects_duplicate_call_id'):
+            dup_id = str(uuid4())
+            self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
+            self.records, self.chunks, self.delivered = [], [], []
+            self.content_outcomes, self.content_flags = [], []
+            with self.assertRaises(ProviderDenied):
+                await self.broker(BatchTransport([completed(
+                    tool_event(dup_id, 'clarify', {'questions': [{'question': 'One?'}]}, sequence=0),
+                    tool_event(dup_id, 'read_file', {'path': '/run/workspace/home/a'}, sequence=1),
+                )])).respond_v2(None, self.request(tools=[declaration(), self.declaration('read_file')]),
+                                deliver=self.deliver)
 
 
 # --- Merged from workspaces/test_hermes_company_plugins.py ---

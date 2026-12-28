@@ -1242,7 +1242,8 @@ class _RespondV2Round:
             host_event = mb.build_tool_call_event(
                 self.request['request'], self.round_number, call['id'], call['name'],
                 call['arguments'], declared_tools=self.event_tools,
-                observed_call_ids=[entry['id'] for entry in self.observed])
+                observed_call_ids=[entry['id'] for entry in self.observed] + (
+                    [self._pending_clarification[0]['id']] if self._pending_clarification is not None else []))
         except mb.UndeclaredModelTool:
             # Only this trusted pre-review/pre-delivery validator can
             # prove the local refusal; a transport exception cannot.
@@ -1286,7 +1287,8 @@ class _RespondV2Round:
                     self.request['request'], self.round_number, call['id'], reviewed_call['name'],
                     reviewed_call['arguments'],
                     declared_tools=[broker._mcp_declaration(reviewed_call['name'])],
-                    observed_call_ids=[entry['id'] for entry in self.observed])
+                    observed_call_ids=[entry['id'] for entry in self.observed] + (
+                        [self._pending_clarification[0]['id']] if self._pending_clarification is not None else []))
             if broker.assistant is not None and routing_correction is None:
                 routing_correction = broker._assistant_refusal(reviewed_call)
         if routing_correction is None:
