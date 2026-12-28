@@ -14,7 +14,7 @@ import aiohttp
 from .conversations import bounded_text
 from .denials import DiagnosticDenied
 from .errors import ProviderDenied
-from .identifiers import strict_loads
+from .identifiers import DuplicateKeyError, StrictJSONError, strict_loads
 from .local_model import PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE, TextBatcher
 from .model_performance_timing import producer_event, stream_break
 from .model_protocol import (
@@ -161,6 +161,31 @@ def parse_tool_arguments(raw_json):
     return arguments
 
 
+def _parse_tool_arguments_or_malformed(raw_json, *, thinking):
+    """Parse tool JSON arguments; on non-thinking streams recover from malformed syntax/non-object JSON.
+
+    Duplicate keys and non-finite floats (NaN/Infinity) remain strictly denied on all streams
+    to prevent parameter smuggling.
+    """
+    try:
+        arguments = strict_json_loads(raw_json or "{}")
+    except (DuplicateKeyError, StrictJSONError):
+        raise ClaudeResponseDenied("invalid-tool-call-output", field="response") from None
+    except ValueError as exc:
+        if str(exc) == "Non-finite number" or thinking:
+            raise ClaudeResponseDenied("invalid-tool-call-output", field="response") from None
+        return None, True
+    except RecursionError:
+        if thinking:
+            raise ClaudeResponseDenied("invalid-tool-call-output", field="response") from None
+        return None, True
+    if not isinstance(arguments, dict):
+        if thinking:
+            raise ClaudeResponseDenied("invalid-tool-call-output", field="response")
+        return None, True
+    return arguments, False
+
+
 def block_declared_tool_name(name, declared_tools, closed_tools):
     """Check whether a provider-returned tool name matches declared/closed/bridged tools."""
     return (
@@ -179,6 +204,7 @@ class BaseClaudeProfile:
 
     def _init_profile_state(self):
         self._tool_replay = {}
+        self._replay_groups = []
         self._replay_bytes = 0
         self.prompt_cache = False
 
@@ -197,8 +223,13 @@ class BaseClaudeProfile:
                 or any(call_id in self._tool_replay for call_id in calls)):
             raise ProviderDenied(f"Invalid {self._provider_label} thinking replay state.")
         raw = json.dumps(blocks, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
-        if self._replay_bytes + len(raw) > THINKING_REPLAY_LIMIT:
-            raise ProviderDenied(f"{self._provider_label} thinking replay exceeds its worker bound.")
+        if len(raw) > THINKING_REPLAY_LIMIT:
+            return
+        while self._replay_groups and self._replay_bytes + len(raw) > THINKING_REPLAY_LIMIT:
+            oldest = self._replay_groups.pop(0)
+            for old_call_id in oldest["calls"]:
+                self._tool_replay.pop(old_call_id, None)
+            self._replay_bytes -= oldest["size"]
         visible = "".join(
             block["text"] for block in blocks
             if isinstance(block, dict) and isinstance(block.get("text"), str)
@@ -212,6 +243,7 @@ class BaseClaudeProfile:
             "visible": visible,
             "size": len(raw),
         }
+        self._replay_groups.append(saved)
         for call_id in calls:
             self._tool_replay[call_id] = saved
         self._replay_bytes += len(raw)
@@ -479,7 +511,7 @@ class BaseClaudeStreamDecoder:
         if not truncated and bool(calls) != (self.stop_reason == "tool_use"):
             raise ClaudeResponseDenied("tool-call-terminal-mismatch", field="response")
         self._flush(events)
-        preserved = self._preserved_blocks(truncated)
+        preserved = self._preserved_blocks(truncated) if self.thinking and calls else None
         mappings = self._emit_tool_calls(calls, truncated, events)
         if self.thinking and calls:
             self.provider_blocks = preserved
@@ -511,7 +543,18 @@ class BaseClaudeStreamDecoder:
                     "arguments": {}, marker: True,
                 }))
                 continue
-            arguments = parse_tool_arguments(call["arguments"])
+            arguments, malformed = _parse_tool_arguments_or_malformed(call["arguments"], thinking=self.thinking)
+            if malformed:
+                raw = json.dumps(
+                    {"name": call["name"], "malformed": True, "provider_id": call["provider_id"]},
+                    sort_keys=True, separators=(",", ":"),
+                )
+                call_id = str(uuid5(TOOL_CALL_NAMESPACE, self.request_scope + "\0" + str(position) + "\0" + raw))
+                events.append(self._emit("response.output_item.done", item={
+                    "type": "function_call", "call_id": call_id, "name": call["name"],
+                    "arguments": {}, "malformed": True,
+                }))
+                continue
             if call["undeclared"]:
                 target = {"name": call["alias"], "arguments": arguments}
                 arguments = {"calls": [target]} if self.bridge_array else target

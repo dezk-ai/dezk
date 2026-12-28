@@ -306,15 +306,19 @@ class BedrockProfileV2(BaseClaudeProfile):
             payload['toolConfig'] = {'tools': tools}
             payload['tool_name_map'] = {alias: name for name, alias in aliases.items()}
         elif has_tool_blocks:
-            fallback_specs = [
-                {'toolSpec': {'name': alias, 'inputSchema': {'json': {'type': 'object'}}}}
-                for alias in sorted(history_tool_aliases)
-            ]
+            # Keep full toolConfig.tools when allow_tools=False so Bedrock's KV cache is not busted
+            # on final rounds; only synthesize minimal fallback specs for history-only tools missing
+            # from the declared tool list.
             reverse_aliases = {alias: name for name, alias in aliases.items()}
-            payload['toolConfig'] = {'tools': fallback_specs}
-            payload['tool_name_map'] = {
-                alias: reverse_aliases.get(alias, alias) for alias in sorted(history_tool_aliases)
-            }
+            kept_tools = list(tools)
+            kept_map = {alias: name for name, alias in aliases.items()}
+            declared_aliases = set(kept_map)
+            for alias in sorted(history_tool_aliases):
+                if alias not in declared_aliases:
+                    kept_tools.append({'toolSpec': {'name': alias, 'inputSchema': {'json': {'type': 'object'}}}})
+                    kept_map[alias] = reverse_aliases.get(alias, alias)
+            payload['toolConfig'] = {'tools': kept_tools}
+            payload['tool_name_map'] = kept_map
             payload['allow_tools'] = False
         if not allow_tools:
             payload['allow_tools'] = False
@@ -418,9 +422,14 @@ class BedrockStreamDecoder(BaseClaudeStreamDecoder):
             msg_type = headers.get(':message-type')
             if msg_type in ('exception', 'error'):
                 exc_type = headers.get(':exception-type')
-                if (msg_type == 'exception' and not self.started and not self.sequence
-                        and isinstance(exc_type, str) and exc_type.strip().lower() == 'throttlingexception'):
-                    raise _throttling_denial(429)
+                norm_type = exc_type.strip().lower() if isinstance(exc_type, str) else ''
+                if msg_type == 'exception' and not self.started and not self.sequence:
+                    if norm_type == 'throttlingexception':
+                        raise _throttling_denial(429)
+                    if norm_type == 'internalserverexception':
+                        raise ModelStreamSelectionDenied(500, 'provider-error-other')
+                    if norm_type in ('serviceunavailableexception', 'modelstreamerrorexception'):
+                        raise ModelStreamSelectionDenied(503, 'provider-error-other')
                 raise AnthropicResponseDenied('returned-an-error-event', field='response')
             if msg_type != 'event':
                 raise AnthropicResponseDenied('unsupported-stream-event', field='response')
@@ -830,7 +839,7 @@ class BedrockTransport(BaseClaudeTransport):
                     if response.status != 200:
                         error_body = await _read_bounded_error(response)
                         retry_after = response_retry_after(response)
-                        if 500 <= response.status <= 599:
+                        if 500 <= response.status <= 599 or response.status == 408:
                             raise ModelStreamSelectionDenied(
                                 response.status, 'provider-error-other', retry_after=retry_after,
                             )
