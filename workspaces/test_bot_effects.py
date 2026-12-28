@@ -3599,7 +3599,7 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
                 patch.object(authority, 'dispatch_record', counted):
             found = self.model.content(grant, 'conversation.search', query='orchid', limit=10)
         # The search loop's check, the key resolve after the skipped authorize, the answer and the end.
-        self.assertEqual(callers, ['effect', 'resolve', 'answer', 'effect'])
+        self.assertEqual(callers, ['_effect_conversation_search', 'resolve', 'answer', 'effect'])
         self.assertEqual(sorted(match['snippet'] for match in found['matches'] if match['role'] == 'assistant'),
                          ['Orchid report (completed).', 'Orchid says alice.'])
         # The owner's own words are still found, failed turns included.
