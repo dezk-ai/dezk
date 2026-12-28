@@ -8,7 +8,8 @@ ROUTINE_RESULT = {'cronjob_manage': 'job_id', 'schedule.propose': 'id'}
 
 _WORDING = re.compile(
     r'\b(?:'
-    r'repeat\s+(?:after\s+me|this\s+(?:sentence|line|phrase|word|text)|the\s+(?:following|same|sentence|line|phrase|text)|it\s+(?:\w+\s+){0,2}times)'
+    r'repeat\s+(?:after\s+me|this\s+(?:sentence|line|phrase|word|text)|the\s+(?:following|same|sentence|line|phrase|word|text)|it\s+(?:\w+\s+){0,2}times)'
+    r'|(?:repeat|say|write)\b.{0,60}?\b(?:\d+|ten|twenty|fifty|hundred)\s+times'
     r'|quote\s+verbatim'
     r'|verbatim'
     r'|word\s+for\s+word'
@@ -37,19 +38,40 @@ def tool_call_as_text(answer, user_text):
     return bool(_TEXT_TOOL_CALL.search(answer)) and not _TOOL_CALL_TAG.search(user_text)
 
 
-def strip_text_tool_call(text, *, user_text=''):
-    """Strip from the first text-tool-call match (or literal ``<tool_call>``).
+def _inside_code_fence(text, pos):
+    """Whether ``pos`` lies inside a fenced code block (closed blocks preserve documentation examples)."""
+    fence = ''
+    for line in text[:pos].splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith(('```', '~~~')):
+            marker = stripped[:3]
+            fence = '' if fence == marker else fence or marker
+    if not fence:
+        return False
+    # Only treat as a documentation code block when the fence actually closes later in the text.
+    return any(line.lstrip().startswith(fence) for line in text[pos:].splitlines())
 
-    Returns ``(stripped_text, did_strip)``. Leaves the text unchanged when the
-    user explicitly asked about tool-call syntax tags.
+
+def strip_text_tool_call(text, *, user_text=''):
+    """Strip from the first text-tool-call match outside a closed code fence (or literal ``TOOL_CALL_TEXT``).
+
+    Returns ``(stripped_text, did_strip)``. Intentionally leaves the entire answer unchanged
+    (including literal ``TOOL_CALL_TEXT``) when ``user_text`` explicitly names tool-call syntax tags.
+    Matches inside closed fenced code blocks are preserved so explanations of tool syntax are not truncated.
     """
+    from .model_ledger import TOOL_CALL_TEXT
     if user_text and _TOOL_CALL_TAG.search(user_text):
         return text, False
-    match = _TEXT_TOOL_CALL.search(text)
-    if match is not None:
-        return text[:match.start()].rstrip(), True
-    if '<tool_call>' in text:
-        return text[:text.index('<tool_call>')].rstrip(), True
+    for match in _TEXT_TOOL_CALL.finditer(text):
+        tag_offset = match.group(0).find('<')
+        tag_pos = match.start() + (tag_offset if tag_offset >= 0 else 0)
+        if not _inside_code_fence(text, tag_pos):
+            return text[:match.start()].rstrip(), True
+    pos = text.find(TOOL_CALL_TEXT)
+    while pos != -1:
+        if not _inside_code_fence(text, pos):
+            return text[:pos].rstrip(), True
+        pos = text.find(TOOL_CALL_TEXT, pos + len(TOOL_CALL_TEXT))
     return text, False
 
 
