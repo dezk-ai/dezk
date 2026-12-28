@@ -741,6 +741,7 @@ class RemoteLlamaTransport:
         self.sock_read_timeout = sock_read_timeout
         self.text_batch_seconds = text_batch_seconds
         self._readers = set()
+        self._connector = None
         self._last_stream_end = None
         self.timings = []
 
@@ -756,6 +757,20 @@ class RemoteLlamaTransport:
         # Fixed stage names and clocks only; no prompts, responses, or credentials.
         self.timings.append({'stage': stage, 'at': time.time()})
         del self.timings[:-64]
+
+    def _session(self, timeout, trace=None):
+        """A session on this transport's kept connection. A transport serves one turn of one member, so
+        its rounds share a socket and no other turn does. No cookie or credential stays in it."""
+        if self._connector is None or self._connector.closed:
+            self._connector = aiohttp.TCPConnector(use_dns_cache=False)
+        return aiohttp.ClientSession(timeout=timeout, trust_env=False, connector=self._connector,
+                                     connector_owner=False, cookie_jar=aiohttp.DummyCookieJar(),
+                                     trace_configs=[] if trace is None else [trace])
+
+    async def _close_connector(self):
+        connector, self._connector = self._connector, None
+        if connector is not None:
+            await connector.close()
 
     def _headers(self):
         headers = {'Accept': 'text/event-stream'}
@@ -803,7 +818,7 @@ class RemoteLlamaTransport:
             raise ProviderDenied('Remote transport accepts no provider credential.')
         _validate_transport_payload(payload, self.profile)
         timeout = aiohttp.ClientTimeout(total=600, connect=5, sock_read=self.sock_read_timeout)
-        async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as session:
+        async with self._session(timeout) as session:
             try:
                 self._mark('preflight_started')
                 await self.preflight(session)
@@ -859,8 +874,15 @@ class RemoteLlamaTransport:
         timing = getattr(self, 'call_timing', None)
         refused = None
         began, headers_at, received = time.monotonic(), None, 0
+        reused, trace = False, aiohttp.TraceConfig()
+
+        async def reuse(_session, _context, _params):
+            nonlocal reused
+            reused = True
+            self._mark('connection_reused')
+        trace.on_connection_reuseconn.append(reuse)
         try:
-            async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as session:
+            async with self._session(timeout, trace) as session:
                 request_scope = hashlib.sha256(json.dumps(
                     payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
                 wire = self._wire(payload)
@@ -913,8 +935,7 @@ class RemoteLlamaTransport:
             if timing is not None:
                 timing.failed()
             if isinstance(exc, aiohttp.ClientError):
-                # Each request opens its own session, so its socket is never a reused one.
-                exc.stream_break = stream_break(exc, reused=False, began=began, previous_end=self._last_stream_end,
+                exc.stream_break = stream_break(exc, reused=reused, began=began, previous_end=self._last_stream_end,
                                                 headers_at=headers_at, received=received, model=self.profile.model)
             if refused is None:
                 await queue.put(exc)
@@ -927,7 +948,7 @@ class RemoteLlamaTransport:
             await queue.put(_STREAM_END)
 
     async def stop_readers(self):
-        """Stop live readers on this transport and any delegated child transports."""
+        """Stop live readers and close the connection on this transport and any delegated child transports."""
         cancellation = None
         pending = tuple(task for task in self._readers if not task.done())
         if pending:
@@ -935,6 +956,7 @@ class RemoteLlamaTransport:
                 task.cancel()
             from .async_host_gate import _drain
             _, cancellation = await _drain(asyncio.gather(*pending, return_exceptions=True))
+        await self._close_connector()
         for child in list(getattr(self, '_child_transports', ())):
             stop = getattr(child, 'stop_readers', None)
             if callable(stop):
@@ -950,6 +972,8 @@ class RemoteLlamaTransport:
         if pending:
             await asyncio.wait(pending, timeout=timeout)
         settled = not any(task for task in self._readers if not task.done())
+        if settled:
+            await self._close_connector()
         for child in list(getattr(self, '_child_transports', ())):
             child_settle = getattr(child, 'settle', None)
             if callable(child_settle):

@@ -29,6 +29,7 @@ TOOL = {'type': 'function', 'function': {'name': 'test_number', 'description': '
 class OpenAIHTTPTests(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.seen = []
+        self.connections = []
         self.status = 200
         self.models = {'data': [{'id': 'other'}, {'id': ENDPOINT['model'], 'metadata': {'new': True}}], 'extra': 1}
         self.body = sse(chunk({'content': 'OK', 'reasoning': 'metadata'}), chunk(finish='stop'),
@@ -42,12 +43,14 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         self.cut = False
         async def models(request):
             self.seen.append((request.path, request.headers.get('Authorization'), None))
+            self.connections.append(request.transport)
             if self.redirect:
                 raise web.HTTPFound('/must-not-follow')
             return web.json_response(self.models, status=self.status)
         async def chat(request):
             body = await request.json()
             self.seen.append((request.path, request.headers.get('Authorization'), body))
+            self.connections.append(request.transport)
             self.entered.set()
             if self.pause:
                 await self.release.wait()
@@ -76,7 +79,14 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         self.release.set()
+        await self.transport.stop_readers()
         await self.runner.cleanup()
+
+    def turn(self, endpoint=None, profile=None):
+        """The transport of a new turn, closed at the end of the test."""
+        transport = OpenAITransport(endpoint or self.endpoint, profile or self.profile)
+        self.addAsyncCleanup(transport.stop_readers)
+        return transport
 
     async def events(self, transport=None, credential=None):
         payload, _, _ = self.profile.request(self.context)
@@ -114,7 +124,7 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         self.assertNotIn('tool_choice', self.seen[-1][2])
         endpoint = {**self.endpoint, 'key': None}
         profile = OpenAIProfile(endpoint)
-        transport = OpenAITransport(endpoint, profile)
+        transport = self.turn(endpoint, profile)
         payload, _, _ = profile.request(self.context)
         self.assertTrue([e async for e in transport.events(payload, None)])
         self.assertIsNone(self.seen[-1][1])
@@ -133,15 +143,15 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         self.chat_status = 404
         self.assertEqual((await asyncio.to_thread(probe, target, credential=SECRET))['outcome'], 'unreachable')
         self.chat_error, self.chat_status = None, 400
-        self.assertEqual((await self.events())[-1]['type'], 'response.completed')
+        self.assertEqual((await self.events(self.turn()))[-1]['type'], 'response.completed')
         # Large /models catalogs (e.g. OpenRouter ~900 KiB) exceed FRAME_LIMIT (64 KiB)
         # and are bounded by PROBE_LIMIT (2 MiB) to match probe().
         self.status = 200
         self.models = {'data': [{'id': ENDPOINT['model'], 'pad': 'x' * 80_000}]}
-        self.assertEqual((await self.events())[-1]['type'], 'response.completed')
+        self.assertEqual((await self.events(self.turn()))[-1]['type'], 'response.completed')
         self.models = {'data': [{'id': ENDPOINT['model'], 'pad': 'x' * (2 * 1024 * 1024)}]}
         with self.assertRaises(ProviderDenied):
-            await self.events()
+            await self.events(self.turn())
 
     async def test_fragmented_tool_calls_feed_a_followup_round(self):
         self.context['tools'] = [TOOL]
@@ -178,6 +188,16 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         self.body = sse(chunk({'content': 'Done.'}), chunk(finish='stop'), chunk(usage={'prompt_tokens': 12, 'completion_tokens': 1}))
         self.assertEqual((await self.events())[-1]['type'], 'response.completed')
         self.assertEqual(self.seen[-1][2]['messages'][-2]['tool_calls'][0]['function']['name'], 'connector_mail_search')
+        # The rounds of a turn share one connection, and only the first asks for the model list. Another turn has
+        # its own connection, and the end of the turn closes it.
+        self.assertEqual([path for path, _, _ in self.seen], ['/v1/models'] + ['/v1/chat/completions'] * 4)
+        self.assertEqual(len(set(map(id, self.connections))), 1)
+        other = self.turn()
+        await self.events(other)
+        self.assertIsNot(self.connections[-1], self.connections[0])
+        connector = other._connector
+        self.assertTrue(await other.settle())
+        self.assertTrue(connector.closed)
 
     async def test_missing_model_auth_failure_redirect_and_incomplete_stream_fail(self):
         for status, models, outcome in [(401, {}, 'key-refused'), (403, {}, 'key-refused'),
@@ -200,7 +220,7 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         found = caught.exception.stream_break
         # The transport's first stream has no earlier one to be idle after.
         self.assertEqual({key: found[key] for key in ('error', 'reused', 'bytes', 'model', 'idle_seconds')},
-                         {'error': 'ClientPayloadError<TransferEncodingError', 'reused': False, 'bytes': 20,
+                         {'error': 'ClientPayloadError<TransferEncodingError', 'reused': True, 'bytes': 20,
                           'model': self.profile.model, 'idle_seconds': None})
         self.assertGreaterEqual(found['stream_seconds'], 0)
         self.cut = False
@@ -211,7 +231,7 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
 
     async def test_four_workers_can_send_concurrently_without_a_host_gate(self):
         self.pause = True
-        transports = [OpenAITransport(self.endpoint, self.profile) for _ in range(4)]
+        transports = [self.turn() for _ in range(4)]
         tasks = [asyncio.create_task(self.events(transport)) for transport in transports]
         try:
             async with asyncio.timeout(2):
@@ -591,7 +611,7 @@ class OpenAIAPIDialectTests(OpenAIHTTPTests):
         # A measured Chat Completions family; an unlisted model takes the Responses API.
         with patch.dict(MEMBERS['openai-api'], {'gpt-synthetic-1': 'gpt'}):
             self.profile = OpenAIProfile(self.endpoint)
-        self.transport = OpenAITransport(self.endpoint, self.profile)
+        self.transport = self.turn()
         self.transport.config['base_url'] = local  # the fake stands in for the provider
 
     async def test_wire_aliases_tools_maps_calls_back_and_sends_the_completion_bound(self):
@@ -622,7 +642,7 @@ class OpenAIAPIDialectTests(OpenAIHTTPTests):
         # and its stream gives the same closed events.
         local = self.transport.config['base_url']
         self.profile = OpenAIProfile(self.endpoint)
-        self.transport = OpenAITransport(self.endpoint, self.profile)
+        self.transport = self.turn()
         self.transport.config['base_url'] = local
         self.assertEqual((self.profile.version, self.profile.responses), ('endpoint-r1-openai-api-v1', True))
 
