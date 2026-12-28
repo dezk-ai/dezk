@@ -20,6 +20,8 @@ EFFECT_FIELDS = {
     'agent.note.read': {'action', 'schema', 'run', 'target'},
     'agent.note.write': {'action', 'schema', 'run', 'target', 'text'},
     'agent.note.import': {'action', 'schema', 'run', 'notes'},
+    'agent.memory.take': {'action', 'schema', 'run', 'ready'},
+    'agent.memory.save': {'action', 'schema', 'run', 'facts'},
     'agent.summary': {'action', 'schema', 'run', 'through', 'text'},
     'agent.plan': {'action', 'schema', 'run', 'todos'},
     'agent.goal': {'action', 'schema', 'run', 'result', 'cost'},
@@ -327,6 +329,8 @@ class TurnEffectsMixin:
         'agent.context': '_effect_context',
         'agent.append': '_effect_agent_append',
         'agent.note.import': '_effect_agent_note_import',
+        'agent.memory.take': '_effect_agent_memory_take',
+        'agent.memory.save': '_effect_agent_memory_save',
         'agent.summary': '_effect_agent_summary',
         'agent.plan': '_effect_agent_plan',
         'agent.note.read': '_effect_agent_note',
@@ -481,6 +485,15 @@ class TurnEffectsMixin:
                             and item is None)
                 return (tenant == owner['tenant'] and subject == owner['subject'] and target == subject
                         and operation == ('note-read' if action == 'agent.note.read' else 'note-write'))
+            # ADR 0317: a batch reads the member's own messages in each conversation that the host kept in the
+            # batch; the request names none. A save adds to the member's note and marks this turn.
+            if action in ('agent.memory.take', 'agent.memory.save'):
+                return (tenant == owner['tenant'] and subject == owner['subject']
+                        and ((item is None and target == subject and operation in ('note-read', 'note-write'))
+                             or (item is None and operation == 'history'
+                                 and (target == conversation or action == 'agent.memory.take'))
+                             or (action == 'agent.memory.save' and operation == 'append'
+                                 and (target, item) == (conversation, message))))
             # ADR 0290: the run stores a summary for its own conversation only.
             if action == 'agent.summary':
                 return (tenant == owner['tenant'] and subject == owner['subject'] and target == conversation
@@ -718,6 +731,40 @@ class TurnEffectsMixin:
             raise be.ProviderDenied('Conversation summary turn not found.')
         return store.store_summary(owner['subject'], conversation, request['through'], request['text'],
                                    turn=message)
+
+    def _effect_agent_memory_take(self, action, request, grant, bot, opts, store, current):
+        """ADR 0317: keep this turn's message for the next batch and give the batch when it is due: the
+        member's own words, and what the agent's note and the profile already hold."""
+        be = _be()
+        from ..memory_capture import LEARNED, own_words
+        from ..workspace_note_tools import parse_entries
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        if type(request['ready']) is not bool:
+            raise be.ProviderDenied('Invalid memory capture.')
+        if not self.captures_memory(store, owner, bot, self.stored_origin(store, owner, conversation, message)):
+            return {'batch': None}
+        messages = []
+        for source, item, moment in store.take_memory_batch(owner['subject'], bot['bot'], conversation, message,
+                                                            ready=request['ready']):
+            try:
+                turn = store.history_turn(owner['subject'], source, item, include_details=False, prior=False)
+            except be.ProviderDenied:
+                continue  # The conversation or the message was deleted or expired while it waited.
+            words = own_words(turn['text']) if turn.get('origin') is None else ''
+            if words:
+                messages.append({'date': be.time.strftime('%Y-%m-%d', be.time.gmtime(moment)), 'text': words})
+        if not messages:
+            return {'batch': None}
+        known = [entry.removeprefix(LEARNED) for scope, note in (('bot', bot['bot']), ('profile', ''))
+                 for entry in parse_entries(store.note_read(owner['subject'], scope, note))]
+        return {'batch': {'known': known, 'messages': messages}}
+
+    def _effect_agent_memory_save(self, action, request, grant, bot, opts, store, current):
+        be = _be()
+        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
+        if not self.captures_memory(store, owner, bot, self.stored_origin(store, owner, conversation, message)):
+            raise be.ProviderDenied('Memory capture denied.')
+        return {'saved': store.save_learned(owner['subject'], bot['bot'], conversation, message, request['facts'])}
 
     def _effect_agent_note(self, action, request, grant, bot, opts, store, current):
         # ADR 0243 section 5. The grant names the member and the bot, never the request.

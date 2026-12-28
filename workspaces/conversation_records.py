@@ -14,10 +14,10 @@ class ConversationNamespaceMissing(ProviderDenied):
 
 # ADR 0229 amendment of 2026-11-03: a reader sees a packed turn as the content
 # rows it replaced, with the same columns, and never the former rows its directory
-# names. The rows that stay after a pack (conversation, title, feedback, skill drafts),
+# names. The rows that stay after a pack (conversation, title, feedback, skill drafts, remembered facts),
 # and a row written to the turn after its pack, stay visible.
-KEPT_KINDS = "('conversation','title','summary','feedback','skill-draft')"
-KEPT_KIND_SET = frozenset(('conversation', 'title', 'summary', 'feedback', 'skill-draft'))
+KEPT_KINDS = "('conversation','title','summary','feedback','skill-draft','remembered')"
+KEPT_KIND_SET = frozenset(('conversation', 'title', 'summary', 'feedback', 'skill-draft', 'remembered'))
 PACKED_CONTENT = ("(SELECT c0.tenant,c0.id,c0.conversation,c0.subject,c0.message,c0.kind,c0.sequence,"
     "c0.nonce,c0.ciphertext FROM content c0 WHERE c0.kind IN " + KEPT_KINDS + " OR NOT EXISTS "
     "(SELECT 1 FROM packed_turns p0 WHERE p0.tenant=c0.tenant AND p0.subject=c0.subject "
@@ -253,6 +253,9 @@ class ConversationOperation(Enum):
         'SELECT 1 FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND conversation=%(p0)s AND subject=%(p1)s AND '
         "message=%(p2)s AND kind='compacted' AND sequence=0")
+    REMEMBERED_DELETE = (
+        'DELETE FROM content WHERE tenant=%(tenant)s AND conversation=%(p0)s AND subject=%(p1)s AND '
+        "message=%(p2)s AND kind='remembered' AND sequence=0")
     SKILL_DRAFT_ROWS_SELECT = (
         'SELECT message, sequence FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND conversation=%(p0)s AND subject=%(p1)s AND '
@@ -428,7 +431,8 @@ class ConversationOperation(Enum):
         'SELECT kind FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '
         "message=%(p2)s AND kind IN ('stopped','set_aside','working','failure','citation_details',"
-        "'next_steps','correction','compacted','context_fill','steer','clarification','work') AND sequence=0")
+        "'next_steps','correction','compacted','context_fill','steer','clarification','work','remembered') "
+        'AND sequence=0')
     HISTORY_TURN_READ_SELECT_2 = (
         'SELECT 1 FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '
@@ -539,7 +543,7 @@ class ConversationOperation(Enum):
     PACK_ROWS_SELECT = (
         'SELECT id,kind,sequence,nonce,ciphertext FROM content WHERE content.tenant=%(tenant)s AND '
         "subject=%(p0)s AND conversation=%(p1)s AND message=%(p2)s AND kind NOT IN ('conversation','title',"
-        "'summary','feedback','skill-draft') ORDER BY id")
+        "'summary','feedback','skill-draft','remembered') ORDER BY id")
     PACK_INSERT = (
         'INSERT INTO packed_turns (tenant,conversation,subject,message,finished_at,activity,packed_at,pieces,'
         'directory,frame) VALUES (%(tenant)s,%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,%(p5)s,%(p6)s,%(p7)s,%(p8)s) '

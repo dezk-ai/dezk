@@ -885,5 +885,8 @@ class TurnContextMixin:
             # the broker puts it in the runtime block and starts the turn's todo_list with it.
             **({'plan': plan} if turn.get('origin') != 'room' and (
                 plan := store.plan(owner['subject'], conversation, bot['bot'])) else {}),
+            # ADR 0317: the broker asks for a batch of the member's messages after the answer.
+            **({'memory_capture': True} if notes_imported and self.captures_memory(
+                store, owner, bot, turn.get('origin')) else {}),
         }
         return be.bounded_history_context(result, 2 if summary is not None else 0)

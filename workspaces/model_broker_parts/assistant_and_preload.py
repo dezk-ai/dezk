@@ -527,6 +527,8 @@ class AssistantAndPreloadMixin:
         self._job_deadline = context.get('job_deadline') if self._job_turn else None
         spend = context.get('job_spend') if self._job_turn else None
         self.job_spend = None if spend is None else JobSpend(spend, self.ledger, grant, self.model_rates)
+        # ADR 0317: a room turn, a delegated child and a turn that the member did not start never have it.
+        self._memory_capture = context.get('memory_capture') is True and not self._room_turn
         self._read_only_turn = isinstance(context.get('bot'), dict) and context['bot'].get('read_only') is True
         self._agent_reply_turn = isinstance(context.get('bot'), dict) and context['bot'].get('agent_reply') is True
         # ADR 0266: before the catalog, which is how a model finds this tool, and before

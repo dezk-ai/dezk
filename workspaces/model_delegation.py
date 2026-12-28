@@ -279,6 +279,7 @@ def _child_broker(parent, channel, grant, key, task, base):
     child.record_alignment = None
     child.timing = child.attachment_images = None
     child.compaction = False  # ADR 0290: a delegated child never compacts.
+    child._memory_capture = False
     child.context_preload, child.assistant, child._catalog = False, None, None
     child._initial_grant = child._initial_context = child._compacted = None
     child._turn_images = None

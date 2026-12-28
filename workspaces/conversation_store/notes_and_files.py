@@ -302,20 +302,146 @@ class NotesAndFilesMixin:
         cipher = self._note_cipher(subject, 'note-write')
         moment = _conv().time.time() if now is None else now
         with self.transaction():
-            if conversation is not None:
-                from ..workspace_note_tools import parse_entries
-                before = self._note_text(cipher, subject, scope, bot)
-                known, undated = self._note_dates(cipher, subject, scope, bot), set(parse_entries(before))
-                dates = {}
-                for entry in parse_entries(text)[:self.NOTE_DATES]:
-                    digest = self._entry_digest(entry)
-                    if digest in known:
-                        dates[digest] = known[digest]
-                    elif entry not in undated:
-                        dates[digest] = [int(moment), conversation]
-                self._note_put(cipher, subject, 'bot', self._note_dates_bot(scope, bot),
-                               json.dumps({'schema': 1, 'entries': dates}, separators=(',', ':')), moment)
-            self._note_put(cipher, subject, scope, bot, text, moment)
+            self._note_replace(cipher, subject, scope, bot, text, moment, conversation)
+
+    def _note_replace(self, cipher, subject, scope, bot, text, moment, conversation):
+        if conversation is not None:
+            from ..workspace_note_tools import parse_entries
+            before = self._note_text(cipher, subject, scope, bot)
+            known, undated = self._note_dates(cipher, subject, scope, bot), set(parse_entries(before))
+            dates = {}
+            for entry in parse_entries(text)[:self.NOTE_DATES]:
+                digest = self._entry_digest(entry)
+                if digest in known:
+                    dates[digest] = known[digest]
+                elif entry not in undated:
+                    dates[digest] = [int(moment), conversation]
+            self._note_put(cipher, subject, 'bot', self._note_dates_bot(scope, bot),
+                           json.dumps({'schema': 1, 'entries': dates}, separators=(',', ':')), moment)
+        self._note_put(cipher, subject, scope, bot, text, moment)
+
+    # ADR 0317: the member's choice that one agent saves lasting facts from their messages, and the messages
+    # that wait for the next batch, by name only. The record is a bot note of an identifier that names no agent, as
+    # the dates of a note are, so it needs no migration and is deleted with the member's notes.
+    CAPTURE_NAMESPACE = uuid.UUID('6f0c3b0e-7a53-4c57-9d5e-2f1f6d0f5a38')
+
+    def _capture_bot(self, bot):
+        identifier(bot)
+        return str(uuid.uuid5(self.CAPTURE_NAMESPACE, f'memory-capture:{bot}'))
+
+    def _capture_pending(self, cipher, subject, bot):
+        """The waiting messages, ``[[conversation, message, time]]``, or None when the member did not turn it on."""
+        text = self._note_text(cipher, subject, 'bot', self._capture_bot(bot))
+        if text is None:
+            return None
+        try:
+            value = json.loads(text)
+            if (type(value) is not dict or set(value) != {'schema', 'on', 'pending'} or value['schema'] != 1
+                    or type(value['on']) is not bool or type(value['pending']) is not list):
+                raise ValueError
+            for conversation, message, moment in value['pending']:
+                identifier(conversation), identifier(message)
+                if type(moment) is not int:
+                    raise ValueError
+        except (ValueError, TypeError):
+            raise ProviderDenied('Invalid memory capture record.') from None
+        return value['pending'] if value['on'] else None
+
+    def _capture_put(self, cipher, subject, bot, on, pending, moment):
+        self._note_put(cipher, subject, 'bot', self._capture_bot(bot), json.dumps(
+            {'schema': 1, 'on': on, 'pending': pending}, separators=(',', ':')), moment)
+
+    def memory_capture(self, subject, bot):
+        """Whether the member turned memory capture on for this agent. It is off by default."""
+        return self._capture_pending(self._note_cipher(subject, 'note-read'), subject, bot) is not None
+
+    def set_memory_capture(self, subject, bot, on):
+        """The member's own choice for their notes; a shared agent gives no choice to another member. Off drops the
+        waiting messages, so a message from before the next choice is never read."""
+        if type(on) is not bool:
+            raise ProviderDenied('Invalid memory capture choice.')
+        cipher = self._note_cipher(subject, 'note-write')
+        with self.transaction():
+            if (self._capture_pending(cipher, subject, bot) is not None) is not on:
+                self._capture_put(cipher, subject, bot, on, [], _conv().time.time())
+
+    def take_memory_batch(self, subject, bot, conversation, message, *, ready):
+        """Add this turn's message to the waiting ones, and take the batch when it is due and the caller is ``ready``.
+        A taken batch is gone, so a failed call is never repeated. Returns ``[[conversation, message, time]]``."""
+        from ..memory_capture import BATCH_MESSAGES, BATCH_SECONDS, PENDING_MESSAGES
+        identifier(conversation), identifier(message)
+        cipher, moment = self._note_cipher(subject, 'note-write'), int(_conv().time.time())
+        with self.transaction():
+            pending = self._capture_pending(cipher, subject, bot)
+            if pending is None:
+                return []
+            if message not in [item[1] for item in pending]:
+                pending = [*pending, [conversation, message, moment]][-PENDING_MESSAGES:]
+            due = ready and (len(pending) >= BATCH_MESSAGES or moment - pending[0][2] >= BATCH_SECONDS)
+            taken = pending[:BATCH_MESSAGES] if due else []
+            self._capture_put(cipher, subject, bot, True, pending[len(taken):], moment)
+        return taken
+
+    def remembered(self, cipher, subject, conversation, message):
+        """The facts that this turn saved, and the agent whose note has them."""
+        value = self.read(cipher, subject, conversation, message, 'remembered', 0)
+        if (not isinstance(value, dict) or set(value) != {'bot', 'facts'} or type(value['facts']) is not list
+                or any(type(fact) is not str for fact in value['facts'])):
+            raise ProviderDenied('Invalid remembered content.')
+        return value
+
+    def _remembers(self, subject, conversation, message):
+        return self.records.execute(Op.OBSERVE_DELIVERY_SELECT, (
+            subject, conversation, message, 'remembered', 0)).fetchone() is not None
+
+    def save_learned(self, subject, bot, conversation, message, facts):
+        """Add facts to the agent's own note under the rules of the ``memory`` tool, and keep what was added with the
+        turn for the member. Nothing is removed for room. Returns the added facts."""
+        from ..memory_capture import FACTS, LEARNED, fact_checked
+        from ..workspace_note_tools import NoteTool, parse_entries
+        try:
+            if type(facts) is not list or not 1 <= len(facts) <= FACTS:
+                raise ValueError
+            facts = [fact_checked(fact) for fact in facts]
+        except ValueError:
+            raise ProviderDenied('Invalid learned facts.') from None
+        cipher, marks = self._note_cipher(subject, 'note-write'), self.key(subject, 'append', conversation, message)
+        moment, saved = _conv().time.time(), []
+        with self.transaction():
+            if self._capture_pending(cipher, subject, bot) is None:
+                raise ProviderDenied('Memory capture is off.')
+            if self._remembers(subject, conversation, message):
+                raise ProviderDenied('This turn already saved its facts.')
+            note = [self._note_text(cipher, subject, 'bot', bot)]
+            tool = NoteTool(lambda target: note[0], lambda target, text: note.__setitem__(0, text))
+            for fact in facts:
+                known = [entry.removeprefix(LEARNED) for entry in parse_entries(note[0])]
+                if fact not in known and tool.add('memory', LEARNED + fact)['success']:
+                    saved.append(fact)
+            if saved:
+                self._note_replace(cipher, subject, 'bot', bot, note[0], moment, conversation)
+                self.write(marks, subject, conversation, message, 'remembered', 0, {'bot': bot, 'facts': saved})
+        return saved
+
+    def undo_learned(self, subject, conversation, message):
+        """The member's one step: remove what a turn saved, with its notice. An entry that changed since then stays."""
+        from ..memory_capture import LEARNED
+        from ..workspace_note_tools import ENTRY_DELIMITER, parse_entries
+        identifier(message)
+        marks, cipher = self.key(subject, 'feedback', conversation), self._note_cipher(subject, 'note-write')
+        with self.transaction():
+            if not self._remembers(subject, conversation, message):
+                raise ProviderDenied('Nothing to undo.')
+            value = self.remembered(marks, subject, conversation, message)
+            entries = parse_entries(self._note_text(cipher, subject, 'bot', value['bot']))
+            saved = {LEARNED + fact for fact in value['facts']}
+            kept = [entry for entry in entries if entry not in saved]
+            if len(kept) < len(entries):
+                self._note_replace(cipher, subject, 'bot', value['bot'], ENTRY_DELIMITER.join(kept),
+                                   _conv().time.time(), conversation)
+            self.records.execute(Op.REMEMBERED_DELETE, (conversation, subject, message))
+        removed = len(entries) - len(kept)
+        return {'removed': removed, 'changed': len(value['facts']) - removed}
 
     def member_note_read(self, subject, scope, bot=''):
         """One note of the member, authorized as a history read, for the chat notes view."""

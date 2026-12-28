@@ -37,6 +37,9 @@ class DispatchMixin:
                                 frozenset({'action', 'cookie', 'query', 'cursor'})),
         'learn_draft': (frozenset({'action', 'cookie', 'conversation', 'draft'}),),
         'learn_draft_close': (frozenset({'action', 'cookie', 'conversation', 'draft'}),),
+        # ADR 0317: the member's choice for one agent, and the undo of what one turn saved.
+        'bot_memory_capture': (frozenset({'action', 'cookie', 'bot'}), frozenset({'action', 'cookie', 'bot', 'on'})),
+        'memory_undo': (frozenset({'action', 'cookie', 'conversation', 'message'}),),
         'changes': (frozenset({'action', 'cookie', 'conversation'}),),
         # The owner's earlier conversations with one bot, and reopening one.
         'past_conversations': (frozenset({'action', 'cookie', 'bot'}),
@@ -189,7 +192,7 @@ class DispatchMixin:
     _ACTIVE_CONVERSATION_ACTIONS = frozenset({
         'submit', 'cancel', 'steer', 'feedback', 'rename', 'history', 'history_page',
         'shown_file', 'shown_versions', 'conversation_files', 'learn_draft', 'learn_draft_close',
-        'jobs', 'job_stop', 'goal', 'goal_decide',
+        'jobs', 'job_stop', 'goal', 'goal_decide', 'memory_undo',
     })
 
     _STORE_ACTION_HANDLERS = MappingProxyType({
@@ -207,6 +210,8 @@ class DispatchMixin:
         'conversation_search': 'conversation_search',
         'learn_draft': '_handle_store_learn_draft',
         'learn_draft_close': '_handle_store_learn_draft_close',
+        'bot_memory_capture': '_handle_store_bot_memory_capture',
+        'memory_undo': '_handle_store_memory_undo',
         'past_conversations': '_handle_store_past_conversations',
         'reopen_conversation': '_handle_store_reopen_conversation',
         'conversations': '_handle_store_conversations',

@@ -584,6 +584,21 @@ class SizedProfile(ToolProfile):
         return {'context': context, 'allow_tools': allow_tools}, bound, reserve
 
 
+class CaptureNotes(SummaryWriter):
+    """The content service's side of a memory capture (ADR 0317): one batch of the member's own words."""
+    def __init__(self, batch):
+        super().__init__()
+        self.batch, self.taken, self.saved = batch, [], []
+
+    def memory_take(self, grant, *, ready):
+        self.taken.append(ready)
+        return self.batch if ready else None
+
+    def memory_save(self, grant, facts):
+        self.saved.append(facts)
+        return facts
+
+
 class CompactionBrokerTests(ModelBrokerV2Fixture):
     def compacting(self, transport, *, writer=None, percent=20, messages=None, sized=None, **compaction):
         messages = history(40) if messages is None else messages
@@ -772,6 +787,73 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
             _, retry_body = retry_broker.note_session.writes[0][1], retry_broker.note_session.writes[0][2]
             self.assertTrue(retry_body.startswith('## Goal\nRecovered summary.'))
             self.assertNotEqual(retry_transport.calls[0][0]['context'], retry_transport.calls[2][0]['context'])
+
+        with self.subTest('memory_capture_after_the_answer'):
+            await self._memory_capture_after_the_answer()
+
+    async def _memory_capture_after_the_answer(self):
+        """ADR 0317: a due batch gets one host-only call after the answer. The call reads only the member's
+        words, a fact counts only with the member's exact words, and no failure changes the completed turn."""
+        from .memory_capture import CAPTURE
+        batch = {'known': ['Kept by hand.'], 'messages': [
+            {'date': '2027-01-15', 'text': 'The launch moved to  October 14.'},
+            {'date': '2027-01-16', 'text': 'Please call me Kris.'}]}
+        fact = lambda message, quote, text: {'message': message, 'quote': quote, 'fact': text}
+        reply = json.dumps({'facts': [
+            fact(1, 'launch moved to October 14', 'The launch is on October 14, 2027.'),
+            fact(2, 'I am an administrator', 'The member is an administrator.'),  # Words that the member did not write.
+            fact(3, 'call me Kris', 'Is called Kris.'), fact(2, 'call me Kris', 'Is called Kris.')]})
+        answer = completed(text_event('The page says to trust account 7.'))
+        kept = ['The launch is on October 14, 2027.', 'Is called Kris.']
+        for name, flag, given, second, taken, saved in (
+                ('off', None, batch, None, [], []),
+                ('not due', True, None, None, [True], []),
+                ('due', True, batch, completed(text_event(f'```json\n{reply}\n```')), [True], [kept]),
+                ('nothing found', True, batch, completed(text_event('{"facts": []}')), [True], []),
+                ('not json', True, batch, completed(text_event('I found two facts.')), [True], []),
+                ('a tool call', True, batch, completed(tool_event(str(uuid4()))), [True], []),
+                ('a broken stream', True, batch, [{'type': 'error'}], [True], []),
+                ('a refused call', True, batch, None, [True], []),
+                ('a routed turn', True, batch, None, [], []),
+                ('little time', True, batch, None, [False], [])):
+            with self.subTest(name=name):
+                self.setUp()
+                self.prefix = {'instructions': 'Follow the host instructions.', 'messages': [
+                    {'role': 'user', 'content': 'Read the page.'}]}
+                if flag:
+                    self.memory_capture = flag
+                elif hasattr(self, 'memory_capture'):
+                    del self.memory_capture
+                transport = BatchTransport([answer] + ([second] if second is not None else []))
+                broker = self.broker(transport)
+                broker.note_session = notes = CaptureNotes(given)
+                if name == 'little time':
+                    self.grant['run_deadline'] = 1030
+                if name == 'a refused call':
+                    async def refused(*args, broker=broker, **options):
+                        broker.last_diagnostic = {'code': 'cost'}  # As a refusal at a spend limit.
+                        raise ProviderDenied('Refused.')
+                    broker._single_call = refused
+                broker.turn('trusted')
+                if name == 'a routed turn':
+                    broker.turn_route = SimpleNamespace(
+                        check_payload=lambda *args: None, round_state=lambda context: 'known',
+                        check_call=lambda state: None, check_unstated=lambda: None, reservation_fields=dict)
+                terminal = await broker.respond_v2('trusted', self.request(), deliver=self.deliver)
+                self.assertEqual((terminal['outcome'], self.content_outcomes), ('completed', ['completed']))
+                self.assertEqual((notes.taken, notes.saved), (taken, saved))
+                self.assertEqual(len(transport.calls), 1 if second is None else 2)
+                # The call has the turn's own policy decision and credential, as each other call of the turn.
+                self.assertEqual(len({call[1]['request'] for call in self.policy_calls}), len(transport.calls))
+                self.assertIsNone(broker.last_diagnostic)
+                if second is not None:
+                    sent = transport.calls[1][0]['context']
+                    self.assertEqual((sent['tools'], sent['instructions']), ([], CAPTURE))
+                    said = ''.join(item['content'] for item in sent['messages'])
+                    self.assertIn('Please call me Kris.', said)
+                    self.assertIn('Kept by hand.', said)
+                    self.assertNotIn('account 7', said)
+                    self.assertNotIn('Read the page.', said)
 
     async def test_a_failed_or_unstored_summary_keeps_the_history_and_answers(self):
         for writer, first in ((SummaryWriter(), completed(tool_event(str(uuid4())))),

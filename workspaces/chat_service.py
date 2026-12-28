@@ -146,6 +146,9 @@ ADMISSION_CAPABILITIES = {
     'note_read': 'private_chat',
     'note_append': 'private_chat',
     'note_save': 'private_chat',
+    # ADR 0317: the member's own choice and the member's own notes, for an agent shared with them too.
+    'bot_memory_capture': 'private_chat',
+    'memory_undo': 'private_chat',
 }
 # docs/editions.md (amendment of 2026-11-26): an extension may add chat edge actions with their schema, admission
 # capability, record and handler (the ``chat_actions`` registry of ``workspaces.extensions``). The open edition has
@@ -1174,6 +1177,8 @@ _ACTION_SCHEMAS = {
     'note_read': (frozenset({'scope', 'bot'}),),
     'note_append': (frozenset({'scope', 'bot', 'text', 'date'}),),
     'note_save': (frozenset({'scope', 'bot', 'text', 'version'}),),
+    'bot_memory_capture': (frozenset({'bot'}), frozenset({'bot', 'on'})),
+    'memory_undo': (frozenset({'conversation', 'message'}),),
     'activity_state': (frozenset(), frozenset({'range'})),
     'activity_ack': (frozenset({'owner', 'bot', 'at'}),),
     'activity_stream': (frozenset(),),

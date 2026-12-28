@@ -264,6 +264,10 @@ class StoreActionsAndHistoryMixin:
         def authorize(tenant, subject, operation, conversation, message=None):
             if action == 'cancel' and operation == 'finish' and message == request['message']:
                 operation = 'history'
+            if (action in ('bot_memory_capture', 'memory_undo') and operation in ('note-read', 'note-write')
+                    and conversation == owner['subject']):
+                # ADR 0317: the member changes their own notes. Only these two actions reach a note.
+                operation = 'feedback'
             return access.authorize(tenant, subject, operation, conversation, message)
 
         store = self.open_conversation(owner['tenant'], authorize=authorize, resolve_key=access.resolve_key,
@@ -474,6 +478,24 @@ class StoreActionsAndHistoryMixin:
     def _handle_store_learn_draft_close(self, store, owner, request):
         # After the member's Save or Cancel. Closing saves nothing on the computer.
         result = store.close_skill_draft(owner['subject'], request['conversation'], request['draft'])
+        self.changed(owner, request['conversation'])
+        return result
+
+    def _handle_store_bot_memory_capture(self, store, owner, request):
+        # The member who uses the agent decides for their own notes, so the owner of a shared agent decides nothing here.
+        cs = _cs()
+        if self.bots is None:
+            raise cs.ProviderDenied('Agents unavailable.')
+        current = self.bots.current(owner, request['bot'])
+        if (self.bots.kind_of(owner, request['bot']) is not None
+                or current['tools'] is not None and 'memory' not in current['tools']):
+            raise cs.ProviderDenied('This agent keeps no memory.')
+        if 'on' in request:
+            store.set_memory_capture(owner['subject'], request['bot'], request['on'])
+        return {'id': request['bot'], 'on': store.memory_capture(owner['subject'], request['bot'])}
+
+    def _handle_store_memory_undo(self, store, owner, request):
+        result = store.undo_learned(owner['subject'], request['conversation'], request['message'])
         self.changed(owner, request['conversation'])
         return result
 

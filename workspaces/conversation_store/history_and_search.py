@@ -35,6 +35,9 @@ def _apply_turn_marks(store, cipher, subject, conversation, message, turn, chunk
     if 'compacted' in marks and include_details:
         # ADR 0290: this turn summarized the conversation's earlier messages; the member sees a notice.
         turn['compacted'] = True
+    if 'remembered' in marks and include_details:
+        # ADR 0317: what this turn saved from the member's messages; the member sees it and can undo it.
+        turn['remembered'] = store.remembered(cipher, subject, conversation, message)['facts']
     # Correction has its own round-limit contract. Other marks retain their old outcomes.
     if turn['outcome'] not in ('completed', 'unverified', 'failed'):
         marks = set()
