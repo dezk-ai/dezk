@@ -602,7 +602,8 @@ Decision 2: the content service checks the signature, over the raw body, before 
   GitHub signs no time, so its own form is not accepted.
 - The host makes the secret and shows it once. It is kept with the instruction in the content service, encrypted under the member's conversation key.
   This is the proposal for the open decision on where a source keeps its secret. The control plane and the audit records never have it.
-- An unknown, a paused and a badly signed subscription give the same 404 and do the same check. Such a request leaves no row.
+- An unknown, a paused and a badly signed subscription give the same 404 and the same text. Such a request leaves no row.
+  The time of the answer can show that a subscription is active, because only then does the host open its secret. Its identifier is random (122 bits), so nobody can find one by trying.
 - The route is `POST /chat/hooks/<id>` on the chat edge that exists. There is no new listener.
   It needs no sign-in: the signature is its only credential. The edge bounds the body (32 KiB), the time to read it, the rate of a client address and the requests at one time.
 
