@@ -1,5 +1,5 @@
 /* Room conversation timeline: day dividers, posts, answer cards, pending indicators, and action cards. */
-import {memo, useMemo, type ReactNode, type RefObject} from 'react';
+import {memo, useMemo, type ReactNode, type RefObject, type UIEventHandler} from 'react';
 import {assistantPanel} from '../assistant-about';
 import {useAccents} from '../bot-accents';
 import {BotIcon} from '../bot-icon';
@@ -26,6 +26,7 @@ export type RoomTimelineProps = {
   more: string | null;
   handoff: string | null;
   endRef: RefObject<HTMLDivElement | null>;
+  onScroll: UIEventHandler<HTMLElement>;
   onSetMore: (id: string | null) => void;
   onSetHandoff: (id: string | null) => void;
   onAskAgain: (bot: ThreadBot, question: Post) => void;
@@ -37,7 +38,7 @@ export type RoomTimelineProps = {
 
 export const RoomTimeline = memo(function RoomTimeline({
   room, data, csrf, token, chatToken, thread, state, bots, invitations, me, more, handoff,
-  endRef, onSetMore, onSetHandoff, onAskAgain, onHandoff, onSetStatus, onDone, onError,
+  endRef, onScroll, onSetMore, onSetHandoff, onAskAgain, onHandoff, onSetStatus, onDone, onError,
 }: RoomTimelineProps) {
   const accent = useAccents();
   const roomBotById = useMemo(() => new Map(room.bots.map(item => [item.id, item])), [room.bots]);
@@ -170,7 +171,7 @@ export const RoomTimeline = memo(function RoomTimeline({
     day = next; return <p key={'day-' + created} className="room-day muted small" role="separator">{next}</p>; };
   const solo = room.members.length <= 1 && room.bots.length === 0;
 
-  return <section id="room-history" className="thread room-thread" aria-label={`Room ${room.name}`}>
+  return <section id="room-history" className="thread room-thread" onScroll={onScroll} aria-label={`Room ${room.name}`}>
     {solo && !thread?.posts.length && !thread?.pending.length ? <div className="room-empty room-solo-empty">
       <h3>This room is empty</h3>
       <button type="button" className="secondary" onClick={event => window.dispatchEvent(new CustomEvent('platform:room-settings', {detail: {opener: event.currentTarget}}))}>Add agents or people</button>

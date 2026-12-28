@@ -1,5 +1,5 @@
 /* Active room conversation view: coordinates chat token, SSE stream, post sending, timeline, and composer. */
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent} from 'react';
 import {post, type ClientError} from '../client';
 import {RegionBoundary} from '../region-boundary';
 import {reportRoomFolder} from '../room-file-pane';
@@ -39,7 +39,24 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
     setQuote(null); setHandoff(null); setMore(null); setBusy(false); setError('');
   }, [room.id]);
 
-  useEffect(() => { end.current?.scrollIntoView({block: 'end'}); }, [room.id, thread?.posts.length, thread?.pending.length]);
+  // As in the chat, the view follows new posts only while the reader is within 64 px of the end.
+  const following = useRef(true), [unseen, setUnseen] = useState(false);
+  const toEnd = useCallback(() => { following.current = true; setUnseen(false); end.current?.scrollIntoView({block: 'end'}); }, []);
+  const onScroll = useCallback((event: UIEvent<HTMLElement>) => {
+    const {scrollHeight, clientHeight, scrollTop} = event.currentTarget;
+    following.current = scrollHeight - clientHeight - scrollTop <= 64;
+    if (following.current) setUnseen(false);
+  }, []);
+  // The count of posts stays the same in a long room, because one read holds only the newest ones.
+  const newest = thread?.posts.at(-1)?.sequence ?? -1, lastNewest = useRef(newest);
+  useLayoutEffect(() => { following.current = true; setUnseen(false); }, [room.id]);
+  useLayoutEffect(() => {
+    if (following.current) toEnd();
+    // A refused post takes its placeholder away; that is not a new message.
+    else if (newest > lastNewest.current) setUnseen(true);
+    lastNewest.current = newest;
+  }, [room.id, newest]);
+  useLayoutEffect(() => { if (following.current) toEnd(); }, [thread?.posts.length, thread?.pending.length]);
   // The extension's state reads again when an answer arrives or a turn ends.
   const settled = thread ? `${thread.posts.filter(item => item.author_kind !== 'member').length}:${thread.pending.length}` : '';
   const header = roomHeader();
@@ -89,6 +106,7 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
     setBusy(true); setError('');
     composerRef.current?.setDraft('');
     setQuote(null);
+    following.current = true;
     setThread(current => {
       if (!current) return current;
       const nextSeq = current.posts.reduce((m, p) => Math.max(m, p.sequence || 0), 0) + 1;
@@ -134,9 +152,10 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
 
   return <>
     <RegionBoundary name="This conversation" className="thread" resetKey={room.id}><RoomTimeline room={room} data={data} csrf={csrf} token={token} chatToken={chat.token} thread={thread} state={state}
-      bots={bots} invitations={invitations} me={me} more={more} handoff={handoff} endRef={end}
+      bots={bots} invitations={invitations} me={me} more={more} handoff={handoff} endRef={end} onScroll={onScroll}
       onSetMore={setMore} onSetHandoff={setHandoff} onAskAgain={askAgain} onHandoff={handleHandoff}
       onSetStatus={setStatus} onDone={onDone} onError={onError}/></RegionBoundary>
+    <div className="room-latest" aria-live="polite">{unseen && <button className="secondary small-button" type="button" onClick={toEnd}>New messages</button>}</div>
     {/* A press on a control keeps the text box's focus, so a phone keeps its keyboard and the bottom tabs stay hidden. */}
     <RoomComposer ref={composerRef} room={room} token={token} state={state} bots={bots} targets={targets} limit={limit}
       busy={busy} error={error} quote={quote} checklist={checklist} remembered={remembered}
