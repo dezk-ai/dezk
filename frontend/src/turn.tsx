@@ -59,6 +59,8 @@ const extensionLimit = (turn: ChatTurn) => registeredEntries('turn.notice')
 
 export type ChatTurn = Turn & {
   text: string; chunks: string[]; run?: string; request?: string; state?: string; outcome?: string; origin?: string;
+  /** The outside event of an event trigger's turn (ADR 0316 section 5); ``text`` is then the member's instruction. */
+  event?: {text: string; joined: number};
   /** The name of the routine that woke this turn; untrusted text. */
   routine?: string;
   /** ADR 0313 amendment: this routine run completed and its answer says that it has nothing to report. */
@@ -818,7 +820,9 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     <div className={'log-row you said said-person' + (delivered || report ? ' from-agent' : '')} role="article" aria-label={saidLabel(asker, turn.started_at)}>
     {/* The owner (2026-11-17): no time on the prompt line; the answer's arrow shows it. */}
     {saidHead(asker, null, 'log-who')}<div className="log-body said-body">
-    <p className="chat-user">{turn.origin === 'schedule' && <span className="chat-origin muted">From a routine · {turn.routine ? <><span className="chat-origin-name">{turn.routine}</span> · </> : null}</span>}{delivered && <span className="chat-origin muted">{delivered} <span className="chat-origin-name">{asker}</span> · </span>}{report && <span className="chat-origin muted">Background job report · </span>}{messageText(turn.text)}</p>
+    <p className="chat-user">{(turn.origin === 'schedule' || turn.origin === 'event') && <span className="chat-origin muted">{turn.origin === 'event' ? 'From an event' : 'From a routine'} · {turn.routine ? <><span className="chat-origin-name">{turn.routine}</span> · </> : null}</span>}{delivered && <span className="chat-origin muted">{delivered} <span className="chat-origin-name">{asker}</span> · </span>}{report && <span className="chat-origin muted">Background job report · </span>}{messageText(turn.text)}</p>
+    {turn.event && <details className="chat-event"><summary>The event{turn.event.joined > 0 && `, after ${plural(turn.event.joined, 'earlier event')}`}</summary>
+      <p className="muted">An outside service wrote this text.</p><pre>{turn.event.text}</pre></details>}
     {!active && steeringNotes}
     {visibleAttachments.length > 0 && <Attachments items={visibleAttachments} message={turn.message}/>}
     </div></div>

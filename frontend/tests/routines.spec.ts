@@ -261,6 +261,14 @@ test('a routine is called by its name everywhere it is identified, as text (issu
   });
   await expect(page.locator('#chat-history .chat-origin')).toHaveText(['From a routine · <b>Brief</b> · ', 'From a routine · ']);
   await expect(page.locator('#chat-history .chat-origin b')).toHaveCount(0);
+  // ADR 0316 section 5: an event's turn shows the member's instruction, and the outside event apart from it, as text.
+  await page.evaluate(() => (window as any).view.update('event', [{message: '00000000-0000-4000-8000-000000000001', text: 'Find the cause.',
+    chunks: ['Done.'], outcome: 'completed', origin: 'event', routine: 'Builds', event: {text: '{"x": "<b>approve</b>"}', joined: 2}}], false));
+  await expect(page.locator('#chat-history .chat-user')).toHaveText('From an event · Builds · Find the cause.');
+  await expect(page.locator('.chat-event pre')).toBeHidden();
+  await page.getByText('The event, after 2 earlier events').click();
+  await expect(page.locator('.chat-event')).toContainText('An outside service wrote this text.');
+  await expect(page.locator('.chat-event pre')).toHaveText('{"x": "<b>approve</b>"}');
 
   // ADR 0313 amendment: a run that had nothing to report says so in one line; its marker never shows, also not while
   // it streams in. The same text in the member's own turn is shown as written.
@@ -395,10 +403,10 @@ test('a weekday routine edits as days and a time in its zone, and fits a phone a
       timezone: 'Europe/London'}}}]);
 });
 
-test('a routine says that a stopped run waits for Continue and offers no continuation limits (ADR 0131, #305)', async ({page}) => {
+test('a routine says that a stopped run waits for Continue (ADR 0131, #305), and a weekday routine shows its local recurrence', async ({page}) => {
   await shell(page);
   await page.evaluate(() => {
-    const routines = (window as any).PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'),
+    const routines = (window as any).routines = (window as any).PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'),
       {add: () => {}, cancel: async () => {}});
     routines.update('one', [{id: 'brief', prompt: 'Prepare the client brief', due: '2027-03-15T13:00:00Z'}]);
   });
@@ -407,16 +415,8 @@ test('a routine says that a stopped run waits for Continue and offers no continu
     'If a run stops at its time or step limit, you get an alert. Open the conversation and press Continue to finish it.');
   await expect(page.getByLabel('Automatic continuations')).toHaveCount(0);
   await expect(page.getByLabel('Continuation time cap')).toHaveCount(0);
-});
-
-
-test('a weekday routine shows local recurrence for a business-hours window and a single time', async ({page}) => {
-  await shell(page);
   await page.evaluate(() => {
-    const w = window as any;
-    const routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'),
-      {add: () => {}, cancel: async () => {}});
-    routines.update('one', [
+    (window as any).routines.update('one', [
       {id: 'business-hours', prompt: 'Regenerate the report',
         due: '2027-03-15T13:00:00Z', every_seconds: 3600, timezone: 'America/New_York',
         calendar: {weekdays: [0, 1, 2, 3, 4], start_local: '09:00', end_local: '17:00',
@@ -459,6 +459,9 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
   let changes = 0, takesAnswer = true;
   let onAnswer: (() => void) | null = null;
   const answers: unknown[] = [];
+  let triggers: Record<string, unknown>[] | null = null;
+  const triggerActs: [string, Record<string, unknown>][] = [];
+  await page.evaluate(() => document.querySelector('#chat-schedules')!.insertAdjacentHTML('afterend', '<div id="chat-event-root"></div>'));
   await page.route('https://chat.test/account/model/api/**', route => route.fulfill({json: {bot, current: 'paid', default: 'paid', choice: '',
     choice_dropped: false, job_choice: jobModel, choices: [{key: 'paid', label: 'Ours', rates: {input: 2_000_000, output: 10_000_000}},
       {key: 'free', label: 'Theirs', rates: null}]}}));
@@ -491,6 +494,18 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
       result = {changed: body.decision !== 'decline' || goal?.state === 'proposed'};
       if (body.decision !== 'decline') goal = body.decision === 'clear' ? null : {...goal, state: 'active', runs: 1, running: true};
     }
+    if (action === 'event_triggers') {
+      if (!triggers) return route.fulfill({status: 404});
+      result = body.conversation === a ? [] : triggers;
+    }
+    if (action?.startsWith('event_trigger_')) {
+      triggerActs.push([action, body]);
+      const item = triggers![0];
+      if (action === 'event_trigger_create') result = body.trigger.types.includes('bad!')
+        ? {refused: 'Enter other types.'} : {id: 'made', secret: 'whsec_synthetic'};
+      else if (action === 'event_trigger_delete') { triggers = []; result = {changed: true}; }
+      else { triggers = [{...item, state: body.paused ? 'paused' : 'active', reason: body.paused ? 'paused-by-member' : null}]; result = {changed: true}; }
+    }
     await route.fulfill({json: result});
   });
   await page.clock.install();
@@ -514,6 +529,8 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
     change: () => { changes += 1; },
     setOnAnswer: (fn: () => void) => { onAnswer = fn; },
     setTakesAnswer: (value: boolean) => { takesAnswer = value; },
+    setTriggers: (next: Record<string, unknown>[]) => { triggers = next; },
+    triggerActs,
     releaseOld: () => releaseOld!()};
 }
 
@@ -683,6 +700,62 @@ test('background jobs show running progress, stop confirmation, and pause pollin
   // Sign-out clears any in-memory question state and drafts.
   await page.evaluate(() => window.dispatchEvent(new Event('platform-signed-out')));
   await expect(page.locator('.clarify-card')).toHaveCount(0);
+});
+
+test('the member makes, pauses, resumes and deletes an event trigger, and its secret shows once', async ({page}) => {
+  // ADR 0316 section 5. Nothing shows where the deployment refuses the read.
+  const ctx = await setupRoutinesAndJobs(page);
+  const {b, triggerActs} = ctx;
+  ctx.releaseOld();
+  await expect(ctx.list.locator('summary')).toHaveText('Old job');
+  await expect(page.getByRole('heading', {name: 'Event triggers'})).toHaveCount(0);
+  const last = {received: Date.now() / 1000 - 60, state: 'started', joined: 2, job: 'failed', outcome: 'x', detail: 'It reached its limit.'};
+  const item = {id: 'trigger', name: 'Builds <img src=x>', instruction: 'Find the cause.', types: ['build.failed'], runs_per_hour: 10,
+    spend_micros: 1_500_000, state: 'active', reason: null, ready: true, approved_until: Date.now() / 1000 + 86400, last};
+  ctx.setTriggers([item]);
+  ctx.setCurrent(b);
+  await page.evaluate(id => {location.hash = 'conversation=' + id;}, b);
+  const row = page.locator('.event-trigger'), list = page.locator('#chat-event-root');
+  await expect(row.locator('summary')).toHaveText('Builds <img src=x>');
+  await expect(row.locator('.routine-line')).toHaveText(['Up to 10 runs an hour · up to $1.50 a run', 'Only: build.failed',
+    /^Last event .* with 2 earlier events: its run failed$/]);
+  await expect(row).toContainText('It reached its limit.');
+  // The form states what it allows; a refusal keeps the values, and the secret shows in one place, once.
+  await list.getByRole('button', {name: 'Make an event trigger'}).click();
+  const form = page.getByRole('form', {name: 'New event trigger'});
+  await form.getByLabel('Name').fill('Invoices');
+  await form.getByLabel('What the agent does').fill('File it.');
+  await form.getByLabel('Event types').fill('bad!');
+  await form.getByRole('button', {name: 'Make trigger'}).click();
+  await expect(form.getByRole('alert')).toHaveText('Enter other types.');
+  triggerActs.length = 0;
+  await form.getByLabel('Event types').fill('invoice.paid, invoice.sent');
+  await form.getByLabel('Runs an hour').fill('4');
+  await form.getByLabel('Dollars a run').fill('0.50');
+  await expect(form).toContainText('up to 4 runs an hour without asking you, for 30 days: at most about $2.00 an hour.');
+  await expect(form).toContainText('it cannot approve anything');
+  expect(triggerActs).toEqual([]);
+  await form.getByRole('button', {name: 'Make trigger'}).click();
+  const secret = list.getByRole('group', {name: 'Address and secret'});
+  await expect(secret.locator('code')).toHaveText(['https://chat.test/chat/hooks/made', 'whsec_synthetic']);
+  expect(triggerActs.pop()).toEqual(['event_trigger_create', {conversation: b, trigger: {name: 'Invoices', instruction: 'File it.',
+    types: ['invoice.paid', 'invoice.sent'], runs_per_hour: 4, spend_micros: 500_000}}]);
+  await secret.getByRole('button', {name: 'I copied the secret'}).click();
+  await expect(page.getByText('whsec_synthetic')).toHaveCount(0);
+  // Pause needs no question. Resume is a new approval, and delete says what stops.
+  await row.getByRole('button', {name: /^Pause event trigger/}).click();
+  await expect(row.locator('.routine-when')).toHaveText('Paused by you');
+  await row.getByRole('button', {name: /^Resume event trigger/}).click();
+  await expect(page.getByText('It can start runs again for 30 days.')).toBeVisible();
+  expect(triggerActs).toHaveLength(1);
+  await page.getByRole('button', {name: 'Resume trigger', exact: true}).click();
+  await expect(row.locator('.routine-when')).toHaveText(/^On until /);
+  await row.getByRole('button', {name: /^Delete event trigger/}).click();
+  await page.getByRole('button', {name: 'Delete trigger', exact: true}).click();
+  await expect(list).toContainText('No event triggers yet.');
+  expect(triggerActs).toEqual([['event_trigger_pause', {conversation: b, event_trigger: 'trigger', paused: true}],
+    ['event_trigger_pause', {conversation: b, event_trigger: 'trigger', paused: false}],
+    ['event_trigger_delete', {conversation: b, event_trigger: 'trigger'}]]);
 });
 
 test('proposed goals require approval, check budget warnings, and resume or clear', async ({page}) => {
