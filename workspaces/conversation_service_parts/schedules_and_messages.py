@@ -58,7 +58,8 @@ class ScheduleAndMessageMixin:
             self.reconcile_schedules()
             return (self.schedules.standing(self.wall()) + self.schedules.agent_messages_standing(self.wall())
                     + self.schedules.agent_jobs_standing(self.wall())
-                    + self.schedules.agent_goals_standing(self.wall()))
+                    + self.schedules.agent_goals_standing(self.wall())
+                    + self.schedules.event_triggers_standing(self.wall()))
         if action == 'schedule.bind':
             if set(request) != {'action', 'schedule', 'authority_digest', 'conversation'}:
                 raise cs.ProviderDenied('Content operation denied.')
@@ -68,6 +69,8 @@ class ScheduleAndMessageMixin:
                 return self.schedules.agent_job_bind(request['schedule'], request['authority_digest'])
             if self.schedules.agent_goal_authority(request['schedule']):
                 return self.schedules.agent_goal_bind(request['schedule'], request['authority_digest'])
+            if self.schedules.event_trigger_authority(request['schedule']):
+                return self.schedules.event_trigger_bind(request['schedule'], request['authority_digest'])
             return self.schedules.bind(request['schedule'], request['authority_digest'], request['conversation'])
         if action == 'schedule.continue':
             stops = cs.schedule_stops()
@@ -478,6 +481,7 @@ class ScheduleAndMessageMixin:
         due, now = [], self.wall()
         self.remove_ended_jobs(now)
         self.advance_goals(now)
+        self.start_events(now)
         for row in self.schedules.agent_job_rows():
             run_seconds = cs.json.loads(row['limits'])['run_seconds']
             owner = {'tenant': row['tenant'], 'subject': row['subject'], 'workspace': row['workspace']}
@@ -705,7 +709,8 @@ class ScheduleAndMessageMixin:
         removal takes. A refusal leaves the job for the next pass; the host's due jobs still go out."""
         cs = _cs()
         try:
-            if row['job_turn'] is not None:
+            # The turn of an event's job is in the member's own conversation, which keeps it.
+            if row['job_turn'] is not None and row['subscription'] is None:
                 store = self.open_conversation(row['tenant'], authorize=lambda *args: False,
                                                resolve_key=lambda *args: None)
                 try:
@@ -717,9 +722,10 @@ class ScheduleAndMessageMixin:
             pass
 
     def agent_job_wake(self, job):
-        """Write a pending job's task as the first turn of its own hidden conversation, under the job's bound
-        authority, and return what the host needs to queue that turn: its owner and authority, the agent's current
-        version and the job's limits. A retry writes nothing new and gives the same answer."""
+        """Write a pending job's task as the first turn of its own hidden conversation, or an event's job (section 5)
+        as a turn of the agent's current conversation, under the job's bound authority, and return what the host
+        needs to queue that turn: its owner and authority, the agent's current version and the job's limits. A retry
+        writes nothing new and gives the same answer."""
         cs = _cs()
         row = self.schedules.agent_job(job)
         if (row is None or row['state'] != 'pending' or row['authority_digest'] is None
@@ -747,7 +753,9 @@ class ScheduleAndMessageMixin:
                 request = str(uuid.uuid5(uuid.UUID(job), 'task'))
                 # An earlier attempt that stored the turn is this wake's turn, so no attempt adds a conversation.
                 earlier = store.submitted(owner['subject'], request)
-                if earlier is None:
+                if earlier is None and row['subscription'] is not None:
+                    earlier = self.event_turn(store, owner, row, request, default)
+                elif earlier is None:
                     hidden = store.create(owner['subject'], bot=None if row['agent'] == default else row['agent'],
                                           default_bot=default, active=False)
                     earlier = (hidden, store.submit(owner['subject'], hidden, request, store.agent_job_task(row),
@@ -758,10 +766,13 @@ class ScheduleAndMessageMixin:
             row = self.schedules.agent_job(job)
             if row['job_turn'] != earlier[1]:
                 raise cs.ProviderDenied('Background job conflicts.')
+            if row['subscription'] is not None:
+                self.changed(owner, row['job_conversation'])
         self.consumer.check(content)
         return {'job': job, 'message': row['job_turn'], 'conversation': row['job_conversation'], 'owner': owner,
                 'agent': row['agent'], 'origin_conversation': row['conversation'],
-                'kind': 'background' if row['goal'] is None else 'goal',
+                'kind': ('event' if row['subscription'] is not None else
+                         'background' if row['goal'] is None else 'goal'),
                 'limits': cs.json.loads(row['limits']), 'session_digest': row['authority_digest'],
                 'created': row['created'],
                 'permission_revision': content['payload']['permission_revision'], 'bot_version': version}
