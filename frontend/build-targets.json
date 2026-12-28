@@ -5,5 +5,6 @@
   {"name": "vad", "config": "vite.workers.config.ts", "mode": "vad"},
   {"name": "main", "config": null, "mode": null},
   {"name": "security", "config": "vite.security.config.ts", "mode": null},
-  {"name": "page", "config": "vite.page.config.ts", "mode": null}
+  {"name": "page", "config": "vite.page.config.ts", "mode": "page"},
+  {"name": "desktop", "config": "vite.page.config.ts", "mode": "desktop"}
 ]

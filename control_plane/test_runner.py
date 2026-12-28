@@ -273,7 +273,7 @@ def memory_temp_root(root=MEMORY_ROOT, free_bytes=MEMORY_FREE_BYTES):
 
 
 FRONTEND_INCLUDES = ('tenancy/templates/tenancy/chat_assets.html', 'tenancy/templates/tenancy/security_assets.html',
-                     'tenancy/templates/tenancy/page_runtime.html', 'tenancy/templates/tenancy/page_frame_assets.html')
+                     'tenancy/templates/tenancy/page_frame_assets.html', 'tenancy/templates/tenancy/desktop_frame.html')
 FRONTEND_STATIC = 'tenancy/static'
 # ADR 0224: the build also stages the page compiler for the model worker.
 PAGE_COMPILER_MANIFEST = '.artifacts/page-compiler/manifest.json'

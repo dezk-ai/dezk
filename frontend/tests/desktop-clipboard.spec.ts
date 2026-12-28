@@ -46,10 +46,8 @@ async function openDesktop(page: Page) {
   });
   await page.route('https://clipboard.test/**', route => {
     const path = new URL(route.request().url()).pathname;
-    if (path.startsWith('/desktop/vendor/')) return route.fulfill({contentType: 'text/javascript', body:
-      readFileSync(resolve(root, '.artifacts/desktop-client/noVNC-1.7.0', path.slice('/desktop/vendor/'.length)))});
     if (path === '/desktop/frame/') return route.fulfill({contentType: 'text/html', body:
-      '<link rel="stylesheet" href="/desktop.css"><div id="screen"></div><script type="module" src="/desktop.js"></script>'});
+      '<link rel="stylesheet" href="/desktop.css"><div id="screen"></div><script src="/chat-assets/desktop/frame.js"></script>'});
     if (path.endsWith('.js') || path.endsWith('.css')) return route.fulfill({contentType:
       path.endsWith('.js') ? 'text/javascript' : 'text/css', body: asset(path.slice(1))});
     if (path === '/desktop/authorize') return route.fulfill({json: {csrf: 'desktop-csrf'}});

@@ -68,17 +68,17 @@ PERMISSIONS_POLICY = ('microphone=(self), camera=(), display-capture=(), geoloca
                       'serial=(), hid=(), midi=(), accelerometer=(), gyroscope=(), magnetometer=()')
 
 # The opaque-origin frames (/desktop/frame/, /pages/frame/, /files/run-frame/) load some public assets from this
-# site. A module script, and each module that it imports, loads with CORS, so it needs Access-Control-Allow-Origin.
-# A stylesheet and a classic script load without CORS, so they need only Cross-Origin-Resource-Policy: cross-origin.
+# site: only stylesheets and classic scripts. Those load without CORS, so they need Cross-Origin-Resource-Policy:
+# cross-origin and no Access-Control-Allow-Origin. A module script would need that header; no frame has one, so no
+# asset of this site is readable from another origin.
 # The frames load no other type: their policies allow only data: and blob: images and fonts.
 # Each name is a logical asset name: the path under /static/ or under /web-assets/<release>/.
 # The frame templates name these assets (tenancy/templates/tenancy/desktop_frame.html, html_frame.html, and the
-# generated page_runtime.html and page_frame_assets.html); tenancy.test_bootstrap checks that each one is here.
-# The page runtime build (frontend/vite.page.config.ts) writes only the page frame's modules, with content-hashed
-# names, to its own folder, so the folder names them. /desktop/vendor/ holds only the noVNC modules of desktop.js.
-FRAME_MODULES = frozenset({'tenancy/desktop.js'})
-FRAME_MODULE_FOLDERS = ('tenancy/chat-assets/page/', 'desktop/vendor/')
-FRAME_NO_CORS = frozenset({'tenancy/desktop.css', 'tenancy/html-frame.js'})
+# generated page_frame_assets.html); tenancy.test_bootstrap checks that each one is here.
+# The frame builds (frontend/vite.page.config.ts) write only frame assets to their own folders, so the folder names
+# them.
+FRAME_ASSETS = frozenset({'tenancy/desktop.css', 'tenancy/html-frame.js'})
+FRAME_ASSET_FOLDERS = ('tenancy/chat-assets/page/', 'tenancy/chat-assets/desktop/')
 SCRIPT_TYPES = frozenset({'text/javascript', 'application/javascript'})
 STYLE_TYPES = frozenset({'text/css'})
 _ASSET_PATH = re.compile(r'/(?:static|web-assets/[^/]+)/(.+)\Z')
@@ -91,20 +91,16 @@ def asset_name(path):
 
 
 def asset_sharing(status, content_type, name):
-    """The cross-origin headers of a public asset answer. A 200 or 304 module script of an opaque-origin frame gets
-    CORS; a 200 or 304 stylesheet or classic script of such a frame gets a cross-origin resource policy. Every other
-    answer (another script, another type, an error or a directory listing) is this site's only."""
+    """The cross-origin headers of a public asset answer. A 200 or 304 stylesheet or script of an opaque-origin
+    frame gets a cross-origin resource policy. Every other answer (another script, another type, an error or a
+    directory listing) is this site's only. No answer gets a CORS header."""
     media = (content_type or '').split(';')[0].strip().lower()
     name = name or ''
-    if status not in (200, 304):
-        return {'Cross-Origin-Resource-Policy': 'same-origin'}
-    script = media in SCRIPT_TYPES or (status == 304 and not media and name.endswith(('.js', '.mjs')))
+    script = media in SCRIPT_TYPES or (status == 304 and not media and name.endswith('.js'))
     style = media in STYLE_TYPES or (status == 304 and not media and name.endswith('.css'))
-    if script and (name in FRAME_MODULES or name.startswith(FRAME_MODULE_FOLDERS)):
-        return {'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin'}
-    if name in FRAME_NO_CORS or (style and name.startswith(FRAME_MODULE_FOLDERS)):
-        return {'Cross-Origin-Resource-Policy': 'cross-origin'}
-    return {'Cross-Origin-Resource-Policy': 'same-origin'}
+    shared = status in (200, 304) and (script or style) and (
+        name in FRAME_ASSETS or name.startswith(FRAME_ASSET_FOLDERS))
+    return {'Cross-Origin-Resource-Policy': 'cross-origin' if shared else 'same-origin'}
 
 
 class ContentSecurityMiddleware:

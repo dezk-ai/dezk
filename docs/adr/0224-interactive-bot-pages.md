@@ -428,3 +428,20 @@ The address can hold page data, as the navigation residual of this record says.
 The member sees the whole address before it leaves.
 The member's press is an application guard, not a platform boundary.
 This section does not change the frame sandbox, the content security policy or the navigation containment.
+
+## Amendment — 2026-12-28: the page frame loads no module script from the platform
+
+A module script of an opaque-origin frame loads with CORS.
+It thus needs an `Access-Control-Allow-Origin` header on a public asset, and a security scan reports that header.
+The frame now loads one classic script and one stylesheet, which load without CORS.
+No public asset of the platform sends a CORS header.
+
+This changes one rule of "The page runs in an opaque-origin frame".
+The frame has no import map.
+Its script holds React and `page-kit`, and it gives them to the page from `blob:` URLs of the frame's own origin.
+The import names `react`, `react/jsx-runtime` and `page-kit` stay the same, so a compiled page does not change.
+The content security policy is the one that this record states; the hash of the import map is gone from it.
+
+The desktop frame changes in the same way.
+The frontend build puts its script and noVNC into one classic script.
+This amendment does not change the answers of published apps, which have their own rules.

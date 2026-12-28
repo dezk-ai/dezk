@@ -1,7 +1,4 @@
 """Opaque-origin desktop, page, and HTML sandbox frame views."""
-import base64
-import hashlib
-import json
 from django.http import Http404
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
@@ -34,24 +31,19 @@ def page_frame(request):
 
     Public code only: the chat page sends the compiled module and its data in
     one message after the frame says it is ready. The sandbox gives the frame an
-    opaque origin, with no cookie, storage or network. The import map that
-    names the runtime is the one inline script, allowed by its hash. The
-    frontend build writes it (page_runtime.html) with literal static tags."""
+    opaque origin, with no cookie, storage or network. Its one script is a
+    classic script, which needs no CORS header; the script gives the page its
+    runtime from blob: addresses. The frontend build writes the include that
+    names the script (page_frame_assets.html)."""
     from django.template import TemplateDoesNotExist
-    from django.template.loader import render_to_string
     try:
-        importmap = render_to_string('tenancy/page_runtime.html').strip()
-        names = json.loads(importmap)['imports']
-    except (TemplateDoesNotExist, ValueError, TypeError, KeyError):
+        response = render(request, 'tenancy/page_frame.html')
+    except TemplateDoesNotExist:
         raise Http404 from None
-    if set(names) != {'react', 'react/jsx-runtime', 'page-kit'} or '<' in importmap:
-        raise Http404
-    digest = base64.b64encode(hashlib.sha256(importmap.encode('utf-8')).digest()).decode('ascii')
-    response = render(request, 'tenancy/page_frame.html', {'importmap': importmap})
     scheme = 'https' if request.META.get('HTTP_X_FORWARDED_PROTO') == 'https' else request.scheme
     origin = f'{scheme}://{request.get_host()}'
     response['Content-Security-Policy'] = (
-        f"sandbox allow-scripts; default-src 'none'; script-src 'self' {origin} blob: 'sha256-{digest}'; "
+        f"sandbox allow-scripts; default-src 'none'; script-src 'self' {origin} blob:; "
         f"style-src 'self' {origin} 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; "
         "frame-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
     return response

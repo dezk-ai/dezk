@@ -5,6 +5,7 @@
   "own": ["dezk"],
   "packages": {
     "certifi": {"declared": "MPL-2.0", "reason": "File-level copyleft; used unmodified. Ship its licence and notice."},
+    "npm:@novnc/novnc": {"declared": "MPL-2.0", "reason": "File-level copyleft; frontend/vite.page.config.ts holds the one line that the build changes. Ship its licence and notice."},
     "npm:elkjs": {"declared": "EPL-2.0 OR GPL-3.0-or-later", "reason": "We take EPL-2.0, file-level copyleft; used unmodified. Ship its licence and notice."},
     "npm:khroma": {"declared": "", "reason": "The package.json has no license field; its license file is MIT (Fabio Spampinato, Andrew Maney)."},
     "pathspec": {"declared": "MPL-2.0", "reason": "File-level copyleft; used unmodified (guest Hermes runtime). Ship its licence and notice."},

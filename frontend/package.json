@@ -10,8 +10,10 @@
     "screenshots": "playwright test -c playwright.screenshots.config.ts"
   },
   "dependencies": {
+    "@novnc/novnc": "1.7.0",
     "@ricky0123/vad-web": "0.0.31",
     "@tanstack/react-virtual": "3.14.13",
+    "es-module-lexer": "3.0.6",
     "mammoth": "1.13.0",
     "mermaid": "12.3.0",
     "onnxruntime-web": "1.31.1",

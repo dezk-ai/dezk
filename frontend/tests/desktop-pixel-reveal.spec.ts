@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 const root = resolve(import.meta.dirname, '../..');
 
 const MOCK_RFB = `
-export default class RFB extends EventTarget {
+class RFB extends EventTarget {
   constructor(target, channel) {
     super();
     this.canvas = document.createElement('canvas');
@@ -40,20 +40,20 @@ async function openDesktopFrame(page: Page) {
   await page.setViewportSize({width: 800, height: 600});
   await page.route('https://pixel.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/desktop/vendor/core/rfb.js') {
-      return route.fulfill({contentType: 'text/javascript', body: MOCK_RFB});
+    if (path === '/frame.js') {
+      // The frame's source with the mock in place of its two noVNC imports.
+      const source = readFileSync(resolve(root, 'frontend/src/desktop/frame.js'), 'utf8');
+      return route.fulfill({contentType: 'text/javascript',
+        body: `(() => {const h264Checked = null;${MOCK_RFB}${source.replace(/^import .*$/gm, '')}})();`});
     }
-    if (path === '/desktop.js' || path === '/desktop.css') {
-      return route.fulfill({
-        contentType: path.endsWith('.js') ? 'text/javascript' : 'text/css',
-        body: readFileSync(resolve(root, 'tenancy/static/tenancy', path.slice(1))),
-      });
+    if (path === '/desktop.css') {
+      return route.fulfill({contentType: 'text/css', body: readFileSync(resolve(root, 'tenancy/static/tenancy/desktop.css'))});
     }
     if (path === '/frame') {
       return route.fulfill({
         contentType: 'text/html',
         headers: {'Content-Security-Policy': FRAME_CSP},
-        body: `<!doctype html><link rel="stylesheet" href="/desktop.css"><div id="screen"></div><script type="module" src="/desktop.js"></script>`,
+        body: `<!doctype html><link rel="stylesheet" href="/desktop.css"><div id="screen"></div><script src="/frame.js"></script>`,
       });
     }
     return route.fulfill({
@@ -86,7 +86,7 @@ async function openDesktopFrame(page: Page) {
   return page.frameLocator('#desktop');
 }
 
-test('desktop.js runs a one-shot pixelated reveal when live pixels arrive without adding a second canvas', async ({page}) => {
+test('the desktop frame runs a one-shot pixelated reveal when live pixels arrive without adding a second canvas', async ({page}) => {
   const errors: string[] = [];
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   page.on('pageerror', err => errors.push(err.message));
@@ -141,7 +141,7 @@ test('desktop.js runs a one-shot pixelated reveal when live pixels arrive withou
   expect(errors).toEqual([]);
 });
 
-test('desktop.js skips pixelation reveal when prefers-reduced-motion is reduce', async ({page}) => {
+test('the desktop frame skips pixelation reveal when prefers-reduced-motion is reduce', async ({page}) => {
   await page.emulateMedia({reducedMotion: 'reduce'});
   const frame = await openDesktopFrame(page);
   await page.evaluate(() => (window as any).paint());

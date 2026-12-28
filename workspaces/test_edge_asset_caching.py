@@ -131,10 +131,10 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
         for answer in (missing, echoed):
             self.assertEqual([answer.headers.get(name) for name in ('Permissions-Policy', 'Cross-Origin-Resource-Policy')],
                              [PERMISSIONS_POLICY, 'same-origin'])
-        # CASA F2 and F3: the opaque-origin frames import their 200 module scripts with CORS and load their 200
-        # stylesheets and classic script without it. Any other answer, the page's own scripts too, is this site's only.
+        # CASA F2 and F3: the opaque-origin frames load their 200 stylesheets and classic scripts without CORS. Any
+        # other answer, the page's own scripts too, is this site's only, and no answer has a CORS header.
         shared = {}
-        frame_assets = ('desktop.js', 'chat-assets/page/frame-a1.js', 'chat-assets/page/style-a1.css', 'desktop.css',
+        frame_assets = ('chat-assets/desktop/frame.js', 'chat-assets/page/frame-a1.js', 'chat-assets/page/style-a1.css', 'desktop.css',
                         'html-frame.js', 'app.js')
         for path in ('/web-assets/release-1/chat.js', '/web-assets/release-1/style.css', '/web-assets/release-1/style.png',
                      '/web-assets/release-1/gone.js', '/desktop/vendor/rfb.js', '/desktop/vendor/package.json',
@@ -147,10 +147,10 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
             '/web-assets/release-1/style.css': (200, None, 'same-origin'),
             '/web-assets/release-1/style.png': (200, None, 'same-origin'),
             '/web-assets/release-1/gone.js': (404, None, 'same-origin'),
-            '/desktop/vendor/rfb.js': (200, '*', 'cross-origin'),
+            '/desktop/vendor/rfb.js': (200, None, 'same-origin'),
             '/desktop/vendor/package.json': (200, None, 'same-origin'),
-            '/web-assets/release-1/tenancy/desktop.js': (200, '*', 'cross-origin'),
-            '/web-assets/release-1/tenancy/chat-assets/page/frame-a1.js': (200, '*', 'cross-origin'),
+            '/web-assets/release-1/tenancy/chat-assets/desktop/frame.js': (200, None, 'cross-origin'),
+            '/web-assets/release-1/tenancy/chat-assets/page/frame-a1.js': (200, None, 'cross-origin'),
             '/web-assets/release-1/tenancy/chat-assets/page/style-a1.css': (200, None, 'cross-origin'),
             '/web-assets/release-1/tenancy/desktop.css': (200, None, 'cross-origin'),
             '/web-assets/release-1/tenancy/html-frame.js': (200, None, 'cross-origin'),
@@ -223,10 +223,10 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
                           unhashed_chat.headers.get('Content-Encoding')),
                          (200, UNCACHED, 'gzip'))
         cond = {'If-None-Match': '"v1"', 'If-Modified-Since': 'Wed, 16 Dec 2026 00:00:00 GMT'}
-        mod_304 = await self.client.get('/web-assets/release-1/tenancy/desktop.js', headers=cond)
-        self.assertEqual((mod_304.status, mod_304.headers.get('Access-Control-Allow-Origin'),
-                          mod_304.headers.get('Cross-Origin-Resource-Policy'), mod_304.headers.get('Cache-Control')),
-                         (304, '*', 'cross-origin', RELEASE_ASSET_CACHE))
+        script_304 = await self.client.get('/web-assets/release-1/tenancy/chat-assets/desktop/frame.js', headers=cond)
+        self.assertEqual((script_304.status, script_304.headers.get('Access-Control-Allow-Origin'),
+                          script_304.headers.get('Cross-Origin-Resource-Policy'), script_304.headers.get('Cache-Control')),
+                         (304, None, 'cross-origin', RELEASE_ASSET_CACHE))
         css_304 = await self.client.get('/web-assets/release-1/tenancy/chat-assets/page/main.css', headers=cond)
         self.assertEqual((css_304.status, css_304.headers.get('Access-Control-Allow-Origin'),
                           css_304.headers.get('Cross-Origin-Resource-Policy')),

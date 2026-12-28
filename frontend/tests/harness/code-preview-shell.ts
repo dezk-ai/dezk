@@ -1,7 +1,6 @@
 /* docs/editions.md: the chat file cards of code-preview.spec.ts. The specs of an extension
  * package use them too, and import test and expect from this file. */
 import {type Page} from '@playwright/test';
-import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {offerSlots} from './app-shell';
@@ -50,9 +49,8 @@ export async function chatFiles(page: Page, files: File[], {width = 1280, theme 
     const local = resolve(assets, path);
     if (!local.startsWith(assets + '/')) return route.fulfill({status: 404});
     chunks.push(path);
-    // ADR 0224: the page frame has an opaque origin, so its modules need the edge's CORS answer.
-    try { return route.fulfill({contentType: path.endsWith('.css') ? 'text/css' : 'text/javascript', body: readBufferAsset(local),
-      headers: {'Access-Control-Allow-Origin': '*'}}); }
+    // As the edge does, no answer has a CORS header, so a module script of an opaque-origin frame does not load.
+    try { return route.fulfill({contentType: path.endsWith('.css') ? 'text/css' : 'text/javascript', body: readBufferAsset(local)}); }
     catch (_) { return route.fulfill({status: 404}); }
   });
   // A worker script that never arrives while stalled: the request stays open.
@@ -132,12 +130,10 @@ export async function chatFiles(page: Page, files: File[], {width = 1280, theme 
 export function pageFrame() {
   const template = (name: string) => readFileSync(resolve(root, 'tenancy/templates/tenancy', name), 'utf8')
     .replace('{% load static %}', '').replace(/\{% static '([^']+)' %\}/g, 'https://chat.test/static/$1');
-  const importmap = template('page_runtime.html').trim();
-  const body = template('page_frame.html').replace('{{ importmap|safe }}', importmap)
+  const body = template('page_frame.html')
     .replace('{% include "tenancy/page_frame_assets.html" %}', template('page_frame_assets.html'));
-  const hash = createHash('sha256').update(importmap).digest('base64');
   return {contentType: 'text/html', body, headers: {'Content-Security-Policy': `sandbox allow-scripts; default-src 'none'; `
-    + `script-src 'self' https://chat.test blob: 'sha256-${hash}'; style-src 'self' https://chat.test 'unsafe-inline'; img-src data: blob:; `
+    + `script-src 'self' https://chat.test blob:; style-src 'self' https://chat.test 'unsafe-inline'; img-src data: blob:; `
     + `font-src data:; connect-src 'none'; frame-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`}};
 }
 

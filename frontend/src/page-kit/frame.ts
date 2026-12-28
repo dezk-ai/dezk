@@ -1,13 +1,18 @@
 /* ADR 0224: the page frame's bootstrap. The frame is a fixed platform document
  * with an opaque origin and no network. It says it is ready, takes one message
  * from its parent with the compiled module, the data and the colour tokens,
- * imports the module from a blob: URL of its own origin, and renders it. It
+ * imports the module from a blob: URL of its own origin, and renders it. The
+ * bootstrap is a classic script, and the runtime that a page imports also comes
+ * from blob: URLs, so no script of this frame needs a CORS header. It
  * sends the parent only its height, a short failure message, that it tried to
  * leave, and (page-kit's Link) an address that it asks the member to open. */
 /// <reference types="vite/client" />
 import {Component, createElement, type ErrorInfo, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
-import {__PageRoot} from './index';
+import {parse} from 'es-module-lexer/minimal/js';
+import * as pageKit from './index';
+import * as react from './react';
+import * as jsxRuntime from './jsx-runtime';
 import './page-kit.css';
 
 const MESSAGE_LIMIT = 300;
@@ -48,14 +53,48 @@ function theme(tokens: unknown, scheme: unknown) {
   document.documentElement.style.colorScheme = scheme === 'light' ? 'light' : 'dark';
 }
 
+/* What a page imports, by its import name. A blob: module of each one exports the same instance to the page. */
+const RUNTIME: Record<string, Record<string, unknown>> = {'react': react, 'react/jsx-runtime': jsxRuntime, 'page-kit': pageKit};
+const SHARED = '__pageRuntime';
+Object.defineProperty(window, SHARED, {value: RUNTIME});
+const runtimeUrls = new Map<string, string>();
+
+const blobUrl = (code: string) => URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+
+function runtimeUrl(name: string) {
+  let url = runtimeUrls.get(name);
+  if (!url) {
+    const named = Object.keys(RUNTIME[name]).filter(key => key !== 'default');
+    url = blobUrl(`const runtime = window.${SHARED}[${JSON.stringify(name)}];\nexport const {${named.join(', ')}} = runtime;\n`
+      + ('default' in RUNTIME[name] ? 'export default runtime.default;\n' : ''));
+    runtimeUrls.set(name, url);
+  }
+  return url;
+}
+
+/** The module with each runtime import name replaced by its blob: address. The rest of the text stays as it is. */
+function linked(module: string) {
+  let imports;
+  // The browser reports a module that does not parse, with its own message.
+  try { [imports] = parse(module); } catch { return module; }
+  let text = '', from = 0;
+  for (const {n: name, s: start, e: end, d: dynamic} of imports) {
+    if (name === undefined || !Object.hasOwn(RUNTIME, name)) continue;
+    const url = runtimeUrl(name);
+    text += module.slice(from, start) + (dynamic > -1 ? JSON.stringify(url) : url);
+    from = end;
+  }
+  return text + module.slice(from);
+}
+
 async function start(module: string, data: unknown) {
-  const url = URL.createObjectURL(new Blob([module], {type: 'text/javascript'}));
+  const url = blobUrl(linked(module));
   let page: {default?: unknown};
   try { page = await import(/* @vite-ignore */ url); }
   finally { URL.revokeObjectURL(url); }
   if (typeof page.default !== 'function') throw new Error('The page module has no default component.');
   createRoot(document.getElementById('page')!).render(
-    createElement(Boundary, null, createElement(__PageRoot, {data}, createElement(page.default as () => ReactNode))));
+    createElement(Boundary, null, createElement(pageKit.__PageRoot, {data}, createElement(page.default as () => ReactNode))));
 }
 
 /* ADR 0224: no browser control stops a frame from navigating itself, and a
