@@ -69,12 +69,12 @@ function plainParagraphNodes(text: string): DocumentFragment {
   return fragment;
 }
 
-/** `reveal`: the built-in assistants get each reply whole, not streamed; a reply that arrived
- * while the page was open types out from its start, so it does not appear all at once. `onPaint`
- * runs after each revealed step, for a page that keeps the newest text in view. */
 /** The answer without a tool call that the model wrote as text: that call ran nothing, so the answer stops before it. */
 export const withoutWrittenCall = (text: string, asked = '') => TOOL_CALL_TAG.test(asked) ? text : text.replace(TEXT_TOOL_CALL, '');
 
+/** `reveal`: the built-in assistants get each reply whole, not streamed; a reply that arrived
+ * while the page was open types out from its start, so it does not appear all at once. `onPaint`
+ * runs after each revealed step, for a page that keeps the newest text in view. */
 export const Answer = memo(function Answer({text, unverified, live = false, evidence, sources = NO_SOURCES, message = '', offset = 0, reveal = false, asked = '', onPaint}: {text: string; unverified: boolean; live?: boolean; evidence?: CitationDetails; sources?: string[]; message?: string; offset?: number; reveal?: boolean; asked?: string; onPaint?: () => void}) {
   const ref = useRef<HTMLDivElement>(null);
   // Text already on the page when it mounts is shown at once; only what a
