@@ -492,13 +492,50 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
                 self.assertIsNone(guest_request_handler('guest.request'))
         call.assert_not_called()
 
+    async def test_an_answer_given_with_a_shown_file_ends_the_turn_without_a_model_call(self):
+        # ADR 0145 amendment of 2026-12-28. The model runs again when a file was refused, when the step did
+        # other work, when no answer came with the file, or when the member steered the turn.
+        shown = {'path': 'out/report.xlsx', 'answer': 'The report is ready.'}
+        for case, calls, outcome, model_calls in (
+                ('shown', [('file.show', shown)], 'shown', 1),
+                ('two files', [('file.show', {'path': 'out/a.csv'}), ('file.show', shown)], 'shown', 1),
+                ('refused', [('file.show', shown)], 'not-shown', 2),
+                ('other work', [('desktop.alert', {}), ('file.show', shown)], 'shown', 2),
+                ('no answer', [('file.show', {'path': 'out/report.xlsx'})], 'shown', 2),
+                ('steered', [('file.show', shown)], 'shown', 2)):
+            with self.subTest(case=case):
+                turn = self.subject_fixture()
+                tools = {name: {**turn.host_tools(lambda *_, outcome=outcome: json.dumps({'outcome': outcome}), name=name)[1][name],
+                                'execution': 'guest-called'} for name in ('file.show', 'desktop.alert')}
+                events = [tool_event(str(uuid4()), name, arguments, sequence)
+                          for sequence, (name, arguments) in enumerate(calls)]
+                transport = BatchTransport([completed(*events), completed(text_event('From the model.'))])
+                broker = turn.broker(transport, host_tools=tools)
+                first = turn.request()
+                terminal = await broker.respond_v2('trusted', first, deliver=turn.deliver)
+                self.assertEqual(terminal['outcome'], 'tool_results_required')
+                for event in events:
+                    broker.call_tool('trusted', {
+                        'operation': 'tool.call', 'schema': 1, 'request': first['request'], 'round': 1,
+                        'call_id': event['item']['call_id'], 'name': event['item']['name'],
+                        'arguments': event['item']['arguments']})
+                if case == 'steered':
+                    turn.steering = [{'text': 'Add a chart.'}]
+                last = await broker.respond_v2('trusted', turn.request(2), deliver=turn.deliver)
+                self.assertEqual((last['outcome'], len(transport.calls)), ('completed', model_calls))
+                self.assertEqual(turn.records[-1]['record'], {
+                    'type': 'message', 'role': 'assistant',
+                    'content': 'The report is ready.' if model_calls == 1 else 'From the model.'})
+                if model_calls == 1:
+                    self.assertEqual(last['usage'], {'input_tokens': 0, 'output_tokens': 0})
+
     async def test_tool_search_wrapper_resolves_to_reviewed_guest_called_host_tool(self):
         await self.check_guest_called_wrapper(array=False)
-
-    async def test_singleton_array_resolves_to_reviewed_host_call_and_exact_record(self):
-        # An MCP tool goes to the guest under its own name, also when this round's
+        # A list of one call. An MCP tool goes to the guest under its own name, also when this round's
         # proxy stubs leave it out; the event sent the wrapper, and the guest's call was refused.
-        await self.check_guest_called_wrapper(array=True, name='mcp__docs__search')
+        other = self.subject_fixture()
+        other.assert_bridge_names_preserved = self.assert_bridge_names_preserved
+        await ModelBrokerV2ToolsTests.check_guest_called_wrapper(other, array=True, name='mcp__docs__search')
 
     async def check_guest_called_wrapper(self, *, array, name='connector.mail.search'):
         call_id = str(uuid4())

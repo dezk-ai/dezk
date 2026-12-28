@@ -572,3 +572,28 @@ The content service keeps it only when `of` names a deck of the same turn that h
 The chat shows no card for it; the deck's pane shows it first.
 Without slides, for example after a render timeout, the agent still gets the earlier note to show a PDF itself, and the pane renders in the computer as before.
 A share of a deck also keeps those slides, as ADR 0280 says in its amendment of the same day.
+
+## The answer with the last file — 2026-12-28
+
+`file.show` takes an optional `answer`: the agent's final answer to the member, in Markdown.
+Before this change, an agent needed one more model call after it showed a file, only to write its last sentence, and it often used that call to check finished work again.
+When the last step only showed files, the member sees each of them, and one of the calls has an answer, the host ends the turn with that text.
+When two calls have an answer, the last one counts.
+The host does not call the model for this last round.
+The round keeps its checks, its policy decision, its audit record and its answer record, and its usage is zero tokens.
+The answer checks of ADR 0068 read the text as they read a text from the model, so a correction still starts a model round.
+
+The model runs again in each of these cases:
+
+- A file was refused, so the agent reads the reason.
+- The step also called another tool, so the agent reads its result.
+- No call has an answer.
+- The member sent a steering note.
+
+The host reads the answer from the recorded call, not from the computer.
+`FILE_SHOW_GUIDANCE` and the tool's description tell the agent about the argument.
+The guidance is not a control: an agent can omit the answer, and then the turn continues as before.
+Assistant turns and delegated subtasks do not end this way.
+This amendment does not change the bounds, the types or the content rules of `file.show`, and it needs no new computer image.
+
+Required tests: `workspaces/test_model_broker_v2_tools.py` ends a turn with the answer of a shown file and makes no model call, and calls the model in each of the cases above.

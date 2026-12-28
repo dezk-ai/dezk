@@ -366,10 +366,15 @@ FILE_SHOW_DECLARATION = {'type': 'function', 'function': {
         'Build the page from page-kit components, which follow the member\'s light or dark theme, and set no colours '
         'of your own. When the check fails, the result lists the type errors and the page-kit declarations. '
         'To change a file that you showed, edit it and show the same path again: the member sees a new version beside the chat. '
-        'Its content is not returned to you.'),
+        'Its content is not returned to you. '
+        'When this file completes the work, also give answer: the file is shown and your turn ends with that text, '
+        'with no other step.'),
     'parameters': {'type': 'object', 'properties': {
         'path': {'type': 'string', 'description': 'Workspace file path, relative to your home or absolute under it.'},
-        'title': {'type': 'string', 'description': 'Optional short caption for the member.'}},
+        'title': {'type': 'string', 'description': 'Optional short caption for the member.'},
+        'answer': {'type': 'string', 'description': (
+            'Your final answer to the member, in Markdown. Give it with the last file when the work is done and '
+            'checked. Your turn then ends, so omit it when you still have work.')}},
         'required': ['path'], 'additionalProperties': False},
 }}
 
@@ -379,8 +384,40 @@ FILE_SHOW_DECLARATION = {'type': 'function', 'function': {
 FILE_SHOW_GUIDANCE = (
     '\n\n# Showing finished files\n'
     'When you finish a file the member asked for, such as a document, chart, diagram, page or '
-    'spreadsheet, call file.show with it before you answer. A workspace path in your answer is not '
+    'spreadsheet, call file.show with it and put your final answer in its answer argument: the member '
+    'sees the file and that answer, and your turn ends. A workspace path in your answer is not '
     'enough: the member cannot open it from the chat.')
+
+
+def shown_answer(records):
+    """The final answer that the model gave with the files of its last step, or None.
+
+    The step ends the turn only when it did nothing but show files and the member sees each of them.
+    In every other case the model runs again and reads the results."""
+    if not records or records[-1]['record']['type'] != 'tool_result':
+        return None
+    step = [item for item in records if item['round'] == records[-1]['round']]
+    calls = [item['record'] for item in step if item['record']['type'] == 'tool_call']
+    results = {item['record']['tool_call_id']: item['record']['content'] for item in step
+               if item['origin'] == 'host-observed' and item['record']['type'] == 'tool_result'}
+    answer = None
+    for call in calls:
+        try:
+            shown = call['name'] == FILE_SHOW and json.loads(results[call['id']])['outcome'] == 'shown'
+        except (KeyError, TypeError, ValueError):
+            shown = False
+        if not shown:
+            return None
+        text = call['arguments'].get('answer')
+        answer = text if type(text) is str and text.strip() else answer
+    return answer
+
+
+async def shown_answer_events(text):
+    """The events of a model round that the host answers with the text of `shown_answer`: no model call, no tokens."""
+    yield {'type': 'response.output_text.delta', 'sequence_number': 0, 'delta': text}
+    yield {'type': 'response.completed', 'sequence_number': 1,
+           'response': {'usage': {'input_tokens': 0, 'output_tokens': 0}}}
 
 
 class FileShowToolExecutor:
@@ -410,10 +447,11 @@ class FileShowToolExecutor:
         call_id, arguments = call['id'], call.get('arguments')
         if call_id in self.results:
             raise ProviderDenied('Shown file already completed.')
-        if (type(arguments) is not dict or set(arguments) not in ({'path'}, {'path', 'title'})
-                or type(arguments['path']) is not str or not arguments['path']):
+        if (type(arguments) is not dict or not {'path'} <= set(arguments) <= {'path', 'title', 'answer'}
+                or type(arguments['path']) is not str or not arguments['path']
+                or type(arguments.get('answer', '')) is not str):
             return self._refuse(call_id, 'invalid-arguments',
-                                'Nothing was shown. Pass path, a workspace file, and optionally title.')
+                                'Nothing was shown. Pass path, a workspace file, and optionally title and answer.')
         try:
             display_title(arguments.get('title'), 'file')
         except ProviderDenied:

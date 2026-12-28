@@ -278,7 +278,7 @@ class FileShowTests(TestCase):
         return json.loads(self.executor.execute({}, {}, call))
 
     def test_a_workspace_file_is_kept_and_the_result_has_no_content(self):
-        result = self.stream(self.call(), b'png')
+        result = self.stream(self.call({'path': 'Desktop/chart.png', 'title': 'Q3', 'answer': 'Done.'}), b'png')
         self.assertEqual((result['outcome'], result['name']), ('shown', 'chart.png'))
         self.assertEqual(self.kept[0], ('file.begin', {'name': 'chart.png', 'title': 'Q3', 'size': 3,
                                                        'sha256': hashlib.sha256(b'png').hexdigest(),
@@ -301,6 +301,7 @@ class FileShowTests(TestCase):
         self.assertEqual(self.stream(self.call(), b'x' * (SHOWN_LIMIT + 1))['reason'], 'too-large')
         self.assertEqual(self.stream(self.call(), b'')['reason'], 'empty')
         self.assertEqual(self.stream(self.call({'source': 'a.txt'}), b'x')['reason'], 'invalid-arguments')
+        self.assertEqual(self.stream(self.call({'path': 'a.txt', 'answer': 1}), b'x')['reason'], 'invalid-arguments')
         missing = self.call({'path': '/etc/passwd'})
         self.assertEqual(self.executor.step({}, missing, 'source-error', {'reason': 'source-unavailable'}),
                          {'final': True})
