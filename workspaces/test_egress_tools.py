@@ -126,7 +126,8 @@ class EgressToolTests(TestCase):
         self.assertTrue(registry.revoke('call-1'))
         self.assertFalse(registry.verify('call-1', token))
 
-        for kwargs in ({'hold_timeout': 0}, {'max_held': 0}, {'max_held_per_call': 0}):
+        for kwargs in ({'hold_timeout': 0}, {'hold_timeout': float('nan')}, {'hold_timeout': -1},
+                       {'max_held': 0}, {'max_held_per_call': 0}):
             with self.assertRaises(ValueError):
                 EgressHoldQueue(**kwargs)
 
@@ -157,7 +158,12 @@ class EgressToolTests(TestCase):
 
         timeout_q = EgressHoldQueue(hold_timeout=0.05, max_held=1)
         self.assertFalse(timeout_q.hold('c1', 'slow.example', 443))
+        for bad_timeout in (0, -1, float('nan'), float('inf'), True):
+            with self.assertRaises(ValueError):
+                timeout_q.hold('c1', 'bad.example', 443, timeout=bad_timeout)
         self.assertEqual(timeout_q.pending(), ())
+        timeout_q.revoke_call('revoked-before-hold')
+        self.assertFalse(timeout_q.hold('revoked-before-hold', 'late.example', 443))
 
         cap_q = EgressHoldQueue(max_held=3, max_held_per_call=2)
         ev1, ev2, ev3 = threading.Event(), threading.Event(), threading.Event()
@@ -181,8 +187,10 @@ class EgressToolTests(TestCase):
         th3.join(timeout=2.0)
         self.assertTrue(results['t3'])
 
-        # GenerationAddressGateway.handle() consults token_registry & hold_queue on policy deny,
-        # never holds platform-denied flows, and rejects invalid tokens.
+        # GenerationAddressGateway.handle() consults token_registry & hold_queue only on
+        # holdable 'not-granted' denials, requires token_registry, finishes audit on on_hold
+        # errors, and re-validates policy/binding after approval.
+        finished_outcomes = []
         gw = object.__new__(GenerationAddressGateway)
         gw.context = {'owner': {'tenant': 't', 'subject': 's'}, 'generation': 1}
         gw._now = lambda: 100
@@ -191,7 +199,7 @@ class EgressToolTests(TestCase):
         gw.host_addresses = lambda: {'127.0.0.1'}
         gw.audit = type('A', (), {
             'reserve': lambda self, ctx, dec, now: 1,
-            'finish': lambda self, att, outcome, bytes_relayed: None,
+            'finish': lambda self, att, outcome, bytes_relayed: finished_outcomes.append(outcome),
         })()
         gw.observations = None
         gw.observed = None
@@ -205,12 +213,17 @@ class EgressToolTests(TestCase):
             gw.hold_queue.resolve(req.hold_id, allow=True)
         gw.hold_queue = EgressHoldQueue(on_hold=auto_allow)
         from unittest import mock
-        with mock.patch('workspaces.address_egress.decide_address', return_value={'decision': 'deny', 'reason': 'policy'}):
+        # Non-holdable deny reasons ('policy-expired', 'platform-denied') never invoke hold_queue.
+        with mock.patch('workspaces.address_egress.decide_address', return_value={'decision': 'deny', 'reason': 'policy-expired'}):
+            self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token=valid_tok),
+                             {'outcome': 'denied', 'bytes': 0})
+            self.assertEqual(held_seen, [])
+        with mock.patch('workspaces.address_egress.decide_address', return_value={'decision': 'deny', 'reason': 'not-granted'}):
             # Invalid token -> denied without calling hold_queue.
             self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token='bad'),
                              {'outcome': 'denied', 'bytes': 0})
             self.assertEqual(held_seen, [])
-            # Valid token -> hold_queue approves and flow proceeds to connection_factory (connect-failed).
+            # Valid token -> hold_queue approves, post-wait recheck passes, proceeds to dial.
             self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token=valid_tok),
                              {'outcome': 'connect-failed', 'bytes': 0})
             self.assertEqual(len(held_seen), 1)
@@ -218,6 +231,28 @@ class EgressToolTests(TestCase):
             self.assertEqual(gw.handle(None, address='127.0.0.1', port=443, call_id='call-gw', call_token=valid_tok),
                              {'outcome': 'denied', 'bytes': 0})
             self.assertEqual(len(held_seen), 1)
-        # revoke_call clears token.
+        # on_hold raising fails closed AND finishes the audit attempt.
+        def boom(_req):
+            raise RuntimeError('notify down')
+        gw.hold_queue = EgressHoldQueue(on_hold=boom)
+        before_audit = len(finished_outcomes)
+        with mock.patch('workspaces.address_egress.decide_address', return_value={'decision': 'deny', 'reason': 'not-granted'}):
+            self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token=valid_tok),
+                             {'outcome': 'denied', 'bytes': 0})
+        self.assertEqual(finished_outcomes[before_audit:], ['denied'])
+        # Post-approval recheck denies if policy became 'policy-expired' while waiting.
+        gw.hold_queue = EgressHoldQueue(on_hold=auto_allow)
+        with mock.patch('workspaces.address_egress.decide_address', side_effect=[
+            {'decision': 'deny', 'reason': 'not-granted'},
+            {'decision': 'deny', 'reason': 'policy-expired'},
+        ]):
+            self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token=valid_tok),
+                             {'outcome': 'denied', 'bytes': 0})
+        # revoke_call clears token and blocks future holds for that call_id.
         gw.revoke_call('call-gw')
         self.assertFalse(gw.token_registry.verify('call-gw', valid_tok))
+        self.assertFalse(gw.hold_queue.hold('call-gw', '93.184.216.34', 443))
+        # hold_queue without token_registry is rejected in __init__.
+        from .address_egress import AddressEgressError
+        with self.assertRaises(AddressEgressError):
+            GenerationAddressGateway({'schema': 1}, hold_queue=EgressHoldQueue())

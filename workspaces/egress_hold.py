@@ -8,6 +8,7 @@ down unrelated calls.
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import hmac
+import math
 import secrets
 import threading
 import time
@@ -80,8 +81,8 @@ class EgressHoldQueue:
         max_held_per_call: int = _DEFAULT_MAX_HELD_PER_CALL,
         on_hold: Callable[[_HeldRequest], None] | None = None,
     ):
-        if hold_timeout <= 0:
-            raise ValueError(f'hold_timeout must be > 0, got {hold_timeout!r}')
+        if not isinstance(hold_timeout, (int, float)) or isinstance(hold_timeout, bool) or not math.isfinite(hold_timeout) or hold_timeout <= 0:
+            raise ValueError(f'hold_timeout must be a finite number > 0, got {hold_timeout!r}')
         if max_held < 1:
             raise ValueError(f'max_held must be >= 1, got {max_held!r}')
         if max_held_per_call < 1:
@@ -92,6 +93,7 @@ class EgressHoldQueue:
         self.on_hold = on_hold
         self._lock = threading.Lock()
         self._pending: dict[str, _HoldSlot] = {}
+        self._revoked: set[str] = set()
 
     def pending(self, call_id: str | None = None) -> tuple[_HeldRequest, ...]:
         with self._lock:
@@ -109,7 +111,12 @@ class EgressHoldQueue:
         timeout: float | None = None,
     ) -> bool:
         effective_timeout = self.hold_timeout if timeout is None else timeout
+        if (not isinstance(effective_timeout, (int, float)) or isinstance(effective_timeout, bool)
+                or not math.isfinite(effective_timeout) or effective_timeout <= 0):
+            raise ValueError(f'timeout must be a finite number > 0, got {effective_timeout!r}')
         with self._lock:
+            if call_id in self._revoked:
+                return False
             if len(self._pending) >= self.max_held:
                 raise EgressHoldCapacityError(f'Global egress hold capacity reached ({self.max_held})')
             per_call = sum(1 for slot in self._pending.values() if slot.request.call_id == call_id)
@@ -143,6 +150,7 @@ class EgressHoldQueue:
     def revoke_call(self, call_id: str) -> int:
         cancelled = 0
         with self._lock:
+            self._revoked.add(call_id)
             for slot in list(self._pending.values()):
                 if slot.request.call_id == call_id and not slot.event.is_set():
                     slot.decision = False

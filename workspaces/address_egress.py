@@ -204,6 +204,8 @@ class GenerationAddressGateway:
                 or not callable(connection_factory) or not callable(clock)
                 or not callable(host_addresses)):
             raise AddressEgressError("Invalid direct-address gateway configuration.")
+        if hold_queue is not None and token_registry is None:
+            raise AddressEgressError("Direct-address hold queue requires a token registry.")
         self.hold_queue = hold_queue
         self.token_registry = token_registry
         self._select(records_factory, shared)
@@ -250,16 +252,15 @@ class GenerationAddressGateway:
             self.close()
             raise
 
+    HOLDABLE_DENY_REASONS = frozenset({"not-granted"})
+
     def revoke_call(self, call_id: str) -> int:
         """Revoke any per-call egress token and cancel parked holds for `call_id`."""
         if self.token_registry is not None:
             self.token_registry.revoke(call_id)
         if self.hold_queue is None:
             return 0
-        try:
-            return self.hold_queue.revoke_call(call_id)
-        except EgressHoldCapacityError:
-            return 0
+        return self.hold_queue.revoke_call(call_id)
 
     def _select(self, records_factory, shared):
         """This child's selected hostname records (issue 461); a subclass can select another source of its stores."""
@@ -329,13 +330,36 @@ class GenerationAddressGateway:
         if decision["decision"] != "allow":
             approved = False
             if (self.hold_queue is not None
-                    and decision.get("reason") != "platform-denied"
+                    and self.token_registry is not None
+                    and decision.get("reason") in self.HOLDABLE_DENY_REASONS
                     and isinstance(call_id, str) and call_id
-                    and (self.token_registry is None or self.token_registry.verify(call_id, call_token or ""))):
+                    and self.token_registry.verify(call_id, call_token or "")):
                 try:
                     approved = self.hold_queue.hold(call_id, address, port)
                 except EgressHoldCapacityError:
                     approved = False
+                except Exception:
+                    approved = False
+                if approved:
+                    # Re-check policy, binding, host addresses, and token after waiting for approval.
+                    try:
+                        now = self._now()
+                        policy = self.policies.require(self.context, now=now)
+                        binding = self.bindings.current(
+                            policy,
+                            owner=self.context["owner"],
+                            generation=self.context["generation"],
+                            now=now,
+                        )
+                        recheck = decide_address(
+                            policy, address=address, protocol="tcp", port=port, at=now)
+                        if (not self.token_registry.verify(call_id, call_token or "")
+                                or address in self.host_addresses()
+                                or (recheck["decision"] != "allow"
+                                    and recheck.get("reason") not in self.HOLDABLE_DENY_REASONS)):
+                            approved = False
+                    except Exception:
+                        approved = False
             if not approved:
                 self.audit.finish(attempt, outcome="denied", bytes_relayed=0)
                 return {"outcome": "denied", "bytes": 0}
