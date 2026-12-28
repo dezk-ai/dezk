@@ -64,11 +64,14 @@ PATH_SANITIZED_TOOLS = frozenset({'read_file', 'write_file', 'patch', 'search_fi
 _LITERAL_TRAILING_WS_RE = re.compile(r'(?:\\[nrt])+$')
 _PROC_CMD_RE = re.compile(r'(?:^|[;&|(\n])\s*(?:(?:sudo|env)\s+)*(pkill|pgrep)\b([^;&|\n)]*)')
 _PKILL_VALUE_FLAGS = frozenset({
-    '-u', '-U', '-G', '-g', '-P', '-s', '-t', '-F', '-O', '-n', '-o', '-c', '-d',
+    '-u', '-U', '-G', '-g', '-P', '-s', '-t', '-F', '-O', '-d',
     '--uid', '--euid', '--gid', '--parent', '--session', '--terminal', '--pidfile',
     '--signal', '--ns', '--nslist', '--older', '--delimiter', '--cgroup',
 })
-_PATCH_MISMATCH_MARKERS = ('not found', 'could not find', 'did not match', 'no match', 'mismatch')
+_PATCH_MISMATCH_MARKERS = (
+    'old_string not found', 'string not found', 'text not found',
+    'could not find', 'did not match', 'no match', 'mismatch',
+)
 _PATCH_HINT_MAX_BYTES = 200
 
 
@@ -156,7 +159,7 @@ def _truncate_utf8(text, max_bytes):
     return raw[:max(0, max_bytes - 3)].decode('utf-8', 'ignore') + '...'
 
 
-def _enrich_patch_error(result, arguments):
+def _enrich_patch_error(result, arguments, *, base_dir=None):
     """Append nearest-match line hint, confusable detection, and stale-file nudge to patch mismatch errors."""
     if not isinstance(result, str) or not isinstance(arguments, dict):
         return result
@@ -174,15 +177,29 @@ def _enrich_patch_error(result, arguments):
     if not isinstance(error_text, str):
         return result
     lowered = error_text.lower()
-    if not any(marker in lowered for marker in _PATCH_MISMATCH_MARKERS):
+    if ('file not found' in lowered or 'no such file' in lowered
+            or not any(marker in lowered for marker in _PATCH_MISMATCH_MARKERS)):
         return result
     first_line = next((line for line in old_string.splitlines() if line.strip()), '')
     hints = []
     max_bytes = CHECKPOINT_LIMITS['max_file_size_mb'] * 1024 * 1024
     try:
-        target = Path(path_arg)
+        raw_path = Path(path_arg)
+        if raw_path.is_absolute():
+            target = raw_path
+        else:
+            root = Path(base_dir or '/run/workspace/home').resolve()
+            candidate = (root / raw_path).resolve()
+            if not candidate.is_relative_to(root):
+                return result
+            target = candidate
         info = os.stat(target)
-        if stat.S_ISREG(info.st_mode) and info.st_size <= max_bytes:
+        if not stat.S_ISREG(info.st_mode):
+            return result
+    except (OSError, ValueError):
+        return result
+    try:
+        if info.st_size <= max_bytes:
             content = target.read_text(encoding='utf-8', errors='replace')
             file_lines = content.splitlines()
             if first_line:
@@ -367,7 +384,9 @@ class HermesTools:
         else:
             result = _dispatch_call()
         if name == 'patch' and isinstance(result, str):
-            result = _enrich_patch_error(result, dispatch_args)
+            env = get_active_env(task_id)
+            base_dir = getattr(env, 'cwd', None) or '/run/workspace/home'
+            result = _enrich_patch_error(result, dispatch_args, base_dir=base_dir)
         if name == 'read_file' and isinstance(arguments, dict) and arguments.get('hashlines') is True and isinstance(result, str):
             offset = arguments.get('offset', 1)
             start_line = offset if (type(offset) is int and offset >= 1) else 1
