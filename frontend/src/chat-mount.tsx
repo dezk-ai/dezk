@@ -3,7 +3,7 @@ import {flushSync} from 'react-dom';
 import {createRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref} from 'react';
 import {useVirtualizer, observeElementRect, type Virtualizer} from '@tanstack/react-virtual';
 import {runningOf, type Turn} from './history';
-import {JobQuestionRow, questionKey, useJobQuestions, type JobQuestion} from './background-question';
+import {JobQuestionRow, publishChatQuestions, questionKey, useJobQuestions, type JobQuestion} from './background-question';
 import {TurnView, focusTurn, running, type ChatTurn, type TurnActions} from './turn';
 import {useApprovals} from './approvals';
 import {useServiceUnavailable} from './service-health';
@@ -154,6 +154,10 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
   const asked = useJobQuestions(state.conversation);
   const rows = useMemo<Row[]>(() => [...withNotices(state.turns, notices, moment),
     ...(moment === null ? asked : []).map(item => ({kind: 'question' as const, item}))], [state.turns, notices, moment, asked]);
+  useEffect(() => {
+    publishChatQuestions(state.conversation, moment === null ? asked.map(item => questionKey(item.question)) : []);
+    return () => publishChatQuestions('', []);
+  }, [state.conversation, moment, asked]);
   const key = useCallback((index: number) => { const row = rows[index]; return row.kind === 'turn' ? row.turn.message
     : row.kind === 'notice' ? 'notice-' + row.notice.id : 'question-' + questionKey(row.item.question); }, [rows]);
   // The owner (2026-10-19, phone): the start marker scrolls with the messages, so it takes no row once
@@ -307,6 +311,21 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
     catch { setError('Older messages could not be loaded. Try again.'); }
     finally { setLoading(false); }
   }
+  useEffect(() => {
+    const onFocus = (event: Event) => {
+      const target = (event as CustomEvent<string>).detail;
+      const index = rows.findIndex(row => row.kind === 'question' && questionKey(row.item.question) === target);
+      if (index < 0) return;
+      window.dispatchEvent(new CustomEvent('platform:close-drawer'));
+      virtual.scrollToIndex(index, {align: 'end'});
+      requestAnimationFrame(() => {
+        const el = scroll.current?.querySelector<HTMLElement>(`[data-question="${CSS.escape(target)}"]`);
+        el?.focus();
+      });
+    };
+    window.addEventListener('platform:focus-question', onFocus);
+    return () => window.removeEventListener('platform:focus-question', onFocus);
+  }, [rows, virtual]);
   return <>
     {approvals.summary}
     {state.hasOlder && <button type="button" className="secondary history-older" disabled={loading || offline} onClick={older}>
@@ -322,7 +341,7 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
             transform: `translateY(${item.start}px)`, paddingBottom: item.index === rows.length - 1 ? 4 : 18}}>
           {divider && <p className="chat-time-divider num"><time dateTime={divider.iso}>{divider.text}</time></p>}
           {row.kind === 'notice' ? <NoticeRow notice={row.notice}/>
-          : row.kind === 'question' ? options.actions.room && <JobQuestionRow conversation={state.conversation} item={row.item} disabled={offline} answer={options.actions.room}/>
+          : row.kind === 'question' ? options.actions.answerQuestion && <JobQuestionRow conversation={state.conversation} item={row.item} disabled={offline} answer={options.actions.answerQuestion}/>
           : past.open.has(row.turn.message) ? <PastTurn turn={row.turn as ChatTurn}/>
           : <TurnView turn={row.turn as ChatTurn} conversation={state.conversation} actions={options.actions} offline={offline} approvals={approvals.cards(row.turn.run as string | undefined, !running(row.turn as ChatTurn))} botName={state.botName} waitsBehind={!!stoppable && row.turn.state === 'queued' && row.turn.outcome === 'incomplete' && row.turn !== stoppable} isLast={moment === null && row.turn.message === state.turns.at(-1)?.message}/>}
         </div>; })}

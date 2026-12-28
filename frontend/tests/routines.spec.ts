@@ -625,7 +625,10 @@ test('background jobs show running progress, stop confirmation, and pause pollin
   await expect(row).toContainText('If you do not answer: December');
   await show(true);
   await expect(list.locator('.routine-when')).toHaveText(`Waiting for your answer until ${at}`);
-  await expect(list.locator('.clarify-card')).toContainText('Which <b>list</b>?');
+  await expect(list.locator('.clarify-card')).toHaveCount(0);
+  await expect(list.locator('.job-question-cue')).toContainText('Question waiting in chat');
+  await list.getByRole('button', {name: 'Show', exact: true}).click();
+  await expect(row).toBeFocused();
   await expect(list.getByRole('button', {name: /^Stop background job:/})).toBeVisible();
   // An answer that comes too late says so. An answer that the work takes goes to the turn that asked, and the card goes.
   await show(false);
