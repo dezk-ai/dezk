@@ -118,13 +118,10 @@ def _clear_provider_environment_unlocked():
         "SEARXNG_URL", "FIRECRAWL_API_URL", "FIRECRAWL_GATEWAY_URL", "TAVILY_BASE_URL", "PERPLEXITY_BASE_URL",
         "TOOL_GATEWAY_DOMAIN", "TOOL_GATEWAY_SCHEME", "TOOL_GATEWAY_URL", "CONNECTOR_GATEWAY_URL",
     }
-    suffixes = (
-        "_API_KEY", "_TOKEN", "_SECRET", "_KEY",
-        "_PASSWORD", "_PASSWD", "_CREDENTIAL", "_CREDENTIALS", "_AUTH", "_DSN",
-    )
-    prefixes = ("PRIVATE_KEY_",)
+    suffixes = ("_API_KEY", "_TOKEN", "_SECRET", "_KEY",
+                "_PASSWORD", "_PASSWD", "_CREDENTIAL", "_CREDENTIALS", "_AUTH", "_DSN")
     for name in tuple(os.environ):
-        if name in exact or name.endswith(suffixes) or name.startswith(prefixes):
+        if name in exact or name.endswith(suffixes) or name.startswith("PRIVATE_KEY_"):
             os.environ.pop(name, None)
     os.environ["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
     # No plugin discovery: user, project and package plugins are all writable by the workspace.
