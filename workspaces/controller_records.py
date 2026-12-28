@@ -105,7 +105,7 @@ class AdmissionOperation(Enum):
         "owner=%(p0)s AND state IN ('admitted','canceling') AND conversation IS NOT NULL) AND (job IS NULL OR "
         "((SELECT count(*) FROM jobs running WHERE running.state='running' AND running.agent=(SELECT agent FROM jobs "
         "own WHERE own.id=turns.job)) < 3 AND (SELECT own.created + (own.limits::jsonb->>'run_seconds')::float8 "
-        'FROM jobs own WHERE own.id=turns.job) > %(p1)s)) ORDER BY '
+        "FROM jobs own WHERE own.id=turns.job) + COALESCE((resume::jsonb->>'paused')::float8,0) > %(p1)s)) ORDER BY "
         "(context::jsonb ? 'background'), rowid LIMIT 1")
     CHANNEL_SELECT = (
         'WITH coexisting_bots AS (SELECT workspace,owner,generation,slot,context,turn FROM '
@@ -186,9 +186,13 @@ class AdmissionOperation(Enum):
         'WITH turns AS (SELECT id,owner,state,resume,diagnostic,job,context FROM controller_execution.turns WHERE '
         'store=%(store)s) SELECT owner, state, resume, diagnostic, job, '
         "context::jsonb ? 'background' AS background FROM turns WHERE id=%(p0)s")
-    ROUTINE_WAITS_SELECT = (
-        "SELECT count(*) FROM controller_execution.turns WHERE store=%(store)s AND owner=%(p0)s AND state='queued' "
-        "AND job IS NULL AND (resume::jsonb->>'until') IS NOT NULL")
+    # The turns that wait: each routine's, and each job's that waits for its member's answer.
+    WAITS_SELECT = (
+        "SELECT count(*) FILTER (WHERE job IS NULL) AS routines,count(*) FILTER (WHERE job IS NOT NULL AND "
+        "resume::jsonb->>'reason'='member-answer') AS questions FROM controller_execution.turns WHERE store=%(store)s "
+        "AND owner=%(p0)s AND state='queued' AND (resume::jsonb->>'until') IS NOT NULL")
+    WAIT_END_UPDATE = (
+        "UPDATE controller_execution.turns SET resume=%(p0)s WHERE id=%(p1)s AND state='queued' AND store=%(store)s")
     RESUME_UPDATE = (
         "UPDATE controller_execution.turns SET state='queued', resume=%(p0)s WHERE id=%(p1)s AND "
         "state='admitted' AND store=%(store)s")
@@ -213,7 +217,9 @@ class AdmissionOperation(Enum):
     AGENT_JOBS_SELECT = (
         'SELECT id,owner,agent,origin_conversation,conversation,kind,state,attempts,limits,trigger_key,created,'
         "started,ended,outcome,(SELECT max((turns.resume::jsonb->>'until')::float8) FROM controller_execution.turns "
-        "turns WHERE turns.store=jobs.store AND turns.job=jobs.id AND turns.state='queued') AS waits_until FROM "
+        "turns WHERE turns.store=jobs.store AND turns.job=jobs.id AND turns.state='queued') AS waits_until,(SELECT "
+        "max(turns.resume::jsonb->>'reason') FROM controller_execution.turns turns WHERE turns.store=jobs.store AND "
+        "turns.job=jobs.id AND turns.state='queued' AND (turns.resume::jsonb->>'until') IS NOT NULL) AS waits_for FROM "
         'controller_execution.jobs jobs WHERE store=%(store)s AND owner=%(p0)s AND '
         'agent=%(p1)s ORDER BY created DESC,id LIMIT %(p2)s')
     # ADR 0316 section 3: each unended job of an owner, with the latest turn that serves it, if any.

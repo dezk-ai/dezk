@@ -7,6 +7,7 @@ MAX_QUESTIONS = 5
 MAX_CHOICES = 6
 MAX_CHOICE_BYTES = 256
 MAX_PLACEHOLDER_BYTES = 128
+MAX_DEFAULT_BYTES = 512
 MAX_RENDERED_BYTES = 8 * 1024
 REPLY_ONE = 'Reply with one choice, or type another answer.'
 REPLY_MANY = 'Reply with one or more choices, or type another answer.'
@@ -52,14 +53,15 @@ def _render_questions(questions):
     return result
 
 
-def _placeholder(value):
-    if isinstance(value, str) and _text(value, MAX_PLACEHOLDER_BYTES):
+def _hint(value, limit):
+    if isinstance(value, str) and _text(value, limit):
         return value.strip()
     return None
 
 
-def normalize_clarification(arguments):
-    """Validate tool arguments and return the closed list of normalized question dicts."""
+def normalize_clarification(arguments, *, background=False):
+    """Validate tool arguments and return the closed list of normalized question dicts. A question of ``background``
+    work (ADR 0316) keeps its ``default``, for the case that nobody answers in time."""
     if type(arguments) is not dict:
         raise ProviderDenied('Invalid clarification request.')
     # As Hermes reads a call, unknown fields are ignored. One question also arrives bare, as a model
@@ -76,7 +78,8 @@ def normalize_clarification(arguments):
         if type(item) is not dict or not _text(item.get('question'), MAX_RENDERED_BYTES):
             raise ProviderDenied('Invalid clarification request.')
         choices = [] if item.get('choices') is None else (_choices(item['choices']) or [])
-        placeholder = None if choices else _placeholder(item.get('placeholder'))
+        placeholder = None if choices else _hint(item.get('placeholder'), MAX_PLACEHOLDER_BYTES)
+        default = _hint(item.get('default'), MAX_DEFAULT_BYTES) if background else None
         entry = {
             'question': item['question'].strip(),
             'choices': choices,
@@ -84,6 +87,8 @@ def normalize_clarification(arguments):
         }
         if placeholder is not None:
             entry['placeholder'] = placeholder
+        if default is not None:
+            entry['default'] = default
         normalized.append(entry)
     _render_questions(normalized)
     return normalized
@@ -95,7 +100,7 @@ def validate_clarification_questions(value):
         raise ProviderDenied('Invalid clarification request.')
     validated = []
     required = {'question', 'choices', 'multi_select'}
-    allowed = required | {'placeholder'}
+    allowed = required | {'placeholder', 'default'}
     for item in value:
         if type(item) is not dict or not (required <= set(item) <= allowed):
             raise ProviderDenied('Invalid clarification request.')
@@ -116,6 +121,10 @@ def validate_clarification_questions(value):
             if choices or not _text(item['placeholder'], MAX_PLACEHOLDER_BYTES):
                 raise ProviderDenied('Invalid clarification request.')
             entry['placeholder'] = item['placeholder'].strip()
+        if 'default' in item:
+            if not _text(item['default'], MAX_DEFAULT_BYTES):
+                raise ProviderDenied('Invalid clarification request.')
+            entry['default'] = item['default'].strip()
         validated.append(entry)
     _render_questions(validated)
     return validated
