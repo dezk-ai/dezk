@@ -22,6 +22,7 @@ import {openBeside} from './panes';
 import {parseRoute} from './route';
 import {isNavIconName, NavIcon} from './nav-icons';
 import {slotText, extensionText, useSlot} from './slots';
+import {CONTENT_FREE_ROOT, RegionBoundary} from './region-boundary';
 import {modelSentence} from './assistant-about';
 import {routinesAbout} from './assistant-routines';
 import {ADMIN_RETENTION_DAYS, adminAreaNames, useAdminAssistantMeta} from './admin-assistant';
@@ -630,7 +631,7 @@ export function mountBots(actions: BotActions) {
   const editorTarget = editor?.id === 'bot-editor' ? editor : editor ? editorHost : null;
   const avatar = document.getElementById('chat-bot-avatar'), editPane = document.getElementById('chat-bot-edit');
   for (const target of [rail, search, searchResults, editorTarget, avatar, editPane]) target?.replaceChildren();
-  const root = createRoot(document.createElement('div'));
+  const root = createRoot(document.createElement('div'), CONTENT_FREE_ROOT);
   function Bots({state}: {state: State}) {
     const [filter, setFilter] = useState(''), [editId, setEditId] = useState<string | null>(null);
     const [searchOpen, setSearchOpen] = useState(false);
@@ -1011,5 +1012,6 @@ export function mountBots(actions: BotActions) {
         onCancel={cancelDelete}/>}
     </>;
   }
-  return {update(state: State) {root.render(<Bots key={state.disabled ? 'disabled' : 'active'} state={state}/>);}};
+  return {update(state: State) {root.render(<RegionBoundary name="The agent list" into={rail} item>
+    <Bots key={state.disabled ? 'disabled' : 'active'} state={state}/></RegionBoundary>);}};
 }

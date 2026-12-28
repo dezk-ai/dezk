@@ -1,6 +1,7 @@
 /* Active room conversation view: coordinates chat token, SSE stream, post sending, timeline, and composer. */
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {post, type ClientError} from '../client';
+import {RegionBoundary} from '../region-boundary';
 import {reportRoomFolder} from '../room-file-pane';
 import {useChatToken, useRoomStream} from './api';
 import {RoomComposer, type RoomComposerHandle} from './composer';
@@ -132,10 +133,10 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   }, [busy, token, room.id, targets, quote, me, data.viewer, viewerName, setThread]);
 
   return <>
-    <RoomTimeline room={room} data={data} csrf={csrf} token={token} chatToken={chat.token} thread={thread} state={state}
+    <RegionBoundary name="This conversation" className="thread" resetKey={room.id}><RoomTimeline room={room} data={data} csrf={csrf} token={token} chatToken={chat.token} thread={thread} state={state}
       bots={bots} invitations={invitations} me={me} more={more} handoff={handoff} endRef={end}
       onSetMore={setMore} onSetHandoff={setHandoff} onAskAgain={askAgain} onHandoff={handleHandoff}
-      onSetStatus={setStatus} onDone={onDone} onError={onError}/>
+      onSetStatus={setStatus} onDone={onDone} onError={onError}/></RegionBoundary>
     {/* A press on a control keeps the text box's focus, so a phone keeps its keyboard and the bottom tabs stay hidden. */}
     <RoomComposer ref={composerRef} room={room} token={token} state={state} bots={bots} targets={targets} limit={limit}
       busy={busy} error={error} quote={quote} checklist={checklist} remembered={remembered}

@@ -7,6 +7,7 @@ import {TurnView, running, type ChatTurn, type TurnActions} from './turn';
 import {useApprovals} from './approvals';
 import {useServiceUnavailable} from './service-health';
 import {publishTurns} from './panes';
+import {CONTENT_FREE_ROOT, RegionBoundary} from './region-boundary';
 import {followTurns} from './read-aloud';
 import {turnsAt, useMoment} from './moment';
 import {dayLabel, timeOfDay} from './time';
@@ -268,7 +269,7 @@ function ChatShell({state, options, onCommitted}: {state: State; options: Option
 }
 
 export function mount(container: HTMLElement, options: Options) {
-  const root = createRoot(container);
+  const root = createRoot(container, CONTENT_FREE_ROOT);
   document.getElementById('write-approvals')?.replaceChildren();
   container.classList.add('react-history');
   // A viewport resize from the phone keyboard affects the shell, never the
@@ -285,13 +286,15 @@ export function mount(container: HTMLElement, options: Options) {
   let lastBotNames: Record<string, string> = {};
   let lastConversation = '';
   let isLoading = false;
+  const draw = (state: State, onCommitted?: () => void) => root.render(<RegionBoundary name="This conversation" resetKey={state.conversation}>
+    <ChatShell state={state} options={options} onCommitted={onCommitted}/></RegionBoundary>);
   return {
     update(conversation: string, turns: Turn[], hasOlder: boolean, botNames: Record<string, string> = {}, botName: string | null = null, fromCache = false) {
       lastBotNames = botNames;
       const switching = !fromCache && (isLoading || lastConversation !== conversation);
       isLoading = false;
       lastConversation = conversation;
-      const commit = () => root.render(<ChatShell state={{conversation, turns, hasOlder, botNames, botName}} options={options} onCommitted={clearLoading}/>);
+      const commit = () => draw({conversation, turns, hasOlder, botNames, botName}, clearLoading);
       if (switching) flushSync(commit); else commit();
       // ADR 0178: the panes beside the chat follow the same turns.
       publishTurns(conversation, turns);
@@ -308,7 +311,7 @@ export function mount(container: HTMLElement, options: Options) {
       clearLocalNotices();
       // Keep ChatShell mounted across cold agent switches so useApprovals stays alive
       // without restarting /approvals polling on every switch.
-      root.render(<ChatShell state={{conversation: '', turns: [], hasOlder: false, botNames: lastBotNames, botName: null, loading: true}} options={options}/>);
+      draw({conversation: '', turns: [], hasOlder: false, botNames: lastBotNames, botName: null, loading: true});
       publishTurns('', []);
     },
     clear() { isLoading = false; lastConversation = ''; lastBotNames = {}; delete container.dataset.loading; clearLocalNotices(); root.render(null); publishTurns('', []); },

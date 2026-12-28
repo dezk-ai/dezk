@@ -490,13 +490,48 @@ test('an unknown drawer or a drawer the member lacks opens nothing', async ({pag
   await expect(page.locator('.drawer:not([hidden])')).toHaveCount(0);
 });
 
-test('a signed-out bootstrap goes to sign-in, and a failed one offers a retry', async ({page}) => {
+test('a signed-out bootstrap goes to sign-in, a failed one offers a retry, and a crash in one region leaves the others', async ({page}) => {
   await start(page, {status: 401, data: {error: 'signed-out', login_url: '/accounts/login/'}});
   await expect(page).toHaveURL(/\/accounts\/login\/$/);
   const other = await page.context().newPage();
   await start(other, {status: 500, data: {}});
   await expect(other.getByRole('alert')).toContainText('could not be loaded');
   await expect(other.getByRole('button', {name: 'Try again'})).toBeVisible();
+
+  // A value of a shape that no component can draw stops the region that draws it. The console never holds the value.
+  const secret = 'merger with Contoso';
+  const lines: string[] = [];
+  other.on('console', message => lines.push(message.text()));
+  other.on('pageerror', error => lines.push(error.message));
+  const broken = {[secret]: secret};
+  const stopped = (name: string) => other.getByRole('alert').filter({hasText: `${name} stopped working.`});
+  const turn = {message: '00000000-0000-4000-8000-000000000001', cursor: 1, run: '10000000-0000-4000-8000-000000000001', text: 'Question 1',
+    chunks: ['Answer 1'], state: 'completed', outcome: 'completed', actions: []};
+  // The conversation and a pane stop; the message box, the agent list and the text in the box stay.
+  await start(other, {hash: `#conversation=${conversation}&pane=steps`, chat: action => action === 'history_page'
+    ? {json: {turns: [{...turn, steering: [{sequence: 1, text: broken}], failure: {code: broken, message: 'x'}, outcome: 'failed'}], next_before: null}} : undefined});
+  await expect(stopped('This conversation')).toBeVisible();
+  await expect(stopped('This pane')).toBeVisible();
+  await expect(other.locator('#bot-list .bot-item')).toHaveCount(1);
+  await other.locator('#chat-text').fill('Not sent yet');
+  await expect(other.getByRole('button', {name: 'Send', exact: true})).toBeEnabled();
+  await stopped('This conversation').getByRole('button', {name: 'Reload'}).click();
+  await expect(stopped('This conversation')).toBeVisible();
+  // The agent list stops; the conversation and the message box stay.
+  await start(other, {hash: '#conversation=' + conversation, chat: action => action === 'bots'
+    ? {json: [{id: bot, name: 'Assistant', default: true, icon: '', model: broken, owner: broken, shared: true, instructions: broken}, {id: bot.replace(/1$/, '2'), name: broken}]} : undefined});
+  await expect(stopped('The agent list')).toBeVisible();
+  await expect(other.getByText('Question 1', {exact: true})).toBeVisible();
+  await expect(other.locator('#chat-text')).toBeVisible();
+  // The page itself stops.
+  const data = bootstrap() as any;
+  data.account.email = broken;
+  data.member.display_name = '';
+  await start(other, {data});
+  await expect(stopped('This page')).toContainText('Reload it to continue.');
+  await expect(stopped('This page').getByRole('button', {name: 'Reload'})).toBeVisible();
+  expect(lines.filter(line => line.includes('region stopped')).length).toBeGreaterThanOrEqual(4);
+  expect(lines.join('\n')).not.toContain(secret);
 });
 
 test('the standalone shell fits a phone and a signed-out chat shows recovery', async ({page}) => {

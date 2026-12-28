@@ -19,12 +19,13 @@ import {setFeatures} from './features';
 import {initFilesPreferences} from './files-preferences';
 import {interfaceMode, useSimpleMode} from './interface-mode';
 import {FINE_HOVER_QUERY, useMediaQuery, useMenuFolds, usePhone} from './media-queries';
-import {openBeside, Panes, usePanes} from './panes';
+import {formatPane, openBeside, Panes, usePanes} from './panes';
 import {isRightSidebarOverlay, type RightSidebarOverlay} from './right-sidebar/model';
 import {dispatchRightSidebar, initRightSidebarStore, toggleRightSidebarOverlay, useRightSidebar} from './right-sidebar/store';
 import {classifyDrawer, resolveBackTarget} from './sidebar/model';
 import {dispatchSidebar, useSidebarView} from './sidebar/store';
 import {type RailView} from './sidebar/model';
+import {CONTENT_FREE_ROOT, RegionBoundary} from './region-boundary';
 import {parseRoute} from './route';
 import {ToastStack} from './toast-stack';
 import {requestServiceProbe, subscribeServiceHealth} from './service-health';
@@ -255,45 +256,47 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
       <span>Chat, approvals, and computer controls are unavailable. Trying to reconnect…</span>
       <button type="button" className="secondary" onClick={requestServiceProbe}>Retry now</button>
     </div>}
-    {member && data.announcements && <Announcements key={data.announcements.context} config={data.announcements} csrf={options.csrf}/>}
-    <UpdateNotices/>
-    <TopBar onAbout={member ? handleAbout : undefined} organization={organization} logoUrl={member?.logo_url} lost={serviceUnavailable} rooms={Boolean(shell.rooms)}
+    <RegionBoundary name="The notices" className="floating">
+      {member && data.announcements && <Announcements key={data.announcements.context} config={data.announcements} csrf={options.csrf}/>}
+      <UpdateNotices/>
+    </RegionBoundary>
+    <RegionBoundary name="The top bar" className="floating"><TopBar onAbout={member ? handleAbout : undefined} organization={organization} logoUrl={member?.logo_url} lost={serviceUnavailable} rooms={Boolean(shell.rooms)}
       computer={showComputer && (phone || !shell.chat) ? computerChip : undefined}
       companyPages={companyPages}
       overModal={overModal}
-      account={accountMenu}/>
+      account={accountMenu}/></RegionBoundary>
     <div className={'app' + (panelClass ? ' ' + panelClass : '') + (!shell.chat ? ' chat-disabled' : '') + (panes.shown.length && shell.chat ? ' split' : '') + (desktopInPane ? ' desktop-in-pane' : '') + (splitTopBar ? ' split-top-bar' : '') + (panes.popout && shell.chat ? ' popout' : '') + (filesRail ? ' files-view' : '')} id="app"
       style={appStyle}>
-      <NavigationRail shell={shell} member={member} csrf={csrf} simple={simple} phone={phone} popout={Boolean(panes.popout)} menuFolds={menuFolds}
+      <RegionBoundary name="The menu" className="rail"><NavigationRail shell={shell} member={member} csrf={csrf} simple={simple} phone={phone} popout={Boolean(panes.popout)} menuFolds={menuFolds}
         railView={railView} filesAvailable={filesAvailable} filesRail={filesRail}
         roomOpen={roomOpen} assistantOpen={assistantOpen} drawer={drawer === 'agent-settings' ? null : drawer}
         activeRailTab={activeRailTab}
         companyTabs={companyTabs} companyTab={companyTab} peopleTabs={peopleTabs} peoplePage={peoplePage}
         railTabs={railTabs} drawers={drawers} rails={rails} alertUnread={alertUnread}
-        onOpen={open} onClose={close} onSetTab={setTab} onOpenFiles={openFiles}/>
-      <ChatStage shell={shell} member={member} organization={organization} phone={phone} simple={simple}
+        onOpen={open} onClose={close} onSetTab={setTab} onOpenFiles={openFiles}/></RegionBoundary>
+      <RegionBoundary name="The chat" className="chat"><ChatStage shell={shell} member={member} organization={organization} phone={phone} simple={simple}
         agentSettingsOpen={drawer === 'agent-settings'} drawerOpen={Boolean(drawer || anyOverlayOpen)} roomOpen={roomOpen} assistantOpen={assistantOpen}
         extensionAssistantOpen={extensionAssistantOpen}
         headerControls={headerControls} showComputer={showComputer} computerChip={computerChip}
         skillUpdates={skillUpdates}
         statusPills={statusPills} approvalRoutes={approvalRoutes} rails={rails}
         onShowPanel={handleShowPanel}
-        onOpenAgentSettings={openAgentSettings} onToggleAgentSettings={toggleAgentSettings}/>
-      {shell.chat && <Panes state={panes} csrf={csrf} choices={paneChoices}/>}
-      <RightSidebar data={data} csrf={csrf} assistantsOn={assistantsOn}
+        onOpenAgentSettings={openAgentSettings} onToggleAgentSettings={toggleAgentSettings}/></RegionBoundary>
+      {shell.chat && <RegionBoundary name="The panes" className="pane-columns" resetKey={panes.panes.map(formatPane).join()}><Panes state={panes} csrf={csrf} choices={paneChoices}/></RegionBoundary>}
+      <RegionBoundary name="The side panel" className="panel"><RightSidebar data={data} csrf={csrf} assistantsOn={assistantsOn}
         roomOpen={roomOpen} extensionAssistantOpen={extensionAssistantOpen}
-        approvalRoutes={approvalRoutes} onUnreadChange={setAlertUnread}/>
-      <AppDrawers data={data} csrf={csrf} drawer={drawer} tab={tab} accountPage={accountPage}
+        approvalRoutes={approvalRoutes} onUnreadChange={setAlertUnread}/></RegionBoundary>
+      <RegionBoundary name="The settings" className="floating"><AppDrawers data={data} csrf={csrf} drawer={drawer} tab={tab} accountPage={accountPage}
         agentSection={agentSection} assistantBot={assistantBot} skillUpdates={skillUpdates} backTarget={backTarget.label} backAriaLabel={backTarget.ariaLabel}
         companyTabs={companyTabs} peopleTabs={peopleTabs} peoplePage={peoplePage} shownTabs={shownTabs}
         railTabs={railTabs} drawers={drawers} settingsNotices={settingsNotices}
         onSetTab={setTab} onSetAccountPage={setAccountPage} onSetAgentSection={setAgentSection}
-        onClose={close}/>
+        onClose={close}/></RegionBoundary>
       <dialog id="mobile-navigation" aria-label="Navigation"></dialog>
     </div>
-    <PhoneTabs alerts={Boolean(shell.alerts && member)} unread={alertUnread} onAlerts={handleAlerts}
+    <RegionBoundary name="The bottom bar" className="floating"><PhoneTabs alerts={Boolean(shell.alerts && member)} unread={alertUnread} onAlerts={handleAlerts}
       activity={Boolean(shell.activity)} onActivity={handleActivity}
-      account={phoneAccount}/>
+      account={phoneAccount}/></RegionBoundary>
     <AboutDialog about={data.about}/>
     <ToastStack/>
     <div id="session-recovery-view"></div>
@@ -354,7 +357,7 @@ function WorkspaceLoading() {
 export function startApp(container: HTMLElement, options: Options) {
   const host = container as HTMLElement & {__dezkRoot?: Root};
   host.__dezkRoot?.unmount();
-  const root: Root = createRoot(container);
+  const root: Root = createRoot(container, CONTENT_FREE_ROOT);
   host.__dezkRoot = root;
   async function load(initial = false) {
     if (!initial || !container.querySelector('.workspace-loading')) {
@@ -389,7 +392,7 @@ export function startApp(container: HTMLElement, options: Options) {
     setFeatures(data.shell.features);
     offerSlots(data.shell.extensions?.offered);
     for (const entry of useSlot('shell.start')) (entry.data as ShellStart)(data);
-    root.render(<App data={data} options={options}/>);
+    root.render(<RegionBoundary name="This page" whole className="login-card auth-card"><App data={data} options={options}/></RegionBoundary>);
   }
   function failed() {
     root.render(<div className="login-card auth-card" role="alert"><p>Your workspace could not be loaded.</p>
