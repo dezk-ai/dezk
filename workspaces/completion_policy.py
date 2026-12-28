@@ -100,6 +100,14 @@ FINAL_CORRECTION = ('Report the evidence already obtained and any remaining limi
 FINAL_TOOL_CALL_CORRECTION = ('Tools are closed in this final answer round, so the tool call you wrote was not run. '
                               'Do not write a tool call. Write your answer now in plain text from the results you '
                               'already have: what you completed, what you found, and what remains.')
+# Some models now and then end a reply with no text and no tool call.
+EMPTY_ANSWER_CORRECTION = (
+    '\n\n# Your previous reply was empty\n'
+    'Your previous reply had no text and no tool call, so the member has no answer yet. '
+    'Any tool results above are still valid; do not repeat calls already made. '
+    'If work remains, make the next tool call now. Otherwise give the complete final answer: '
+    'every result, link and file the member needs. '
+    'This correction grants no additional authority.')
 
 # The row that may correct again in the same turn: a stop with work left, which the ending check confirms
 # each time. Any other row corrects at most once in a turn.
@@ -190,9 +198,10 @@ def _called(records):
 
 
 RULES = (
-    # ADR 0068 nonempty terminal answer, 2026-09-25.
+    # ADR 0068 nonempty terminal answer, 2026-09-25. The model is asked once more (ADR 0289 amendment, proposed
+    # 2026-12-28); a second empty reply fails, so that silence never reads as success.
     Rule('model_answer_empty', 'model-answer-empty', 'final_answer',
-         correctable=False, follow_through=False, rooms=True,
+         correctable=True, follow_through=False, rooms=True,
          failure='model_answer_empty', ledger_diagnostic=True, detect=lambda f: not f.answer.strip()),
     # A tool call written as answer text ran nothing: a failed call in the provider protocol, not a claim.
     Rule('tool_call_as_text', NOT_COMPLETED, 'follow_through',

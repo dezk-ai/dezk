@@ -84,6 +84,7 @@ _OPEN_CATALOG = {
                                         'the steps it had already taken. Check the answer.'),
     'final-tool-call-retry': ('model', 'The agent tried to use a tool after its tools were closed, so it was asked '
                                        'once more for its final answer.'),
+    'empty-answer-retry': ('model', 'The agent sent an empty reply, so it was asked once more for its answer.'),
     'member-steering': ('model', 'The member sent a steering note while the agent was answering, '
                                  'so it took another round to incorporate it.'),
     'action-not-completed': ('model', 'The agent did not do what you asked. Ask again, more specifically.'),

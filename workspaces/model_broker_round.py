@@ -457,7 +457,8 @@ class _RespondV2Round:
     def _apply_pending_correction(self):
         mb = _mb()
         broker = self.broker
-        if broker.ledger.previous_continuation_code(self.grant, self.round_number) == mb.STEERING_CONTINUATION:
+        previous = broker.ledger.previous_continuation_code(self.grant, self.round_number)
+        if previous == mb.STEERING_CONTINUATION:
             return
         limit_stop = broker.ledger.continuation_diagnostic(self.grant, self.round_number)
         if not broker.ledger.correction_pending(self.grant, self.round_number):
@@ -473,9 +474,10 @@ class _RespondV2Round:
             correction = mb.SILENT_FAILURE_CORRECTION
         elif latest.get('kind') == 'silent_after_retry':
             correction = mb.SILENT_RETRY_CORRECTION
-        if (self.round_number == self.last_round
-                and broker.ledger.previous_continuation_code(self.grant, self.round_number) == mb.FINAL_TOOL_CALL_RETRY):
+        if self.round_number == self.last_round and previous == mb.FINAL_TOOL_CALL_RETRY:
             correction = mb.FINAL_TOOL_CALL_CORRECTION
+        if self.round_number < self.last_round and previous == mb.EMPTY_ANSWER_RETRY:
+            correction = mb.EMPTY_ANSWER_CORRECTION
         if self.round_number < self.last_round and limit_stop is not None:
             # From the ledger, so a reconnected worker builds the same round.
             correction = (mb.REASONING_LIMIT_CORRECTION if limit_stop == 'model-reasoning-limit'
@@ -1680,6 +1682,9 @@ class _RespondV2Round:
         # Only trusted call-log evidence can add provider answer sources.
         if callable(broker.proxy_connector_sources):
             broker.proxy_connector_sources(self.grant)
+        corrected = frozenset(broker.follow_through_kinds)
+        if broker.ledger.final_continuation_taken(self.grant, self.round_number, mb.EMPTY_ANSWER_RETRY):
+            corrected |= {'model_answer_empty'}  # From the ledger, so a reconnected worker does not ask again.
         # ADR 0250 amendment of 2026-11-20: the rows read observed facts, not answer wording.
         facts = mb.Facts(
             user_text=self.user_text, answer=''.join(self.round_text),
@@ -1690,7 +1695,7 @@ class _RespondV2Round:
             room=getattr(broker, '_room_turn', False),
             clarification=self.clarification is not None,
             correction_available=not self.correction_used, final_round=self.round_number >= self.last_round,
-            corrected=frozenset(broker.follow_through_kinds),
+            corrected=corrected,
             limit_reached=broker._model_corrections_spent(self.grant, self.round_number),
             repeats_spent=(getattr(broker, 'model_correction_limit', None) is None
                            and broker.ledger.correction_count(self.grant, self.round_number) >= mb.REPEAT_CORRECTIONS),
@@ -1717,7 +1722,7 @@ class _RespondV2Round:
                 decision = mb.decide(mb.replace(facts, check_ending=False))
             else:
                 broker._ending_open[self.round_number] = still_open
-        if decision.stage == 'follow_through':
+        if decision.stage == 'follow_through' or decision.terminal == 'correct':
             broker._note_correction({'round': self.round_number, 'kind': decision.reason})
         elif decision.limited and broker.correction_limit_reached is None:
             broker.correction_limit_reached = self.round_number
@@ -1730,6 +1735,9 @@ class _RespondV2Round:
             self.terminal_diagnostic = mb.CORRECTION_LIMIT_FINAL
         elif decision.terminal == 'correct':
             self.outcome = 'continuation_required'
+            if decision.reason == 'model_answer_empty':
+                # The ledger keeps why the round has no text, and the next round takes its correction from there.
+                self.terminal_diagnostic = mb.EMPTY_ANSWER_RETRY
         elif decision.terminal == 'fail':
             from .denials import diagnostic
             self.outcome = 'failed'

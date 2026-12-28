@@ -210,22 +210,25 @@ CASES = (
       scheduled=True),
     C('routine whose result is no reply', 'ADR 0313 amendment', INBOX, 'No reply.', 'complete',
       prior=tool('terminal', '{"exit_code": 1}'), scheduled=True),
-    C('routine with an empty answer', 'ADR 0313 amendment', INBOX, '', 'fail:model_answer_empty:model-answer-empty',
-      scheduled=True),
+    C('routine with an empty answer', 'ADR 0313 amendment', INBOX, '', 'correct:model_answer_empty', scheduled=True),
+    C('routine empty again after it was asked', 'ADR 0313 amendment', INBOX, '',
+      'fail:model_answer_empty:model-answer-empty', scheduled=True, corrected=frozenset({'model_answer_empty'})),
     C('marker in a member turn', 'ADR 0313 amendment', INBOX, '[SILENT]', 'complete',
       prior=tool('terminal', '{"exit_code": 1}')),
 
-    # Terminal shapes that never take a correction.
+    # Terminal shapes; of these only an empty answer takes a correction.
     C('clarify call', 'ADR 0097 clarification', 'Book the meeting.', 'Which day works for you?', 'ask',
       tools=('clarify', *CONNECTOR), clarification=True),
     C('clarify after a promise', 'ADR 0097 clarification', STOCKS, PROMISE + '\nWhich ticker?', 'ask',
       tools=('clarify',), clarification=True),
-    C('empty answer', 'ADR 0068 nonempty terminal answer', 'hello', '', 'fail:model_answer_empty:model-answer-empty'),
+    C('empty answer', 'ADR 0068 nonempty terminal answer', 'hello', '', 'correct:model_answer_empty'),
+    C('empty answer in the final round', 'ADR 0068 nonempty terminal answer', 'hello', '',
+      'fail:model_answer_empty:model-answer-empty', final_round=True),
     C('whitespace answer', 'ADR 0068 nonempty terminal answer', 'hello', '  \n',
       'fail:model_answer_empty:model-answer-empty',
-      prior=message('Checking.') + tool('terminal')),
+      prior=message('Checking.') + tool('terminal'), correction_available=False),
     C('empty answer without tools', 'ADR 0068 nonempty terminal answer', 'hello', '',
-      'fail:model_answer_empty:model-answer-empty',
+      'correct:model_answer_empty',
       tools=()),
     C('tool round', 'ADR 0068 host-owned model rounds', 'Summarize my unread email.', 'Checking.', 'continue',
       tools=CONNECTOR, tool_calls=1),
@@ -345,4 +348,3 @@ class CompletionCaseSetTests(TestCase):
                 self.assertGreaterEqual(corrected[reason], 1)
                 self.assertGreaterEqual(sole[reason], 2)
         self.assertGreaterEqual(failed['model_answer_empty'], 1)
-        self.assertEqual(corrected['model_answer_empty'], 0)
