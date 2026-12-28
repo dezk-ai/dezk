@@ -149,6 +149,9 @@ A skill that reads `MEMORY.md` as a file does not.
 
 Deletion must cover the new store before this slice goes live.
 
+Amendment, 2026-12-28 (Proposed; the product owner has not accepted it): [ADR 0317](0317-memory-from-member-messages.md) adds a second writer of the bot's own note.
+The host saves lasting facts from the member's own messages there, only for an agent for which the member turned it on.
+
 ### 6. Other preload reads
 
 Amended on 2026-11-05.
