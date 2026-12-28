@@ -104,7 +104,8 @@ def reset_authenticator(membership, *, operator):
         membership = Membership.objects.select_related('user', 'organization').get(pk=membership.pk)
         if not operator.is_staff or not operator.is_active:
             raise EnrollmentDenied('The install operator account must be an active staff account.')
-        if not SignInFactor.objects.filter(user=membership.user).update(state='retiring', confirmed_at=None):
+        if not SignInFactor.objects.filter(user=membership.user).exclude(state='retiring').update(
+                state='retiring', confirmed_at=None):
             return False
         SignInRecoveryCode.objects.filter(factor_id=membership.user_id).delete()
         history(action='sign-in.factor.reset', organization=membership.organization, operator=operator.get_username(),

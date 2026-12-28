@@ -1142,7 +1142,9 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
                     f'RUN_ROOT_FILE={root}/run-root\nUNIT=fixture\n'
                     'id() { echo 0; }\ntake_lock() { :; }\nunfinished_upgrade() { :; }\n'
                     f'systemctl() {{ :; }}\nwait_ready() {{ echo "{second_path}" > "{link}"; }}\n'
-                    'write_config\nprint_admin_link\npublic_origin=\nreissue_link\nlog() { echo "$1"; }\nreset_authenticator\n',
+                    'write_config\nprint_admin_link\npublic_origin=\nreissue_link\nlog() { echo "$1"; }\n'
+                    'wait_ready() { rm "$STATE_ROOT/operator/reset-first-administrator-authenticator"; }\n'
+                    'reset_authenticator\nwait_ready() { :; }\n(reset_authenticator) || echo "refused $?"\n',
                     'world_options', 'write_config', 'installed_option', 'print_admin_link', 'admin_request',
                     'reissue_link', 'reset_authenticator',
                 )
@@ -1150,8 +1152,10 @@ openssl x509 -req -in {pg_priv}/server.csr -CA {pg_priv}/pg-ca.crt -CAkey {pg_pr
                 self.assertIn(address + first_path, result.stdout)
                 self.assertIn(address + second_path, result.stdout)
                 self.assertEqual('quick-setup/#remote-access' in result.stdout, not origin)
-                self.assertIn('sets up an authenticator app again', result.stdout)
-                self.assertTrue((path / 'operator/reset-first-administrator-authenticator').exists())
+                self.assertEqual(result.stdout.count('sets up an authenticator app again'), 1)
+                self.assertIn('refused 1', result.stdout)
+                self.assertFalse(link.exists())
+                self.assertFalse((path / 'operator/reset-first-administrator-authenticator').exists())
         with self.subTest(case='admin link after failed rollback'):
             admin_state = root / 'admin-state'
             (admin_state / 'pins').mkdir(parents=True)

@@ -1376,6 +1376,12 @@ reissue_link() {
 reset_authenticator() {
   # The administrator then signs in with the password and sets up an authenticator app again.
   admin_request reset-first-administrator-authenticator
+  local request=$STATE_ROOT/operator/reset-first-administrator-authenticator
+  if [ -e "$request" ]; then
+    # A release without this command leaves the request, and a later start would then do it by surprise.
+    rm -f "$request"
+    fail 'The installed release cannot reset an authenticator. Upgrade it first.'
+  fi
   log 'The first administrator signs in with the password and sets up an authenticator app again.'
 }
 

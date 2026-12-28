@@ -247,7 +247,7 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             self.assertEqual(self.client.post(reverse('second-factor'), {'code': next_step_code})['Location'], reverse('home'))
             self.assertEqual(self.client.session[AUTH_METHOD], 'password_totp')
             member = Membership.objects.get(user=self.user)
-            self.assertTrue(reset_authenticator(member, operator=operator))
+            self.assertEqual([reset_authenticator(member, operator=operator) for _ in range(2)], [True, False])
             self.assertNotIn('_auth_user_id', self.client.session)
             self.assertRedirects(self.login(self.user.email), reverse('second-factor'), fetch_redirect_response=False)
             token = self.client.get(reverse('second-factor')).context['setup_token']

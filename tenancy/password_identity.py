@@ -38,6 +38,9 @@ def _coded_statuses():
 
 
 def _provider_codes():
+    """Whether a provider sign-in of an administrator needs a code. The enrollment-only launch of an install asks for
+    none, also from an active administrator: it has no seed custody and opens no company page. The full launch checks
+    the same session again at its next request."""
     return not (settings.ADMIN_PASSWORD_SIGN_IN or settings.PILOT_BOOTSTRAP_ONLY)
 
 
