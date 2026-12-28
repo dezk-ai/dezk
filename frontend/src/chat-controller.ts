@@ -50,9 +50,7 @@ export function startChat(page: ChatPage) {
     warmup: () => transport.warmup(),
     stop: () => ops.stopRunning(),
     typed: (text, spoken) => {
-      if (!state.conversation) return;
-      if (text) state.drafts.set(state.conversation, {text, spoken});
-      else state.drafts.delete(state.conversation);
+      if (state.conversation) storage.keepDraft(state.conversation, {text, spoken});
     },
   });
 

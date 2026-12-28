@@ -100,6 +100,20 @@ The saved identifier is a display preference and never authorizes a read.
 
 Tests cover refresh, sign-in return, membership isolation, unavailable bots, explicit links, filtered lookup, publication delay, and unavailable storage.
 
+## Unsent text on refresh — 2026-12-28 (Proposed)
+
+This amendment is Proposed. Only the product owner accepts it.
+
+The page keeps the unsent text of each conversation in the tab's session storage, so a refresh does not lose it.
+The key holds the membership scope from `/chat/authorize` and the conversation. The value holds the text and whether dictation wrote it.
+Without a membership scope the page stores nothing.
+The text stays in the tab: it is never in the storage that the browser keeps, and it is not sent to the server before Send.
+The page removes it when the message is accepted, when the member empties the field, and at sign-out or an ended session.
+When a tab gets another membership scope, it removes the text of each other scope before it opens a conversation.
+Attached files and the text of a room post are not kept.
+
+Tests cover refresh, separate conversations, an accepted message, membership isolation, an ended session, and a missing scope.
+
 ## Scope
 
 This record lets a member's own page list that member's conversations from the server.

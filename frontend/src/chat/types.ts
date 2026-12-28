@@ -173,10 +173,13 @@ export function runningOf(turns: Turn[]) {
 export const noteMove = (reason: string, from: string | null, to: string) =>
   console.info('[chat] conversation moved', reason, from, to);
 
+// ADR 0305: each draft keeps whether dictation wrote it, so the mark returns with the text.
+export type Draft = {text: string; spoken: boolean};
+
 export type ChatState = {
   // The unsent text of each conversation of this page, so a member who moves to another conversation finds it on return.
-  // ADR 0305: each draft keeps whether dictation wrote it, so the mark returns with the text.
-  drafts: Map<string, {text: string; spoken: boolean}>;
+  // `ChatStorage` reads and writes it, with a copy for the tab that survives a reload.
+  drafts: Map<string, Draft>;
   selectedBot: string;
   token: string;
   conversation: string | null;
@@ -259,6 +262,9 @@ export type ChatStorage = {
   forget: (key: string) => void;
   noteTab: (key: string, value: string) => void;
   tabNote: (key: string) => string | null;
+  draft: (conversation: string) => Draft | undefined;
+  keepDraft: (conversation: string, draft: Draft) => void;
+  dropDrafts: () => void;
   missingLongEnough: (id: string) => boolean;
 };
 
@@ -274,9 +280,35 @@ export function createChatStorage(state: ChatState): ChatStorage {
   const noteTab = (key: string, value: string) => { try { sessionStorage.setItem(storageKey(key), value); } catch {} };
   const tabNote = (key: string) => { try { return sessionStorage.getItem(storageKey(key)); } catch { return null; } };
 
+  // ADR 0106 (amendment of 2026-12-28, Proposed): unsent text stays in this tab, under the membership scope. Without a
+  // scope the page cannot tell whose text it is, so only the page's memory keeps it.
+  const removeDrafts = (keep: string | null) => {
+    try {
+      for (const key of Object.keys(sessionStorage))
+        if (/^ap\.[0-9a-f]{24}\.draft\./.test(key) && !(keep && key.startsWith(`ap.${keep}.`))) sessionStorage.removeItem(key);
+    } catch {}
+  };
+  function draft(conversation: string): Draft | undefined {
+    const held = state.drafts.get(conversation);
+    if (held || !state.scope) return held;
+    try {
+      const saved = JSON.parse(tabNote('draft.' + conversation) || 'null');
+      return saved && typeof saved.text === 'string' ? {text: saved.text, spoken: saved.spoken === true} : undefined;
+    } catch { return undefined; }
+  }
+  function keepDraft(conversation: string, value: Draft) {
+    if (value.text) state.drafts.set(conversation, value); else state.drafts.delete(conversation);
+    if (!state.scope) return;
+    if (value.text) noteTab('draft.' + conversation, JSON.stringify(value));
+    else try { sessionStorage.removeItem(storageKey('draft.' + conversation)); } catch {}
+  }
+  function dropDrafts() { state.drafts.clear(); removeDrafts(null); }
+
   function adoptScope(value: unknown) {
     if (typeof value !== 'string' || !SCOPE.test(value) || value === state.scope) return;
     state.scope = value;
+    // Another membership now uses this tab.
+    state.drafts.clear(); removeDrafts(value);
     // Previews from before scoping belong to whoever used this browser last
     // and hold message text, so they are dropped. Conversation pointers are no
     // longer kept: the server names the member's newest conversation (ADR 0106).
@@ -296,7 +328,7 @@ export function createChatStorage(state: ChatState): ChatStorage {
     return now - first >= MISSING_GRACE_MS;
   }
 
-  return {adoptScope, remember, recall, forget, noteTab, tabNote, missingLongEnough};
+  return {adoptScope, remember, recall, forget, noteTab, tabNote, draft, keepDraft, dropDrafts, missingLongEnough};
 }
 
 export type ChatTransport = {
