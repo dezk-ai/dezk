@@ -5,6 +5,7 @@ import {sizeLabel} from './file-preview';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {useServiceUnavailable} from './service-health';
+import {CONTENT_FREE_ROOT, RegionBoundary} from './region-boundary';
 import type {StartNote} from './typing-start';
 import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
@@ -663,10 +664,10 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
   // Replace the old shell's empty/disabled form as part of matched-asset adoption.
   const host = document.createElement('div'); host.id = 'chat-composer'; container.replaceWith(host);
   const standaloneNewChat = !document.getElementById('overview') && !document.getElementById('reset-bot-context');
-  const root = createRoot(host), ref = createRef<Handle>();
+  const root = createRoot(host, CONTENT_FREE_ROOT), ref = createRef<Handle>();
   let availability: {disabled: boolean; canCreate: boolean; running: RunningTurn} = {disabled: true, canCreate: false, running: null};
   setNewChatState({canCreate: false, creating: false, create: actions.create});
-  const render = () => root.render(<>{standaloneNewChat && <NewChatButton/>}<Composer ref={ref} actions={actions} {...availability}/></>);
+  const render = () => root.render(<>{standaloneNewChat && <NewChatButton/>}<RegionBoundary name="The message box"><Composer ref={ref} actions={actions} {...availability}/></RegionBoundary></>);
   flushSync(render);
   return {
     setAvailability(next: Partial<typeof availability>) {
@@ -676,12 +677,13 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
       if ('canCreate' in next) setNewChatState({canCreate: availability.canCreate});
       if (syncDisabled) flushSync(render); else render();
     },
-    setDraft(text: string) {ref.current!.draft(text);},
-    showDraft(text: string, spoken = false) {ref.current!.show(text, spoken);},
+    // A stopped message box has no handle; the controller goes on without it.
+    setDraft(text: string) {ref.current?.draft(text);},
+    showDraft(text: string, spoken = false) {ref.current?.show(text, spoken);},
     hasDraft() {return !!host.querySelector('textarea')?.value.trim();},
-    clearFiles() {ref.current!.clearFiles();},
-    focus() {ref.current!.focus();},
-    submit(text?: string): Promise<boolean> {return ref.current!.submit(text);},
+    clearFiles() {ref.current?.clearFiles();},
+    focus() {ref.current?.focus();},
+    submit(text?: string): Promise<boolean> {return ref.current?.submit(text) ?? Promise.resolve(false);},
     showStart(note: StartNote) {ref.current?.start(note);},
     showNotice(text: string) {ref.current?.notice(text);},
   };

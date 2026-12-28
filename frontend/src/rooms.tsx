@@ -12,6 +12,7 @@ import {VIEW_OPENED} from './assistant-about';
 import {clearSharedChatToken} from './chat-token';
 import {accountInterval, onAccountChange} from './feed';
 import {poll} from './polling';
+import {CONTENT_FREE_ROOT, RegionBoundary} from './region-boundary';
 import {formatRoute, parseRoute} from './route';
 import {prefetchRoom} from './rooms/api';
 import {RoomAvatar} from './rooms/avatar';
@@ -253,7 +254,8 @@ function RoomShell({initial, csrf, targets}: {initial: RoomsSnapshot; csrf: stri
     {createPortal(<>
       {notice && <p className="muted small room-notice-bar" role="status">{notice}</p>}
       {open?.kind === 'browse' && <Browse data={data} csrf={csrf} onDone={done} onError={fail}/>}
-      {room && <RoomView room={room} data={data} csrf={csrf} onDone={done} onError={fail} setStatus={setStatus} onBots={setNames} onThread={onThread}/>}
+      {room && <RegionBoundary name="This room" resetKey={room.id}>
+        <RoomView room={room} data={data} csrf={csrf} onDone={done} onError={fail} setStatus={setStatus} onBots={setNames} onThread={onThread}/></RegionBoundary>}
       {open?.kind === 'room' && !room && <p className="muted">This room is no longer available to you.</p>}
     </>, targets.main)}
     {room && head && createPortal(<RoomFacts room={room} thread={shared.thread?.room.id === room.id ? shared.thread : null}/>, head)}
@@ -269,7 +271,7 @@ export function mountRoomShell(targets: Targets, snapshot: RoomsSnapshot, csrf: 
   const host = document.createElement('div');
   host.hidden = true;
   document.body.appendChild(host);
-  const root = createRoot(host);
-  root.render(<RoomShell initial={snapshot} csrf={csrf} targets={targets}/>);
+  const root = createRoot(host, CONTENT_FREE_ROOT);
+  root.render(<RegionBoundary name="The room list" into={targets.rail}><RoomShell initial={snapshot} csrf={csrf} targets={targets}/></RegionBoundary>);
   return {clear() { clearRoomCache(); clearSharedChatToken(); root.render(null); host.remove(); }};
 }

@@ -35,6 +35,7 @@ import {useConversationId, useTurnsWhen} from './turns-store';
 import {RoomFilePane} from './room-file-pane';
 import {SkillPane, skillPaneTitle} from './skill-pane';
 import {pageReader} from './page-reader';
+import {RegionBoundary} from './region-boundary';
 import {filePaneNumbers, publishNumbers, type Numbered} from './pane-state';
 export {filePaneNumbers, openBeside, usePaneNumber, usePaneNumbers} from './pane-state';
 export {publishTurns, useTurns} from './turns-store';
@@ -888,7 +889,7 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
           : state.room > 0 && <button type="button" className="icon" aria-label={`Close the pane ${title(pane, turns, choices)}`} onClick={() => state.close(index)}>×</button>}
       </header>
       {tooLargePane === paneKey && <p className="muted file-preview-note" role="status">This page is too large to export as a complete PDF.</p>}
-      {pane.kind === 'file' || pane.kind === 'version' || pane.kind === 'attachment'
+      <RegionBoundary name="This pane" className="pane-body" resetKey={conversation + paneKey}>{pane.kind === 'file' || pane.kind === 'version' || pane.kind === 'attachment'
         ? <FilePane key={formatPane(pane).split('@')[0]} pane={pane} conversation={conversation} turns={turns} onPin={next => state.replace(index, next)}/>
         : pane.kind === 'steps' ? <StepsPane pane={pane} turns={turns}/>
         : pane.kind === 'sources' ? (turn => <SourcesPane message={pane.message} focusSource={pane.focusSource} sources={turn?.sources || []} citations={turn?.citations || []} details={turn?.source_details}/>)(
@@ -906,7 +907,7 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
         : pane.kind === 'page' ? <PagePane id={pane.page} file={file => <SharedFile file={file}/>}/>
         : pane.kind === 'app' ? <AppPane app={pane.app} tools={`pane-tools-${index}`} onReplace={next => state.replace(index, {kind: 'app', app: next})}/>
         : pane.kind === 'files' ? choices.files ? <WorkspaceFilesPane csrf={csrf} tree={state.popout || !state.room} headTabs={split}/> : <div className="pane-body">Files are unavailable.</div>
-        : <Chooser choices={choices} artifacts={collectArtifacts(turns)} choose={next => state.replace(index, next)}/>}
+        : <Chooser choices={choices} artifacts={collectArtifacts(turns)} choose={next => state.replace(index, next)}/>}</RegionBoundary>
     </article>; })}
   </section>;
 }

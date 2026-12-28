@@ -65,6 +65,13 @@ The controller ignores results belonging to a superseded instance.
 The shell requires its matched bundle; it reports a load failure rather than starting a second legacy controller.
 Isolated Python browser fixtures load that same committed bundle and use bounded history responses.
 
+## Regions
+
+`RegionBoundary` in `src/region-boundary.tsx` surrounds the chat, the rail, the panes, the side panel and the whole page.
+A component that throws stops its own region: the region shows a plain message with Reload, and the other regions stay.
+The console line names the region and the kind of error, never the error's message, because a message can hold a member's text.
+Create a root that holds a region with `CONTENT_FREE_ROOT`; React otherwise logs the whole error.
+
 ## Bot and routine screens
 
 `mountBots({choose, mutate})` renders the bot rail, search, templates and management controls through portals into the existing shell.
