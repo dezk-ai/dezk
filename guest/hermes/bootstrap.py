@@ -600,9 +600,9 @@ def register_mcp_tools():
 def _is_interrupted():
     try:
         from tools.interrupt import is_interrupted
+        return bool(is_interrupted())
     except (ImportError, AttributeError):
         return False
-    return bool(is_interrupted())
 
 
 def _wait_for_mcp_approval(handler):
@@ -614,9 +614,10 @@ def _wait_for_mcp_approval(handler):
     def call(args, **kwargs):
         frozen = copy.deepcopy(args)
         deadline = time.monotonic() + MCP_APPROVAL_SECONDS
+        canceled = json.dumps({"error": "Tool call canceled while waiting for approval."})
         while True:
             if _is_interrupted():
-                return json.dumps({"error": "Tool call canceled while waiting for approval."})
+                return canceled
             result = handler(copy.deepcopy(frozen), **kwargs)
             try:
                 value = json.loads(result) if isinstance(result, str) else None
@@ -624,17 +625,15 @@ def _wait_for_mcp_approval(handler):
                 value = None
             if value != {"result": MCP_APPROVAL_WAITING}:
                 return result
-            if _is_interrupted():
-                return json.dumps({"error": "Tool call canceled while waiting for approval."})
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return json.dumps({"error": "Approval wait ended. Check the approval result before trying again."})
             wait_left = min(3, remaining)
             while wait_left > 0:
+                if _is_interrupted():
+                    return canceled
                 step = min(0.25, wait_left)
                 time.sleep(step)
-                if _is_interrupted():
-                    return json.dumps({"error": "Tool call canceled while waiting for approval."})
                 wait_left -= step
     return call
 

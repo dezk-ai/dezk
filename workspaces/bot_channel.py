@@ -980,7 +980,7 @@ class _TurnV2Session:
             if not succeeded:
                 try:
                     await self._close_guest_turn(None, wait_for_observation=False)
-                except BaseException:
+                except (Exception, asyncio.CancelledError):
                     pass
         return await self._close_guest_turn(outcome, wait_for_observation=True)
 

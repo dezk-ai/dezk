@@ -1067,83 +1067,49 @@ class HermesBootstrapTests(SimpleTestCase):
 
         with self.subTest("wait_for_mcp_approval_interrupts_between_3s_polls"):
             from guest.hermes import bootstrap
-            calls = {"n": 0, "sleeps": []}
-            interrupted = {"flag": False}
-
-            def fake_sleep(seconds):
-                calls["sleeps"].append(seconds)
-                if len(calls["sleeps"]) == 2:
-                    interrupted["flag"] = True
-
-            def waiting_handler(args, **kwargs):
-                calls["n"] += 1
+            sleeps, flag, calls = [], [False], [0]
+            def fake_sleep(sec):
+                sleeps.append(sec)
+                flag[0] = len(sleeps) == 2
+            def waiting(_args, **_kw):
+                calls[0] += 1
                 return json.dumps({"result": MCP_APPROVAL_WAITING})
-
-            interrupt_mod = SimpleNamespace(is_interrupted=lambda: interrupted["flag"])
-            with (
-                mock.patch.dict("sys.modules", {"tools": SimpleNamespace(interrupt=interrupt_mod),
-                                                "tools.interrupt": interrupt_mod}),
-                mock.patch.object(bootstrap.time, "sleep", side_effect=fake_sleep),
-            ):
-                reply = json.loads(bootstrap._wait_for_mcp_approval(waiting_handler)({}))
-            self.assertIn("error", reply)
-            self.assertEqual(calls["n"], 1)
-            self.assertEqual(calls["sleeps"], [0.25, 0.25])
+            imod = SimpleNamespace(is_interrupted=lambda: flag[0])
+            with (mock.patch.dict("sys.modules", {"tools": SimpleNamespace(interrupt=imod), "tools.interrupt": imod}),
+                  mock.patch.object(bootstrap.time, "sleep", side_effect=fake_sleep)):
+                self.assertIn("error", json.loads(bootstrap._wait_for_mcp_approval(waiting)({})))
+            self.assertEqual((calls[0], sleeps), (1, [0.25, 0.25]))
 
         with self.subTest("hermes_tools_close_isolates_per_process_and_per_task_failures"):
             from contextlib import ExitStack
             from guest.hermes import bootstrap, tool_runner, turn_scope
-            killed, shutdowns, cleanups = [], [], []
-            fake_registry = SimpleNamespace(
-                list_sessions=lambda: [
-                    {"session_id": "p1", "status": "running", "owner_task_id": "t1"},
-                    {"session_id": "p2", "status": "running", "owner_task_id": "t2"},
-                ],
-                kill_process=lambda sid: (killed.append(sid), (_ for _ in ()).throw(RuntimeError("kill boom")))
-                if sid == "p1" else killed.append(sid),
+            killed, shutdowns, cleanups, left = [], [], [], []
+            def _boom_first(log, key):
+                log.append(key)
+                if key in ("p1", "t1"):
+                    raise RuntimeError(f"{key} boom")
+            reg = SimpleNamespace(
+                list_sessions=lambda: [{"session_id": p, "status": "running", "owner_task_id": t}
+                                       for p, t in (("p1", "t1"), ("p2", "t2"))],
+                kill_process=lambda sid: _boom_first(killed, sid),
             )
-
-            def fake_shutdown(task_id):
-                shutdowns.append(task_id)
-                if task_id == "t1":
-                    raise RuntimeError("kernel boom")
-
-            def fake_cleanup(task_id):
-                cleanups.append(task_id)
-                if task_id == "t1":
-                    raise RuntimeError("vm boom")
-
-            tools_obj = object.__new__(tool_runner.HermesTools)
-            tools_obj.mcp_manager = mock.Mock()
-            tools_obj.labels_held = ()
-            tools_obj.scope = SimpleNamespace(key="/run/platform-turn/99")
-            tools_obj.pinned_plugin_tools = []
-            tools_obj.company = mock.Mock()
-            tools_obj.entered = ExitStack()
-            left = []
-            tools_obj.entered.callback(lambda: left.append(True))
-
-            modules = {
+            obj = object.__new__(tool_runner.HermesTools)
+            obj.mcp_manager, obj.company, obj.labels_held, obj.pinned_plugin_tools = mock.Mock(), mock.Mock(), (), []
+            obj.scope, obj.entered = SimpleNamespace(key="/run/platform-turn/99"), ExitStack()
+            obj.entered.callback(lambda: left.append(True))
+            mods = {
                 "tools": SimpleNamespace(),
-                "tools.code_kernel": SimpleNamespace(shutdown_kernels_for_owner=fake_shutdown),
-                "tools.process_registry": SimpleNamespace(process_registry=fake_registry),
-                "tools.terminal_tool_lifecycle": SimpleNamespace(cleanup_vm=fake_cleanup),
+                "tools.code_kernel": SimpleNamespace(shutdown_kernels_for_owner=lambda t: _boom_first(shutdowns, t)),
+                "tools.process_registry": SimpleNamespace(process_registry=reg),
+                "tools.terminal_tool_lifecycle": SimpleNamespace(cleanup_vm=lambda t: _boom_first(cleanups, t)),
             }
-            with (
-                mock.patch.dict("sys.modules", modules),
-                mock.patch.object(bootstrap, "close_proxy_mcp"),
-                mock.patch.object(bootstrap, "drop_turn_tools"),
-                mock.patch.object(bootstrap, "unpin_plugin_tools"),
-                mock.patch.object(turn_scope, "leave", side_effect=lambda s: s.close()),
-            ):
-                tools_obj.close(["t1", "t2"])
-
-            self.assertEqual(killed, ["p1", "p2"])
-            self.assertEqual(shutdowns, ["t1", "t2"])
-            self.assertEqual(cleanups, ["t1", "t2"])
-            tools_obj.mcp_manager.close.assert_called_once()
-            tools_obj.company.close.assert_called_once()
-            self.assertEqual(left, [True])
+            with (mock.patch.dict("sys.modules", mods), mock.patch.object(bootstrap, "close_proxy_mcp"),
+                  mock.patch.object(bootstrap, "drop_turn_tools"), mock.patch.object(bootstrap, "unpin_plugin_tools"),
+                  mock.patch.object(turn_scope, "leave", side_effect=lambda s: s.close())):
+                obj.close(["t1", "t2"])
+            self.assertEqual((killed, shutdowns, cleanups, left), (["p1", "p2"], ["t1", "t2"], ["t1", "t2"], [True]))
+            obj.mcp_manager.close.assert_called_once()
+            obj.company.close.assert_called_once()
 
 
     def test_turn_carries_a_catalog_larger_than_a_round_table(self):

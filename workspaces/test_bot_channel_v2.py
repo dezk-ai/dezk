@@ -2019,107 +2019,52 @@ class GuestTurnDeadlineTests(IsolatedAsyncioTestCase):
         from guest.hermes.tool_frames import TURN_CLOSE
         from workspaces import bot_channel
 
-        class _RecordingWriter:
-            def __init__(self, *, closing=False):
-                self.data = bytearray()
-                self._closing = closing
-
-            def write(self, chunk):
-                self.data.extend(chunk)
-
-            async def drain(self):
-                return None
-
-            def is_closing(self):
-                return self._closing
-
+        class _Rec(Writer):
+            def __init__(self, closing=False):
+                super().__init__()
+                self.is_closing = lambda: closing
             def frames(self):
                 return [json.loads(line) for line in self.data.splitlines()]
 
+        def _session(w, **extra):
+            b = SimpleNamespace(check=lambda *_a: None, runner_context=False, **extra)
+            s = bot_channel._TurnV2Session(None, w, b, 'ch', turn_seconds=5, attach=None)
+            s.guest_ready, s.catalog, s.tools = True, {'tools': [], 'sha256': '0' * 64}, []
+            return s
+
         with self.subTest('run_guest_tool_cancels_on_cancelled_error_only'):
-            rec_writer = _RecordingWriter()
-            fake_broker = SimpleNamespace(check=lambda *_a: None, runner_context=False)
-            session = bot_channel._TurnV2Session(None, rec_writer, fake_broker, 'ch', turn_seconds=5, attach=None)
-            session.guest_ready = True
-            call_id = str(uuid4())
+            cid = str(uuid4())
+            for exc, want in ((asyncio.CancelledError(), ['tool.run', 'tool.cancel']),
+                              (RuntimeError('post-result bug'), ['tool.run'])):
+                w = _Rec()
+                s = _session(w)
+                s._tool_outcome = mock.AsyncMock(side_effect=exc)
+                with self.assertRaises(type(exc)):
+                    await s.run_guest_tool({'id': cid, 'name': 'terminal', 'arguments': {'command': 'x'}}, 1)
+                self.assertEqual([f['operation'] for f in w.frames()], want)
+                if len(want) == 2:
+                    self.assertEqual(w.frames()[1]['call_id'], cid)
 
-            async def cancelled_outcome(*_a, **_kw):
-                raise asyncio.CancelledError()
+        with self.subTest('drive_turn_closes_on_exception_and_preserves_return'):
+            async def boom(_self): raise RuntimeError('loop exploded')
+            async def ok(_self): return {'outcome': 'original'}
+            for closing, want in ((False, [TURN_CLOSE]), (True, [])):
+                w, s = _Rec(closing), _session(_Rec(closing), round_limit=4, host_delegation=False)
+                s.writer = w
+                with (mock.patch.object(s, '_prepare_catalog', mock.AsyncMock()),
+                      mock.patch.object(s, '_import_notes_if_due', mock.AsyncMock()),
+                      mock.patch('workspaces.bot_turn_loop.TurnLoop.run', boom),
+                      self.assertRaisesRegex(RuntimeError, 'loop exploded')):
+                    await s.drive_turn({'cache_label': 'lbl', 'correction_limit': 1})
+                self.assertEqual(w.frames(), want)
 
-            session._tool_outcome = cancelled_outcome
-            with self.assertRaises(asyncio.CancelledError):
-                await session.run_guest_tool({'id': call_id, 'name': 'terminal', 'arguments': {'command': 'sleep 10'}}, 1)
-            ops = [frame['operation'] for frame in rec_writer.frames()]
-            self.assertEqual(ops, ['tool.run', 'tool.cancel'])
-            self.assertEqual(rec_writer.frames()[1]['call_id'], call_id)
-
-            bug_writer = _RecordingWriter()
-            bug_session = bot_channel._TurnV2Session(None, bug_writer, fake_broker, 'ch', turn_seconds=5, attach=None)
-            bug_session.guest_ready = True
-
-            async def bug_outcome(*_a, **_kw):
-                raise RuntimeError('post-result bug')
-
-            bug_session._tool_outcome = bug_outcome
-            with self.assertRaisesRegex(RuntimeError, 'post-result bug'):
-                await bug_session.run_guest_tool({'id': call_id, 'name': 'terminal', 'arguments': {'command': 'ls'}}, 1)
-            self.assertEqual([frame['operation'] for frame in bug_writer.frames()], ['tool.run'])
-
-        with self.subTest('drive_turn_closes_on_exception_and_skips_when_closed'):
-            rec_writer = _RecordingWriter()
-            fake_broker = SimpleNamespace(
-                check=lambda *_a: None, runner_context=False, round_limit=4, host_delegation=False)
-            session = bot_channel._TurnV2Session(None, rec_writer, fake_broker, 'ch', turn_seconds=5, attach=None)
-            session.guest_ready = True
-            session.catalog = {'tools': [], 'sha256': '0' * 64}
-            session.tools = []
-
-            async def boom(self):
-                raise RuntimeError('loop exploded')
-
-            with (
-                mock.patch.object(session, '_prepare_catalog', new=mock.AsyncMock(return_value=None)),
-                mock.patch.object(session, '_import_notes_if_due', new=mock.AsyncMock(return_value=None)),
-                mock.patch('workspaces.bot_turn_loop.TurnLoop.run', new=boom),
-            ):
-                with self.assertRaisesRegex(RuntimeError, 'loop exploded'):
-                    await session.drive_turn({'cache_label': 'lbl', 'correction_limit': 1})
-            self.assertEqual(rec_writer.frames(), [TURN_CLOSE])
-
-            closed_writer = _RecordingWriter(closing=True)
-            closed_session = bot_channel._TurnV2Session(
-                None, closed_writer, fake_broker, 'ch', turn_seconds=5, attach=None)
-            closed_session.guest_ready = True
-            with (
-                mock.patch.object(closed_session, '_prepare_catalog', new=mock.AsyncMock(return_value=None)),
-                mock.patch.object(closed_session, '_import_notes_if_due', new=mock.AsyncMock(return_value=None)),
-                mock.patch('workspaces.bot_turn_loop.TurnLoop.run', new=boom),
-            ):
-                with self.assertRaisesRegex(RuntimeError, 'loop exploded'):
-                    await closed_session.drive_turn({'cache_label': 'lbl', 'correction_limit': 1})
-            self.assertEqual(closed_writer.frames(), [])
-
-        with self.subTest('drive_turn_preserves_close_guest_turn_return_value'):
-            rec_writer = _RecordingWriter()
-            fake_broker = SimpleNamespace(
-                check=lambda *_a: None, runner_context=False, round_limit=4, host_delegation=False)
-            session = bot_channel._TurnV2Session(None, rec_writer, fake_broker, 'ch', turn_seconds=5, attach=None)
-            session.guest_ready = True
-            session.catalog = {'tools': [], 'sha256': '0' * 64}
-            session.tools = []
-
-            async def ok_run(self):
-                return {'outcome': 'original'}
-
+            s = _session(_Rec(), round_limit=4, host_delegation=False)
             async def annotating_close(outcome, *, wait_for_observation=True):
                 self.assertTrue(wait_for_observation)
                 return {**outcome, 'closed': True}
-
-            with (
-                mock.patch.object(session, '_prepare_catalog', new=mock.AsyncMock(return_value=None)),
-                mock.patch.object(session, '_import_notes_if_due', new=mock.AsyncMock(return_value=None)),
-                mock.patch.object(session, '_close_guest_turn', side_effect=annotating_close),
-                mock.patch('workspaces.bot_turn_loop.TurnLoop.run', new=ok_run),
-            ):
-                result = await session.drive_turn({'cache_label': 'lbl', 'correction_limit': 1})
-            self.assertEqual(result, {'outcome': 'original', 'closed': True})
+            with (mock.patch.object(s, '_prepare_catalog', mock.AsyncMock()),
+                  mock.patch.object(s, '_import_notes_if_due', mock.AsyncMock()),
+                  mock.patch.object(s, '_close_guest_turn', side_effect=annotating_close),
+                  mock.patch('workspaces.bot_turn_loop.TurnLoop.run', ok)):
+                self.assertEqual(await s.drive_turn({'cache_label': 'lbl', 'correction_limit': 1}),
+                                 {'outcome': 'original', 'closed': True})
