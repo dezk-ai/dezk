@@ -2796,10 +2796,11 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
  * Only where a fine pointer can hover for the names. Beside split panes the strip always stays
  * (owner, 2026-11-07): app.tsx marks html with data-rail-split, and the list opens over the panes. */
 @media (min-width: 701px) and (hover: hover) and (pointer: fine) {
-  /* The columns change size at once: animating them lays out the whole chat again on every frame. Only the content fades. */
+  /* The columns change size at once: animating them lays out the whole chat again on every frame. The contents
+   * fade in from the first frame, with the 240ms ease-out of the rail and its marker. */
   #app:not(.split):not(.popout) > .panel {
     display: flex; overflow-x: hidden; opacity: 1; visibility: visible;
-    transition: opacity 180ms ease 40ms, visibility 0s;
+    transition: opacity 240ms var(--t-ease-smooth-out), visibility 0s;
   }
   #app:not(.split):not(.popout) > .panel:has(.screen.expanded) { overflow: visible; }
   #app:not(.split):not(.popout) > .panel > :not(.panel-splitter-anchor, .panel-top) { min-width: 260px; }
@@ -2810,11 +2811,11 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   #app:not(.popout) > .rail { position: relative; z-index: 36; box-sizing: border-box; overflow: hidden; transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease; }
   #app:not(.popout) > .rail > :not(.rail-strip, #rail-menu, .bot-rail-indicator) {
     opacity: 1; visibility: visible;
-    transition: opacity 180ms ease 40ms, visibility 0s;
+    transition: opacity 240ms var(--t-ease-smooth-out), visibility 0s;
   }
   html:not([data-split-top-bar]) .console-top :is(.console-company, .rail-close-button) {
     opacity: 1; visibility: visible;
-    transition: opacity 180ms ease 50ms, visibility 0s, color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+    transition: opacity 240ms var(--t-ease-smooth-out), visibility 0s, color 140ms ease, border-color 140ms ease, background-color 140ms ease;
   }
   /* Narrower windows name the rail column in pixels, so each panel state is set here again. */
   html[data-rail-list="collapsed"] #app:not(.split):not(.popout) { --rail-col: 40px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--panel-w, 300px); }
