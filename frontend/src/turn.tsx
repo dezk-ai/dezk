@@ -1,6 +1,7 @@
 import {Fragment, memo, useEffect, useMemo, useRef, useState} from 'react';
 import {ControlIcon} from './control-icons';
 import {useSimpleMode} from './interface-mode';
+import {CopyButton} from './copy-button';
 import {ListenButton, isSilentIgnoreReply, replyText} from './read-aloud';
 import {withoutSilentMarker} from './silent-run';
 import {showToast} from './toast';
@@ -24,7 +25,7 @@ import type {Turn} from './history';
 import {saidHead, saidLabel, saidTime, YOU} from './speaker';
 import {ToolChipRow, ToolResultList, pairToolSteps, type PairedToolStep} from './tool-result';
 import {CheckIcon, SpinnerIcon} from './tool-result/icons';
-import {Answer} from './turn-answer';
+import {Answer, withoutWrittenCall} from './turn-answer';
 export {Answer, REVEAL_MS} from './turn-answer';
 import {actionName, livePhase, notesSaves, planProgress, platformLoaded, type PlanItem, type ReadService, type StepRecord} from './turn-steps';
 export {actionArgument, actionName, LIVE_NAMES, livePhase, liveStep, notesSaves, notesStep, planProgress, type PlanItem, type ReadService, type StepRecord} from './turn-steps';
@@ -586,6 +587,8 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const shownAnswer = withoutSilentMarker(turn, answerText);
   // ADR 0305: the reply's text for Listen; the chat view follows completions for Auto-read (followTurns).
   const spoken = uuid(turn.message) && !ignoredChatter && !silentRun ? replyText(turn) : '';
+  // Copy gives a finished answer as the member sees it, in Markdown.
+  const copied = spoken ? withoutWrittenCall(shownAnswer, turn.text).trim() : '';
   const {botSteps, platformSteps, calls} = useMemo(() => {
     type ActionItem = NonNullable<ChatTurn['actions']>[number];
     const actionsList = turn.actions;
@@ -737,6 +740,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
       {failed(turn) && ['provider-authentication', 'model-credential-unavailable'].includes(turn.failure?.code || '') && actions.openModelKeys
         && <button type="button" className="secondary small-button" onClick={actions.openModelKeys}>Check model keys</button>}
       {spoken && <ListenButton text={spoken} message={turn.message} conversation={conversation}/>}
+      {copied && <CopyButton text={copied} className="quiet small-button chat-copy" icon ariaLabel="Copy answer"/>}
       {paused(turn) ? <RetryButton turn={turn} offline={offline} run={() => actions.retry(CONTINUE_TEXT)}>Continue</RetryButton>
         : failed(turn) && turn.text && <RetryButton turn={turn} offline={offline} icon label={contextLimited(turn) || modelConfiguration(turn) ? 'Retry after changes' : 'Retry'} run={() => actions.retry(turn.text, (turn.attachments || []).flatMap(item => item.id || []))}/>}
       {/* The owner (2026-11-16): the steps are the part of this line with value; the rating, the time and the

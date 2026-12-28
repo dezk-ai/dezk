@@ -1659,7 +1659,8 @@ test('an unverified answer without a notice of its check code shows the generic 
 });
 
 // The recorded steps are the oracle for the label and the earlier draft.
-test('text written before the bot used its tools is kept apart from the answer', async ({page}) => {
+test('text written before the bot used its tools is kept apart from the answer, and Copy gives the answer alone', async ({page, context}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: 'https://chat.test'});
   await island(page, 1);
   await page.evaluate(() => {
     const w = window as any;
@@ -1671,6 +1672,20 @@ test('text written before the bot used its tools is kept apart from the answer',
   });
   // ADR 0290: a turn that summarized the earlier messages says so.
   await expect(page.locator('.chat-compacted')).toHaveText('Earlier messages were summarized to keep this conversation going.');
+  // Copy gives the answer as the member sees it, in Markdown: no draft, no written tool call.
+  const copy = page.getByRole('button', {name: 'Copy answer'});
+  await page.evaluate(() => { const w = window as any; w.kept = w.turns[0];
+    w.turns[0] = {...w.kept, chunks: [w.kept.chunks[0], '\n\n**GitLab** says you are alice.\n', w.kept.chunks[2]]}; w.view.update('one', [...w.turns], false); });
+  await copy.click();
+  await expect(copy).toHaveText('Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('**GitLab** says you are alice.');
+  // Only a finished answer has it.
+  for (const change of [{state: 'admitted', outcome: 'incomplete'}, {outcome: 'failed'}, {silent: true}, {chunks: []}]) {
+    await page.evaluate(change => { const w = window as any; w.turns[0] = {...w.kept, ...change}; w.view.update('one', [...w.turns], false); }, change);
+    await expect(copy).toHaveCount(0);
+  }
+  await page.evaluate(() => { const w = window as any; w.turns[0] = w.kept; w.view.update('one', [...w.turns], false); });
+  await expect(copy).toHaveCount(1);
   // The earlier draft is collapsed under the answer while the tool call sits above it.
   await expect(page.locator('.toolchips-header')).toHaveText('1 tool call');
   const details = page.locator('details.chat-set-aside-details');
