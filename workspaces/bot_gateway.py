@@ -29,13 +29,14 @@ _ABSENT = object()
 
 class BotGateway:
     def __init__(self, *, content: PrivateContent, dispatch, history, cancel=None, activity=None, run_usage=None,
-                 activity_stop=None, jobs=None, goal=None):
+                 activity_stop=None, jobs=None, goal=None, answer=None):
         self.content, self.dispatch, self.history_reader = content, dispatch, history
         self.cancel_reader = cancel
         self.activity_reader = activity
         self.run_usage_reader = run_usage
         self.jobs_reader = jobs
         self.goal_reader = goal
+        self.answer_writer = answer
         self.activity_stopper = activity_stop
 
     def create(self, cookie, bot=None, previous=None):
@@ -565,6 +566,16 @@ class BotGateway:
         identifier(conversation)
         identifier(job)
         return self.content({'action': 'job_stop', 'cookie': cookie, 'conversation': conversation, 'job': job})
+
+    def question_answer(self, cookie, conversation, turn, question, text):
+        """ADR 0316 amendment of 2026-12-28: the member answers the question that a background turn waits for."""
+        from .background_questions import answer_checked
+        _session(cookie)
+        identifier(conversation)
+        answer_checked(turn, question, text)
+        if not callable(self.answer_writer):
+            raise ProviderDenied('Background questions unavailable.')
+        return self.answer_writer(cookie, conversation, turn, question, text)
 
     def goal(self, cookie, conversation):
         """ADR 0316 section 8: the goal of this conversation's agent, for its owner, or None."""
