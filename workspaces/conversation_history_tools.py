@@ -124,7 +124,7 @@ class ConversationHistoryToolExecutor:
     def encoded(result):
         encoded = json.dumps(result, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
         if len(encoded.encode('utf-8')) > RESULT_LIMIT:
-            raise ProviderDenied('Conversation history search result too large.')
+            raise ProviderDenied('Conversation history result too large.')
         return encoded
 
 

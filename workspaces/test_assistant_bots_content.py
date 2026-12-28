@@ -165,14 +165,15 @@ class AssistantContentTests(ContentServiceFixture, TestCase):
 
     def test_the_history_search_never_returns_an_answer_of_a_closed_conversation(self):
         """ADR 0209 section 5, the content half of required test 19 (the guest-channel
-        half is an internal issue): a held read closes its conversation, and the history search of a
-        later conversation does not return that answer. The read of one turn does not open it either, also when the
-        conversation closes during the read (ADR 0204, amendment of 2026-12-28)."""
+        half is an internal issue): the Admin assistant's held ``list_records`` conversations read closes its
+        conversation, and the history search of a later conversation does not return that answer. The read of one
+        turn does not open it either, also when the conversation closes during the read (ADR 0204, amendment of
+        2026-12-28)."""
         from unittest.mock import patch
         from .conversations import ConversationStore
         _, held_conversation, run, model, grant = self.assistant_run(ADMIN)
         held_message = grant['message']
-        self.record(model, grant, arguments={'kind': 'conversations'}, held=True)
+        self.record(model, grant, name='list_records', arguments={'kind': 'conversations'}, held=True)
         model.append(grant, 0, 'Answer: User-1a2b3c4d holds 12 roles [member:abc]')
         model.finish(grant, 'completed')
         run.retire()

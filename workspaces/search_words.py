@@ -2,8 +2,9 @@
 proposed amendment of 2026-12-28).
 
 A text matches when it holds every word of the search, in any order, without regard to case or accents.
-Text in double quotes is found as written together. A word of one or two letters only narrows: it must start a
-word of the text, and it is not marked in the snippet.
+Text in double quotes is found as written together. A word of one letter only narrows: it must start a
+word of the text, and it is not marked in the snippet. A word of two letters must also start a word of the text,
+and stays in the search.
 This is a pure function of the search and the text. It keeps no index and no copy of a text.
 """
 import bisect
@@ -16,7 +17,8 @@ from typing import NamedTuple
 _LETTERS = str.maketrans({'ł': 'l', 'đ': 'd', 'ø': 'o', 'ħ': 'h', 'ŧ': 't', 'ı': 'i', 'æ': 'ae', 'œ': 'oe', '’': "'"})
 _QUOTES = str.maketrans(dict.fromkeys('“”„‟«»', '"'))
 _TERM = re.compile(r'"([^"]*)"|([^\s"]+)')
-_ENDING = ',.;:!?…'
+_LEADING = "([{'\u2018"
+_ENDING = ",.;:!?…)]}'"
 _WORD_START = r'(?<![^\W_])'
 SHORT = 3
 # Words this close together show in one snippet of either search.
@@ -103,9 +105,12 @@ def _closest(spans):
     for begin, end, word in spans:
         inside[word] += 1
         while (spans[left][0] < begin and end - spans[left][0] > NEAR) or inside[spans[left][2]] > 1:
-            inside[spans[left][2]] -= 1
+            removed = spans[left][2]
+            inside[removed] -= 1
+            if not inside[removed]:
+                del inside[removed]
             left += 1
-        words = sum(1 for count in inside.values() if count)
+        words = len(inside)
         rank = (-words, end - spans[left][0])
         if best is None or rank < best[0]:
             best = rank, (spans[left][0], end, words)
@@ -118,12 +123,14 @@ class SearchWords:
     def __init__(self, query):
         words, short = {}, {}
         for phrase, word in _TERM.findall(query.translate(_QUOTES)):
-            key = ' '.join(fold(phrase).split()) or fold(word).rstrip(_ENDING)
+            key = ' '.join(fold(phrase).split()) or fold(word).lstrip(_LEADING).rstrip(_ENDING)
             if not any(character.isalnum() for character in key):
                 continue
             # A script with no letter case, such as Chinese or Arabic, has whole words of one or two letters.
             brief = not phrase and len(key) < SHORT and all(unicodedata.category(letter) != 'Lo' for letter in key)
-            (short if brief else words)[key] = brief
+            # Only single-letter words merely narrow; 2-character tokens (AI, Q3, HR) keep the word-start check
+            # without being dropped from highlighting, centering, or the some-words fallback.
+            (short if brief and len(key) == 1 else words)[key] = brief
         if not words:
             # Only short words, or only signs: then they are the search.
             words, short = short or {' '.join(fold(query).split()) or query: False}, {}
@@ -141,17 +148,19 @@ class SearchWords:
     def match(self, text, *, every=True):
         """The Match of this text, or None. With ``every`` False a text with only some of the words matches too, and
         its Match is not ``complete``; a short word alone never matches."""
-        folded, found = fold(text), []
+        folded, found, spans = fold(text), [], []
         for index, (probe, pattern) in enumerate(self.words):
-            if probe in folded and pattern.search(folded):
+            hits = [(*hit.span(), index) for hit in pattern.finditer(folded)] if probe in folded else ()
+            if hits:
                 found.append(index)
+                spans.extend(hits)
             elif every:
                 return None
         complete = len(found) == len(self.words) and all(
             probe in folded and pattern.search(folded) for probe, pattern in self.short)
         if not found or every and not complete:
             return None
-        spans = sorted((*hit.span(), index) for index in found for hit in self.words[index][1].finditer(folded))
+        spans.sort()
         run = _closest(spans)
         places = dict.fromkeys(found, 0)
         for begin, end, index in spans:

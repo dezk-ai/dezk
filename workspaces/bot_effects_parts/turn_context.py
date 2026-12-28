@@ -3,6 +3,7 @@
 import json
 
 from . import _be
+from ..conversation_history_tools import RESULT_LIMIT
 from ..conversation_validators import job_reports_quiet
 from ..job_reports import JOB_LIMITS
 from ..search_words import BEST, SearchWords
@@ -555,39 +556,42 @@ class TurnContextMixin:
             return {'query': query.strip(), 'matched': 'some words' if some and not full else 'all words',
                     'matches': matches, 'truncated': truncated or len(found) > limit, 'untrusted': True}
 
-        def effect():
-            nonlocal budget
-            perfect = 0
-            for row in store.subject_conversations(owner['subject'], limit=100, bot=bot['bot'],
-                                                   default_bot=self.content.default_bot(owner),
-                                                   exclude=closed):
-                current()
-                # Newest first, no later text can come before ``limit`` texts with the most points.
-                if budget <= 0 or perfect >= limit:
+        perfect = 0
+        for row in store.subject_conversations(owner['subject'], limit=100, bot=bot['bot'],
+                                               default_bot=self.content.default_bot(owner),
+                                               exclude=closed):
+            current()
+            # Newest first, no later text can come before ``limit`` texts with the most points.
+            if budget <= 0:
+                return answer(True)
+            if perfect >= limit:
+                now_closed = self.content.bots.assistant_closed_among(owner, {item[0] for item in full})
+                if now_closed:
+                    full = [item for item in full if item[0] not in now_closed]
+                    perfect = sum(item[-1].points == BEST for item in full)
+                if perfect >= limit:
                     return answer(True)
-                turns = store.history(owner['subject'], row['conversation'], include_details=False,
-                                      include_work=kind != 'messages')
-                turns, budget = turns[-budget:], budget - len(turns)
-                for turn in reversed(turns):
-                    taken = 0
-                    for role, before, text in searched_texts(turn, kind):
-                        if role == 'user' and turn['message'] == grant['message']:
-                            # The request that the agent answers now has the words of its own search.
-                            continue
-                        match = words.match(text, every=bool(full))
-                        have = 0 if match is None else 2 if match.complete else 1
-                        # With `all`, the entry of a turn whose message or answer matched as well adds no second match.
-                        if not have or role == 'work' and have <= taken:
-                            continue
-                        taken = max(taken, have)
-                        if match.complete:
-                            some.clear()
-                            perfect += match.points == BEST
-                        (full if match.complete else some).append(
-                            (row['conversation'], turn['message'], role, before, match))
-            return answer(budget < 0)
-
-        return effect()
+            turns = store.history(owner['subject'], row['conversation'], include_details=False,
+                                  include_work=kind != 'messages')
+            turns, budget = turns[-budget:], budget - len(turns)
+            for turn in reversed(turns):
+                taken = 0
+                for role, before, text in searched_texts(turn, kind):
+                    if role == 'user' and turn['message'] == grant['message']:
+                        # The request that the agent answers now has the words of its own search.
+                        continue
+                    match = words.match(text, every=bool(full))
+                    have = 0 if match is None else 2 if match.complete else 1
+                    # With `all`, the entry of a turn whose message or answer matched as well adds no second match.
+                    if not have or role == 'work' and have <= taken:
+                        continue
+                    taken = max(taken, have)
+                    if match.complete:
+                        some.clear()
+                        perfect += match.points == BEST
+                    (full if match.complete else some).append(
+                        (row['conversation'], turn['message'], role, before, match))
+        return answer(budget < 0)
 
     def _effect_conversation_read(self, action, request, grant, bot, opts, store, current):
         """One turn that ``conversation.search`` can find, in parts (ADR 0204, proposed amendment of 2026-12-28).
@@ -604,7 +608,7 @@ class TurnContextMixin:
                 or (store.bot_of(subject, conversation) or self.content.default_bot(owner)) != bot['bot']):
             return absent
         turn = store.history_turn(subject, conversation, message, include_details=False, required=False,
-                                  include_work=True)
+                                  include_work=offset == 0)
         # Checked after the read, so a held read that closes the conversation during it withholds the turn too.
         if turn is None or self.content.bots.assistant_closed_among(owner, {conversation}):
             return absent
@@ -614,10 +618,25 @@ class TurnContextMixin:
             total = max(total, before + len(text))
             if piece := text[max(0, offset - before):max(0, end - before)]:
                 parts[role] = piece
-        return {'found': True, 'conversation': conversation, 'message': message,
-                'at': date_text(store.turn_dates(subject, conversation, [message]).get(message)),
-                'outcome': turn['outcome'], **parts, **({'work': work_text(turn['work'])} if 'work' in turn else {}),
-                'next_offset': end if end < total else None, 'previous': earlier, 'next': later, 'untrusted': True}
+        result = {'found': True, 'conversation': conversation, 'message': message,
+                  'at': date_text(store.turn_dates(subject, conversation, [message]).get(message)),
+                  'outcome': turn['outcome'], **parts,
+                  'next_offset': end if end < total else None, 'previous': earlier, 'next': later, 'untrusted': True}
+        if offset == 0 and 'work' in turn:
+            work = work_text(turn['work'])
+            room = RESULT_LIMIT - len(json.dumps(
+                {**result, 'work': ''}, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8'))
+            if len(json.dumps(work, ensure_ascii=False).encode('utf-8')) - 2 > room:
+                low, high = 0, len(work)
+                while low < high:
+                    mid = (low + high + 1) // 2
+                    if len(json.dumps(work[:mid] + '…', ensure_ascii=False).encode('utf-8')) - 2 <= room:
+                        low = mid
+                    else:
+                        high = mid - 1
+                work = (work[:low] + '…') if room >= 3 else ''
+            result['work'] = work
+        return result
 
     def _effect_agent_sources(self, action, request, grant, bot, opts, store, current):
         owner, conversation, message = grant['owner'], grant['conversation'], grant['message']

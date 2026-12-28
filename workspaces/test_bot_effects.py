@@ -5180,7 +5180,16 @@ class SeveralBotsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         self.assertEqual({name: opened[name] for name in ('found', 'at', 'outcome', 'previous', 'next', 'untrusted')},
                          {'found': True, 'at': best['at'], 'outcome': 'completed', 'previous': None, 'next': turns[1],
                           'untrusted': True})
-        self.assertTrue(opened['work'].startswith('Work log, '))
+        self.assertNotIn('work', opened)
+        self.assertTrue(read(turns[0])['work'].startswith('Work log, '))
+        # An oversized work entry at offset 0 is trimmed so the encoded read stays within 32 KiB.
+        from unittest.mock import patch
+        from .conversation_history_tools import RESULT_LIMIT
+        with patch('workspaces.bot_effects_parts.turn_context.work_text', return_value='w' * (RESULT_LIMIT + 1000)):
+            bounded_read = read(turns[0])
+        self.assertTrue(bounded_read['work'].endswith('…'))
+        self.assertLessEqual(len(json.dumps(bounded_read, sort_keys=True, separators=(',', ':'),
+                                            ensure_ascii=False).encode('utf-8')), RESULT_LIMIT)
         asked, answered, offset = '', '', 0
         while offset is not None:
             part = read(turns[0], offset)
@@ -6241,21 +6250,33 @@ class SearchWordsTests(TestCase):
                 # Double quotes, also typographic ones: written together. An open quote is only a sign.
                 ('"due date" acme', 'Acme: due\n  date', ['Acme', 'due\n  date']), ('“due date”', 'date due', None),
                 ('"due acme', 'acme is due', ['acme', 'due']),
-                # A short word starts a word of the text and is not marked; alone, it is the search.
+                # A 1-letter word only narrows and is not marked; 2-letter tokens stay marked but require a word start.
                 ('plan b', 'The plan: bring it', ['plan']), ('plan b', 'The plan: a club', None),
                 ('q3', 'The Q3 plan', ['Q3']), ('ai', 'said again', None), ('of', 'off', ['of']),
-                # Signs around a word do not count, unless the search has nothing else.
-                ('acme, renewal?', 'renewal - Acme', ['renewal', 'Acme']), ('??', 'Really??', ['??']),
+                ('Q3 US', 'The US market in Q3', ['US', 'Q3']), ('AI HR PR UK', 'UK HR, AI and PR', ['UK', 'HR', 'AI', 'PR']),
+                ('AI policy', 'Said about policy', None),
+                # Enclosing and trailing signs do not count, unless the search has nothing else; /command and $100 stay intact.
+                ('acme, renewal?', 'renewal - Acme', ['renewal', 'Acme']),
+                ('(acme) [draft] \'acme\' ‘acme’', 'Draft for Acme', ['Draft', 'Acme']),
+                ('/command $100', 'Run /command for $100', ['/command', '$100']),
+                ('(/command) ($100)', 'Run /command for $100', ['/command', '$100']),
+                ('/command', 'Run command', None), ('$100', 'Cost 100', None),
+                ('??', 'Really??', ['??']),
                 ('\u0301\u0301', 'e\u0301', None), ('acme zebra', 'Only Acme', None)):
             with self.subTest(query=query, text=text):
                 self.assertEqual(marked(query, text), expected)
         self.assertEqual(marked('acme zebra', 'Only Acme', every=False), ['Acme'])
+        self.assertEqual(marked('AI policy', 'Our AI rollout', every=False), ['AI'])
+        self.assertEqual(marked('Q3 plan', 'The Q3 report', every=False), ['Q3'])
         self.assertIsNone(marked('plan b', 'A bee', every=False))
-        # The snippet is where the words are closest, not at the first of them.
+        # The snippet is where the words are closest, including 2-char acronyms, not at the first of them.
         text = 'acme ' + 'x ' * 200 + 'the renewal for Acme ' + 'x ' * 200 + 'renewal'
         snippet, marks, _ = SearchWords('acme renewal').match(text).snippet(10, 60)
         self.assertEqual([snippet[start:start + length] for start, length in marks], ['renewal', 'Acme'])
         self.assertTrue(snippet.startswith('…') and snippet.endswith('…'))
+        q3_text = 'Q3 ' + 'x ' * 200 + 'the plan for Q3 ' + 'x ' * 200 + 'plan'
+        q3_snippet, q3_marks, _ = SearchWords('Q3 plan').match(q3_text).snippet(10, 60)
+        self.assertEqual([q3_snippet[start:start + length] for start, length in q3_marks], ['plan', 'Q3'])
         # Near the end of a text, the lead stays as short, so the first lines of the snippet show the match.
         self.assertEqual(SearchWords('acme').match('x ' * 200 + 'Acme.').snippet(10, 60)[:2],
                          ('…' + 'x ' * 5 + 'Acme.', [[11, 4]]))
