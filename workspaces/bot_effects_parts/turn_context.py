@@ -285,6 +285,7 @@ class TurnContextMixin:
     def round_fields(self, grant, store, owner, conversation, message, bot, run, turn, read_only, notes_imported):
         """The fields of an agent context that do not come from the earlier turns: the agent on this turn
         and what the turn is offered. ``agent.context`` and ``agent.round`` give the same values."""
+        from ..background_questions import waited
         from ..skill_store import hub_install_offered
         from ..connector_manifest import turn_answers
         answers = turn_answers()  # docs/editions.md: a connector kind gives them; none in the open edition.
@@ -330,11 +331,15 @@ class TurnContextMixin:
             # ADR 0313: structured problem reporting is offered only on scheduled turns.
             # ADR 0316 section 4: so is a report turn that may end silently.
             **({'scheduled_turn': True} if turn.get('origin') == 'schedule' or job_reports_quiet(turn) else {}),
+            # Amendment of 2026-12-28: a routine's or a job's turn can ask its member a question and wait for the answer.
+            **({'background_questions': True} if turn.get('origin') in ('job', 'schedule') else {}),
             # ADR 0316 amendment of 2026-12-22: a member's own message started this turn, so a member waits for it.
             **({'member_turn': True} if turn.get('origin') is None else {}),
             # ADR 0316 section 3: a background job's own turn, the end of the job's run time, by which its
             # attempts pause and go on (amendment of 2026-12-20), and the job's spend limit.
-            **({'job_turn': True, **self._job_bounds(owner, message)} if turn.get('origin') == 'job' else {}),
+            **({'job_turn': True, **self._job_bounds(owner, message, waited(
+                store.turn_questions(owner['subject'], conversation, message), _be().time.time()))}
+               if turn.get('origin') == 'job' else {}),
             # The turn context fields of the answers of a connector kind; none in the open edition.
             **self._answer_context(answers, turn, bot),
             # Every skill this turn may read, as metadata for the broker.
@@ -350,17 +355,28 @@ class TurnContextMixin:
                 [] if turn.get('origin') == 'room' else turn.get('attachments') or []),
         }
 
-    def _job_bounds(self, owner, message):
+    def _job_bounds(self, owner, message, paused=0):
         """ADR 0316: the end of a job turn's run time, counted from the job's creation, and the job's spend limit;
-        none for a job that is gone."""
+        none for a job that is gone. ``paused`` is the time that the turn waited for its member's answers."""
         row = self.content.schedules.agent_job_for_turn(message)
         if row is None or (row['tenant'], row['subject']) != (owner['tenant'], owner['subject']):
             return {}
         limits = json.loads(row['limits'])
-        return {'job_deadline': row['created'] + limits['run_seconds'],
+        return {'job_deadline': row['created'] + limits['run_seconds'] + paused,
                 **({} if limits['spend_micros'] is None else {'job_spend': limits['spend_micros']}),
                 # Section 8: a goal's run reports how it ended.
                 **({} if row['goal'] is None else {'goal_run': True})}
+
+    @staticmethod
+    def _question(store, owner, conversation, message):
+        """The latest question that this turn asked its member, with its answer or whether its time passed, or None."""
+        asked = store.turn_questions(owner['subject'], conversation, message)
+        if not asked:
+            return None
+        item = asked[-1]
+        return {'call': item['call'], 'questions': item['questions'], 'until': item['until'], 'answer': item['answer'],
+                'state': ('answered' if item['answered'] is not None
+                          else 'expired' if _be().time.time() >= item['until'] else 'open')}
 
     def turn_clock(self, subject, conversation, message, *, now=None):
         """The host time first read for this turn, kept for its later rounds."""
@@ -897,5 +913,8 @@ class TurnContextMixin:
             # ADR 0317: the broker asks for a batch of the member's messages after the answer.
             **({'memory_capture': True} if notes_imported and self.captures_memory(
                 store, owner, bot, turn.get('origin')) else {}),
+            # ADR 0316 amendment of 2026-12-28: the latest question of background work, for its next attempt.
+            **({'question': asked} if turn.get('origin') in ('job', 'schedule') and (
+                asked := self._question(store, owner, conversation, message)) else {}),
         }
         return be.bounded_history_context(result, 2 if summary is not None else 0)

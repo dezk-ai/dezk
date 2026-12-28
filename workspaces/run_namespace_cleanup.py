@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .alert_selection import profile_binding
+from .background_questions import QUESTION_WAIT_SECONDS
 from .operator_records import read_record
 from .errors import ProviderDenied
 from .model_ledger_launch import checked_request
@@ -27,8 +28,8 @@ from .namespace_retirement_contract import NamespaceState
 from .boot_identity import same_binding
 
 # ADR 0316: a later attempt of a turn writes to the turn's namespace. Its last attempt starts at most RESUME_SECONDS
-# after the first run ended, and then runs for at most MAX_RUN_SECONDS.
-CLOSE_AFTER_SECONDS = 2 * MAX_RUN_SECONDS + RESUME_SECONDS + 3600
+# after the first run ended, and then runs for at most MAX_RUN_SECONDS. It can also wait for its member's answers.
+CLOSE_AFTER_SECONDS = 2 * MAX_RUN_SECONDS + RESUME_SECONDS + QUESTION_WAIT_SECONDS + 3600
 SWEEP_INTERVAL_SECONDS = 3600
 PAGE_ROWS = 128
 PAGES_PER_NAMESPACE = 64
