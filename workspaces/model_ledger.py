@@ -939,16 +939,9 @@ _TOOL_FAILURE = re.compile(
 
 
 READ_SEARCH_TOOLS = frozenset({'read_file', 'search_files', 'project_context', 'skill_view', 'workspace_notes'})
-# Short plain-text error messages from read/search tools (unlike large file contents that mention error strings).
+# Short plain-text error envelopes from read/search tools (unlike large file contents mentioning error strings).
 _PLAIN_ERROR_PREFIX = re.compile(
-    r'^\s*(?:error(?:\s*\([^)]*\))?:|'
-    r'(?:permission denied|operation not permitted|command not found|'
-    r'no such file or directory|is not recognized as an internal|access is denied|'
-    r'could not resolve host|name or service not known|connection refused|'
-    r'connection reset|connection timed out|network is unreachable|'
-    r'failed to connect|no route to host|operation timed out|\bnxdomain\b))',
-    re.I,
-)
+    rf'^\s*(?:error(?:\s*\([^)]*\))?:|(?:{_NETWORK_FAILURE.pattern}|{_TOOL_FAILURE.pattern}))', re.I)
 _PLAIN_ERROR_MAX_CHARS = 500
 _SHELL_NOOP_SENTINEL = '__dezk_shell_noop_true__'
 _SHELL_TOOL_NAMES = frozenset({'terminal', 'terminal.run', 'execute_code'})
@@ -960,21 +953,15 @@ SHELL_NOOP_FINAL_NOTICE = (
 
 
 def _canonical_call_signature(name, arguments):
-    """Canonical step signature for a tool call.
-
-    Canonicalizes nested JSON keys (including JSON-encoded string arguments)
-    and maps bare shell ``true`` keepalive no-ops to a single sentinel.
-    """
+    """Canonical step signature; normalizes JSON keys and maps bare shell ``true`` no-ops to one sentinel."""
     parsed = arguments
     if isinstance(parsed, str):
         try:
             parsed = json.loads(parsed)
         except ValueError:
-            parsed = arguments
+            pass
     if name in _SHELL_TOOL_NAMES and isinstance(parsed, dict):
-        cmd = parsed.get('command')
-        if cmd is None:
-            cmd = parsed.get('cmd')
+        cmd = parsed.get('command') if parsed.get('command') is not None else parsed.get('cmd')
         if isinstance(cmd, str) and cmd.strip().lower() == 'true':
             return _SHELL_NOOP_SENTINEL
     return json.dumps([name, parsed], sort_keys=True, separators=(',', ':'), default=str)
@@ -984,13 +971,10 @@ def tool_result_failure(content, name=None):
     """'network', 'tool' or None for one tool result's text.
 
     A command result that reports exit code 0 succeeded whatever its output
-    says: a turn asked to show a failing fetch ran `curl ... || echo MARKER`
-    and every such round was counted fruitless because curl's own error line
-    was in the output (the standing suite's curl_failure case, 2026-09-26).
-    Successful read/search tools skip raw-text regex matches unless the unwrapped JSON
-    payload explicitly indicates failure (``success: False``, truthy ``error``,
-    or non-zero integer ``exit_code``), or the unwrapped plain-text result is a short
-    error envelope (e.g. ``Error: ...`` or ``No such file or directory: ...``).
+    says (the standing suite's curl_failure case, 2026-09-26). Read/search
+    tools ignore raw-text matches unless unwrapped JSON signals failure
+    (``success: False``, truthy ``error``, or non-zero integer ``exit_code``)
+    or the unwrapped text is a short error envelope.
     """
     if not isinstance(content, str):
         return None
@@ -1004,21 +988,13 @@ def tool_result_failure(content, name=None):
         return None
     if name in READ_SEARCH_TOOLS:
         if isinstance(value, dict):
-            explicit_failure = (
-                value.get('success') is False
-                or bool(value.get('error'))
-                or (type(value.get('exit_code')) is int and value['exit_code'] != 0)
-            )
-            if not explicit_failure:
-                return None
-        elif not (isinstance(inner, str) and len(inner) <= _PLAIN_ERROR_MAX_CHARS
-                  and _PLAIN_ERROR_PREFIX.match(inner)):
+            if (value.get('success') is False or bool(value.get('error'))
+                    or (type(value.get('exit_code')) is int and value['exit_code'] != 0)):
+                return 'network' if _NETWORK_FAILURE.search(inner) else 'tool'
             return None
-    if _NETWORK_FAILURE.search(inner):
-        return 'network'
-    if _TOOL_FAILURE.search(inner):
-        return 'tool'
-    return None
+        if not (len(inner) <= _PLAIN_ERROR_MAX_CHARS and _PLAIN_ERROR_PREFIX.match(inner)):
+            return None
+    return 'network' if _NETWORK_FAILURE.search(inner) else 'tool' if _TOOL_FAILURE.search(inner) else None
 
 
 def fruitless_rounds(records):

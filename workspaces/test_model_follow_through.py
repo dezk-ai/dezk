@@ -357,7 +357,7 @@ class FruitlessRoundsTests(ModelBrokerV2Fixture):
             call_ids = [str(uuid4()) for _ in range(4)]
             noop_transport = BatchTransport([
                 *(completed(tool_event(cid, 'terminal', {'command': cmd}))
-                  for cid, cmd in zip(call_ids, ('true', ' true ', 'TRUE', 'true'))),
+                  for cid, cmd in zip(call_ids, ('true', ' true ', 'TRUE', 'true'), strict=True)),
                 completed(text_event('Stopped after no-ops.')),
             ])
             noop_broker = self.broker(noop_transport)
@@ -396,111 +396,81 @@ class FruitlessRoundsTests(ModelBrokerV2Fixture):
         self.assertEqual(fruitless_rounds([record(r, shown) for r in range(1, 6)]), (0, None))
         self.assertEqual(fruitless_rounds([record(r, failed) for r in range(1, 6)]), (5, 'network'))
 
-        wrap_call = lambda round_number, call_id, name, arguments: {
-            'round': round_number, 'origin': 'host-observed', 'record': {
-                'type': 'tool_call', 'id': call_id, 'name': name, 'arguments': arguments}}
-        wrap_result = lambda round_number, call_id, name, content, origin='guest-declared': {
-            'round': round_number, 'origin': origin, 'record': {
-                'type': 'tool_result', 'tool_call_id': call_id, 'name': name, 'content': content}}
+        def wrap_call(rn, cid, name, args):
+            return {'round': rn, 'origin': 'host-observed', 'record': {
+                'type': 'tool_call', 'id': cid, 'name': name, 'arguments': args}}
+
+        def wrap_result(rn, cid, name, content, origin='guest-declared'):
+            return {'round': rn, 'origin': origin, 'record': {
+                'type': 'tool_result', 'tool_call_id': cid, 'name': name, 'content': content}}
+
+        placeholder = ('[Old tool output cleared to save context space: read_file, 500 characters. '
+                       'Call the tool again if you need it.]')
 
         with self.subTest('read_search_tools_guardrails'):
             raw_log = 'stderr: Permission denied\nNo such file or directory\nConnection refused'
             for tool in sorted(READ_SEARCH_TOOLS):
                 self.assertIsNone(tool_result_failure(raw_log, name=tool))
                 self.assertIsNone(tool_result_failure(json.dumps({'success': True, 'content': raw_log}), name=tool))
-                self.assertEqual(
-                    tool_result_failure(json.dumps({'success': False, 'error': 'Permission denied'}), name=tool),
-                    'tool',
-                )
-                self.assertEqual(
-                    tool_result_failure(json.dumps({'error': 'Connection refused'}), name=tool),
-                    'network',
-                )
-                self.assertEqual(
-                    tool_result_failure(json.dumps({'exit_code': 2, 'output': 'No such file or directory'}), name=tool),
-                    'tool',
-                )
-            # Plain-text read/search failure envelopes still count as fruitless.
-            self.assertEqual(tool_result_failure('No such file or directory: /missing.txt', name='read_file'), 'tool')
-            self.assertEqual(tool_result_failure('Error: Permission denied: /secret', name='read_file'), 'tool')
-            # Large file starting with Error: is file content, not a read failure.
-            self.assertIsNone(tool_result_failure('Error: No such file or directory\n' + 'x' * 600, name='read_file'))
-            # Wrapped <untrusted_tool_result> JSON failure is unwrapped before parsing.
-            wrapped_fail = (
-                '<untrusted_tool_result source="read_file">\n'
-                'The following content was retrieved from an external source.\n\n'
-                f'{json.dumps({"success": False, "error": "Permission denied"})}\n'
-                '</untrusted_tool_result>'
-            )
-            self.assertEqual(tool_result_failure(wrapped_fail, name='read_file'), 'tool')
+                for payload, expected in (
+                    ({'success': False, 'error': 'Permission denied'}, 'tool'),
+                    ({'success': False, 'error': 'File not found: x'}, 'tool'),
+                    ({'error': 'Connection refused'}, 'network'),
+                    ({'exit_code': 2, 'output': 'No such file or directory'}, 'tool'),
+                ):
+                    self.assertEqual(tool_result_failure(json.dumps(payload), name=tool), expected)
+            for text, expected in (
+                ('No such file or directory: /missing.txt', 'tool'),
+                ('Error: Permission denied: /secret', 'tool'),
+                ('Error: No such file or directory\n' + 'x' * 600, None),
+                ('<untrusted_tool_result source="read_file">\nHeader.\n\n'
+                 f'{json.dumps({"success": False, "error": "Permission denied"})}\n</untrusted_tool_result>', 'tool'),
+            ):
+                self.assertEqual(tool_result_failure(text, name='read_file'), expected)
             self.assertEqual(tool_result_failure(raw_log, name='terminal'), 'network')
             self.assertEqual(tool_result_failure('Permission denied', name='terminal'), 'tool')
-            records = [wrap_result(r, f'c{r}', 'read_file', raw_log) for r in range(1, 6)]
-            self.assertEqual(fruitless_rounds(records), (0, None))
-            failed_reads = [
-                wrap_result(r, f'c{r}', 'read_file', json.dumps({'success': False, 'error': 'Permission denied'}))
-                for r in range(1, 5)
-            ]
-            self.assertEqual(fruitless_rounds(failed_reads), (4, 'tool'))
+            self.assertEqual(fruitless_rounds([wrap_result(r, f'c{r}', 'read_file', raw_log) for r in range(1, 6)]), (0, None))
+            fail_json = json.dumps({'success': False, 'error': 'Permission denied'})
+            self.assertEqual(fruitless_rounds([wrap_result(r, f'c{r}', 'read_file', fail_json) for r in range(1, 5)]), (4, 'tool'))
 
         with self.subTest('repeated_work_exempts_cleared_and_condensed_results'):
-            same_args = {'path': '/run/workspace/home/report.txt'}
-            big_output = 'line of output\n' * 30
+            same_args, big_output = {'path': '/run/workspace/home/report.txt'}, 'line of output\n' * 30
             records = [
-                wrap_call(1, 'c1', 'read_file', same_args),
-                wrap_result(1, 'c1', 'read_file', big_output),
-                wrap_call(2, 'c2', 'read_file', {'path': '/run/workspace/home/other.txt'}),
-                wrap_result(2, 'c2', 'read_file', 'other'),
-                wrap_call(3, 'c3', 'read_file', same_args),
-                wrap_result(3, 'c3', 'read_file', big_output),
+                wrap_call(1, 'c1', 'read_file', same_args), wrap_result(1, 'c1', 'read_file', big_output),
+                wrap_call(2, 'c2', 'read_file', {'path': '/run/workspace/home/other.txt'}), wrap_result(2, 'c2', 'read_file', 'other'),
+                wrap_call(3, 'c3', 'read_file', same_args), wrap_result(3, 'c3', 'read_file', big_output),
             ]
             self.assertEqual(repeated_work_rounds(records), 1)
             self.assertEqual(repeated_work_rounds(records, cleared_call_ids={'c1'}), 0)
-            records_again = records + [
-                wrap_call(4, 'c4', 'read_file', same_args),
-                wrap_result(4, 'c4', 'read_file', big_output),
-            ]
+            records_again = records + [wrap_call(4, 'c4', 'read_file', same_args), wrap_result(4, 'c4', 'read_file', big_output)]
             self.assertEqual(repeated_work_rounds(records_again, cleared_call_ids={'c1'}), 1)
-            cleared_placeholder = (
-                '[Old tool output cleared to save context space: read_file, 500 characters. '
-                'Call the tool again if you need it.]'
-            )
-            condensed_wrapped = untrusted_wrapped(
-                'web_search',
-                '[Old web_search result condensed to save context space; the full text is gone.]\n'
-                '- title | https://example.com',
-            )
-            for placeholder in (cleared_placeholder, condensed_wrapped):
-                r = [
-                    wrap_call(1, 'p1', 'web_search', {'query': 'x'}),
-                    wrap_result(1, 'p1', 'web_search', placeholder),
-                    wrap_call(2, 'p2', 'web_search', {'query': 'x'}),
-                    wrap_result(2, 'p2', 'web_search', placeholder),
-                ]
-                self.assertEqual(repeated_work_rounds(r), 0)
+            condensed = untrusted_wrapped('web_search', '[Old web_search result condensed to save context space; the full text is gone.]\n- title | https://example.com')
+            for text in (placeholder, condensed):
+                self.assertEqual(repeated_work_rounds([
+                    wrap_call(1, 'p1', 'web_search', {'query': 'x'}), wrap_result(1, 'p1', 'web_search', text),
+                    wrap_call(2, 'p2', 'web_search', {'query': 'x'}), wrap_result(2, 'p2', 'web_search', text),
+                ]), 0)
 
-        with self.subTest('broker_track_cleared_keeps_only_current_turn'):
+        with self.subTest('broker_track_cleared_is_per_turn_and_bounded'):
             from .model_broker import ModelBroker
-            holder = SimpleNamespace(_cleared_tool_call_ids=(None, set()), _turn_key=lambda g: (g['run'], g['message']))
-            cleared_placeholder = (
-                '[Old tool output cleared to save context space: read_file, 500 characters. '
-                'Call the tool again if you need it.]'
-            )
+            holder = SimpleNamespace(_cleared_tool_call_ids={}, _turn_key=lambda g: (g['run'], g['message']))
             g1, g2 = {'run': 'r1', 'message': 'm1'}, {'run': 'r2', 'message': 'm2'}
-            ModelBroker._track_cleared(holder, g1, [{'role': 'tool', 'tool_call_id': 'a1', 'content': cleared_placeholder}])
+            ModelBroker._track_cleared(holder, g1, [{'role': 'tool', 'tool_call_id': 'a1', 'content': placeholder}])
+            ModelBroker._track_cleared(holder, g2, [{'role': 'tool', 'tool_call_id': 'b1', 'content': placeholder}])
             self.assertEqual(ModelBroker._cleared_ids_for(holder, g1), {'a1'})
-            ModelBroker._track_cleared(holder, g2, [{'role': 'tool', 'tool_call_id': 'b1', 'content': cleared_placeholder}])
-            self.assertEqual(ModelBroker._cleared_ids_for(holder, g1), frozenset())
             self.assertEqual(ModelBroker._cleared_ids_for(holder, g2), {'b1'})
+            for i in range(40):
+                ModelBroker._track_cleared(holder, {'run': f'x{i}', 'message': 'm'}, [])
+            self.assertLessEqual(len(holder._cleared_tool_call_ids), 32)
+            self.assertEqual(ModelBroker._cleared_ids_for(holder, g1), frozenset())
 
         with self.subTest('canonical_signature_and_shell_true_noop_sentinel'):
-            records = [
+            self.assertEqual(repeated_call_rounds([
                 wrap_call(1, 'a1', 'tool_a', {'outer': {'b': 2, 'a': 1}}),
                 wrap_call(1, 'b1', 'tool_b', json.dumps({'y': 9, 'x': 8})),
                 wrap_call(2, 'b2', 'tool_b', {'x': 8, 'y': 9}),
                 wrap_call(2, 'a2', 'tool_a', {'outer': {'a': 1, 'b': 2}}),
-            ]
-            self.assertEqual(repeated_call_rounds(records), 2)
+            ]), 2)
             noop_records = [
                 wrap_call(1, 't1', 'terminal', {'command': 'true'}),
                 wrap_call(2, 't2', 'terminal', {'command': '  TRUE  '}),
@@ -509,6 +479,5 @@ class FruitlessRoundsTests(ModelBrokerV2Fixture):
             ]
             self.assertEqual(repeated_call_rounds(noop_records), 4)
             self.assertEqual(shell_noop_rounds(noop_records), 4)
-            mixed = noop_records + [wrap_call(5, 't5', 'terminal', {'command': 'true && echo hi'})]
-            self.assertEqual(shell_noop_rounds(mixed), 0)
+            self.assertEqual(shell_noop_rounds(noop_records + [wrap_call(5, 't5', 'terminal', {'command': 'true && echo hi'})]), 0)
             self.assertEqual(shell_noop_rounds([wrap_call(1, 'e1', 'terminal', {'command': 'echo true'})]), 0)

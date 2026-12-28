@@ -193,13 +193,13 @@ def _unwrapped(content):
     return content
 
 
-def is_cleared_placeholder(content):
-    inner = unwrapped(content)
+def _is_placeholder(content):
+    inner = _unwrapped(content)
     return isinstance(inner, str) and inner.startswith(('[Old tool output cleared', '[Old web_'))
 
 
 unwrapped = _unwrapped
-_is_placeholder = is_cleared_placeholder
+is_cleared_placeholder = _is_placeholder
 
 
 def condensed_web_result(name, content):

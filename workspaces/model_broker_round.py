@@ -252,8 +252,8 @@ class _RespondV2Round:
         self.provider_records = self.prior + self.expected
         # Rounds that only repeat earlier work end the turn early. An application guard.
         model_records_for_limits = mb.without_context_preload(self.provider_records)
-        cleared_ids = broker._cleared_ids_for(self.grant) if hasattr(broker, '_cleared_ids_for') else frozenset()
-        self.repeat_rounds = (mb.repeated_work_rounds(model_records_for_limits, cleared_call_ids=cleared_ids)
+        self.repeat_rounds = (mb.repeated_work_rounds(
+            model_records_for_limits, cleared_call_ids=broker._cleared_ids_for(self.grant))
                               if round_number < round_limit and not self.time_final else 0)
         self.repeat_final = self.repeat_rounds >= mb.REPEATED_WORK_FINAL_ROUNDS
         if self.repeat_final:
@@ -341,8 +341,7 @@ class _RespondV2Round:
             turn_messages, _ = cleared_tool_results(
                 self.prefix, turn_messages, context_tokens=endpoint['context_tokens'],
                 percent=endpoint.get('compact_at'))
-            if hasattr(broker, '_track_cleared'):
-                broker._track_cleared(self.grant, turn_messages)
+            broker._track_cleared(self.grant, turn_messages)
         self.turn_messages = turn_messages
         messages, omitted = mb.window_messages(
             self.prefix['messages'] + turn_messages,
@@ -603,8 +602,7 @@ class _RespondV2Round:
                 lambda each: not broker._overflows({**self.raw_context, 'messages': each}, self.scale_options))
             if fitted:
                 self.raw_context['messages'] = messages
-                if hasattr(broker, '_track_cleared'):
-                    broker._track_cleared(self.grant, messages)
+                broker._track_cleared(self.grant, messages)
                 if type(self.round_number) is int:
                     broker.hidden_context.setdefault(
                         self.round_number, {'round': self.round_number, 'cleared': 0, 'condensed': 0,
