@@ -516,10 +516,15 @@ export default function Leak() {
 }`;
 // page-kit's Link asks the chat to open an address; a raw message asks for others and changes its ask.
 const LINK = `import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+import React, { useEffect, useState } from 'react';
 import { Link, Page } from 'page-kit';
 export default function Sources() {
+    // Each way to name the runtime gives one instance, and the same words in a text stay a text.
+    const [same, setSame] = useState('');
+    useEffect(() => { import('page-kit').then(kit => setSame(String(kit.Link === Link && React.useState === useState))); }, []);
     const ask = (href) => window.parent.postMessage({ type: 'page-open', href }, '*');
     return _jsxs(Page, { title: "Sources", children: [_jsx(Link, { href: 'https://example.test/report?id=7', children: "Report" }),
+        _jsx("p", { children: "import { Link } from 'page-kit' " + same }),
         _jsx("button", { onClick: () => { ask('javascript:alert(1)'); ask('http://example.test/'); ask('https://user:pw@example.test/'); }, children: "Bad" }),
         // A failure after the swap: the chat reads messages in order, so its note says that the swap was read.
         _jsx("button", { onClick: () => { ask('https://evil.test/swap'); window.parent.postMessage({ type: 'page-failed', message: 'swapped' }, '*'); }, children: "Swap" })] });
@@ -1031,6 +1036,7 @@ test('a page that leaves its frame is closed, and a company with pages off sees 
     {name: 'chart.html', type: 'text/html', text: SCRIPTED}, {name: 'link.page.json', type: PAGE, text: pagePackage(LINK)}], {pages: true});
   // A page's Link shows the whole address under the frame, opens nothing by itself, and keeps its first ask.
   const sources = card('link.page.json'), frame = sources.frameLocator('iframe.page-frame');
+  await expect(frame.getByText("import { Link } from 'page-kit' true")).toBeVisible();
   await frame.getByRole('button', {name: 'Bad'}).click();
   await frame.getByRole('button', {name: 'Report'}).click();
   const asked = sources.getByRole('group', {name: 'Open a link from this page'});

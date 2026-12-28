@@ -34,7 +34,7 @@ const VITE_ENTRY = resolve(FRONTEND, 'node_modules/vite/bin/vite.js');
 const TSC_ENTRY = resolve(FRONTEND, 'node_modules/typescript/bin/tsc');
 const TARGETS = JSON.parse(readFileSync(resolve(FRONTEND, 'build-targets.json'), 'utf8'));
 const TARGET_BY_NAME = new Map(TARGETS.map(target => [target.name, target]));
-const EXPECTED_TARGETS = ['mermaid', 'office', 'code', 'vad', 'main', 'security', 'page'];
+const EXPECTED_TARGETS = ['mermaid', 'office', 'code', 'vad', 'main', 'security', 'page', 'desktop'];
 if (TARGETS.length !== EXPECTED_TARGETS.length || EXPECTED_TARGETS.some(name => !TARGET_BY_NAME.has(name))) {
   throw new Error(`frontend/build-targets.json must list exactly: ${EXPECTED_TARGETS.join(', ')}`);
 }
@@ -165,7 +165,7 @@ function workerOutputExists(manifestName, checkModels = false) {
 
 function referencedTopBundles() {
   const keep = new Set();
-  for (const tpl of ['chat_assets.html', 'security_assets.html', 'page_runtime.html', 'page_frame_assets.html']) {
+  for (const tpl of ['chat_assets.html', 'security_assets.html', 'page_frame_assets.html']) {
     const path = join(TEMPLATES_DIR, tpl);
     if (!existsSync(path)) continue;
     for (const m of readFileSync(path, 'utf8').matchAll(/tenancy\/chat-assets\/([^'"\s/]+)/g)) {
@@ -253,7 +253,7 @@ async function main() {
     if (failed.length) throw failed[0].reason;
   });
 
-  // Serialize chat-assets/ writers (main -> security -> page) so no two Vite builds share outDir concurrently.
+  // Serialize chat-assets/ writers (main -> security -> page -> desktop) so no two Vite builds share outDir concurrently.
   const bundlesPromise = workersPromise.then(async () => {
     const mainStamp = hashInputs([
       ...sharedInputs, viteExt, join(FRONTEND, 'vite.config.ts'), srcDir, ...extInputs,
@@ -268,8 +268,10 @@ async function main() {
     await runCached(stamps, 'security', securityStamp, () => templateAssetsExist('security_assets.html'),
       () => run(process.execPath, [VITE_ENTRY, ...viteArgs('security')], 'security'));
     await runCached(stamps, 'page', pageStamp,
-      () => templateAssetsExist('page_runtime.html') && templateAssetsExist('page_frame_assets.html'),
+      () => templateAssetsExist('page_frame_assets.html'),
       () => run(process.execPath, [VITE_ENTRY, ...viteArgs('page')], 'page'));
+    await runCached(stamps, 'desktop', pageStamp, () => templateAssetsExist('desktop_frame.html'),
+      () => run(process.execPath, [VITE_ENTRY, ...viteArgs('desktop')], 'desktop'));
   });
 
   const pageCompilerPromise = runCached(stamps, 'page-compiler', pageCompilerStamp,

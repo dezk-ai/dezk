@@ -344,14 +344,10 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
     app.cleanup_ctx.append(client_session)
 
     async def vendor(request):
-        relative = request.match_info['path']
-        target = (root / relative).resolve()
+        target = (root / request.match_info['path']).resolve()
         if not target.is_relative_to(root) or not target.is_file() or target.suffix not in ('.js', '.json', '.txt'):
             raise web.HTTPNotFound()
-        # The desktop frame imports the noVNC modules with CORS; the other files keep this site only.
-        sharing = asset_sharing(200, 'text/javascript' if target.suffix == '.js' else 'text/plain',
-                                'desktop/vendor/' + relative)
-        return web.FileResponse(target, headers={**sharing, 'X-Content-Type-Options': 'nosniff'})
+        return web.FileResponse(target, headers={'X-Content-Type-Options': 'nosniff'})
 
     async def forward(request, release_slot=None):
         if (request.path.startswith('/desktop/api/') or request.path.startswith('/chat/api')

@@ -1,8 +1,11 @@
-import RFB from '/desktop/vendor/core/rfb.js';
+/* The opaque-origin desktop frame. The build bundles it with noVNC into one classic script, because a module
+ * script of a sandboxed frame loads with CORS and so needs an Access-Control-Allow-Origin header. */
+import RFB from '@novnc/novnc';
+import {h264Checked} from '@novnc/novnc/core/util/browser.js';
 
 const LIMIT = 4 * 1024 * 1024;
 let initialized = false;
-window.addEventListener('message', event => {
+window.addEventListener('message', async event => {
     if (initialized || event.source !== parent || event.data?.type !== 'desktop-channel' || event.ports.length !== 1) return;
     initialized = true;
     const port = event.ports[0];
@@ -22,6 +25,8 @@ window.addEventListener('message', event => {
     };
     const screen = document.getElementById('screen');
     const watching = event.data.view_only === true;
+    // The port keeps its messages until its handler is set, so nothing is lost during this check.
+    await h264Checked;
     const rfb = new RFB(screen, raw, {shared: watching});
     rfb.viewOnly = watching;
     let pointer = null, shape = null;

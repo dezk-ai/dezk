@@ -2725,7 +2725,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         # while invalid WASM headers or arbitrary .wasm/.onnx names stay refused.
         vad_dir = assets / 'tenancy/chat-assets/vad'
         vad_dir.mkdir(parents=True)
-        (assets / 'tenancy/desktop.js').write_text('export {};')
+        (assets / 'tenancy/html-frame.js').write_text('0;')
         (vad_dir / 'ort-wasm-simd-threaded.mjs').write_text('export default {};')
         (vad_dir / 'ort-wasm-simd-threaded.wasm').write_bytes(b'\x00asm\x01\x00\x00\x00' + b'\x00' * (2 * 1024 * 1024))
         (vad_dir / 'silero_vad_v5.onnx').write_bytes(b'\x08\x07' + b'\x00' * (2 * 1024 * 1024))
@@ -2811,11 +2811,11 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                 self.assertNotEqual(release.name, first.name)
                 asset = await client.get(f'/web-assets/{release.name}/chat.js')
                 self.assertEqual(await asset.text(), body)
-                # CASA F3: the page's own script is this site's only; a module of an opaque-origin frame is shared.
-                frame = await client.get(f'/web-assets/{release.name}/tenancy/desktop.js')
+                # CASA F3: the page's own script is this site's only; a script of an opaque-origin frame is shared without CORS.
+                frame = await client.get(f'/web-assets/{release.name}/tenancy/html-frame.js')
                 self.assertEqual([(answer.headers.get('Access-Control-Allow-Origin'),
                                    answer.headers['Cross-Origin-Resource-Policy']) for answer in (asset, frame)],
-                                 [(None, 'same-origin'), ('*', 'cross-origin')])
+                                 [(None, 'same-origin'), (None, 'cross-origin')])
                 await socket.send_str(body)
                 self.assertEqual((await socket.receive(timeout=2)).data, body)
                 self.assertFalse(stream.content.at_eof())

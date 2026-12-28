@@ -3,7 +3,6 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..');
-const vendor = resolve(root, '.artifacts/desktop-client/noVNC-1.7.0');
 
 // Real pinned noVNC and renderer, with a synthetic delayed RFB peer.
 // No guest, account credentials, model, or external website is used.
@@ -11,14 +10,12 @@ async function desktop(page: Page, size: number, viewOnly = false) {
   await page.setViewportSize({width: size + 40, height: size * .75 + 40});
   await page.route('https://pointer.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
-    if (path.startsWith('/desktop/vendor/')) return route.fulfill({contentType: 'text/javascript',
-      body: readFileSync(resolve(vendor, path.slice('/desktop/vendor/'.length)))});
-    if (path.endsWith('/desktop.js') || path.endsWith('/desktop.css')) return route.fulfill({
+    if (path === '/chat-assets/desktop/frame.js' || path === '/desktop.css') return route.fulfill({
       contentType: path.endsWith('.js') ? 'text/javascript' : 'text/css',
-      body: readFileSync(resolve(root, 'tenancy/static/tenancy', path.split('/').pop()!))});
+      body: readFileSync(resolve(root, 'tenancy/static/tenancy', path.slice(1)))});
     if (path === '/frame') return route.fulfill({contentType: 'text/html', body: `<!doctype html>
       <link rel="stylesheet" href="/desktop.css"><div id="screen"></div>
-      <script type="module" src="/desktop.js"></script>`});
+      <script src="/chat-assets/desktop/frame.js"></script>`});
     return route.fulfill({contentType: 'text/html', body: `<!doctype html><iframe id="desktop"
       sandbox="allow-scripts" src="/frame" style="width:${size}px;height:${size * .75}px;border:0"></iframe>
       <script>

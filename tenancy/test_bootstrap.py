@@ -766,25 +766,20 @@ class BootstrapTests(TestCase):
         self.assertEqual((speak().status_code, called.call_count, voice()['provider_voice']), (404, calls, False))
 
     def test_the_page_frame_holds_only_public_code_under_its_policy(self):
-        """ADR 0224 test 5: the fixed frame document, its import map allowed by hash, and no conversation content."""
-        import base64
-        import hashlib
+        """ADR 0224 test 5: the fixed frame document with one classic script, and no conversation content."""
         import re
         response = Client().get(reverse('page-frame'))
         self.assertEqual(response.status_code, 200)
         body = response.content.decode()
-        importmap = re.search(r'<script type="importmap">(.*?)</script>', body).group(1)
-        self.assertEqual(set(json.loads(importmap)['imports']), {'react', 'react/jsx-runtime', 'page-kit'})
-        digest = base64.b64encode(hashlib.sha256(importmap.encode()).digest()).decode()
         policy = response['Content-Security-Policy']
         self.assertTrue(policy.startswith('sandbox allow-scripts; '), policy)
-        for directive in (f"'sha256-{digest}'", "connect-src 'none'", "frame-src 'none'", "frame-ancestors 'self'",
+        for directive in ("connect-src 'none'", "frame-src 'none'", "frame-ancestors 'self'",
                           "form-action 'none'", "base-uri 'none'", "default-src 'none'"):
             self.assertIn(directive, policy)
-        self.assertNotIn("script-src 'unsafe-inline'", policy)
+        self.assertIn("script-src 'self' http://testserver blob:; ", policy)
         self.assertEqual(response['X-Frame-Options'], 'SAMEORIGIN')
         self.assertIn('no-cache', response['Cache-Control'])
-        self.assertEqual(body.count('<script'), 2)
+        self.assertEqual(body.count('<script'), 1)
         self.assertNotIn('Fixture Company', body)
         # The frame for a member-started HTML file keeps the network and frame rules.
         html = Client().get(reverse('html-frame'))
@@ -794,23 +789,19 @@ class BootstrapTests(TestCase):
             self.assertIn(directive, html['Content-Security-Policy'])
         self.assertEqual(html.content.decode().count('<script'), 1)
         # CASA F3: only the assets that these frames name, read from their documents, are shared with another
-        # origin. A module script and its imports load with CORS; a stylesheet or a classic script loads without it.
+        # origin. A module script would load with CORS, so no frame has one, and no asset gets a CORS header.
         from control_plane.content_security import asset_name, asset_sharing
         documents = body + html.content.decode() + Client().get(reverse('desktop-frame')).content.decode()
-        modules = (set(json.loads(importmap)['imports'].values())
-                   | set(re.findall(r'<script type="module" src="([^"]+)"', documents)))
+        self.assertNotRegex(documents, r'<script[^>]* type=|crossorigin')
         plain = set(re.findall(r'<script src="([^"]+)"|<link rel="stylesheet" href="([^"]+)"', documents))
         plain = {url for pair in plain for url in pair if url}
-        self.assertEqual((len(modules), len(plain)), (5, 3))
+        self.assertEqual(len(plain), 5)
         kind = lambda url: 'text/css' if url.endswith('.css') else 'text/javascript'
-        expected = {'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin'}
-        for url in modules:
-            self.assertEqual(asset_sharing(200, kind(url), asset_name(url)), expected, url)
         for url in plain:
             self.assertEqual(asset_sharing(200, kind(url), asset_name(url)),
                              {'Cross-Origin-Resource-Policy': 'cross-origin'}, url)
         # The page's own scripts, and an error, stay this site's only.
         for status, name in ((200, 'tenancy/app.js'), (200, 'tenancy/downloads-page.js'),
-                             (404, 'tenancy/desktop.js')):
+                             (404, 'tenancy/html-frame.js')):
             self.assertEqual(asset_sharing(status, 'text/javascript', name),
                              {'Cross-Origin-Resource-Policy': 'same-origin'})

@@ -213,6 +213,8 @@ def findings(root):
     return list(dict.fromkeys(found)) + missing_static(root, shipped)
 
 
+# The frontend build of this tree writes this script (frontend/vite.page.config.ts), so Git does not hold it.
+BUILT_ASSETS = {'tenancy/chat-assets/desktop/frame.js'}
 STATIC_TAG = re.compile(r"{%\s*static\s+(['\"])([^'\"]+)\1")
 
 
@@ -228,7 +230,7 @@ def missing_static(root, shipped):
             continue
         for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
             for match in STATIC_TAG.finditer(line):
-                if match.group(2) not in assets:
+                if match.group(2) not in assets | BUILT_ASSETS:
                     found.append((relative, number, f'static {match.group(2)}'))
     return found
 

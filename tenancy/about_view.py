@@ -75,6 +75,7 @@ def notices():
              'option (BSD 2-Clause License)', 'MIT, ISC and BSD 2-Clause Licenses', None),
             # The source-code highlighter loads only for a code preview.
             ('Prism', '1.30.0', 'Source-code previews', 'Copyright (c) 2012 Lea Verou', MIT, None),
+            ('es-module-lexer', '3.0.6', 'Interactive pages', 'Copyright (C) 2018-2022 Guy Bedford', MIT, None),
             ('noVNC', '1.7.0', 'The computer screen in the browser', 'Copyright (C) 2022 The noVNC authors',
              'Mozilla Public License 2.0', 'https://www.mozilla.org/en-US/MPL/2.0/'),
             ('Django', '5.2.20', 'The web server', 'Copyright (c) Django Software Foundation and individual contributors.',
