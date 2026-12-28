@@ -466,7 +466,9 @@ async def run(config, guest_fd):
                           else diagnostic('run-deadline')
                           if callable(getattr(broker, 'attempt_deadline_passed', None))
                           and broker.attempt_deadline_passed()
-                          else staged(from_exception(exc), stage)), completed=False)
+                          else staged(from_exception(exc), stage)), completed=False,
+                      # ADR 0316 amendment of 2026-12-28: the turn did not end; it waits for its model provider.
+                      provider_wait=getattr(broker, 'provider_wait', None))
         # Code locations and the refusing host service only, never a message
         # or a value: a denial raised outside the broker had no location.
         report['failure_frames'] = [

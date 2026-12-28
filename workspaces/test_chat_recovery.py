@@ -24,6 +24,7 @@ from testing.edition_test_support import open_edition
 from .desktop_provider import DesktopBackend
 from .firecracker import ProviderDenied
 from .denials import DiagnosticDenied, RecoverableProviderTimeout
+from .dispatch_queue import WorkspaceAdmission
 from .test_local_model import fake_host_gate
 from .model_worker_state import model_quiescent, worker_lease
 
@@ -447,13 +448,21 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         # ADR 0316: a turn that fails while the service stops (its cleanup stopped the computer) stays
         # admitted with no stored end, so that the next start resumes it; any other failure settles as before.
         # A job attempt that paused at its run deadline (amendment of 2026-12-20) stores no end: its turn goes back
-        # to the queue with the reason run-deadline.
+        # to the queue with the reason run-deadline. So does a turn that waits for its model provider (amendment of
+        # 2026-12-28), with the provider's code and the time that the queue gives; when it can wait no longer, or a
+        # desktop holds the computer beside it, the turn fails as before.
         kept_state = dict(self.host.__dict__), dict(self.host.turns)
-        for stopping, failure in ((True, ProviderDenied('Guest disconnected before the next request.')),
-                                  (False, ProviderDenied('Guest disconnected before the next request.')),
-                                  (False, DiagnosticDenied('run-deadline'))):
-            paused = isinstance(failure, DiagnosticDenied)
-            dispatcher = SimpleNamespace(dispatch=Mock(return_value=dict(self.claim)), reconcile=Mock())
+        refused = DiagnosticDenied('provider-rate-limit')
+        refused.provider_wait = {'until': 5.0}
+        lost = ProviderDenied('Guest disconnected before the next request.')
+        for stopping, failure, until, channel_class, resume in (
+                (True, lost, None, 'exclusive', None), (False, lost, None, 'exclusive', None),
+                (False, DiagnosticDenied('run-deadline'), None, 'exclusive', 'run-deadline'),
+                (False, refused, 1300.0, 'exclusive', 'provider-rate-limit'),
+                (False, refused, None, 'exclusive', None), (False, refused, 1300.0, 'coexisting', None)):
+            paused, queue_wait = resume is not None, Mock(return_value=until)
+            dispatcher = SimpleNamespace(reconcile=Mock(), dispatch=Mock(return_value={
+                **self.claim, 'channel_class': channel_class}))
             running = self.host.turns[self.claim['slot']] = HostTurn(self.claim['slot'])
             running.channel, running.turn = Mock(), self.run
             self.host.stopping = False
@@ -473,14 +482,14 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 self.assertEqual([child.poll() for _, child in started] + [reviewer.poll()], [-15, -15, -15, None])
                 with self.assertRaisesRegex(DiagnosticDenied, 'could not start'):
                     model.start_worker(model.root, {'owner': self.owner, 'run': str(uuid4())}, ['true'])
-            with patch.multiple(self.host, create=True, admitting=None,
+            with patch.multiple(self.host, create=True, admitting=None, room_turn=False,
                                 dispatch_broker=Mock(return_value=dispatcher), close_dispatcher=Mock(),
                                 dispatcher_holds_session=Mock(return_value=True), turn_admitted=Mock(return_value=True),
                                 log_turn_wait=Mock(), browser_turn=Mock(return_value={}), wakes=dict,
                                 retain_provider_timeout=Mock(), continue_schedule=Mock(), release_wake=Mock(),
                                 settle_failed_turn=Mock(return_value=None),
                                 model=SimpleNamespace(model=Mock(side_effect=failure)),
-                                ), self.assertLogs('scripts.chat_host', 'INFO') as logged:
+                                ), patch.object(WorkspaceAdmission, 'provider_wait', queue_wait), self.assertLogs('scripts.chat_host', 'INFO') as logged:
                 logging.getLogger('scripts.chat_host').info('mark')
                 self.host.admit_turn({'id': self.run}, {'session_digest': 'a' * 64}, desktop_held=False, beside=True, lease=None,
                                      warmup_deadline=None)
@@ -489,7 +498,13 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 for each in (self.host.release_wake, dispatcher.reconcile):
                     self.assertEqual(each.call_count, 0 if stopping else 1)
                 if not stopping:
-                    self.assertEqual(dispatcher.reconcile.call_args.kwargs['resume'], 'run-deadline' if paused else None)
+                    self.assertEqual(dispatcher.reconcile.call_args.kwargs, {
+                        'slot': self.claim['slot'], 'resume': resume,
+                        'until': until if resume == 'provider-rate-limit' else None})
+                    self.assertEqual(vars(self.host).get('paused_slots', {}), {})  # The cleanup took it.
+                    self.assertEqual([call.args[1:] for call in queue_wait.call_args_list],
+                                     [(self.run, 'provider-rate-limit', 5.0)]
+                                     if failure is refused and channel_class == 'exclusive' else [])
                 self.host.log_turn_wait.assert_called_once()  # each dispatched claim, while admitting or not
                 self.assertEqual(f"INFO:scripts.chat_host:Agent turn left for the next start: slot={self.claim['slot']}"
                                  in logged.output, stopping)
