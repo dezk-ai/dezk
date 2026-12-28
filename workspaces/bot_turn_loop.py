@@ -57,19 +57,50 @@ def background_call(call, default=False):
 MAX_CONCURRENT_READ_CALLS = 8
 
 
+def _json_utf8_size(text):
+    return len(json.dumps(text, ensure_ascii=False).encode('utf-8'))
+
+
 def recorded(content, name):
     """A result that a round can carry. The guest may return up to 256 KiB and a host web read has no
     bound of its own, but a segment record holds at most MAX_RECORD_BYTES, and a larger one ended the turn
-    (stock quotes in a live run, 2026-11-12). The model reads the first part and a note that tells it to ask for less."""
+    (stock quotes in a live run, 2026-11-12). Checks JSON-encoded size too so heavy escaping never overflows
+    MAX_RECORD_BYTES at validation, and keeps both head and tail so trailing errors/tracebacks survive."""
     if not isinstance(content, str):
         return content
     encoded = content.encode('utf-8')
-    if len(encoded) <= MAX_RECORD_BYTES:
+    if len(encoded) <= MAX_RECORD_BYTES and _json_utf8_size(content) <= MAX_RECORD_BYTES:
         return content
-    note = (f'\n[cut: the {name} result was {len(encoded) // 1024} KiB and a result holds at most '
-            f'{MAX_RECORD_BYTES // 1024} KiB. Ask for less, for example write the output to a file and read '
-            'one part of it.]')
-    return encoded[:MAX_RECORD_BYTES - len(note.encode('utf-8'))].decode('utf-8', 'ignore') + note
+    marker = (f'\n[cut: the {name} result was {len(encoded) // 1024} KiB and a result holds at most '
+              f'{MAX_RECORD_BYTES // 1024} KiB. Showing start and end. Ask for less, for example write '
+              'the output to a file and read one part of it.]\n')
+
+    def build(head_chars, tail_chars):
+        head = content[:head_chars] if head_chars > 0 else ''
+        tail = content[-tail_chars:] if tail_chars > 0 else ''
+        return head + marker + tail
+
+    def fits(candidate):
+        return (_json_utf8_size(candidate) <= MAX_RECORD_BYTES
+                and len(candidate.encode('utf-8')) <= MAX_RECORD_BYTES)
+
+    if not fits(marker):
+        fallback = marker.encode('utf-8')[:MAX_RECORD_BYTES].decode('utf-8', 'ignore')
+        while fallback and not fits(fallback):
+            fallback = fallback[:-1]
+        return fallback
+
+    low, high = 0, len(content) // 2
+    best = build(0, 0)
+    while low <= high:
+        mid = (low + high) // 2
+        candidate = build(mid, mid)
+        if fits(candidate):
+            best = candidate
+            low = mid + 1
+        else:
+            high = mid - 1
+    return best
 
 
 def local_call(call):
