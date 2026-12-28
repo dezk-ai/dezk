@@ -655,9 +655,10 @@ test('ADR 0202: Cancel removes a draft and Edit opens it beside the chat without
 
 test('bot settings opens the right edit pane and its confirmation fits a narrow webview', async ({page}) => {
   await page.setViewportSize({width: 390, height: 680});
-  const browserChoices: [string, boolean][] = [], spendChoices: (number | null)[] = [];
+  const browserChoices: [string, boolean][] = [], spendChoices: (number | null)[] = [], memoryCalls: unknown[] = [];
   await start(page, {chat: (action: string, body: any) => {
     if (action === 'bot_own_browser') { browserChoices.push([body.bot, body.on]); return {json: {id: bot, own_browser: body.on}}; }
+    if (action === 'bot_memory_capture') { memoryCalls.push(body); return {json: {id: bot, on: body.on === true}}; }
     if (action === 'bot_job_spend') { spendChoices.push(body.micros); return {json: {id: bot, job_spend_micros: body.micros}}; }
     return action === 'bots' ? {json: [
       {id: bot, name: 'Research', instructions: 'Cite sources.', own_browser: browserChoices.at(-1)?.[1] === true,
@@ -697,6 +698,17 @@ test('bot settings opens the right edit pane and its confirmation fits a narrow 
   }
   expect(spendChoices).toHaveLength(2);
   expect(browserChoices).toHaveLength(1);
+  // ADR 0317: the member's own choice for this agent. It is read, off at first, and saved with the agent.
+  const memory = pane.getByRole('checkbox', {name: 'Save lasting facts from what I write'});
+  await expect(memory).not.toBeChecked();
+  await expect(memory).toHaveAccessibleDescription('Preferences, decisions, names and dates; you can undo each save.');
+  expect(memoryCalls).toEqual([{bot}]);
+  await memory.click();
+  expect(memoryCalls).toHaveLength(1);
+  await pane.getByRole('button', {name: 'Save agent'}).click();
+  await expect(pane.locator('.bot-save-bar').getByRole('status')).toHaveText('Saved');
+  await expect(memory).toBeChecked();
+  expect(memoryCalls.slice(1)).toEqual([{bot, on: true}]);
   await pane.locator('.bot-danger-zone summary').click();
   await pane.locator('.bot-danger-zone button').click();
   const confirm = page.getByRole('dialog', {name: 'Delete Research?'});

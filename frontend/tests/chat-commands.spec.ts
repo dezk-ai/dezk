@@ -700,8 +700,22 @@ test('a turn that edited notes entries or the profile says so plainly', async ({
     call('r1', 2, '{"action":"replace","content":"Prefers tea.","old_text":"Prefers coffee.","scope":"agent"}'),
     result('r1', 3, 'replace', 'bot-own-note-within-shared-workspace'),
     call('d1', 3, '{"action":"remove","old_text":"Old fact."}'), result('d1', 4, 'remove', 'user-workspace-shared-by-bots')]);
-  await start(page, {hash: '#conversation=' + conversation, chat: action => action === 'history_page' ? {json: {turns, next_before: null}} : undefined});
+  // ADR 0317: a turn also shows what the host saved from the member's own messages, with one Undo.
+  const undone: unknown[] = [];
+  const shown = turns.map(turn => ({...(turn as object), remembered: ['The launch is on October 14.', 'Is called Kris.']}));
+  await start(page, {hash: '#conversation=' + conversation, chat: (action, body) => {
+    if (action === 'memory_undo') { undone.push(body); return undone.length > 1 ? {json: {removed: 2, changed: 0}} : {status: 503, json: {}}; }
+    return action === 'history_page' ? {json: {turns: undone.length > 1 ? turns : shown, next_before: null}} : undefined;
+  }});
   const turn = page.locator('article.chat-turn').last();
+  const saved = turn.getByRole('region', {name: "Saved to this agent's memory"});
+  await expect(saved.getByRole('listitem')).toHaveText(['The launch is on October 14.', 'Is called Kris.']);
+  await saved.getByRole('button', {name: 'Undo'}).click();
+  await expect(saved.getByRole('alert')).toHaveText('The undo could not be confirmed. Try again.');
+  await saved.getByRole('button', {name: 'Undo'}).click();
+  await expect(turn.locator('.chat-remembered')).toHaveText("Removed from this agent's memory.");
+  await expect(saved).toHaveCount(0);
+  expect(undone).toEqual(Array(2).fill({conversation, message: (turns.at(-1) as {message: string}).message}));
   await expect(turn.locator('.chat-notes-saved')).toHaveText(['✎ Updated your profile. Type /memory to see it.',
     "✎ Saved to this agent's notes. Type /memory to see them.", '✎ Removed from the shared notes. Type /memory to see them.']);
   await turn.locator('.toolchips-header').click();

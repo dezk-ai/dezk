@@ -8,6 +8,7 @@ import {setRecapFacts} from '../recap';
 import type {RoutineEditResult} from '../routine-edit';
 import type {Routine} from '../routine-types';
 import {mountRoutines} from '../routines';
+import type {Undone} from '../remembered';
 import type {SkillDraft} from '../skill-draft';
 import type {ChatTurn} from '../turn';
 import {currentBotId, isEpochActive} from './machine';
@@ -54,6 +55,9 @@ export function mountChatPanels(ctx: ChatContext) {
         ctx.transport.request<SkillDraft>('learn_draft', {conversation: owner, draft: id}),
       closeSkillDraft: (owner: string, id: string) =>
         ctx.transport.request('learn_draft_close', {conversation: owner, draft: id}),
+      // ADR 0317: remove what one turn saved from the member's messages.
+      undoRemembered: (owner: string, message: string) =>
+        ctx.transport.request<Undone>('memory_undo', {conversation: owner, message}),
       // ADR 0202 note 2026-10-21: a saved draft is also selected for the conversation's bot,
       // only when the member owns it; the content service checks the owner again.
       addSkillToBot: async (owner: string, name: string, description: string) => {

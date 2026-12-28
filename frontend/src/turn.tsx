@@ -12,6 +12,7 @@ import {CONTINUE_TEXT, findPasteMarkers, messageText, pasteFilenameForMarker, pl
 import {AppApprovalCard} from './inbound-apps';
 import {InstructionProposalCard, type ProposalActions} from './bot-proposals';
 import {ClarificationCard, clarificationProse, hasClarificationCard, type ClarificationQuestion} from './clarification-card';
+import {Remembered, type RememberedActions} from './remembered';
 import {SkillDraftCard, type SkillDraftActions} from './skill-draft';
 import {FileCard, sizeLabel, type ShownFile} from './file-preview';
 import {PAGE} from './page-preview';
@@ -62,6 +63,8 @@ export type ChatTurn = Turn & {
   silent?: boolean;
   /** ADR 0290: this turn summarized the conversation's earlier messages. */
   compacted?: boolean;
+  /** ADR 0317: the facts that this turn saved to the agent's memory from the member's messages. */
+  remembered?: string[];
   /** The history this turn sent, in percent of its model's compaction threshold. */
   context_percent?: number;
   /* The tokens behind the percent; a turn finished before them has none. */
@@ -105,7 +108,7 @@ export type TurnActions = {
   cancel?: (conversation: string, turn: ChatTurn) => Promise<void>;
   // ADR 0133, 2026-10-10: share a finished answer to a room the member is in.
   room?: RoomRequest;
-} & Partial<ProposalActions> & Partial<SkillDraftActions>;
+} & Partial<ProposalActions> & Partial<SkillDraftActions> & Partial<RememberedActions>;
 // A turn the host finished as failed (a model service error, an answer
 // that was not grounded) is a failure the member can retry, not "Incomplete".
 export const failed = (turn: ChatTurn) => turn.outcome === 'incomplete' && ['retired', 'canceled'].includes(turn.state || '')
@@ -835,6 +838,8 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     <CitationWarnings details={turn.citation_details}/>
     {/* A save to the notes is visible under the answer, not only among the steps. */}
     {!active && notesSaves(turn).map(line => <p key={line} className="muted chat-notes-saved"><span aria-hidden="true">✎ </span>{line}. Type /memory to see {line.endsWith('profile') ? 'it' : 'them'}.</p>)}
+    {!active && actions.undoRemembered && <Remembered facts={turn.remembered} disabled={offline}
+      undo={() => actions.undoRemembered!(conversation, turn.message)}/>}
     {/* The banner or the failed-read notice already says it; the sentence is not repeated. */}
     {turn.failure && turn.outcome !== 'completed' && !extensionLimit(turn) && !(ungrounded && (banner || failedReads(turn)))
       && <p className="muted chat-turn-failure">{turn.failure.message}</p>}

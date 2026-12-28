@@ -33,6 +33,8 @@ export type Bot = {id: string; name: string; bot_version?: string; instructions?
   // The agent browses in its own hidden browser session; its owner chooses. Off by default.
   own_browser?: boolean;
   job_spend_micros?: number | null;
+  // The tools the agent may use; null for all of them.
+  tools?: string[] | null;
   // ADR 0209 phase 2: an assistant bot's reserved kind; the platform fixes its name and instructions.
   kind?: string};
 // The tag, the glyph and the fixed description of each assistant bot: its stored instructions are empty, because the
@@ -47,7 +49,10 @@ const railOrder = (bots: Bot[], order: readonly string[]) => orderBots(bots.filt
 // A row's place in the member's order, and its drag and drop handlers.
 type Reorder = {index: number; count: number; by: (delta: number) => void; row: LiHTMLAttributes<HTMLLIElement> & {[key: `data-${string}`]: string | undefined}};
 type Mutation = 'bot_create' | 'bot_delete' | 'bot_update' | 'bot_catalog_skills' | 'bot_own_browser' | 'bot_job_spend' | 'bot_share' | 'bot_unshare';
-export type BotActions = {computerSetup?: {size: string; setup_url: string | null}; choose: (id: string) => void; prefetch?: (id: string) => void; reset: (id: string) => Promise<void>; mutate: (action: Mutation, payload: Record<string, string | string[] | boolean | number | null>) => Promise<unknown>};
+export type BotActions = {computerSetup?: {size: string; setup_url: string | null}; choose: (id: string) => void; prefetch?: (id: string) => void; reset: (id: string) => Promise<void>;
+  // ADR 0317: the member's own choice for one agent; without `on` it is only read.
+  memoryCapture?: (id: string, on?: boolean) => Promise<boolean>;
+  mutate: (action: Mutation, payload: Record<string, string | string[] | boolean | number | null>) => Promise<unknown>};
 // `running` names the bots with a turn in flight, for the rail's state dot.
 type State = {bots: Bot[]; current: string | null; previews: Record<string, string>; disabled: boolean; running?: string[]};
 function Avatar({bot}: {bot: Pick<Bot, 'id' | 'name' | 'icon' | 'kind'>}) {
@@ -437,6 +442,15 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
   const [draftIcon, setDraftIcon] = useState(bot.icon || ''), [draftBrowser, setDraftBrowser] = useState(bot.own_browser === true);
   const [draftSpend, setDraftSpend] = useState<number | null>(bot.job_spend_micros ?? null);
   const [draftModel, setDraftModel] = useState<ModelDraft>({});
+  // ADR 0317: the member's saved choice, null until it is read.
+  const [memory, setMemory] = useState<boolean | null>(null), [draftMemory, setDraftMemory] = useState(false);
+  const remembers = !!actions.memoryCapture && !bot.kind && (!bot.tools || bot.tools.includes('memory'));
+  useEffect(() => {
+    let shown = true;
+    setMemory(null); setDraftMemory(false);
+    if (remembers) actions.memoryCapture!(bot.id).then(on => {if (shown) {setMemory(on); setDraftMemory(on);}}, () => undefined);
+    return () => {shown = false;};
+  }, [bot.id, remembers]);
   // What the last save sent, until the agent list confirms it; a slow list must not show the saved draft as unsaved.
   const [sent, setSent] = useState<{name: string; instructions: string; icon: string; browser: boolean; spend: number | null} | null>(null);
   const base = sent ?? {name: bot.name, instructions: bot.instructions || '', icon: bot.icon || '', browser: bot.own_browser === true,
@@ -444,11 +458,12 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
   const offline = useServiceUnavailable();
   const busy = disabled || mutation.busy || deletion.busy || saving;
   const discard = () => {setDraftName(bot.name); setDraftInstructions(bot.instructions || ''); setDraftIcon(bot.icon || '');
-    setDraftBrowser(bot.own_browser === true); setDraftSpend(bot.job_spend_micros ?? null); setDraftModel({}); setSent(null); setNameTaken(''); setSaveError(''); setModelError('');};
+    setDraftBrowser(bot.own_browser === true); setDraftSpend(bot.job_spend_micros ?? null); setDraftModel({}); setDraftMemory(memory === true); setSent(null); setNameTaken(''); setSaveError(''); setModelError('');};
   useEffect(discard, [bot.id, bot.name, bot.instructions, bot.icon, bot.own_browser, bot.job_spend_micros]);
   const identityChanged = draftName !== base.name || draftInstructions !== base.instructions || draftIcon !== base.icon;
   const browserChanged = draftBrowser !== base.browser, spendChanged = draftSpend !== base.spend;
-  const dirty = identityChanged || browserChanged || spendChanged || modelDraftChanged(bot.id, draftModel);
+  const memoryChanged = memory !== null && draftMemory !== memory;
+  const dirty = identityChanged || browserChanged || spendChanged || memoryChanged || modelDraftChanged(bot.id, draftModel);
   const edit = (change: () => void) => {setSaved(false); setSaveError(''); setModelError(''); change();};
   const save = async () => {
     if (identityChanged && taken.includes(draftName.trim().toLowerCase())) { setNameTaken(`You already have an agent named ${draftName.trim()}. Choose another name.`); return; }
@@ -461,6 +476,7 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
       if (identityChanged) await actions.mutate('bot_update', {bot: bot.id, name: draftName, instructions: draftInstructions, icon: draftIcon});
       if (browserChanged) await actions.mutate('bot_own_browser', {bot: bot.id, on: draftBrowser});
       if (spendChanged) await actions.mutate('bot_job_spend', {bot: bot.id, micros: draftSpend});
+      if (memoryChanged) {const on = await actions.memoryCapture!(bot.id, draftMemory); setMemory(on); setDraftMemory(on);}
       setSent({name: draftName, instructions: draftInstructions, icon: draftIcon, browser: draftBrowser, spend: draftSpend});
       setSaved(true);
     } catch { setSaveError('The change could not be confirmed. Refresh before trying again.'); }
@@ -500,7 +516,7 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
       {!bot.shared && <div className="bot-job-spend"><JobSpendField value={draftSpend} change={next => edit(() => setDraftSpend(next))} disabled={busy}/></div>}
       {modelError && <p role="alert">{modelError}</p>}
     </section>
-    {!bot.shared && <section className="bot-edit-section bot-browser-field" aria-labelledby={'bot-browser-' + bot.id}>
+    {!bot.shared && <section className="bot-edit-section bot-switch-field bot-browser-field" aria-labelledby={'bot-browser-' + bot.id}>
       <h4 id={'bot-browser-' + bot.id}>Browser</h4>
       <label className="check"><input type="checkbox" aria-describedby={'bot-browser-about-' + bot.id} checked={draftBrowser} disabled={busy}
         onChange={event => {const on = event.currentTarget.checked; edit(() => setDraftBrowser(on));}}/> Give this agent its own browser</label>
@@ -508,6 +524,16 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
         <p className="muted small">The agent browses in a hidden browser of its own. That browser does not have the sign-ins of your browser.
           Watch agent does not show its pages.
           While you have the computer open, the agent uses your browser as before.</p></details>
+    </section>}
+    {remembers && <section className="bot-edit-section bot-switch-field bot-memory-field" aria-labelledby={'bot-memory-' + bot.id}>
+      <h4 id={'bot-memory-' + bot.id}>Memory</h4>
+      <label className="check"><input type="checkbox" aria-describedby={'bot-memory-about-' + bot.id} checked={draftMemory} disabled={busy || memory === null}
+        onChange={event => {const on = event.currentTarget.checked; edit(() => setDraftMemory(on));}}/> Save lasting facts from what I write</label>
+      <details className="small"><summary className="muted" id={'bot-memory-about-' + bot.id}>Preferences, decisions, names and dates; you can undo each save.</summary>
+        <p className="muted small">After some answers, the agent's model reads your latest messages to this agent and saves lasting facts to the agent's notes.
+          It reads only your own messages, not answers, files or web pages. You see each saved fact under the answer, with Undo.
+          It uses about one short model call for each 8 messages.
+          Nothing is saved while the notes are full, or while a room can read this agent's notes.</p></details>
     </section>}
     {editable && <section className="bot-edit-section" aria-labelledby={'bot-sharing-' + bot.id}>
       <h4 id={'bot-sharing-' + bot.id}>Sharing</h4>

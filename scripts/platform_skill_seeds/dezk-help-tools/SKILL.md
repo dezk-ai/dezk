@@ -33,6 +33,7 @@ Do not promise a tool that the agent does not have in this conversation.
 Your personal agents share one computer and its files.
 You can keep the agent's computer open while it works: during each of its browser steps your typing and clicks wait, and Take control stops the agent.
 Give this agent its own browser, in Edit agent: it does not wait for your other agents, has none of your browser's sign-ins, and Watch agent does not show it.
+Let this agent save lasting facts from what you write, in Edit agent: it is off at first, it reads only your own messages, and each save shows under the answer with Undo.
 A built-in assistant has no computer, browser, terminal or web access.
 
 ## What runs and what asks
