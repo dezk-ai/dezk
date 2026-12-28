@@ -33,61 +33,42 @@ class RepeatedProseTests(TestCase):
             self.assertTrue(any(detector.feed(text[i:i + size]) for i in range(0, len(text), size)))
 
         with self.subTest('narrowed_wording_keeps_guard_active_on_ordinary_prompts'):
-            for prompt in (
-                'rewrite this function',
-                'what does the error say?',
-                'fix the wording in README',
-                'translate this error message',
-            ):
+            for prompt in ('rewrite this function', 'what does the error say?',
+                           'fix the wording in README', 'translate this error message'):
                 self.assertTrue(RepeatedProse(prompt).enabled, prompt)
-            for prompt in (
-                'Repeat this sentence twenty times',
-                'repeat the word hello 50 times',
-                'say hello 20 times',
-                'write "I will not" 100 times',
-                'repeat after me: hello world',
-                'quote verbatim from the notice',
-                'give me the exact wording of the error',
-                'copy it word for word',
-            ):
+            for prompt in ('Repeat this sentence twenty times', 'repeat the word hello 50 times',
+                           'say hello 20 times', 'write "I will not" 100 times', 'repeat after me: hello world',
+                           'quote verbatim from the notice', 'give me the exact wording of the error',
+                           'copy it word for word'):
                 self.assertFalse(RepeatedProse(prompt).enabled, prompt)
 
         with self.subTest('alternating_two_line_and_numbered_list_loops'):
-            alt_7 = 'Alpha status line.\nBeta status line.\n' * 7
-            alt_8 = 'Alpha status line.\nBeta status line.\n' * 8
-            for size in (1, 7, len(alt_8)):
-                d7 = RepeatedProse('summarize')
-                self.assertFalse(any(d7.feed(alt_7[i:i + size]) for i in range(0, len(alt_7), size)))
-                d8 = RepeatedProse('summarize')
-                self.assertTrue(any(d8.feed(alt_8[i:i + size]) for i in range(0, len(alt_8), size)))
-            num_7 = ''.join(f'{i}. Checking status now.\n' for i in range(1, 8))
-            num_8 = ''.join(f'{i}. Checking status now.\n' for i in range(1, 9))
-            distinct_num = ''.join(f'{i}. Unique step number {i}.\n' for i in range(1, 15))
-            for size in (1, 7, len(num_8)):
-                d7 = RepeatedProse('list steps')
-                self.assertFalse(any(d7.feed(num_7[i:i + size]) for i in range(0, len(num_7), size)))
-                d8 = RepeatedProse('list steps')
-                self.assertTrue(any(d8.feed(num_8[i:i + size]) for i in range(0, len(num_8), size)))
-                dd = RepeatedProse('list steps')
-                self.assertFalse(any(dd.feed(distinct_num[i:i + size]) for i in range(0, len(distinct_num), size)))
+            for label, sample, stops in (
+                ('summarize', 'Alpha status line.\nBeta status line.\n' * 7, False),
+                ('summarize', 'Alpha status line.\nBeta status line.\n' * 8, True),
+                ('list steps', ''.join(f'{i}. Checking status now.\n' for i in range(1, 8)), False),
+                ('list steps', ''.join(f'{i}. Checking status now.\n' for i in range(1, 9)), True),
+                ('list steps', ''.join(f'{i}. Unique step number {i}.\n' for i in range(1, 15)), False),
+            ):
+                for size in (1, 7, len(sample)):
+                    d = RepeatedProse(label)
+                    self.assertEqual(any(d.feed(sample[i:i + size]) for i in range(0, len(sample), size)), stops)
 
         with self.subTest('strip_text_tool_call_handles_all_syntaxes_and_preserves_fences'):
-            for raw, expected in (
-                ('Summary.\n\n<tool_call>\n<function=search>\n</tool_call>', 'Summary.'),
-                ('Summary.\n\n<function=search>{"q":"x"}</function>', 'Summary.'),
-                ('Summary.\n\n<invoke name="search">\n</invoke>', 'Summary.'),
-                ('Summary.\n\n<atem:function_calls>\n<atem:invoke name="a">\n</atem:invoke>', 'Summary.'),
-                ('Summary.\n\n<tool_call>', 'Summary.'),
+            for raw in (
+                'Summary.\n\n<tool_call>\n<function=search>\n</tool_call>',
+                'Summary.\n\n<function=search>{"q":"x"}</function>',
+                'Summary.\n\n<invoke name="search">\n</invoke>',
+                'Summary.\n\n<atem:function_calls>\n<atem:invoke name="a">\n</atem:invoke>',
+                'Summary.\n\n<tool_call>',
             ):
-                stripped, did_strip = strip_text_tool_call(raw, user_text='find info')
-                self.assertTrue(did_strip, raw)
-                self.assertEqual(stripped, expected)
-            preserved = 'It uses <function=search> syntax.'
-            self.assertEqual(strip_text_tool_call(preserved, user_text='what does <function=search> do?'), (preserved, False))
-            fenced = 'Example syntax:\n\n```xml\n<invoke name="search">\n</invoke>\n```\n\nFinished explanation.'
-            self.assertEqual(strip_text_tool_call(fenced, user_text='explain tool XML'), (fenced, False))
-            fenced_literal = 'Example:\n\n```xml\n<tool_call>\n```\n\nAfter fence.'
-            self.assertEqual(strip_text_tool_call(fenced_literal, user_text='explain tool XML'), (fenced_literal, False))
+                self.assertEqual(strip_text_tool_call(raw, user_text='find info'), ('Summary.', True), raw)
+            for raw, user in (
+                ('It uses <function=search> syntax.', 'what does <function=search> do?'),
+                ('Example:\n\n```xml\n<invoke name="search">\n</invoke>\n```\n\nDone.', 'explain tool XML'),
+                ('Example:\n\n```xml\n<tool_call>\n```\n\nAfter.', 'explain tool XML'),
+            ):
+                self.assertEqual(strip_text_tool_call(raw, user_text=user), (raw, False))
 
 
 class FollowThroughTests(ModelBrokerV2Fixture):

@@ -7,17 +7,10 @@ import re
 ROUTINE_RESULT = {'cronjob_manage': 'job_id', 'schedule.propose': 'id'}
 
 _WORDING = re.compile(
-    r'\b(?:'
-    r'repeat\s+(?:after\s+me|this\s+(?:sentence|line|phrase|word|text)|the\s+(?:following|same|sentence|line|phrase|word|text)|it\s+(?:\w+\s+){0,2}times)'
+    r'\b(?:repeat\s+(?:after\s+me|(?:this|the)\s+(?:following|same|sentence|line|phrase|word|text)|it\s+(?:\w+\s+){0,2}times)'
     r'|(?:repeat|say|write)\b.{0,60}?\b(?:\d+|ten|twenty|fifty|hundred)\s+times'
-    r'|quote\s+verbatim'
-    r'|verbatim'
-    r'|word\s+for\s+word'
-    r'|exact\s+(?:wording|words|phrase|sentence|text|quote)'
-    r'|say\s+it\s+(?:\w+\s+){0,2}times'
-    r')\b',
-    re.I,
-)
+    r'|verbatim|word\s+for\s+word|exact\s+(?:wording|words|phrase|sentence|text|quote)'
+    r'|say\s+it\s+(?:\w+\s+){0,2}times)\b', re.I)
 _NUMBERED_ITEM = re.compile(r'^\d+[.)]\s+(.*)$')
 
 
@@ -39,39 +32,25 @@ def tool_call_as_text(answer, user_text):
 
 
 def _inside_code_fence(text, pos):
-    """Whether ``pos`` lies inside a fenced code block (closed blocks preserve documentation examples)."""
     fence = ''
     for line in text[:pos].splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith(('```', '~~~')):
-            marker = stripped[:3]
-            fence = '' if fence == marker else fence or marker
-    if not fence:
-        return False
-    # Only treat as a documentation code block when the fence actually closes later in the text.
-    return any(line.lstrip().startswith(fence) for line in text[pos:].splitlines())
+        s = line.lstrip()
+        if s.startswith(('```', '~~~')):
+            fence = '' if fence == s[:3] else fence or s[:3]
+    return bool(fence) and any(line.lstrip().startswith(fence) for line in text[pos:].splitlines())
 
 
 def strip_text_tool_call(text, *, user_text=''):
-    """Strip from the first text-tool-call match outside a closed code fence (or literal ``TOOL_CALL_TEXT``).
-
-    Returns ``(stripped_text, did_strip)``. Intentionally leaves the entire answer unchanged
-    (including literal ``TOOL_CALL_TEXT``) when ``user_text`` explicitly names tool-call syntax tags.
-    Matches inside closed fenced code blocks are preserved so explanations of tool syntax are not truncated.
-    """
+    """Strip from the first text-tool-call outside a closed fence, unless user named such tags."""
     from .model_ledger import TOOL_CALL_TEXT
     if user_text and _TOOL_CALL_TAG.search(user_text):
         return text, False
-    for match in _TEXT_TOOL_CALL.finditer(text):
-        tag_offset = match.group(0).find('<')
-        tag_pos = match.start() + (tag_offset if tag_offset >= 0 else 0)
+    hits = sorted(
+        [(m.start(), m.start() + max(m.group(0).find('<'), 0)) for m in _TEXT_TOOL_CALL.finditer(text)]
+        + [(m.start(), m.start()) for m in re.finditer(re.escape(TOOL_CALL_TEXT), text)])
+    for cut, tag_pos in hits:
         if not _inside_code_fence(text, tag_pos):
-            return text[:match.start()].rstrip(), True
-    pos = text.find(TOOL_CALL_TEXT)
-    while pos != -1:
-        if not _inside_code_fence(text, pos):
-            return text[:pos].rstrip(), True
-        pos = text.find(TOOL_CALL_TEXT, pos + len(TOOL_CALL_TEXT))
+            return text[:cut].rstrip(), True
     return text, False
 
 
@@ -125,15 +104,12 @@ class RepeatedProse:
             if self.alt_lines >= 16:
                 return True
             numbered = _NUMBERED_ITEM.match(line)
-            if numbered:
-                body = numbered.group(1).strip()
-                if 8 <= len(body) <= 160 and any(c.isalpha() for c in body):
-                    self.numbered_count = self.numbered_count + 1 if body == self.numbered_prev else 1
-                    self.numbered_prev = body
-                    if self.numbered_count >= 8:
-                        return True
-                else:
-                    self.numbered_prev, self.numbered_count = '', 0
+            body = numbered.group(1).strip() if numbered else ''
+            if 8 <= len(body) <= 160 and any(c.isalpha() for c in body):
+                self.numbered_count = self.numbered_count + 1 if body == self.numbered_prev else 1
+                self.numbered_prev = body
+                if self.numbered_count >= 8:
+                    return True
             else:
                 self.numbered_prev, self.numbered_count = '', 0
         return False
