@@ -93,7 +93,8 @@ class EndpointOllamaTransport(OllamaTransport):
         self.endpoint = endpoint_checked(endpoint)
         if self.endpoint['kind'] != 'ollama':
             raise ProviderDenied('Endpoint transport kind mismatch.')
-        if endpoint_is_loopback(self.endpoint):
+        self.on_this_host = endpoint_is_loopback(self.endpoint)
+        if self.on_this_host:
             if gate is None:
                 raise ProviderDenied('The host model gate is required for a loopback endpoint.')
         else:

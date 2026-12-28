@@ -650,6 +650,52 @@ class LocalTransportTests(IsolatedAsyncioTestCase):
                         gate.release()
                 finally:
                     gate.close()
+        # A busy server computed nothing, so the gate stays usable and the broker can send the call again. After
+        # another server error the gate of this host waits, so only a server elsewhere gets the call again.
+        from aiohttp import web
+        from .model_ledger import retryable_provider_refusal
+        from .remote_llama import ModelStreamSelectionDenied
+
+        async def refuse(request):
+            return web.Response(status=status, headers={'Retry-After': '2'})
+        app = web.Application()
+        app.router.add_post('/api/chat', refuse)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        self.addAsyncCleanup(runner.cleanup)
+        site = web.TCPSite(runner, '127.0.0.1', 0)
+        await site.start()
+        served = f'http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}'
+        for status, here, retried, usable in ((503, True, True, True), (429, True, True, True), (500, True, False, False),
+                                              (500, False, True, None), (503, False, True, None), (404, False, False, None)):
+            with self.subTest(status=status, here=here), TemporaryDirectory() as root:
+                gate = fake_host_gate(Path(root) / 'host.db', create=True)
+                try:
+                    transport = (ollama_transport(gate) if here else EndpointOllamaTransport(
+                        ollama_endpoint(base_url='https://ollama.example')))
+                    self.assertEqual(transport.retry_pre_send_connect_timeout, not here)
+                    transport.base_url, transport.preflight = served, AsyncMock()
+                    with self.assertRaises(ProviderDenied) as caught:
+                        await anext(transport.events(payload, None))
+                    self.assertTrue(await transport.settle(timeout=5))
+                    self.assertEqual(retryable_provider_refusal(caught.exception), retried)
+                    if retried:
+                        self.assertIsInstance(caught.exception, ModelStreamSelectionDenied)
+                        self.assertEqual((caught.exception.status, caught.exception.retry_after), (status, 2.0))
+                    if usable:
+                        gate.acquire()
+                        gate.release()
+                    elif usable is False:
+                        with self.assertRaises(ProviderDenied):
+                            gate.acquire()
+                finally:
+                    gate.close()
+        # The tokens that the server read from its own cache count as cached, inside the input only.
+        for cached, expected in ((9, {'read': 9, 'write': 0}), (13, None), (True, None)):
+            decoder = EndpointDecoder(MODEL, text_batch_seconds=0)
+            ended = decoder.feed(frame(text='one', done=True, done_reason='stop', prompt_eval_count=12, eval_count=3,
+                                       prompt_eval_cached_count=cached))[-1]
+            self.assertEqual(ended['response'].get('cache'), expected)
 
 
 class RegisteredModelTests(IsolatedAsyncioTestCase):

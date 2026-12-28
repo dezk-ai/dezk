@@ -16,6 +16,7 @@ it (agent/codex_responses_adapter.py), and its stream is read into the same
 closed events. Its encrypted reasoning items stay in this worker for the turn.
 """
 import asyncio
+import hashlib
 import json
 from copy import deepcopy
 from dataclasses import replace
@@ -254,6 +255,8 @@ class OpenAITransport(RemoteLlamaTransport):
         # The server listed the model to this turn. Later rounds send no list request: the chat request
         # itself has the key and the model checked.
         self._listed = False
+        # The tenant, member and conversation of the turn, which the broker sets from the turn's grant.
+        self.cache_scope = None
 
     def for_child(self):
         """An independent transport for a delegated child so concurrent siblings do not share
@@ -284,6 +287,11 @@ class OpenAITransport(RemoteLlamaTransport):
                 wire['reasoning_effort'] = wire['chat_template_kwargs']['reasoning_effort']
         if getattr(self.profile, 'responses', False):
             wire = self._responses_wire(wire, allow_x_search=allow_x_search)
+            if self.cache_scope is not None and openai_api(self.endpoint):
+                # OpenAI sends requests with one key to the same prompt cache. Only a digest leaves the host.
+                # Another server of this API can refuse a field that it does not know, so it gets none.
+                scope = json.dumps(self.cache_scope, separators=(',', ':')).encode()
+                wire['prompt_cache_key'] = hashlib.sha256(scope).hexdigest()[:32]
         return wire
 
     def _path(self, payload):
