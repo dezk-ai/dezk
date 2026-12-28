@@ -111,21 +111,27 @@ def clear_provider_environment():
         "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
         "http_proxy", "https_proxy", "all_proxy", "no_proxy",
         "GOOGLE_APPLICATION_CREDENTIALS", "AWS_PROFILE", "AWS_DEFAULT_PROFILE",
+        "AWS_ACCESS_KEY_ID", "DATABASE_URL", "REDIS_URL", "GITHUB_PAT",
         # The bundled plugin tree and security-guidance's switches stay as pinned.
         "HERMES_BUNDLED_PLUGINS", "SECURITY_GUIDANCE_BLOCK", "SECURITY_GUIDANCE_DISABLE",
         # ADR 0080 amendment 2026-10-24: Hermes web backend addresses; their keys end in _KEY or _TOKEN.
         "SEARXNG_URL", "FIRECRAWL_API_URL", "FIRECRAWL_GATEWAY_URL", "TAVILY_BASE_URL", "PERPLEXITY_BASE_URL",
         "TOOL_GATEWAY_DOMAIN", "TOOL_GATEWAY_SCHEME", "TOOL_GATEWAY_URL", "CONNECTOR_GATEWAY_URL",
     }
-    suffixes = ("_API_KEY", "_TOKEN", "_SECRET", "_KEY")
-    for name in tuple(os.environ):
-        if name in exact or name.endswith(suffixes):
-            os.environ.pop(name, None)
-    os.environ["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
-    # No plugin discovery: user, project and package plugins are all writable by the workspace.
-    os.environ["HERMES_SAFE_MODE"] = "1"
-    os.environ["TERMINAL_ENV"] = "local"
-    os.environ["TERMINAL_CWD"] = WORKSPACE_HOME
+    suffixes = (
+        "_API_KEY", "_TOKEN", "_SECRET", "_KEY",
+        "_PASSWORD", "_PASSWD", "_CREDENTIAL", "_CREDENTIALS", "_AUTH", "_DSN",
+    )
+    prefixes = ("PRIVATE_KEY_",)
+    with turn_scope.SURFACE:
+        for name in tuple(os.environ):
+            if name in exact or name.endswith(suffixes) or name.startswith(prefixes):
+                os.environ.pop(name, None)
+        os.environ["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
+        # No plugin discovery: user, project and package plugins are all writable by the workspace.
+        os.environ["HERMES_SAFE_MODE"] = "1"
+        os.environ["TERMINAL_ENV"] = "local"
+        os.environ["TERMINAL_CWD"] = WORKSPACE_HOME
 
 
 # The frozen configuration of the process, for a read that runs with no turn (ADR 0300 decision 5).
@@ -149,15 +155,16 @@ def install_upstream_seams(base_url, deferred_tools=(), bot_memory=None):
     ADR 0300: the seams are installed once for the process and read the turn from its scope,
     because one tool runner serves several turns. The first call fixes the configuration for
     a read with no turn; each call returns the configuration of its own arguments."""
-    clear_provider_environment()
-    frozen = turn_config(base_url, deferred_tools, bot_memory)
-    if 'config' in _PROCESS:
-        activate_durable_packages()
-        return frozen
-    from hermes_cli import config as config_module
-    from hermes_cli import env_loader
-    pin_ambient_local_tools()
-    _PROCESS['config'] = frozen
+    with turn_scope.SURFACE:
+        frozen = turn_config(base_url, deferred_tools, bot_memory)
+        if 'config' in _PROCESS:
+            activate_durable_packages()
+            return frozen
+        clear_provider_environment()
+        from hermes_cli import config as config_module
+        from hermes_cli import env_loader
+        pin_ambient_local_tools()
+        _PROCESS['config'] = frozen
 
     def load_config():
         return copy.deepcopy(_current_config())
