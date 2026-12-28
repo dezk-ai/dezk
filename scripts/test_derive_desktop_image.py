@@ -218,8 +218,7 @@ class DeriveDesktopImageTests(SimpleTestCase):
         self.assertEqual(manifest['slim_derivation']['pruned_bytes'],
                          {'var/lib/apt/lists': 2, 'opt/hermes-agent/tests': 2,
                           'usr/share/man': 2, 'usr/share/doc': 2})
-
-    def test_a_new_package_comes_from_the_snapshot_and_removes_none(self):
+        # A new package comes from the snapshot and removes none.
         installed, commands = {'python3:amd64': '3.14'}, []
 
         def run(command, **_options):
