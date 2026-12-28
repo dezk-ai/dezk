@@ -466,7 +466,7 @@ html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [dat
 }
 /* Filled buttons take the theme's button text. The rule weighs no more than a bare element, so a
    component that sets its own color (a transparent tab, pill or link-style button) keeps it. */
-:where(html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, [role="radio"])) {
+:where(html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"])) button:where(:not(.secondary, .icon, .quiet, .rail-link, .bot-item, .tab, .chip, .template, .group-item, .page-back, .alert-filter, .rail-section-toggle, .approval-btn, .approval-details-toggle, .approval-raw-toggle, [role="radio"])) {
   color: var(--appearance-button-text);
 }
 html:is([data-theme="dark"], [data-theme="light"], [data-theme="daylight"], [data-theme="paper"], [data-theme="sage"], [data-theme="dusk"], [data-theme="contrast"]) .secondary:not(.danger),

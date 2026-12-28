@@ -108,8 +108,8 @@ class MCPWriteApprovalContract:
         self.assertEqual(self.propose()['state'], 'waiting')
         self.assertEqual(self.tool_calls(), [])
         card = self.listing()['proposals'][0]
-        self.assertEqual((card['kind'], card['state'], card['can_remember'], card['run'], card['conversation']),
-                         ('mcp', 'waiting', False, self.dispatch, self.invocation['conversation']))
+        self.assertEqual((card['kind'], card['state'], card['can_remember'], card['run'], card['conversation'], card['unattended']),
+                         ('mcp', 'waiting', False, self.dispatch, self.invocation['conversation'], False))
         self.assertEqual(card['payload'], {'operation': 'docs.read_page', 'connector': 'docs', 'tool': 'read_page',
                                            'arguments': {'id': 'p1'}})
         self.assertEqual(card['destination'], {'connector': 'docs', 'origin': self.fake.base, 'revision': 1})
@@ -267,6 +267,7 @@ class MCPWriteApprovalContract:
         with self.assertRaisesRegex(ProviderDenied, 'Invalid MCP write invocation'):
             self.propose(request=str(uuid4()), unattended=False)
         unwatched = self.propose(request=str(uuid4()), unattended=True)['id']
+        self.assertTrue(next(item for item in self.listing()['proposals'] if item['unattended']))
         self.assertEqual(self.approvals.alert_rows(tenant, first, [first]),
                          {'latest': unwatched, 'rows': [waiting(unwatched, unattended=True)]})
         # Once the node dispatch retires the turn's run, a late decision is refused.

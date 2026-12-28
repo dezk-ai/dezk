@@ -3,7 +3,7 @@
 // The amendment of ADR 0127: an MCP tool write names its connector, not an account.
 export type McpDestination = {connector: string; origin: string; revision: number};
 /** A proposed write. An extension's write names its destination in its own fields (`D`). */
-export type Proposal<D = {}> = {kind?: 'mcp'; nonce: string; revision: number; conversation: string; run: string; state: string; expires_at: number; can_remember: boolean; marked_read?: boolean; bot_version?: string | null;
+export type Proposal<D = {}> = {kind?: 'mcp'; nonce: string; revision: number; conversation: string; run: string; state: string; expires_at: number; can_remember: boolean; marked_read?: boolean; unattended?: boolean; bot_version?: string | null;
   payload: {operation: string; arguments: unknown; connector?: string; tool?: string};
   destination: D & Partial<McpDestination>; effect_outcome?: {outcome: string} | null;
   names?: Record<string, {tool: string; name?: string; state?: string}>};
@@ -28,7 +28,7 @@ export function Expiry({at, now}: {at: number; now: number}) {
     expires in {left < 60 ? `${left} s` : `${Math.round(left / 60)} min`}</span>;
 }
 export type CardProps = {proposal: Proposal; now: number; waiting: boolean; ended: boolean; busy: boolean; choices: Map<string, boolean>;
-  decide: (approved: boolean) => Promise<void>; markRead?: () => Promise<void>; note?: string};
+  decide: (approved: boolean, remember?: boolean) => Promise<void>; markRead?: () => Promise<void>; note?: string};
 export const Actions = ({busy, decide}: Pick<CardProps, 'busy' | 'decide'>) => <div className="approval-actions">
   <button type="button" disabled={busy} onClick={() => void decide(true)}>Approve</button>
   <button type="button" className="secondary" disabled={busy} onClick={() => void decide(false)}>Deny</button></div>;

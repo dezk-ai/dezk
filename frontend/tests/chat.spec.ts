@@ -1495,35 +1495,38 @@ test('an MCP tool write shows its connector, tool and exact arguments and sends 
     w.view.update('one', [value], false);
   }, liveTurn(1));
   const card = page.locator('.approval-card[data-kind="mcp"]');
-  await expect(card.locator('h3')).toHaveText('Approval needed · tracker wants to run create_issue');
+  await expect(card.locator('h3')).toHaveText('Allow create_issue?');
+  await expect(card.locator('.approval-badge')).toContainText('Approval needed ·');
+  await expect(card.locator('.approval-connector')).toHaveText('tracker.create_issue');
   await expect(card.locator('.approval-connector')).toHaveAttribute('title', 'https://tracker.example.test');
   await expect(card.locator('.approval-mcp-fields dt')).toHaveText(['title', 'body', 'labels']);
   await expect(card.locator('.approval-mcp-fields dd').first()).toHaveText('Printer jam');
   expect(await card.locator('.approval-mcp-fields dd').nth(1).evaluate(element => (element as HTMLElement).innerText)).toBe('Line one.\nLine two.');
-  await expect(card).toContainText('The platform cannot check what the server does.');
-  await expect(card).toContainText('Later requests can have different details, and they run without asking.');
+  await expect(card.locator('.approval-desc')).toHaveAttribute('title', 'The platform cannot check what the server does.');
+  await expect(card.getByRole('button', {name: 'Always allow'})).toHaveAttribute('title', /Later requests to create_issue on tracker for this agent/);
   await page.evaluate(() => window.addEventListener('platform:connector-changed', () => { (window as any).connectorChanged = true; }));
-  await card.getByRole('button', {name: 'Mark this tool Read'}).click();
+  await card.getByRole('button', {name: 'Mark as Read'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).connectorChanged)).toBe(true);
   await expect.poll(() => marked).toEqual({connector: 'tracker', tool: 'create_issue', nonce: 'mcp-proposal', revision: 1});
   await expect(page.locator('#write-approvals-status')).toHaveText('create_issue is now Read: this request and later ones run without an approval.');
-  await card.getByText('Raw request').click();
+  await card.getByRole('button', {name: 'Raw JSON'}).click();
   await expect(card.locator('.approval-raw pre')).toContainText('"title": "Printer jam"');
-  await card.getByRole('checkbox', {name: 'Always allow create_issue on tracker for this agent'}).check();
-  await card.getByRole('button', {name: 'Approve', exact: true}).click();
+  await card.getByRole('button', {name: 'Always allow', exact: true}).click();
   await expect.poll(() => decision).toEqual({nonce: 'mcp-proposal', revision: 1, approved: true, remember: true});
   await expect(card).toContainText('Approved. Waiting for the agent to send this request.');
   await expect(card).not.toContainText('Waiting for the server to answer.');
+  await expect(card.locator('.approval-details-panel')).toHaveCount(0);
   // A background job runs in a conversation that no chat opens. Its waiting card shows in the open chat of its agent,
-  // and in no chat of another agent; an ended one shows nowhere.
-  const elsewhere = {...proposal, conversation: 'job', run: turn(9).run};
+  // and in no chat of another agent; a member's other open chat and an ended job show nowhere.
+  const elsewhere = {...proposal, conversation: 'job', run: turn(9).run, unattended: true};
   jobs = [{...elsewhere, nonce: 'job-waits', bot_version: 'v1'}, {...elsewhere, nonce: 'other-agent', bot_version: 'v2'},
+    {...elsewhere, nonce: 'other-chat', bot_version: 'v1', unattended: false},
     {...elsewhere, nonce: 'job-ended', bot_version: 'v1', state: 'expired'}];
   await page.evaluate(value => (window as any).view.update('one', [value], false, {v1: 'Helper', v2: 'Scout'}, 'Helper'), liveTurn(1));
   const job = page.locator('#write-approvals .approval-card');
   await expect(job).toHaveCount(1, {timeout: 7000});
   await expect(job).toHaveAttribute('data-approval', 'job-waits');
-  await expect(job).toContainText('Your agent asked for this outside this chat, in a background job or another conversation.');
+  await expect(job.locator('.approval-context-pill')).toHaveText('Background task');
   await expect(page.locator('#chat-history .approval-card')).toHaveCount(1);
   await job.getByRole('button', {name: 'Deny', exact: true}).click();
   await expect.poll(() => decision).toEqual({nonce: 'job-waits', revision: 1, approved: false});
@@ -1592,7 +1595,8 @@ test('a finished MCP write card says what the server reported, in words', async 
   await expect(cards.nth(1)).toContainText('Declined. No action was taken.');
   await expect(cards.nth(2)).toContainText('Expired without approval. No action was taken.');
   await expect(cards.nth(3)).toContainText('Result unknown.');
-  await expect(page.getByRole('button', {name: 'Approve'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Allow once'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Always allow'})).toHaveCount(0);
 });
 
 test('approval polling clears a temporary error after the service recovers', async ({page}) => {

@@ -280,7 +280,8 @@ class MCPWriteApprovals:
                 'effect_outcome': None if outcome is None else {'outcome': outcome['outcome']},
                 # A page aid from the remote server, beside the exact arguments; never sent.
                 'names': invocation.get('names', {}),
-                'marked_read': decision.get('marked_read') is True}
+                'marked_read': decision.get('marked_read') is True,
+                'unattended': invocation.get('unattended') is True}
 
     def listing(self, owner):
         owner = owner_checked(owner)
