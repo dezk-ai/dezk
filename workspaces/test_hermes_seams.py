@@ -146,8 +146,14 @@ class HermesRuntimeSeamGateTests(SimpleTestCase):
                   mock.patch.object(bootstrap, 'close_kernel_stdin'),
                   mock.patch.object(bootstrap, 'hide_kernel_rpc_token'),
                   mock.patch.object(bootstrap, 'activate_durable_packages'),
-                  mock.patch.object(bootstrap, 'clear_provider_environment') as clr):
-                self.assertEqual(bootstrap.install_upstream_seams('http://127.0.0.1:1/v1'), {'n': 1})
-                self.assertEqual(bootstrap._PROCESS.get('config'), {'n': 1})
-                self.assertEqual(bootstrap.install_upstream_seams('http://127.0.0.1:1/v1'), {'n': 2})
+                  mock.patch.object(bootstrap, 'clear_provider_environment',
+                                    wraps=bootstrap.clear_provider_environment) as clr):
+                with mock.patch.dict(os.environ, {'DB_PASSWORD': 'first', 'KEEP_ME': 'safe'}, clear=True):
+                    self.assertEqual(bootstrap.install_upstream_seams('http://127.0.0.1:1/v1'), {'n': 1})
+                    self.assertNotIn('DB_PASSWORD', os.environ)
+                    self.assertEqual(bootstrap._PROCESS.get('config'), {'n': 1})
+                    os.environ['REDIS_URL'] = 'redis://secret'
+                    self.assertEqual(bootstrap.install_upstream_seams('http://127.0.0.1:1/v1'), {'n': 2})
+                    self.assertNotIn('REDIS_URL', os.environ)
+                    self.assertEqual(os.environ['KEEP_ME'], 'safe')
                 self.assertEqual((clr.call_count, pin.call_count), (2, 1))

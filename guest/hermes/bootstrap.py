@@ -161,43 +161,43 @@ def install_upstream_seams(base_url, deferred_tools=(), bot_memory=None):
         from hermes_cli import config as config_module
         from hermes_cli import env_loader
         pin_ambient_local_tools()
+
+        def load_config():
+            return copy.deepcopy(_current_config())
+
+        def load_config_readonly():
+            return _current_config()
+
+        def no_dotenv(*_args, **_kwargs):
+            return []
+
+        config_module.load_config = load_config
+        config_module.load_config_readonly = load_config_readonly
+        config_module.read_raw_config = load_config
+        config_module.read_raw_config_readonly = load_config_readonly
+        config_module.read_user_config_raw = lambda *_args, **_kwargs: {}
+        env_loader.load_hermes_dotenv = no_dotenv
+        from .clarification import install_clarification_tool
+        from .file_undo import install_file_undo_tool
+        from .planning import install_planning_tool
+        from .project_context import install_project_context_tool
+        from .security_guidance import install_security_guidance
+        from .skills import install_skills_tools
+        from .workspace_notes import install_memory_paths, install_workspace_notes_tool
+        install_clarification_tool()
+        install_file_undo_tool()
+        install_planning_tool()
+        install_project_context_tool()
+        install_security_guidance()
+        install_skills_tools()
+        install_workspace_notes_tool()
+        install_memory_paths()
+        install_programmatic_read_tool()
+        close_kernel_stdin()
+        hide_kernel_rpc_token()
+        activate_durable_packages()
         _PROCESS['config'] = frozen
-
-    def load_config():
-        return copy.deepcopy(_current_config())
-
-    def load_config_readonly():
-        return _current_config()
-
-    def no_dotenv(*_args, **_kwargs):
-        return []
-
-    config_module.load_config = load_config
-    config_module.load_config_readonly = load_config_readonly
-    config_module.read_raw_config = load_config
-    config_module.read_raw_config_readonly = load_config_readonly
-    config_module.read_user_config_raw = lambda *_args, **_kwargs: {}
-    env_loader.load_hermes_dotenv = no_dotenv
-    from .clarification import install_clarification_tool
-    from .file_undo import install_file_undo_tool
-    from .planning import install_planning_tool
-    from .project_context import install_project_context_tool
-    from .security_guidance import install_security_guidance
-    from .skills import install_skills_tools
-    from .workspace_notes import install_memory_paths, install_workspace_notes_tool
-    install_clarification_tool()
-    install_file_undo_tool()
-    install_planning_tool()
-    install_project_context_tool()
-    install_security_guidance()
-    install_skills_tools()
-    install_workspace_notes_tool()
-    install_memory_paths()
-    install_programmatic_read_tool()
-    close_kernel_stdin()
-    hide_kernel_rpc_token()
-    activate_durable_packages()
-    return frozen
+        return frozen
 
 
 # The session kernel reads its requests from fd 0, and a cell runs in the
