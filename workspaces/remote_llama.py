@@ -27,7 +27,7 @@ from .denials import (DiagnosticDenied, metadata_refusal, model_preflight_denied
                       response_retry_after, retry_after_seconds)
 from .errors import ProviderDenied
 from .local_model import (KeptConnection, PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE,
-                          TextBatcher)
+                          StreamProgress, TextBatcher)
 from .model_family import resolve as resolve_family
 from .completion_policy import CORRECTION
 from .model_ledger import MALFORMED_ECHO_BYTES, json_type_name, truncate_utf8
@@ -473,6 +473,14 @@ def _validate_transport_payload(payload, profile=None):
                       'round': 1, 'segment': [], 'tools': payload['tools']})
 
 
+def _carries_text(value):
+    """Whether a delta field has text: a string, or a list of parts such as OpenRouter's ``reasoning_details``."""
+    if isinstance(value, list):
+        return any(isinstance(part, dict) and any(part.get(name) for name in ('text', 'summary', 'data'))
+                   for part in value)
+    return isinstance(value, str) and bool(value)
+
+
 class SSEDecoder:
     """Turn one llama-server SSE stream into the host's closed provider events.
 
@@ -484,6 +492,7 @@ class SSEDecoder:
     def __init__(self, request_scope=None, declared_tools=None, text_batch_seconds=TEXT_BATCH_SECONDS,
                  aliases=None):
         self.batch = TextBatcher(text_batch_seconds)
+        self.progress = StreamProgress()
         # Provider tool name -> host name, for a dialect that renames tools on the wire.
         self.aliases = dict(aliases) if aliases is not None else None
         self.buffer = b''
@@ -556,9 +565,13 @@ class SSEDecoder:
                     # These fields can include reasoning that this decoder does
                     # not validate or expose as a complete output-token stream.
                     unobserved_output(self)
+                if any(_carries_text(carried) for field, carried in delta.items()
+                       if field not in ('role', 'content', 'tool_calls')):
+                    self.progress.count += 1  # Thinking text, under the name that this server gives it.
                 if content or any(isinstance(fragment, dict) and isinstance(fragment.get('function'), dict)
                         and (fragment['function'].get('name') or fragment['function'].get('arguments'))
                         for fragment in delta.get('tool_calls') or []):
+                    self.progress.count += 1
                     decoded_output(self)
                 reason = choice.get('finish_reason')
                 if reason is not None:
@@ -747,6 +760,7 @@ class RemoteLlamaTransport(KeptConnection):
     retry_pre_send_connect_timeout = True
     # The observer of this transport's provider streams (local_model.StreamObserver), or None.
     stream_observer = None
+    stream_progress = None
 
     def __init__(self, config, *, sock_read_timeout=60, text_batch_seconds=TEXT_BATCH_SECONDS, profile=None):
         if type(sock_read_timeout) not in (int, float) or not 1 <= sock_read_timeout <= 300:
@@ -905,6 +919,7 @@ class RemoteLlamaTransport(KeptConnection):
                     if not response.content_type.startswith('text/event-stream'):
                         raise ModelStreamSelectionDenied(200, 'content-type')
                     decoder = self._decoder(request_scope, payload)
+                    self.stream_progress = decoder.progress
                     drained = 0
                     first_chunk = True
                     async for chunk in response.content.iter_chunked(4096):

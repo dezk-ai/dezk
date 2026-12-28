@@ -38,6 +38,9 @@ RESPONSES_FRAME_LIMIT = 1024 * 1024
 REASONING_REPLAY_LIMIT = 256 * 1024
 # Server-side tool items emitted by OpenAI / xAI Responses API when opt-in server tools (e.g. x_search) run.
 SERVER_TOOL_ITEM_TYPES = frozenset({'x_search_call', 'web_search_call'})
+# Deltas of output that this decoder reads whole from output_item.done, so they only show that the model works.
+WORKING_DELTAS = frozenset({'response.function_call_arguments.delta', 'response.reasoning_text.delta',
+                            'response.reasoning_summary_text.delta'})
 
 
 def openai_api(endpoint):
@@ -161,6 +164,9 @@ class ResponsesDecoder(SSEDecoder):
                 raise ProviderDenied('Model provider refused the request.')
             elif kind == 'response.output_item.done':
                 self._item(value.get('item'))
+                self.progress.count += 1
+            elif kind in WORKING_DELTAS and value.get('delta'):
+                self.progress.count += 1
             elif kind in ('response.completed', 'response.incomplete'):
                 events.extend(self._terminal(kind, value.get('response')))
             elif kind in ('response.failed', 'error'):
@@ -179,6 +185,7 @@ class ResponsesDecoder(SSEDecoder):
             if self.answer_bytes > MAX_ANSWER_BYTES:
                 raise ProviderDenied('Model answer limit exceeded.')
             self.batch.add(delta)
+            self.progress.count += 1
             decoded_output(self)
 
     def _item(self, item):
