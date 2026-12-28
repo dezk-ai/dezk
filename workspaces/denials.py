@@ -388,12 +388,12 @@ _RETRY_AFTER_MAX_PARSED = 86400.0
 _RETRY_AFTER_NUMBER = re.compile(r'^\d+(?:\.\d+)?$')
 
 
-def retry_after_seconds(value, *, now=None):
+def retry_after_seconds(value, *, now=None, scale=1):
     """Parse an untrusted Retry-After value (seconds or HTTP-date) into bounded finite seconds, or None."""
     if value is None or type(value) is bool:
         return None
     if isinstance(value, (int, float)):
-        seconds = float(value)
+        seconds = float(value) / scale
         if not math.isfinite(seconds) or seconds < 0:
             return None
         return min(seconds, _RETRY_AFTER_MAX_PARSED)
@@ -403,8 +403,10 @@ def retry_after_seconds(value, *, now=None):
     if not raw or len(raw) > _RETRY_AFTER_HEADER_LIMIT:
         return None
     if _RETRY_AFTER_NUMBER.fullmatch(raw):
-        seconds = float(raw)
+        seconds = float(raw) / scale
         return min(seconds, _RETRY_AFTER_MAX_PARSED) if math.isfinite(seconds) else None
+    if scale != 1:
+        return None
     try:
         parsed = parsedate_to_datetime(raw)
         if parsed.tzinfo is None:
@@ -469,9 +471,9 @@ def response_reset_after(response, *, now=None):
     found = response_retry_after(response, now=now)
     if found is not None:
         return found
-    raw = _response_header(response, 'retry-after-ms')
-    if isinstance(raw, str) and len(raw) <= _RETRY_AFTER_HEADER_LIMIT and _RETRY_AFTER_NUMBER.fullmatch(raw.strip()):
-        return retry_after_seconds(float(raw) / 1000)  # The bound is in seconds, so it comes after the division.
+    found = retry_after_seconds(_response_header(response, 'retry-after-ms'), scale=1000)
+    if found is not None:
+        return found
     resets = [limit_reset_seconds(_response_header(response, reset), now=now) for reset, left in _LIMIT_HEADERS
               if retry_after_seconds(_response_header(response, left)) == 0]
     return max((reset for reset in resets if reset is not None), default=None)

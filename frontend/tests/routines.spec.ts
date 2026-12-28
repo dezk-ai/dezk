@@ -523,7 +523,7 @@ test('background jobs show running progress, stop confirmation, and pause pollin
   // ADR 0316 amendment of 2026-12-28: a routine's turn, a job and a goal that wait for their model provider say until when.
   const until = Date.now() / 1000 + 300, at = await page.evaluate(value => new Intl.DateTimeFormat(undefined,
     {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}).format(value), until * 1000);
-  const waits = `Waiting for the model provider, tries again at ${at}`;
+  const waits = `Waiting for the AI provider, tries again at ${at}`;
   ctx.setTurn({state: 'queued', outcome: 'incomplete', answer: '', waiting: 'provider', waits_until: until});
   ctx.setCurrent(b);
   await page.evaluate(id => {location.hash = 'conversation=' + id;}, b);
@@ -657,8 +657,8 @@ test('proposed goals require approval, check budget warnings, and resume or clea
   await expect(panel.getByRole('button', {name: /^Resume/})).toHaveCount(0);
   // The run itself waits for the model provider, then the goal waits between its runs, and after a day it is blocked.
   const waits_until = Date.now() / 1000 + 600;
-  for (const [change, text] of [[{waits_until}, /Waiting for the model provider, tries again at \d\d:\d\d/],
-    [{waits_until, running: false, runs: 0, next_run: waits_until}, /Waiting for the model provider, tries again at \d\d:\d\d/],
+  for (const [change, text] of [[{waits_until}, /Waiting for the AI provider, tries again at \d\d:\d\d/],
+    [{waits_until, running: false, runs: 0, next_run: waits_until}, /Waiting for the AI provider, tries again at \d\d:\d\d/],
     [{state: 'blocked', reason: 'provider-unavailable', running: false}, 'Blocked: the model provider refused its runs for a day'],
     [{state: 'blocked', reason: 'provider-refused', running: false}, 'Blocked: the model provider refused its request']] as const) {
     ctx.setGoal({...goal, state: 'active', runs: 1, running: true, ...change});
