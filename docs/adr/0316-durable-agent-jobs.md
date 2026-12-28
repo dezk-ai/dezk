@@ -480,6 +480,31 @@ A model seldom started a background job when nothing but the `background` argume
 - The choice stays the model's.
   These texts are guidance and not a security boundary.
 
+#### Proposed amendment of 2026-12-28: a job's write approval reaches its member
+
+This amendment is Proposed.
+The product owner has not accepted it.
+
+A background job and a goal can call a Write tool of an MCP server, and the call waits 240 seconds for the member's approval.
+Its card is in the job's hidden conversation, which no chat opens, so the member never saw it.
+
+- A request that starts to wait raises the alert `write-approval`, for each turn: the member's own, a routine, a job or a goal.
+  The alert ends when the member approves or denies the request, or when it expires.
+- A request of an unattended turn that expires raises the alert `write-approval-expired` once.
+  An unattended turn is one without `member_turn`.
+- The worker passes that mark to the connector service from the trusted turn context, and the service stores it beside the proposal.
+  The model and the guest cannot set it, and it authorizes nothing.
+- An alert and its push name no connector, tool or argument.
+  The push holds only the event and its kind.
+- The push of an unattended turn goes at once.
+  The push of the member's own turn goes after 15 seconds, and a decision before then cancels it.
+  No service knows whether a member looks at the chat, so the decision is the signal.
+- A push about a waiting request lives only for the time that the request has left.
+- The open chat of the agent shows a waiting card of the agent's other conversations, with a line that says so.
+  The alert of a hidden conversation already opens the current chat of its agent.
+- The 240 seconds stay, because the guest waits at most 300 seconds.
+  A later approval of an expired request is not part of this amendment.
+
 ### 4. A finished job reports to the conversation that started it
 
 When a job finishes, fails or stops, the host puts one completion event in the queue of the origin conversation.
