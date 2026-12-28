@@ -8,13 +8,15 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
 from scripts import build_desktop_hermes_runtime_image
 from scripts.check_guest_image_pins import outdated
-from scripts.derive_desktop_image import DerivationError, derive, guest_files, locate, replace_browser
+from scripts.derive_desktop_image import (
+    DerivationError, derive, guest_files, locate, refresh_packages, replace_browser)
 from unittest import TestCase
 from scripts.build_desktop_bytecode_image import build, KERNEL
 
@@ -216,6 +218,31 @@ class DeriveDesktopImageTests(SimpleTestCase):
         self.assertEqual(manifest['slim_derivation']['pruned_bytes'],
                          {'var/lib/apt/lists': 2, 'opt/hermes-agent/tests': 2,
                           'usr/share/man': 2, 'usr/share/doc': 2})
+
+    def test_a_new_package_comes_from_the_snapshot_and_removes_none(self):
+        installed, commands = {'python3:amd64': '3.14'}, []
+
+        def run(command, **_options):
+            commands.append(command)
+            if 'install' in command:
+                installed.update({name: '1' for name in command[command.index('install') + 1:]})
+            return SimpleNamespace(stdout=''.join(f'{name}\t{version}\n' for name, version in installed.items()))
+
+        for path in ('etc', 'usr/sbin'):
+            (self.work / path).mkdir(parents=True)
+        with patch('scripts.derive_desktop_image.shutil.copyfile'):
+            _text, after, changed = refresh_packages(
+                self.work, '20261223T000000Z', run, packages=['python3-openpyxl'])
+        install = next(command for command in commands if 'install' in command)
+        self.assertEqual(install[install.index('--snapshot') + 1], '20261223T000000Z')
+        self.assertIn('--no-remove', install)
+        self.assertEqual(changed, {'python3-openpyxl': [None, '1']})
+        self.assertIn('python3-openpyxl', after)
+        for names in (['python3'], ['vim', 'vim'], ['--allow-downgrades']):
+            with self.subTest(names=names), self.assertRaisesRegex(DerivationError, 'new package exactly once'):
+                refresh_packages(self.work, '20261223T000000Z', run, packages=names)
+        with self.assertRaisesRegex(DerivationError, 'needs --snapshot'):
+            self.derive(['guest/hermes/bridge.py'], packages=['vim'])
 
     def test_unnamed_drift_in_a_touched_family_is_refused_unless_allowed(self):
         self.write_repository({'bridge.py': 'bridge v2\n', 'protocol.py': 'protocol v2\n'})

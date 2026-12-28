@@ -5,9 +5,9 @@ The tool unpacks a pinned desktop.squashfs, installs the named repository guest
 files, repacks the root, and records the derivation in the image manifest.
 Without --snapshot it installs no packages and runs nothing inside the guest root.
 With --snapshot it upgrades the installed packages to that Ubuntu snapshot
-with apt inside the root, and with --browser-package the browser guest overlay of the tree replaces
-its browser. It never reads
-workspace data or provider credentials.
+with apt inside the root, and --package adds a package from the same snapshot.
+With --browser-package the browser guest overlay of the tree replaces its browser.
+It never reads workspace data or provider credentials.
 
 Example:
   sudo python3 scripts/derive_desktop_image.py --base OLD --base-sha SHA \\
@@ -43,6 +43,7 @@ DESKTOP_TREES = ('labwc', 'xdg')
 NAME = re.compile(r'[a-z][a-z0-9_]{0,63}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 SNAPSHOT = re.compile(r'[0-9]{8}T[0-9]{6}Z')
+PACKAGE = re.compile(r'[a-z0-9][a-z0-9+.-]+')
 # Guest paths with no runtime use. Each entry is a directory and the file names to keep in it;
 # None removes the whole directory. guest/desktop/package_status.py opens the apt lists lock.
 PRUNE = (
@@ -214,14 +215,18 @@ def installed_packages(root, run=subprocess.run):
     return text, dict(line.split('\t', 1) for line in text.splitlines())
 
 
-def refresh_packages(root, snapshot, run=subprocess.run):
+def refresh_packages(root, snapshot, run=subprocess.run, *, packages=()):
     """Upgrade every installed package to one newer Ubuntu snapshot; no package is removed.
+    ``packages`` names packages to add from the same snapshot, with only the packages that they need.
 
     apt runs inside the root with /dev and /proc mounted and no service start. The root's
     resolver file, the downloaded indexes and the package cache are restored or removed after."""
     if not SNAPSHOT.fullmatch(snapshot):
         raise DerivationError('The snapshot must be YYYYMMDDTHHMMSSZ.')
     _, before = installed_packages(root, run)
+    present = {name.split(':', 1)[0] for name in before}
+    if any(not PACKAGE.fullmatch(name) or name in present for name in packages) or len(set(packages)) != len(packages):
+        raise DerivationError('Name each new package exactly once, and no package that the base has.')
     resolver, policy = root / 'etc/resolv.conf', root / 'usr/sbin/policy-rc.d'
     saved = os.readlink(resolver) if resolver.is_symlink() else resolver.read_bytes() if resolver.exists() else None
     if policy.exists() or policy.is_symlink():
@@ -244,6 +249,9 @@ def refresh_packages(root, snapshot, run=subprocess.run):
         run([*apt, 'update'], check=True, capture_output=True)
         run([*apt, '-o', 'Dpkg::Options::=--force-confold', '-y', '--no-install-recommends',
              '--with-new-pkgs', 'upgrade'], check=True, capture_output=True)
+        if packages:
+            run([*apt, '-y', '--no-install-recommends', '--no-remove', 'install', *packages],
+                check=True, capture_output=True)
         run([*apt, 'clean'], check=True)
     finally:
         policy.unlink(missing_ok=True)
@@ -284,7 +292,7 @@ def replace_browser(root, package, package_sha, version, build, repository=REPOS
 
 def derive(base, base_sha, build, output, name, files, *, allow_unchanged=False,
            allow_drift=False, repository=REPOSITORY, builder=Path(__file__), removed=(),
-           pruned=False, snapshot=None, browser=None):
+           pruned=False, snapshot=None, browser=None, packages=()):
     """Derive one image and return its manifest and the changed guest files.
 
     ``removed`` names guest files that the repository no longer holds. Each one must be in
@@ -296,6 +304,8 @@ def derive(base, base_sha, build, output, name, files, *, allow_unchanged=False,
         raise DerivationError('The derivation name must be lowercase snake case.')
     if (not files and not pruned and snapshot is None and browser is None) or len(set(files)) != len(files):
         raise DerivationError('Name each changed guest file exactly once.')
+    if packages and snapshot is None:
+        raise DerivationError('A new package needs --snapshot.')
     slots = [locate(path, repository) for path in files]
     gone = [locate(path, repository) for path in removed]
     if len(set(removed)) != len(removed) or set(removed) & set(files):
@@ -386,14 +396,16 @@ def derive(base, base_sha, build, output, name, files, *, allow_unchanged=False,
         link.symlink_to('../' + PurePosixPath(slot.source).name)
     record = {'base_root_sha256': base_sha, 'guest_files': changed}
     if snapshot is not None:
-        text, after, upgraded = refresh_packages(root, snapshot)
+        text, after, upgraded = refresh_packages(root, snapshot, packages=packages)
         (build / 'packages.txt').write_text(text)
         record['apt_snapshot'] = {'before': manifest.get('apt_snapshot'), 'after': snapshot}
         manifest['apt_snapshot'] = snapshot
         manifest['packages_sha256'] = sha(build / 'packages.txt')
         plain = {full.split(':', 1)[0]: version for full, version in after.items()}
-        manifest['packages'] = {key: plain[key] for key in manifest['packages']}
+        manifest['packages'] = {key: plain[key] for key in [*manifest['packages'], *packages]}
         record['packages_changed'] = upgraded
+        if packages:
+            record['packages_added'] = list(packages)
     if browser is not None:
         section, value = replace_browser(root, *browser, build, repository)
         record['browser_section'] = section
@@ -453,6 +465,8 @@ def main():
     parser.add_argument('--allow-drift', action='store_true',
                         help='Skip the check that unnamed files of a touched family match the base')
     parser.add_argument('--snapshot', help='Upgrade the installed packages to this Ubuntu snapshot')
+    parser.add_argument('--package', dest='packages', action='append', default=[],
+                        help='Add this Ubuntu package from --snapshot, for example python3-openpyxl')
     parser.add_argument('--browser-package', type=Path,
                         help='Replace the browser of the browser guest overlay with this package')
     parser.add_argument('--browser-sha256', help='The SHA-256 of --browser-package')
@@ -463,7 +477,8 @@ def main():
         browser = (args.browser_package, args.browser_sha256, args.browser_version)
     run(parser, args, args.name, args.files,
         allow_unchanged=args.allow_unchanged, allow_drift=args.allow_drift, removed=args.removed,
-        pruned=args.prune, snapshot=args.snapshot, browser=browser)
+        pruned=args.prune, snapshot=args.snapshot, browser=browser,
+        packages=args.packages)
 
 
 if __name__ == '__main__':
