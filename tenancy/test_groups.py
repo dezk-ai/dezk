@@ -227,8 +227,9 @@ class GroupSettingsTests(TestCase):
         google = connector_write_operations()
         self.assertEqual({d['name']: d['value'] for d in effective.json()['dimensions']}['operations'],
                          sorted({'bot:dispatch'} | google))
-        self.assertEqual(self.client.get(reverse('company-groups'), {
-            'format': 'json', 'subject': str(self.foreign.pk)}).status_code, 404)
+        for subject in (str(self.foreign.pk), 'not-an-identifier'):
+            self.assertEqual(self.client.get(reverse('company-groups'), {
+                'format': 'json', 'subject': subject}).status_code, 404)
         csrf = Client(enforce_csrf_checks=True)
         csrf.force_login(self.admin.user)
         self.assertEqual(csrf.post(reverse('company-groups'), {'name': 'Blocked'}).status_code, 403)

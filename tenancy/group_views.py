@@ -194,7 +194,7 @@ def _effective_snapshot(member, subject):
     ).select_related('user')
     try:
         principal = people.get(pk=subject)
-    except (Membership.DoesNotExist, ValueError, TypeError):
+    except (Membership.DoesNotExist, ValidationError):
         raise Http404 from None
     try:
         resolved = resolve_subject_policy(principal)
