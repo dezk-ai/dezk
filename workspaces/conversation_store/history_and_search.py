@@ -168,6 +168,8 @@ def _populate_user_metadata(turn, user, *, include_requests):
             turn['hop'] = user['hop']
         if type(user.get('reports')) is list:
             turn['reports'] = user['reports']  # ADR 0316 section 4: the host's record, as submit checked it.
+        if type(user.get('event')) is dict:
+            turn['event'] = user['event']  # Section 5: the outside event of an event turn, as submit checked it.
     if user.get('attachments'):
         # The identifier opens the member's own preview (ADR 0145) at the edge.
         turn['attachments'] = [{'id': item['id'], 'name': item['name'], 'size': item['size']}
