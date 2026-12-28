@@ -1,6 +1,7 @@
 /* Room invitation, sourced-answer review, routine approval, and routine list cards. */
 import {useEffect, useState, type ReactNode} from 'react';
 import {post, type ClientError} from '../client';
+import {BROKEN, CheckSelect, checkLines, checkSpec, runInterval} from '../routine-check';
 import {Answer} from '../turn';
 import {act, useOwnBots} from './api';
 import {Pane} from './pane';
@@ -73,6 +74,7 @@ export function RoutineApproval({room, item, token, sources, terms, onDone}: {ro
     <dl className="room-routine-terms">
       <dt>Instructions</dt><dd className="room-routine-prompt">{item.prompt}</dd>
       <dt>When</dt><dd>{cadence(item)}</dd>
+      {item.check && <><dt>Check</dt><dd>{checkLines(item.check, {room: true})[0]}</dd></>}
       <dt>Sources</dt><dd>{read.length ? `Your ${read.join(', ')}` : 'None: it answers from the room only'}</dd>
       <dt>Posts to</dt><dd>{(item.approve?.members || []).join(', ')}</dd>
       {terms}</dl>
@@ -85,7 +87,15 @@ export function RoutineApproval({room, item, token, sources, terms, onDone}: {ro
 
 /** Room-Console: the room's routines, as a pane of the room panel. */
 export function Routines({room, items, token, onDone}: {room: Room; items: Routine[]; token: string; onDone: (note: string) => void}) {
-  const [confirm, setConfirm] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null), [saving, setSaving] = useState(false);
+  async function setCheck(item: Routine, value: string) {
+    setSaving(true);
+    try {
+      await post('/chat/api/room_routine', token, {body: {room: room.id, routine: item.id, decision: 'check', check: checkSpec(value)}});
+      onDone(value ? 'Check saved. The next run still happens.' : 'Check removed. The routine runs each time.');
+    } catch (exc) { onDone((exc as ClientError).signedOut ? (exc as Error).message : 'The check was not saved. Try again.'); }
+    finally { setSaving(false); }
+  }
   async function cancel(item: Routine) {
     try { await post('/chat/api/room_routine', token, {body: {room: room.id, routine: item.id, decision: 'cancel'}}); onDone('Routine canceled.'); }
     catch (exc) { onDone((exc as ClientError).signedOut ? (exc as Error).message : 'The routine was not canceled. Try again.'); }
@@ -97,6 +107,11 @@ export function Routines({room, items, token, onDone}: {room: Room; items: Routi
       <p className="room-routine-prompt" title={item.prompt}>{item.prompt}</p>
       <p className="muted small">{item.bot_name} · {cadence(item)} · set up by {item.creator}</p>
       <p className={'small' + (item.state === 'active' ? ' muted' : '')} role="status">{routineState(item)}</p>
+      {item.state !== 'ended' && checkLines(item.check, {room: true}).map(line => <p key={line} className="muted small">{line}</p>)}
+      {item.state !== 'ended' && item.mine && !!item.every_seconds && <label className="room-routine-check small">Run only when there is something new
+        <CheckSelect room disabled={saving} value={item.check?.failing ? BROKEN : item.check ? String(item.check.max_seconds) : ''}
+          interval={runInterval(item.every_seconds, item.calendar && item.calendar.start_local === item.calendar.end_local ? item.calendar.weekdays : null)}
+          change={value => void setCheck(item, value)}/></label>}
       {item.state !== 'ended' && (item.mine || item.created_by_me) && (confirm === item.id
         ? <span className="room-confirm"><span className="small">Cancel this routine?</span>
           <button type="button" className="secondary small-button" onClick={() => void cancel(item)}>Cancel routine</button>

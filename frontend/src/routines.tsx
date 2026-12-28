@@ -1,6 +1,7 @@
 import {createRoot} from 'react-dom/client';
 import {useEffect, useState} from 'react';
 import {RoutineEditForm, type RoutineEditResult, type RoutineSpec} from './routine-edit';
+import {checkLines} from './routine-check';
 import {deleteQuestion, RoutineItem, RoutineSection} from './routine-ui';
 import {Slot} from './slots';
 import type {RoomDecision, Routine} from './routine-types';
@@ -165,7 +166,7 @@ function RoutineRow({item, cancel, room, pause, edit, others = []}: {item: Routi
   const label = routineLabel(item);
   return <RoutineItem id={item.id} label={label} prompt={item.prompt} when={whenText(item)} paused={Boolean(item.paused)}
     lines={item.every_seconds && !item.paused && (!item.stopped || item.stopped.reason === 'computer-not-started')
-      ? [`Next run: ${nextRunText(item)}`] : []}
+      ? [`${item.check && !item.check.failing ? 'Next check' : 'Next run'}: ${nextRunText(item)}`, ...checkLines(item.check, {zone: item.calendar?.timezone || item.timezone})] : []}
     details={<p className="routine-paused-note">{PAUSED_RUN_NOTE}</p>}
     extra={item.room && <RoutineRoomApproval item={item} approve={room} full={false}/>}
     notes={<>{/* An extension's note of runs that stopped for a reason of its own. */}

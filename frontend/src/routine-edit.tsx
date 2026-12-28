@@ -1,4 +1,5 @@
 import {useEffect, useId, useRef, useState, type ReactNode} from 'react';
+import {CheckSelect, checkSpec, runInterval} from './routine-check';
 import type {Routine} from './routine-types';
 
 // The owner (2026-10-23): one routine editor for bot routines (ADR 0042) and for the routines of
@@ -6,7 +7,8 @@ import type {Routine} from './routine-types';
 // offers only the kinds its backend accepts, and the backend checks every value again. A bot routine's host
 // checks each change before Save (a preview); an assistant's server checks it at Save.
 export type RoutineSpec = {prompt: string; name?: string; due?: string; every?: number; until?: string;
-  calendar?: {weekdays: number[]; start_local: string; end_local: string; timezone: string}};
+  calendar?: {weekdays: number[]; start_local: string; end_local: string; timezone: string};
+  check?: {kind: string; max_seconds: number} | null};
 export type RoutineEditResult = {saved?: boolean; routine?: Routine; conflict?: boolean; refused?: string;
   field?: string | null};
 export type RoutinePreview = (spec: RoutineSpec, timezone: string) => Promise<RoutineEditResult>;
@@ -16,7 +18,9 @@ export type RoutineSave = (revision: number, spec: RoutineSpec, timezone: string
 export type ScheduleKind = 'once' | 'interval' | 'daily' | 'days' | 'weekly' | 'monthly';
 type Unit = 60 | 3600 | 86400;
 export type RoutineForm = {prompt: string; name: string; kind: ScheduleKind; at: string; count: string; unit: Unit;
-  days: number[]; start: string; window: boolean; end: string; step: string; until: string; zone: string; monthDay: string};
+  days: number[]; start: string; window: boolean; end: string; step: string; until: string; zone: string; monthDay: string;
+  /** A bot routine's check before a run: the longest time without a run in seconds, or '' for no check. */
+  runCheck: string};
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const STEPS = [5, 10, 15, 30, 60, 120, 240];
 const KIND_LABELS: Record<ScheduleKind, string> = {once: 'Once', interval: 'Repeats at an interval', daily: 'Every day',
@@ -47,7 +51,7 @@ function localInput(value: string | undefined | null, zone: string) {
 /** An empty form in a zone; adapters fill what their routine holds. */
 export function blankForm(zone: string, change: Partial<RoutineForm> = {}): RoutineForm {
   return {prompt: '', name: '', kind: 'days', at: '', count: '1', unit: 60, days: [0, 1, 2, 3, 4], start: '09:00',
-    window: false, end: '17:00', step: '60', until: '', zone, monthDay: '1', ...change};
+    window: false, end: '17:00', step: '60', until: '', zone, monthDay: '1', runCheck: '', ...change};
 }
 /** A bot routine as the form shows it. */
 export function botForm(item: Routine): RoutineForm {
@@ -60,7 +64,8 @@ export function botForm(item: Routine): RoutineForm {
   return blankForm(zone, {prompt: item.prompt, name: item.name || '', kind: calendar ? 'days' : every ? 'interval' : 'once',
     at: localInput(item.due, zone), count: every ? String(every / unit) : '1', unit, days: calendar?.weekdays || [0, 1, 2, 3, 4],
     start: calendar?.start_local || '09:00', window, end: calendar?.end_local || '17:00',
-    step: window && every ? String(every / 60) : '60', until: localInput(item.until, zone)});
+    step: window && every ? String(every / 60) : '60', until: localInput(item.until, zone),
+    runCheck: item.check ? String(item.check.max_seconds) : ''});
 }
 /** The bot host's schedule spec of a form. */
 export function routineSpec(form: RoutineForm): RoutineSpec {
@@ -76,6 +81,8 @@ export function routineSpec(form: RoutineForm): RoutineSpec {
     if (form.window) spec.every = Number(form.step) * 60;
   }
   if (form.kind !== 'once' && form.until) spec.until = form.until + ':00';
+  // The check always travels too, so "No check" removes it. A one-time run has none.
+  spec.check = form.kind === 'once' ? null : checkSpec(form.runCheck);
   return spec;
 }
 const nextRun = (routine: Routine, zone: string) => {
@@ -99,6 +106,8 @@ export type RoutineEditorProps = {
   kinds: ScheduleKind[];
   /** Bot schedules only: a time window, an end date, and an optional first run of an interval. */
   window?: boolean; until?: boolean; firstRun?: boolean;
+  /** Bot routines only: the check before a run. */
+  runCheck?: boolean;
   nameRequired?: boolean; nameLimit?: number; promptLimit?: number;
   /** The text under a name that another routine has; empty when no other routine has it. */
   duplicate?: (name: string) => string;
@@ -116,7 +125,7 @@ export type RoutineEditorProps = {
 };
 
 /** The shared routine editor: name, task, schedule, time zone, the backend's answer, and Save. */
-export function RoutineEditor({title, initial, kinds, window: hasWindow = false, until: hasUntil = false, firstRun = false,
+export function RoutineEditor({title, initial, kinds, window: hasWindow = false, until: hasUntil = false, firstRun = false, runCheck = false,
     nameRequired = false, nameLimit = NAME_LIMIT, promptLimit, duplicate, check, hint, footnote, submitLabel = 'Save', submit,
     close, focus = 'name', focusKey}: RoutineEditorProps) {
   const id = useId();
@@ -159,7 +168,7 @@ export function RoutineEditor({title, initial, kinds, window: hasWindow = false,
     ...(form.kind === 'interval' ? ['every', ...(firstRun ? ['due'] : [])] : []),
     ...(form.kind === 'days' || form.kind === 'weekly' ? ['calendar'] : []),
     ...(form.kind === 'days' ? ['every'] : []),
-    ...(hasUntil && form.kind !== 'once' ? ['until'] : [])];
+    ...(hasUntil && form.kind !== 'once' ? ['until'] : []), ...(runCheck && form.kind !== 'once' ? ['check'] : [])];
   const error = (field: string) => !shown.checking && shown.field === field && shown.refused
     ? <p className="field-error" id={`${id}-${field}-error`} role="alert">{shown.refused}</p> : null;
   const invalid = (field: string) => ({'aria-invalid': !shown.checking && shown.field === field,
@@ -257,6 +266,15 @@ export function RoutineEditor({title, initial, kinds, window: hasWindow = false,
       {zones(form.zone).map(name => <option key={name} value={name}>{name}</option>)}
     </select>
     {error('timezone')}
+    {runCheck && form.kind !== 'once' && <>
+      <label htmlFor={`${id}-check`}>Run only when there is something new</label>
+      <CheckSelect id={`${id}-check`} value={form.runCheck} change={value => set({runCheck: value})} {...invalid('check')}
+        interval={form.kind === 'interval' ? Number(form.count) * form.unit
+          : runInterval(form.window ? Number(form.step) * 60 : 86400, form.window ? null : form.days)}/>
+      {error('check')}
+      <p className="muted small routine-check-hint">The check uses no model. It looks only for a new message from you in this
+        conversation, not for new mail, files or web pages.</p>
+    </>}
     {hint?.(form)}
     {check ? <div className="routine-edit-summary" role="status" aria-live="polite">
       {shown.checking ? <p className="muted">Checking the schedule…</p>
@@ -281,7 +299,7 @@ export function RoutineEditForm({item, describe, preview, save, close, others = 
     preview: RoutinePreview; save: RoutineSave; close: (saved: boolean) => void; others?: string[]}) {
   const revision = useRef(item.revision ?? 0);
   return <RoutineEditor title={`Edit routine: ${item.name || describe(item)}`} initial={botForm(item)} kinds={['once', 'interval', 'days']}
-    window until firstRun close={close}
+    window until firstRun runCheck close={close}
     // A name need not be unique; the form only says when another routine of this bot has it.
     duplicate={name => others.some(other => other.trim().toLocaleLowerCase() === name.toLocaleLowerCase())
       ? 'Another routine of this agent has this name.' : ''}

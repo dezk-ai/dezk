@@ -163,7 +163,8 @@ test('a room routine shows its exact terms to the bot owner, who approves it, an
   await start(page, {data, chat: (action, body) => {
     if (action !== 'room_routine') return undefined;
     decisions.push(body);
-    current = body.decision === 'approve' ? {...routine, state: 'active', approve: undefined} : {...routine, state: 'ended', reason: 'canceled'};
+    current = body.decision === 'approve' ? {...routine, state: 'active', approve: undefined}
+      : body.decision === 'check' ? {...current, check: body.check || undefined} : {...routine, state: 'ended', reason: 'canceled'};
     return {json: body.decision === 'approve' ? {state: 'active', due: routine.due} : {state: 'ended', reason: 'canceled'}};
   }});
   // Registered after start, so it takes precedence over the shell's chat routes.
@@ -190,6 +191,14 @@ test('a room routine shows its exact terms to the bot owner, who approves it, an
   await list.getByRole('button', {name: 'Cancel…'}).click();
   await list.getByRole('button', {name: 'Keep'}).click();
   expect(decisions).toHaveLength(1);
+  // ADR 0042, amendment of 2026-12-28: the agent's owner sets and removes the check of a room routine.
+  const check = list.getByLabel('Run only when there is something new');
+  await expect(check.locator('option')).toHaveText(['No check: run each time', 'New post, or once in 30 days']);  // It runs weekly.
+  await check.selectOption('2592000');
+  await expect(list.locator('.room-routine')).toContainText('Runs only after a new post in the room, at least once in 30 days', {timeout: 10_000});
+  await check.selectOption('');
+  await expect(list.locator('.room-routine')).not.toContainText('Runs only after', {timeout: 10_000});
+  expect(decisions.splice(1).map(item => item.check)).toEqual([{kind: 'new-messages', max_seconds: 2592000}, null]);
   await list.getByRole('button', {name: 'Cancel…'}).click();
   await list.getByRole('button', {name: 'Cancel routine'}).click();
   await expect.poll(() => decisions[1]?.decision).toBe('cancel');

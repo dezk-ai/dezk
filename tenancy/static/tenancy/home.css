@@ -846,6 +846,7 @@ body:is(.assistant-open) #status-pills{display:none}
 .room-routines ul{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}
 .room-routine p{margin:2px 0}
 .room-routine.ended{opacity:.7}
+.room-routine-check{display:grid;gap:4px;margin:6px 0}
 .room-routine-prompt{white-space:pre-wrap;overflow-wrap:anywhere;max-height:6em;overflow:hidden}
 .room-routine-terms{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:6px 0;font-size:0.8125rem}
 .room-routine-terms dt{color:var(--muted)}

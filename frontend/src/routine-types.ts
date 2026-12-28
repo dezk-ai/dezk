@@ -1,3 +1,5 @@
+// ADR 0042, amendment of 2026-12-28: the host looks for a new message before a run, with no model call.
+export type RoutineCheck = {kind: string; max_seconds: number; checked?: string; skipped?: number; failing?: boolean};
 // ADR 0133, 2026-10-11: the room a private routine posts each finished answer to.
 export type RoutineRoom = {name: string; state: 'approval' | 'active' | 'paused' | 'ended'; reason?: string | null;
   members: string[]; digest?: string; posted_count: number};
@@ -12,6 +14,7 @@ export type Routine = {id: string; prompt: string; due: string; every_seconds?: 
   problem?: {count: number; categories: string[]; at: string};
   // ADR 0313 amendment: the latest run completed and had nothing to report.
   nothing_to_report?: boolean;
+  check?: RoutineCheck;
   // ADR 0042, 2026-10-12: when the owner paused this repeating routine.
   paused?: string;
   // The owner's edit count, and when a repeating routine ends.

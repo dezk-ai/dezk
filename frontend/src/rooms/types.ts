@@ -2,6 +2,7 @@
 import type {ReactNode} from 'react';
 import type {Accent} from '../bot-accents';
 // docs/editions.md: an extension may add its parts to the room (`room.header`) and text (`text`).
+import type {RoutineCheck} from '../routine-types';
 import {useSlot} from '../slots';
 import {timeOfDay} from '../time';
 import type {Pane} from './pane';
@@ -46,7 +47,7 @@ export type Context = {notes: string; version: number};
 export type Routine = {id: string; bot_name: string; prompt: string; creator: string; owner: string; due: string; every_seconds: number | null;
   until: string | null; timezone: string | null; calendar?: {weekdays: number[]; start_local: string; end_local: string; timezone: string};
   state: 'approval' | 'active' | 'paused' | 'ended'; reason: string | null; fired_count: number; mine: boolean; created_by_me: boolean;
-  approve?: {sources: string[]; members: string[]}};
+  approve?: {sources: string[]; members: string[]}; check?: RoutineCheck};
 export type ThreadBot = {id: string; owner: string; bot: string; owner_name: string; name?: string; model?: string | null; icon?: string;
   turns_used?: number; turns_limit?: number};
 export type Pending = {turn: string; bot_name: string; post: string; state: string; answer?: string; audience?: string[]; read?: string[];

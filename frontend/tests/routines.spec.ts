@@ -61,8 +61,23 @@ test('a routine says its runs have not started because its computer did not star
       {id: 'unknown', prompt: 'Check unknown', due: '2027-03-15T17:00:00Z', every_seconds: 3600,
        problem: {count: 1, categories: ['raw-untrusted-string'], at: '2027-03-15T12:05:00Z'}},
       // ADR 0313 amendment: the latest run completed and had nothing to report.
-      {id: 'quiet', prompt: 'Watch the queue', due: '2027-03-15T18:00:00Z', every_seconds: 3600, nothing_to_report: true}]);
+      {id: 'quiet', prompt: 'Watch the queue', due: '2027-03-15T18:00:00Z', every_seconds: 3600, nothing_to_report: true},
+      // ADR 0042, amendment of 2026-12-28: the check before each run, what it last found, and one that does not work.
+      {id: 'checked', prompt: 'List open questions', due: '2027-03-15T18:00:00Z', every_seconds: 3600,
+       check: {kind: 'new-messages', max_seconds: 86400, checked: new Date().toISOString(), skipped: 1}},
+      {id: 'old', prompt: 'List old questions', due: '2027-03-15T18:00:00Z', every_seconds: 3600, timezone: 'Asia/Kathmandu',
+       check: {kind: 'new-messages', max_seconds: 14400, checked: '2026-10-19T14:05:00Z', skipped: 3}},
+      {id: 'broken', prompt: 'List new questions', due: '2027-03-15T18:00:00Z', every_seconds: 3600,
+       check: {kind: 'later-kind', max_seconds: 86400, failing: true}}]);
   });
+  const lines = (id: string) => page.locator(`[data-routine="${id}"] .routine-line`);
+  await expect(lines('checked')).toHaveText([/^Next check: /, 'Runs only after a new message from you, at least once a day',
+    /^Checked \d+:\d\d [AP]M, nothing new · 1 run skipped$/]);
+  await expect(lines('old')).toHaveText([/^Next check: /, 'Runs only after a new message from you, at least once in 4 h',
+    // The routine's zone, as in the line above.
+    'Checked Oct 19, 7:50 PM, nothing new · 3 runs skipped']);
+  await expect(lines('broken')).toHaveText([/^Next run: /, /^The check before each run does not work, so the routine runs every time\./]);
+  await expect(lines('quiet')).toHaveText([/^Next run: /]);
   const notes = page.locator('.routine-stopped');
   await expect(notes).toHaveCount(1);
   await expect(notes).toContainText('because your computer did not start');
@@ -120,7 +135,7 @@ test('the owner edits a routine after a host preview; Cancel sends nothing (issu
     w.previews = []; w.saves = []; w.answer = null;
     const routine = (spec: any, zone: string, revision: number) => ({id: 'brief', prompt: spec.prompt,
       due: '2027-03-16T13:00:00Z', every_seconds: spec.every ?? (spec.calendar ? 86400 : undefined),
-      calendar: spec.calendar, timezone: zone, revision});
+      calendar: spec.calendar, timezone: zone, revision, ...(spec.check ? {check: spec.check} : {})});
     w.routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'), {
       add: () => {}, cancel: async () => {}, pause: async () => {},
       preview: async (conversation: string, id: string, spec: any, zone: string) => {
@@ -163,10 +178,20 @@ test('the owner edits a routine after a host preview; Cancel sends nothing (issu
   await form.getByLabel('Interval unit').selectOption('3600');
   await form.getByLabel('Interval', {exact: true}).fill('2');
   await expect(form.getByRole('status')).toContainText('Every 2 h');
+  // ADR 0042, amendment of 2026-12-28: a check before each run; only a time longer than the interval is offered.
+  const check = form.getByLabel('Run only when there is something new');
+  await expect(check.locator('option')).toHaveText(['No check: run each time', 'New message, or once a day',
+    'New message, or once a week', 'New message, or once in 30 days']);
+  await check.selectOption('604800');
+  await form.getByLabel('Interval unit').selectOption('86400');
+  await expect(check.locator('option')).toHaveCount(3);
+  await form.getByLabel('Interval unit').selectOption('3600');
+  await expect(form.getByRole('button', {name: 'Save'})).toBeEnabled();
   await form.getByRole('button', {name: 'Save'}).click();
   await expect(form).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).saves)).toEqual([{conversation: 'one', id: 'brief', revision: 3,
-    spec: {prompt: 'Prepare the client brief and the agenda', name: '', every: 7200, due: '2027-03-15T09:00:00'},
+    spec: {prompt: 'Prepare the client brief and the agenda', name: '', every: 7200, due: '2027-03-15T09:00:00',
+      check: {kind: 'new-messages', max_seconds: 604800}},
     zone: 'America/New_York'}]);
   // A refusal can name a field that the selected schedule kind does not render.
   await page.evaluate(() => {
@@ -176,6 +201,7 @@ test('the owner edits a routine after a host preview; Cancel sends nothing (issu
   });
   await editButton.click();
   await form.getByLabel('Runs').selectOption('once');
+  await expect(check).toHaveCount(0);  // A one-time run has no check.
   await expect(form.getByRole('status')).toContainText('A paused routine must keep repeating. Resume it first, or cancel it.');
   await expect(form.getByLabel('Interval', {exact: true})).toHaveCount(0);
   await expect(form.getByRole('button', {name: 'Save'})).toBeDisabled();
@@ -356,7 +382,7 @@ test('the owner names a routine in the edit form, sees a duplicate warning, and 
   await form.getByRole('button', {name: 'Save'}).click();
   await expect(form).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).saves)).toEqual([{revision: 2,
-    spec: {prompt: 'Prepare the client brief', name: 'Client brief', every: 86400, due: '2027-03-15T13:00:00'}}]);
+    spec: {prompt: 'Prepare the client brief', name: 'Client brief', every: 86400, due: '2027-03-15T13:00:00', check: null}}]);
 });
 
 test('a weekday routine edits as days and a time in its zone, and fits a phone at large text (issue #201)', async ({page}) => {
@@ -392,7 +418,7 @@ test('a weekday routine edits as days and a time in its zone, and fits a phone a
   await form.getByRole('button', {name: 'Save'}).click();
   expect(await page.evaluate(() => (window as any).saves)).toEqual([{revision: 0, zone: 'Europe/London',
     spec: {prompt: 'Morning note', name: '', calendar: {weekdays: [0, 1, 2, 3, 4, 5], start_local: '08:30', end_local: '08:30',
-      timezone: 'Europe/London'}}}]);
+      timezone: 'Europe/London'}, check: null}}]);
 });
 
 test('a routine says that a stopped run waits for Continue and offers no continuation limits (ADR 0131, #305)', async ({page}) => {
