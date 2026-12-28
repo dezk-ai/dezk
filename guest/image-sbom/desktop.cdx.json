@@ -14891,6 +14891,38 @@
    "version": "0.7.1-3build1"
   },
   {
+   "bom-ref": "pkg:deb/ubuntu/python3-et-xmlfile@2.0.0-2?arch=all&distro=ubuntu-26.04",
+   "name": "python3-et-xmlfile",
+   "properties": [
+    {
+     "name": "aquasecurity:trivy:PkgID",
+     "value": "python3-et-xmlfile@2.0.0-2"
+    },
+    {
+     "name": "aquasecurity:trivy:PkgType",
+     "value": "ubuntu"
+    },
+    {
+     "name": "aquasecurity:trivy:SrcName",
+     "value": "python-et-xmlfile"
+    },
+    {
+     "name": "aquasecurity:trivy:SrcRelease",
+     "value": "2"
+    },
+    {
+     "name": "aquasecurity:trivy:SrcVersion",
+     "value": "2.0.0"
+    }
+   ],
+   "purl": "pkg:deb/ubuntu/python3-et-xmlfile@2.0.0-2?arch=all&distro=ubuntu-26.04",
+   "supplier": {
+    "name": "Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>"
+   },
+   "type": "library",
+   "version": "2.0.0-2"
+  },
+  {
    "bom-ref": "pkg:deb/ubuntu/python3-lxml@6.0.2-1ubuntu0.1?arch=amd64&distro=ubuntu-26.04",
    "name": "python3-lxml",
    "properties": [
@@ -14953,6 +14985,38 @@
    },
    "type": "library",
    "version": "3.14.3-0ubuntu2"
+  },
+  {
+   "bom-ref": "pkg:deb/ubuntu/python3-openpyxl@3.1.5%2Bdfsg-3?arch=all&distro=ubuntu-26.04",
+   "name": "python3-openpyxl",
+   "properties": [
+    {
+     "name": "aquasecurity:trivy:PkgID",
+     "value": "python3-openpyxl@3.1.5+dfsg-3"
+    },
+    {
+     "name": "aquasecurity:trivy:PkgType",
+     "value": "ubuntu"
+    },
+    {
+     "name": "aquasecurity:trivy:SrcName",
+     "value": "openpyxl"
+    },
+    {
+     "name": "aquasecurity:trivy:SrcRelease",
+     "value": "3"
+    },
+    {
+     "name": "aquasecurity:trivy:SrcVersion",
+     "value": "3.1.5+dfsg"
+    }
+   ],
+   "purl": "pkg:deb/ubuntu/python3-openpyxl@3.1.5%2Bdfsg-3?arch=all&distro=ubuntu-26.04",
+   "supplier": {
+    "name": "Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>"
+   },
+   "type": "library",
+   "version": "3.1.5+dfsg-3"
   },
   {
    "bom-ref": "pkg:deb/ubuntu/python3-pip-whl@25.1.1%2Bdfsg-1ubuntu2?arch=all&distro=ubuntu-26.04",
@@ -16266,12 +16330,6 @@
  "dependencies": [
   {
    "dependsOn": [
-    "operating-system:ubuntu"
-   ],
-   "ref": "application:/image"
-  },
-  {
-   "dependsOn": [
     "pkg:deb/ubuntu/apt@3.2.2ubuntu0.1?arch=amd64&distro=ubuntu-26.04",
     "pkg:deb/ubuntu/bash@5.3-2ubuntu1?arch=amd64&distro=ubuntu-26.04",
     "pkg:deb/ubuntu/bsdutils@2.41.3-3ubuntu2.4?arch=amd64&distro=ubuntu-26.04&epoch=1",
@@ -16318,8 +16376,8 @@
     "pkg:deb/ubuntu/pcmanfm@1.4.0-1build1?arch=amd64&distro=ubuntu-26.04",
     "pkg:deb/ubuntu/poppler-utils@26.01.0-2ubuntu0.3?arch=amd64&distro=ubuntu-26.04",
     "pkg:deb/ubuntu/python3-defusedxml@0.7.1-3build1?arch=all&distro=ubuntu-26.04",
-    "pkg:deb/ubuntu/python3-lxml@6.0.2-1ubuntu0.1?arch=amd64&distro=ubuntu-26.04",
     "pkg:deb/ubuntu/python3-minimal@3.14.3-0ubuntu2?arch=amd64&distro=ubuntu-26.04",
+    "pkg:deb/ubuntu/python3-openpyxl@3.1.5%2Bdfsg-3?arch=all&distro=ubuntu-26.04",
     "pkg:deb/ubuntu/python3-venv@3.14.3-0ubuntu2?arch=amd64&distro=ubuntu-26.04",
     "pkg:deb/ubuntu/rust-coreutils@0.10.0-1ubuntu2~26.04.2?arch=amd64&distro=ubuntu-26.04",
     "pkg:deb/ubuntu/sed@4.9-2ubuntu1?arch=amd64&distro=ubuntu-26.04",
@@ -16337,6 +16395,12 @@
     "pkg:deb/ubuntu/zip@3.0-15ubuntu3.1?arch=amd64&distro=ubuntu-26.04"
    ],
    "ref": "operating-system:ubuntu"
+  },
+  {
+   "dependsOn": [
+    "operating-system:ubuntu"
+   ],
+   "ref": "application:/image"
   },
   {
    "dependsOn": [
@@ -20155,6 +20219,10 @@
    "ref": "pkg:deb/ubuntu/python3-defusedxml@0.7.1-3build1?arch=all&distro=ubuntu-26.04"
   },
   {
+   "dependsOn": [],
+   "ref": "pkg:deb/ubuntu/python3-et-xmlfile@2.0.0-2?arch=all&distro=ubuntu-26.04"
+  },
+  {
    "dependsOn": [
     "pkg:deb/ubuntu/libc6@2.43-2ubuntu2.8?arch=amd64&distro=ubuntu-26.04",
     "pkg:deb/ubuntu/libxml2-16@2.15.2%2Bdfsg-0.1ubuntu0.3?arch=amd64&distro=ubuntu-26.04",
@@ -20166,6 +20234,13 @@
   {
    "dependsOn": [],
    "ref": "pkg:deb/ubuntu/python3-minimal@3.14.3-0ubuntu2?arch=amd64&distro=ubuntu-26.04"
+  },
+  {
+   "dependsOn": [
+    "pkg:deb/ubuntu/python3-et-xmlfile@2.0.0-2?arch=all&distro=ubuntu-26.04",
+    "pkg:deb/ubuntu/python3-lxml@6.0.2-1ubuntu0.1?arch=amd64&distro=ubuntu-26.04"
+   ],
+   "ref": "pkg:deb/ubuntu/python3-openpyxl@3.1.5%2Bdfsg-3?arch=all&distro=ubuntu-26.04"
   },
   {
    "dependsOn": [
