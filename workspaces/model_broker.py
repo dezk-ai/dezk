@@ -687,10 +687,10 @@ class ModelBroker(
             wrapup, final = self.ledger.bind_pacing(grant, round_number, final=True, limit=2)
         if round_number >= 2 and final is None and type(deadline) in (int, float):
             durations = [sum(timing[key] for key in ROUND_TIMING_KEYS)
-                         for _, timing in sorted(self.pacing_timings(grant).items())]
+                         for _, timing in sorted(self.pacing_timings(grant).items(), key=lambda kv: int(kv[0]))]
             if durations:
-                typical = (max(statistics.median(durations), durations[-1])
-                           if len(durations) >= 3 else max(durations))
+                # Ignore isolated earlier spikes once 3+ rounds exist while respecting the latest round's slowdown.
+                typical = max(statistics.median(durations), durations[-1]) if len(durations) >= 3 else max(durations)
                 projected = 1.5 * typical + 10
                 remaining = deadline - self.wall()
                 if self.attempt_continues():

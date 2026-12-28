@@ -841,55 +841,37 @@ class ReplyObservationTests(TestCase):
         from .model_broker import ModelBroker, ROUND_TIMING_KEYS, WRAPUP_NOTICE
         from .model_protocol import DEFAULT_ROUNDS
 
-        def make_timing(seconds):
-            return {key: (seconds if key == 'host_seconds' else 0.0) for key in ROUND_TIMING_KEYS}
-
-        def stub_broker(timings, *, now=1000.0):
+        def pace(timings, round_number, deadline, limit=DEFAULT_ROUNDS):
             bound = {}
             broker = object.__new__(ModelBroker)
             broker.profile = SimpleNamespace(presentation=None)
-            broker.wall = lambda: now
+            broker.wall = lambda: 1000.0
             broker.attempt_continues = lambda: False
-            broker.pacing_timings = lambda _grant: timings
+            broker.pacing_timings = lambda _g: {
+                k: {key: (v if key == 'host_seconds' else 0.0) for key in ROUND_TIMING_KEYS}
+                for k, v in timings.items()}
             broker.ledger = SimpleNamespace(
-                turn_pacing=lambda _g: (bound.get('wrapup'), bound.get('final')),
+                turn_pacing=lambda _g: (bound.get('w'), bound.get('f')),
                 bind_pacing=lambda _g, rn, wrapup=False, final=False, limit=None: (
-                    bound.__setitem__('wrapup', rn) if wrapup else None,
-                    bound.__setitem__('final', rn) if final else None,
-                    (bound.get('wrapup'), bound.get('final')),
-                )[-1],
-            )
-            return broker
+                    bound.__setitem__('w', rn) if wrapup else None,
+                    bound.__setitem__('f', rn) if final else None,
+                    (bound.get('w'), bound.get('f')))[-1])
+            return broker._pace_turn({'run_deadline': deadline}, round_number, limit)
 
-        with self.subTest('pacing_ignores_isolated_spike_once_three_rounds_recorded'):
-            grant = {'run_deadline': 1040}  # 40s left
-            timings = {1: make_timing(60.0), 2: make_timing(2.0), 3: make_timing(2.0)}
-            self.assertEqual(stub_broker(timings)._pace_turn(grant, 4, DEFAULT_ROUNDS), ('', False))
-            # Isolated earlier spike [40, 3, 3, 3] -> median=3, latest=3 -> projected=14.5s (40s left -> no wrapup).
-            spike = {1: make_timing(40.0), 2: make_timing(3.0), 3: make_timing(3.0), 4: make_timing(3.0)}
-            self.assertEqual(stub_broker(spike)._pace_turn(grant, 5, DEFAULT_ROUNDS), ('', False))
-            # Fewer than 3 recorded rounds still uses max.
-            self.assertEqual(
-                stub_broker({1: timings[1], 2: timings[2]})._pace_turn(grant, 3, DEFAULT_ROUNDS), ('', True))
-
-        with self.subTest('pacing_median_with_four_rounds_averages_middle_two'):
-            # Unsorted keys with [100, 2, 10, 4] -> median=7, latest=4 -> max=7 -> projected=20.5s.
-            timings = {4: make_timing(4.0), 1: make_timing(100.0), 3: make_timing(10.0), 2: make_timing(2.0)}
-            self.assertEqual(stub_broker(timings)._pace_turn({'run_deadline': 1050}, 5, DEFAULT_ROUNDS), ('', False))
-            self.assertEqual(
-                stub_broker(timings)._pace_turn({'run_deadline': 1030}, 5, DEFAULT_ROUNDS),
-                (WRAPUP_NOTICE.format(limit='time limit'), False))
-
-        with self.subTest('pacing_respects_rising_and_sustained_slowdowns'):
-            # [5, 10, 20, 40, 80] -> median=20, latest=80 -> max=80 -> projected=130s (100s left -> final).
-            rising = {i: make_timing(d) for i, d in enumerate((5.0, 10.0, 20.0, 40.0, 80.0), start=1)}
-            self.assertEqual(stub_broker(rising)._pace_turn({'run_deadline': 1100}, 6, 20), ('', True))
-            self.assertEqual(
-                stub_broker(rising)._pace_turn({'run_deadline': 1200}, 6, 20),
-                (WRAPUP_NOTICE.format(limit='time limit'), False))
-            # [2, 2, 2, 60, 60] -> median=2, latest=60 -> max=60 -> projected=100s (40s left -> final).
-            sustained = {i: make_timing(d) for i, d in enumerate((2.0, 2.0, 2.0, 60.0, 60.0), start=1)}
-            self.assertEqual(stub_broker(sustained)._pace_turn({'run_deadline': 1040}, 6, 20), ('', True))
+        wrapup = (WRAPUP_NOTICE.format(limit='time limit'), False)
+        for label, timings, rn, deadline, limit, expected in (
+            ('spike_3', {1: 60.0, 2: 2.0, 3: 2.0}, 4, 1040, DEFAULT_ROUNDS, ('', False)),
+            ('spike_4', {1: 40.0, 2: 3.0, 3: 3.0, 4: 3.0}, 5, 1040, DEFAULT_ROUNDS, ('', False)),
+            ('under_3_uses_max', {1: 60.0, 2: 2.0}, 3, 1040, DEFAULT_ROUNDS, ('', True)),
+            ('even_unsorted_no_wrap', {4: 4.0, 1: 100.0, 3: 10.0, 2: 2.0}, 5, 1050, DEFAULT_ROUNDS, ('', False)),
+            ('even_unsorted_wrap', {4: 4.0, 1: 100.0, 3: 10.0, 2: 2.0}, 5, 1030, DEFAULT_ROUNDS, wrapup),
+            ('rising_final', {1: 5.0, 2: 10.0, 3: 20.0, 4: 40.0, 5: 80.0}, 6, 1100, 20, ('', True)),
+            ('rising_wrap', {1: 5.0, 2: 10.0, 3: 20.0, 4: 40.0, 5: 80.0}, 6, 1200, 20, wrapup),
+            ('sustained_final', {1: 2.0, 2: 2.0, 3: 2.0, 4: 60.0, 5: 60.0}, 6, 1040, 20, ('', True)),
+            ('string_keys_numeric_sort', {'1': 2.0, '2': 2.0, '10': 60.0}, 11, 1040, 20, ('', True)),
+        ):
+            with self.subTest(label):
+                self.assertEqual(pace(timings, rn, deadline, limit), expected)
 
 
 # --- Merged from workspaces/test_model_message_window.py ---
