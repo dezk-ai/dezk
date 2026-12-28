@@ -5,6 +5,8 @@ export type ClarificationQuestion = {
   choices: string[];
   multi_select: boolean;
   placeholder?: string;
+  /** Background work only: what it does when nobody answers in time. */
+  default?: string;
 };
 
 type AnswerDraft = {
@@ -73,11 +75,14 @@ function questionAnswers(question: ClarificationQuestion, draft: AnswerDraft): s
 export function ClarificationCard({
   questions,
   disabled = false,
+  note = '',
   onSend,
 }: {
   questions: ClarificationQuestion[];
   disabled?: boolean;
-  onSend: (text: string) => Promise<boolean> | boolean | void;
+  note?: string;
+  /** A text is the reason why the answer was refused. */
+  onSend: (text: string) => Promise<boolean | string> | boolean | string | void;
 }) {
   const groupId = useId();
   const [drafts, setDrafts] = useState<AnswerDraft[]>(() =>
@@ -146,16 +151,17 @@ export function ClarificationCard({
     if (!reply) return;
     setBusy(true);
     setError('');
-    let accepted = false;
+    let refused: boolean | string = false;
     try {
-      accepted = (await onSend(reply)) !== false;
+      const result = await onSend(reply);
+      refused = typeof result === 'string' ? result : result === false;
     } catch {
-      accepted = false;
+      refused = true;
     } finally {
       setBusy(false);
     }
-    if (accepted) setSent(true);
-    else setError('Could not send your answer. Try again.');
+    if (!refused) setSent(true);
+    else setError(typeof refused === 'string' ? refused : 'Could not send your answer. Try again.');
   }
 
   return (
@@ -231,6 +237,7 @@ export function ClarificationCard({
             </fieldset>
           );
         })}
+        {note && <p className="muted small clarify-note">{note}</p>}
         <div className="clarify-actions">
           <button type="submit" disabled={!hasAnyAnswer || locked}>
             {busy ? 'Sending…' : sent ? 'Sent' : questions.length === 1 ? 'Send answer' : 'Send answers'}
