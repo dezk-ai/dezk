@@ -299,6 +299,12 @@ class NodeWorldCompositionTests(TestCase):
                 socket='/unused', publisher_uid=7), lifecycle)
         source.assert_not_called()
         network.assert_not_called()
+        # ADR 0282: an edition without the launch part keeps dispatch check results; the part decides in the others.
+        with patch('workspaces.edition.open_tree', return_value=True):
+            self.assertEqual(demo_runtime.node_runtime_options(None), {'dispatch_copies': True})
+        with launch_parts(node_runtime_options=lambda args: {'dispatch_copies': args}), \
+                patch('workspaces.edition.open_tree', return_value=False):
+            self.assertEqual(demo_runtime.node_runtime_options(False), {'dispatch_copies': False})
 
     def test_node_publisher_uses_the_runtime_binding_and_exact_operation_set(self):
         from dataclasses import asdict
