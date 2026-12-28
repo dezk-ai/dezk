@@ -202,7 +202,7 @@ class PlanTests(TestCase):
             # The newest result stays whole when the room is then enough.
             for given, changed, size in ((inc, 4, 2_000), (f_inc[:3] + _tc(4, 'terminal', 'done'), 1, 2_000),
                                          (f_inc[:3] + _tc(4, 'terminal', 'z' * 600), 1, 1_200)):
-                limit = lambda m: len(json.dumps(m)) <= size
+                limit = lambda m, size=size: len(json.dumps(m)) <= size
                 f_last, c_last = fitted_tool_results(given, limit)
                 self.assertEqual((limit(f_last), c_last, fitted_tool_results(f_last, limit)), (True, changed, (f_last, 0)))
                 self.assertTrue(f_last[2]['content'].startswith('[Old tool output cleared'))
