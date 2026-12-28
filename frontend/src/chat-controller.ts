@@ -127,6 +127,7 @@ export function startChat(page: ChatPage) {
     openingContext: bots.openingContext,
     refreshSchedules: panels.refreshSchedules,
     refreshJobs: panels.refreshJobs,
+    followJobs: panels.followJobs,
     seedSkillsFromCache: skills.seedSkillsFromCache,
     refreshSkills: skills.refreshSkills,
     refreshSelectedSkills: skills.refreshSelectedSkills,
