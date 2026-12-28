@@ -30,6 +30,7 @@ from .local_model import (KeptConnection, PROFILE_VALIDATION_REQUEST, TEXT_BATCH
                           TextBatcher)
 from .model_family import resolve as resolve_family
 from .completion_policy import CORRECTION
+from .model_ledger import MALFORMED_ECHO_BYTES, json_type_name, truncate_utf8
 from .model_protocol import (MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_CONTEXT_MESSAGES, MAX_TOOL_CALLS, NAME,
                              encode_context, validate_request)
 
@@ -660,11 +661,9 @@ class SSEDecoder:
                     arguments = None
                 malformed = not isinstance(arguments, dict)
                 if malformed:
-                    from .model_ledger import MALFORMED_ECHO_BYTES, _json_type_name, _utf8_prefix
                     if parse_error is None:
-                        parse_error = f'expected a JSON object, got {_json_type_name(arguments)}'
-                    raw_arguments_truncated = len(raw_text.encode('utf-8')) > MALFORMED_ECHO_BYTES
-                    raw_arguments = _utf8_prefix(raw_text, MALFORMED_ECHO_BYTES)
+                        parse_error = f'expected a JSON object, got {json_type_name(arguments)}'
+                    raw_arguments, raw_arguments_truncated = truncate_utf8(raw_text, MALFORMED_ECHO_BYTES)
             if truncated or oversized or malformed:
                 arguments = {}
                 raw_call = json.dumps({'name': name, 'truncated': call['arguments'], 'oversized': oversized,

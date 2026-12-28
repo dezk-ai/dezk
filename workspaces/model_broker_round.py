@@ -1401,46 +1401,8 @@ class _RespondV2Round:
             broker.check(self.channel, self.grant)
         await self._emit_host_tool_result(call, observed_call, reviewed_call['name'], content)
 
-    async def _handle_function_call(self, value):
-        mb = _mb()
+    async def _observe_and_deliver(self, call, reviewed_call, host_event):
         broker = self.broker
-        if self.buffered_text:
-            if self.held_turn:
-                for part in self.buffered_text:
-                    self._retain_buffered(part)
-            else:
-                await self._emit_buffered(''.join(self.buffered_text))
-            self.buffered_text.clear()
-            self.host_answer = None
-        if self._pending_clarification is not None:
-            pending_call, pending_reviewed, pending_event, _, _ = self._pending_clarification
-            self._pending_clarification = None
-            broker.check(self.channel, self.grant)
-            pending_observed = broker._observed_call(pending_call, pending_reviewed)
-            sequence = self.observation_start + len(self.observation_receipts)
-            receipt = broker.agent_append(self.grant, self.round_number, sequence, 'host-observed', pending_observed)
-            self.observed.append(pending_observed)
-            self.round_records.append({'round': self.round_number, 'origin': 'host-observed', 'record': pending_observed})
-            self.observation_receipts.append(receipt)
-            broker.check(self.channel, self.grant)
-            if self.deliver is not None:
-                await self.deliver(pending_event)
-                broker.check(self.channel, self.grant)
-            await self._emit_host_tool_result(pending_call, pending_observed, pending_observed['name'], mb.CLARIFY_ALONE_REFUSAL)
-        call, item, host_event = self._prepare_function_call(value['item'])
-        reviewed_call, host_event, routing_correction = self._review_function_call(call, item, host_event)
-        if call['name'] == 'clarify' and routing_correction is None:
-            if self.clarification is not None or self.observed or self.host_results:
-                routing_correction = mb.CLARIFY_ALONE_REFUSAL
-            else:
-                try:
-                    questions = mb.normalize_clarification(call['arguments'])
-                    rendered = mb.render_clarification(questions)
-                    self._pending_clarification = (call, reviewed_call, host_event, questions, rendered)
-                    return
-                except mb.ProviderDenied:
-                    # The model can correct its own call, so this does not end the turn.
-                    routing_correction = mb.CLARIFY_RESEND
         broker.check(self.channel, self.grant)
         observed_call = broker._observed_call(call, reviewed_call)
         sequence = self.observation_start + len(self.observation_receipts)
@@ -1452,6 +1414,39 @@ class _RespondV2Round:
         if self.deliver is not None:
             await self.deliver(host_event)
             broker.check(self.channel, self.grant)
+        return observed_call
+
+    async def _handle_function_call(self, value):
+        mb = _mb()
+        broker = self.broker
+        if self.buffered_text:
+            if self.held_turn:
+                for part in self.buffered_text:
+                    self._retain_buffered(part)
+            else:
+                await self._emit_buffered(''.join(self.buffered_text))
+            self.buffered_text.clear()
+            self.host_answer = None
+        call, item, host_event = self._prepare_function_call(value['item'])
+        reviewed_call, host_event, routing_correction = self._review_function_call(call, item, host_event)
+        if self._pending_clarification is not None:
+            pending_call, pending_reviewed, pending_event, _, _ = self._pending_clarification
+            self._pending_clarification = None
+            pending_observed = await self._observe_and_deliver(pending_call, pending_reviewed, pending_event)
+            await self._emit_host_tool_result(pending_call, pending_observed, pending_observed['name'], mb.CLARIFY_ALONE_REFUSAL)
+        if call['name'] == 'clarify' and routing_correction is None:
+            if self.clarification is not None or self.observed or self.host_results:
+                routing_correction = mb.CLARIFY_ALONE_REFUSAL
+            else:
+                try:
+                    questions = mb.normalize_clarification(call['arguments'])
+                    self._pending_clarification = (
+                        call, reviewed_call, host_event, questions, mb.render_clarification(questions))
+                    return
+                except mb.ProviderDenied:
+                    # The model can correct its own call, so this does not end the turn.
+                    routing_correction = mb.CLARIFY_RESEND
+        observed_call = await self._observe_and_deliver(call, reviewed_call, host_event)
         discovery = (getattr(broker, '_catalog', None) is not None
                      and call['name'] in ('tool_search', 'tool_describe'))
         if discovery and routing_correction is None:
@@ -1537,10 +1532,8 @@ class _RespondV2Round:
                 await self.deliver(result_event)
                 broker.check(self.channel, self.grant)
         if self._pending_clarification is not None:
-            _, _, _, questions, rendered = self._pending_clarification
+            _, _, _, self.clarification_questions, self.clarification = self._pending_clarification
             self._pending_clarification = None
-            self.clarification_questions = questions
-            self.clarification = rendered
         if self.clarification is not None and self.outcome == 'completed':
             for text in broker._text_parts(self.clarification):
                 text, self.separator = self.separator + text, ''

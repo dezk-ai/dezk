@@ -187,38 +187,21 @@ MALFORMED_CALL_REFUSAL = (
     'This tool call ran nothing because its arguments were not one valid JSON object. '
     'Call the tool again with its arguments as a JSON object, then continue.')
 MALFORMED_ECHO_BYTES = 2048
+_JSON_TYPES = {type(None): 'null', bool: 'boolean', int: 'number', float: 'number',
+               list: 'array', str: 'string', dict: 'object'}
 
 
-def _utf8_prefix(text, limit=MALFORMED_ECHO_BYTES):
+def truncate_utf8(text, limit=MALFORMED_ECHO_BYTES):
     raw = text.encode('utf-8')
-    if len(raw) <= limit:
-        return text
-    return raw[:limit].decode('utf-8', errors='ignore')
+    return (text, False) if len(raw) <= limit else (raw[:limit].decode('utf-8', errors='ignore'), True)
 
 
-def _json_type_name(value):
-    if value is None:
-        return 'null'
-    if isinstance(value, bool):
-        return 'boolean'
-    if isinstance(value, (int, float)):
-        return 'number'
-    if isinstance(value, list):
-        return 'array'
-    if isinstance(value, str):
-        return 'string'
-    if isinstance(value, dict):
-        return 'object'
-    return type(value).__name__
+def json_type_name(value):
+    return _JSON_TYPES.get(type(value), type(value).__name__)
 
 
 def malformed_call_refusal(raw_arguments=None, parse_error=None, *, truncated=False):
-    """Refusal for a tool call whose arguments were not one valid JSON object.
-
-    Echoes up to 2 KiB (UTF-8-safe) of raw arguments and the exact
-    ``JSONDecodeError`` line/column when supplied, so the model can repair the
-    JSON in one round. Without extra context, returns ``MALFORMED_CALL_REFUSAL``.
-    """
+    """Refusal echoing up to 2 KiB (UTF-8-safe) of raw arguments and the JSON parse error."""
     if not raw_arguments and not parse_error:
         return MALFORMED_CALL_REFUSAL
     parts = [MALFORMED_CALL_REFUSAL]
@@ -229,14 +212,12 @@ def malformed_call_refusal(raw_arguments=None, parse_error=None, *, truncated=Fa
             parse_error = f'{exc.msg} (line {exc.lineno}, column {exc.colno})'
         else:
             if not isinstance(parsed, dict):
-                parse_error = f'expected a JSON object, got {_json_type_name(parsed)}'
+                parse_error = f'expected a JSON object, got {json_type_name(parsed)}'
     if parse_error:
         parts.append(f'Parse error: {parse_error}.')
     if isinstance(raw_arguments, str) and raw_arguments:
-        echo = _utf8_prefix(raw_arguments, MALFORMED_ECHO_BYTES)
-        is_truncated = bool(truncated) or len(raw_arguments.encode('utf-8')) > MALFORMED_ECHO_BYTES
-        suffix = ' [truncated at 2 KiB]' if is_truncated else ''
-        parts.append(f'Raw arguments{suffix}:\n{echo}')
+        echo, was_cut = truncate_utf8(raw_arguments, MALFORMED_ECHO_BYTES)
+        parts.append(f"Raw arguments{' [truncated at 2 KiB]' if truncated or was_cut else ''}:\n{echo}")
     return '\n'.join(parts)
 
 
