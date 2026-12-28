@@ -1,7 +1,7 @@
 /* Conversation lifecycle: opening, resetting, sign-out cleanup, fallback opening, and window event recovery. */
 import {clearSharedChatToken} from '../chat-token';
 import type {ClientError} from '../client';
-import {PageHistory} from '../history';
+import {PageHistory, runningOf} from '../history';
 import {forgetRunningReplies, stopReading} from '../read-aloud';
 import {formatRoute, parseRoute} from '../route';
 import {RUN_STOP_EVENT} from '../run-strip';
@@ -334,12 +334,12 @@ function bindVisibilityAndRecovery(ctx: ChatContext): number {
 function bindLifecycleEvents(ctx: ChatContext): void {
   const {page, state, storage, composer, failure, drawHeader} = ctx;
 
-  // Stop in the header's run strip cancels the open conversation's running turn.
+  // /stop and Escape cancel the same turn as Stop in the composer.
   document.addEventListener(RUN_STOP_EVENT, () => {
     const owner = state.conversation;
-    const last = state.lastTurns[state.lastTurns.length - 1];
-    if (state.machine.stopped || !owner || !last || !uuid(last.run) || !['queued', 'admitted'].includes(last.state as string)) return;
-    void ctx.transport.request('cancel', {run: last.run})
+    const turn = runningOf(state.lastTurns);
+    if (state.machine.stopped || !owner || !turn || turn.state === 'canceling') return;
+    void ctx.transport.request('cancel', {run: turn.run})
       .then(() => ctx.ops.readHistory(owner))
       .then(turns => { if (!state.machine.stopped && owner === state.conversation) ctx.ops.render(turns); })
       .catch(exc => failure(exc.message));

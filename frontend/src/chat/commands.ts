@@ -5,6 +5,7 @@ import {addLocalNotice} from '../command-notices';
 import {startComputer} from '../computer-state';
 import {SearchRefused, setResultOpener, setSearcher, type SearchResult} from '../conversation-search';
 import {renameConversation, setConversationTitle, setRenamer, TitleRefused} from '../conversation-title';
+import {runningOf} from '../history';
 import {openBeside} from '../panes';
 import {PAST_EVENT, setPastLister, setPastRenamer, setReopener, type PastConversation} from '../past-conversations';
 import {RUN_STOP_EVENT} from '../run-strip';
@@ -284,8 +285,8 @@ export function registerChatCommands(ctx: ChatContext): void {
   const usable = () => !state.machine.stopped && !!state.conversation && isBotAvailable(state.machine) && !roomOpen();
 
   setCommandHandler('stop', () => {
-    const last = state.lastTurns[state.lastTurns.length - 1];
-    if (!usable() || !last || !uuid(last.run) || !['queued', 'admitted'].includes(last.state as string)) {
+    const turn = runningOf(state.lastTurns);
+    if (!usable() || !turn || turn.state === 'canceling') {
       throw new CommandRefused('Nothing is running in this conversation.');
     }
     document.dispatchEvent(new CustomEvent(RUN_STOP_EVENT));
