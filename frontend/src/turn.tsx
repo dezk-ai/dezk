@@ -266,7 +266,7 @@ export function turnStatus(turn: ChatTurn) {
   // A wait reason that only an extension sets has its words in the text entry `turn.waiting.<reason>`.
   const extensionWait = turn.state === 'queued' && turn.waiting ? extensionText(`turn.waiting.${turn.waiting}`) : undefined;
   if (extensionWait) return extensionWait;
-  if (turn.state === 'queued' && turn.waiting === 'provider' && turn.waits_until) return providerWait(turn.waits_until) + '.';
+  if (turn.state === 'queued' && turn.waiting === 'provider' && turn.waits_until && turn.waits_until * 1000 > Date.now()) return providerWait(turn.waits_until) + '.';
   if (turn.state === 'queued' && turn.waiting === 'desktop')
     return 'Waiting · you have the agent\u2019s computer open. The agent starts when you release the computer or its session ends.';
   // ADR 0300: an agent runs one turn at a time; turns of other agents run beside it.

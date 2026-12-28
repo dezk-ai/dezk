@@ -39,7 +39,7 @@ const STOPPED: Record<string, string> = {'canceled-by-member': 'Stopped by you',
 function stateText(job: Job, now: number) {
   const seconds = Math.max(0, Math.round((job.ended ?? now) - job.created));
   if (job.ended === null)
-    return `${job.stopping ? 'Stopping…' : job.waits_until ? providerWait(job.waits_until) : STATES[job.state]} · ${durationLabel(seconds)} of ${Math.round(job.run_seconds / 60)} min`;
+    return `${job.stopping ? 'Stopping…' : job.waits_until && job.waits_until > now ? providerWait(job.waits_until) : STATES[job.state]} · ${durationLabel(seconds)} of ${Math.round(job.run_seconds / 60)} min`;
   const end = job.state === 'stopped' ? STOPPED[job.outcome || ''] || STATES.stopped : STATES[job.state];
   return `${end} ${savedStamp(job.ended * 1000)} · ${durationLabel(seconds)}`;
 }
