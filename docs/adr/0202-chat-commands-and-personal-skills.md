@@ -10,6 +10,7 @@
 - Amended on 2026-10-22: `/remember <text>` and `/memory` are added for the workspace notes (see the section "Notes commands — 2026-10-22").
 - Note of 2026-10-23: `/remember` and `/memory` wait for a starting computer (see "Computer start before a notes command — 2026-10-23").
 - Amended on 2026-11-03: `/resume` opens the agent's Past conversations (see the section "Resume command — 2026-11-03").
+- Proposed on 2026-12-28, not accepted: `/recap` shows the catch-up line (see the section "Recap command — 2026-12-28").
 
 In the open edition each audit reservation and outcome that this record names goes to the null audit sink, which keeps no record ([docs/editions.md](../editions.md), decision 5).
 
@@ -964,3 +965,13 @@ The command takes no text.
 It refuses in a room, with no open bot, and for a bot that has no Past conversations entry: a built-in assistant or a suspended bot.
 The server checks are the checks of the menu entry; the command is an application guard, not an authority.
 This section does not add reopening by title text.
+
+## Recap command — 2026-12-28
+
+Status: Proposed. The product owner has not accepted this amendment.
+
+`/recap` shows the catch-up line of [ADR 0106](0106-member-conversation-list.md), "Where was I".
+The same line shows by itself after an absence, so the command has a control with the same function.
+The browser runs it. It sends no message, starts no model call and changes no conversation.
+It takes the time that the line of this visit started at, or else the member's last message.
+When nothing is new, the line says so.
