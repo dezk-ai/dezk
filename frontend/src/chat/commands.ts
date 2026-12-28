@@ -289,7 +289,7 @@ export function registerChatCommands(ctx: ChatContext): void {
     if (!usable() || !turn) {
       throw new CommandRefused('Nothing is running in this conversation.');
     }
-    if (turn.state === 'canceling') {
+    if (turn.state === 'canceling' || state.machine.submission.stopping) {
       throw new CommandRefused('The reply is already stopping.');
     }
     document.dispatchEvent(new CustomEvent(RUN_STOP_EVENT));

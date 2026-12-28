@@ -95,22 +95,30 @@ test('chat commands: /stop, Stop and Escape end the running reply, and a message
     text: 'Question 1', chunks: [], state: 'admitted', outcome: 'incomplete', actions: []};
   const waiting = {...running, message: '00000000-0000-4000-8000-000000000002', cursor: 2, run: '10000000-0000-4000-8000-000000000002',
     text: 'Question 2', state: 'queued', waiting: 'agent'};
+  let reads = 0;
   await start(page, {hash: '#conversation=' + conversation, chat: (action, body) => {
     if (action === 'cancel') {
       cancels.push(body);
       if (cancels.length === 3) running = {...running, state: 'canceling'};
       return {json: {}};
     }
-    if (action === 'history_page') return {json: {turns: [running, waiting], next_before: null}};
+    if (action === 'history_page') {
+      reads += 1;
+      return {json: {turns: [running, waiting], next_before: null}};
+    }
   }});
   await expect(page.getByRole('button', {name: 'Stop', exact: true})).toHaveCount(1);
   const stop = page.locator('#chat-composer').getByRole('button', {name: 'Stop', exact: true});
+  const afterStop = reads;
   await stop.click();
   await expect.poll(() => cancels).toEqual([{run: running.run}]);
+  await expect.poll(() => reads).toBeGreaterThan(afterStop);
   await expect(stop).toBeEnabled();
+  const afterSlash = reads;
   await typeAndSend(page, '/stop');
   await expect.poll(() => cancels).toEqual([{run: running.run}, {run: running.run}]);
   await expect(page.locator('#chat-command-status')).toHaveText('Stopping the reply.');
+  await expect.poll(() => reads).toBeGreaterThan(afterSlash);
   await page.locator('#chat-text').blur();
   await page.keyboard.press('Escape');
   await expect.poll(() => cancels).toEqual([{run: running.run}, {run: running.run}, {run: running.run}]);
