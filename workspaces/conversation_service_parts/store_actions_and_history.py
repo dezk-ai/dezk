@@ -392,6 +392,10 @@ class StoreActionsAndHistoryMixin:
                 'run_seconds': cs.json.loads(row['limits'])['run_seconds'],
                 'task': None if task is None else task[:self.JOB_TASK_SHOWN],
                 'step': readable(store.agent_job_step, row) if running and row['job_turn'] is not None else None,
+                # ADR 0316 amendment of 2026-12-28: the chat edge shows it only while the queue waits for its answer.
+                'question': readable(lambda job: store.question_shown(owner['subject'], job['job_conversation'],
+                                                                      job['job_turn']), row)
+                if running and row['job_turn'] is not None else None,
                 'turn': row['job_turn']})
         return {'agent': agent, 'jobs': shown}
 
@@ -409,6 +413,25 @@ class StoreActionsAndHistoryMixin:
         store.agent_job_stop(owner['subject'], agent, row['id'], 'canceled-by-member')
         self.changed(owner, request['conversation'])
         return {'stopping': True}
+
+    def _handle_store_question_answer(self, store, owner, request):
+        """ADR 0316 amendment of 2026-12-28: the member's own answer to the question that a background turn waits for:
+        a routine's turn of this conversation, or a job's turn of this conversation's agent. It is text for the agent
+        and grants nothing."""
+        cs = _cs()
+        cs.identifier(request['turn'])
+        row = (self.schedules.agent_job_for_turn(request['turn'])
+               if self.schedules is not None and self.bots is not None else None)
+        conversation = request['conversation']
+        if row is not None:
+            agent = self.conversation_bot(owner, conversation)
+            if (row['tenant'], row['subject'], row['agent']) != (owner['tenant'], owner['subject'], agent):
+                raise cs.ProviderDenied('Background question not found.')
+            conversation = row['job_conversation']
+        store.question_answer(owner['subject'], conversation, request['turn'], request['question'], request['text'],
+                              shown=request['conversation'])
+        self.changed(owner, request['conversation'])
+        return True
 
     # ADR 0316 section 8: the length of a goal's last result that the panel shows.
     GOAL_RESULT_SHOWN = 1000

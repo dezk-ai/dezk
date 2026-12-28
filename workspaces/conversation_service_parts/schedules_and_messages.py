@@ -4,6 +4,7 @@ import logging
 import uuid
 
 from ..agent_goals import END_TEXT, resumable, run_spend, run_task
+from ..background_questions import QUESTION_WAIT_SECONDS
 from ..job_reports import JOB_LIMITS, SUMMARY_BYTES
 from . import _cs
 
@@ -441,9 +442,33 @@ class ScheduleAndMessageMixin:
         changed = self.schedules.agent_job_state(request['id'], request['state'], outcome=request.get('outcome'),
                                                  now=self.wall())
         if changed:
+            self.close_job_question(request['id'])
             self.settle_goal(request['id'])
             self.remove_job_of_deleted_agent(request['id'])
         return {'changed': changed}
+
+    def close_job_question(self, job):
+        """ADR 0316 amendment of 2026-12-28: a job that ended waits for no answer, so its alert is done."""
+        row = self.schedules.agent_job(job)
+        if row is None or row['ended'] is None or row['job_turn'] is None:
+            return
+        store = self.open_conversation(row['tenant'], authorize=lambda *args: False, resolve_key=lambda *args: None)
+        try:
+            store.close_question(row['subject'], row['conversation'], row['job_turn'])
+        finally:
+            store.close()
+
+    def job_standing_ended(self, row, now):
+        """Whether a job's standing time is past. A job that asked its member a question has the time that it could wait
+        for the answers too."""
+        ends = row['created'] + _cs().json.loads(row['limits'])['run_seconds'] + self.schedules.JOB_STANDING_GRACE
+        if now < ends or row['job_turn'] is None or now >= ends + QUESTION_WAIT_SECONDS:
+            return now >= ends
+        store = self.open_conversation(row['tenant'], authorize=lambda *args: False, resolve_key=lambda *args: None)
+        try:
+            return not store.asked_member(row['subject'], row['job_conversation'], row['job_turn'])
+        finally:
+            store.close()
 
     def agent_jobs_due(self):
         """The unended jobs, each with its owner: a ``pending`` one only under a bound authority that still
@@ -464,8 +489,9 @@ class ScheduleAndMessageMixin:
             if row['state'] == 'pending' and now >= row['created'] + run_seconds:
                 self.schedules.agent_job_state(row['id'], 'expired', outcome='job-time-limit', now=now)
                 continue
-            if now >= row['created'] + run_seconds + self.schedules.JOB_STANDING_GRACE:
+            if self.job_standing_ended(row, now):
                 self.schedules.agent_job_state(row['id'], 'failed', outcome='job-time-limit', now=now)
+                self.close_job_question(row['id'])
                 continue
             if row['state'] == 'pending':
                 found = self.access(row['authority_digest']) if row['authority_digest'] is not None else None
@@ -482,9 +508,7 @@ class ScheduleAndMessageMixin:
         authority that still stands. A report past its job's standing time goes to no conversation."""
         due, seen, now = [], set(), self.wall()
         for row in self.schedules.agent_job_report_rows():
-            ends = (row['created'] + _cs().json.loads(row['limits'])['run_seconds']
-                    + self.schedules.JOB_STANDING_GRACE)
-            if now >= ends:
+            if self.job_standing_ended(row, now):
                 self.schedules.agent_job_report_end(row['id'], 'undeliverable')
                 continue
             key = (row['tenant'], row['subject'], row['conversation'])
