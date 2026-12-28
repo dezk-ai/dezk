@@ -300,6 +300,24 @@ class PlanTests(TestCase):
                     for ev in completed(text_event('summary ok')):
                         yield ev
 
+            class _ClosingTransport:
+                retry_pre_send_connect_timeout = True
+
+                def __init__(self, fail_retryable=False):
+                    self.closed, self.fail_retryable = 0, fail_retryable
+
+                def __copy__(self):
+                    return self
+
+                async def events(self, payload, credential):
+                    try:
+                        if self.fail_retryable:
+                            raise ModelStreamSelectionDenied(503, 'provider-error-other')
+                        yield text_event('first')
+                        await asyncio.sleep(10)
+                    finally:
+                        self.closed += 1
+
             async def _check_aux():
                 import copy
                 now, lean_calls, seen_transports = [100.0], [], []
@@ -334,6 +352,38 @@ class PlanTests(TestCase):
                 self.assertEqual((out1, out2, t2.calls, t2.events == orig_events2), (('unknown', []), ('unknown', []), 0, True))
                 self.assertEqual([tr._transport.calls for tr in seen_transports[1:]], [3, 3])
                 self.assertIsNot(seen_transports[1]._transport, seen_transports[2]._transport)
+
+                # Early exit / cancellation closes inner transport stream and raises CancelledError during backoff.
+                t3 = _ClosingTransport()
+                class _EarlyExitChild:
+                    def __init__(self, **kw): self.transport = kw['transport']
+                    async def respond(self, channel, request, *, canceled=None, _policy_metadata=None):
+                        gen = self.transport.events({}, None)
+                        await anext(gen)
+                        await gen.aclose()
+                        return 'canceled'
+                with patch('workspaces.model_broker.ModelBroker', _EarlyExitChild), patch(
+                        'workspaces.model_broker._CallLedger', lambda l, r: l):
+                    await _StubBroker(t3, now)._single_call('trusted', grant, 'close-early', reviewed, canceled=None)
+                self.assertEqual(t3.closed, 1)
+
+                t4, cancel_ev = _ClosingTransport(fail_retryable=True), asyncio.Event()
+                class _BackoffCancelChild:
+                    def __init__(self, **kw): self.transport = kw['transport']
+                    async def respond(self, channel, request, *, canceled=None, _policy_metadata=None):
+                        async for _ in self.transport.events({}, None):
+                            pass
+                        return 'unknown'
+                async def cancel_sleep(amount):
+                    cancel_ev.set()
+                    now[0] += amount
+                with patch('workspaces.model_broker.ModelBroker', _BackoffCancelChild), patch(
+                        'workspaces.model_broker._CallLedger', lambda l, r: l), patch(
+                        'workspaces.model_broker.asyncio.sleep', side_effect=cancel_sleep):
+                    with self.assertRaises(asyncio.CancelledError):
+                        await _StubBroker(t4, now)._single_call(
+                            'trusted', grant, 'cancel-backoff', reviewed, canceled=cancel_ev)
+                self.assertEqual(t4.closed, 1)
 
             asyncio.run(_check_aux())
 

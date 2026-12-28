@@ -130,7 +130,7 @@ class TurnsAndCompactionMixin:
         async def _events_with_retry(target, req_payload, req_secret):
             attempts = 0
             while True:
-                emitted_any, stream = False, target.events(req_payload, req_secret)
+                emitted_any, stream, delay = False, target.events(req_payload, req_secret), None
                 try:
                     async for event in stream:
                         emitted_any = True
@@ -148,19 +148,20 @@ class TurnsAndCompactionMixin:
                     if delay is None or self.wall() + delay + 6 >= grant['run_deadline']:
                         raise
                     attempts += 1
+                finally:
                     try:
                         await stream.aclose()
                     except Exception:
                         pass
-                    waited_until = self.monotonic() + delay
-                    while (remaining := waited_until - self.monotonic()) > 0:
-                        self.check(channel, grant)
-                        if canceled is not None and canceled.is_set():
-                            raise mb.ProviderDenied('Local model cancellation.') from None
-                        await mb.asyncio.sleep(min(.1, remaining))
+                waited_until = self.monotonic() + delay
+                while (remaining := waited_until - self.monotonic()) > 0:
                     self.check(channel, grant)
                     if canceled is not None and canceled.is_set():
-                        raise mb.ProviderDenied('Local model cancellation.') from None
+                        raise mb.asyncio.CancelledError('Local model cancellation.') from None
+                    await mb.asyncio.sleep(min(.1, remaining))
+                self.check(channel, grant)
+                if canceled is not None and canceled.is_set():
+                    raise mb.asyncio.CancelledError('Local model cancellation.') from None
 
         # The ledger keeps one single-call row for each message. Each host-only call keys its row with its
         # own request identifier, so the cache warm-up, the summary and every ending check of a turn each have
