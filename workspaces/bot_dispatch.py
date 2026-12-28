@@ -11,6 +11,7 @@ from uuid import UUID, uuid5
 
 from .desktop_authority import (canonical_bytes, digest_checked, integer_checked,
                                 identity_checked, uuid_checked)
+from .denials import PROVIDER_WAIT_CODES
 from .dispatch_queue import WorkspaceAdmission
 from .admission_owner import owner_checked
 from .controller_selection import admission_records
@@ -482,15 +483,18 @@ class BotDispatcher:
         finally:
             queue.close()
 
-    def reconcile(self, owner, slot=None, *, resume=None):
+    def reconcile(self, owner, slot=None, *, resume=None, until=None):
         """Stop and retire the workspace's bot slot, or the bot slot ``slot`` (ADR 0300: a host reconciles
         only the slots whose turn it does not run).
 
         ADR 0316: ``resume`` is the closed reason (``RESUME_REASONS``) when the host knows that a restart, or a job
         attempt's run deadline, not the turn's end, stopped the run. A turn whose dispatch began then goes back to the queue for its next attempt,
-        within the attempt and time limits; a turn beside a desktop retires as before. Returns True when the turn went back to the queue for its next attempt."""
-        from .dispatch_queue import RESUME_REASONS
-        if resume is not None and resume not in RESUME_REASONS:
+        within the attempt and time limits; a turn beside a desktop retires as before. Returns True when the turn went back to the queue for its next attempt.
+        Amendment of 2026-12-28: with ``until``, the code of a model provider that refused for a time, the next attempt
+        starts at that time or later."""
+        from .dispatch_queue import CRASH_REASONS, RESUME_REASONS
+        if (resume is not None and resume not in RESUME_REASONS
+                or (resume in PROVIDER_WAIT_CODES) != (until is not None)):
             raise ProviderDenied('Invalid turn resume.')
         queue = WorkspaceAdmission(self.path, records=admission_records(self.controller, self.path), eligible=lambda *args: False,
                                    generation=self.generation, fenced=self.fenced)
@@ -529,13 +533,13 @@ class BotDispatcher:
             # stored end and a turn beside a desktop retire as before; the ledger refuses a turn that finished.
             resumable = resume is not None and attempted and claim.get('channel_class') != 'coexisting'
             resumed = queue.retire(owner, row['slot'], requeue=not attempted,
-                                   resume=(resume, self.wall()) if resumable else None)
+                                   resume=(resume, self.wall(), until) if resumable else None)
             # Reconcile is also the ordinary cleanup after a finished turn; only
             # a dispatch left unfinished is an interruption (every completed
             # turn showed "send it again" for twenty minutes, 2026-09-21).
-            # A job attempt that paused and cannot go on has its end from the queue (``_end_bot_turn``).
+            # An attempt that paused and cannot go on has its end from the queue (``_end_bot_turn``).
             if (interrupted and not resumed and claim.get('channel_class') != 'coexisting'
-                    and not (resumable and resume == 'run-deadline')):
+                    and not (resumable and resume not in CRASH_REASONS)):
                 from .denials import diagnostic
                 try:
                     queue.record_failure(owner, turn, diagnostic('turn-interrupted'))

@@ -524,6 +524,9 @@ class ModelBroker(
         self._cleared_tool_call_ids = {}
         self.repeat_stop = None
         self.provider_retries = []
+        # ADR 0316 amendment of 2026-12-28: set when the turn waits for its model provider, with the provider's own
+        # reset time as ``until``, or None.
+        self.provider_wait = None
         self.answer_restart = None
         self.provider_retry_delays = PROVIDER_RETRY_DELAYS
         self.retry_random = random.random
