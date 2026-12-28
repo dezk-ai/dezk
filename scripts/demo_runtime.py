@@ -934,6 +934,16 @@ class LocalWorld:
                           guest_command=guest_command, idle=idle, busy=busy)
 
 
+def node_runtime_options(args):
+    """The further node runtime options of a launch service (part ``node_runtime_options``).
+
+    An edition without the part keeps dispatch check results while the change feed shows no change (ADR 0282
+    decision 2). A model call makes about 22 of these checks, and each one was a read of the node records."""
+    from workspaces.extensions import required_launch_part
+    part = required_launch_part('node_runtime_options')
+    return {'dispatch_copies': True} if part is None else part(args)
+
+
 def launch_world(args):
     """The world of a start (:class:`LocalWorld`), or the world that a launch service gives in its place (part
     ``launch_world``, given this world). Making a world has no effect. A tree with extensions that gives no such part
@@ -1348,9 +1358,7 @@ def run(args):
                 operations=dispatch_operations(args),
                 placements={role: {'id': identifier, 'incarnation': incarnations[identifier]}
                             for role, identifier in consumer_ids.items()},
-                # The further node runtime options of a launch service (part ``node_runtime_options``).
-                **({} if required_launch_part('node_runtime_options') is None
-                   else required_launch_part('node_runtime_options')(args)),
+                **node_runtime_options(args),
                 **steps.node_options())
         experiment.private_node_runtime = node_runtime
         model.node_policy = node_runtime.model_policy

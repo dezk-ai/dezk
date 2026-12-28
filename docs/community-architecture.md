@@ -50,6 +50,12 @@ The host starts the computer only when a tool needs it.
 The model endpoint is the one that the company registers.
 The edition ships no model.
 
+Each step of a turn checks that the run is still permitted.
+A service of the host keeps the result of such a check only while the change feed of the node shows no change for that run or for the node.
+So a sign-out, a policy change or a stopped run normally ends a kept result in about 30 ms.
+When the feed is silent for 100 ms, or fails, each check reads again.
+This check is an application guard, not a security boundary.
+
 Read these records:
 
 - [ADR 0243](adr/0243-agentic-loop-on-the-host.md): the agent loop on the host.
