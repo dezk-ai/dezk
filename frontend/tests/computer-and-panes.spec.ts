@@ -160,8 +160,10 @@ test('many bots remain reachable beside the menu icons in the strip; rooms fold 
   await expect(page.locator('#bot-search-action')).toBeVisible();
   await expect.poll(() => width('#navigation-rail')).toBeGreaterThan(250);
   await expect(agentsView).toHaveAttribute('aria-pressed', 'true');
+  // The columns snap: a fold starts no column animation, which would lay out the chat again on every frame.
   await page.keyboard.press('Control+Backslash');
   await expect(html).toHaveAttribute('data-rail-list', 'collapsed');
+  expect(await page.locator('#app').evaluate(app => app.getAnimations().length)).toBe(0);
   await reloadShell(page);
   await expect(html).toHaveAttribute('data-rail-list', 'collapsed');
   await page.keyboard.press('Control+Backslash');

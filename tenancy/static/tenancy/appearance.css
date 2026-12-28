@@ -2796,10 +2796,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
  * Only where a fine pointer can hover for the names. Beside split panes the strip always stays
  * (owner, 2026-11-07): app.tsx marks html with data-rail-split, and the list opens over the panes. */
 @media (min-width: 701px) and (hover: hover) and (pointer: fine) {
-  #app:not(.split):not(.popout) { transition: grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1); }
-  body.resizing-panel #app:not(.popout),
-  body.resizing-panel #app:not(.popout) > .chat { transition: none !important; }
-  #app:not(.split):not(.popout) > .chat { transition: margin-right 240ms cubic-bezier(0.22, 1, 0.36, 1); }
+  /* The columns change size at once: animating them lays out the whole chat again on every frame. Only the content fades. */
   #app:not(.split):not(.popout) > .panel {
     display: flex; overflow-x: hidden; opacity: 1; visibility: visible;
     transition: opacity 180ms ease 40ms, visibility 0s;
