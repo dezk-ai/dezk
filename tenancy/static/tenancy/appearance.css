@@ -1055,7 +1055,7 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px;
   border: 0 !important; border-radius: 8px !important; background: transparent !important;
   color: var(--muted); font-size: 0.78rem; font-weight: 500; white-space: nowrap;
-  transition: background-color 150ms ease, color 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
 }
 .promptbar-model-btn:hover:not(:disabled) { background: var(--surface-hover) !important; color: var(--text); }
 .promptbar-model-btn .model-logo { width: 13px; height: 13px; flex: none; margin: 0; }
@@ -2117,7 +2117,7 @@ html[data-theme="contrast"] .rail .bot-rail-row .bot-item:focus-visible, html[da
 .rail .bot-rail-row .bot-state-dot { display: none; }
 .rail .bot-rail-row .bot-state-dot.running { display: block; position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px; border: 1px solid var(--panel); border-radius: 50%; background: var(--run); }
 .rail .bot-rail-row .bot-attention-dot { min-width: 14px; height: 14px; right: -4px; top: -4px; padding: 0 2px; background: var(--stale); color: var(--bg); border-color: var(--panel); }
-.rail .bot-row-actions { flex: none; width: 28px; min-height: 32px; padding: 0; margin-right: 4px; border: 0; background: transparent; color: var(--muted); font-size: 1rem; opacity: 0; transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease; }
+.rail .bot-row-actions { flex: none; width: 28px; min-height: 32px; padding: 0; margin-right: 4px; border: 0; background: transparent; color: var(--muted); font-size: 1rem; opacity: 0; transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out); }
 .rail .bot-rail-row:is(:hover, :focus-within, [data-current="true"]) .bot-row-actions, .rail .bot-row-actions[aria-expanded="true"] { opacity: 1; }
 .bot-row-menu { position: fixed; z-index: 85; display: flex; flex-direction: column; width: min(12rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 0; background: var(--panel); box-shadow: 0 6px 20px #0004; }
 .bot-row-menu [role="menuitem"] { flex: none; min-height: 40px; text-align: left; overflow-wrap: anywhere; padding: 8px 10px; border: 0; background: transparent; color: var(--text); font-size: 0.8125rem; }
@@ -2552,7 +2552,7 @@ button.console-product:disabled { cursor: default; opacity: 1; }
 .account-menu { position: absolute; z-index: 60; top: calc(100% + 6px); right: 0; display: flex; flex-direction: column; min-width: 220px; padding: 6px;
   border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: 0 10px 28px #0006; }
 .account-menu > button, .account-menu > a, .account-menu-signout > button { display: block; box-sizing: border-box; width: 100%; text-decoration: none; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent;
-  color: var(--text); text-align: left; font: inherit; font-size: 0.875rem; cursor: pointer; transition: background-color 110ms ease, color 110ms ease; }
+  color: var(--text); text-align: left; font: inherit; font-size: 0.875rem; cursor: pointer; transition: background-color 110ms ease, color 110ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out); }
 .account-menu > :is(button, a):is(:hover, :focus-visible), .account-menu-signout > button:is(:hover, :focus-visible) { background: var(--surface-hover); color: var(--text); filter: none; }
 .account-menu-signout { margin: 4px 0 0; padding: 4px 0 0; border-top: 1px solid var(--line-soft); }
 .account-menu-email { padding: 6px 10px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2817,7 +2817,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   }
   html:not([data-split-top-bar]) .console-top :is(.console-company, .rail-close-button) {
     opacity: 1; visibility: visible;
-    transition: opacity 180ms ease 50ms, visibility 0s, color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+    transition: opacity 180ms ease 50ms, visibility 0s, color 140ms ease, border-color 140ms ease, background-color 140ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
   }
   /* Narrower windows name the rail column in pixels, so each panel state is set here again. */
   html[data-rail-list="collapsed"] #app:not(.split):not(.popout) { --rail-col: 40px; grid-template-columns: var(--rail-col) minmax(0, 1fr) var(--panel-w, 300px); }
@@ -3040,7 +3040,7 @@ button.status-pill.context-meter {
   border: 1px solid var(--line) !important; border-radius: 10px !important;
   background: var(--surface) !important; color: var(--text) !important;
   font-size: 0.75rem; font-weight: 500;
-  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
 }
 button.status-pill.context-meter:hover { background: var(--surface-hover) !important; }
 button.status-pill.context-meter.is-open { visibility: hidden; }
@@ -3141,7 +3141,7 @@ button.toolchips-header {
   border: 0 !important; border-radius: 6px !important;
   background: transparent !important; color: var(--muted) !important;
   font-size: 0.78125rem; font-weight: 400; cursor: pointer;
-  transition: background 100ms ease, color 100ms ease;
+  transition: background 100ms ease, color 100ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
 }
 button.toolchips-header:hover {
   background: color-mix(in srgb, var(--text) 6%, transparent) !important;
@@ -3185,7 +3185,7 @@ button.toolchips-row {
   border: 0 !important; border-radius: 6px !important;
   background: transparent !important; color: var(--text) !important;
   text-align: left; cursor: pointer;
-  transition: background 100ms ease;
+  transition: background 100ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
 }
 button.toolchips-row:hover {
   background: color-mix(in srgb, var(--text) 6%, transparent) !important;
@@ -3270,7 +3270,7 @@ button.toolchips-copy-btn {
   display: grid; place-items: center; width: 24px; height: 24px; min-height: 24px; padding: 0;
   border: 0 !important; border-radius: 6px !important;
   background: transparent !important; color: var(--faint) !important;
-  cursor: pointer; transition: background 100ms ease, color 100ms ease;
+  cursor: pointer; transition: background 100ms ease, color 100ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
 }
 button.toolchips-copy-btn:hover {
   background: color-mix(in srgb, var(--text) 8%, transparent) !important;
@@ -3288,7 +3288,7 @@ button.toolchips-diff-chip {
   border: 1px solid var(--line-soft) !important; border-radius: 6px !important;
   background: var(--surface) !important; color: var(--text) !important;
   font-family: var(--mono); font-size: 0.71875rem; font-weight: 400;
-  cursor: pointer; transition: background 100ms ease;
+  cursor: pointer; transition: background 100ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
 }
 button.toolchips-diff-chip:hover { background: var(--surface-hover) !important; }
 .toolchips-diff-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3330,7 +3330,7 @@ html[data-theme="light"] .toolchips-diff-del { color: #e11d48; }
 }
 .app > .panel > .panel-view-switch > button:not(.panel-hide) {
   border-radius: 0 !important;
-  transition: color 140ms ease;
+  transition: color 140ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
 }
 .app > #panel > .panel-view-switch > button:not(.panel-hide):not([aria-pressed="true"]):hover,
 .app > .panel > .panel-view-switch > button:not(.panel-hide):not([aria-pressed="true"]):hover {
@@ -3435,7 +3435,7 @@ button.model-select-trigger {
   border: 1px solid var(--line) !important; border-radius: 8px !important;
   background: var(--surface) !important; color: var(--text) !important;
   font-size: 0.8125rem; font-weight: 500; text-align: left; cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background 120ms ease, border-color 120ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
 }
 button.model-select-trigger:hover:not(:disabled),
 button.model-select-trigger.is-open {
@@ -3495,7 +3495,7 @@ button.model-select-trigger .model-logo { flex: none; font-size: 0.95rem; color:
   flex: 1 1 auto; min-height: 0; max-height: none;
 }
 button.model-select-option.is-dimmed,
-button.promptbar-model-row.is-dimmed { opacity: 0.38; transition: opacity 120ms ease; }
+button.promptbar-model-row.is-dimmed { opacity: 0.38; transition: opacity 120ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out); }
 button.model-select-option.is-dimmed:hover,
 button.promptbar-model-row.is-dimmed:hover { opacity: 0.78; }
 .model-select-highlight {
@@ -3586,7 +3586,7 @@ button.voice-preview-btn {
   border: 0 !important; border-radius: 999px !important;
   background: color-mix(in srgb, var(--text) 7%, transparent) !important;
   color: var(--muted) !important; cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background 120ms ease, color 120ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
 }
 button.voice-preview-btn:hover,
 button.voice-preview-btn.is-playing {
@@ -3839,7 +3839,7 @@ button.cb-action {
   font-size: 0.75rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 110ms ease, color 110ms ease;
+  transition: background-color 110ms ease, color 110ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out);
 }
 button.cb-action:hover {
   background: color-mix(in srgb, var(--text) 8%, transparent);
@@ -4102,7 +4102,8 @@ body {
 }
 h1, h2, h3, h4 { text-wrap: balance; }
 
-/* 1. Tactile scale-on-press (0.97) — never transition: all */
+/* 1. Tactile scale-on-press (0.97) — never transition: all.
+   A button rule with its own `transition` replaces this one, so it must name `transform` too. */
 button:not(:disabled, .rail-strip-button, .rail-link, .bot-item, .tab, .model-select-option, .voice-select-choose):active {
   transform: scale(0.97);
 }
@@ -5628,7 +5629,7 @@ html[data-theme="contrast"] #account.account-modal .account-search:focus-within 
 
 .rail-search-action { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
 .rail :is(.rail-bots-head, .rail-rooms-head) > :is(#new-bot, button.icon) { margin-left: 0; }
-.rail :is(.rail-bots-head, .rail-rooms-head) .bot-search-toggle { flex: none; display: inline-grid; place-items: center; min-width: 32px; min-height: 32px; border-radius: 8px; transition: background-color 140ms ease, color 140ms ease; }
+.rail :is(.rail-bots-head, .rail-rooms-head) .bot-search-toggle { flex: none; display: inline-grid; place-items: center; min-width: 32px; min-height: 32px; border-radius: 8px; transition: background-color 140ms ease, color 140ms ease, transform var(--t-dur-quick) var(--t-ease-smooth-out); }
 .rail :is(.rail-bots-head, .rail-rooms-head) .bot-search-toggle[aria-expanded="true"] { background: var(--surface-active); color: var(--text); }
 .rail .search[hidden], .rail .search input[hidden] { display: none !important; }
 dialog#rail-search-modal.morphing-search-dialog {

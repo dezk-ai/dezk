@@ -889,7 +889,7 @@ body:is(.assistant-open) #status-pills{display:none}
 .file-card-icon{display:inline-flex;align-items:center;color:var(--muted);flex:none}
 .file-card-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40ch}
 .file-card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:auto}
-.file-card-actions button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:28px;padding:4px 10px;border-radius:6px;font-size:0.78125rem;font-weight:500;line-height:1;white-space:nowrap;transition:background-color .12s ease,box-shadow .12s ease,color .12s ease}
+.file-card-actions button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:28px;padding:4px 10px;border-radius:6px;font-size:0.78125rem;font-weight:500;line-height:1;white-space:nowrap;transition:background-color .12s ease,box-shadow .12s ease,color .12s ease, transform var(--t-dur-quick) var(--t-ease-smooth-out)}
 .file-card-actions button .control-icon{flex:none;display:block;color:var(--muted);transition:color .12s ease}
 .file-card-actions button:hover:not(:disabled) .control-icon,.file-card-actions button:focus-visible .control-icon,.file-card-actions button[aria-expanded="true"] .control-icon{color:currentColor}
 .file-card-actions button[aria-expanded="true"]{background:var(--surface-active)}
