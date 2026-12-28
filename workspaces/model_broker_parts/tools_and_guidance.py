@@ -443,7 +443,7 @@ class ToolsAndGuidanceMixin:
             if name == 'workspace_notes':
                 mb.workspace_notes_generation([declaration])
                 continue
-            if declaration != pinned:
+            if declaration != pinned and declaration != mb.HASHLINE_GUEST_TOOLS.get(name):
                 raise mb.ProviderDenied('Guest tool declaration changed.')
 
     @staticmethod

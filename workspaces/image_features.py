@@ -91,6 +91,8 @@ COMMUNITY_ROOTS = {
     '4ba69b432e5696c4': ('ebed6850bb883397', ()),
     # The browser relay, desktop and Hermes guest files of 2026-12-23 that load an optional overlay. Same packages.
     '435b31a6969e7013': ('4ba69b432e5696c4', ()),
+    # python3-openpyxl for the built-in xlsx skill and the guest files of 2026-12-28, from a full build. Same snapshot.
+    '60dc42c6e1c8de45': ('435b31a6969e7013', ()),
 }
 
 

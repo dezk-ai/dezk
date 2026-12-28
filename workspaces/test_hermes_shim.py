@@ -69,6 +69,7 @@ class HermesShimTests(SimpleTestCase):
     def test_catalog_turn_acknowledges_revision_and_pins_bridge_without_registry(self):
         from guest.hermes.catalog import BRIDGE_DECLARATIONS, acknowledgement
         from guest.hermes.bridge import _split_pinned_tools
+        from guest.hermes.hashline_edit import augment_hashline_tool_definitions
         from workspaces.model_protocol import build_turn_event
         host, guest = socket.socketpair()
         self.addCleanup(host.close)
@@ -86,11 +87,15 @@ class HermesShimTests(SimpleTestCase):
         # ADR 0243: the host holds the table of the current image, in a guest's order.
         from workspaces.desktop_provider import DesktopBackend
         from workspaces.image_tool_catalog import turn_tool_catalog
+        from workspaces.model_protocol import _declarations
         # docs/editions.md amendment of 2026-11-25: the Community root has its own table, as the root of an extension has.
         for root in {DesktopBackend.COMMUNITY_ROOT_SHA, DesktopBackend.ROOT_SHA}:
             table = turn_tool_catalog(root)['tools']
+            # The host checks this table in each model request, so a refused schema fails every turn.
+            self.assertEqual(_declarations(table), [tool['function']['name'] for tool in table])
             self.assertEqual(tuple(table[-len(BRIDGE_DECLARATIONS):]), BRIDGE_DECLARATIONS)
-            self.assertEqual(tuple(_split_pinned_tools(list(table), bridge.host_tools)), tuple(table))
+            self.assertEqual(augment_hashline_tool_definitions(
+                _split_pinned_tools(list(table), bridge.host_tools)), list(table))
         table = turn_tool_catalog(DesktopBackend.ROOT_SHA)['tools']
         self.assertIsNone(turn_tool_catalog('0' * 64))
         from workspaces.image_tool_catalog import image_tools

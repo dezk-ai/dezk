@@ -1385,10 +1385,24 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
     def test_guest_may_declare_only_its_pinned_table(self):
         # ADR 0096: an unknown guest tool or a changed pinned declaration denies
         # the round in every reviewer mode and whether or not a turn has host tools.
+        from .desktop_provider import DesktopBackend
+        from .image_tool_catalog import turn_tool_catalog
+        from .model_broker import HASHLINE_GUEST_TOOLS
         changed = self.declaration('write_file')
         changed['function']['description'] = 'Write anywhere.'
+        self.assertEqual(set(HASHLINE_GUEST_TOOLS), {'read_file', 'patch'})
         for host_tools in (None, self.host_tools()[1]):
             broker = self.broker(BatchTransport([]), host_tools=host_tools)
+            # A computer on a pinned image sends the table of that image, and an earlier image has the plain tools.
+            for root in {DesktopBackend.COMMUNITY_ROOT_SHA, DesktopBackend.ROOT_SHA}:
+                broker._guest_tools_checked(turn_tool_catalog(root)['tools'])
+            for name, declaration in HASHLINE_GUEST_TOOLS.items():
+                self.assertEqual(broker._declared_tools([deepcopy(declaration)])[0], declaration)
+                broker._guest_tools_checked([self.declaration(name)])
+                wider = deepcopy(declaration)
+                wider['function']['parameters']['properties']['extra'] = {'type': 'string'}
+                with self.assertRaisesRegex(ProviderDenied, 'declaration changed'):
+                    broker._guest_tools_checked([wider])
             self.assertEqual(broker._declared_tools([self.declaration('write_file')])[0],
                              self.declaration('write_file'))
             with self.subTest(host_tools=bool(host_tools)):
