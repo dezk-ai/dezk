@@ -216,6 +216,10 @@ class ModelProtocolTests(SimpleTestCase):
                          frozenset({'read_file', 'write_file', 'terminal'}))
         self.assertEqual(intersect_tool_capabilities(parent, {'read_file', 'delegate_task'},
                                                      blocked_tools={'delegate_task'}), frozenset({'read_file'}))
+        from .model_delegation import task_text
+        delegated = task_text({'goal': 'Summarize diff', 'context': 'Repo foo'}, parent_messages=messages)
+        self.assertTrue(delegated.startswith('Summarize diff\n\nContext from the main agent:\nRepo foo\n\n<background_context>\n'))
+        self.assertIn('Turn 1: user="Turn one', delegated)
 
     def test_round_and_aggregate_limits_are_explicit(self):
         for round_number in (0, 101, True):

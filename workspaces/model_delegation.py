@@ -253,7 +253,8 @@ def _child_broker(parent, channel, grant, key, task, base):
     def context(_grant):
         value = {
             'prefix': {'instructions': base['prefix']['instructions'] + DELEGATED_TASK_GUIDANCE,
-                       'messages': [{'role': 'user', 'content': task_text(task)}]},
+                       'messages': [{'role': 'user', 'content': task_text(
+                           task, parent_messages=base['prefix'].get('messages'))}]},
             'records': deepcopy(transcript.records), 'base_cursor': base['base_cursor'],
         }
         for name in ('host_clock', 'sovereignty', 'bot', 'skill_index'):
