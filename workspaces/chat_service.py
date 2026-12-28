@@ -438,7 +438,8 @@ class ChatCoordinator:
         the usage of its attempts' runs. The queue counts the attempts, and each attempt is its own run. A usage read
         that fails leaves the usage out: the member still sees each job and can stop it. A job that waits for its
         model provider says until when (``waits_until``, amendment of 2026-12-28), and one that waits for its member
-        also shows its ``question``, with the turn that asks."""
+        also shows its ``question``, with the turn that asks. ``asks`` says that a job asked and does not wait yet: it
+        takes an answer when it waits. ``paused`` is the time that a job waited for answers."""
         source = self.identity(cookie)
         listed = self.content({'action': 'jobs', 'cookie': cookie, 'conversation': conversation})
         jobs, runs = listed['jobs'], {}
@@ -450,12 +451,19 @@ class ChatCoordinator:
                     rows = queue.agent_jobs(source['owner'], listed['agent'])
                 runs = {row['id']: [attempt_run(turns[row['id']], number + 1) for number in range(row['attempts'])]
                         for row in rows if turns.get(row['id'])}
-                waits = {row['id']: row for row in rows if row['waits_until'] is not None}
+                held = {row['id']: row for row in rows}
                 for job in jobs:
-                    if job['id'] in waits:
-                        job['waits_until'] = waits[job['id']]['waits_until']
-                        if waits[job['id']]['waits_for'] == 'member-answer':
-                            job['question'] = self.open_question(source, turns[job['id']], asked[job['id']])
+                    row, question = held.get(job['id']), asked[job['id']]
+                    if row is None:
+                        continue
+                    if row['paused']:
+                        job['paused'] = row['paused']
+                    if row['waits_until'] is not None:
+                        job['waits_until'] = row['waits_until']
+                    if row['waits_for'] == 'member-answer':
+                        job['question'] = self.open_question(source, turns[job['id']], question)
+                    elif question is not None and not question['answered']:
+                        job['asks'] = True
             wanted, usage = [run for part in runs.values() for run in part], {}
             for start in range(0, len(wanted), 100):
                 usage.update(self.run_usage(cookie, wanted[start:start + 100])['runs'])
