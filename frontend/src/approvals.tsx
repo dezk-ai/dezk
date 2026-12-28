@@ -11,6 +11,7 @@ import {requestServiceProbe} from './service-health';
 import {subscribeTurnActive, turnRecentlyActive} from './turn-activity';
 import {poll} from './polling';
 import {feedAt, onAccountChange, pushing, SAFETY_NET_MS} from './feed';
+import {scrollBehavior} from './reduced-motion';
 
 // A remembered MCP tool approval names its connector and tool, not an account destination.
 type McpRule = {id: string; kind: 'mcp'; connector: string; tool: string; origin: string; conversation: string; bot_version?: string};
@@ -148,7 +149,7 @@ export function useApprovals(conversation: string, botNames: Record<string, stri
 // A waiting approval scrolls into view when it appears.
 function InView({children}: {children: ReactNode}) {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { box.current?.scrollIntoView?.({block: 'nearest', behavior: 'smooth'}); }, []);
+  useEffect(() => { box.current?.scrollIntoView?.({block: 'nearest', behavior: scrollBehavior()}); }, []);
   return <div ref={box}>{children}</div>;
 }
 // An MCP server's answer is its own: the platform cannot check what the server did.

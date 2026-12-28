@@ -872,8 +872,12 @@ test('ADR 0178 test 23 on a phone: the composer holds the model picker and the h
   expect(Math.abs((botBox!.y + botBox!.height / 2) - (navBox!.y + navBox!.height / 2))).toBeLessThanOrEqual(4);
   const model = page.locator('.promptbar-model-btn');
   await expect(model).toHaveText('Sonnet');
+  // The press scale eases only when the button's own transition names transform.
+  await expect(model).toHaveCSS('transition-property', /transform/);
   await model.click();
   await expect(page.getByRole('listbox', {name: 'Choose a model'})).toBeInViewport();
+  // The row highlight follows the arrow keys at once.
+  await expect(page.locator('.promptbar-glide')).toHaveCSS('transition-duration', '0s');
   await noSidewaysScroll(page);
 });
 
