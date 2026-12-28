@@ -1,6 +1,6 @@
 """Closed diagnostic metadata, never authority or permission to repeat an effect."""
 from collections.abc import Mapping
-from datetime import timezone
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import math
 import re
@@ -45,7 +45,7 @@ _OPEN_CATALOG = {
     'provider-usage-limit': ('provider-response', 'The AI provider refused this model request because its account reached a spending limit. Ask your company administrator to check the account of the model key.'),
     'provider-billing': ('provider-response', 'The AI provider refused this model request because of an account payment problem. Ask your company administrator to check the account of the model key.'),
     'provider-authentication': ('provider-response', 'The AI provider refused the model key for this request. Ask your company administrator to check or replace the key under Admin, Models, Keys.'),
-    'provider-rate-limit': ('provider-response', 'The AI provider is limiting requests right now, so this model request did not run. Check the steps already taken before trying again.'),
+    'provider-rate-limit': ('provider-response', 'The AI provider is limiting requests right now, so this model request did not run. Wait a few minutes, check the steps already taken, then try again.'),
     'provider-request-refused': ('provider-response', 'The AI provider refused this model request, so it did not run. Ask your company administrator to check the model settings.'),
     # ADR 0045: a reply from another model, such as the dated version of a registered short name.
     'provider-model-mismatch': ('provider-response', 'The AI provider answered with a different model than the one '
@@ -53,7 +53,7 @@ _OPEN_CATALOG = {
                                                      'enter the exact, dated model name under Models.'),
     # An HTTP 5xx from the model provider in a round with no tool
     # effect. The host retried the round once when nothing of it was observed.
-    'model-service-error': ('provider-response', 'The model service had an error. Try again.'),
+    'model-service-error': ('provider-response', 'The AI provider had an error or is overloaded, so it did not answer this model request. Wait a few minutes, check the steps already taken, then try again.'),
     'provider-unreachable': ('provider-transport', 'The AI model took too long to answer. Check the steps already taken, then try again.'),
     'worker-unavailable': ('model-worker', 'Your agent could not start this reply. Send it again; if it keeps happening, tell your company administrator.'),
     'turn-not-assembled': ('model-worker', 'Your agent\u2019s tools or model could not be prepared, so nothing ran. '
@@ -250,6 +250,10 @@ def diagnostic(code, **fields):
 PROVIDER_REFUSAL_CODES = frozenset({'provider-usage-limit', 'provider-billing',
     'provider-authentication', 'provider-rate-limit', 'provider-request-refused', 'model-context-limit'})
 
+# ADR 0316 amendment of 2026-12-28 (Proposed): the ends of a model request that a later request can pass. Work that
+# nobody waits for waits and continues after one of them. Every other refusal needs a change by a person.
+PROVIDER_WAIT_CODES = ('provider-rate-limit', 'model-service-error', 'provider-unreachable', 'model-connection-failed')
+
 
 def provider_refusal(category):
     """A closed category for a confirmed HTTP refusal, never provider text."""
@@ -351,19 +355,24 @@ def metadata_refusal(status):
     return DiagnosticDenied(code)
 
 
+def connection_failure(exc):
+    """The closed code of a model connection that failed, or None for another exception."""
+    import aiohttp
+    if isinstance(exc, aiohttp.ClientSSLError):
+        return 'model-connection-security'
+    if isinstance(exc, TimeoutError):
+        return 'provider-unreachable'
+    return 'model-connection-failed' if isinstance(exc, aiohttp.ClientConnectionError) else None
+
+
 def model_preflight_denied(exc):
     """Preserve only closed evidence while keeping the no-inference proof."""
     import aiohttp
     from .model_broker import ModelNotAttempted
-    if isinstance(exc, aiohttp.ClientSSLError):
-        code = 'model-connection-security'
-    elif isinstance(exc, TimeoutError):
-        code = 'provider-unreachable'
-    elif isinstance(exc, aiohttp.ClientConnectionError):
-        code = 'model-connection-failed'
-    elif isinstance(exc, (ValueError, aiohttp.ContentTypeError)):
+    code = connection_failure(exc)
+    if code is None and isinstance(exc, (ValueError, aiohttp.ContentTypeError)):
         code = 'provider-response-invalid'
-    else:
+    elif code is None:
         value = from_exception(exc)
         code = 'model-unavailable' if value['code'] == 'operation-denied' else value['code']
     error = ModelNotAttempted('Model preflight did not complete.')
@@ -407,12 +416,61 @@ def retry_after_seconds(value, *, now=None):
     return min(max(0.0, delta), _RETRY_AFTER_MAX_PARSED)
 
 
-def response_retry_after(response, *, now=None):
-    """Read and parse Retry-After from an HTTP response without retaining header text."""
+def _response_header(response, name):
     headers = getattr(response, 'headers', None)
     if headers is None:
         return None
-    raw = headers.get('Retry-After') if hasattr(headers, 'get') else None
+    raw = headers.get(name) if hasattr(headers, 'get') else None
     if raw is None and hasattr(headers, 'items'):
-        raw = next((v for k, v in headers.items() if isinstance(k, str) and k.lower() == 'retry-after'), None)
-    return retry_after_seconds(raw, now=now)
+        raw = next((v for k, v in headers.items() if isinstance(k, str) and k.lower() == name.lower()), None)
+    return raw
+
+
+def response_retry_after(response, *, now=None):
+    """Read and parse Retry-After from an HTTP response without retaining header text."""
+    return retry_after_seconds(_response_header(response, 'Retry-After'), now=now)
+
+
+# The reset header of each limit that a provider reports, with the header of what is left of it.
+_LIMIT_HEADERS = (
+    *((f'x-ratelimit-reset{part}', f'x-ratelimit-remaining{part}') for part in ('', '-requests', '-tokens')),
+    *((f'anthropic-ratelimit-{part}-reset', f'anthropic-ratelimit-{part}-remaining')
+      for part in ('requests', 'tokens', 'input-tokens', 'output-tokens')))
+_LIMIT_DURATION = re.compile(r'(?=\d)(?:(\d{1,6})h)?(?:(\d{1,6})m(?!s))?(?:(\d{1,6}(?:\.\d{1,9})?)s)?(?:(\d{1,9})ms)?')
+
+
+def limit_reset_seconds(value, *, now=None):
+    """Parse an untrusted limit reset (a duration such as ``6m0s``, an RFC 3339 time, or Unix seconds or milliseconds)
+    into bounded finite seconds from now, or None."""
+    if not isinstance(value, str) or not value.strip() or len(value) > _RETRY_AFTER_HEADER_LIMIT:
+        return None
+    raw, now = value.strip(), time.time() if now is None else now
+    duration = _LIMIT_DURATION.fullmatch(raw)
+    try:
+        if duration is not None:
+            hours, minutes, seconds, thousandths = (float(part or 0) for part in duration.groups())
+            return retry_after_seconds(hours * 3600 + minutes * 60 + seconds + thousandths / 1000)
+        if _RETRY_AFTER_NUMBER.fullmatch(raw):
+            number = float(raw)
+            # A small number is the seconds from now; a time in this century has at least 10 digits.
+            moment = now + number if number < 1e9 else number / 1000 if number >= 1e12 else number
+        else:
+            moment = datetime.fromisoformat(raw)
+            moment = (moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+    return retry_after_seconds(max(0.0, moment - now))
+
+
+def response_reset_after(response, *, now=None):
+    """The seconds until a provider says that it takes requests again, or None: its Retry-After, or else the last
+    reset of the limits of which its response says that nothing is left. Header text is never retained."""
+    found = response_retry_after(response, now=now)
+    if found is not None:
+        return found
+    milliseconds = retry_after_seconds(_response_header(response, 'retry-after-ms'))
+    if milliseconds is not None:
+        return milliseconds / 1000
+    resets = [limit_reset_seconds(_response_header(response, reset), now=now) for reset, left in _LIMIT_HEADERS
+              if retry_after_seconds(_response_header(response, left)) == 0]
+    return max((reset for reset in resets if reset is not None), default=None)

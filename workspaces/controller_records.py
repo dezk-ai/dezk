@@ -68,16 +68,19 @@ class AdmissionOperation(Enum):
         'IN (__wanted__)')
     STATES_SELECT = (
         'WITH turns AS (SELECT id,owner,context,state,resume,position AS rowid FROM controller_execution.turns '
-        'WHERE store=%(store)s) SELECT id,state,resume IS NOT NULL AS resumed FROM turns WHERE owner=%(p0)s AND id '
+        'WHERE store=%(store)s) SELECT id,state,resume FROM turns WHERE owner=%(p0)s AND id '
         'IN (__wanted__)')
     WORKSPACE_SELECT = (
         'WITH workspaces AS (SELECT workspace,owner,generation,slot,kind,turn FROM '
         'controller_execution.workspaces WHERE store=%(store)s) SELECT * FROM workspaces WHERE '
         'workspace=%(p0)s')
+    # ADR 0316 amendment of 2026-12-28: a queued turn that waits for its model provider has the time of its next attempt
+    # in its resume record. Until then no reader of the queue sees it as work, so its computer and its host can rest.
     ACTIVE_OWNERS_SELECT = (
         'SELECT owner FROM controller_execution.workspaces WHERE store=%(store)s AND slot IS NOT NULL UNION '
         'SELECT owner FROM controller_execution.parallel_bots WHERE store=%(store)s UNION '
-        "SELECT owner FROM controller_execution.turns WHERE store=%(store)s AND state='queued'")
+        "SELECT owner FROM controller_execution.turns WHERE store=%(store)s AND state='queued' AND "
+        "COALESCE((resume::jsonb->>'until')::float8,0)<=%(p0)s")
     # ADR 0300 step 4: the extra bot slots beside a workspace's bot slot.
     PARALLEL_SELECT = (
         'WITH parallel_bots AS (SELECT workspace,owner,generation,slot,context,turn FROM '
@@ -94,10 +97,11 @@ class AdmissionOperation(Enum):
     # ADR 0300 step 4: the oldest queued turn whose conversation has no admitted or canceling turn.
     # ADR 0316 section 3: a job's turn waits while 3 jobs of its agent run, as in Hermes.
     ACQUIRE_FREE_SELECT = (
-        'WITH turns AS (SELECT id,owner,context,state,conversation,job,position AS rowid FROM '
+        'WITH turns AS (SELECT id,owner,context,state,conversation,job,resume,position AS rowid FROM '
         'controller_execution.turns WHERE store=%(store)s), jobs AS (SELECT id,agent,state,created,limits FROM '
         'controller_execution.jobs WHERE store=%(store)s AND owner=%(p0)s) SELECT id,owner,context,state,job FROM '
-        "turns WHERE owner=%(p0)s AND state='queued' AND conversation NOT IN (SELECT conversation FROM turns WHERE "
+        "turns WHERE owner=%(p0)s AND state='queued' AND COALESCE((resume::jsonb->>'until')::float8,0)<=%(p1)s AND "
+        "conversation NOT IN (SELECT conversation FROM turns WHERE "
         "owner=%(p0)s AND state IN ('admitted','canceling') AND conversation IS NOT NULL) AND (job IS NULL OR "
         "((SELECT count(*) FROM jobs running WHERE running.state='running' AND running.agent=(SELECT agent FROM jobs "
         "own WHERE own.id=turns.job)) < 3 AND (SELECT own.created + (own.limits::jsonb->>'run_seconds')::float8 "
@@ -179,8 +183,12 @@ class AdmissionOperation(Enum):
         'workspace=%(p0)s AND slot=%(p1)s')
     # ADR 0316: the resume record of a turn, and its return to the queue for its next attempt.
     TURN_RESUME_SELECT = (
-        'WITH turns AS (SELECT id,owner,state,resume,diagnostic,job FROM controller_execution.turns WHERE '
-        'store=%(store)s) SELECT owner, state, resume, diagnostic, job FROM turns WHERE id=%(p0)s')
+        'WITH turns AS (SELECT id,owner,state,resume,diagnostic,job,context FROM controller_execution.turns WHERE '
+        'store=%(store)s) SELECT owner, state, resume, diagnostic, job, '
+        "context::jsonb ? 'background' AS background FROM turns WHERE id=%(p0)s")
+    ROUTINE_WAITS_SELECT = (
+        "SELECT count(*) FROM controller_execution.turns WHERE store=%(store)s AND owner=%(p0)s AND state='queued' "
+        "AND job IS NULL AND (resume::jsonb->>'until') IS NOT NULL")
     RESUME_UPDATE = (
         "UPDATE controller_execution.turns SET state='queued', resume=%(p0)s WHERE id=%(p1)s AND "
         "state='admitted' AND store=%(store)s")
@@ -204,12 +212,14 @@ class AdmissionOperation(Enum):
         "owner=%(p2)s AND conversation IS NULL AND state IN ('queued','running','resume_pending')")
     AGENT_JOBS_SELECT = (
         'SELECT id,owner,agent,origin_conversation,conversation,kind,state,attempts,limits,trigger_key,created,'
-        'started,ended,outcome FROM controller_execution.jobs WHERE store=%(store)s AND owner=%(p0)s AND '
+        "started,ended,outcome,(SELECT max((turns.resume::jsonb->>'until')::float8) FROM controller_execution.turns "
+        "turns WHERE turns.store=jobs.store AND turns.job=jobs.id AND turns.state='queued') AS waits_until FROM "
+        'controller_execution.jobs jobs WHERE store=%(store)s AND owner=%(p0)s AND '
         'agent=%(p1)s ORDER BY created DESC,id LIMIT %(p2)s')
     # ADR 0316 section 3: each unended job of an owner, with the latest turn that serves it, if any.
     JOB_TURNS_SELECT = (
         'SELECT jobs.id,jobs.state,jobs.limits,jobs.created,turns.id AS turn,turns.state AS turn_state,'
-        'turns.diagnostic FROM controller_execution.jobs jobs LEFT JOIN controller_execution.turns turns ON '
+        'turns.diagnostic,turns.resume FROM controller_execution.jobs jobs LEFT JOIN controller_execution.turns turns ON '
         'turns.store=jobs.store AND turns.job=jobs.id WHERE jobs.store=%(store)s AND jobs.owner=%(p0)s AND '
         "jobs.state IN ('queued','running','resume_pending') ORDER BY jobs.created,jobs.id,turns.position DESC")
     JOB_LIVE_TURNS_SELECT = (
@@ -259,12 +269,14 @@ class AdmissionOperation(Enum):
         'incarnation,drain::text AS drain FROM controller_execution.fleet_admission WHERE store=%(store)s) '
         'SELECT singleton,identity,incarnation,drain FROM fleet_admission')
     FIRST_QUEUED_TURN_SELECT = (
-        'WITH turns AS (SELECT id,owner,context,state,position AS rowid FROM controller_execution.turns '
-        "WHERE store=%(store)s) SELECT id,context FROM turns WHERE owner=%(p0)s AND state='queued' ORDER BY "
+        'WITH turns AS (SELECT id,owner,context,state,resume,position AS rowid FROM controller_execution.turns '
+        "WHERE store=%(store)s) SELECT id,context FROM turns WHERE owner=%(p0)s AND state='queued' AND "
+        "COALESCE((resume::jsonb->>'until')::float8,0)<=%(p1)s ORDER BY "
         "(context::jsonb ? 'background'), rowid LIMIT 1")
     HAS_QUEUED_TURN_SELECT = (
-        'WITH turns AS (SELECT id,owner,context,state,position AS rowid FROM controller_execution.turns '
-        "WHERE store=%(store)s) SELECT 1 FROM turns WHERE owner=%(p0)s AND state='queued' LIMIT 1")
+        'WITH turns AS (SELECT id,owner,context,state,resume,position AS rowid FROM controller_execution.turns '
+        "WHERE store=%(store)s) SELECT 1 FROM turns WHERE owner=%(p0)s AND state='queued' AND "
+        "COALESCE((resume::jsonb->>'until')::float8,0)<=%(p1)s LIMIT 1")
     # Root connector admission RPC: exact slot returns owner/generation/slot/kind.
     # This read never authorizes a provider effect by itself.
     # A bot run beside the member's open desktop (ADR 0047) is a dispatch too; its connector reads were refused.

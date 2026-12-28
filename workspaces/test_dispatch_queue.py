@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 from .cancellation_audit import CancellationQueue
 from testing.controller_admission_test_support import ControllerAdmissionPostgreSQLFixture
-from .dispatch_queue import RetirementPending, WorkspaceAdmission, attempt_run
+from .dispatch_queue import RetirementPending, WorkspaceAdmission, attempt_run, owner_checked
 from .firecracker import ProviderDenied
 
 
@@ -345,13 +345,6 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         # Another owner never sees this owner's turns.
         foreign = {name: str(uuid4()) for name in ('tenant', 'subject', 'workspace')}
         self.assertEqual(self.queue.conversation_turns(foreign, self.context['conversation']), [])
-
-    def test_admission_without_selected_records_refuses(self):
-        # No local admission file exists to fall back to.
-        with self.assertRaisesRegex(ProviderDenied, 'Selected controller database'):
-            WorkspaceAdmission(Path(self.directory.name) / 'legacy.db', eligible=lambda *args: True,
-                               generation=lambda owner: 1, fenced=lambda proof: True)
-        self.assertFalse((Path(self.directory.name) / 'legacy.db').exists())
 
     def test_pending_cancel_does_not_query_host_or_free_active_slot(self):
         desktop = self.queue.acquire(self.owner, 'desktop')
@@ -698,6 +691,98 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.assertEqual(stop(), ('stopped', 'agent-unavailable') if end == 'stopped' else ('failed', end))
             self.assertEqual(self.queue.settle_jobs(self.owner), [])
 
+    def test_a_turn_waits_for_a_model_provider_that_refuses_for_a_time(self):
+        """ADR 0316 amendment of 2026-12-28: a job's or a routine's turn waits in the queue with no slot, also past a
+        restart, within its bounds. A member's own turn never waits."""
+        agent, foreign = str(uuid4()), {name: str(uuid4()) for name in ('tenant', 'subject', 'workspace')}
+        for end in ('wait', 'wait-stopped', 'wait-expired'):
+            job, message = str(uuid4()), str(uuid4())
+            stop = lambda job=job: self.queue.stop_job(self.owner, job, 'agent-unavailable')
+            self.queue.create_job(self.owner, job, agent=agent, origin_conversation=str(uuid4()), kind='background',
+                                  limits={'run_seconds': 1800, 'spend_micros': 1_000_000, 'rounds': 50})
+            self.queue.enqueue(self.owner, message, {**self.context, 'conversation': str(uuid4()), 'message': message},
+                               background=True, job=job)
+            self.assertEqual(self.queue.settle_jobs(self.owner), [])
+            claim = self.queue.acquire(self.owner, 'bot')
+            limited, now = 'provider-rate-limit', time.time()
+            wait = lambda until=None, turn=message: self.queue.provider_wait(self.owner, turn, 'provider-rate-limit', until)
+            # The provider's reset time counts; without one, or with one that the round's own retries covered, the
+            # wait grows and has jitter. A wait past the end of the job's run time is refused.
+            self.assertTrue(now + 300 <= wait(now + 300) <= now + 330)
+            for until in (wait(), wait(now + 1)):
+                self.assertTrue(now + 30 <= until <= now + 75)
+            self.assertIsNone(wait(now + 1800 - 59))
+            self.assertIsNone(self.queue.provider_wait(foreign, message, limited))
+            due = now + 300
+            self.retired.add(claim['slot'])
+            self.assertTrue(self.queue.retire(self.owner, claim['slot'], resume=(limited, now, due)))
+            self.assertEqual(self.queue.settle_jobs(self.owner), [(job, 'resume_pending', None)])
+            self.assertIsNone(self.queue.workspace(self.owner)['slot'])
+            binding, waiting = owner_checked(self.owner), {}
+            self.assertEqual((self.queue.states(self.owner, [message], waiting=waiting), waiting),
+                             ({message: 'queued'}, {message: due}))
+            self.assertEqual({row['id']: row['waits_until'] for row in self.queue.agent_jobs(self.owner, agent)}[job], due)
+            # Nothing sees the turn before its time, and Stop ends it.
+            seen = lambda binding=binding: (binding in self.queue.active_owners(), self.queue.has_queued_turn(self.owner),
+                                            self.queue.poll_state(self.owner)['turn'] is not None,
+                                            self.queue.first_free_turn(self.owner) is not None)
+            self.assertEqual((seen(), self.queue.acquire(self.owner, 'bot')), ((False,) * 4, None))
+            if end == 'wait-stopped':
+                self.assertEqual((stop(), self.turn_row(message)['state']), (('stopped', 'agent-unavailable'), 'canceled'))
+                continue
+            if end == 'wait-expired':
+                # The host was away until the run time ended: the job names the provider, not only its limit.
+                with patch.object(self.queue, 'wall', lambda: time.time() + 1801):
+                    self.assertEqual(self.queue.settle_jobs(self.owner), [(job, 'expired', limited)])
+                continue
+            with patch.object(self.queue, 'wall', return_value=due + 1):
+                self.assertEqual(seen(), (True,) * 4)
+                # The page shows no time that passed.
+                self.queue.states(self.owner, [message], waiting=(waiting := {}))
+                self.assertEqual((waiting, [row['waits_until'] for row in self.queue.agent_jobs(self.owner, agent)
+                                            if row['id'] == job]), ({}, [None]))
+                claim = self.queue.acquire(self.owner, 'bot')
+                self.assertEqual((claim['slot'], self.queue.job(self.owner, job)['state']),
+                                 (attempt_run(message, 2), 'running'))
+                self.assertTrue(due + 60 <= wait() <= due + 140)
+                # At its bounds the turn ends with the provider's own code.
+                self.retired.add(claim['slot'])
+                self.assertFalse(self.queue.retire(self.owner, claim['slot'], resume=(limited, due + 1, now + 1800 - 59)))
+                self.assertEqual(self.queue.settle_jobs(self.owner), [(job, 'failed', limited)])
+        # A routine waits the same way, within the time that its authority stands; a member's own turn never waits.
+        for flags, waits in (({'background': True}, True), ({}, False)):
+            with self.subTest(flags=flags):
+                message, now = str(uuid4()), time.time()
+                self.queue.enqueue(self.owner, message, {**self.context, 'conversation': str(uuid4()), 'message': message}, **flags)
+                claim = self.queue.acquire(self.owner, 'bot')
+                self.assertEqual([self.queue.provider_wait(self.owner, claim['slot'], 'model-service-error', until) is not None
+                                  for until in (now + 1200, now + 1500)], [waits, False])
+                self.retired.add(claim['slot'])
+                self.assertEqual(self.queue.retire(self.owner, message, resume=('model-service-error', now, now + 1200)), waits)
+                resumed = set()
+                self.queue.states(self.owner, [message], resumed=resumed)
+                self.assertEqual(resumed, set())  # The page's restart note is not for a wait.
+                if not waits:
+                    self.assertEqual(self.queue.failure(self.owner, message)['code'], 'model-service-error')
+                    continue
+                # A restart while the turn runs again keeps what it waited, and the crash limits stay.
+                with patch.object(self.queue, 'wall', return_value=now + 1201):
+                    claim = self.queue.acquire(self.owner, 'bot')
+                    self.retired.add(claim['slot'])
+                    self.assertTrue(self.queue.retire(self.owner, claim['slot'], resume=('host-restart', now + 1202)))
+                record = json.loads(self.turn_row(message)['resume'])
+                self.assertEqual((record['attempt'], record['crashes'], record['waits'], 'until' in record), (3, 1, 1, False))
+                self.queue.cancel(self.owner, message)
+        # Waiting routines leave places in the queue for the member's own messages.
+        ends = []
+        for _ in range(5):
+            message, now = str(uuid4()), time.time()
+            self.queue.enqueue(self.owner, message, {**self.context, 'conversation': str(uuid4()), 'message': message}, background=True)
+            claim = self.queue.acquire(self.owner, 'bot')
+            self.retired.add(claim['slot'])
+            ends.append(self.queue.retire(self.owner, message, resume=('model-service-error', now, now + 600)))
+        self.assertEqual(ends, [True] * 4 + [False])
+
     def test_two_connections_cannot_claim_same_workspace(self):
         self.enqueue()
         ready = Barrier(2)
@@ -756,6 +841,11 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.assertEqual(same_workspace.result(timeout=1), 'canceling')
 
     def test_stale_dispatch_authority_and_generation_change_deny_admission(self):
+        # No local admission file exists to fall back to.
+        with self.assertRaisesRegex(ProviderDenied, 'Selected controller database'):
+            WorkspaceAdmission(Path(self.directory.name) / 'legacy.db', eligible=lambda *args: True,
+                               generation=lambda owner: 1, fenced=lambda proof: True)
+        self.assertFalse((Path(self.directory.name) / 'legacy.db').exists())
         self.enqueue()
         self.queue.eligible = lambda owner, action, context: action != 'dispatch'
         with self.assertRaises(ProviderDenied):
