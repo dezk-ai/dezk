@@ -325,14 +325,10 @@ class TurnsAndCompactionMixin:
 
     def _overflows(self, raw_context, options=None, *, allow_tools=True):
         """ADR 0290 section 4: whether the profile's own check refuses this context as too large.
-
-        An ``allow_tools`` entry in ``options`` takes precedence over the ``allow_tools`` keyword default.
-        """
+        An ``allow_tools`` entry in ``options`` takes precedence over the keyword default."""
         mb = _mb()
-        request_options = dict(options or {})
-        request_options.setdefault('allow_tools', allow_tools)
         try:
-            self.profile.request(mb.deepcopy(raw_context), **request_options)
+            self.profile.request(mb.deepcopy(raw_context), **{'allow_tools': allow_tools, **(options or {})})
         except mb.DiagnosticDenied as exc:
             return exc.diagnostic['code'] in ('model-context-limit', 'model-context-size-limit')
         except (mb.ProviderDenied, ValueError, TypeError):
