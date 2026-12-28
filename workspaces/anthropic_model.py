@@ -570,6 +570,7 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
             closed_tools=closed_tools,
         )
         self.buffer = b""
+        self._pending_cr = False
         self.message_id = None
 
     def feed(self, chunk):
@@ -578,9 +579,15 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
         self.total += len(chunk)
         if self.total > STREAM_LIMIT:
             raise AnthropicResponseDenied("stream-byte-limit-exceeded", field="response")
+        if self._pending_cr and chunk:
+            self._pending_cr = False
+            if chunk.startswith(b"\n"):
+                chunk = chunk[1:]
+        if chunk.endswith(b"\r"):
+            self._pending_cr = True
+        if b"\r" in chunk:
+            chunk = chunk.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         self.buffer += chunk
-        if b"\r\n" in self.buffer:
-            self.buffer = self.buffer.replace(b"\r\n", b"\n")
         events = []
         while b"\n\n" in self.buffer:
             frame, self.buffer = self.buffer.split(b"\n\n", 1)
