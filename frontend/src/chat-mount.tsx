@@ -2,7 +2,7 @@ import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useVirtualizer, observeElementRect, type Virtualizer} from '@tanstack/react-virtual';
-import type {Turn} from './history';
+import {runningOf, type Turn} from './history';
 import {TurnView, running, type ChatTurn, type TurnActions} from './turn';
 import {useApprovals} from './approvals';
 import {useServiceUnavailable} from './service-health';
@@ -140,6 +140,7 @@ function Conversation({state: live, options, approvals, offline, onCommitted}: {
   const chatDirtyWhileHiddenRef = useRef(false);
   const initialized = useRef(false);
   const notices = useLocalNotices(state.conversation);
+  const stoppable = runningOf(state.turns);
   const rows = useMemo(() => withNotices(state.turns, notices, moment), [state.turns, notices, moment]);
   const key = useCallback((index: number) => { const row = rows[index]; return row.kind === 'turn' ? row.turn.message : 'notice-' + row.notice.id; }, [rows]);
   // The owner (2026-10-19, phone): the start marker scrolls with the messages, so it takes no row once
@@ -248,7 +249,7 @@ function Conversation({state: live, options, approvals, offline, onCommitted}: {
           {divider && <p className="chat-time-divider num"><time dateTime={divider.iso}>{divider.text}</time></p>}
           {row.kind === 'notice' ? <NoticeRow notice={row.notice}/>
           : past.open.has(row.turn.message) ? <PastTurn turn={row.turn as ChatTurn}/>
-          : <TurnView turn={row.turn as ChatTurn} conversation={state.conversation} actions={options.actions} offline={offline} approvals={approvals.cards(row.turn.run as string | undefined, !running(row.turn as ChatTurn))} botName={state.botName} isLast={moment === null && row.turn.message === state.turns.at(-1)?.message}/>}
+          : <TurnView turn={row.turn as ChatTurn} conversation={state.conversation} actions={options.actions} offline={offline} approvals={approvals.cards(row.turn.run as string | undefined, !running(row.turn as ChatTurn))} botName={state.botName} waitsBehind={!!stoppable && row.turn.state === 'queued' && row.turn !== stoppable} isLast={moment === null && row.turn.message === state.turns.at(-1)?.message}/>}
         </div>; })}
       </div>
     </div>

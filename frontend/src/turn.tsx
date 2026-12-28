@@ -99,6 +99,8 @@ export type TurnActions = {
   openModelKeys?: () => void;
   retry: (text: string, attachments?: string[]) => Promise<boolean>;
   queue: (conversation: string, turn: ChatTurn) => Promise<void>;
+  /** Withdraws a message that waits behind the turn that Stop ends. */
+  cancel?: (conversation: string, turn: ChatTurn) => Promise<void>;
   // ADR 0133, 2026-10-10: share a finished answer to a room the member is in.
   room?: RoomRequest;
 } & Partial<ProposalActions> & Partial<SkillDraftActions>;
@@ -133,11 +135,11 @@ function useProgressPulse(signal: string) {
   }, [signal]);
   return pulse;
 }
-function ActionButton({children, action, offline}: {children: ReactNode; action: () => Promise<void>; offline: boolean}) {
+function ActionButton({children, action, offline, small = false}: {children: ReactNode; action: () => Promise<void>; offline: boolean; small?: boolean}) {
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const pending = useRef(false);
-  return <button className="secondary" disabled={busy || offline || unconfirmed}
+  return <button type="button" className={'secondary' + (small ? ' small-button' : '')} disabled={busy || offline || unconfirmed}
     title={unconfirmed ? 'Refresh the page to see whether this worked.' : undefined}
     onClick={async () => {
     if (pending.current || unconfirmed) return;
@@ -557,7 +559,7 @@ function ShownFileCard({file, conversation, message, slides}: {file: ShownFile; 
     beside={() => openBeside(file.path ? {kind: 'file', path: file.path} : {kind: 'version', message, file: file.id})}/>;
 }
 
-export const TurnView = memo(function TurnView({turn, conversation, actions, offline = false, approvals, botName, isLast = false}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null; isLast?: boolean}) {
+export const TurnView = memo(function TurnView({turn, conversation, actions, offline = false, approvals, botName, waitsBehind = false, isLast = false}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null; waitsBehind?: boolean; isLast?: boolean}) {
   const simple = useSimpleMode();
   const a = turn.alignment;
   const showAlignment = a && !(a.mode === 'advisory' && a.decision === 'unavailable' && UNCONFIGURED.includes(a.reason || ''));
@@ -736,6 +738,8 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
       <p className={'muted chat-turn-status' + (turn.outcome === 'unverified' || turnState(turn) === 'check' ? ' warning' : '') + (turnStatus(turn) === 'Completed' ? ' plain' : '')} data-state={turnState(turn)}><span className={'state-mark ' + turnState(turn)} aria-hidden="true"></span>{pausedAtExtensionLimit(turn) ? turnCards({turn, running: running(turn), place: 'status'}) : turnStatus(turn)}</p>
       {failed(turn) && ['provider-authentication', 'model-credential-unavailable'].includes(turn.failure?.code || '') && actions.openModelKeys
         && <button type="button" className="secondary small-button" onClick={actions.openModelKeys}>Check model keys</button>}
+      {waitsBehind && !turn.sending && uuid(turn.run || '') && actions.cancel
+        && <ActionButton small offline={offline} action={() => actions.cancel!(conversation, turn)}>Cancel message</ActionButton>}
       {spoken && <ListenButton text={spoken} message={turn.message} conversation={conversation}/>}
       {paused(turn) ? <RetryButton turn={turn} offline={offline} run={() => actions.retry(CONTINUE_TEXT)}>Continue</RetryButton>
         : failed(turn) && turn.text && <RetryButton turn={turn} offline={offline} icon label={contextLimited(turn) || modelConfiguration(turn) ? 'Retry after changes' : 'Retry'} run={() => actions.retry(turn.text, (turn.attachments || []).flatMap(item => item.id || []))}/>}

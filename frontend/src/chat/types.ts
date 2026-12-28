@@ -161,14 +161,6 @@ export const botNamesOf = (bots: Bot[]) =>
 export const outcomes = (turns: {message?: unknown; outcome?: unknown}[] | null) =>
   (turns || []).map(turn => `${turn.message}:${turn.outcome}`).join('|');
 
-/* The turn that a Stop in the composer ends: the newest one that still runs. */
-export function runningOf(turns: Turn[]) {
-  return [...turns].reverse().find(
-    turn => ['queued', 'admitted', 'canceling'].includes(turn.state as string)
-      && turn.outcome === 'incomplete' && uuid(turn.run),
-  );
-}
-
 // The reason for each move the member did not ask for, for the browser console.
 export const noteMove = (reason: string, from: string | null, to: string) =>
   console.info('[chat] conversation moved', reason, from, to);

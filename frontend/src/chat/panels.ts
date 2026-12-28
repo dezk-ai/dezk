@@ -76,6 +76,12 @@ export function mountChatPanels(ctx: ChatContext) {
         const turns = await readHistory(owner);
         if (!state.machine.stopped && owner === state.conversation) ctx.ops.render(turns);
       },
+      cancel: async (owner: string, turn: ChatTurn) => {
+        if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+        await ctx.transport.request('cancel', {run: turn.run});
+        const turns = await readHistory(owner);
+        if (!state.machine.stopped && owner === state.conversation) ctx.ops.render(turns);
+      },
     },
     loadOlder: async () => {
       const owner = state.conversation;

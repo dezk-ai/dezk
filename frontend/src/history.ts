@@ -1,5 +1,15 @@
 export type Turn = {message: string; cursor: number; [key: string]: unknown};
 export type Page = {turns: Turn[]; next_before: number | null};
+const RUN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/* The turn that every Stop ends: the one that runs now. While none runs, it is the one that starts next.
+ * A message that waits behind it is not stopped; it has its own Cancel. */
+export function runningOf(turns: Turn[]): Turn | undefined {
+  const open = turns.filter(turn => ['queued', 'admitted', 'canceling'].includes(turn.state as string)
+    && turn.outcome === 'incomplete' && typeof turn.run === 'string' && RUN.test(turn.run));
+  return open.filter(turn => turn.state !== 'queued').at(-1) ?? open[0];
+}
+
 type Reader = (before: number | null) => Promise<Page>;
 
 function turnsEqual(a: unknown, b: unknown): boolean {

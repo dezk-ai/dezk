@@ -1,7 +1,7 @@
 /* Turn rendering, run cancellation, attachment uploads, and composer message submission. */
 import {upload, type ClientError} from '../client';
 import type {RunningTurn} from '../composer';
-import type {Turn} from '../history';
+import {runningOf, type Turn} from '../history';
 import {replyText, resumeSteeredReply} from '../read-aloud';
 import {RUN_STRIP_EVENT, type RunStripDetail} from '../run-strip';
 import {withoutSilentMarker} from '../silent-run';
@@ -16,7 +16,7 @@ import {
   isBotAvailable,
   isEpochActive,
 } from './machine';
-import {botNamesOf, runningOf, uuid, type ChatContext} from './types';
+import {botNamesOf, uuid, type ChatContext} from './types';
 
 async function uploadAttachments(
   ctx: ChatContext,
@@ -126,8 +126,8 @@ export function createSubmissionController(ctx: ChatContext) {
     }
     ctx.views.view.update(state.conversation!, turns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name);
     const last = turns[turns.length - 1];
-    // The header's run strip names the latest run.
-    const latest = last as ChatTurn | undefined;
+    // The header's run strip and the status pills name the run that Stop ends, or the latest run.
+    const latest = (runningTurn ?? last) as ChatTurn | undefined;
     document.dispatchEvent(new CustomEvent<RunStripDetail>(RUN_STRIP_EVENT, {
       detail: latest && uuid(latest.run) ? {
         run: latest.run!,
@@ -139,8 +139,7 @@ export function createSubmissionController(ctx: ChatContext) {
     }));
     // The status pills show what the running turn is reaching (browser, computer, connectors).
     document.dispatchEvent(new CustomEvent(ACTIVITY_EVENT, {
-      detail: last && running(last as Parameters<typeof running>[0])
-        ? turnActivity((last as {actions?: {name?: unknown; type?: unknown; origin?: unknown}[]}).actions) : [],
+      detail: latest && running(latest) ? turnActivity(latest.actions) : [],
     }));
     const activeBot = currentBotId(state.machine);
     if (last && activeBot) {
