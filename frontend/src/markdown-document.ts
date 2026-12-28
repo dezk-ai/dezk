@@ -9,6 +9,7 @@
 import {startDownload} from './download-feedback';
 import {paneRoom} from './pane-spec';
 import {openBeside} from './pane-state';
+import {scrollBehavior} from './reduced-motion';
 
 const MAX_DEPTH = 12;
 const MAX_INLINE = 20000;
@@ -372,7 +373,7 @@ function contents(root: DocumentFragment) {
     button.textContent = heading.textContent;
     button.addEventListener('click', () => {
       heading.tabIndex = -1;
-      heading.scrollIntoView({block: 'start', behavior: 'smooth'});
+      heading.scrollIntoView({block: 'start', behavior: scrollBehavior()});
       heading.focus({preventScroll: true});
     });
     item.appendChild(button);

@@ -4,12 +4,12 @@ import {memo, useEffect, useLayoutEffect, useRef} from 'react';
 import {FENCE_OPEN, fenceCloses, markdown} from './markdown';
 import {drawDiagrams} from './markdown-document';
 import {citationMarkup, type CitationDetails} from './citation-evidence';
+import {reducedMotion} from './reduced-motion';
 
 // The stream sends a running answer about twice a second. New words appear
 // over this interval instead of in one jump; nothing waits on it.
 export const REVEAL_MS = 450;
 const LIVE_FRAME_MIN_MS = 32;
-const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const wordEnd = (text: string, from: number) => {
   const space = text.slice(from).search(/\s/);
   return space < 0 ? text.length : from + space;

@@ -3,6 +3,7 @@
  * frame, which has an opaque origin and no network: everything here works on
  * the page's own data, and the colours come from the member's colour scheme. */
 import {createContext, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode} from 'react';
+import {scrollBehavior} from '../reduced-motion';
 export {FlowDiagram, type DiagramTone, type FlowEdge, type FlowGroup, type FlowNode} from './flow-diagram';
 
 export type Tone = 'neutral' | 'good' | 'warning' | 'bad';
@@ -56,7 +57,7 @@ export function JumpNav({items}: {items: readonly {id: string; label: string}[]}
   if (!items.length) return null;
   return <nav className="pk-jump-nav" aria-label="Page sections">
     {items.map(item => <button key={item.id} type="button" className="pk-jump-btn"
-      onClick={() => document.getElementById(item.id)?.scrollIntoView({behavior: 'smooth', block: 'start'})}>{item.label}</button>)}
+      onClick={() => document.getElementById(item.id)?.scrollIntoView({behavior: scrollBehavior(), block: 'start'})}>{item.label}</button>)}
   </nav>;
 }
 

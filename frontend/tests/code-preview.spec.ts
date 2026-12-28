@@ -588,7 +588,16 @@ test('an interactive page runs in its frame on its data, filters and sorts, and 
   expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(modelBox.x);
   // Additive editorial JumpNav, Section id anchors, wrapped prose tables, and rowTone summaries.
   await expect(frame.getByRole('navigation', {name: 'Page sections'})).toBeVisible();
-  await frame.getByRole('navigation', {name: 'Page sections'}).getByRole('button', {name: 'Table'}).click();
+  // ADR 0178: a jump scrolls smoothly, and at once under reduced motion.
+  const jump = async (reducedMotion: 'reduce' | 'no-preference') => {
+    await page.emulateMedia({reducedMotion});
+    await frame.locator('section#sec-table').evaluate(section => {
+      section.scrollIntoView = options => { section.dataset.jump = (options as ScrollIntoViewOptions).behavior; };
+    });
+    await frame.getByRole('navigation', {name: 'Page sections'}).getByRole('button', {name: 'Table'}).click();
+    return frame.locator('section#sec-table').getAttribute('data-jump');
+  };
+  expect([await jump('reduce'), await jump('no-preference')]).toEqual(['auto', 'smooth']);
   await expect(frame.locator('section#sec-table')).toBeVisible();
   await frame.getByLabel('Region').selectOption('All');
   await expect(frame.locator('table.pk-table-wrap')).toBeVisible();
