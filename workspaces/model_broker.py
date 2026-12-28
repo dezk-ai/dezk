@@ -226,11 +226,15 @@ from .model_ledger import (
     FRUITLESS_ROUND_LIMIT as FRUITLESS_ROUND_LIMIT,
     _NETWORK_FAILURE as _NETWORK_FAILURE,
     _TOOL_FAILURE as _TOOL_FAILURE,
+    READ_SEARCH_TOOLS as READ_SEARCH_TOOLS,
+    SHELL_NOOP_FINAL_ROUNDS as SHELL_NOOP_FINAL_ROUNDS,
+    SHELL_NOOP_FINAL_NOTICE as SHELL_NOOP_FINAL_NOTICE,
     tool_result_failure as tool_result_failure,
     fruitless_rounds as fruitless_rounds,
     failed_step as failed_step,
     empty_read_rounds as empty_read_rounds,
     repeated_call_rounds as repeated_call_rounds,
+    shell_noop_rounds as shell_noop_rounds,
     repeatable_tool as repeatable_tool,
     repeated_work_rounds as repeated_work_rounds,
     same_tool_rounds as same_tool_rounds,
@@ -502,6 +506,8 @@ class ModelBroker(
         self.correction_limit_final_round = None
         # Per round, the tool results that clearing hid and the messages the window dropped.
         self.hidden_context = {}
+        # Per turn key, tool call IDs whose results were cleared/condensed so re-reading is not punished.
+        self._cleared_tool_call_ids = {}
         self.repeat_stop = None
         self.provider_retries = []
         self.answer_restart = None

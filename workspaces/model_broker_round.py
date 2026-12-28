@@ -41,9 +41,9 @@ class _RespondV2Round:
         self.declared, self.bridged, self.presented, self.event_tools = [], [], (), []
         self.guest_records, self.expected, self.receipts = [], [], []
         self.wrapup_notice = ''
-        self.time_final = self.repeat_final = self.streak_final = False
+        self.time_final = self.repeat_final = self.streak_final = self.shell_noop_final = False
         self.limit_final = self.content_final = False
-        self.repeat_rounds = self.streak = 0
+        self.repeat_rounds = self.streak = self.shell_noop_count = 0
         self.streak_tool = None
         self.provider_records, self.model_records = [], []
         self.prefix = self.raw_context = self.reviewed = self.assembled = self.alignment = None
@@ -251,13 +251,22 @@ class _RespondV2Round:
             raise DiagnosticDenied('run-deadline')
         self.provider_records = self.prior + self.expected
         # Rounds that only repeat earlier work end the turn early. An application guard.
-        self.repeat_rounds = (mb.repeated_work_rounds(mb.without_context_preload(self.provider_records))
+        model_records_for_limits = mb.without_context_preload(self.provider_records)
+        cleared_ids = getattr(broker, '_cleared_tool_call_ids', {}).get(broker._turn_key(self.grant), frozenset())
+        self.repeat_rounds = (mb.repeated_work_rounds(model_records_for_limits, cleared_call_ids=cleared_ids)
                               if round_number < round_limit and not self.time_final else 0)
         self.repeat_final = self.repeat_rounds >= mb.REPEATED_WORK_FINAL_ROUNDS
         if self.repeat_final:
             broker.repeat_stop = {'round': round_number, 'rounds': self.repeat_rounds}
+        self.shell_noop_count = (mb.shell_noop_rounds(model_records_for_limits)
+                                 if round_number < round_limit and not self.time_final and not self.repeat_final else 0)
+        self.shell_noop_final = self.shell_noop_count >= mb.SHELL_NOOP_FINAL_ROUNDS
+        if self.shell_noop_final:
+            self.repeat_final = True
+            broker.repeat_stop = {'round': round_number, 'rounds': self.shell_noop_count,
+                                  'tool': 'terminal', 'reason': 'shell_noop'}
         self.streak, self.streak_tool = (
-            mb.same_tool_rounds(mb.without_context_preload(self.provider_records))
+            mb.same_tool_rounds(model_records_for_limits)
             if round_number < round_limit and not self.time_final and not self.repeat_final else (0, None))
         self.streak_final = self.streak >= mb.SAME_TOOL_FINAL_ROUNDS
         if self.streak_final:
@@ -326,12 +335,19 @@ class _RespondV2Round:
                 and 'programmatic_parent' not in item['record']
                 and item['record'].get('id') not in self.thinking_calls)]
         # A long tool-heavy turn clears its oldest tool results before it outgrows the model's window.
-        from .conversation_compaction import cleared_tool_results, hidden_context
+        from .conversation_compaction import _is_placeholder, cleared_tool_results, hidden_context
         endpoint = getattr(broker.profile, 'endpoint', None) or {}
         if endpoint.get('context_tokens'):
             turn_messages, _ = cleared_tool_results(
                 self.prefix, turn_messages, context_tokens=endpoint['context_tokens'],
                 percent=endpoint.get('compact_at'))
+            cleared_map = getattr(broker, '_cleared_tool_call_ids', None)
+            if cleared_map is not None:
+                turn_cleared = cleared_map.setdefault(broker._turn_key(self.grant), set())
+                for message in turn_messages:
+                    if (message.get('role') == 'tool' and isinstance(message.get('tool_call_id'), str)
+                            and _is_placeholder(message.get('content'))):
+                        turn_cleared.add(message['tool_call_id'])
         self.turn_messages = turn_messages
         messages, omitted = mb.window_messages(
             self.prefix['messages'] + turn_messages,
@@ -493,6 +509,7 @@ class _RespondV2Round:
                    else mb.TIME_FINAL_NOTICE)
                   if self.time_final
                   else mb.CONTENT_FINAL_NOTICE if self.content_final
+                  else mb.SHELL_NOOP_FINAL_NOTICE.format(count=self.shell_noop_count) if self.shell_noop_final
                   else mb.SAME_TOOL_FINAL_NOTICE.format(count=self.streak, tool=self.streak_tool) if self.streak_final
                   else mb.REPEATED_WORK_FINAL_NOTICE.format(count=self.repeat_rounds) if self.repeat_final
                   else self.wrapup_notice)
@@ -591,6 +608,14 @@ class _RespondV2Round:
                 lambda each: not broker._overflows({**self.raw_context, 'messages': each}, self.scale_options))
             if fitted:
                 self.raw_context['messages'] = messages
+                cleared_map = getattr(broker, '_cleared_tool_call_ids', None)
+                if cleared_map is not None:
+                    from .conversation_compaction import _is_placeholder
+                    turn_cleared = cleared_map.setdefault(broker._turn_key(self.grant), set())
+                    for message in messages:
+                        if (message.get('role') == 'tool' and isinstance(message.get('tool_call_id'), str)
+                                and _is_placeholder(message.get('content'))):
+                            turn_cleared.add(message['tool_call_id'])
                 if type(self.round_number) is int:
                     broker.hidden_context.setdefault(
                         self.round_number, {'round': self.round_number, 'cleared': 0, 'condensed': 0,
