@@ -1452,6 +1452,12 @@ def rate_limit_refusal(exc):
 
 def retryable_provider_refusal(exc):
     """Whether ``exc`` is a transient pre-stream provider refusal safe to retry."""
+    from .anthropic_model import AnthropicStreamSelectionDenied
+    from .remote_llama import ModelStreamSelectionDenied
+    if (type(getattr(exc, 'status', None)) is int and exc.status == 408
+            and ((isinstance(exc, AnthropicStreamSelectionDenied) and exc.reason == 'http-status')
+                 or isinstance(exc, ModelStreamSelectionDenied))):
+        return True
     return server_refusal(exc) or rate_limit_refusal(exc)
 
 

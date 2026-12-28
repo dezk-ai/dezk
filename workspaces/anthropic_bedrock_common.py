@@ -14,7 +14,7 @@ import aiohttp
 from .conversations import bounded_text
 from .denials import DiagnosticDenied
 from .errors import ProviderDenied
-from .identifiers import strict_loads
+from .identifiers import DuplicateKeyError, StrictJSONError, strict_loads
 from .local_model import PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE, TextBatcher
 from .model_performance_timing import producer_event, stream_break
 from .model_protocol import (
@@ -56,7 +56,7 @@ def strict_json_loads(data):
     def floating(value):
         number = float(value)
         if not math.isfinite(number):
-            raise ValueError("Non-finite number")
+            raise StrictJSONError("Non-finite number")
         return number
 
     return strict_loads(data, parse_float=floating)
@@ -150,13 +150,19 @@ def section_label(section):
     return "other"
 
 
-def parse_tool_arguments(raw_json):
-    """Parse accumulated tool JSON object arguments or fail closed."""
+def parse_tool_arguments(raw_json, *, allow_malformed=False):
+    """Parse tool JSON object arguments; reject duplicate keys and non-finite floats even when recovering."""
     try:
         arguments = strict_json_loads(raw_json or "{}")
+    except (DuplicateKeyError, StrictJSONError):
+        raise ClaudeResponseDenied("invalid-tool-call-output", field="response") from None
     except (ValueError, RecursionError):
+        if allow_malformed:
+            return None
         raise ClaudeResponseDenied("invalid-tool-call-output", field="response") from None
     if not isinstance(arguments, dict):
+        if allow_malformed:
+            return None
         raise ClaudeResponseDenied("invalid-tool-call-output", field="response")
     return arguments
 
@@ -479,7 +485,7 @@ class BaseClaudeStreamDecoder:
         if not truncated and bool(calls) != (self.stop_reason == "tool_use"):
             raise ClaudeResponseDenied("tool-call-terminal-mismatch", field="response")
         self._flush(events)
-        preserved = self._preserved_blocks(truncated)
+        preserved = self._preserved_blocks(truncated) if self.thinking and calls else None
         mappings = self._emit_tool_calls(calls, truncated, events)
         if self.thinking and calls:
             self.provider_blocks = preserved
@@ -500,6 +506,10 @@ class BaseClaudeStreamDecoder:
         mappings = {}
         for position, call in enumerate(calls):
             marker = "oversized" if call.get("oversized") else "truncated" if truncated else None
+            if marker is None:
+                arguments = parse_tool_arguments(call["arguments"], allow_malformed=not self.thinking)
+                if arguments is None:
+                    marker = "malformed"
             if marker is not None:
                 raw = json.dumps(
                     {"name": call["name"], marker: True, "provider_id": call["provider_id"]},
@@ -511,7 +521,6 @@ class BaseClaudeStreamDecoder:
                     "arguments": {}, marker: True,
                 }))
                 continue
-            arguments = parse_tool_arguments(call["arguments"])
             if call["undeclared"]:
                 target = {"name": call["alias"], "arguments": arguments}
                 arguments = {"calls": [target]} if self.bridge_array else target

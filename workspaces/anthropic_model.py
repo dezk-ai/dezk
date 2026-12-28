@@ -65,6 +65,12 @@ def thinking_required(model, recorded=None):
     return recorded == "required" if recorded in ("required", "optional") else model in THINKING_MODELS
 
 
+_RETRYABLE_STREAM_ERRORS = {
+    "overloaded_error": (529, "provider-error-other"),
+    "api_error": (500, "provider-error-other"),
+    "rate_limit_error": (429, "rate-limit"),
+}
+
 ERROR_CATEGORIES = frozenset({
     "unclassified", "invalid-request-other", "usage-limit",
     "model-field", "thinking-field", "service-tier-field", "tools-field",
@@ -564,6 +570,7 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
             closed_tools=closed_tools,
         )
         self.buffer = b""
+        self._pending_cr = False
         self.message_id = None
 
     def feed(self, chunk):
@@ -572,6 +579,14 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
         self.total += len(chunk)
         if self.total > STREAM_LIMIT:
             raise AnthropicResponseDenied("stream-byte-limit-exceeded", field="response")
+        if self._pending_cr and chunk:
+            self._pending_cr = False
+            if chunk.startswith(b"\n"):
+                chunk = chunk[1:]
+        if chunk.endswith(b"\r"):
+            self._pending_cr = True
+        if b"\r" in chunk:
+            chunk = chunk.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         self.buffer += chunk
         events = []
         while b"\n\n" in self.buffer:
@@ -635,6 +650,12 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
         if kind == "ping":
             return events
         if kind == "error":
+            error = value.get("error")
+            error_type = error.get("type") if isinstance(error, dict) else None
+            if (not self.blocks and self.sequence == 0 and not self.terminal
+                    and isinstance(error_type, str) and error_type in _RETRYABLE_STREAM_ERRORS):
+                status, category = _RETRYABLE_STREAM_ERRORS[error_type]
+                raise AnthropicStreamSelectionDenied(status, "http-status", category)
             raise AnthropicResponseDenied("returned-an-error-event", field="response")
         handler_name = self._EVENT_HANDLERS.get(kind)
         if handler_name is None:
@@ -667,8 +688,16 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
             self.blocks[index] = {"type": "text", "text": ""}
         elif (self.thinking and block.get("type") == "thinking"
               and set(block) == {"type", "thinking", "signature"}
-              and block["thinking"] == "" and block["signature"] == ""):
-            self.blocks[index] = {"type": "thinking", "thinking": "", "signature": ""}
+              and isinstance(block["thinking"], str) and isinstance(block["signature"], str)):
+            if block["thinking"]:
+                self._charge_thinking_bytes(block["thinking"])
+            if block["signature"]:
+                self._charge_thinking_bytes(block["signature"])
+            self.blocks[index] = {
+                "type": "thinking",
+                "thinking": block["thinking"],
+                "signature": block["signature"],
+            }
         elif not self.thinking and block.get("type") in ("thinking", "redacted_thinking"):
             # Thinking is disabled in every non-Opus request, yet Claude
             # Sonnet 5 opened one turn with a thinking block and the whole
@@ -724,12 +753,15 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
                 raise AnthropicResponseDenied("invalid-text-delta", field="response")
             self._append_text_delta(block, text, events)
         elif (block["type"] == "thinking" and delta.get("type") == "thinking_delta"
-              and set(delta) == {"type", "thinking"} and delta["thinking"] == ""):
-            pass
+              and set(delta) == {"type", "thinking"} and isinstance(delta["thinking"], str)):
+            if delta["thinking"]:
+                self._charge_thinking_bytes(delta["thinking"])
+                block["thinking"] += delta["thinking"]
         elif (block["type"] == "thinking" and delta.get("type") == "signature_delta"
               and set(delta) == {"type", "signature"} and isinstance(delta["signature"], str)):
-            self._charge_thinking_bytes(delta["signature"])
-            block["signature"] += delta["signature"]
+            if delta["signature"]:
+                self._charge_thinking_bytes(delta["signature"])
+                block["signature"] += delta["signature"]
         elif block["type"] == "dropped":
             pass
         elif (block["type"] == "tool_use"
@@ -774,7 +806,7 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
         preserved = []
         for _, block in sorted(self.blocks.items()):
             if block["type"] == "thinking":
-                preserved.append({"type": "thinking", "thinking": "", "signature": block["signature"]})
+                preserved.append({"type": "thinking", "thinking": block["thinking"], "signature": block["signature"]})
             elif block["type"] == "redacted_thinking":
                 preserved.append({"type": "redacted_thinking", "data": block["data"]})
             elif block["type"] == "text":

@@ -561,6 +561,57 @@ class AnthropicDecoderTests(TestCase):
                 frame("content_block_stop", index=0), stop="tool_use")
             with self.subTest(arguments=arguments), self.assertRaises(AnthropicResponseDenied):
                 AnthropicSSEDecoder("scope", {TOOL_ALIAS: "connector.mail.search"}).feed(raw)
+        # Non-thinking streams mark malformed syntax/non-object JSON; ambiguous JSON stays denied.
+        for bad_args, should_mark in (('{"query":', True), ('[1,2]', True), ('{"a":1,"a":2}', False),
+                                      ('{"x":NaN}', False), ('{"x":1e999}', False)):
+            raw_bad = stream(
+                frame("content_block_start", index=0, content_block={
+                    "type": "tool_use", "id": "toolu_1", "name": TOOL_ALIAS, "input": {}}),
+                frame("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": bad_args}),
+                frame("content_block_stop", index=0), stop="tool_use")
+            dec = AnthropicSSEDecoder("scope", {TOOL_ALIAS: "connector.mail.search"}, text_batch_seconds=0)
+            with self.subTest(bad_args=bad_args):
+                if should_mark:
+                    evts = dec.feed(raw_bad)
+                    dec.finish()
+                    item = evts[0]["item"]
+                    self.assertEqual((item["name"], item["arguments"], item["malformed"]),
+                                     ("connector.mail.search", {}, True))
+                else:
+                    with self.assertRaises(AnthropicResponseDenied):
+                        dec.feed(raw_bad)
+        # CRLF and bare CR SSE terminators decode across chunk boundaries.
+        for sep, line_sep in (("\r\n\r\n", "\r\n"), ("\r\r", "\r")):
+            with self.subTest(sse_sep=sep):
+                def _f(kind, _ls=line_sep, _s=sep, **fields):
+                    return f"event: {kind}{_ls}data: {json.dumps({'type': kind, **fields})}{_s}".encode()
+                raw_sep = (
+                    _f("message_start", message={"id": "msg_1", "model": MODEL, "usage": {"input_tokens": 10, "output_tokens": 0}})
+                    + _f("content_block_start", index=0, content_block={"type": "text", "text": ""})
+                    + _f("content_block_delta", index=0, delta={"type": "text_delta", "text": "hello"})
+                    + _f("content_block_stop", index=0)
+                    + _f("message_delta", delta={"stop_reason": "end_turn", "stop_sequence": None}, usage={"output_tokens": 4})
+                    + _f("message_stop")
+                )
+                dec, evts = AnthropicSSEDecoder("scope", {}, text_batch_seconds=0), []
+                for start in range(0, len(raw_sep), 7):
+                    evts.extend(dec.feed(raw_sep[start:start + 7]))
+                dec.finish()
+                self.assertEqual(([e["type"] for e in evts], evts[0]["delta"]),
+                                 (["response.output_text.delta", "response.completed"], "hello"))
+        # Retryable SSE errors before output become retryable refusals; late/non-retryable stay fatal.
+        from .model_ledger import retryable_provider_refusal
+        for err_type, expected_status in (("overloaded_error", 529), ("api_error", 500), ("rate_limit_error", 429)):
+            with self.subTest(err_type=err_type), self.assertRaises(AnthropicStreamSelectionDenied) as caught:
+                AnthropicSSEDecoder("scope", {}).feed(frame("error", error={"type": err_type, "message": "transient"}))
+            self.assertEqual((caught.exception.status, retryable_provider_refusal(caught.exception)),
+                             (expected_status, True))
+        started = AnthropicSSEDecoder("scope", {})
+        started.feed(frame("message_start", message={"id": "msg_1", "model": MODEL, "usage": {"input_tokens": 1, "output_tokens": 0}})
+                     + frame("content_block_start", index=0, content_block={"type": "text", "text": ""}))
+        for dec_obj, err_type in ((started, "overloaded_error"), (AnthropicSSEDecoder("scope", {}), "invalid_request_error")):
+            with self.assertRaises(AnthropicResponseDenied):
+                dec_obj.feed(frame("error", error={"type": err_type, "message": "fatal"}))
 
     def test_invalid_sequence_and_noninteger_indices_fail(self):
         start = frame("content_block_start", index=0, content_block={"type": "text", "text": ""})
@@ -795,6 +846,44 @@ class AnthropicDecoderTests(TestCase):
                    {"role": "tool", "tool_call_id": bridged, "name": "tool_call", "content": "found"}]
         replayed, _, _ = thinking.request({"instructions": "fixed", "messages": history, "tools": [bridge]})
         self.assertEqual(replayed["messages"][1]["content"], provider)
+        # Non-empty thinking and signature deltas append incrementally to seeded values.
+        seeded = stream(
+            frame("content_block_start", index=0, content_block={"type": "thinking", "thinking": "seed ", "signature": "sig-0"}),
+            frame("content_block_delta", index=0, delta={"type": "thinking_delta", "thinking": "step"}),
+            frame("content_block_delta", index=0, delta={"type": "signature_delta", "signature": "-1"}),
+            frame("content_block_delta", index=0, delta={"type": "signature_delta", "signature": "-2"}),
+            frame("content_block_stop", index=0),
+            frame("content_block_start", index=1, content_block={"type": "tool_use", "id": "toolu_1", "name": TOOL_ALIAS, "input": {}}),
+            frame("content_block_delta", index=1, delta={"type": "input_json_delta", "partial_json": '{"query":"x"}'}),
+            frame("content_block_stop", index=1), stop="tool_use", model=OPUS_THINKING_MODEL)
+        dec = AnthropicSSEDecoder("scope", {TOOL_ALIAS: "connector.mail.search"}, model=OPUS_THINKING_MODEL)
+        evts = dec.feed(seeded)
+        dec.finish()
+        self.assertEqual((evts[-1]["type"], dec.provider_blocks[0]),
+                         ("response.completed", {"type": "thinking", "thinking": "seed step", "signature": "sig-0-1-2"}))
+        # An empty signature_delta on a seeded thinking block must keep the seeded signature.
+        empty_sig = stream(
+            frame("content_block_start", index=0, content_block={"type": "thinking", "thinking": "seed", "signature": "keep-sig"}),
+            frame("content_block_delta", index=0, delta={"type": "signature_delta", "signature": ""}),
+            frame("content_block_stop", index=0),
+            frame("content_block_start", index=1, content_block={"type": "tool_use", "id": "toolu_2", "name": TOOL_ALIAS, "input": {}}),
+            frame("content_block_delta", index=1, delta={"type": "input_json_delta", "partial_json": '{"query":"x"}'}),
+            frame("content_block_stop", index=1), stop="tool_use", model=OPUS_THINKING_MODEL)
+        dec = AnthropicSSEDecoder("scope", {TOOL_ALIAS: "connector.mail.search"}, model=OPUS_THINKING_MODEL)
+        evts = dec.feed(empty_sig)
+        dec.finish()
+        self.assertEqual((evts[-1]["type"], dec.provider_blocks[0]["signature"]), ("response.completed", "keep-sig"))
+        # THINKING_REPLAY_LIMIT denies explicitly instead of dropping/evicting mid-loop blocks.
+        from .anthropic_bedrock_common import THINKING_REPLAY_LIMIT
+        bounded = AnthropicProfileV2(model=OPUS_THINKING_MODEL, version="opus-bound")
+        half_sig = THINKING_REPLAY_LIMIT // 2 - 200
+        for i in range(2):
+            bounded.remember_tool_response([{"type": "thinking", "thinking": "", "signature": f"{i}" * half_sig}],
+                                           {str(uuid4()): {"provider_id": f"tu_{i}", "name": "connector.mail.search", "alias": TOOL_ALIAS, "arguments": {}}})
+        for prof, size in ((bounded, half_sig), (AnthropicProfileV2(model=OPUS_THINKING_MODEL, version="opus-big"), THINKING_REPLAY_LIMIT + 10)):
+            with self.assertRaises(ProviderDenied):
+                prof.remember_tool_response([{"type": "thinking", "thinking": "", "signature": "z" * size}],
+                                            {str(uuid4()): {"provider_id": "tu_x", "name": "t", "alias": "t", "arguments": {}}})
 
 
 class AnthropicTransportTests(IsolatedAsyncioTestCase):
