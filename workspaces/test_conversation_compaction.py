@@ -696,7 +696,7 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
             bm = DummyBroker([('completed', ['Short valid.']), ('completed', [''])])
             orig_single = bm._single_call
 
-            async def canceling_single(ch, g, name, rev, *, canceled):
+            async def canceling_single(ch, g, name, rev, *, canceled, lean=False):
                 res = await orig_single(ch, g, name, rev, canceled=canceled)
                 if name == 'host-context-summary-retry':
                     mid_cancel.set()
