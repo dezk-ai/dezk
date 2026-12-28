@@ -200,7 +200,12 @@ class NotesAndFilesMixin:
         return json.dumps(['agent-job', 1, self.tenant, subject, job], separators=(',', ':')).encode()
 
     def agent_job_task(self, row):
-        """The task of one stored job, for the turn that the wake writes."""
+        """The task of one stored job, for the turn that the wake writes. The task of an event's job is the member's
+        instruction alone (section 5); the event text is outside data and never shows as a task."""
+        text = self._job_text(row)
+        return text if row['subscription'] is None else json.loads(text)['instruction']
+
+    def _job_text(self, row):
         cipher = self.key(row['subject'], 'history', row['conversation'])
         try:
             return cipher.decrypt(bytes(row['nonce']), bytes(row['ciphertext']),

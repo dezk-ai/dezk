@@ -49,12 +49,18 @@ class TurnsTranscriptsMixin:
         return None if row is None else (row[0], row[1])
 
     def submit(self, subject, conversation, request, text, origin=None, *, preload_tools=None, attachments=None,
-               routine=None, agent=None, hop=None, spoken=False, reports=None):
+               routine=None, agent=None, hop=None, spoken=False, reports=None, event=None):
         identifier(request)
         bounded_text(text, MESSAGE_LIMIT)
-        if origin not in (None, 'schedule', 'room', 'job', 'job-report', *READ_ONLY_ORIGINS):
+        if origin not in (None, 'schedule', 'room', 'job', 'job-report', 'event', *READ_ONLY_ORIGINS):
             raise ProviderDenied('Invalid turn origin.')
         record = {'text': text, 'request': request}
+        if (event is not None) != (origin == 'event'):
+            raise ProviderDenied('Invalid turn origin.')
+        if event is not None:
+            # ADR 0316 section 5: the outside event, apart from the text, which is the member's instruction.
+            from ..event_triggers import event_checked
+            record['event'] = event_checked(event)
         if (reports is not None) != (origin == 'job-report'):
             raise ProviderDenied('Invalid turn origin.')
         if reports is not None:
@@ -73,15 +79,15 @@ class TurnsTranscriptsMixin:
                 raise ProviderDenied('Invalid turn origin.')
             record['hop'] = hop
         if routine is not None:
-            # The name of the routine that woke the turn, as it was
+            # The name of the routine or the event trigger that woke the turn, as it was
             # at the wake; a label for the page, never an identifier.
             from ..schedule_store import ScheduleRefused, checked_name
             try:
                 routine = checked_name(routine)
             except ScheduleRefused:
                 raise ProviderDenied('Invalid routine name.') from None
-            if origin != 'schedule':
-                raise ProviderDenied('Only a scheduled wake carries a routine name.')
+            if origin not in ('schedule', 'event'):
+                raise ProviderDenied('Only a scheduled wake or an event carries a routine name.')
             if routine is not None:
                 record['routine'] = routine
         if attachments:

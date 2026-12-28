@@ -62,13 +62,14 @@ HARNESS_TAG = re.compile(
 )
 
 
-def untrusted_wrapped(name, content):
+def untrusted_wrapped(name, content, *, always=False):
     """A web, browser, MCP or connector tool result as the model reads it. Each call wraps again, because
     a check for an existing wrapper could be forged by the content. Hermes has no connector tools
-    (ADR 0266), so the host adds them to its rules: their text comes from mail and files of other people."""
+    (ADR 0266), so the host adds them to its rules: their text comes from mail and files of other people.
+    ``always`` wraps an outside event of any length (ADR 0316 section 5)."""
     from .connector_manifest import provider_tool_names
-    if type(content) is not str or len(content) < UNTRUSTED_WRAP_MIN_CHARS or not (
-            name in UNTRUSTED_TOOL_NAMES or name.startswith(UNTRUSTED_TOOL_PREFIXES) or name in provider_tool_names()):
+    if not always and (type(content) is not str or len(content) < UNTRUSTED_WRAP_MIN_CHARS or not (
+            name in UNTRUSTED_TOOL_NAMES or name.startswith(UNTRUSTED_TOOL_PREFIXES) or name in provider_tool_names())):
         return content
     safe = HARNESS_TAG.sub(r'&lt;\1', UNTRUSTED_TOKEN.sub("untrusted-tool-result", content))
     return (f'<untrusted_tool_result source="{name}">\n'

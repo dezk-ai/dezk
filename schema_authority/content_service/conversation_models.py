@@ -487,6 +487,9 @@ class AgentJob(models.Model):
     goal = models.TextField(null=True)
     goal_result = models.TextField(null=True)
     cost_micros = models.BigIntegerField(null=True)
+    # ADR 0316 section 5: the event trigger that started this job. Its turn is in the member's own conversation, and
+    # it makes no report.
+    subscription = models.TextField(null=True)
     runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
     runtime_updates = frozenset(('state', 'authority_digest', 'ended', 'outcome', 'job_conversation', 'job_turn',
                                  'report', 'report_turn', 'goal_result', 'cost_micros'))
@@ -585,5 +588,89 @@ class AgentGoal(models.Model):
             models.UniqueConstraint(fields=['tenant', 'subject', 'agent'], condition=models.Q(ended__isnull=True),
                                     name='agent_goal_open'),
             CompositeForeignKey(fields=('tenant',), name='agent_goal_namespace',
+                                to='content_service.ConversationNamespace', to_fields=('tenant',)),
+        ]
+
+
+class EventSubscription(models.Model):
+    """ADR 0316 section 5: one event trigger that a member made for an agent of theirs.
+
+    The subscription, never the event, gives the owner, the agent, the instruction and the authority. Its name,
+    instruction, event types and signature secret are encrypted under the key of the conversation where the member
+    made it, as a goal is. An active trigger has its own standing authority, bound as a goal's is. ``authority`` names
+    it, and a resume makes a new one, because an authority that ended never stands again. ``approved`` is the time of
+    the member's latest approval, which ends after a fixed time."""
+    pk = models.CompositePrimaryKey('tenant', 'id')
+    tenant = models.TextField()
+    id = models.TextField()
+    subject = models.TextField()
+    workspace = models.TextField()
+    agent = models.TextField()
+    conversation = models.TextField()
+    nonce = models.BinaryField()
+    ciphertext = models.BinaryField()
+    limits = models.TextField()
+    state = models.TextField()
+    reason = models.TextField(null=True)
+    session_digest = models.TextField()
+    permission_revision = models.BigIntegerField()
+    created = models.FloatField()
+    approved = models.FloatField()
+    authority = models.TextField()
+    authority_digest = models.TextField(null=True)
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(('conversation', 'state', 'reason', 'session_digest', 'permission_revision',
+                                 'approved', 'authority', 'authority_digest'))
+
+    class Meta:
+        db_table = 'event_subscriptions'
+        indexes = [models.Index(fields=['id'], name='event_subscription_id'),
+                   models.Index(fields=['tenant', 'subject', 'agent'], name='event_subscription_agent')]
+        constraints = [
+            models.CheckConstraint(condition=(models.Q(state='active', reason__isnull=True)
+                                              | models.Q(state='paused', reason__isnull=False)),
+                                   name='event_subscription_states'),
+            CompositeForeignKey(fields=('tenant',), name='event_subscription_namespace',
+                                to='content_service.ConversationNamespace', to_fields=('tenant',)),
+        ]
+
+
+class EventDelivery(models.Model):
+    """ADR 0316 section 5: one delivery of an event trigger, kept for 7 days so that a repeat is dropped.
+
+    ``delivery`` is a digest of the sender's delivery identifier. A trigger has at most one ``waiting`` delivery, the
+    latest of a burst; ``first`` is the time of the burst's first event and ``joined`` counts the earlier ones. The
+    event text is encrypted as the trigger's instruction is, and only a waiting delivery holds it."""
+    pk = models.CompositePrimaryKey('tenant', 'subscription', 'delivery')
+    tenant = models.TextField()
+    subscription = models.TextField()
+    delivery = models.TextField()
+    subject = models.TextField()
+    received = models.FloatField()
+    first = models.FloatField()
+    joined = models.IntegerField(db_default=0)
+    state = models.TextField()
+    started = models.FloatField(null=True)
+    job = models.TextField(null=True)
+    nonce = models.BinaryField(null=True)
+    ciphertext = models.BinaryField(null=True)
+    runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
+    runtime_updates = frozenset(('state', 'started', 'job', 'nonce', 'ciphertext'))
+
+    class Meta:
+        db_table = 'event_deliveries'
+        indexes = [models.Index(fields=['received'], name='event_delivery_received')]
+        constraints = [
+            models.CheckConstraint(condition=(
+                models.Q(state='waiting', nonce__isnull=False, ciphertext__isnull=False)
+                | models.Q(state__in=('joined', 'filtered', 'started', 'over-limit', 'missed', 'dropped'),
+                           nonce__isnull=True, ciphertext__isnull=True)), name='event_delivery_states'),
+            models.CheckConstraint(condition=(
+                models.Q(state='started', started__isnull=False, job__isnull=False)
+                | (~models.Q(state='started') & models.Q(started__isnull=True, job__isnull=True))),
+                name='event_delivery_started'),
+            models.UniqueConstraint(fields=['tenant', 'subscription'], condition=models.Q(state='waiting'),
+                                    name='event_delivery_waiting'),
+            CompositeForeignKey(fields=('tenant',), name='event_delivery_namespace',
                                 to='content_service.ConversationNamespace', to_fields=('tenant',)),
         ]
