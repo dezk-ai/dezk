@@ -21,7 +21,9 @@ class TurnsAndCompactionMixin:
         self.check(channel, grant)
         if reviewed['context'].get('tools'):
             raise mb.ProviderDenied('Summary tools are prohibited.')
-        outcome, chunks = await self._single_call(channel, grant, 'host-context-summary', reviewed, canceled=canceled)
+        outcome, chunks = await self._single_call(
+            channel, grant, 'host-context-summary', reviewed, canceled=canceled, lean=True
+        )
         if outcome != 'completed' or not chunks:
             raise mb.ProviderDenied('Host context summary unavailable.')
         return ''.join(chunks)
@@ -120,6 +122,52 @@ class TurnsAndCompactionMixin:
         child.side_spend = self.job_spend
         child.capped_output = output_tokens is not None
         child.lean_reasoning = lean_request
+        raw_events = transport.events
+        single_retry_delays = (0.5, 1.5)
+
+        async def _events_with_retry(req_payload, req_secret):
+            attempts = 0
+            while True:
+                emitted_any = False
+                stream = raw_events(req_payload, req_secret)
+                try:
+                    async for event in stream:
+                        emitted_any = True
+                        yield event
+                    return
+                except Exception as exc:
+                    is_connect_timeout = (
+                        isinstance(exc, mb.aiohttp.ConnectionTimeoutError)
+                        and getattr(transport, 'retry_pre_send_connect_timeout', False) is True
+                    )
+                    retryable = (not emitted_any and attempts < len(single_retry_delays)
+                                 and (mb.retryable_provider_refusal(exc) or is_connect_timeout)
+                                 and (canceled is None or not canceled.is_set()))
+                    if not retryable:
+                        raise
+                    delay = mb.provider_retry_delay(
+                        single_retry_delays[attempts],
+                        getattr(exc, 'retry_after', None),
+                        rand=self.retry_random,
+                    )
+                    if delay is None or self.wall() + delay + 6 >= grant['run_deadline']:
+                        raise
+                    attempts += 1
+                    try:
+                        await stream.aclose()
+                    except Exception:
+                        pass
+                    waited_until = self.monotonic() + delay
+                    while True:
+                        self.check(channel, grant)
+                        if canceled is not None and canceled.is_set():
+                            raise mb.ProviderDenied('Local model cancellation.')
+                        remaining = waited_until - self.monotonic()
+                        if remaining <= 0:
+                            break
+                        await mb.asyncio.sleep(min(.1, remaining))
+
+        transport.events = _events_with_retry
         self.call_refusal = None
         try:
             outcome = await child.respond(channel, request, canceled=canceled,
