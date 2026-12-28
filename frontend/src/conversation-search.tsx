@@ -5,13 +5,13 @@
  * refusal is a plain message. The chat edge and the content service check the
  * same limits and the owner again; this check is an application guard only.
  * The rail's search box and `/search <text>` both call `searchConversations`. */
-import {useRef, useSyncExternalStore} from 'react';
+import {useRef, useSyncExternalStore, type ReactNode} from 'react';
 
 export const QUERY_LIMITS = [2, 200] as const;
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u;
 
 export type SearchResult = {conversation: string; message: string | null; turn: number | null; part: 'title' | 'you' | 'bot';
-  snippet: string; match: [number, number]; title: string; renamed?: boolean; at: number | null; bot: string | null; bot_name: string | null};
+  snippet: string; match: [number, number]; matches?: [number, number][]; title: string; renamed?: boolean; at: number | null; bot: string | null; bot_name: string | null};
 export type SearchPage = {results: SearchResult[]; cursor: string | null};
 type State = {query: string; status: 'idle' | 'searching' | 'done' | 'failed'; results: SearchResult[]; cursor: string | null;
   more: boolean; problem: string; said: string};
@@ -107,11 +107,18 @@ function dateText(at: number | null) {
     ? {day: 'numeric', month: 'short'} : {day: 'numeric', month: 'short', year: 'numeric'});
 }
 
+/** The snippet with each matching word marked. The server counts characters, so an emoji before a word counts once.
+ * A place that is out of order or outside the snippet marks nothing. */
 function Snippet({result}: {result: SearchResult}) {
-  const [start, length] = Array.isArray(result.match) ? result.match : [0, 0];
-  const text = String(result.snippet || '');
-  if (!(start >= 0 && length > 0 && start + length <= text.length)) return <>{text}</>;
-  return <>{text.slice(0, start)}<mark>{text.slice(start, start + length)}</mark>{text.slice(start + length)}</>;
+  const text = [...String(result.snippet || '')], shown: ReactNode[] = [];
+  let end = 0;
+  for (const place of Array.isArray(result.matches) ? result.matches : [result.match]) {
+    const [start, length] = Array.isArray(place) ? place : [0, 0];
+    if (!(Number.isInteger(start) && Number.isInteger(length) && start >= end && length > 0 && start + length <= text.length)) continue;
+    shown.push(text.slice(end, start).join(''), <mark key={start}>{text.slice(start, start + length).join('')}</mark>);
+    end = start + length;
+  }
+  return <>{shown}{text.slice(end).join('')}</>;
 }
 
 const PART: Record<SearchResult['part'], string> = {title: 'Title', you: 'You', bot: 'Agent'};

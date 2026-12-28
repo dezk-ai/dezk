@@ -6,7 +6,6 @@ calls, retention scheduling, or rollback-resistant backup activation.
 """
 
 import functools
-import bisect
 import contextvars
 from guest.hermes.protocol import single_tool_search_call
 import hashlib
@@ -483,31 +482,14 @@ def search_cursor_checked(value):
     return identifier(match[1]), int(match[2])
 
 
-def search_snippet(text, needle):
-    """The first match of the folded needle in the text, as a bounded snippet of the text
-    with its white space collapsed, and the match's offset and length in the snippet."""
-    if not text or not needle:
+def search_snippet(text, words):
+    """Where the text, with its white space collapsed, holds the search's words (``SearchWords``): a bounded snippet
+    of it, the offset and length of each word in the snippet, and of the first one alone; or None."""
+    found = words.match(' '.join(str(text or '').split()))
+    if found is None:
         return None
-    shown = ' '.join(str(text).split())
-    folded = shown.casefold()
-    found = folded.find(needle)
-    if found < 0:
-        return None
-    if len(folded) == len(shown) and folded.isascii():
-        begin, end = found, found + len(needle)
-    else:
-        # A character can fold to more than one (ß to ss): map back to the shown text.
-        starts, position = [], 0
-        for character in shown:
-            starts.append(position)
-            position += len(character.casefold())
-        begin = bisect.bisect_right(starts, found) - 1
-        end = bisect.bisect_left(starts, found + len(needle))
-    low = max(0, begin - SEARCH_SNIPPET_BEFORE)
-    high = min(len(shown), max(end, low + SEARCH_SNIPPET_CHARACTERS))
-    low = max(0, min(low, high - SEARCH_SNIPPET_CHARACTERS))
-    snippet = ('…' if low else '') + shown[low:high] + ('…' if high < len(shown) else '')
-    return {'snippet': snippet, 'match': [begin - low + (1 if low else 0), end - begin]}
+    snippet, matches, _ = found.snippet(SEARCH_SNIPPET_BEFORE, SEARCH_SNIPPET_CHARACTERS)
+    return {'snippet': snippet, 'match': matches[0], 'matches': matches}
 
 
 def assistant_scope(bots):

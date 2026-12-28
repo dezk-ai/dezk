@@ -24,6 +24,7 @@ from ..conversation_validators import (
     verification_checked,
 )
 from ..errors import ProviderDenied
+from ..search_words import SearchWords
 from . import _conv
 
 
@@ -560,13 +561,13 @@ class HistoryAndSearchMixin:
     SEARCH_SECONDS = 2.0
     SEARCH_BATCH = 100
     # The answer must fit the 64 KiB owner read even when each character is escaped:
-    # each result reserves its snippet's escaped size and room for a title and a bot name.
+    # each result reserves the escaped size of its snippet and matches, and room for a title and a bot name.
     SEARCH_PAGE_BYTES = 54_000
     SEARCH_RESULT_RESERVE = 2_600
 
     def search(self, subject, conversations, query, *, cursor=None, limit=SEARCH_RESULTS,
                turn_budget=SEARCH_TURN_BUDGET, seconds=SEARCH_SECONDS, clock=time.monotonic):
-        """ADR 0204: find ``query`` in the owner's own conversations, newest turn first.
+        """ADR 0204: find the words of ``query`` in the owner's own conversations, newest turn first.
 
         ``conversations`` is the caller's ordered list of the owner's current private
         contexts. Each is authorized as a history read, and the owner's key is resolved
@@ -575,7 +576,7 @@ class HistoryAndSearchMixin:
         ``seconds``; the answer's cursor then names the exact place to continue.
         """
         identifier(subject)
-        needle = conversation_query_checked(query).casefold()
+        words = SearchWords(conversation_query_checked(query))
         order = [identifier(conversation) for conversation in conversations]
         if len(set(order)) != len(order):
             raise ProviderDenied('Invalid conversation search.')
@@ -590,7 +591,7 @@ class HistoryAndSearchMixin:
         def add(item):
             nonlocal size
             results.append(item)
-            size += len(json.dumps(item['snippet'])) + self.SEARCH_RESULT_RESERVE
+            size += len(json.dumps([item['snippet'], item['matches']])) + self.SEARCH_RESULT_RESERVE
         stop = lambda: (len(results) >= limit or size >= self.SEARCH_PAGE_BYTES or scanned >= turn_budget
                         or clock() >= deadline)
         for index in range(start, len(order)):
@@ -610,7 +611,7 @@ class HistoryAndSearchMixin:
                 self.read(cipher, subject, conversation, conversation, 'conversation', 0)
                 position, done = resume, False
                 if resume is None:
-                    found = search_snippet(self._chosen_title(cipher, subject, conversation), needle)
+                    found = search_snippet(self._chosen_title(cipher, subject, conversation), words)
                     if found:
                         add({'conversation': conversation, 'message': None, 'turn': None, 'part': 'title', **found})
                 while not stop():
@@ -625,7 +626,7 @@ class HistoryAndSearchMixin:
                         user, answer = texts.get(message, ('', ''))
                         # One result for each turn: the member's text first, then the bot's.
                         for part, text in (('you', user), ('bot', answer)):
-                            found = search_snippet(text, needle)
+                            found = search_snippet(text, words)
                             if found:
                                 add({'conversation': conversation, 'message': message, 'turn': turn, 'part': part, **found})
                                 break
