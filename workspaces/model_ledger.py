@@ -186,6 +186,42 @@ TIME_FINAL_NOTICE = ('[Host notice: this turn has nearly reached its time limit.
 MALFORMED_CALL_REFUSAL = (
     'This tool call ran nothing because its arguments were not one valid JSON object. '
     'Call the tool again with its arguments as a JSON object, then continue.')
+MALFORMED_ECHO_BYTES = 2048
+_JSON_TYPES = {type(None): 'null', bool: 'boolean', int: 'number', float: 'number',
+               list: 'array', str: 'string', dict: 'object'}
+
+
+def truncate_utf8(text, limit=MALFORMED_ECHO_BYTES):
+    raw = text.encode('utf-8')
+    return (text, False) if len(raw) <= limit else (raw[:limit].decode('utf-8', errors='ignore'), True)
+
+
+def json_type_name(value):
+    return _JSON_TYPES.get(type(value), type(value).__name__)
+
+
+def malformed_call_refusal(raw_arguments=None, parse_error=None, *, truncated=False):
+    """Refusal echoing up to 2 KiB (UTF-8-safe) of raw arguments and the JSON parse error."""
+    if not raw_arguments and not parse_error:
+        return MALFORMED_CALL_REFUSAL
+    parts = [MALFORMED_CALL_REFUSAL]
+    if parse_error is None and isinstance(raw_arguments, str):
+        try:
+            parsed = json.loads(raw_arguments)
+        except json.JSONDecodeError as exc:
+            parse_error = f'{exc.msg} (line {exc.lineno}, column {exc.colno})'
+        else:
+            if not isinstance(parsed, dict):
+                parse_error = f'expected a JSON object, got {json_type_name(parsed)}'
+    if parse_error:
+        parts.append(f'Parse error: {parse_error}.')
+    if isinstance(raw_arguments, str) and raw_arguments:
+        echo, was_cut = truncate_utf8(raw_arguments, MALFORMED_ECHO_BYTES)
+        parts.append(f"Raw arguments{' [truncated at 2 KiB]' if truncated or was_cut else ''}:\n{echo}")
+    return '\n'.join(parts)
+
+
+CLARIFY_ALONE_REFUSAL = 'Call clarify alone, after other tools finish.'
 # The closed result of a call to a tool that this agent does not have.
 UNAVAILABLE_REFUSAL = ('This agent does not have that tool, so the call ran nothing. Continue with the tools '
                        'you have, or tell the member in plain words what you cannot do.')

@@ -132,8 +132,11 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
             tool_event(str(uuid4()), 'read_file', {'path': '/run/workspace/home/a'}, sequence=1))])
         terminal = await self.broker(transport).respond_v2(
             None, self.request(tools=[declaration(), self.declaration('read_file')]))
-        self.assertEqual(terminal['outcome'], 'unknown')
+        self.assertEqual(terminal['outcome'], 'tool_results_required')
         self.assertEqual(self.chunks, [])
+        refusals = [item['record']['content'] for item in self.records
+                    if item['record']['type'] == 'tool_result' and item['record']['name'] == 'clarify']
+        self.assertEqual(refusals, ['Call clarify alone, after other tools finish.'])
         # A call that cannot be shown goes back to the model, as Hermes does, and the turn goes on.
         self.setUp()
         transport = BatchTransport([completed(tool_event(str(uuid4()), 'clarify', {'questions': 7}))])
@@ -141,6 +144,43 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
         self.assertEqual(terminal['outcome'], 'tool_results_required')
         self.assertEqual([event['type'] for event in self.delivered], ['tool_call', 'tool_result'])
         self.assertIn('Send clarify again', self.delivered[-1]['result']['content'])
+        for label, events, tools, expected_count in (
+            ('read_file_then_clarify', (
+                tool_event(str(uuid4()), 'read_file', {'path': '/run/workspace/home/a'}, sequence=0),
+                tool_event(str(uuid4()), 'clarify', {'questions': [{'question': 'Continue?'}]}, sequence=1),
+            ), [declaration(), self.declaration('read_file')], 1),
+            ('two_clarify_calls', (
+                tool_event(str(uuid4()), 'clarify', {'questions': [{'question': 'One?'}]}, sequence=0),
+                tool_event(str(uuid4()), 'clarify', {'questions': [{'question': 'Two?'}]}, sequence=1),
+            ), [declaration()], 2),
+        ):
+            with self.subTest(label):
+                self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
+                self.records, self.chunks, self.delivered = [], [], []
+                self.content_outcomes, self.content_flags = [], []
+                res = await self.broker(BatchTransport([completed(*events)])).respond_v2(
+                    None, self.request(tools=tools), deliver=self.deliver)
+                self.assertEqual(res['outcome'], 'tool_results_required')
+                self.assertEqual(self.chunks, [])
+                clarify_results = [item['record']['content'] for item in self.records
+                                   if item['record']['type'] == 'tool_result' and item['record']['name'] == 'clarify']
+                self.assertEqual(clarify_results, ['Call clarify alone, after other tools finish.'] * expected_count)
+        with self.subTest('buffered_clarify_rejects_duplicate_call_id'):
+            dup_id = str(uuid4())
+            self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
+            self.records, self.chunks, self.delivered = [], [], []
+            self.content_outcomes, self.content_flags = [], []
+            broker = self.broker(BatchTransport([completed(
+                tool_event(dup_id, 'clarify', {'questions': [{'question': 'One?'}]}, sequence=0),
+                tool_event(dup_id, 'read_file', {'path': '/run/workspace/home/a'}, sequence=1),
+            )]))
+            res = await broker.respond_v2(
+                None, self.request(tools=[declaration(), self.declaration('read_file')]),
+                deliver=self.deliver)
+            self.assertEqual((res['outcome'], broker.last_diagnostic['code']), ('unknown', 'outcome-unconfirmed'))
+            self.assertEqual(broker.last_failure['type'], 'ProviderDenied')
+            self.assertEqual(broker.last_failure['frames'][-1]['function'], 'validate_host_event')
+            self.assertEqual((self.delivered, self.records, self.chunks), ([], [], []))
 
 
 # --- Merged from workspaces/test_hermes_company_plugins.py ---

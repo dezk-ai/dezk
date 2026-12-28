@@ -30,6 +30,7 @@ from .local_model import (KeptConnection, PROFILE_VALIDATION_REQUEST, TEXT_BATCH
                           TextBatcher)
 from .model_family import resolve as resolve_family
 from .completion_policy import CORRECTION
+from .model_ledger import MALFORMED_ECHO_BYTES, json_type_name, truncate_utf8
 from .model_protocol import (MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_CONTEXT_MESSAGES, MAX_TOOL_CALLS, NAME,
                              encode_context, validate_request)
 
@@ -642,16 +643,27 @@ class SSEDecoder:
                 raise ProviderDenied('Invalid model tool-call output.')
             oversized = call.get('oversized', False)
             malformed = False
+            parse_error = None
+            raw_arguments = None
+            raw_arguments_truncated = False
             if not (truncated or oversized):
                 # Arguments that are not one JSON object run nothing, like a
                 # truncated call; the broker tells the model to resend them.
                 # Refusing the response ended Qwen's daily-finance turn
                 # unconfirmed (iteration 577, 2026-10-04).
+                raw_text = call['arguments'] or '{}'
                 try:
-                    arguments = json.loads(call['arguments'] or '{}')
+                    arguments = json.loads(raw_text)
+                except json.JSONDecodeError as exc:
+                    arguments = None
+                    parse_error = f'{exc.msg} (line {exc.lineno}, column {exc.colno})'
                 except ValueError:
                     arguments = None
                 malformed = not isinstance(arguments, dict)
+                if malformed:
+                    if parse_error is None:
+                        parse_error = f'expected a JSON object, got {json_type_name(arguments)}'
+                    raw_arguments, raw_arguments_truncated = truncate_utf8(raw_text, MALFORMED_ECHO_BYTES)
             if truncated or oversized or malformed:
                 arguments = {}
                 raw_call = json.dumps({'name': name, 'truncated': call['arguments'], 'oversized': oversized,
@@ -670,6 +682,12 @@ class SSEDecoder:
                 item['truncated'] = True
             elif malformed:
                 item['malformed'] = True
+                if raw_arguments:
+                    item['raw_arguments'] = raw_arguments
+                if raw_arguments_truncated:
+                    item['raw_arguments_truncated'] = True
+                if parse_error:
+                    item['parse_error'] = parse_error
             events.append(self.event('response.output_item.done', item=item))
         usage = self.usage or {}
         closed = {'input_tokens': usage.get('prompt_tokens'), 'output_tokens': usage.get('completion_tokens')}
