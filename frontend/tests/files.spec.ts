@@ -743,7 +743,7 @@ for (const width of [1440, 390]) test(`Files uploads chosen files into the selec
   await page.setViewportSize({width, height: 900});
   const folders = {'': [vmEntry('Docs', 'directory')], 'Docs': [] as ReturnType<typeof vmEntry>[]};
   await vmFiles(page, folders);
-  const uploads = await vmUploads(page, folders, path => path.endsWith('same.txt'));
+  const uploads = await vmUploads(page, folders, path => /same\.txt$|\.exe$/.test(path));
   await start(page, {files: true, hash: '#pane=files'});
   const explorer = width < 500 ? page.getByRole('article', {name: 'Pane: Files'}) : page.locator('#rail-files');
   await expect(explorer.getByRole('button', {name: 'Upload files to ~/', exact: true})).toBeVisible();
@@ -768,10 +768,14 @@ for (const width of [1440, 390]) test(`Files uploads chosen files into the selec
   expect(uploads.map(upload => upload.path)).toEqual(['Docs/new.txt', 'Docs/same.txt']);
   await explorer.getByRole('button', {name: 'Dismiss upload message'}).click();
   await expect(explorer.getByRole('alert')).toHaveCount(0);
+  // CASA 5.2.1: the server refuses a type that is not on its list, and the page says which types it takes.
+  await chooseFiles(page, explorer, 'Docs/', {name: 'run.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('MZ')});
+  await expect(explorer.getByRole('alert')).toContainText('run.exe: This type of file is not accepted.');
+  await explorer.getByRole('button', {name: 'Dismiss upload message'}).click();
   // Hidden and oversized names are refused in the page and are not sent.
   await chooseFiles(page, explorer, 'Docs/', {name: '.env', mimeType: 'text/plain', buffer: Buffer.from('x')});
   await expect(explorer.getByRole('alert')).toContainText('.env cannot be uploaded.');
-  expect(uploads).toHaveLength(2);
+  expect(uploads).toHaveLength(3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(await explorer.evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
 });

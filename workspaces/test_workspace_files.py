@@ -210,6 +210,16 @@ class FileSpikeTests(TestCase):
                     self.broker.owner, 'files.upload', generation=1, path=hashlib.sha256(path.encode()).hexdigest(),
                     size=len(data), sha256=hashlib.sha256(data).hexdigest()))
         self.assertEqual(len(self.audit.records), 4)
+        # CASA 5.2.1: the Files panel takes the types of a chat attachment, and audio and video, by name and bytes.
+        from workspaces.workspace_file_edge import accepted_type
+        for path, data in (('Docs/new.txt', b'abcd'), ('a/b.pdf', b'%PDF-1.7'), ('photo.png', b'\x89PNG\r\n\x1a\n'),
+                           ('clip.mp4', b'\0\0\0\x18ftypisom'), ('song.mp3', b'ID3\x04'), ('all.zip', b'PK\x03\x04')):
+            with self.subTest(accepted=path):
+                self.assertTrue(accepted_type(path, bytearray(data)))
+        for path, data in (('run.exe', b'MZ\x90\0'), ('tool', b'\x7fELF'), ('photo.png', b'MZ\x90\0'), ('notes.txt', b'\x7fELF\0'),
+                           ('zero.txt', b''), ('Makefile', b'all:'), ('page.svg', b'<script>'), ('lib.so.txt/x', b'text')):
+            with self.subTest(refused=path):
+                self.assertFalse(accepted_type(path, bytearray(data)))
 
 
     def test_upload_requires_audit_and_generation_and_does_not_confirm_failed_ack(self):

@@ -25,6 +25,7 @@ from .provider_identity import read as fleet_state
 from .http_request_head import read_body
 from .node_network_world import NodeNetworkWorld
 from .shown_files import display_name, sniff
+from .upload_types import allowed
 from .workspace_file_contract import FILES_START_STATES, FileTarget
 from .workspace_files import (FAILURE_REASONS, NOTES, SKILLS, START_REASONS, FileChangeRefused, NoteTextRefused,
                               STREAM_RANGE, SkillTextRefused, SocketFileChannel, WorkspaceFiles, file_record,
@@ -52,6 +53,8 @@ STREAM_SECONDS = 600
 STREAM_TOKENS = 64
 MEDIA_TYPES = frozenset({'video/mp4', 'video/quicktime', 'video/webm', 'video/ogg', 'audio/mpeg', 'audio/mp4',
                          'audio/aac', 'audio/wav', 'audio/flac', 'audio/ogg', 'audio/webm'})
+# CASA 5.2.1: the first bytes that tell the type of an uploaded file.
+TYPE_SAMPLE = 8192
 # ADR 0188: the manage routes, their guest operations, and their exact JSON bodies.
 MANAGE_ROUTES = {'mkdir': ('mkdir', {'path', 'generation'}), 'move': ('move', {'path', 'destination', 'generation'}),
                  'trash': ('trash', {'path', 'generation'}), 'trash-list': ('trash_list', {'generation'}),
@@ -86,6 +89,14 @@ def not_found(route, exc):
     reason = reason_of(exc)
     refused(route, 404, reason)
     return web.HTTPNotFound(text=json.dumps({'error': reason}), content_type='application/json', headers=HEADERS)
+
+
+def accepted_type(path, data):
+    """CASA 5.2.1 (owner, 2026-12-28): a member uploads the types of a chat attachment (``upload_types``), and the
+    audio and video that the panel plays. The bytes must agree with the name. It is an application guard: it does not
+    limit the files that an agent makes in the computer."""
+    name, sample = path.rsplit('/', 1)[-1], bytes(data[:TYPE_SAMPLE])
+    return allowed(name, sample) or sniff(name, sample) in MEDIA_TYPES
 
 
 class ProviderFiles:
@@ -467,6 +478,9 @@ class WorkspaceFileEdge:
                     data.extend(block)
                     if await asyncio.to_thread(authority.current, authority.owner) != target:
                         raise tagged(ProviderDenied('Workspace upload authority changed.'), 'generation-changed')
+                if not accepted_type(path, data):
+                    refused('files/upload', 415, 'invalid-request')
+                    raise web.HTTPUnsupportedMediaType(headers=HEADERS)
                 # Shield the worker so HTTP cancellation does not release its capacity early.
                 worker = asyncio.create_task(asyncio.to_thread(self.execute_upload, authority, path, generation, data))
                 result = await asyncio.shield(worker)
