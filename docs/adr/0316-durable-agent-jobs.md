@@ -840,8 +840,9 @@ Their turn ended with the question as its answer, or the agent guessed. The memb
 Decision 1: the agent asks with `clarify`, as in a chat turn, and the member sees the same card.
 In a job's or a routine's turn the call does not end the turn. The turn waits, and the member's answer becomes the result of the same call.
 The agent can give each question a `default`: what it does without an answer.
-The report turn of a job, a room's turn, a delegated child and a turn that called `delegate_task` do not wait.
-A turn that cannot wait gets a closed result, and the agent goes on without the member or ends with a clear report.
+The report turn of a job, a room's turn and a delegated child do not wait: for them `clarify` stays as it was.
+A job's or a routine's turn that cannot wait gets a closed result, and the agent goes on without the member or ends with a clear report.
+This is a turn that called `delegate_task`, that asked 3 times, that is in its last round or that has too little time left.
 
 Decision 2: the question and the answer are content, and the wait is a queue record.
 
