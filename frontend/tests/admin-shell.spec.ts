@@ -520,7 +520,8 @@ test('Overview shows the company header and the cards with plain values', async 
 
 test('each Overview link opens its Admin tab in the same drawer', async ({page}) => {
   const data=overviewData('owner');
-  data.snapshots.network={...networkFixture().snapshots.network,can_edit_policy:true};
+  data.snapshots.network={...networkFixture().snapshots.network,can_edit_policy:true,
+    team_address_grants:{'removed-group':[{cidr:'203.0.113.31/32',protocol:'tcp',port_start:1194,port_end:1194}]}};
   const form={label:'gitlab-mcp',kind:'mcp',route:'direct_host',origin:'https://git.example.test',path:'/mcp',
     addresses:'192.0.2.1',ca:'system',allow_private:true,enabled:true,audience:'everyone',teams:[],credential_mode:'per-user',operations:[]};
   const row={label:'gitlab-mcp',kind:'mcp',kind_label:'MCP server',source:'registered',route:'direct_host',
@@ -538,6 +539,8 @@ test('each Overview link opens its Admin tab in the same drawer', async ({page})
     await expect(page.locator(`#settings-${tab}-tab`)).not.toHaveAttribute('hidden');
     await expect(page.locator('#settings-overview-tab')).toHaveAttribute('hidden');
     await expect(page.getByRole('tab', {name: data_label(tab), exact: true})).toHaveAttribute('aria-selected', 'true');
+    // A warning that stays on the page appears still; only a refused submit shakes.
+    if (tab === 'network') await expect(page.locator('#network-retired-rules')).toHaveCSS('animation-name', 'none');
     await expect(page.locator('#settings')).toBeVisible();
     await page.getByRole('tab', {name: 'Overview'}).click();
   }

@@ -123,9 +123,9 @@ function Login({state}: {state: LoginState}) {
       </section>}
       <form method="post">
         <input type="hidden" name="csrfmiddlewaretoken" value={state.csrf}/>
-        {state.invalid && <p className="error" role="alert">Your email or username and password were not recognized.</p>}
+        {state.invalid && <p className="error submit-refused" role="alert">Your email or username and password were not recognized.</p>}
         {refusals().map((part, index) => <part.Refusal key={index} state={state}/>)}
-        {state.adminRequired && <p className="error" role="alert">{slotText('sign-in.admin-refusal', 'Company administrators cannot sign in with a password alone.')}</p>}
+        {state.adminRequired && <p className="error submit-refused" role="alert">{slotText('sign-in.admin-refusal', 'Company administrators cannot sign in with a password alone.')}</p>}
         <label htmlFor="id_username">Email or username</label>
         <input key={remembered ? 'last' : 'typed'} id="id_username" name="username" autoComplete="username"
           defaultValue={state.username || (remembered ? offer.name : '')} required autoFocus={!offer || state.invalid}/>

@@ -2182,6 +2182,7 @@ test('React authentication shell keeps native credentials and CSRF out of client
   await page.setViewportSize({width: 375, height: 812});
   await open();
   await expect(page.getByRole('alert')).toContainText('not recognized');
+  await expect(page.getByRole('alert')).toHaveClass(/submit-refused/);
   await expect(page.getByLabel('Email or username')).toHaveValue('remembered@example.test');
   await expect(page.getByRole('link',{name:'Forgot your password?',exact:true})).toHaveAttribute('href','/accounts/password/recovery/');
   // The owner (2026-12-18): nothing is kept unless the person chooses it, and the choice stays in the browser.

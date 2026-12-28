@@ -34,7 +34,7 @@
     <form method="post">
       {% csrf_token %}
       {% if setup_token %}<input type="hidden" name="setup" value="{{ setup_token }}">{% endif %}
-      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+      {% if error %}<p class="error submit-refused" role="alert">{{ error }}</p>{% endif %}
       <label for="id_code">Code</label>
       <input id="id_code" name="code" autocomplete="one-time-code" required autofocus>
       <button type="submit">Continue →</button>
