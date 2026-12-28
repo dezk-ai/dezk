@@ -242,12 +242,11 @@ class ToolExecutionMixin:
                 'call': call, 'wire_call': wire_call, 'entry': entry, 'execution_call': execution_call,
                 'coerced_call': coerced, 'round': round_number, 'request': request['request']}
 
-    def execute_prepared_tool_call(self, prepared, *, cancelled=None, whole=None):
+    def execute_prepared_tool_call(self, prepared, *, cancelled=None, allow_result_file=False):
         """Execute a prepared read-only host tool RPC in a worker thread with no broker mutation.
 
-        With ``whole`` (a dict), an oversized result (>32 KiB) returns a preview and stores the
-        whole result in ``whole['result_file']`` via ``oversized_result_file()``, matching serial
-        ``_execute_host_tool()`` instead of discarding the result."""
+        With ``allow_result_file=True``, an oversized result (>32 KiB) returns a preview and
+        ``result_file`` via ``oversized_result_file()``, matching serial ``_execute_host_tool()``."""
         mb = _mb()
         if cancelled is not None and cancelled.is_set():
             return {'cancelled': True}
@@ -278,7 +277,7 @@ class ToolExecutionMixin:
             from ..browser_console import browser_refusal
             offered = (mb.oversized_result_file(
                 coerced['name'], f"{prepared['request']}:{prepared['call']['id']}", content)
-                if whole is not None else None)
+                if allow_result_file else None)
             if offered is not None:
                 content, result_file = offered
             else:
@@ -293,8 +292,6 @@ class ToolExecutionMixin:
             raise mb.ProviderDenied('Host tool result invalid.') from exc
         outcome = {'content': content, 'invalid_arguments': False}
         if result_file is not None:
-            if whole is not None:
-                whole['result_file'] = result_file
             outcome['result_file'] = result_file
         return outcome
 
@@ -330,7 +327,7 @@ class ToolExecutionMixin:
         staged = self.stage_tool_call(channel, request)
         if staged.get('type') == 'tool_result':
             return staged
-        return self.finish_tool_call(channel, request, staged, saved)
+        return self.finish_tool_call(channel, request, staged)
 
     def stage_tool_call(self, channel, request):
         """Run one guest-called host tool for an outstanding call of the latest round.

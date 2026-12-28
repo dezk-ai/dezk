@@ -1982,89 +1982,57 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         await self._check_batched_host_read_spill()
 
     async def _check_batched_host_read_spill(self):
-        from unittest.mock import patch
         from .bot_channel import _TurnV2Session
         from .model_broker import oversized_result_file
         from .model_broker_parts.tool_execution import ToolExecutionMixin
 
         class DummyExec(ToolExecutionMixin):
-            pass
+            def check(self, channel, grant): pass
+            def _turn_context(self, grant): return {'records': []}
+            def _note_refused_result(self, name, content): pass
+            def _semantic_call(self, call): return call
+            def finish_tool_call(self, channel, request, staged, saved=None): return (staged, saved)
 
         ex = DummyExec()
-        big_payload = 'row,' + ('data-item-' * 4_500)
-        prepared = {
-            'entry': {'execute': lambda *_a: big_payload},
-            'effect_grant': {},
-            'request': 'req-123',
-            'round': 1,
-            'call': {'id': 'call-abc', 'name': 'connector.sample.read'},
-            'coerced_call': {'name': 'connector.sample.read', 'arguments': {}},
-        }
-        with self.subTest(case='refusal_fallback_without_whole'):
-            discarded = ex.execute_prepared_tool_call(prepared)
-            self.assertNotIn('result_file', discarded)
-            self.assertIn('larger than', discarded['content'])
+        big = 'row,' + ('data-item-' * 4_500)
+        prepared = {'entry': {'execute': lambda *_a: big}, 'effect_grant': {}, 'grant': {},
+                    'request': 'req-123', 'round': 1, 'wire_call': {'id': 'call-abc', 'name': 'connector.sample.read'},
+                    'call': {'id': 'call-abc', 'name': 'connector.sample.read'}, 'execution_call': {'name': 'connector.sample.read'},
+                    'coerced_call': {'name': 'connector.sample.read', 'arguments': {}}}
+        discarded = ex.execute_prepared_tool_call(prepared)
+        self.assertNotIn('result_file', discarded)
+        self.assertIn('larger than', discarded['content'])
 
-        with self.subTest(case='spill_parity_and_key_format'):
-            whole = {}
-            spilled = ex.execute_prepared_tool_call(prepared, whole=whole)
-            expected_preview, expected_file = oversized_result_file(
-                'connector.sample.read', 'req-123:call-abc', big_payload)
-            self.assertEqual(spilled['content'], expected_preview)
-            self.assertEqual(whole['result_file'], expected_file)
-            self.assertEqual(spilled['result_file'], expected_file)
-            preview = json.loads(spilled['content'])
-            self.assertTrue(preview['truncated'])
-            self.assertTrue(preview['untrusted'])
-            self.assertTrue(preview['preview'].startswith('row,data-item-'))
+        spilled = ex.execute_prepared_tool_call(prepared, allow_result_file=True)
+        expected_preview, expected_file = oversized_result_file('connector.sample.read', 'req-123:call-abc', big)
+        self.assertEqual((spilled['content'], spilled['result_file']), (expected_preview, expected_file))
+        self.assertTrue(json.loads(spilled['content'])['truncated'])
+        staged, saved = ex.commit_prepared_tool_call('c', prepared, prepared, spilled, saved='s/out.txt')
+        self.assertEqual((staged['result_file'], saved), (expected_file, 's/out.txt'))
 
-        with self.subTest(case='no_dangling_result_file_on_validate_text_failure'):
-            dangling_whole = {}
-            with patch('workspaces.model_broker.validate_text', side_effect=ProviderDenied('bad text')):
-                with self.assertRaises(ProviderDenied):
-                    ex.execute_prepared_tool_call(prepared, whole=dangling_whole)
-            self.assertNotIn('result_file', dangling_whole)
+        seen = {}
+        class SpillBroker:
+            def prepare_tool_call(self, channel, frame): return {'type': 'prepared', 'frame': frame}
+            def execute_prepared_tool_call(self, item, *, cancelled=None, allow_result_file=False):
+                seen['allow'] = allow_result_file
+                return {'content': 'p', 'invalid_arguments': False, 'result_file': {'name': 's.txt', 'data': b'x'}}
+            def commit_prepared_tool_call(self, channel, frame, item, executed, saved=None):
+                seen['saved'] = saved
+                return build_tool_result_event(frame['request'], frame['round'], frame['call_id'], frame['name'],
+                                               saved, observed_calls=[(frame['call_id'], frame['name'])])
 
-        with self.subTest(case='serve_host_read_batch_passes_whole_and_offers_result_file'):
-            seen = {}
-            test_case = self
-
-            class SpillBroker:
-                def prepare_tool_call(self, channel, frame):
-                    return {'type': 'prepared', 'frame': frame}
-
-                def execute_prepared_tool_call(self, item, *, cancelled=None, whole=None):
-                    seen['whole'] = whole
-                    test_case.assertIsInstance(whole, dict)
-                    rf = {'name': 'sample.txt', 'data': b'payload'}
-                    whole['result_file'] = rf
-                    return {'content': 'preview', 'invalid_arguments': False, 'result_file': rf}
-
-                def commit_prepared_tool_call(self, channel, frame, item, executed, saved=None):
-                    seen['saved'] = saved
-                    return build_tool_result_event(
-                        frame['request'], frame['round'], frame['call_id'], frame['name'],
-                        f"{executed['content']}|{saved}", observed_calls=[(frame['call_id'], frame['name'])])
-
-            writer = Writer()
-            channel = _TurnV2Session(
-                asyncio.StreamReader(), writer, SpillBroker(), 'host-bound', turn_seconds=5, attach=None)
-
-            async def fake_offer(frame, result_file):
-                seen['offered'] = (frame['call_id'], result_file)
-                return 'connector-results/sample.txt'
-
-            channel.offer_result_file = fake_offer
-            req_id, call_id = str(uuid4()), str(uuid4())
-            frame = {'operation': 'tool.call', 'schema': 1, 'request': req_id, 'round': 1,
-                     'call_id': call_id, 'name': 'connector.sample.read', 'arguments': {}, 'result_files': 1}
-            decl = {'type': 'function', 'function': {'name': 'connector.sample.read',
-                    'parameters': {'type': 'object'}}}
-            await channel.serve_host_read_batch(
-                channel.broker, [frame], [decl], [call_id], [(call_id, 'connector.sample.read')], [], emit=None)
-            self.assertEqual(seen['offered'][0], call_id)
-            self.assertEqual(seen['offered'][1]['name'], 'sample.txt')
-            self.assertEqual(seen['saved'], 'connector-results/sample.txt')
+        ch = _TurnV2Session(asyncio.StreamReader(), Writer(), SpillBroker(), 'host-bound', turn_seconds=5, attach=None)
+        async def fake_offer(frame, rf):
+            seen['offered'] = (frame['call_id'], rf['name'])
+            return 'connector-results/s.txt'
+        ch.offer_result_file = fake_offer
+        req_id, call_id = str(uuid4()), str(uuid4())
+        frame = {'operation': 'tool.call', 'schema': 1, 'request': req_id, 'round': 1, 'call_id': call_id,
+                 'name': 'connector.sample.read', 'arguments': {}, 'result_files': 1}
+        decl = {'type': 'function', 'function': {'name': 'connector.sample.read', 'parameters': {'type': 'object'}}}
+        await ch.serve_host_read_batch(ch.broker, [frame], [decl], [call_id],
+                                       [(call_id, 'connector.sample.read')], [], emit=None)
+        self.assertEqual(seen, {'allow': True, 'offered': (call_id, 's.txt'), 'saved': 'connector-results/s.txt'})
 
 
 class GuestTurnDeadlineTests(IsolatedAsyncioTestCase):

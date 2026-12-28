@@ -523,7 +523,7 @@ class _TurnV2Session:
                     return None
                 if frame.get('result_files') == 1:
                     return await asyncio.to_thread(
-                        target.execute_prepared_tool_call, item, cancelled=cancelled, whole={})
+                        target.execute_prepared_tool_call, item, cancelled=cancelled, allow_result_file=True)
                 return await asyncio.to_thread(target.execute_prepared_tool_call, item, cancelled=cancelled)
 
         for idx, (frame, item) in enumerate(prepared):
@@ -551,9 +551,10 @@ class _TurnV2Session:
                 event = item
             else:
                 executed = executed_by_index[idx]
-                if (frame.get('result_files') == 1 and isinstance(executed, dict)
-                        and executed.get('result_file') is not None):
-                    saved = await self.offer_result_file(frame, executed['result_file'])
+                result_file = (executed.get('result_file')
+                               if frame.get('result_files') == 1 and isinstance(executed, dict) else None)
+                if result_file is not None:
+                    saved = await self.offer_result_file(frame, result_file)
                     event = target.commit_prepared_tool_call(self.channel, frame, item, executed, saved=saved)
                 else:
                     event = target.commit_prepared_tool_call(self.channel, frame, item, executed)
