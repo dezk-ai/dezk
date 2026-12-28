@@ -95,6 +95,7 @@ export function startChat(page: ChatPage) {
     view: panels.view,
     routinesView: panels.routinesView,
     jobsView: panels.jobsView,
+    eventsView: panels.eventsView,
     skillsView: skills.skillsView,
     botsView: bots.botsView,
   };

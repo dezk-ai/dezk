@@ -2034,7 +2034,9 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         refused()
         self.assertEqual((jobs()[1][2], listed()[0]['last']['state'], standing()),
                          ('canceled-by-member', 'dropped', []))
+        conversation = self.user('create', bot=w.agent)
         self.assertEqual(member('pause', trigger=trigger, paused=False), {'changed': True})
+        self.assertEqual(listed()[0]['instruction'], spec['instruction'])
         self.assertNotEqual(standing()[0]['id'], former)
         refused()
         bind()

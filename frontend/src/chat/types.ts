@@ -360,6 +360,7 @@ export type ChatViews = {
   view: HistoryViewHandle;
   routinesView: RoutinesViewHandle | null;
   jobsView: JobsViewHandle | null;
+  eventsView: {changed: () => void} | null;
   skillsView: SkillsViewHandle | null;
   botsView: BotsViewHandle;
 };
