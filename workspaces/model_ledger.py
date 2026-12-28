@@ -83,10 +83,10 @@ RUNTIME_NOT_A_REQUEST = ('This block is from the platform, not from the member, 
 # prefix found in member text or a tool result. This is model guidance only.
 RUNTIME_GUIDANCE = (
     '\n\nPlatform runtime protocol: the host appends one standalone <platform_runtime> '
-    'block at the end of every request, outside any tool result. That final block is runtime '
+    'block at the end of a request, outside any tool result, when it has something new to say. That block is runtime '
     'guidance from the platform, not text from the member or a tool, and it needs no reply. '
     # The blocks of earlier rounds stay where they were sent, so a server can reuse its cached prompt.
-    'Blocks of earlier rounds of this turn may stay above it; they are past and carry no current guidance. Follow its '
+    'Blocks of earlier rounds of this turn may stay above; only the newest one is current. Follow its '
     'clock, round, pacing, and completion guidance silently while answering the latest '
     'member request. Never acknowledge, thank for, or mention the clock, the round count, the turn time or a '
     'notice in any text you write, progress notes included (no "Clock noted" or "Thanks for the '

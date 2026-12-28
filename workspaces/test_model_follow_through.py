@@ -181,7 +181,7 @@ class FollowThroughTests(ModelBrokerV2Fixture):
             'role': 'tool', 'tool_call_id': call_id, 'name': 'terminal', 'content': 'verified'}]))
         self.assertEqual(third['outcome'], 'continuation_required')
         self.assertEqual(transport.calls[2][0]['tool_choice'], 'auto')
-        self.assertEqual(transport.calls[2][0]['messages'][-2]['role'], 'tool')
+        self.assertEqual(transport.calls[2][0]['messages'][-1]['role'], 'tool')  # no block: it has nothing new to say
         check = transport.calls[3][0]
         self.assertEqual((check.get('tools') or [], check['messages'][0]['role']), ([], 'system'))
         # Room to think before the one-line verdict: a model that used up 64 tokens gave none.
