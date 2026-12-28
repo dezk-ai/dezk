@@ -190,6 +190,7 @@ class EgressToolTests(TestCase):
         # GenerationAddressGateway.handle() consults token_registry & hold_queue only on
         # holdable 'not-granted' denials, requires token_registry, finishes audit on on_hold
         # errors, and re-validates policy/binding after approval.
+        reserved_decisions = []
         finished_outcomes = []
         gw = object.__new__(GenerationAddressGateway)
         gw.context = {'owner': {'tenant': 't', 'subject': 's'}, 'generation': 1}
@@ -198,7 +199,7 @@ class EgressToolTests(TestCase):
         gw.bindings = type('B', (), {'current': lambda self, p, **kw: {'window': 'w', 'expires_at': 200}})()
         gw.host_addresses = lambda: {'127.0.0.1'}
         gw.audit = type('A', (), {
-            'reserve': lambda self, ctx, dec, now: 1,
+            'reserve': lambda self, ctx, dec, now: reserved_decisions.append((dec['decision'], dec['reason'])) or len(reserved_decisions),
             'finish': lambda self, att, outcome, bytes_relayed: finished_outcomes.append(outcome),
         })()
         gw.observations = None
@@ -223,10 +224,11 @@ class EgressToolTests(TestCase):
             self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token='bad'),
                              {'outcome': 'denied', 'bytes': 0})
             self.assertEqual(held_seen, [])
-            # Valid token -> hold_queue approves, post-wait recheck passes, proceeds to dial.
+            # Valid token -> hold_queue approves, post-wait recheck passes, audited as approved-by-hold.
             self.assertEqual(gw.handle(None, address='93.184.216.34', port=443, call_id='call-gw', call_token=valid_tok),
                              {'outcome': 'connect-failed', 'bytes': 0})
             self.assertEqual(len(held_seen), 1)
+            self.assertEqual(reserved_decisions[-1], ('allow', 'approved-by-hold'))
             # platform-denied bypasses hold_queue even with a valid token.
             self.assertEqual(gw.handle(None, address='127.0.0.1', port=443, call_id='call-gw', call_token=valid_tok),
                              {'outcome': 'denied', 'bytes': 0})
@@ -254,5 +256,9 @@ class EgressToolTests(TestCase):
         self.assertFalse(gw.hold_queue.hold('call-gw', '93.184.216.34', 443))
         # hold_queue without token_registry is rejected in __init__.
         from .address_egress import AddressEgressError
-        with self.assertRaises(AddressEgressError):
-            GenerationAddressGateway({'schema': 1}, hold_queue=EgressHoldQueue())
+        valid_cfg = {
+            'schema': 1, 'context': {}, 'generation_policy_store': '/p',
+            'binding_store': '/b', 'window_audit_store': '/w', 'state_root': '/s',
+        }
+        with self.assertRaisesRegex(AddressEgressError, 'requires a token registry'):
+            GenerationAddressGateway(valid_cfg, hold_queue=EgressHoldQueue())

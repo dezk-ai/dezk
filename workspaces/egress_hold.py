@@ -5,6 +5,7 @@ token per tool call and park live outbound connection checks on a `threading.Eve
 while awaiting inline user approval, resolving or revoking cleanly without tearing
 down unrelated calls.
 """
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import hmac
@@ -17,6 +18,7 @@ from uuid import uuid4
 _DEFAULT_HOLD_TIMEOUT = 120.0
 _DEFAULT_MAX_HELD = 32
 _DEFAULT_MAX_HELD_PER_CALL = 4
+_MAX_REVOKED_CALLS = 4096
 
 
 class _EgressHoldError(RuntimeError):
@@ -93,7 +95,7 @@ class EgressHoldQueue:
         self.on_hold = on_hold
         self._lock = threading.Lock()
         self._pending: dict[str, _HoldSlot] = {}
-        self._revoked: set[str] = set()
+        self._revoked: OrderedDict[str, None] = OrderedDict()
 
     def pending(self, call_id: str | None = None) -> tuple[_HeldRequest, ...]:
         with self._lock:
@@ -131,9 +133,10 @@ class EgressHoldQueue:
         try:
             if self.on_hold is not None:
                 self.on_hold(req)
-            if not slot.event.wait(timeout=effective_timeout):
-                return False
-            return bool(slot.decision)
+            slot.event.wait(timeout=effective_timeout)
+            with self._lock:
+                self._pending.pop(hold_id, None)
+                return bool(slot.decision)
         finally:
             with self._lock:
                 self._pending.pop(hold_id, None)
@@ -150,7 +153,10 @@ class EgressHoldQueue:
     def revoke_call(self, call_id: str) -> int:
         cancelled = 0
         with self._lock:
-            self._revoked.add(call_id)
+            self._revoked[call_id] = None
+            self._revoked.move_to_end(call_id)
+            while len(self._revoked) > _MAX_REVOKED_CALLS:
+                self._revoked.popitem(last=False)
             for slot in list(self._pending.values()):
                 if slot.request.call_id == call_id and not slot.event.is_set():
                     slot.decision = False

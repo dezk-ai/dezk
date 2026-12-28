@@ -16,7 +16,7 @@ import threading
 import time
 from uuid import UUID, uuid4
 
-from .egress_hold import CallTokenRegistry, EgressHoldCapacityError, EgressHoldQueue
+from .egress_hold import CallTokenRegistry, EgressHoldQueue
 from .hostname_egress_generation_policy import GenerationHostnamePolicyStore
 from .hostname_passthrough import relay_stream
 from .hostname_policy import decide, decide_address
@@ -326,7 +326,6 @@ class GenerationAddressGateway:
                 "decision": "deny",
                 "reason": "platform-denied",
             }
-        attempt = self.audit.reserve(self.context, decision, now=now)
         if decision["decision"] != "allow":
             approved = False
             if (self.hold_queue is not None
@@ -336,8 +335,6 @@ class GenerationAddressGateway:
                     and self.token_registry.verify(call_id, call_token or "")):
                 try:
                     approved = self.hold_queue.hold(call_id, address, port)
-                except EgressHoldCapacityError:
-                    approved = False
                 except Exception:
                     approved = False
                 if approved:
@@ -358,11 +355,15 @@ class GenerationAddressGateway:
                                 or (recheck["decision"] != "allow"
                                     and recheck.get("reason") not in self.HOLDABLE_DENY_REASONS)):
                             approved = False
+                        else:
+                            decision = {**recheck, "decision": "allow", "reason": "approved-by-hold"}
                     except Exception:
                         approved = False
             if not approved:
+                attempt = self.audit.reserve(self.context, decision, now=now)
                 self.audit.finish(attempt, outcome="denied", bytes_relayed=0)
                 return {"outcome": "denied", "bytes": 0}
+        attempt = self.audit.reserve(self.context, decision, now=now)
         self._observe(address, port, now)
         upstream = None
         outcome = "failed"
