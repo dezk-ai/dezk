@@ -247,7 +247,7 @@ class ModelSession:
         optional = {'bot', 'plugins', 'preload_tools', 'preload_hint_issues', 'attachments', 'host_clock',
                     'sovereignty', 'guest_hub_skills', 'skill_index', 'host_notes', 'agent_roster',
                     'agent_roster_more', 'member_turn', 'scheduled_turn', 'job_turn', 'job_deadline', 'job_spend', 'goal_run',
-                    'steering', 'background_questions'} | (
+                    'event_turn', 'steering', 'background_questions'} | (
                         {'earlier_tools', 'compaction', 'carried', 'plan', 'question'} if whole else set())
         added = set(value) - optional - fields if isinstance(value, dict) else set()
         answers = None
@@ -290,6 +290,9 @@ class ModelSession:
                                              or type(value['job_spend']) is not int
                                              or not 0 < value['job_spend'] <= JOB_SPEND_MICROS)
                 or 'goal_run' in value and (value['goal_run'] is not True or value.get('job_turn') is not True)
+                # ADR 0316 section 5: an outside event started this job's turn, in the member's conversation.
+                or 'event_turn' in value and (value['event_turn'] is not True or value.get('job_turn') is not True
+                                              or 'goal_run' in value)
                 or 'steering' in value and not _steering_checked(value['steering'])
                 or 'background_questions' in value and (value['background_questions'] is not True
                                                         or 'member_turn' in value)

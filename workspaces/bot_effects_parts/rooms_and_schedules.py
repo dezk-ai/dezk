@@ -15,7 +15,7 @@ class RoomsAndSchedulesMixin:
         rooms = getattr(self.content, 'rooms', None)
         return rooms.shared_notes(conversation, message) if rooms is not None else None
 
-    def room_note_allowed(self, store, owner, conversation, message, target):
+    def room_note_allowed(self, store, owner, conversation, message, target, *, write=False):
         """A room turn reaches only the agent's own note, and only where its owner shares that note
         with the room (ADR 0254). The model broker narrows a room turn the same way; this is the
         content service's own application guard. The stored origin of the turn decides room or member, and
@@ -32,7 +32,8 @@ class RoomsAndSchedulesMixin:
                 return False
             origin = turn.get('origin')
         if origin != 'room':
-            return True
+            # ADR 0316 section 5: an event's turn reads the notes and changes none.
+            return not (write and origin == 'event')
         rooms = getattr(self.content, 'rooms', None)
         room = rooms.turn_for(conversation, message) if rooms is not None else None
         return room is not None and target == 'memory' and be.MEMORY_SOURCE in room['profile']
@@ -331,6 +332,10 @@ class RoomsAndSchedulesMixin:
             # room's routines; a proposal waits for the bot owner's approval,
             # and only a person cancels one.
             return self.room_routine_effect(rooms, room_turn, action, request, grant)
+        if action != 'schedule.list' and (schedules.agent_job_for_turn(message) or {}).get('subscription') is not None:
+            # ADR 0316 section 5: no outside event may lead to a routine, which would run again without the event.
+            return {'refused': 'An outside event started this turn, so it cannot change routines. Tell the member '
+                               'what to set up.'}
         if action == 'schedule.propose':
             from ..schedule_store import ScheduleRefused
             try:
