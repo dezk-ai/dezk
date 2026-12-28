@@ -242,8 +242,12 @@ class ToolExecutionMixin:
                 'call': call, 'wire_call': wire_call, 'entry': entry, 'execution_call': execution_call,
                 'coerced_call': coerced, 'round': round_number, 'request': request['request']}
 
-    def execute_prepared_tool_call(self, prepared, *, cancelled=None):
-        """Execute a prepared read-only host tool RPC in a worker thread with no broker mutation."""
+    def execute_prepared_tool_call(self, prepared, *, cancelled=None, whole=None):
+        """Execute a prepared read-only host tool RPC in a worker thread with no broker mutation.
+
+        With ``whole`` (a dict), an oversized result (>32 KiB) returns a preview and stores the
+        whole result in ``whole['result_file']`` via ``oversized_result_file()``, matching serial
+        ``_execute_host_tool()`` instead of discarding the result."""
         mb = _mb()
         if cancelled is not None and cancelled.is_set():
             return {'cancelled': True}
@@ -269,18 +273,29 @@ class ToolExecutionMixin:
             oversize = isinstance(content, str) and len(content.encode('utf-8')) > mb.MAX_RECORD_BYTES
         except UnicodeError:
             oversize = False
+        result_file = None
         if oversize:
             from ..browser_console import browser_refusal
-            content = browser_refusal(
-                f'The {coerced["name"]} call ran, but its result was larger than '
-                f'{mb.MAX_RECORD_BYTES // 1024} KiB, so it was not kept. If the call changed something, '
-                'check that before you do it again. Ask for less: a smaller max, a shorter period or '
-                'one part of the page.', ran=True)
+            offered = (mb.oversized_result_file(
+                coerced['name'], f"{prepared['request']}:{prepared['call']['id']}", content)
+                if whole is not None else None)
+            if offered is not None:
+                content, result_file = offered
+                whole['result_file'] = result_file
+            else:
+                content = browser_refusal(
+                    f'The {coerced["name"]} call ran, but its result was larger than '
+                    f'{mb.MAX_RECORD_BYTES // 1024} KiB, so it was not kept. If the call changed something, '
+                    'check that before you do it again. Ask for less: a smaller max, a shorter period or '
+                    'one part of the page.', ran=True)
         try:
             content = mb.validate_text(content, mb.MAX_RECORD_BYTES)
         except mb.ProviderDenied as exc:
             raise mb.ProviderDenied('Host tool result invalid.') from exc
-        return {'content': content, 'invalid_arguments': False}
+        outcome = {'content': content, 'invalid_arguments': False}
+        if result_file is not None:
+            outcome['result_file'] = result_file
+        return outcome
 
     def commit_prepared_tool_call(self, channel, request, prepared, executed):
         """Record one executed read-only host tool durably on the event loop in exact call order."""
@@ -306,7 +321,7 @@ class ToolExecutionMixin:
         staged = {'type': 'staged', 'grant': grant, 'call': prepared['call'], 'wire_call': prepared['wire_call'],
                   'entry': prepared['entry'], 'execution_call': prepared['execution_call'], 'content': content,
                   'invalid_arguments': invalid_arguments, 'observed': observed, 'resolved': resolved,
-                  'records': records, 'round': round_number, 'result_file': None}
+                  'records': records, 'round': round_number, 'result_file': executed.get('result_file')}
         return self.finish_tool_call(channel, request, staged)
 
     def call_tool(self, channel, request):
