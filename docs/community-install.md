@@ -402,6 +402,13 @@ Preserve the browser-facing Host header.
 Use a certificate that the browser trusts at the proxy.
 To verify the upstream certificate, configure the proxy to trust the Dezk CA at `/var/lib/agent-platform/state/community/ca.pem`.
 
+An event trigger of an agent has an address under `/chat/hooks/`.
+Another service can reach it only through this proxy; the installer opens no port for it.
+These requests need no sign-in: Dezk accepts an event only with a valid signature of the trigger's secret.
+If no outside service must start an agent, do not forward `/chat/hooks/`.
+All senders share one rate limit, because the proxy hides their addresses.
+To give each sender its own, set `DEZK_TRUSTED_CLIENT_ADDRESS_HEADER=X-Dezk-Real-IP` in the environment of the service, and let the proxy replace that header with the address of the sender.
+
 If you have no HTTPS address, open an SSH tunnel from the computer where you use the browser.
 For example, run `ssh -N -L 18443:127.0.0.1:18443 user@host` and open the printed local setup link.
 Keep the command running while you use Dezk.
