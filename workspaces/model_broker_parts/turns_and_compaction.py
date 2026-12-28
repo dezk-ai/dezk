@@ -3,6 +3,27 @@
 from . import _mb
 
 
+class _RetryTransportProxy:
+    """Per-call wrapper around a shared transport adding retries without mutating ``transport.events``."""
+
+    def __init__(self, transport, events_fn):
+        self._transport, self._events_fn = transport, events_fn
+
+    def events(self, payload, secret):
+        return self._events_fn(self.__dict__['_transport'], payload, secret)
+
+    def __copy__(self):
+        return _RetryTransportProxy(
+            _mb().copy.copy(self.__dict__['_transport']),
+            self.__dict__['_events_fn'],
+        )
+
+    def __getattr__(self, name):
+        if name in ('_transport', '_events_fn'):
+            raise AttributeError(name)
+        return getattr(self.__dict__['_transport'], name)
+
+
 class TurnsAndCompactionMixin:
     """Domain mixin for auxiliary single calls, compaction, delegated turns, and respond loops."""
 
@@ -21,7 +42,9 @@ class TurnsAndCompactionMixin:
         self.check(channel, grant)
         if reviewed['context'].get('tools'):
             raise mb.ProviderDenied('Summary tools are prohibited.')
-        outcome, chunks = await self._single_call(channel, grant, 'host-context-summary', reviewed, canceled=canceled)
+        outcome, chunks = await self._single_call(
+            channel, grant, 'host-context-summary', reviewed, canceled=canceled, lean=True
+        )
         if outcome != 'completed' or not chunks:
             raise mb.ProviderDenied('Host context summary unavailable.')
         return ''.join(chunks)
@@ -102,7 +125,44 @@ class TurnsAndCompactionMixin:
             'alignment_digest': mb.hashlib.sha256(mb.canonical_bytes(reviewed['alignment'])).hexdigest(),
             'payload_digest': mb.hashlib.sha256(mb.encode_context(payload)).hexdigest(),
         }
-        chunks = []
+        chunks, delays = [], (0.5, 1.5)
+
+        async def _events_with_retry(target, req_payload, req_secret):
+            attempts = 0
+            while True:
+                emitted_any, stream, delay = False, target.events(req_payload, req_secret), None
+                try:
+                    async for event in stream:
+                        emitted_any = True
+                        yield event
+                    return
+                except Exception as exc:
+                    connect_timeout = (isinstance(exc, mb.aiohttp.ConnectionTimeoutError)
+                                       and getattr(target, 'retry_pre_send_connect_timeout', False) is True)
+                    if (emitted_any or attempts >= len(delays)
+                            or not (mb.retryable_provider_refusal(exc) or connect_timeout)
+                            or (canceled is not None and canceled.is_set())):
+                        raise
+                    delay = mb.provider_retry_delay(delays[attempts], getattr(exc, 'retry_after', None),
+                                                    rand=self.retry_random)
+                    if delay is None or self.wall() + delay + 6 >= grant['run_deadline']:
+                        raise
+                    attempts += 1
+                finally:
+                    try:
+                        await stream.aclose()
+                    except Exception:
+                        pass
+                waited_until = self.monotonic() + delay
+                while (remaining := waited_until - self.monotonic()) > 0:
+                    self.check(channel, grant)
+                    if canceled is not None and canceled.is_set():
+                        raise mb.asyncio.CancelledError('Local model cancellation.') from None
+                    await mb.asyncio.sleep(min(.1, remaining))
+                self.check(channel, grant)
+                if canceled is not None and canceled.is_set():
+                    raise mb.asyncio.CancelledError('Local model cancellation.') from None
+
         # The ledger keeps one single-call row for each message. Each host-only call keys its row with its
         # own request identifier, so the cache warm-up, the summary and every ending check of a turn each have
         # one. Only the ledger row takes that key: the grant stays the turn's own, because the node policy
@@ -113,7 +173,8 @@ class TurnsAndCompactionMixin:
             credential=lambda g, value: self.credential(g, {**value, 'round': 1}),
             append=lambda g, n, text: chunks.append(text),
             finish_content=lambda g, outcome, **flags: None, audit=self.audit,
-            ledger=mb._CallLedger(self.ledger, request['request']), profile=profile, transport=transport,
+            ledger=mb._CallLedger(self.ledger, request['request']), profile=profile,
+            transport=_RetryTransportProxy(transport, _events_with_retry),
             policy_store=self.policy_store, policy_adapter=self.policy_adapter, wall=self.wall)
         child.round_limits = self.round_limits
         child.turn_usage, child.turn_rates = self.turn_usage, self.turn_rates
