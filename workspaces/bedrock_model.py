@@ -309,11 +309,17 @@ class BedrockProfileV2(BaseClaudeProfile):
             # Keep full toolConfig.tools on final rounds to preserve Bedrock KV cache.
             reverse_aliases = {alias: name for name, alias in aliases.items()}
             kept_tools = list(tools)
+            kept_names = {
+                entry['toolSpec']['name']
+                for entry in kept_tools
+                if isinstance(entry, dict) and 'toolSpec' in entry
+            }
             kept_map = {alias: name for name, alias in aliases.items()}
             for alias in sorted(history_tool_aliases):
-                if alias not in kept_map:
+                if alias not in kept_names:
                     kept_tools.append({'toolSpec': {'name': alias, 'inputSchema': {'json': {'type': 'object'}}}})
-                    kept_map[alias] = reverse_aliases.get(alias, alias)
+                    kept_names.add(alias)
+                    kept_map.setdefault(alias, reverse_aliases.get(alias, alias))
             payload['toolConfig'] = {'tools': kept_tools}
             payload['tool_name_map'] = kept_map
             payload['allow_tools'] = False

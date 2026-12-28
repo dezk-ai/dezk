@@ -583,8 +583,8 @@ class AnthropicDecoderTests(TestCase):
         # CRLF and bare CR SSE terminators decode across chunk boundaries.
         for sep, line_sep in (("\r\n\r\n", "\r\n"), ("\r\r", "\r")):
             with self.subTest(sse_sep=sep):
-                def _f(kind, **fields):
-                    return f"event: {kind}{line_sep}data: {json.dumps({'type': kind, **fields})}{sep}".encode()
+                def _f(kind, _ls=line_sep, _s=sep, **fields):
+                    return f"event: {kind}{_ls}data: {json.dumps({'type': kind, **fields})}{_s}".encode()
                 raw_sep = (
                     _f("message_start", message={"id": "msg_1", "model": MODEL, "usage": {"input_tokens": 10, "output_tokens": 0}})
                     + _f("content_block_start", index=0, content_block={"type": "text", "text": ""})
