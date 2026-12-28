@@ -27,7 +27,7 @@ test('the Agent settings modal keeps Edit agent, Routines, and Skills in tabs wh
   await expect(views.getByRole('tab', {name: 'Edit agent'})).toHaveAttribute('aria-selected', 'true');
   await expect(schedules).toBeHidden();
   await views.getByRole('tab', {name: 'Routines'}).click();
-  await expect(schedules.locator('.chat-schedule')).toHaveCount(80);
+  await expect(schedules.locator('#chat-schedule-list .chat-schedule')).toHaveCount(80);
   await expect(skills).toBeHidden();
   const main = modal.locator('.agent-main');
   expect(await main.evaluate(element => {
