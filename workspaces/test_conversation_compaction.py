@@ -219,7 +219,7 @@ class PlanTests(TestCase):
             self.assertGreater(folded_med, 0)
             self.assertFalse(over_threshold(estimate_tokens({'instructions': 'rules', 'messages': hist[2 * folded_med:], 'tools': med}), 32_768, 20))
             huge = [{'type': 'function', 'function': {'name': f't{i}', 'description': 'd' * 2_000}} for i in range(15)]
-            self.assertEqual(plan('rules', hist, context_tokens=32_768, percent=20, tools=huge), len(hist) // 2 - 1)
+            self.assertEqual(plan('rules', hist, context_tokens=32_768, percent=20, tools=huge), 0)
             self.assertGreater(plan('rules', hist, context_tokens=32_768, percent=20, tools=huge, tail_tokens=0), 0)
 
     def test_prompt_is_fresh_or_an_update_and_bounds_its_input(self):
@@ -260,7 +260,8 @@ class PlanTests(TestCase):
             quoted = clean_compaction_summary('<analysis>quoted </analysis> more notes</analysis>\n<summary>## Kept</summary>')
             self.assertEqual(quoted, '## Kept')
             self.assertEqual(clean_compaction_summary('Intro <summary>q</summary> Outro'), 'Intro <\u200bsummary>q<\u200b/summary> Outro')
-            self.assertEqual((clean_compaction_summary(''), clean_compaction_summary(None)), ('', ''))
+            self.assertEqual((clean_compaction_summary(''), clean_compaction_summary(None),
+                              clean_compaction_summary('<analysis>unclosed thinking')), ('', '', ''))
 
     def _check_compaction_transcripts(self):
         from pathlib import Path
@@ -420,7 +421,9 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
         self.assertEqual(terminal['outcome'], 'completed')
         self.assertIn('files.read', [tool['function']['name'] for tool in resumed_transport.calls[0][0]['context']['tools']])
         with self.subTest('summary_retry_through_real_single_call'):
-            self.setUp()
+            self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
+            self.records, self.chunks, self.delivered = [], [], []
+            self.content_outcomes, self.content_flags = [], []
             retry_transport = BatchTransport([
                 completed(text_event('<analysis>only thinking</analysis>')),
                 completed(text_event('## Goal\nRecovered summary.')),

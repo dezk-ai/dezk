@@ -331,12 +331,15 @@ def clean_compaction_summary(text: str) -> str:
     if not isinstance(text, str):
         return ''
     cleaned = text
-    if _LEADING_ANALYSIS_OPEN_RE.match(cleaned) and (
-        summary_open := _SUMMARY_OPEN_RE.search(cleaned)
-    ):
-        closes = list(_ANALYSIS_CLOSE_RE.finditer(cleaned, 0, summary_open.start()))
-        if closes:
-            cleaned = cleaned[closes[-1].end():].lstrip()
+    if _LEADING_ANALYSIS_OPEN_RE.match(cleaned):
+        if summary_open := _SUMMARY_OPEN_RE.search(cleaned):
+            closes = list(_ANALYSIS_CLOSE_RE.finditer(cleaned, 0, summary_open.start()))
+            if closes:
+                cleaned = cleaned[closes[-1].end():].lstrip()
+            else:
+                cleaned = _LEADING_ANALYSIS_RE.sub('', cleaned, count=1)
+        elif not _ANALYSIS_CLOSE_RE.search(cleaned):
+            return ''
         else:
             cleaned = _LEADING_ANALYSIS_RE.sub('', cleaned, count=1)
     else:
@@ -482,8 +485,12 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
     if not force and len(messages) <= MESSAGE_LIMIT and not over_threshold(
             estimate_tokens(payload), context_tokens, percent):
         return 0
+    # Skip non-forced, non-overflow compaction when tool schemas alone fill the threshold and the
+    # history is within MESSAGE_LIMIT, so every turn does not re-compact and fold down to one turn.
+    if not force and tail_tokens is None and len(messages) <= MESSAGE_LIMIT and tool_tokens >= threshold:
+        return 0
     # Subtract tool schema overhead from the message threshold so older turns still fold down to
-    # the minimum tail (kept = 1) when tools leave little or no tail budget.
+    # the minimum tail (kept = 1) when tools leave little tail budget.
     message_threshold = max(0, threshold - tool_tokens)
     # At most half the threshold (net of tool schemas), so the compacted history is under it again. Hermes's 10K
     # floor assumes a window of 64K or more; with the broker's window at 224 messages a small threshold no longer stops it.
