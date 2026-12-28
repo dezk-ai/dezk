@@ -6,7 +6,7 @@ from . import _mb
 class TurnsAndCompactionMixin:
     """Domain mixin for auxiliary single calls, compaction, delegated turns, and respond loops."""
 
-    async def _summary(self, channel, grant, prompt, *, canceled):
+    async def _summary(self, channel, grant, prompt, *, canceled, turns_chars=None):
         """Host-only summary call with one retry on empty or short output for substantial input."""
         mb = _mb()
         from ..conversation_compaction import (MIN_SUMMARY_CHARS, SUBSTANTIAL_SUMMARY_INPUT_CHARS,
@@ -27,11 +27,14 @@ class TurnsAndCompactionMixin:
         if outcome != 'completed' or not chunks:
             raise mb.ProviderDenied('Host context summary unavailable.')
         cleaned = clean_compaction_summary(''.join(chunks))
-        if not cleaned or (len(cleaned) < MIN_SUMMARY_CHARS and len(prompt) >= SUBSTANTIAL_SUMMARY_INPUT_CHARS):
+        input_chars = len(prompt) if turns_chars is None else turns_chars
+        if not cleaned or (len(cleaned) < MIN_SUMMARY_CHARS and input_chars >= SUBSTANTIAL_SUMMARY_INPUT_CHARS):
             if canceled is not None and canceled.is_set():
                 raise mb.ProviderDenied('Local model cancellation.')
             kept = (getattr(self, 'last_diagnostic', None), getattr(self, 'last_failure', None))
             try:
+                # Distinct name salt for uuid5(UUID(grant['message']), name) in _single_call so the retry
+                # gets a fresh durable request ID (same pattern as host-ending-check-{round_number}).
                 retry_outcome, retry_chunks = await self._single_call(
                     channel, grant, 'host-context-summary-retry', reviewed, canceled=canceled)
             except (mb.ProviderDenied, OSError, TimeoutError):
@@ -289,7 +292,8 @@ class TurnsAndCompactionMixin:
                       percent=percent, today=mb.time.strftime('%Y-%m-%d', mb.time.gmtime(self.wall())),
                       focus=command.group(1) if command is not None else None)
         try:
-            raw_summary = (await self._summary(channel, grant, text, canceled=canceled)).strip()
+            turns_chars = sum(len(str(m.get('content') or '')) for m in folded_messages)
+            raw_summary = (await self._summary(channel, grant, text, canceled=canceled, turns_chars=turns_chars)).strip()
             candidate = raw_summary
             for max_q in (12, 6, 3, 1):
                 queries_block = assemble_user_queries_preamble(prior_queries, folded_messages, max_queries=max_q)

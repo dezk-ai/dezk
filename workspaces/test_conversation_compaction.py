@@ -157,6 +157,70 @@ class PlanTests(TestCase):
                 for profile in (AnthropicProfileV2(context_tokens=window), RemoteLlamaProfileV2(context_tokens=window)):
                     with self.subTest(window=window, pages=pages, profile=type(profile).__name__):
                         profile.request(context)
+        from .conversation_compaction import CLEAR_TARGET_PERCENT, KEPT_TOOL_RESULTS, over_threshold
+
+        def _tc(idx, name, content):
+            return [{'role': 'assistant', 'tool_calls': [{'id': f'c{idx}', 'type': 'function',
+                                                          'function': {'name': name, 'arguments': '{}'}}]},
+                    {'role': 'tool', 'tool_call_id': f'c{idx}', 'name': name, 'content': content}]
+
+        with self.subTest('kept_tool_results'):
+            self.assertEqual(CLEAR_TARGET_PERCENT, 80)
+            self.assertTrue({'workspace_notes', 'project_context', 'todo_list'} <= KEPT_TOOL_RESULTS)
+            msgs = [{'role': 'user', 'content': 'Task'}]
+            for i, n in enumerate(('workspace_notes', 'project_context', 'todo_list', 'terminal')):
+                msgs += _tc(i, n, f'{n}-' + 'x' * 5_000)
+            for i in range(4, 14):
+                msgs += _tc(i, 'terminal', 't' * 15_000)
+            cleared, count = cleared_tool_results('rules', msgs, context_tokens=32_768, percent=75)
+            self.assertGreater(count, 0)
+            for pos, n in ((2, 'workspace_notes-'), (4, 'project_context-'), (6, 'todo_list-')):
+                self.assertTrue(cleared[pos]['content'].startswith(n))
+            self.assertTrue(cleared[8]['content'].startswith('[Old tool output cleared'))
+            fitted, fit_count = fitted_tool_results(msgs, lambda m: len(json.dumps(m)) < 30_000)
+            self.assertGreater(fit_count, 0)
+            self.assertTrue(all(fitted[p]['content'].startswith(n)
+                                for p, n in ((2, 'workspace_notes-'), (4, 'project_context-'), (6, 'todo_list-'))))
+
+        with self.subTest('fitted_tool_results_preserves_condensed_web_and_clears_largest_first'):
+            web = [{'title': f'T{i}', 'url': f'https://example.com/{i}', 'description': 'D ' * 40} for i in range(10)]
+            inc = ([{'role': 'user', 'content': 'R'}]
+                   + _tc(1, 'web_search', untrusted_wrapped('web_search', json.dumps({'success': True, 'data': {'web': web}}) + ' ' * 6_000))
+                   + _tc(2, 'read_file', 'small-' + 'a' * 800) + _tc(3, 'read_file', 'huge-' + 'b' * 12_000)
+                   + _tc(4, 'terminal', 'last-' + 'z' * 1_000))
+            f_web, c_web = fitted_tool_results(inc, lambda m: len(json.dumps(m)) <= len(json.dumps(inc)) - 3_000)
+            self.assertEqual((c_web, '[Old web_search result condensed' in f_web[2]['content'], f_web[6]['content']),
+                             (1, True, inc[6]['content']))
+            f_inc, c_inc = fitted_tool_results(inc, lambda m: len(json.dumps(m)) <= 8_000)
+            self.assertEqual((c_inc, '[Old web_search result condensed' in f_inc[2]['content'], f_inc[4]['content'], f_inc[8]['content']),
+                             (2, True, inc[4]['content'], inc[8]['content']))
+            self.assertTrue(f_inc[6]['content'].startswith('[Old tool output cleared'))
+            # Pass 2 must not overwrite an already-condensed web result even when further fitting is needed.
+            f_keep, _ = fitted_tool_results(inc, lambda m: len(json.dumps(m)) <= 2_500)
+            self.assertIn('[Old web_search result condensed', f_keep[2]['content'])
+            self.assertNotIn('[Old tool output cleared', f_keep[2]['content'])
+
+        with self.subTest('fitted_tool_results_head_tail_cut'):
+            big = 'HEADER_START_' + ('x' * 30_000) + '_TRACEBACK_END_VALUE_ERROR'
+            nmsgs = [{'role': 'user', 'content': 'Run'}] + _tc(1, 'mcp_gitlab_list_commits', untrusted_wrapped('mcp_gitlab_list_commits', big))
+            fits_small = lambda m: request_tokens(m) <= 2_500
+            nf, nc = fitted_tool_results(nmsgs, fits_small)
+            self.assertEqual((nc, fits_small(nf), fitted_tool_results(nf, fits_small)), (1, True, (nf, 0)))
+            self.assertTrue(all(s in nf[-1]['content'] for s in ('HEADER_START_', '_TRACEBACK_END_VALUE_ERROR', CUT_TOOL_OUTPUT.split('{')[0])))
+            self.assertTrue(nf[-1]['content'].endswith('\n</untrusted_tool_result>'))
+
+        with self.subTest('plan_with_tools'):
+            self.assertEqual((over_threshold(24_576, 32_769, 75), over_threshold(0, 0, 75)), (True, True))
+            hist = [m for i in range(16) for m in ({'role': 'user', 'content': f'Q{i} ' + 'x' * 550},
+                                                  {'role': 'assistant', 'content': f'A{i} ' + 'y' * 550})] + [{'role': 'user', 'content': 'Last?'}]
+            self.assertEqual(plan('rules', hist, context_tokens=32_768, percent=20), 0)
+            med = [{'type': 'function', 'function': {'name': f't{i}', 'description': 'd' * 2_000}} for i in range(5)]
+            folded_med = plan('rules', hist, context_tokens=32_768, percent=20, tools=med)
+            self.assertGreater(folded_med, 0)
+            self.assertFalse(over_threshold(estimate_tokens({'instructions': 'rules', 'messages': hist[2 * folded_med:], 'tools': med}), 32_768, 20))
+            huge = [{'type': 'function', 'function': {'name': f't{i}', 'description': 'd' * 2_000}} for i in range(15)]
+            self.assertEqual(plan('rules', hist, context_tokens=32_768, percent=20, tools=huge), len(hist) // 2 - 1)
+            self.assertGreater(plan('rules', hist, context_tokens=32_768, percent=20, tools=huge, tail_tokens=0), 0)
 
     def test_prompt_is_fresh_or_an_update_and_bounds_its_input(self):
         turns = history(2)[:-1]
@@ -179,131 +243,24 @@ class PlanTests(TestCase):
         self.assertEqual([item['role'] for item in summary_messages('S')], ['user', 'assistant'])
         self.assertTrue(summary_messages('S')[0]['content'].startswith(MARKER))
         self._check_compaction_transcripts()
-        self._check_compaction_hygiene()
-
-    def _check_compaction_hygiene(self):
-        import asyncio
-        from .conversation_compaction import (
-            CLEAR_TARGET_PERCENT, CUT_TOOL_OUTPUT, KEPT_TOOL_RESULTS, MIN_SUMMARY_CHARS,
-            SUBSTANTIAL_SUMMARY_INPUT_CHARS, clean_compaction_summary, fitted_tool_results,
-            over_threshold, previous_summary, turns_text,
-        )
-        from .hermes_guidance import untrusted_wrapped
-        from .model_broker_parts.turns_and_compaction import TurnsAndCompactionMixin
-
-        def _tc(idx, name, content):
-            return [{'role': 'assistant', 'tool_calls': [{'id': f'c{idx}', 'type': 'function',
-                                                          'function': {'name': name, 'arguments': '{}'}}]},
-                    {'role': 'tool', 'tool_call_id': f'c{idx}', 'name': name, 'content': content}]
-
-        self.assertEqual(CLEAR_TARGET_PERCENT, 80)
-        self.assertTrue({'workspace_notes', 'project_context', 'todo_list'} <= KEPT_TOOL_RESULTS)
-        msgs = [{'role': 'user', 'content': 'Task'}]
-        for i, n in enumerate(('workspace_notes', 'project_context', 'todo_list', 'terminal')):
-            msgs += _tc(i, n, f'{n}-' + 'x' * 5_000)
-        for i in range(4, 14):
-            msgs += _tc(i, 'terminal', 't' * 15_000)
-        cleared, count = cleared_tool_results('rules', msgs, context_tokens=32_768, percent=75)
-        self.assertGreater(count, 0)
-        for pos, n in ((2, 'workspace_notes-'), (4, 'project_context-'), (6, 'todo_list-')):
-            self.assertTrue(cleared[pos]['content'].startswith(n))
-        self.assertTrue(cleared[8]['content'].startswith('[Old tool output cleared'))
-        fitted, fit_count = fitted_tool_results(msgs, lambda m: len(json.dumps(m)) < 30_000)
-        self.assertGreater(fit_count, 0)
-        self.assertTrue(all(fitted[p]['content'].startswith(n) for p, n in ((2, 'workspace_notes-'), (4, 'project_context-'), (6, 'todo_list-'))))
-
-        web = [{'title': f'T{i}', 'url': f'https://example.com/{i}', 'description': 'D ' * 40} for i in range(10)]
-        inc = ([{'role': 'user', 'content': 'R'}]
-               + _tc(1, 'web_search', untrusted_wrapped('web_search', json.dumps({'success': True, 'data': {'web': web}}) + ' ' * 6_000))
-               + _tc(2, 'read_file', 'small-' + 'a' * 800) + _tc(3, 'read_file', 'huge-' + 'b' * 12_000)
-               + _tc(4, 'terminal', 'last-' + 'z' * 1_000))
-        f_web, c_web = fitted_tool_results(inc, lambda m: len(json.dumps(m)) <= len(json.dumps(inc)) - 3_000)
-        self.assertEqual((c_web, '[Old web_search result condensed' in f_web[2]['content'], f_web[6]['content']), (1, True, inc[6]['content']))
-        f_inc, c_inc = fitted_tool_results(inc, lambda m: len(json.dumps(m)) <= 8_000)
-        self.assertEqual((c_inc, '[Old web_search result condensed' in f_inc[2]['content'], f_inc[4]['content'], f_inc[8]['content']),
-                         (2, True, inc[4]['content'], inc[8]['content']))
-        self.assertTrue(f_inc[6]['content'].startswith('[Old tool output cleared'))
-
-        big = 'HEADER_START_' + ('x' * 30_000) + '_TRACEBACK_END_VALUE_ERROR'
-        nmsgs = [{'role': 'user', 'content': 'Run'}] + _tc(1, 'mcp_gitlab_list_commits', untrusted_wrapped('mcp_gitlab_list_commits', big))
-        fits = lambda m: request_tokens(m) <= 2_500
-        nf, nc = fitted_tool_results(nmsgs, fits)
-        self.assertEqual((nc, fits(nf), fitted_tool_results(nf, fits)), (1, True, (nf, 0)))
-        self.assertTrue(all(s in nf[-1]['content'] for s in ('HEADER_START_', '_TRACEBACK_END_VALUE_ERROR', CUT_TOOL_OUTPUT.split('{')[0])))
-        self.assertTrue(nf[-1]['content'].endswith('\n</untrusted_tool_result>'))
-
-        turns = [m for i in range(40) for m in ({'role': 'user', 'content': f'U{i} ' + 'q' * 1_000},
-                                               {'role': 'assistant', 'content': f'A{i} ' + 'a' * 1_000})]
-        rendered_huge = prompt('p' * 40_000, turns, context_tokens=32_768, percent=75)
-        self.assertIn('[Earlier turns omitted', rendered_huge)
-        self.assertIn('U39 ', rendered_huge)  # floor preserves recent folded turns even with huge previous summary
-        self.assertEqual(turns_text(turns, -10), '[Earlier turns omitted: they were longer than one summary call takes.]')
-        for raw_hist, exp in ((summary_messages('Saved.'), 'Saved.'), ([{'role': 'user', 'content': MARKER + '\nLine'}], 'Line'),
-                              ([{'role': 'user', 'content': 'No'}], ''), ([], ''), ([{'role': 'user', 'content': 123}], '')):
-            self.assertEqual(previous_summary(raw_hist), exp)
-
-        cleaned = clean_compaction_summary('  <analysis>t<summary>x</summary></analysis>\n<summary>\n## Goal\n</summary>\ntrailing')
-        self.assertEqual(cleaned, '## Goal\ntrailing')
-        self.assertEqual(clean_compaction_summary('Intro <summary>q</summary> Outro'), 'Intro <\u200bsummary>q<\u200b/summary> Outro')
-        self.assertEqual((clean_compaction_summary(''), clean_compaction_summary(None)), ('', ''))
-
-        self.assertEqual((over_threshold(24_576, 32_769, 75), over_threshold(0, 0, 75)), (True, True))
-        hist = [m for i in range(16) for m in ({'role': 'user', 'content': f'Q{i} ' + 'x' * 550},
-                                              {'role': 'assistant', 'content': f'A{i} ' + 'y' * 550})] + [{'role': 'user', 'content': 'Last?'}]
-        self.assertEqual(plan('rules', hist, context_tokens=32_768, percent=20), 0)
-        med = [{'type': 'function', 'function': {'name': f't{i}', 'description': 'd' * 2_000}} for i in range(5)]
-        folded = plan('rules', hist, context_tokens=32_768, percent=20, tools=med)
-        self.assertGreater(folded, 0)
-        self.assertFalse(over_threshold(estimate_tokens({'instructions': 'rules', 'messages': hist[2 * folded:], 'tools': med}), 32_768, 20))
-        huge = [{'type': 'function', 'function': {'name': f't{i}', 'description': 'd' * 2_000}} for i in range(15)]
-        self.assertEqual(plan('rules', hist, context_tokens=32_768, percent=20, tools=huge), 0)
-        self.assertGreater(plan('rules', hist, context_tokens=32_768, percent=20, tools=huge, tail_tokens=0), 0)
-
-        long_summary = '## Goal\n' + ('Detailed preserved fact. ' * 30)
-        self.assertGreaterEqual(len(long_summary), MIN_SUMMARY_CHARS)
-        class DummyBroker(TurnsAndCompactionMixin):
-            def __init__(self, responses):
-                self.responses, self.calls, self.last_diagnostic, self.last_failure = list(responses), [], None, None
-            def agent_review(self, grant, raw): return {'context': raw, 'alignment': {}, 'statement_version': 1}
-            def check(self, channel, grant): return grant
-            async def _single_call(self, channel, grant, name, reviewed, *, canceled):
-                self.calls.append(name)
-                item = self.responses.pop(0)
-                if isinstance(item, Exception):
-                    self.last_diagnostic, self.last_failure = {'code': 'cost'}, {'reason': 'limit'}
-                    raise item
-                return item
-
-        big_prompt = 'x' * (SUBSTANTIAL_SUMMARY_INPUT_CHARS + 10)
-        b1 = DummyBroker([('completed', ['<analysis>t</analysis><summary>Short.</summary>']),
-                          ('completed', [f'<summary>{long_summary}</summary>'])])
-        self.assertEqual(asyncio.run(b1._summary('ch', {'run': 'r'}, big_prompt, canceled=None)), long_summary.strip())
-        self.assertEqual(b1.calls, ['host-context-summary', 'host-context-summary-retry'])
-        for exc in (ProviderDenied('refused'), OSError('reset'), TimeoutError('timed out')):
-            bf = DummyBroker([('completed', ['Short valid.']), exc])
-            self.assertEqual(asyncio.run(bf._summary('ch', {'run': 'r'}, big_prompt, canceled=None)), 'Short valid.')
-            self.assertEqual((bf.last_diagnostic, bf.last_failure), (None, None))
-        with self.assertRaises(ProviderDenied):
-            asyncio.run(DummyBroker([('completed', ['<analysis>x</analysis>']), ('completed', ['<analysis>y</analysis>'])])._summary('ch', {'run': 'r'}, 'short', canceled=None))
-        # Canceled before or during retry aborts instead of returning the short cleaned summary.
-        import threading
-        pre_cancel = threading.Event()
-        pre_cancel.set()
-        bc = DummyBroker([('completed', ['Short valid.']), ('completed', [long_summary])])
-        with self.assertRaisesRegex(ProviderDenied, 'cancellation'):
-            asyncio.run(bc._summary('ch', {'run': 'r'}, big_prompt, canceled=pre_cancel))
-        self.assertEqual(bc.calls, ['host-context-summary'])
-        mid_cancel = threading.Event()
-        bm = DummyBroker([('completed', ['Short valid.']), ('completed', [''])])
-        orig_single = bm._single_call
-        async def canceling_single(ch, g, name, rev, *, canceled):
-            res = await orig_single(ch, g, name, rev, canceled=canceled)
-            if name == 'host-context-summary-retry':
-                mid_cancel.set()
-            return res
-        bm._single_call = canceling_single
-        with self.assertRaisesRegex(ProviderDenied, 'cancellation'):
-            asyncio.run(bm._summary('ch', {'run': 'r'}, big_prompt, canceled=mid_cancel))
+        from .conversation_compaction import clean_compaction_summary, previous_summary, turns_text
+        with self.subTest('prompt_budget_and_previous_summary'):
+            turns = [m for i in range(40) for m in ({'role': 'user', 'content': f'U{i} ' + 'q' * 1_000},
+                                                   {'role': 'assistant', 'content': f'A{i} ' + 'a' * 1_000})]
+            rendered_huge = prompt('p' * 40_000, turns, context_tokens=32_768, percent=75)
+            self.assertIn('[Earlier turns omitted', rendered_huge)
+            self.assertIn('U39 ', rendered_huge)  # floor preserves recent folded turns even with huge previous summary
+            self.assertEqual(turns_text(turns, -10), '[Earlier turns omitted: they were longer than one summary call takes.]')
+            for raw_hist, exp in ((summary_messages('Saved.'), 'Saved.'), ([{'role': 'user', 'content': MARKER + '\nLine'}], 'Line'),
+                                  ([{'role': 'user', 'content': 'No'}], ''), ([], ''), ([{'role': 'user', 'content': 123}], '')):
+                self.assertEqual(previous_summary(raw_hist), exp)
+        with self.subTest('clean_compaction_summary'):
+            cleaned = clean_compaction_summary('  <analysis>t<summary>x</summary></analysis>\n<summary>\n## Goal\n</summary>\ntrailing')
+            self.assertEqual(cleaned, '## Goal\ntrailing')
+            quoted = clean_compaction_summary('<analysis>quoted </analysis> more notes</analysis>\n<summary>## Kept</summary>')
+            self.assertEqual(quoted, '## Kept')
+            self.assertEqual(clean_compaction_summary('Intro <summary>q</summary> Outro'), 'Intro <\u200bsummary>q<\u200b/summary> Outro')
+            self.assertEqual((clean_compaction_summary(''), clean_compaction_summary(None)), ('', ''))
 
     def _check_compaction_transcripts(self):
         from pathlib import Path
@@ -462,6 +419,21 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
             'trusted', self.request(tools=list(BRIDGE_DECLARATIONS)), deliver=self.deliver)
         self.assertEqual(terminal['outcome'], 'completed')
         self.assertIn('files.read', [tool['function']['name'] for tool in resumed_transport.calls[0][0]['context']['tools']])
+        with self.subTest('summary_retry_through_real_single_call'):
+            self.setUp()
+            retry_transport = BatchTransport([
+                completed(text_event('<analysis>only thinking</analysis>')),
+                completed(text_event('## Goal\nRecovered summary.')),
+                completed(text_event('Final answer.')),
+            ])
+            retry_broker = self.compacting(retry_transport)
+            retry_broker.turn('trusted')
+            retry_terminal = await retry_broker.respond_v2('trusted', self.request(), deliver=self.deliver)
+            self.assertEqual(retry_terminal['outcome'], 'completed')
+            self.assertEqual(len(retry_transport.calls), 3)
+            _, retry_body = retry_broker.note_session.writes[0][1], retry_broker.note_session.writes[0][2]
+            self.assertTrue(retry_body.startswith('## Goal\nRecovered summary.'))
+            self.assertNotEqual(retry_transport.calls[0][0]['context'], retry_transport.calls[2][0]['context'])
 
     async def test_a_failed_or_unstored_summary_keeps_the_history_and_answers(self):
         for writer, first in ((SummaryWriter(), completed(tool_event(str(uuid4())))),
@@ -518,3 +490,69 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
         self.assertEqual(len(bounded['prefix']['messages']), 2 * len(kept) + 3)
         self.assertTrue(bounded['prefix']['messages'][0]['content'].startswith(MARKER))
         self.assertLessEqual(len(json.dumps(bounded).encode()), MAX_FRAME_BYTES)
+        with self.subTest('summary_retry_short_fallback_and_cancellation'):
+            import threading
+            from .conversation_compaction import MIN_SUMMARY_CHARS, SUBSTANTIAL_SUMMARY_INPUT_CHARS
+            from .model_broker_parts.turns_and_compaction import TurnsAndCompactionMixin
+
+            long_summary = '## Goal\n' + ('Detailed preserved fact. ' * 30)
+            self.assertGreaterEqual(len(long_summary), MIN_SUMMARY_CHARS)
+
+            class DummyBroker(TurnsAndCompactionMixin):
+                def __init__(self, responses):
+                    self.responses, self.calls, self.last_diagnostic, self.last_failure = list(responses), [], None, None
+
+                def agent_review(self, grant, raw):
+                    return {'context': raw, 'alignment': {}, 'statement_version': 1}
+
+                def check(self, channel, grant):
+                    return grant
+
+                async def _single_call(self, channel, grant, name, reviewed, *, canceled):
+                    self.calls.append(name)
+                    item = self.responses.pop(0)
+                    if isinstance(item, Exception):
+                        self.last_diagnostic, self.last_failure = {'code': 'cost'}, {'reason': 'limit'}
+                        raise item
+                    return item
+
+            big_prompt = 'x' * (SUBSTANTIAL_SUMMARY_INPUT_CHARS + 10)
+            # Small folded turns do not trigger a retry even if the rendered prompt is large.
+            bs = DummyBroker([('completed', ['Short valid.']), ('completed', [long_summary])])
+            self.assertEqual(await bs._summary('ch', {'run': 'r'}, big_prompt, canceled=None, turns_chars=200), 'Short valid.')
+            self.assertEqual(bs.calls, ['host-context-summary'])
+            b1 = DummyBroker([('completed', ['<analysis>t</analysis><summary>Short.</summary>']),
+                              ('completed', [f'<summary>{long_summary}</summary>'])])
+            self.assertEqual(await b1._summary('ch', {'run': 'r'}, big_prompt, canceled=None,
+                                               turns_chars=SUBSTANTIAL_SUMMARY_INPUT_CHARS), long_summary.strip())
+            self.assertEqual(b1.calls, ['host-context-summary', 'host-context-summary-retry'])
+            for exc in (ProviderDenied('refused'), OSError('reset'), TimeoutError('timed out')):
+                bf = DummyBroker([('completed', ['Short valid.']), exc])
+                self.assertEqual(await bf._summary('ch', {'run': 'r'}, big_prompt, canceled=None,
+                                                   turns_chars=SUBSTANTIAL_SUMMARY_INPUT_CHARS), 'Short valid.')
+                self.assertEqual((bf.last_diagnostic, bf.last_failure), (None, None))
+            with self.assertRaises(ProviderDenied):
+                await DummyBroker([('completed', ['<analysis>x</analysis>']),
+                                   ('completed', ['<analysis>y</analysis>'])])._summary(
+                    'ch', {'run': 'r'}, 'short', canceled=None, turns_chars=5)
+            pre_cancel = threading.Event()
+            pre_cancel.set()
+            bc = DummyBroker([('completed', ['Short valid.']), ('completed', [long_summary])])
+            with self.assertRaisesRegex(ProviderDenied, 'cancellation'):
+                await bc._summary('ch', {'run': 'r'}, big_prompt, canceled=pre_cancel,
+                                  turns_chars=SUBSTANTIAL_SUMMARY_INPUT_CHARS)
+            self.assertEqual(bc.calls, ['host-context-summary'])
+            mid_cancel = threading.Event()
+            bm = DummyBroker([('completed', ['Short valid.']), ('completed', [''])])
+            orig_single = bm._single_call
+
+            async def canceling_single(ch, g, name, rev, *, canceled):
+                res = await orig_single(ch, g, name, rev, canceled=canceled)
+                if name == 'host-context-summary-retry':
+                    mid_cancel.set()
+                return res
+
+            bm._single_call = canceling_single
+            with self.assertRaisesRegex(ProviderDenied, 'cancellation'):
+                await bm._summary('ch', {'run': 'r'}, big_prompt, canceled=mid_cancel,
+                                  turns_chars=SUBSTANTIAL_SUMMARY_INPUT_CHARS)

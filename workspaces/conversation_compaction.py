@@ -318,6 +318,9 @@ MIN_SUMMARY_CHARS = 500
 SUBSTANTIAL_SUMMARY_INPUT_CHARS = 40_000
 
 _LEADING_ANALYSIS_RE = re.compile(r'^(?:\s*<analysis>.*?</analysis>\s*)+', re.IGNORECASE | re.DOTALL)
+_LEADING_ANALYSIS_OPEN_RE = re.compile(r'^\s*<analysis>', re.IGNORECASE)
+_ANALYSIS_CLOSE_RE = re.compile(r'</analysis>', re.IGNORECASE)
+_SUMMARY_OPEN_RE = re.compile(r'<summary>', re.IGNORECASE)
 _LEADING_SUMMARY_OPEN_RE = re.compile(r'^\s*<summary>', re.IGNORECASE)
 _SUMMARY_CLOSE_RE = re.compile(r'</summary>', re.IGNORECASE)
 _CONTROL_TAG_RE = re.compile(r'<(/?(?:summary|analysis))>', re.IGNORECASE)
@@ -327,7 +330,17 @@ def clean_compaction_summary(text: str) -> str:
     """Strip leading <analysis> blocks, unwrap a leading <summary> block (keeping trailing text), and neutralize echoed control tags."""
     if not isinstance(text, str):
         return ''
-    cleaned = _LEADING_ANALYSIS_RE.sub('', text, count=1)
+    cleaned = text
+    if _LEADING_ANALYSIS_OPEN_RE.match(cleaned) and (
+        summary_open := _SUMMARY_OPEN_RE.search(cleaned)
+    ):
+        closes = list(_ANALYSIS_CLOSE_RE.finditer(cleaned, 0, summary_open.start()))
+        if closes:
+            cleaned = cleaned[closes[-1].end():].lstrip()
+        else:
+            cleaned = _LEADING_ANALYSIS_RE.sub('', cleaned, count=1)
+    else:
+        cleaned = _LEADING_ANALYSIS_RE.sub('', cleaned, count=1)
     if (open_match := _LEADING_SUMMARY_OPEN_RE.match(cleaned)) and (
         closes := list(_SUMMARY_CLOSE_RE.finditer(cleaned, open_match.end()))
     ):
@@ -355,6 +368,7 @@ def fitted_tool_results(messages, fits):
     if not results or fits(fitted):
         return fitted, 0
     count = 0
+    condensed = set()
 
     def _apply(indices, condense):
         nonlocal count
@@ -363,10 +377,12 @@ def fitted_tool_results(messages, fits):
             name = message.get('name') or 'tool'
             if name in KEPT_TOOL_RESULTS or len(content) <= CLEAR_MIN_CHARACTERS or _is_placeholder(content):
                 continue
-            placeholder = ((condense and condensed_web_result(name, content))
-                           or CLEARED_TOOL_OUTPUT.format(name=name, size=len(_unwrapped(content))))
+            web_placeholder = condensed_web_result(name, content) if condense else None
+            placeholder = web_placeholder or CLEARED_TOOL_OUTPUT.format(name=name, size=len(_unwrapped(content)))
             if len(placeholder) < len(content):
                 fitted[index] = {**message, 'content': placeholder}
+                if web_placeholder and placeholder == web_placeholder:
+                    condensed.add(index)
                 count += 1
                 if fits(fitted):
                     return True
@@ -376,7 +392,7 @@ def fitted_tool_results(messages, fits):
     web = [i for i in older if fitted[i].get('name') in WEB_TOOLS]
     if _apply(web, True):
         return fitted, count
-    rest = sorted((i for i in older if fitted[i].get('name') not in KEPT_TOOL_RESULTS),
+    rest = sorted((i for i in older if i not in condensed and fitted[i].get('name') not in KEPT_TOOL_RESULTS),
                   key=lambda i: (-len(fitted[i]['content']), i))
     if _apply(rest, False):
         return fitted, count
@@ -466,13 +482,9 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
     if not force and len(messages) <= MESSAGE_LIMIT and not over_threshold(
             estimate_tokens(payload), context_tokens, percent):
         return 0
-    # Subtract tool schema overhead from the message threshold; skip non-forced, non-overflow compaction
-    # if tools alone fill the threshold so every turn does not re-compact and bust prompt cache.
+    # Subtract tool schema overhead from the message threshold so older turns still fold down to
+    # the minimum tail (kept = 1) when tools leave little or no tail budget.
     message_threshold = max(0, threshold - tool_tokens)
-    if (not force and tail_tokens is None and len(messages) <= MESSAGE_LIMIT
-            and (message_threshold <= 0
-                 or estimate_tokens(messages[-3:]) + estimate_tokens(instructions) + tool_tokens >= threshold)):
-        return 0
     # At most half the threshold (net of tool schemas), so the compacted history is under it again. Hermes's 10K
     # floor assumes a window of 64K or more; with the broker's window at 224 messages a small threshold no longer stops it.
     budget = min(_bounded(TAIL_TOKENS, message_threshold * 0.2), message_threshold // 2) if tail_tokens is None else tail_tokens
