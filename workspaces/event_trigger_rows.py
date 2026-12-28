@@ -56,11 +56,16 @@ class EventTriggerRows:
     @stored(readonly=True)
     def event_triggers_of(self, owner, agent):
         """The triggers of one agent of the owner, each with its latest delivery and the state of the job it made."""
-        owner, found = self._owner(owner), []
+        owner, last_keys, found = self._owner(owner), (
+            'received', 'state', 'joined', 'job_state', 'outcome', 'job_turn'), []
         for row in self.records.execute(ScheduleOperation.EVENT_TRIGGERS_OF_SELECT,
                                         (owner['tenant'], owner['subject'], agent)).fetchall():
-            last = self.records.execute(ScheduleOperation.EVENT_LAST_SELECT, (row['id'],)).fetchone()
-            found.append({**self._trigger_row(row), 'last': None if last is None else dict(last)})
+            data = dict(row)
+            last = None if data['last_state'] is None else {key: data['last_' + key] for key in last_keys}
+            for key in last_keys:
+                data.pop('last_' + key)
+            data['limits'] = json.loads(data['limits'])
+            found.append({**data, 'last': last})
         return found
 
     def _event_stop(self, trigger, outcome):
@@ -90,8 +95,9 @@ class EventTriggerRows:
 
     @stored()
     def event_trigger_resume(self, owner, trigger, conversation, *, session_digest, permission_revision, now):
-        """The member approves a paused trigger of their own again, from now. An authority that ended never stands
-        again, so the trigger gets a new one, which the publisher binds."""
+        """The member approves a paused trigger of their own again, from now. Stored content is encrypted under the
+        (tenant, subject) key, so resuming from another conversation keeps it readable. An authority that ended never
+        stands again, so the trigger gets a new one, which the publisher binds."""
         owner = self._owner(owner)
         with self.records.transaction():
             return self.records.execute(ScheduleOperation.EVENT_TRIGGER_RESUME_UPDATE, (

@@ -210,6 +210,10 @@ export function mountChatPanels(ctx: ChatContext) {
     },
   });
   let eventsShown: EventTrigger[] | null = null;
+  const isAssistant = () => {
+    const bot = currentBotId(state.machine);
+    return !!bot && state.knownBots.some(item => item.id === bot && !!item.kind);
+  };
   let jobRead = 0;
   let jobsVisible = false;
   let jobTimer: number | undefined;
@@ -231,11 +235,16 @@ export function mountChatPanels(ctx: ChatContext) {
       eventsView?.update(owner || '', null);
     }
     if (!owner) return;
+    const assistant = isAssistant();
+    if (assistant) {
+      eventsShown = null;
+      eventsView?.update(owner, null);
+    }
     // A read that failed keeps what the last read of that part showed, and is tried again below.
     const [items, goal, triggers] = await Promise.all([
       ctx.transport.request('jobs', {conversation: owner}).catch(() => jobsShown.items),
       ctx.transport.request('goal', {conversation: owner}).catch(() => jobsShown.goal),
-      eventsView ? ctx.transport.request('event_triggers', {conversation: owner}).catch(() => null) : null]);
+      eventsView && !assistant ? ctx.transport.request('event_triggers', {conversation: owner}).catch(() => null) : null]);
     if (!isEpochActive(state.machine, attempt) || serial !== jobRead) return;
     lastJobsReadAt = Date.now();
     jobsShown = {owner, items: Array.isArray(items) ? items as Job[] : jobsShown.items, goal: isGoal(goal) ? goal : null};
@@ -246,10 +255,12 @@ export function mountChatPanels(ctx: ChatContext) {
       ? [{question: job.question, until: job.waits_until, task: jobLabel(job)}] : []));
     // The chat shows the question also when the section is hidden, so a job that has just asked is read again until it waits.
     const asks = jobsShown.items.some(job => job.asks);
-    if (Array.isArray(triggers)) eventsShown = triggers as EventTrigger[];
+    if (assistant || isAssistant()) eventsShown = null;
+    else if (Array.isArray(triggers)) eventsShown = triggers as EventTrigger[];
     eventsView?.update(owner, eventsShown);
     const jobsShownEl = () => Boolean(jobsRoot && !jobsRoot.hidden && jobsRoot.style.display !== 'none');
-    const wait = jobsShown.items.some(unended) ? JOBS_READ_MS : JOBS_IDLE_READ_MS;
+    const wait = jobsShown.items.some(unended) || eventsShown?.some(t => t.state === 'active' && !t.ready)
+      ? JOBS_READ_MS : JOBS_IDLE_READ_MS;
     const again = () => {
       // A hidden section is read again when it comes into view.
       jobTimer = undefined;
@@ -366,5 +377,13 @@ export function mountChatPanels(ctx: ChatContext) {
     return acceptPage(data, active, attempt);
   }
 
-  return {view, routinesView, jobsView, refreshSchedules, refreshJobs, followJobs, acceptPage, readHistory};
+  const eventsHandle = eventsView ? {
+    changed() {
+      if (isAssistant()) {
+        eventsShown = null;
+        eventsView.update(state.conversation || '', null);
+      }
+    },
+  } : null;
+  return {view, routinesView, jobsView, eventsView: eventsHandle, refreshSchedules, refreshJobs, followJobs, acceptPage, readHistory};
 }
