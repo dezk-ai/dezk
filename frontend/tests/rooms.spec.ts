@@ -706,7 +706,17 @@ test('a plain question in a room is flagged before it is posted, and the chosen 
   await openRoom(page);
   const composer = page.locator('#room-composer');
   await expect(composer.getByRole('button', {name: 'Ask agents (0)'})).toContainText('Room only');
+  // A room post carries no files, so a paste that does not fit is refused, not cut.
+  await page.evaluate(() => {
+    const source = document.body.appendChild(document.createElement('textarea'));
+    source.value = 'x'.repeat(8001); source.select(); document.execCommand('copy'); source.remove();
+  });
+  await composer.getByLabel('Message to TEST').focus();
+  await page.keyboard.press('ControlOrMeta+V');
+  await expect(composer.getByRole('alert')).toHaveText('The pasted text is too long for a room post. Nothing was pasted.');
+  await expect(composer.getByLabel('Message to TEST')).toHaveValue('');
   await composer.getByLabel('Message to TEST').fill('What is open in GitLab?');
+  await expect(composer.getByRole('alert')).toHaveCount(0);
   await composer.getByRole('button', {name: 'Ask agents (0)'}).click();
   await page.locator('#room-ask-list').getByRole('checkbox', {name: 'Assistant (yours)'}).click();
   await expect(composer).toHaveClass(/asking/);

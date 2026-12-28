@@ -4,9 +4,12 @@ import {useAccents} from '../bot-accents';
 import {BotIcon} from '../bot-icon';
 import {MicButton, focusAfterDictation, voiceMode} from '../dictation';
 import {slotText} from '../slots';
+import {pasteFits} from '../text';
 import {ASKED_PER_POST, headerParts, type Post, type Room, type ThreadBot} from './types';
 
 const NO_FILES: File[] = [];
+// Bytes of UTF-8 in one post, as the host counts them (POST_LIMIT in workspaces/room_store.py).
+const POST_LIMIT = 8000;
 
 export type RoomComposerHandle = {
   setDraft: (value: string) => void;
@@ -60,9 +63,10 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
   }, []);
 
   const [draftEpoch, setDraftEpoch] = useState(0);
+  const [pasteError, setPasteError] = useState('');
   useEffect(() => {
     draftRef.current = '';
-    setText('');
+    setText(''); setPasteError('');
     setDraftEpoch(n => n + 1);
   }, [room.id]);
   useImperativeHandle(ref, () => ({
@@ -215,7 +219,13 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
       <div ref={controlsRef} className="promptbar-controls">
         <div className="composer-field promptbar-field">
           <label htmlFor="room-text" className="visually-hidden">Message to {room.name}</label>
-          <textarea ref={inputRef} id="room-text" rows={1} maxLength={8000} value={text} onChange={e => change(e.target.value)}
+          <textarea ref={inputRef} id="room-text" rows={1} maxLength={POST_LIMIT} value={text} onChange={e => { setPasteError(''); change(e.target.value); }}
+            onPaste={e => {
+              // A room post carries no files, so a text that does not fit is refused, not cut.
+              if (pasteFits(e.currentTarget, e.clipboardData.getData('text/plain'), POST_LIMIT)) { setPasteError(''); return; }
+              e.preventDefault();
+              setPasteError('The pasted text is too long for a room post. Nothing was pasted.');
+            }}
             placeholder={placeholder} disabled={!token}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submitDraft(); } }}/>
         </div>
@@ -242,7 +252,7 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
           </button>
         </span>
       </div>
-      {error && <p className="error room-composer-error" role="alert">{error}</p>}
+      {(pasteError || error) && <p className="error room-composer-error" role="alert">{pasteError || error}</p>}
     </form>
     {bots.length > 0 && checklist && <div ref={menuRef} id="room-ask-list" className="promptbar-model-menu room-agent-menu"
       role="group" aria-label={`Ask agents · up to ${limit}`}

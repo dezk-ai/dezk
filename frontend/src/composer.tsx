@@ -13,6 +13,7 @@ import {MicButton, clearDictationNotice, focusAfterDictation, playVoiceSendCue, 
 import {hasModelLogo} from './model-logo';
 import {Badge, badgeText, CostTier, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, useCurrentModelPicker} from './model-pill';
 import {extensionText} from './slots';
+import {pasteFits, textBytes} from './text';
 import {showToast} from './toast';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
@@ -22,6 +23,8 @@ type Actions = {submit: (text: string, files?: File[], spoken?: boolean) => Prom
 /* The state of the open conversation's running turn, or null. While it runs, Stop takes the place of Send. */
 export type RunningTurn = 'queued' | 'admitted' | 'canceling' | null;
 const FILE_LIMIT = 64 * 1024 * 1024, FILES_PER_MESSAGE = 8;
+// Bytes of UTF-8, as the host counts them.
+const TEXT_LIMIT = 16384;
 // The suggestion text of a command; a skill row may truncate it, so its title keeps it whole.
 const summaryText = (spec: CommandSpec) => spec.summary + (spec.aliases ? ` Also /${spec.aliases.join(', /')}.` : '');
 /** An external file-drop listener that an extension registers once when its module loads; the composer attaches it while
@@ -200,6 +203,16 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     return new File([file], `Pasted image ${stamp}${index ? ` (${index + 1})` : ''}.${extension}`, {type: file.type});
   }
   const accepting = !disabled && !offline;
+  // A text that does not fit in the message becomes a text file, so that the field never cuts it.
+  function attachPastedText(text: string, others: File[]) {
+    const name = 'Pasted text ' + new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-');
+    const same = current.current.filter(file => file.name.startsWith(name)).length;
+    const file = new File([text], name + (same ? ` (${same + 1})` : '') + '.txt', {type: 'text/plain'});
+    if (accepting) attach([file, ...others]);
+    setNotice(current.current.includes(file)
+      ? {text: 'The pasted text is too long for a message, so it is attached as a text file.', tone: 'info'}
+      : {text: 'The pasted text is too long for a message, and a file cannot be attached now. Nothing was pasted.', tone: 'refused'});
+  }
   // Files dropped anywhere over the chat column attach to this message.
   useEffect(() => {
     if (!accepting) { setDropping(false); return; }
@@ -332,13 +345,14 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   // `typed` is the field text that the sent text came from: a // escape sends one slash less.
   async function submit(value = draft.current, typed = value, spoken = false, overrideFiles?: File[]): Promise<boolean> {
     if (disabled || offline || pending.current || !value.trim()) return false;
-    if (new TextEncoder().encode(value).length > 16384) { actions.error('Use at most 16 KiB of text.'); return false; }
+    if (textBytes(value) > TEXT_LIMIT) { actions.error('Use at most 16 KiB of text.'); return false; }
     pending.current = true; setBusy(true);
     const attached = overrideFiles ?? files;
     try {
       const sent = await actions.submit(value, attached, spoken);
       if (sent && voiceMode()) playVoiceSendCue();
-      if (sent && !overrideFiles && draft.current === typed) { change(''); setFiles([]); }
+      // A file attached while the message was on its way was not sent with it.
+      if (sent && !overrideFiles && draft.current === typed) { change(''); setFiles(kept => kept.filter(file => !attached.includes(file))); }
       // ADR 0178: a message typed while viewing the past went to now; the page returns to live.
       if (sent && getMoment() !== null) setMoment(null);
       return sent;
@@ -562,17 +576,23 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         <div className="composer-field promptbar-field">
           <p id="chat-command-status" className="visually-hidden" role="status" aria-live="polite">{(notice && !(notice.tone === 'success' && listOpen) ? notice.text : '') || (listOpen ? `${matches.length} ${matches.length === 1 ? 'command matches' : 'commands match'}. Use the arrow keys to choose.` : '')}</p>
           <label htmlFor="chat-text" className="visually-hidden">Message</label>
-          <textarea ref={input} id="chat-text" rows={1} maxLength={16384} placeholder={dropping ? 'Drop files to attach' : isVoiceListening ? 'listening...' : 'Message your agent'} disabled={disabled} value={text}
+          <textarea ref={input} id="chat-text" rows={1} maxLength={TEXT_LIMIT} placeholder={dropping ? 'Drop files to attach' : isVoiceListening ? 'listening...' : 'Message your agent'} disabled={disabled} value={text}
             // ADR 0202: a multi-line field keeps the textbox role; the list is announced through these and the status.
             aria-autocomplete="list" aria-controls={listOpen ? 'chat-commands' : undefined}
             aria-activedescendant={highlighted ? 'chat-command-' + highlighted.name : undefined} aria-describedby="chat-command-status"
             onChange={e => {stopReading(); clearDictationNotice(); if (whole.current || replaced(draft.current, e.target.value)) dictated.current = false; whole.current = false; change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
               if (accepting && e.target.value.trim()) actions.warmup?.();}}
             onPaste={e => {
-              // Files on the clipboard attach; any text on it still pastes as text.
+              // Files on the clipboard attach; any text on it still pastes as text, while it fits.
               const pastedFiles = Array.from(e.clipboardData?.files ?? []);
+              const pastedText = e.clipboardData?.getData('text/plain') ?? '';
+              if (pastedText && !pasteFits(e.currentTarget, pastedText, TEXT_LIMIT)) {
+                e.preventDefault();
+                attachPastedText(pastedText, pastedFiles.map(pasted));
+                return;
+              }
               if (!pastedFiles.length || !accepting) return;
-              if (!e.clipboardData.getData('text/plain')) e.preventDefault();
+              if (!pastedText) e.preventDefault();
               attach(pastedFiles.map(pasted));
             }}
             onKeyDown={e => {
