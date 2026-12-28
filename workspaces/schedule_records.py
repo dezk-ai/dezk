@@ -108,7 +108,7 @@ class ScheduleOperation(Enum):
     # A resume names a new authority, because one that ended never stands again.
     AGENT_GOAL_RESUME_UPDATE = (
         "UPDATE agent_goals SET state='active',reason=NULL,idle=0,limits=%s,next_run=%s,authority=%s,"
-        'authority_digest=NULL WHERE id=%s AND tenant=%s AND subject=%s AND state=%s AND runs=%s AND spent_micros=%s')
+        'authority_digest=NULL,waiting_since=NULL WHERE id=%s AND tenant=%s AND subject=%s AND state=%s AND runs=%s AND spent_micros=%s')
     AGENT_GOAL_CLEAR_UPDATE = (
         "UPDATE agent_goals SET state='cleared',reason='cleared-by-member',next_run=NULL,ended=%s "
         'WHERE id=%s AND tenant=%s AND subject=%s AND ended IS NULL')
@@ -124,8 +124,8 @@ class ScheduleOperation(Enum):
         "AND state='proposed'")
     # The end of one run is counted once: the run and the state that the decision read must still stand.
     AGENT_GOAL_SETTLE_UPDATE = (
-        'UPDATE agent_goals SET settled=true,state=%s,reason=%s,idle=%s,spent_micros=%s,next_run=%s,ended=%s '
-        'WHERE id=%s AND job=%s AND NOT settled AND state=%s')
+        'UPDATE agent_goals SET settled=true,state=%s,reason=%s,idle=%s,spent_micros=%s,next_run=%s,runs=%s,'
+        'waiting_since=%s,ended=%s WHERE id=%s AND job=%s AND NOT settled AND state=%s')
     AGENT_GOAL_REPORT_UPDATE = (
         "UPDATE agent_jobs SET report='pending' WHERE id=%s AND ended IS NOT NULL AND report IS NULL")
     AGENT_GOAL_END_UPDATE = (
