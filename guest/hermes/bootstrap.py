@@ -111,21 +111,24 @@ def clear_provider_environment():
         "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
         "http_proxy", "https_proxy", "all_proxy", "no_proxy",
         "GOOGLE_APPLICATION_CREDENTIALS", "AWS_PROFILE", "AWS_DEFAULT_PROFILE",
+        "AWS_ACCESS_KEY_ID", "DATABASE_URL", "REDIS_URL", "GITHUB_PAT",
         # The bundled plugin tree and security-guidance's switches stay as pinned.
         "HERMES_BUNDLED_PLUGINS", "SECURITY_GUIDANCE_BLOCK", "SECURITY_GUIDANCE_DISABLE",
         # ADR 0080 amendment 2026-10-24: Hermes web backend addresses; their keys end in _KEY or _TOKEN.
         "SEARXNG_URL", "FIRECRAWL_API_URL", "FIRECRAWL_GATEWAY_URL", "TAVILY_BASE_URL", "PERPLEXITY_BASE_URL",
         "TOOL_GATEWAY_DOMAIN", "TOOL_GATEWAY_SCHEME", "TOOL_GATEWAY_URL", "CONNECTOR_GATEWAY_URL",
     }
-    suffixes = ("_API_KEY", "_TOKEN", "_SECRET", "_KEY")
-    for name in tuple(os.environ):
-        if name in exact or name.endswith(suffixes):
-            os.environ.pop(name, None)
-    os.environ["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
-    # No plugin discovery: user, project and package plugins are all writable by the workspace.
-    os.environ["HERMES_SAFE_MODE"] = "1"
-    os.environ["TERMINAL_ENV"] = "local"
-    os.environ["TERMINAL_CWD"] = WORKSPACE_HOME
+    suffixes = ("_API_KEY", "_TOKEN", "_SECRET", "_KEY",
+                "_PASSWORD", "_PASSWD", "_CREDENTIAL", "_CREDENTIALS", "_AUTH", "_DSN")
+    with turn_scope.SURFACE:
+        for name in tuple(os.environ):
+            if name in exact or name.endswith(suffixes) or name.startswith("PRIVATE_KEY_"):
+                os.environ.pop(name, None)
+        os.environ["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
+        # No plugin discovery: user, project and package plugins are all writable by the workspace.
+        os.environ["HERMES_SAFE_MODE"] = "1"
+        os.environ["TERMINAL_ENV"] = "local"
+        os.environ["TERMINAL_CWD"] = WORKSPACE_HOME
 
 
 # The frozen configuration of the process, for a read that runs with no turn (ADR 0300 decision 5).
@@ -149,51 +152,52 @@ def install_upstream_seams(base_url, deferred_tools=(), bot_memory=None):
     ADR 0300: the seams are installed once for the process and read the turn from its scope,
     because one tool runner serves several turns. The first call fixes the configuration for
     a read with no turn; each call returns the configuration of its own arguments."""
-    clear_provider_environment()
-    frozen = turn_config(base_url, deferred_tools, bot_memory)
-    if 'config' in _PROCESS:
+    with turn_scope.SURFACE:
+        clear_provider_environment()
+        frozen = turn_config(base_url, deferred_tools, bot_memory)
+        if 'config' in _PROCESS:
+            activate_durable_packages()
+            return frozen
+        from hermes_cli import config as config_module
+        from hermes_cli import env_loader
+        pin_ambient_local_tools()
+
+        def load_config():
+            return copy.deepcopy(_current_config())
+
+        def load_config_readonly():
+            return _current_config()
+
+        def no_dotenv(*_args, **_kwargs):
+            return []
+
+        config_module.load_config = load_config
+        config_module.load_config_readonly = load_config_readonly
+        config_module.read_raw_config = load_config
+        config_module.read_raw_config_readonly = load_config_readonly
+        config_module.read_user_config_raw = lambda *_args, **_kwargs: {}
+        env_loader.load_hermes_dotenv = no_dotenv
+        from .clarification import install_clarification_tool
+        from .file_undo import install_file_undo_tool
+        from .planning import install_planning_tool
+        from .project_context import install_project_context_tool
+        from .security_guidance import install_security_guidance
+        from .skills import install_skills_tools
+        from .workspace_notes import install_memory_paths, install_workspace_notes_tool
+        install_clarification_tool()
+        install_file_undo_tool()
+        install_planning_tool()
+        install_project_context_tool()
+        install_security_guidance()
+        install_skills_tools()
+        install_workspace_notes_tool()
+        install_memory_paths()
+        install_programmatic_read_tool()
+        close_kernel_stdin()
+        hide_kernel_rpc_token()
         activate_durable_packages()
+        _PROCESS['config'] = frozen
         return frozen
-    from hermes_cli import config as config_module
-    from hermes_cli import env_loader
-    pin_ambient_local_tools()
-    _PROCESS['config'] = frozen
-
-    def load_config():
-        return copy.deepcopy(_current_config())
-
-    def load_config_readonly():
-        return _current_config()
-
-    def no_dotenv(*_args, **_kwargs):
-        return []
-
-    config_module.load_config = load_config
-    config_module.load_config_readonly = load_config_readonly
-    config_module.read_raw_config = load_config
-    config_module.read_raw_config_readonly = load_config_readonly
-    config_module.read_user_config_raw = lambda *_args, **_kwargs: {}
-    env_loader.load_hermes_dotenv = no_dotenv
-    from .clarification import install_clarification_tool
-    from .file_undo import install_file_undo_tool
-    from .planning import install_planning_tool
-    from .project_context import install_project_context_tool
-    from .security_guidance import install_security_guidance
-    from .skills import install_skills_tools
-    from .workspace_notes import install_memory_paths, install_workspace_notes_tool
-    install_clarification_tool()
-    install_file_undo_tool()
-    install_planning_tool()
-    install_project_context_tool()
-    install_security_guidance()
-    install_skills_tools()
-    install_workspace_notes_tool()
-    install_memory_paths()
-    install_programmatic_read_tool()
-    close_kernel_stdin()
-    hide_kernel_rpc_token()
-    activate_durable_packages()
-    return frozen
 
 
 # The session kernel reads its requests from fd 0, and a cell runs in the

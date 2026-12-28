@@ -109,3 +109,51 @@ class HermesRuntimeSeamGateTests(SimpleTestCase):
             with self.assertRaisesRegex(ValueError, 'seams changed'):
                 hermes_runtime.prepare('/source', '/wheels', '/output', '/metadata')
             wheels.assert_not_called()
+
+        import os
+        import threading
+        from types import SimpleNamespace
+        from guest.hermes import bootstrap, turn_scope
+
+        with self.subTest('clear_provider_environment_strips_expanded_secret_patterns'):
+            stripped = ('AWS_ACCESS_KEY_ID', 'DATABASE_URL', 'REDIS_URL', 'GITHUB_PAT', 'DB_PASSWORD',
+                        'USER_PASSWD', 'SERVICE_CREDENTIAL', 'CLOUD_CREDENTIALS', 'API_AUTH', 'APP_DSN',
+                        'PRIVATE_KEY_ED25519')
+            with mock.patch.dict(os.environ, {**{k: 'x' for k in stripped}, 'KEEP_ME': 'safe'}, clear=True):
+                bootstrap.clear_provider_environment()
+                self.assertEqual([k for k in stripped if k in os.environ], [])
+                self.assertEqual(os.environ['KEEP_ME'], 'safe')
+
+        with self.subTest('install_upstream_seams_reenters_rlock_and_restrips'):
+            cfg, env_loader = SimpleNamespace(), SimpleNamespace()
+            noop = lambda: None
+            mods = {
+                'hermes_cli': SimpleNamespace(config=cfg, env_loader=env_loader),
+                'hermes_cli.config': cfg, 'hermes_cli.env_loader': env_loader,
+                'guest.hermes.clarification': SimpleNamespace(install_clarification_tool=noop),
+                'guest.hermes.file_undo': SimpleNamespace(install_file_undo_tool=noop),
+                'guest.hermes.planning': SimpleNamespace(install_planning_tool=noop),
+                'guest.hermes.project_context': SimpleNamespace(install_project_context_tool=noop),
+                'guest.hermes.security_guidance': SimpleNamespace(install_security_guidance=noop),
+                'guest.hermes.skills': SimpleNamespace(install_skills_tools=noop),
+                'guest.hermes.workspace_notes': SimpleNamespace(install_memory_paths=noop, install_workspace_notes_tool=noop),
+            }
+            with (mock.patch.dict(bootstrap._PROCESS, {}, clear=True), mock.patch.dict('sys.modules', mods),
+                  mock.patch.object(turn_scope, 'SURFACE', threading.RLock()),
+                  mock.patch.object(bootstrap, 'turn_config', side_effect=[{'n': 1}, {'n': 2}]),
+                  mock.patch.object(bootstrap, 'pin_ambient_local_tools') as pin,
+                  mock.patch.object(bootstrap, 'install_programmatic_read_tool'),
+                  mock.patch.object(bootstrap, 'close_kernel_stdin'),
+                  mock.patch.object(bootstrap, 'hide_kernel_rpc_token'),
+                  mock.patch.object(bootstrap, 'activate_durable_packages'),
+                  mock.patch.object(bootstrap, 'clear_provider_environment',
+                                    wraps=bootstrap.clear_provider_environment) as clr):
+                with mock.patch.dict(os.environ, {'DB_PASSWORD': 'first', 'KEEP_ME': 'safe'}, clear=True):
+                    self.assertEqual(bootstrap.install_upstream_seams('http://127.0.0.1:1/v1'), {'n': 1})
+                    self.assertNotIn('DB_PASSWORD', os.environ)
+                    self.assertEqual(bootstrap._PROCESS.get('config'), {'n': 1})
+                    os.environ['REDIS_URL'] = 'redis://secret'
+                    self.assertEqual(bootstrap.install_upstream_seams('http://127.0.0.1:1/v1'), {'n': 2})
+                    self.assertNotIn('REDIS_URL', os.environ)
+                    self.assertEqual(os.environ['KEEP_ME'], 'safe')
+                self.assertEqual((clr.call_count, pin.call_count), (2, 1))
