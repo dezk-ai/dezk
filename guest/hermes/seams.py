@@ -36,7 +36,7 @@ NAMES = {
     "gateway.session_context": ("scoped_current_session_id",),
     # ADR 0300: a turn close stops the kernels of its own tasks only.
     "tools.code_kernel": ("KERNEL_RUNNER_SOURCE", "shutdown_kernels_for_owner"),
-    "tools.interrupt": ("set_interrupt",),
+    "tools.interrupt": ("is_interrupted", "set_interrupt"),
     "tools.process_registry": ("process_registry",),
     "tools.terminal_tool_lifecycle": ("cleanup_vm", "get_active_env"),
     "tools.tool_result_storage": ("maybe_persist_tool_result",),
