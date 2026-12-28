@@ -22,7 +22,7 @@ async function listed(url: string | undefined) {
   if (!response.ok) throw new Error();
   return response.text();
 }
-const ELSEWHERE = 'Your agent asked for this outside this chat, such as in a background job.';
+const ELSEWHERE = 'Your agent asked for this outside this chat, in a background job or another conversation.';
 const NO_APPROVALS: {done: ReactNode; waiting: ReactNode} = {done: null, waiting: null};
 
 export function useApprovals(conversation: string, botNames: Record<string, string> = {}, offline = false, botName: string | null = null) {

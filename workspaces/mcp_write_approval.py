@@ -292,7 +292,8 @@ class MCPWriteApprovals:
 
     def alert_rows(self, tenant, after, open_rows):
         """The write approval alerts of one company for the notifier: its requests past a cursor that wait for their
-        member, and those of ``open_rows`` that no longer wait. A row names the member and the conversation, never
+        member, and those of ``open_rows`` that no longer wait. A row names the member, the conversation and, while it
+        waits, the end of the wait, never
         the connector, the tool or an argument. A request past the cursor that ended is left out, except an
         unattended one that expired: its member is still told. None starts at the newest row."""
         now = self.wall()
@@ -308,6 +309,7 @@ class MCPWriteApprovals:
                        'expired' if row['state'] in ('waiting', 'expired') and row['decision'] is None else 'decided')
             return {'id': row['id'], 'subject': json.loads(row['owner'])['subject'], 'outcome': outcome,
                     'conversation': invocation.get('conversation'),
+                    **({'expires_at': row['expires_at']} if outcome == 'waiting' else {}),
                     **({'unattended': True} if invocation.get('unattended') is True else {})}
         fresh = [row for row in map(shown, scanned) if row['id'] not in open_rows and (
             row['outcome'] == 'waiting' or row['outcome'] == 'expired' and 'unattended' in row)]

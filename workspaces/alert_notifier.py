@@ -430,8 +430,11 @@ class AlertNotifier:
         if alert_markdown is not None:
             from .desktop_alert_tools import alert_markdown as checked_markdown
             alert_markdown = checked_markdown(alert_markdown)
+        # The time of a waiting request is when it began to wait, so its push ends with it also after a late read.
+        created = (min(self.clock(), item['expires_at'] - APPROVAL_SECONDS)
+                   if kind == 'write-approval' and 'expires_at' in item else self.clock())
         inserted = db.insert_event((event, source, item['id'], item['tenant'], item['subject'], kind,
-                                    item.get('conversation'), self.clock(), alert_message, alert_markdown,
+                                    item.get('conversation'), created, alert_message, alert_markdown,
                                     severity_for(kind, item.get('severity'), self.added_kinds),
                                     _identifier(item['routine']) if kind == 'routine-paused' else None, grant))
         if not inserted:
@@ -542,6 +545,8 @@ def connector_source(call, tenant, provider, source, kinds=AlertNotifier.source_
                    'conversation': None if source == 'reconnects' else item.get('conversation')}
             if source == APPROVALS:
                 row['unattended'] = item.get('unattended') is True
+                if 'expires_at' in item:
+                    row['expires_at'] = item['expires_at']
                 if item['outcome'] != 'waiting':
                     row['kind'] = ('write-approval-expired' if item['outcome'] == 'expired' and row['unattended']
                                    else 'write-approval-ended')

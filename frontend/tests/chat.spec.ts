@@ -1523,7 +1523,7 @@ test('an MCP tool write shows its connector, tool and exact arguments and sends 
   const job = page.locator('#write-approvals .approval-card');
   await expect(job).toHaveCount(1, {timeout: 7000});
   await expect(job).toHaveAttribute('data-approval', 'job-waits');
-  await expect(job).toContainText('Your agent asked for this outside this chat, such as in a background job.');
+  await expect(job).toContainText('Your agent asked for this outside this chat, in a background job or another conversation.');
   await expect(page.locator('#chat-history .approval-card')).toHaveCount(1);
   await job.getByRole('button', {name: 'Deny', exact: true}).click();
   await expect.poll(() => decision).toEqual({nonce: 'job-waits', revision: 1, approved: false});

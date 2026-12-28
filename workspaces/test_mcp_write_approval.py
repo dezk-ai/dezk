@@ -258,7 +258,8 @@ class MCPWriteApprovalContract:
         # The alert notifier learns of each waiting request once, with no connector, tool or argument.
         first = self.approvals.row(self.request_id)['id']
         waiting = lambda row, **fields: {'id': row, 'subject': self.owner['subject'], 'outcome': 'waiting',
-                                         'conversation': self.invocation['conversation'], **fields}
+                                         'conversation': self.invocation['conversation'],
+                                         'expires_at': self.clock.now + APPROVAL_SECONDS, **fields}
         self.assertEqual(before['rows'], [])
         self.assertEqual(self.approvals.alert_rows(tenant, before['latest'], []), {'latest': first, 'rows': [waiting(first)]})
         self.assertEqual(self.approvals.alert_rows(tenant, first, [first]), {'latest': first, 'rows': []})

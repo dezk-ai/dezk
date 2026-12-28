@@ -470,12 +470,13 @@ class ConnectorAlertSourceTests(_AlertNotifierFixture, TestCase):
         asked.clear()
         self.assertEqual((self.notifier.ingest(set()), asked), (0, []))
         # Undecided, the push goes out: content-free, urgent, and only for as long as the request can still wait.
-        requests[2] = {'outcome': 'waiting'}
+        # The notifier read this one 40 seconds late.
+        requests[2] = {'outcome': 'waiting', 'expires_at': self.clock.now + APPROVAL_SECONDS - 40}
         self.notifier.ingest({source})
         self.clock.now += ATTENDED_PUSH_SECONDS
         (payload, ttl, urgency), = delivered()
         self.assertEqual((set(payload), payload['kind'], ttl, urgency),
-                         ({'v', 'event', 'kind'}, 'write-approval', str(APPROVAL_SECONDS - ATTENDED_PUSH_SECONDS), 'high'))
+                         ({'v', 'event', 'kind'}, 'write-approval', str(APPROVAL_SECONDS - 40 - ATTENDED_PUSH_SECONDS), 'high'))
         # The member's own turn that expires only ends its alert. The link of an ended alert still opens the chat.
         requests[2] = {'outcome': 'expired'}
         self.assertEqual((self.notifier.ingest(set()), history()), (0, []))
