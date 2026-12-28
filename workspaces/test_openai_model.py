@@ -719,9 +719,9 @@ class OpenAIAPIDialectTests(OpenAIHTTPTests):
         cache_tr = OpenAITransport(cache_ep, cache_prof)
         cache_payload, _, _ = cache_prof.request({'instructions': 'Be brief.', 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []})
         self.assertNotIn('prompt_cache_key', cache_tr._wire(cache_payload))
-        cache_tr.cache_label = 'conv-secret-label-1'
+        cache_tr.cache_label = 'conv-label-1'
         key = cache_tr._wire(cache_payload)['prompt_cache_key']
-        self.assertEqual((len(key), key, 'conv-secret-label-1' in key),
+        self.assertEqual((len(key), key, 'conv-label-1' in key),
                          (32, cache_tr._wire(cache_payload)['prompt_cache_key'], False))
 
 
