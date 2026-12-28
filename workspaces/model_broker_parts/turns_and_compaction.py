@@ -4,15 +4,10 @@ from . import _mb
 
 
 class _RetryTransportProxy:
-    """Per-call wrapper around a shared transport adding transient retries for one child call.
-
-    Never mutates ``transport.events`` so concurrent or subsequent calls cannot stack wrappers
-    or inherit a stale grant, channel, or cancel event.
-    """
+    """Per-call wrapper around a shared transport adding retries without mutating ``transport.events``."""
 
     def __init__(self, transport, events_fn):
-        self._transport = transport
-        self._events_fn = events_fn
+        self._transport, self._events_fn = transport, events_fn
 
     def events(self, payload, secret):
         return self._events_fn(payload, secret)
@@ -122,35 +117,26 @@ class TurnsAndCompactionMixin:
             'alignment_digest': mb.hashlib.sha256(mb.canonical_bytes(reviewed['alignment'])).hexdigest(),
             'payload_digest': mb.hashlib.sha256(mb.encode_context(payload)).hexdigest(),
         }
-        chunks = []
-        raw_events = transport.events
-        single_retry_delays = (0.5, 1.5)
+        chunks, raw_events, delays = [], transport.events, (0.5, 1.5)
 
         async def _events_with_retry(req_payload, req_secret):
             attempts = 0
             while True:
-                emitted_any = False
-                stream = raw_events(req_payload, req_secret)
+                emitted_any, stream = False, raw_events(req_payload, req_secret)
                 try:
                     async for event in stream:
                         emitted_any = True
                         yield event
                     return
                 except Exception as exc:
-                    is_connect_timeout = (
-                        isinstance(exc, mb.aiohttp.ConnectionTimeoutError)
-                        and getattr(transport, 'retry_pre_send_connect_timeout', False) is True
-                    )
-                    retryable = (not emitted_any and attempts < len(single_retry_delays)
-                                 and (mb.retryable_provider_refusal(exc) or is_connect_timeout)
-                                 and (canceled is None or not canceled.is_set()))
-                    if not retryable:
+                    connect_timeout = (isinstance(exc, mb.aiohttp.ConnectionTimeoutError)
+                                       and getattr(transport, 'retry_pre_send_connect_timeout', False) is True)
+                    if (emitted_any or attempts >= len(delays)
+                            or not (mb.retryable_provider_refusal(exc) or connect_timeout)
+                            or (canceled is not None and canceled.is_set())):
                         raise
-                    delay = mb.provider_retry_delay(
-                        single_retry_delays[attempts],
-                        getattr(exc, 'retry_after', None),
-                        rand=self.retry_random,
-                    )
+                    delay = mb.provider_retry_delay(delays[attempts], getattr(exc, 'retry_after', None),
+                                                    rand=self.retry_random)
                     if delay is None or self.wall() + delay + 6 >= grant['run_deadline']:
                         raise
                     attempts += 1
@@ -159,14 +145,14 @@ class TurnsAndCompactionMixin:
                     except Exception:
                         pass
                     waited_until = self.monotonic() + delay
-                    while True:
+                    while (remaining := waited_until - self.monotonic()) > 0:
                         self.check(channel, grant)
                         if canceled is not None and canceled.is_set():
                             raise mb.ProviderDenied('Local model cancellation.')
-                        remaining = waited_until - self.monotonic()
-                        if remaining <= 0:
-                            break
                         await mb.asyncio.sleep(min(.1, remaining))
+                    self.check(channel, grant)
+                    if canceled is not None and canceled.is_set():
+                        raise mb.ProviderDenied('Local model cancellation.')
 
         # The ledger keeps one single-call row for each message. Each host-only call keys its row with its
         # own request identifier, so the cache warm-up, the summary and every ending check of a turn each have

@@ -239,8 +239,7 @@ class PlanTests(TestCase):
             index_text = (comp_dir / INDEX_FILENAME).read_text(encoding='utf-8')
             self.assertIn('| 001 | segment_001.md |', index_text)
             self.assertIn('| 002 | segment_002.md |', index_text)
-        # Auxiliary single-call retries use a per-call proxy (never mutating shared transport.events)
-        # and summary requests pass lean=True.
+        # Auxiliary single-call retries use a per-call proxy (never mutating transport.events) and summaries pass lean=True.
         with self.subTest('aux-single-call-retries-and-lean-summary'):
             import asyncio
             from types import SimpleNamespace
@@ -249,36 +248,25 @@ class PlanTests(TestCase):
             from .model_broker_parts.turns_and_compaction import TurnsAndCompactionMixin
             from .remote_llama import ModelStreamSelectionDenied
 
-            class _StubSingleBroker(TurnsAndCompactionMixin):
+            class _StubBroker(TurnsAndCompactionMixin):
                 def __init__(self, transport, now_box):
-                    self.transport = transport
-                    self.now_box = now_box
+                    self.transport, self.now_box = transport, now_box
                     self.profile = SimpleNamespace(
-                        model='test-model', version='test-v1', units='tokens',
-                        max_output_tokens=1024, leans_reasoning=True, preserves_thinking=False,
-                        request=lambda ctx, **kw: ({'ctx': ctx, 'kw': kw}, 100, 1124),
-                    )
-                    self.ledger = SimpleNamespace()
-                    self.audit = lambda event: str(uuid4())
-                    self.policy_store = self.policy_adapter = None
+                        model='test-model', version='test-v1', units='tokens', max_output_tokens=1024,
+                        leans_reasoning=True, preserves_thinking=False,
+                        request=lambda ctx, **kw: ({'ctx': ctx, 'kw': kw}, 100, 1124))
+                    self.ledger, self.audit = SimpleNamespace(), lambda event: str(uuid4())
+                    self.policy_store = self.policy_adapter = self.turn_route = None
                     self.round_limits = self.turn_usage = self.turn_rates = self.job_spend = None
-                    self.turn_route = None
                     self.retry_random = lambda: 0.0
-                    self.wall = lambda: self.now_box[0]
-                    self.monotonic = lambda: self.now_box[0]
+                    self.wall = self.monotonic = lambda: self.now_box[0]
                     self.check = lambda channel, grant: grant
-                    self.credential = lambda grant, value: None
-                    self.agent_review = lambda grant, raw: {
-                        'context': raw, 'alignment': {'decision': 'pass'}, 'statement_version': 1,
-                    }
-                    self._reservation_refused = lambda exc, n: None
+                    self.credential = self._reservation_refused = lambda *a: None
+                    self.agent_review = lambda grant, raw: {'context': raw, 'alignment': {'decision': 'pass'}, 'statement_version': 1}
 
-            class _FakeChildBroker:
-                def __init__(self, **kwargs):
-                    self.transport = kwargs['transport']
-                    self.profile = kwargs['profile']
-                    self.append = kwargs['append']
-                    self.call_refusal = None
+            class _FakeChild:
+                def __init__(self, **kw):
+                    self.transport, self.append, self.call_refusal = kw['transport'], kw['append'], None
 
                 async def respond(self, channel, request, *, canceled=None, _policy_metadata=None):
                     try:
@@ -289,83 +277,48 @@ class PlanTests(TestCase):
                                 return 'completed'
                     except Exception as exc:
                         self.call_refusal = type(exc).__name__
-                        return 'unknown'
                     return 'unknown'
 
+            class _ScriptedTransport:
+                retry_pre_send_connect_timeout = True
+
+                def __init__(self, fail_all=False):
+                    self.calls, self.fail_all = 0, fail_all
+
+                def __copy__(self):
+                    return self
+
+                async def events(self, payload, credential):
+                    self.calls += 1
+                    if self.fail_all or self.calls == 1:
+                        raise ModelStreamSelectionDenied(503, 'provider-error-other')
+                    if self.calls == 2:
+                        raise aiohttp.ConnectionTimeoutError()
+                    for ev in completed(text_event('summary ok')):
+                        yield ev
+
             async def _check_aux():
-                class TransientOnceTransport:
-                    retry_pre_send_connect_timeout = True
-
-                    def __init__(self, calls):
-                        self.calls = calls
-
-                    async def events(self, payload, credential):
-                        self.calls.append(1)
-                        if len(self.calls) == 1:
-                            raise ModelStreamSelectionDenied(503, 'provider-error-other')
-                        if len(self.calls) == 2:
-                            raise aiohttp.ConnectionTimeoutError()
-                        for ev in completed(text_event('summary ok')):
-                            yield ev
-
-                now, calls = [100.0], []
-                transport = TransientOnceTransport(calls)
-                orig_events = transport.events
-                broker = _StubSingleBroker(transport, now)
+                now, lean_calls = [100.0], []
                 grant = {'message': str(uuid4()), 'owner': {}, 'run': str(uuid4()), 'generation': 1,
                          'bot_version': '1', 'run_deadline': 2000.0}
-                lean_calls = []
-                orig_single = broker._single_call
-
-                async def capture_single(*args, **kwargs):
-                    lean_calls.append(kwargs.get('lean'))
-                    return await orig_single(*args, **kwargs)
-
-                broker._single_call = capture_single
-
-                async def fake_sleep(amount):
-                    now[0] += amount
-
-                with patch('workspaces.model_broker.ModelBroker', _FakeChildBroker), patch(
-                        'workspaces.model_broker._CallLedger', lambda ledger, req: ledger), patch(
+                async def fake_sleep(amount): now[0] += amount
+                t1 = _ScriptedTransport()
+                b1, orig_events, orig_single = _StubBroker(t1, now), t1.events, _StubBroker._single_call
+                async def cap(*a, **kw):
+                    lean_calls.append(kw.get('lean'))
+                    return await orig_single(b1, *a, **kw)
+                b1._single_call = cap
+                t2 = _ScriptedTransport(fail_all=True)
+                b2, orig_events2 = _StubBroker(t2, now), t2.events
+                reviewed = b2.agent_review(grant, {'instructions': 'Check.', 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []})
+                with patch('workspaces.model_broker.ModelBroker', _FakeChild), patch(
+                        'workspaces.model_broker._CallLedger', lambda l, r: l), patch(
                         'workspaces.model_broker.asyncio.sleep', side_effect=fake_sleep):
-                    summary = await broker._summary('trusted', grant, 'Turn 1 history', canceled=None)
-                self.assertEqual((summary, lean_calls, len(calls)), ('summary ok', [True], 3))
-                self.assertEqual(transport.events, orig_events)
-
-                # Two consecutive _single_call invocations on the same transport (even when __copy__
-                # returns self): attempt count resets (3 + 3 = 6, never stacking wrappers to 9) and
-                # transport.events remains untouched.
-                class Always503Transport:
-                    def __init__(self, calls):
-                        self.calls = calls
-
-                    def __copy__(self):
-                        return self
-
-                    async def events(self, payload, credential):
-                        self.calls.append(1)
-                        raise ModelStreamSelectionDenied(503, 'provider-error-other')
-                        yield
-
-                shared_calls = []
-                shared = Always503Transport(shared_calls)
-                shared_orig_events = shared.events
-                shared_broker = _StubSingleBroker(shared, now)
-                reviewed = shared_broker.agent_review(
-                    grant, {'instructions': 'Check.', 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []}
-                )
-                with patch('workspaces.model_broker.ModelBroker', _FakeChildBroker), patch(
-                        'workspaces.model_broker._CallLedger', lambda ledger, req: ledger), patch(
-                        'workspaces.model_broker.asyncio.sleep', side_effect=fake_sleep):
-                    out1 = await shared_broker._single_call('trusted', grant, 'test-retry-cap-1', reviewed,
-                                                            canceled=None)
-                    self.assertEqual((out1, len(shared_calls)), (('unknown', []), 3))
-                    self.assertEqual(shared.events, shared_orig_events)
-                    out2 = await shared_broker._single_call('trusted', grant, 'test-retry-cap-2', reviewed,
-                                                            canceled=None)
-                    self.assertEqual((out2, len(shared_calls)), (('unknown', []), 6))
-                    self.assertEqual(shared.events, shared_orig_events)
+                    summary = await b1._summary('trusted', grant, 'Turn 1 history', canceled=None)
+                    out1 = await b2._single_call('trusted', grant, 'test-retry-cap-1', reviewed, canceled=None)
+                    out2 = await b2._single_call('trusted', grant, 'test-retry-cap-2', reviewed, canceled=None)
+                self.assertEqual((summary, lean_calls, t1.calls, t1.events == orig_events), ('summary ok', [True], 3, True))
+                self.assertEqual((out1, out2, t2.calls, t2.events == orig_events2), (('unknown', []), ('unknown', []), 6, True))
 
             asyncio.run(_check_aux())
 
