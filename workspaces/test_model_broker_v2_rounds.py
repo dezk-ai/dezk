@@ -958,6 +958,7 @@ class MessageWindowTests(TestCase):
                 {'role': 'user', 'content': 'The main agent sent this steering note while you were working.\n<main_agent_steering>go</main_agent_steering>'},
                 {'role': 'user', 'content': 'preload note', 'preload': True},
                 {'role': 'user', 'content': '[Host: continue the same request of this turn from the results above.\nContinue.'},
+                {'role': 'user', 'content': '[Host note: the host read the demo skill for this message.\n\n<untrusted>body</untrusted>'},
             ):
                 msgs = [q, call('c1'), res('c1'), synthetic, call('c2'), res('c2')]
                 kept, omitted = window_messages(msgs, limit=3)

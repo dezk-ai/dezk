@@ -230,6 +230,7 @@ _SYNTHETIC_PREFIXES = (
     '<platform_runtime>',
     '[Host: continue the same request of this turn from the results above.',
     '[Host notice:',
+    '[Host note:',
 )
 _STEERING_PREAMBLES = (
     'The member sent this steering note while you were working.',
