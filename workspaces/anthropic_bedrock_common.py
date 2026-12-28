@@ -29,6 +29,7 @@ from .model_protocol import (
     image_count,
     validate_request,
 )
+from .remote_llama import bound_scale, measured_checked
 
 
 PROVIDER_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -182,6 +183,8 @@ class BaseClaudeProfile:
     """Shared message normalization, context-bound calculation, and thinking-replay state."""
 
     accepts_closed_tools = True
+    # The broker may pass a measurement of an earlier round (``measured``).
+    scales_bound = True
     units = "tokens"
     _provider_label = "Anthropic"
 
@@ -256,16 +259,28 @@ class BaseClaudeProfile:
         closed = sorted(set(closed_tools) - set(aliases))
         return encoded, tools, aliases, closed
 
-    def _check_context_bound(self, encoded, replay_bytes, message_count, tool_count, context):
-        bound = (
+    def _context_estimate(self, encoded, replay_bytes, message_count, tool_count, context):
+        return (
             (len(encoded) + replay_bytes) // 2
             + 64 * (message_count + tool_count + 1)
             + 8192
             + 2000 * image_count(context)
         )
-        if bound + self.max_output_tokens > self.context_tokens:
-            raise DiagnosticDenied("model-context-limit")
-        return bound
+
+    def _check_context_bound(self, estimate, measured):
+        """ADR 0290: the prompt bound. Only a request that the estimate refuses uses ``measured``, the provider's
+        count of an earlier request of the turn and the estimate of that request. The part that was counted takes
+        its scale. What came since takes the estimate, because nothing measured its kind of text. A request
+        admitted so reserves the whole room, so its real count cannot pass the reserve."""
+        measured_checked(measured)
+        room = self.context_tokens - self.max_output_tokens
+        if estimate <= room:
+            return estimate
+        if measured is not None:
+            count, before = measured
+            if min(estimate, before) * bound_scale(count, before) + max(0, estimate - before) <= room:
+                return room
+        raise DiagnosticDenied("model-context-limit")
 
     def _convert_messages(self, messages, tools, aliases, closed=()):
         label = self._provider_label

@@ -293,3 +293,40 @@ A history over the 576 KiB frame bound had the same defect: section 4 left out i
 - A model with a window over about 295K tokens now compacts when its history passes the frame bound.
   A smaller window reaches its own limit first.
   Before, it lost the oldest turns from its context at that size with no summary.
+
+## Amendment, 2026-12-28: the provider's count sizes the later rounds of a turn
+
+Status: Proposed. The product owner has not accepted this amendment.
+
+### The defect
+
+The host estimates tokens from bytes: two bytes for each token when it checks a request, and four when it plans a compaction.
+The first is about twice the real count of English text, so a long turn on Claude lost tool results that would fit.
+The second is too low for newer Claude tokenizers and for many languages, so compaction began late.
+The provider reports the real count at the end of each round, and only the OpenAI-compatible profiles used it.
+
+### Decision of the amendment
+
+1. The broker keeps one measurement for each turn: the provider's input count of the newest finished round, and the estimate of the same request.
+   It is of one turn and one model. A new turn or another model starts without one, and then the estimates are as before.
+2. A round keeps the measurement that it first used, so a round that is built again in the same process is the same request.
+3. The Anthropic and Bedrock profiles use the measurement only for a request that their estimate refuses.
+   The part that was counted takes its count and a margin of 20 %, and never less than one token for each four bytes.
+   Text that came later takes the full estimate, because nothing measured that kind of text.
+4. A request that a measurement admits reserves the whole room of the window for its input.
+   So its real count does not pass the reserve, which would fail the turn.
+5. Clearing of tool results takes the highest ratio that a round of the turn had, with the same margin.
+   The ratio does not go down in a turn, so a cleared result does not come back and change the cached prompt.
+   The margin alone does not clear more than the estimate did.
+6. The compaction plan and the shown fill take the ratio with no margin, and never less than one token for each four bytes.
+   The decision after the answer uses it, so a history that is really near its threshold compacts there.
+   At the start of a turn there is no count yet, so that decision does not change.
+7. A summary call does not use a measurement, because its text is another request.
+8. The size check of a round gets the names of the closed tools, as its request does.
+   Before, a Claude history with a refused call could not be read by the check, and the round was not compacted.
+
+### Consequences
+
+- A turn on Claude keeps more tool results. Such a round reserves the full window in the budget until it settles.
+- When the count is near the estimate, an OpenAI-compatible model no longer falls back to three bytes for each token.
+- There is no new network call.

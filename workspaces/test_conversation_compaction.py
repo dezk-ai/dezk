@@ -25,6 +25,14 @@ def history(turns, size=400, summary=None):
 
 class PlanTests(TestCase):
     def test_plan_folds_the_turns_before_the_tail(self):
+        # A measured size replaces four bytes to a token: this history is under the threshold by its bytes, and over
+        # it by a count of 1.4 tokens for each four bytes, which also keeps a shorter tail.
+        sized = {'context_tokens': 200_000, 'percent': 20}
+        self.assertEqual((plan('rules', history(75, 780), **sized), plan('rules', history(75, 780), **sized, scale=1.2)),
+                         (0, 0))
+        self.assertGreater(plan('rules', history(75, 780), **sized, scale=1.4), 0)
+        self.assertGreater(plan('rules', history(75, 780), **sized, force=True, scale=1.4),
+                           plan('rules', history(75, 780), **sized, force=True))
         # Off (0 %), under the threshold, or with fewer than two earlier turns: nothing folds.
         self.assertEqual(plan('rules', history(40), context_tokens=200_000, percent=0), 0)
         self.assertEqual(plan('rules', history(4), context_tokens=200_000, percent=75), 0)
@@ -61,6 +69,13 @@ class PlanTests(TestCase):
         self.assertEqual(cleared[-KEEP_RECENT_MESSAGES:], turn[-KEEP_RECENT_MESSAGES:])
         self.assertEqual(sum(m.get('content', '').startswith('[Old tool') for m in cleared), count)
         self.assertEqual(cleared_tool_results('rules', turn, context_tokens=65_536, percent=0), (cleared, count))
+        # The provider's count of the turn says how many tokens the text really is, so results stay that fit.
+        counts = [cleared_tool_results('rules', turn, context_tokens=65_536, percent=0, scale=scale)[1]
+                  for scale in (0.6, 1.0, 1.3)]
+        self.assertTrue(counts[0] < counts[1] == count < counts[2])
+        self.assertEqual(cleared_tool_results('rules', turn[:11], context_tokens=65_536, percent=0)[1], 1)
+        self.assertEqual(cleared_tool_results('rules', turn[:11], context_tokens=65_536, percent=0, scale=0.6),
+                         (turn[:11], 0))
         # The run report counts what a round's context hid; an unchanged context hides nothing.
         self.assertEqual(hidden_context(4, cleared, 0), {'round': 4, 'cleared': count, 'condensed': 0, 'window_dropped': 0})
         self.assertIsNone(hidden_context(4, turn, 0))
@@ -544,8 +559,11 @@ class SizedProfile(ToolProfile):
     """The fixture's profile with the size check of a real one."""
     def __init__(self, sized):
         self.sized, self.max_output_tokens = sized, sized.max_output_tokens
+        self.scales_bound = getattr(sized, 'scales_bound', False)
 
-    def request(self, context, *, allow_tools=True, **options):
+    def request(self, context, *, allow_tools=True, estimate_only=False, **options):
+        if estimate_only:
+            return self.sized.request(context, allow_tools=allow_tools, estimate_only=True, **options)
         _, bound, reserve = self.sized.request(context, allow_tools=allow_tools, **options)
         return {'context': context, 'allow_tools': allow_tools}, bound, reserve
 
@@ -569,13 +587,19 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
             broker.agent_review = partial(ModelSession.agent_review, session)
         return broker
 
+    def another_turn(self):
+        """A new turn, on a ledger whose budget holds the reserve of a long history."""
+        self.grant.update(run=str(uuid4()), message=str(uuid4()))
+        self.records, self.chunks, self.delivered = [], [], []
+        self.content_outcomes, self.content_flags = [], []
+        self.ledger.close()
+        self.ledger = self.model_ledger(budget=10_000_000)
+
     async def covered(self, messages, *, sized, percent=20, **compaction):
         """Compact ``messages`` in one turn and check that the summary call got each turn that the stored summary
         covers, and that the answer round got every other turn. Returns the covered count, the summary prompt and
         the answer round's messages."""
-        self.setUp()
-        self.ledger.close()
-        self.ledger = self.model_ledger(budget=10_000_000)  # A long history reserves more than the fixture's budget.
+        self.another_turn()
         transport = BatchTransport([completed(text_event('## Goal\n' + 'Ship Cedar. ' * 50)),
                                     completed(text_event('Done.'))])
         broker = self.compacting(transport, percent=percent, messages=messages, sized=sized, **compaction)
@@ -681,6 +705,40 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
         self.assertNotIn('characters cut', given)
         self.assertEqual([item['content'] for item in sent[2:2 + len(long) - 2 * count]],
                          [item['content'] for item in long[2 * count:]])
+        from .anthropic_model import AnthropicProfileV2
+        with self.subTest('the_providers_count_sizes_the_later_rounds'):
+            # 100 KB of results are half of this window by the provider's count and over it by half the bytes. The
+            # third round sends them whole, and compacts nothing.
+            self.another_turn()
+            calls = [[str(uuid4()), str(uuid4())] for _ in range(2)]
+            transport = BatchTransport([
+                *(completed(*(tool_event(call, arguments={'command': f'ls {call}'}, sequence=number)
+                              for number, call in enumerate(calls[turn])), input_tokens=counted)
+                  for turn, counted in enumerate((1_500, 14_000))),
+                completed(text_event('Done.'), input_tokens=27_000)])
+            broker = self.compacting(transport, percent=75, messages=history(3),
+                                     sized=AnthropicProfileV2(context_tokens=65_536, max_output_tokens=16_384))
+            broker.turn('trusted')
+            for number in range(3):
+                segment = [{'role': 'tool', 'tool_call_id': call, 'name': 'terminal', 'content': 'line ' * 5_000}
+                           for call in (calls[number - 1] if number else ())]
+                await broker.respond_v2('trusted', self.request(number + 1, tools=[self.declaration()], segment=segment),
+                                        deliver=self.deliver)
+            sent = transport.calls[2][0]['context']['messages']
+            self.assertEqual([len(item['content']) for item in sent if item['role'] == 'tool'], [25_000] * 4)
+            self.assertEqual((len(transport.calls), broker.compaction_outcome, broker.hidden_context), (3, None, {}))
+        with self.subTest('the_providers_count_decides_the_compaction_after_the_answer'):
+            # 76 % of the threshold by four bytes to a token. The provider counts what it really is.
+            for counted, calls in ((28_000, 1), (41_000, 2)):
+                self.another_turn()
+                transport = BatchTransport([completed(text_event('Done.'), input_tokens=counted),
+                                            completed(text_event('## Goal\n' + 'Ship Cedar. ' * 50))])
+                broker = self.compacting(transport, percent=20, messages=history(73, 780),
+                                         sized=AnthropicProfileV2(context_tokens=200_000))
+                broker.turn('trusted')
+                await broker.respond_v2('trusted', self.request(), deliver=self.deliver)
+                self.assertEqual((len(transport.calls), broker.compaction_outcome),
+                                 (calls, 'compacted' if calls == 2 else None), counted)
         with self.subTest('summary_retry_through_real_single_call'):
             self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
             self.records, self.chunks, self.delivered = [], [], []
@@ -784,9 +842,7 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
                 {'role': 'user', 'content': f'Question {number}. ' + 'q' * 65_000},
                 {'role': 'assistant', 'content': f'Answer {number}. Yes.'})] + history(1)
             self.assertLess(len(json.dumps(heavy)), MAX_FRAME_BYTES)
-            self.setUp()
-            self.ledger.close()
-            self.ledger = self.model_ledger(budget=10_000_000)
+            self.another_turn()
             transport = BatchTransport([completed(text_event('Done.'))])
             broker = self.compacting(transport, percent=0, messages=heavy, sized=wide)
             broker.turn('trusted')
@@ -804,9 +860,7 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
                 self.assertEqual((count, 'characters cut' in given), (len(messages) // 2 - 1, True))
             # A later round of a turn that compacted keeps the compacted history: its results shorten, and no second
             # summary call is tried.
-            self.setUp()
-            self.ledger.close()
-            self.ledger = self.model_ledger(budget=10_000_000)
+            self.another_turn()
             calls = [str(uuid4()) for _ in range(3)]
             transport = BatchTransport([
                 completed(text_event('## Goal\n' + 'Ship Cedar. ' * 50)),

@@ -263,7 +263,7 @@ class TurnsAndCompactionMixin:
             if canceled is not None and canceled.is_set():
                 raise
 
-    def _fill_percent(self, prefix, endpoint):
+    def _fill_percent(self, prefix, endpoint, scale=1):
         """The history estimate that ``plan`` reads, in percent of its compaction threshold, and the
         tokens that the context pill shows: the window, the threshold, the estimate, and whether the company turned
         prompt caching off for this model (ADR 0289)."""
@@ -273,7 +273,7 @@ class TurnsAndCompactionMixin:
                                      endpoint.get('compact_at') or default_percent(endpoint['context_tokens']))
         if threshold < 1:
             return None, None
-        size = estimate_tokens({'instructions': prefix['instructions'], 'messages': prefix['messages']})
+        size = int(estimate_tokens({'instructions': prefix['instructions'], 'messages': prefix['messages']}) * scale)
         tokens = {'window': endpoint['context_tokens'], 'threshold': threshold, 'used': size}
         if hasattr(self.profile, 'prompt_cache') and not self.profile.prompt_cache:
             tokens['caching_off'] = True
@@ -310,6 +310,11 @@ class TurnsAndCompactionMixin:
         /compact turn has made its own. A failed or refused summary leaves the turn completed as it is."""
         mb = _mb()
         key = self._turn_key(grant)
+        if (self._latest_measured(grant) is not None and self._turn_fill(grant)
+                and self._compacted is not None and self._compacted[0][0] == key):
+            # The turn began before any count of its text; the provider's counts now say how full the history is.
+            self._context_fill = (key, *self._fill_percent(
+                self._compacted[1], self.profile.endpoint, self._plan_scale(grant)))
         fill, facts = getattr(self, '_context_fill', None), getattr(self, '_compaction_context', None)
         if (not fill or fill[0] != key or fill[1] is None or fill[1] < mb.AFTER_ANSWER_PERCENT
                 or facts is None or facts[0] != key or self._compacted is None or self._compacted[0][0] != key
@@ -326,7 +331,7 @@ class TurnsAndCompactionMixin:
             self._forced_compaction = kept[2]
         if self.compaction_outcome == 'compacted':
             # The pill shows the history that the next turn sends.
-            self._context_fill = (key, *self._fill_percent(prefix, self.profile.endpoint))
+            self._context_fill = (key, *self._fill_percent(prefix, self.profile.endpoint, self._plan_scale(grant)))
         else:
             # A summary refused at a cost limit does not label the completed turn.
             self.last_diagnostic, self.last_failure = kept[0], kept[1]
@@ -374,7 +379,7 @@ class TurnsAndCompactionMixin:
             else:
                 fold = plan(prefix['instructions'], prefix['messages'], context_tokens=window, percent=percent,
                             summary=compaction['summary'], force=forced, tail_tokens=0 if overflow else None,
-                            tools=tools)
+                            tools=tools, scale=self._plan_scale(grant))
                 if omitted is not None:
                     fold = min(fold, omitted['at'])
             if not fold:
@@ -478,30 +483,67 @@ class TurnsAndCompactionMixin:
             return False
         return False
 
-    def _bound_options(self, grant, round_number):
-        """The measured prompt scale that this round of the turn uses, as a request option. A round keeps
-        the scale it first used, so a replay in this process builds the same request."""
-        if getattr(self.profile, 'scales_bound', False) is not True:
-            return {}
-        turn = self._turn_key(grant)
-        scales = self.__dict__.setdefault('_bound_scales', {})
-        if (turn, round_number) not in scales:
-            latest = getattr(self, '_latest_bound_scale', None)
-            scales[(turn, round_number)] = latest[1] if latest and latest[0] == turn else None
-            while len(scales) > 256:
-                scales.pop(next(iter(scales)))
-        scale = scales[(turn, round_number)]
-        return {} if scale is None else {'bound_scale': scale}
+    def _measurement_key(self, grant):
+        """A measurement is of one turn and one model."""
+        return (*self._turn_key(grant), getattr(self.profile, 'model', None), getattr(self.profile, 'version', None))
 
-    def _observe_bound_scale(self, grant, input_tokens, context, final):
-        """Keep the scale that the provider's count of this round gives for the turn's later rounds."""
+    def _latest_measured(self, grant):
+        """What the provider counted in this turn: ``request``, its count of the newest finished round and the
+        profile's estimate of the same request, and ``text``, the most tokens that a round had for each token of
+        ``request_tokens``. None before the first count."""
+        latest = getattr(self, '_latest_measurement', None)
+        return latest[1] if latest and latest[0] == self._measurement_key(grant) else None
+
+    def _measured(self, grant, round_number):
+        """The measurement that this round of the turn uses, or None. A round keeps the one it first used, so a
+        replay in this process builds the same request."""
+        if getattr(self.profile, 'scales_bound', False) is not True:
+            return None
+        kept = self.__dict__.setdefault('_round_measurements', {})
+        key = (self._measurement_key(grant), round_number)
+        if key not in kept:
+            kept[key] = self._latest_measured(grant)
+            while len(kept) > 256:
+                kept.pop(next(iter(kept)))
+        return kept[key]
+
+    def _bound_options(self, grant, round_number):
+        """This round's measurement as a request option."""
+        measured = self._measured(grant, round_number)
+        return {} if measured is None else {'measured': measured['request']}
+
+    def _clear_scale(self, grant, round_number):
+        """The scale for clearing tool results: the measured one with the margin of the prompt bound, but no more
+        than the estimate unless the count itself was more."""
+        from ..remote_llama import BOUND_SCALE_MARGIN
+        measured = self._measured(grant, round_number)
+        return 1 if measured is None else min(measured['text'] * BOUND_SCALE_MARGIN, max(1, measured['text']))
+
+    def _plan_scale(self, grant):
+        """The measured tokens for each four bytes, for the compaction plan and the shown fill."""
+        measured = self._latest_measured(grant)
+        return 1 if measured is None else 2 * measured['text']
+
+    def _observe_bound_scale(self, grant, input_tokens, raw_context, context, options):
+        """Keep the provider's count of this round for the turn's later rounds. ``raw_context`` is the round's
+        context as clearing measures it, and ``context`` is the request with the statement and the images."""
         mb = _mb()
-        from ..remote_llama import bound_scale
+        from ..conversation_compaction import request_tokens
+        from ..model_protocol import image_count
+        from ..remote_llama import IMAGE_TOKENS, MIN_BOUND_SCALE
         try:
-            estimate = self.profile.request(mb.deepcopy(context), allow_tools=not final, estimate_only=True)
+            estimate = self.profile.request(mb.deepcopy(context), estimate_only=True, **options)
         except (mb.ProviderDenied, ValueError, TypeError):
             return
-        self._latest_bound_scale = (self._turn_key(grant), bound_scale(input_tokens, estimate))
+        if type(input_tokens) is not int or type(estimate) is not int or input_tokens < 1 or estimate < 1:
+            return
+        # The count has the images too, which ``raw_context`` does not hold.
+        text = request_tokens(raw_context) + IMAGE_TOKENS * image_count(context)
+        earlier = self._latest_measured(grant)
+        # The most that a round gave, so a result that an earlier round cleared does not come back.
+        self._latest_measurement = (self._measurement_key(grant), {
+            'request': (input_tokens, estimate),
+            'text': max(MIN_BOUND_SCALE, input_tokens / text, earlier['text'] if earlier else 0)})
 
     def _compact_command_notice(self):
         """ADR 0290 section 6: what the model says after a member's /compact message."""
