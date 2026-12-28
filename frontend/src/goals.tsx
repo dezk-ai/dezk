@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from 'react';
 import {ConfirmButton} from './confirm';
 import {hasRates, useModelPicker} from './model-pill';
 import {plural} from './text';
-import {savedStamp} from './time';
+import {providerWait, savedStamp} from './time';
 
 const GOAL_POLL_MS = 15_000;
 const listeners = new Map<string, Set<(goal: Goal | null) => void>>();
@@ -43,6 +43,8 @@ export type Goal = {
   running: boolean;
   /** Seconds since 1970. */
   next_run: number | null;
+  /** The goal, or its run, waits for the model provider until then. */
+  waits_until?: number | null;
   ended: number | null;
   /** The answer of the last run. */
   last: string | null;
@@ -68,12 +70,16 @@ export function resumeTotals({runs, spent_micros, limits, reason}: Goal) {
     && (reason !== 'budget' || limits.budget_micros < totals.budget_micros) ? totals : null;
 }
 
+const BLOCKED: Record<string, string> = {'no-progress': 'Blocked: three runs made no progress',
+  'provider-unavailable': 'Blocked: the model provider refused its runs for a day', 'provider-refused': 'Blocked: the model provider refused its request'};
+
 function stateText(goal: Goal) {
   if (goal.state === 'proposed') return 'Waiting for you to start it';
   if (goal.state === 'complete') return `Complete${goal.ended ? ` ${savedStamp(goal.ended * 1000)}` : ''}`;
   if (goal.state === 'limited') return goal.reason === 'budget' ? 'Stopped: its budget is used' : 'Stopped: all its runs are used';
-  if (goal.state === 'blocked') return goal.reason === 'no-progress' ? 'Blocked: three runs made no progress' : 'Blocked: it needs you';
+  if (goal.state === 'blocked') return BLOCKED[goal.reason || ''] || 'Blocked: it needs you';
   if (goal.state === 'paused') return goal.reason === 'canceled-by-member' ? 'Paused: you stopped its run' : 'Paused';
+  if (goal.waits_until && goal.waits_until * 1000 > Date.now()) return providerWait(goal.waits_until);
   if (goal.running) return `Working on run ${goal.runs}`;
   return goal.next_run && goal.next_run * 1000 > Date.now() ? `Next run ${savedStamp(goal.next_run * 1000)}` : 'Starting the next run';
 }
