@@ -1,14 +1,15 @@
-"""Bounded mid-command egress Hold-and-Ask queue and per-call attribution tokens.
+"""Bounded thread-safe mid-command egress Hold-and-Ask queue and per-call attribution tokens.
 
-Allows an egress gateway to mint a constant-time-verified token per tool call
-and park live outbound connection requests while awaiting inline user approval,
-resolving or revoking cleanly without tearing down unrelated calls.
+Allows the thread-based `GenerationAddressGateway` to mint a constant-time-verified
+token per tool call and park live outbound connection checks on a `threading.Event`
+while awaiting inline user approval, resolving or revoking cleanly without tearing
+down unrelated calls.
 """
-import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hmac
 import secrets
+import threading
 import time
 from uuid import uuid4
 
@@ -34,31 +35,42 @@ class _HeldRequest:
     created_at: float
 
 
+@dataclass
+class _HoldSlot:
+    request: _HeldRequest
+    event: threading.Event = field(default_factory=threading.Event)
+    decision: bool = False
+
+
 class CallTokenRegistry:
-    """Per-call random bearer tokens verified in constant time."""
+    """Thread-safe per-call random bearer tokens verified in constant time."""
 
     def __init__(self):
+        self._lock = threading.Lock()
         self._tokens: dict[str, str] = {}
 
     def mint(self, call_id: str) -> str:
         if not isinstance(call_id, str) or not call_id:
             raise _EgressHoldError('call_id must be a non-empty string')
         token = secrets.token_urlsafe(32)
-        self._tokens[call_id] = token
+        with self._lock:
+            self._tokens[call_id] = token
         return token
 
     def verify(self, call_id: str, token: str) -> bool:
-        expected = self._tokens.get(call_id)
+        with self._lock:
+            expected = self._tokens.get(call_id)
         if expected is None or not isinstance(token, str):
             return False
         return hmac.compare_digest(expected.encode('utf-8'), token.encode('utf-8', 'surrogatepass'))
 
     def revoke(self, call_id: str) -> bool:
-        return self._tokens.pop(call_id, None) is not None
+        with self._lock:
+            return self._tokens.pop(call_id, None) is not None
 
 
 class EgressHoldQueue:
-    """Async queue parking outbound connection checks for user approval."""
+    """Thread-safe queue parking outbound connection checks for user approval."""
 
     def __init__(
         self,
@@ -78,15 +90,17 @@ class EgressHoldQueue:
         self.max_held = max_held
         self.max_held_per_call = max_held_per_call
         self.on_hold = on_hold
-        self._pending: dict[str, tuple[_HeldRequest, asyncio.Future[bool]]] = {}
+        self._lock = threading.Lock()
+        self._pending: dict[str, _HoldSlot] = {}
 
     def pending(self, call_id: str | None = None) -> tuple[_HeldRequest, ...]:
-        items = [entry[0] for entry in self._pending.values()]
+        with self._lock:
+            items = [slot.request for slot in self._pending.values()]
         if call_id is not None:
             items = [item for item in items if item.call_id == call_id]
         return tuple(items)
 
-    async def hold(
+    def hold(
         self,
         call_id: str,
         host: str,
@@ -94,42 +108,44 @@ class EgressHoldQueue:
         *,
         timeout: float | None = None,
     ) -> bool:
-        if len(self._pending) >= self.max_held:
-            raise EgressHoldCapacityError(f'Global egress hold capacity reached ({self.max_held})')
-        per_call = sum(1 for req, _ in self._pending.values() if req.call_id == call_id)
-        if per_call >= self.max_held_per_call:
-            raise EgressHoldCapacityError(
-                f'Per-call egress hold capacity reached ({self.max_held_per_call}) for {call_id}'
-            )
-        hold_id = str(uuid4())
-        req = _HeldRequest(hold_id=hold_id, call_id=call_id, host=host, port=port, created_at=time.monotonic())
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[bool] = loop.create_future()
-        self._pending[hold_id] = (req, future)
+        effective_timeout = self.hold_timeout if timeout is None else timeout
+        with self._lock:
+            if len(self._pending) >= self.max_held:
+                raise EgressHoldCapacityError(f'Global egress hold capacity reached ({self.max_held})')
+            per_call = sum(1 for slot in self._pending.values() if slot.request.call_id == call_id)
+            if per_call >= self.max_held_per_call:
+                raise EgressHoldCapacityError(
+                    f'Per-call egress hold capacity reached ({self.max_held_per_call}) for {call_id}'
+                )
+            hold_id = str(uuid4())
+            req = _HeldRequest(hold_id=hold_id, call_id=call_id, host=host, port=port, created_at=time.monotonic())
+            slot = _HoldSlot(request=req)
+            self._pending[hold_id] = slot
         try:
             if self.on_hold is not None:
                 self.on_hold(req)
-            effective_timeout = self.hold_timeout if timeout is None else timeout
-            return bool(await asyncio.wait_for(future, timeout=effective_timeout))
-        except asyncio.TimeoutError:
-            return False
+            if not slot.event.wait(timeout=effective_timeout):
+                return False
+            return bool(slot.decision)
         finally:
-            self._pending.pop(hold_id, None)
+            with self._lock:
+                self._pending.pop(hold_id, None)
 
     def resolve(self, hold_id: str, *, allow: bool) -> bool:
-        entry = self._pending.get(hold_id)
-        if entry is None:
-            return False
-        _, future = entry
-        if future.done():
-            return False
-        future.set_result(bool(allow))
-        return True
+        with self._lock:
+            slot = self._pending.get(hold_id)
+            if slot is None or slot.event.is_set():
+                return False
+            slot.decision = bool(allow)
+            slot.event.set()
+            return True
 
     def revoke_call(self, call_id: str) -> int:
         cancelled = 0
-        for req, future in list(self._pending.values()):
-            if req.call_id == call_id and not future.done():
-                future.set_result(False)
-                cancelled += 1
+        with self._lock:
+            for slot in list(self._pending.values()):
+                if slot.request.call_id == call_id and not slot.event.is_set():
+                    slot.decision = False
+                    slot.event.set()
+                    cancelled += 1
         return cancelled

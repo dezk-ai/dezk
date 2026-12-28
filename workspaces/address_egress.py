@@ -307,7 +307,7 @@ class GenerationAddressGateway:
         except Exception:
             self.observation_errors += 1
 
-    def handle(self, guest, *, address, port):
+    def handle(self, guest, *, address, port, call_id=None, call_token=None):
         now = self._now()
         policy = self.policies.require(self.context, now=now)
         binding = self.bindings.current(
@@ -327,8 +327,18 @@ class GenerationAddressGateway:
             }
         attempt = self.audit.reserve(self.context, decision, now=now)
         if decision["decision"] != "allow":
-            self.audit.finish(attempt, outcome="denied", bytes_relayed=0)
-            return {"outcome": "denied", "bytes": 0}
+            approved = False
+            if (self.hold_queue is not None
+                    and decision.get("reason") != "platform-denied"
+                    and isinstance(call_id, str) and call_id
+                    and (self.token_registry is None or self.token_registry.verify(call_id, call_token or ""))):
+                try:
+                    approved = self.hold_queue.hold(call_id, address, port)
+                except EgressHoldCapacityError:
+                    approved = False
+            if not approved:
+                self.audit.finish(attempt, outcome="denied", bytes_relayed=0)
+                return {"outcome": "denied", "bytes": 0}
         self._observe(address, port, now)
         upstream = None
         outcome = "failed"
