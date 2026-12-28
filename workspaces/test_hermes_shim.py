@@ -1100,7 +1100,7 @@ class HermesBootstrapTests(SimpleTestCase):
         from guest.hermes.bridge import OMITTED, _bounded_result
         from guest.hermes.protocol import MAX_RECORD_BYTES, canonical_json
         from guest.hermes.tool_runner import (
-            HermesTools, _enrich_patch_error, _sanitize_path_arg, _self_matching_pkill_error,
+            HermesTools, _enrich_patch_error, _sanitize_path_arg,
         )
 
         for raw, exp in (('  "/run/workspace/home/foo.py\\n"  ', '/run/workspace/home/foo.py'),
@@ -1108,17 +1108,6 @@ class HermesBootstrapTests(SimpleTestCase):
                          ("'notes.txt\\t'", 'notes.txt'), ('/tmp/a.py\n\t', '/tmp/a.py'),
                          ('src/app.py', 'src/app.py'), ("'", "'"), ('', ''), (123, 123)):
             self.assertEqual(_sanitize_path_arg(raw), exp)
-
-        for cmd in ('pkill -f myserver.py && python myserver.py', 'pkill -n -f myserver.py && python myserver.py',
-                    'pkill -o -f myserver.py && python myserver.py', 'pkill -c -f myserver.py && python myserver.py',
-                    'pkill --full worker_app; ./worker_app', 'pkill -9f "my worker" && start my worker',
-                    'pgrep -f worker.py && kill $(pgrep -f worker.py)', 'sudo pkill -f daemon_svc; systemctl start daemon_svc'):
-            err = _self_matching_pkill_error(cmd)
-            self.assertTrue(err and 'pkill -x' in err and 'PID file' in err, cmd)
-        for cmd in ('pkill -x myserver && ./myserver', 'pkill -f "[m]yserver.py" && python myserver.py',
-                    'pkill -f "$PATTERN" && python myserver.py', 'pkill -f ab && ./ab', 'pkill -o -f x',
-                    'pkill -f myserver.py', 'echo "pkill -f foo && foo"'):
-            self.assertIsNone(_self_matching_pkill_error(cmd), cmd)
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'sample.py'
@@ -1130,6 +1119,8 @@ class HermesBootstrapTests(SimpleTestCase):
             nearest = next(ln for ln in enriched.splitlines() if ln.startswith('Nearest match: line 2:'))
             self.assertLessEqual(len(nearest.split(': ', 2)[2].encode('utf-8')), 200)
             self.assertIn('The file may have changed since you last read it.', enriched)
+            self.assertNotIn('confusables', enriched.lower())
+            self.assertNotIn('confusables', json.loads(_enrich_patch_error(err_json, {'path': str(path), 'old_string': 'no_such_symbol_here'}))['error'].lower())
             self.assertIn('Nearest match: line 1: def handle_webhook():',
                           json.loads(_enrich_patch_error(err_json, {'path': 'src/app.py', 'old_string': 'def handle_webhook(): pass'}, base_dir=tmp))['error'])
             conf = json.loads(_enrich_patch_error(err_json, {'path': str(path), 'old_string': 'title = "hello" - world ok'}))['error']
@@ -1152,8 +1143,7 @@ class HermesBootstrapTests(SimpleTestCase):
             'tools.tool_result_storage': SimpleNamespace(maybe_persist_tool_result=lambda content, **_: content),
         }):
             tools.call('read_file', {'path': ' "run/workspace/home/a.txt\\n" '}, task_id='t', call_id=str(uuid4()))
-            blocked = json.loads(tools.call('terminal', {'command': 'pkill -f myapp.py && python myapp.py'}, task_id='t', call_id=str(uuid4())))
-        self.assertEqual((seen, blocked['success'], 'pkill -x' in blocked['error']), ([('read_file', {'path': '/run/workspace/home/a.txt'})], False, True))
+        self.assertEqual(seen, [('read_file', {'path': '/run/workspace/home/a.txt'})])
 
         base = {'role': 'tool', 'tool_call_id': str(uuid4()), 'name': 'terminal'}
         big = {**base, 'content': 'HEAD_LINE\n' + ('m' * 40_000) + '\nFINAL_ERROR: Boom!'}

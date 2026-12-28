@@ -20,7 +20,6 @@ import os
 from pathlib import Path
 import queue
 import re
-import shlex
 import stat
 import sys
 import threading
@@ -62,12 +61,6 @@ STORE_TOOLS = ('todo_list', 'memory')
 CHECKPOINT_LIMITS = dict(max_snapshots=10, max_total_size_mb=128, max_file_size_mb=8)
 PATH_SANITIZED_TOOLS = frozenset({'read_file', 'write_file', 'patch', 'search_files'})
 _LITERAL_TRAILING_WS_RE = re.compile(r'(?:\\[nrt])+$')
-_PROC_CMD_RE = re.compile(r'(?:^|[;&|(\n])\s*(?:(?:sudo|env)\s+)*(pkill|pgrep)\b([^;&|\n)]*)')
-_PKILL_VALUE_FLAGS = frozenset({
-    '-u', '-U', '-G', '-g', '-P', '-s', '-t', '-F', '-O', '-d',
-    '--uid', '--euid', '--gid', '--parent', '--session', '--terminal', '--pidfile',
-    '--signal', '--ns', '--nslist', '--older', '--delimiter', '--cgroup',
-})
 _PATCH_MISMATCH_MARKERS = (
     'old_string not found', 'string not found', 'text not found',
     'could not find', 'did not match', 'no match', 'mismatch',
@@ -86,43 +79,6 @@ def _sanitize_path_arg(value):
         if nxt == cleaned:
             return '/' + cleaned if cleaned.startswith('run/workspace/home/') else cleaned
         cleaned = nxt
-
-
-def _self_matching_pkill_error(command):
-    """Block pkill/pgrep -f commands whose literal pattern also appears elsewhere in command."""
-    if not isinstance(command, str) or ('pkill' not in command and 'pgrep' not in command):
-        return None
-    for match in _PROC_CMD_RE.finditer(command):
-        tool, args_str, args_start = match.group(1), match.group(2), match.start(2)
-        try:
-            tokens = shlex.split(args_str)
-        except ValueError:
-            continue
-        has_full = after_dd = skip_next = False
-        pattern = None
-        for tok in tokens:
-            if skip_next:
-                skip_next = False
-            elif after_dd or tok == '--' or (not tok.startswith('-') and tok != '-'):
-                if tok == '--' and not after_dd:
-                    after_dd = True
-                else:
-                    pattern = tok
-                    break
-            elif tok == '--full':
-                has_full = True
-            elif tok in _PKILL_VALUE_FLAGS:
-                skip_next = True
-            elif not tok.startswith('--') and 'f' in tok[1:]:
-                has_full = True
-        if not has_full or not pattern or len(pattern) < 3 or '$' in pattern or '`' in pattern:
-            continue
-        rel_idx = args_str.find(pattern)
-        if rel_idx != -1 and pattern in (command[:args_start + rel_idx] + command[args_start + rel_idx + len(pattern):]):
-            return (f'Blocked self-matching `{tool} -f` command: {pattern!r} appears elsewhere in this command '
-                    f'so `{tool} -f` can kill its own shell wrapper via /proc/PID/cmdline. Use `pkill -x <name>`, '
-                    'a PID file (`kill "$(cat app.pid)"`), or bracket the first char (`[p]attern`).')
-    return None
 
 
 def _enrich_patch_error(result, arguments, *, base_dir=None):
@@ -158,8 +114,10 @@ def _enrich_patch_error(result, arguments, *, base_dir=None):
     hints = []
     try:
         if info.st_size <= CHECKPOINT_LIMITS['max_file_size_mb'] * 1024 * 1024:
-            content = target.read_text(encoding='utf-8', errors='replace')
-            first_line = next((ln for ln in old_string.splitlines() if ln.strip()), '')
+            with target.open('rb') as handle:
+                raw_head = handle.read(8192)
+                content = None if b'\x00' in raw_head else (raw_head + handle.read()).decode('utf-8', errors='replace')
+            first_line = next((ln for ln in old_string.splitlines() if ln.strip()), '') if content is not None else ''
             match = None
             if first_line:
                 tokens = re.findall(r'[A-Za-z0-9_./:-]+', first_line) or first_line.split()
@@ -178,8 +136,10 @@ def _enrich_patch_error(result, arguments, *, base_dir=None):
                 snippet = match[1] if len(raw_ln) <= _PATCH_HINT_MAX_BYTES else (
                     raw_ln[:_PATCH_HINT_MAX_BYTES - 3].decode('utf-8', 'ignore') + '...')
                 hints.append(f'Nearest match: line {match[0]}: {snippet}')
-            sample = match[1] if match is not None else content
-            if any(ch in _CONFUSABLE_MAP for ch in old_string) or any(ch in _CONFUSABLE_MAP for ch in sample):
+            if content is not None and (
+                any(ch in _CONFUSABLE_MAP for ch in old_string)
+                or (match is not None and any(ch in _CONFUSABLE_MAP for ch in match[1]))
+            ):
                 hints.append('Typography confusables detected (e.g. smart quotes, em/en dash, or NBSP) '
                              'between old_string and the file.')
     except (OSError, UnicodeError, ValueError):
@@ -293,10 +253,6 @@ class HermesTools:
                     dispatch_args = {**dispatch_args, 'path': sanitized}
             if name == 'read_file' and 'hashlines' in dispatch_args:
                 dispatch_args = {k: v for k, v in dispatch_args.items() if k != 'hashlines'}
-            if name == 'terminal':
-                pkill_error = _self_matching_pkill_error(dispatch_args.get('command'))
-                if pkill_error is not None:
-                    return canonical_json({'success': False, 'error': pkill_error}).decode()
 
         def _dispatch_call():
             if name in CHECKPOINTED_TOOLS:
