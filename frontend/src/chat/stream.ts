@@ -165,7 +165,7 @@ async function readStreamResponse(
         if (signature !== state.scheduleSignature) {
           state.scheduleSignature = signature;
           void ctx.ops.refreshSchedules(attempt);
-        }
+        } else if (!(turns || []).some(turn => ['admitted', 'canceling'].includes(turn.state as string))) ctx.ops.followJobs(attempt);
       }
     }
     if (ended) { state.stream?.abort(); break; }

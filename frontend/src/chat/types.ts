@@ -389,6 +389,7 @@ export type ChatOps = {
   openingContext: () => string | null;
   refreshSchedules: (attempt: number) => Promise<void>;
   refreshJobs: (attempt: number) => Promise<void>;
+  followJobs: (attempt: number) => void;
   seedSkillsFromCache: (owner: string, botId: string | null, attached: Skill[] | null) => void;
   refreshSkills: (attempt: number) => Promise<void>;
   refreshSelectedSkills: (attempt: number, bot: string, serial?: number, showFailure?: boolean, fresh?: boolean) => Promise<void>;
