@@ -1,14 +1,18 @@
 """ADR 0290: compaction of a long conversation into a stored summary and a recent tail."""
 import json
 import uuid
+from functools import partial
+from types import SimpleNamespace
 from unittest import TestCase
 from uuid import uuid4
 
-from .conversation_compaction import (ACKNOWLEDGMENT, KEEP_RECENT_MESSAGES, default_percent, MARKER, MESSAGE_LIMIT, SUMMARY_INPUT_BYTES,
+from .conversation_compaction import (ACKNOWLEDGMENT, KEEP_RECENT_MESSAGES, default_percent, MARKER, MESSAGE_LIMIT,
                                       cleared_tool_results, estimate_tokens, hidden_context, plan, prompt, request_tokens,
-                                      summary_messages, threshold_tokens)
+                                      summary_messages, summary_prompt, threshold_tokens)
 from .firecracker import ProviderDenied
-from testing.model_broker_v2_fixture import ModelBrokerV2Fixture, BatchTransport, completed, text_event, tool_event
+from .model_session import ModelSession
+from testing.model_broker_v2_fixture import (BatchTransport, ModelBrokerV2Fixture, ToolProfile, completed, text_event,
+                                             tool_event)
 
 
 def history(turns, size=400, summary=None):
@@ -240,25 +244,59 @@ class PlanTests(TestCase):
         self.assertIn('PREVIOUS SUMMARY:\n## Goal\nShip Cedar.', updated)
         self.assertIn('NEW TURNS TO INCORPORATE:', updated)
         self.assertIn('FOCUS TOPIC: "launch date"', updated)
-        # Turns longer than one call takes keep the newest and say that the oldest were left out.
-        long = prompt(None, history(400, 1000)[:-1], context_tokens=32_768, percent=75)
-        self.assertIn('[Earlier turns omitted', long)
-        self.assertIn('Answer 399.', long)
-        # 2026-11-22: the turns take at most one byte for each token of the window, so the call fits a small window.
-        self.assertLess(len(long.encode()), 32_768 + 8192)
-        wide = len(prompt(None, history(400, 1000)[:-1], context_tokens=200_000, percent=75).encode())
-        self.assertTrue(32_768 + 8192 < wide < SUMMARY_INPUT_BYTES + 8192)
+        # Turns that one call cannot take: the oldest ones that fit, whole and in order, so the summary covers no turn
+        # that it did not get. The profile's own check decides, here at the windows and scripts of real models.
+        from .local_model import OllamaProfileV2
+        from .model_broker_parts.turns_and_compaction import _summary_context
+        from .remote_llama import RemoteLlamaProfileV2
+
+        def checked(profile):
+            def fits(text):
+                try:
+                    return bool(profile.request(_summary_context(text)))
+                except ProviderDenied:
+                    return False
+            return fits
+        for window in (8_192, 16_384, 32_768):
+            for profile in (RemoteLlamaProfileV2(context_tokens=window, max_output_tokens=4_096),
+                            OllamaProfileV2('m', version='v', context_tokens=window, max_output_tokens=2_048)):
+                options = {'context_tokens': window, 'percent': 75}
+                for filler in ('q', 'ż', '語'):
+                    with self.subTest(window=window, profile=type(profile).__name__, filler=filler):
+                        turns = [{**item, 'content': item['content'].replace('q', filler)}
+                                 for item in history(200, 300)[:-1]]
+                        count, text = summary_prompt('## Goal\nCedar.', turns, checked(profile), **options)
+                        self.assertTrue(0 < count < 200 and checked(profile)(text))
+                        self.assertIn('PREVIOUS SUMMARY:\n## Goal\nCedar.', text)
+                        self.assertNotIn('characters cut', text)
+                        for number in range(200):
+                            self.assertEqual(turns[2 * number + 1]['content'] in text, number < count)
+                        self.assertFalse(checked(profile)(prompt('## Goal\nCedar.', turns[:2 * count + 2], **options)))
+                        # One turn longer than the call: its long message keeps its head and tail and says what is cut.
+                        paste = [{'role': 'user', 'content': 'HEAD ' + filler * 60_000 + ' TAIL'},
+                                 {'role': 'assistant', 'content': 'Noted. ' + filler * 60_000 + ' END'}]
+                        count, text = summary_prompt(None, paste + turns, checked(profile), **options)
+                        self.assertEqual((count, checked(profile)(text)), (1, True))
+                        for part in ('[USER]: HEAD ', ' TAIL\n\n[ASSISTANT]: Noted.', ' END\n', 'characters cut to fit one summary'):
+                            self.assertIn(part, text)
+                        if window > 16_384:
+                            continue
+                        # A stored summary that alone is too long, from a model with a larger window, is cut the same way.
+                        count, text = summary_prompt('GOAL ' + 's' * 60_000, turns, checked(profile), **options)
+                        self.assertEqual((count, checked(profile)(text), 'GOAL ' in text, 'characters cut' in text),
+                                         (1, True, True, True))
+        # A round that was refused as too large gives every turn to the call, with the long messages cut evenly.
+        turns, small = history(60, 2_000)[:-1], RemoteLlamaProfileV2(context_tokens=32_768, max_output_tokens=4_096)
+        count, text = summary_prompt(None, turns, checked(small), shorten=True, context_tokens=32_768, percent=75)
+        self.assertEqual((count, checked(small)(text)), (60, True))
+        self.assertEqual([number for number in range(60) if f'Question {number}. q' not in text], [])
+        # Nothing is claimed when not even a cut turn fits.
+        self.assertEqual(summary_prompt(None, turns, lambda text: False, context_tokens=32_768, percent=75), (0, None))
         self.assertEqual([item['role'] for item in summary_messages('S')], ['user', 'assistant'])
         self.assertTrue(summary_messages('S')[0]['content'].startswith(MARKER))
         self._check_compaction_transcripts()
-        from .conversation_compaction import clean_compaction_summary, previous_summary, turns_text
-        with self.subTest('prompt_budget_and_previous_summary'):
-            turns = [m for i in range(40) for m in ({'role': 'user', 'content': f'U{i} ' + 'q' * 1_000},
-                                                   {'role': 'assistant', 'content': f'A{i} ' + 'a' * 1_000})]
-            rendered_huge = prompt('p' * 40_000, turns, context_tokens=32_768, percent=75)
-            self.assertIn('[Earlier turns omitted', rendered_huge)
-            self.assertIn('U39 ', rendered_huge)  # floor preserves recent folded turns even with huge previous summary
-            self.assertEqual(turns_text(turns, -10), '[Earlier turns omitted: they were longer than one summary call takes.]')
+        from .conversation_compaction import clean_compaction_summary, previous_summary
+        with self.subTest('previous_summary'):
             for raw_hist, exp in ((summary_messages('Saved.'), 'Saved.'), ([{'role': 'user', 'content': MARKER + '\nLine'}], 'Line'),
                                   ([{'role': 'user', 'content': 'No'}], ''), ([], ''), ([{'role': 'user', 'content': 123}], '')):
                 self.assertEqual(previous_summary(raw_hist), exp)
@@ -333,7 +371,6 @@ class PlanTests(TestCase):
         # Auxiliary single-call retries use a per-call proxy (never mutating transport.events) and summaries pass lean=True.
         with self.subTest('aux-single-call-retries-and-lean-summary'):
             import asyncio
-            from types import SimpleNamespace
             from unittest.mock import patch
             import aiohttp
             from .model_broker_parts.turns_and_compaction import TurnsAndCompactionMixin
@@ -489,14 +526,59 @@ class SummaryWriter:
         self.writes.append((grant['message'], through, text))
 
 
+class SizedProfile(ToolProfile):
+    """The fixture's profile with the size check of a real one."""
+    def __init__(self, sized):
+        self.sized, self.max_output_tokens = sized, sized.max_output_tokens
+
+    def request(self, context, *, allow_tools=True, **options):
+        _, bound, reserve = self.sized.request(context, allow_tools=allow_tools, **options)
+        return {'context': context, 'allow_tools': allow_tools}, bound, reserve
+
+
 class CompactionBrokerTests(ModelBrokerV2Fixture):
-    def compacting(self, transport, *, writer=None, percent=20):
-        self.prefix = {'instructions': 'Follow the host instructions.', 'messages': history(40)}
-        self.compaction = {'turns': [str(uuid4()) for _ in range(40)], 'summary': False}
-        broker = self.broker(transport)
-        broker.profile.endpoint = {'compact_at': percent, 'context_tokens': 32_768}
+    def compacting(self, transport, *, writer=None, percent=20, messages=None, sized=None, **compaction):
+        messages = history(40) if messages is None else messages
+        summary = messages[0]['content'].startswith(MARKER)
+        self.prefix = {'instructions': 'Follow the host instructions.', 'messages': messages}
+        self.compaction = {'turns': [str(uuid4()) for _ in range((len(messages) - (3 if summary else 1)) // 2)],
+                           'summary': summary, **compaction}
+        broker = self.broker(transport, **({} if sized is None else {'profile': SizedProfile(sized)}))
+        broker.profile.endpoint = {'compact_at': percent,
+                                   'context_tokens': 32_768 if sized is None else sized.context_tokens}
         broker.note_session = writer if writer is not None else SummaryWriter()
+        if sized is not None:
+            # The real review adds the company statement, which the size checks before it count too.
+            session = SimpleNamespace(statement={'published': True, 'version': 1, 'guidance': 'Protect customers. ' * 200},
+                                      checker=None, checker_session=True, checker_mode='advisory')
+            broker.note_session.stated_context = partial(ModelSession.stated_context, session)
+            broker.agent_review = partial(ModelSession.agent_review, session)
         return broker
+
+    async def covered(self, messages, *, sized, percent=20, **compaction):
+        """Compact ``messages`` in one turn and check that the summary call got each turn that the stored summary
+        covers, and that the answer round got every other turn. Returns the covered count, the summary prompt and
+        the answer round's messages."""
+        self.setUp()
+        self.ledger.close()
+        self.ledger = self.model_ledger(budget=10_000_000)  # A long history reserves more than the fixture's budget.
+        transport = BatchTransport([completed(text_event('## Goal\n' + 'Ship Cedar. ' * 50)),
+                                    completed(text_event('Done.'))])
+        broker = self.compacting(transport, percent=percent, messages=messages, sized=sized, **compaction)
+        broker.turn('trusted')
+        terminal = await broker.respond_v2('trusted', self.request(), deliver=self.deliver)
+        self.assertEqual((terminal['outcome'], broker.compaction_outcome, len(transport.calls)),
+                         ('completed', 'compacted', 2))
+        [(_, through, _)] = broker.note_session.writes
+        count = self.compaction['turns'].index(through) + 1
+        given = ''.join(item['content'] for item in transport.calls[0][0]['context']['messages'])
+        sent = transport.calls[1][0]['context']['messages']
+        answered = ''.join(item['content'] for item in sent)
+        earlier = [item['content'].split('.')[0] + '.' for item in messages[:-1] if not item['content'].startswith(
+            (MARKER, ACKNOWLEDGMENT))]
+        self.assertEqual([name for name in earlier[:2 * count] if name not in given], [])
+        self.assertEqual([name for name in earlier[2 * count:] if name not in answered], [])
+        return count, given, sent
 
     async def test_a_turn_over_the_threshold_stores_a_summary_and_sends_it_with_the_tail(self):
         transport = BatchTransport([completed(text_event('## Goal\nShip Cedar on October 14.')),
@@ -575,6 +657,16 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
             'trusted', self.request(tools=list(BRIDGE_DECLARATIONS)), deliver=self.deliver)
         self.assertEqual(terminal['outcome'], 'completed')
         self.assertIn('files.read', [tool['function']['name'] for tool in resumed_transport.calls[0][0]['context']['tools']])
+        # A summary call that cannot take every folded turn takes the oldest ones whole, and the summary covers only
+        # those: the rest stays in the history for the next compaction.
+        from .remote_llama import RemoteLlamaProfileV2
+        small = RemoteLlamaProfileV2(context_tokens=32_768, max_output_tokens=4_096)
+        long = history(60, 800)
+        count, given, sent = await self.covered(long, sized=small)
+        self.assertTrue(0 < count < plan('Follow the host instructions.', long, context_tokens=32_768, percent=20))
+        self.assertNotIn('characters cut', given)
+        self.assertEqual([item['content'] for item in sent[2:2 + len(long) - 2 * count]],
+                         [item['content'] for item in long[2 * count:]])
         with self.subTest('summary_retry_through_real_single_call'):
             self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
             self.records, self.chunks, self.delivered = [], [], []
@@ -640,14 +732,76 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
                 # 2026-11-22: a round refused as too large keeps only the last earlier turn after the summary.
                 self.assertEqual([m['content'][:12] for m in sent if m['content'].startswith('Question')], ['Question 39.'])
         turns = [str(uuid4()) for _ in range(20)]
-        value = {'prefix': {'instructions': 'Rules.', 'messages': history(20, size=20_000, summary='Earlier.')},
+        whole = history(20, size=20_000, summary='Earlier.')
+        value = {'prefix': {'instructions': 'Rules.', 'messages': list(whole)},
                  'compaction': {'turns': list(turns), 'summary': True}}
         bounded = bounded_history_context(value, 2)
-        kept = bounded['compaction']['turns']
-        self.assertTrue(0 < len(kept) < 20 and kept == turns[20 - len(kept):])
-        self.assertEqual(len(bounded['prefix']['messages']), 2 * len(kept) + 3)
-        self.assertTrue(bounded['prefix']['messages'][0]['content'].startswith(MARKER))
         self.assertLessEqual(len(json.dumps(bounded).encode()), MAX_FRAME_BYTES)
+        # The left-out turns come from the middle: the newest are there for the answer and the oldest for the summary.
+        gap, kept = bounded['compaction']['omitted'], bounded['compaction']['turns']
+        at, after = gap['at'], gap['at'] + gap['turns']
+        self.assertTrue(0 < at < after < 20)
+        self.assertEqual((kept, bounded['prefix']['messages']),
+                         (turns[:at] + turns[after:], whole[:2 + 2 * at] + whole[2 + 2 * after:]))
+        from .model_session import _compaction_checked
+        self.assertTrue(_compaction_checked(bounded['compaction'], bounded['prefix']))
+        for wrong in ({'at': -1, 'turns': 1}, {'at': len(kept) + 1, 'turns': 1}, {'at': 0, 'turns': 0}, {'at': 0}, None):
+            self.assertFalse(_compaction_checked({**bounded['compaction'], 'omitted': wrong}, bounded['prefix']), wrong)
+        # The broker folds only turns before the left-out ones, under the threshold too, and tells the model.
+        from .anthropic_model import AnthropicProfileV2
+        wide = AnthropicProfileV2(context_tokens=1_000_000)
+        count, _, sent = await self.covered(bounded['prefix']['messages'], sized=wide, percent=0, omitted=gap)
+        self.assertTrue(0 < count <= at)
+        self.assertIn(f"{2 * gap['turns']} earlier messages of this conversation are not shown", sent[-1]['content'])
+        with self.subTest('the_review_takes_what_the_host_bound_takes'):
+            # A history just under the frame bound: no guest frame carries the round, so the statement and the host's
+            # own text around that history do not make the round too large.
+            heavy = [item for number in range(9) for item in (
+                {'role': 'user', 'content': f'Question {number}. ' + 'q' * 65_000},
+                {'role': 'assistant', 'content': f'Answer {number}. Yes.'})] + history(1)
+            self.assertLess(len(json.dumps(heavy)), MAX_FRAME_BYTES)
+            self.setUp()
+            self.ledger.close()
+            self.ledger = self.model_ledger(budget=10_000_000)
+            transport = BatchTransport([completed(text_event('Done.'))])
+            broker = self.compacting(transport, percent=0, messages=heavy, sized=wide)
+            broker.turn('trusted')
+            terminal = await broker.respond_v2('trusted', self.request(), deliver=self.deliver)
+            self.assertEqual((terminal['outcome'], len(transport.calls)), ('completed', 1))
+            self.assertGreater(len(json.dumps(transport.calls[0][0]['context'])), MAX_FRAME_BYTES)
+        with self.subTest('a_round_that_stays_too_large_folds_as_an_overflow'):
+            # A conversation from a model with a much larger window: at the turn's start, over the threshold, the oldest
+            # turns that fit the call would leave a history that the round cannot send. Then every turn but the last
+            # goes to the one call, with its long messages cut, and so it does under the threshold after a refusal.
+            from .remote_llama import RemoteLlamaProfileV2
+            small = RemoteLlamaProfileV2(context_tokens=32_768, max_output_tokens=4_096)
+            for messages, percent in ((history(90, 1_500), 75), (history(60, 800), 95)):
+                count, given, sent = await self.covered(messages, sized=small, percent=percent)
+                self.assertEqual((count, 'characters cut' in given), (len(messages) // 2 - 1, True))
+            # A later round of a turn that compacted keeps the compacted history: its results shorten, and no second
+            # summary call is tried.
+            self.setUp()
+            self.ledger.close()
+            self.ledger = self.model_ledger(budget=10_000_000)
+            calls = [str(uuid4()) for _ in range(3)]
+            transport = BatchTransport([
+                completed(text_event('## Goal\n' + 'Ship Cedar. ' * 50)),
+                completed(*(tool_event(call, sequence=number) for number, call in enumerate(calls))),
+                completed(text_event('Done.'))])
+            broker = self.compacting(transport, messages=history(90, 1_500), percent=95,
+                                     sized=AnthropicProfileV2(context_tokens=65_536, max_output_tokens=16_384))
+            broker.turn('trusted')
+            first = await broker.respond_v2('trusted', self.request(tools=[self.declaration()]), deliver=self.deliver)
+            self.assertEqual(first['outcome'], 'tool_results_required')
+            second = await broker.respond_v2('trusted', self.request(2, tools=[self.declaration()], segment=[
+                {'role': 'tool', 'tool_call_id': call, 'name': 'terminal', 'content': f'{number} ' + 'line ' * 6_000}
+                for number, call in enumerate(calls)]), deliver=self.deliver)
+            self.assertEqual((second['outcome'], broker.compaction_outcome, len(transport.calls)),
+                             ('completed', 'compacted', 3))
+            sent = [payload['context']['messages'] for payload, _ in transport.calls[1:]]
+            self.assertTrue(sent[1][0]['content'].startswith(MARKER))
+            kept = next(index for index, item in enumerate(sent[0]) if item['content'] == 'What did we decide?')
+            self.assertEqual(sent[1][:kept + 1], sent[0][:kept + 1])
         with self.subTest('summary_retry_short_fallback_and_cancellation'):
             import threading
             from .conversation_compaction import MIN_SUMMARY_CHARS, SUBSTANTIAL_SUMMARY_INPUT_CHARS

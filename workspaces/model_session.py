@@ -15,6 +15,7 @@ from .conversations import AGENT_RECORD_LIMIT, ConversationStore, identifier
 from .citation_evidence import cited_sources
 from .dispatch_queue import JOB_SPEND_MICROS
 from .errors import ProviderDenied
+from .model_protocol import encode_context
 
 
 AUTHORITY_CACHE_SECONDS = 0.2
@@ -31,11 +32,18 @@ def _record_steering_seen(session, grant, count):
 
 
 def _compaction_checked(value, prefix):
-    """ADR 0290: one message identifier for each earlier turn of the prefix, after its summary pair if any."""
-    if (not isinstance(value, dict) or set(value) != {'turns', 'summary'} or type(value['summary']) is not bool
-            or not isinstance(value['turns'], list) or not isinstance(prefix, dict)
-            or not isinstance(prefix.get('messages'), list)):
+    """ADR 0290: one message identifier for each earlier turn of the prefix, after its summary pair if any, and the
+    place and count of the turns that a history over the frame bound left out."""
+    if (not isinstance(value, dict) or set(value) - {'omitted'} != {'turns', 'summary'}
+            or type(value['summary']) is not bool or not isinstance(value['turns'], list)
+            or not isinstance(prefix, dict) or not isinstance(prefix.get('messages'), list)):
         return False
+    if 'omitted' in value:
+        omitted = value['omitted']
+        if (not isinstance(omitted, dict) or set(omitted) != {'at', 'turns'}
+                or type(omitted['at']) is not int or not 0 <= omitted['at'] <= len(value['turns'])
+                or type(omitted['turns']) is not int or omitted['turns'] < 1):
+            return False
     try:
         for item in value['turns']:
             identifier(item)
@@ -365,11 +373,18 @@ class ModelSession:
             raise ProviderDenied('Required company alignment check denied.') from exc
         except (KeyError, TypeError, ValueError) as exc:
             raise ProviderDenied('Company alignment context unavailable.') from exc
-        return bounded_agent_context({
+        # ADR 0290: no guest frame carries the assembled context, so the host context bound applies here.
+        encode_context(assembled)
+        return {
             'context': assembled,
             'alignment': result,
             'statement_version': default_context(self.statement)['version'],
-        })
+        }
+
+    def stated_context(self, context):
+        """``context`` with the company statement as ``agent_review`` adds it, and no check. The broker sizes a
+        request with it before the review."""
+        return managed_agent_context(self.statement, context, subject=None, checker_session=True)[0]
 
     def agent_append(self, grant, round_number, sequence, origin, record):
         wrapper = ConversationStore.agent_record(round_number, origin, record)
