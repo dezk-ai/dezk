@@ -815,8 +815,9 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         with self.assertRaises(ProviderDenied):
             await serve_turn_v2(reader, writer, broker, 'host-bound', turn_seconds=2)
         self.assertEqual(len(broker.calls), 1)
-        self.assertEqual(json.loads(bytes(writer.data).splitlines()[-1]),
-                         {'operation': 'tool.cancel', 'schema': 1, 'call_id': broker.call_id})
+        self.assertEqual(
+            [json.loads(line) for line in bytes(writer.data).splitlines()[-2:]],
+            [{'operation': 'tool.cancel', 'schema': 1, 'call_id': broker.call_id}, TURN_CLOSE])
 
         # A lost channel names itself, for the log and the turn, with no frame content.
         class Lost(Writer):
@@ -2013,3 +2014,70 @@ class GuestTurnDeadlineTests(IsolatedAsyncioTestCase):
                 self.assertIn(f'[cut: the {tool} result was {_json_size(content) // 1024} KiB ', result, label)
             self.assertEqual(recorded({'ok': True}, 'tool'), {'ok': True})
             self.assertEqual(recorded('hello', 'tool'), 'hello')
+
+        from unittest import mock
+        from guest.hermes.tool_frames import TURN_CLOSE
+        from workspaces import bot_channel
+
+        class _Rec(Writer):
+            def __init__(self, closing=False):
+                super().__init__()
+                self.is_closing = lambda: closing
+            def frames(self):
+                return [json.loads(line) for line in self.data.splitlines()]
+
+        def _session(w, **extra):
+            b = SimpleNamespace(check=lambda *_a: None, runner_context=False, **extra)
+            s = bot_channel._TurnV2Session(None, w, b, 'ch', turn_seconds=5, attach=None)
+            s.guest_ready, s.catalog, s.tools = True, {'tools': [], 'sha256': '0' * 64}, []
+            return s
+
+        with self.subTest('run_guest_tool_cancels_on_cancelled_error_only'):
+            cid = str(uuid4())
+            for exc, want in ((asyncio.CancelledError(), ['tool.run', 'tool.cancel']),
+                              (RuntimeError('post-result bug'), ['tool.run'])):
+                w = _Rec()
+                s = _session(w)
+                s._tool_outcome = mock.AsyncMock(side_effect=exc)
+                with self.assertRaises(type(exc)):
+                    await s.run_guest_tool({'id': cid, 'name': 'terminal', 'arguments': {'command': 'x'}}, 1)
+                self.assertEqual([f['operation'] for f in w.frames()], want)
+                if len(want) == 2:
+                    self.assertEqual(w.frames()[1]['call_id'], cid)
+
+        with self.subTest('drive_turn_closes_on_exception_and_preserves_return'):
+            async def boom(_self): raise RuntimeError('loop exploded')
+            async def ok(_self): return {'outcome': 'original'}
+            for closing, want in ((False, [TURN_CLOSE]), (True, [])):
+                w, s = _Rec(closing), _session(_Rec(closing), round_limit=4, host_delegation=False)
+                s.writer = w
+                with (mock.patch.object(s, '_prepare_catalog', mock.AsyncMock()),
+                      mock.patch.object(s, '_import_notes_if_due', mock.AsyncMock()),
+                      mock.patch('workspaces.bot_turn_loop.TurnLoop.run', boom),
+                      self.assertRaisesRegex(RuntimeError, 'loop exploded')):
+                    await s.drive_turn({'cache_label': 'lbl', 'correction_limit': 1})
+                self.assertEqual(w.frames(), want)
+
+            s = _session(_Rec(), round_limit=4, host_delegation=False)
+            async def annotating_close(outcome, *, wait_for_observation=True):
+                self.assertTrue(wait_for_observation)
+                return {**outcome, 'closed': True}
+            with (mock.patch.object(s, '_prepare_catalog', mock.AsyncMock()),
+                  mock.patch.object(s, '_import_notes_if_due', mock.AsyncMock()),
+                  mock.patch.object(s, '_close_guest_turn', side_effect=annotating_close),
+                  mock.patch('workspaces.bot_turn_loop.TurnLoop.run', ok)):
+                self.assertEqual(await s.drive_turn({'cache_label': 'lbl', 'correction_limit': 1}),
+                                 {'outcome': 'original', 'closed': True})
+
+        with self.subTest('frame_demux_turn_close_calls_on_lost_and_unblocks_answers'):
+            from guest.hermes.protocol import HostProtocolError
+            from guest.hermes.tool_runner import FrameDemultiplexer
+            lost = []
+            demux = FrameDemultiplexer(
+                SimpleNamespace(read=lambda **_kw: dict(TURN_CLOSE)),
+                lambda _cid: None, lambda: lost.append(True))
+            demux._pump()
+            self.assertEqual(lost, [True])
+            self.assertEqual(demux.next_run(), TURN_CLOSE)
+            with self.assertRaisesRegex(HostProtocolError, 'Turn closed.'):
+                demux.read()

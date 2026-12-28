@@ -229,14 +229,21 @@ class HermesTools:
         from tools.code_kernel import shutdown_kernels_for_owner
         from tools.process_registry import process_registry
         from tools.terminal_tool_lifecycle import cleanup_vm
+        log = logging.getLogger(__name__).warning
+        def _quiet(label, fn, *args):
+            try:
+                return fn(*args)
+            except Exception as exc:
+                log('Failed to %s during close: %s', label, exc)
+                return ()
         tasks = set(task_ids)
-        for process in process_registry.list_sessions():
+        for process in list(_quiet('list processes', process_registry.list_sessions)):
             if (process.get('status') == 'running' and not process.get('persist_on_release')
                     and (process.get('owner_task_id') or process.get('task_id')) in tasks):
-                process_registry.kill_process(process['session_id'])
+                _quiet(f"kill process {process.get('session_id')}", process_registry.kill_process, process['session_id'])
         for task_id in sorted(tasks):
-            shutdown_kernels_for_owner(task_id)
-            cleanup_vm(task_id)
+            _quiet(f'shut down kernels for task {task_id}', shutdown_kernels_for_owner, task_id)
+            _quiet(f'clean up VM for task {task_id}', cleanup_vm, task_id)
         from . import bootstrap
         try:
             if self.mcp_manager is not None:
@@ -323,6 +330,8 @@ class FrameDemultiplexer:
                     self.on_cancel(validate_tool_cancel(frame)['call_id'])
                 elif operation == TURN_CLOSE['operation']:
                     self.runs.put(validate_turn_close(frame))
+                    self.on_lost()
+                    self.answers.put(HostProtocolError('Turn closed.'))
                     return
                 else:
                     self.answers.put(frame)

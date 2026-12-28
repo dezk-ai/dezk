@@ -601,6 +601,14 @@ def register_mcp_tools():
     return MCP_TOOL_NAMES
 
 
+def _is_interrupted():
+    try:
+        from tools.interrupt import is_interrupted
+        return bool(is_interrupted())
+    except (ImportError, AttributeError):
+        return False
+
+
 def _wait_for_mcp_approval(handler):
     """Keep one guest tool call alive while its exact proxy proposal waits.
 
@@ -610,7 +618,10 @@ def _wait_for_mcp_approval(handler):
     def call(args, **kwargs):
         frozen = copy.deepcopy(args)
         deadline = time.monotonic() + MCP_APPROVAL_SECONDS
+        canceled = json.dumps({"error": "Tool call canceled while waiting for approval."})
         while True:
+            if _is_interrupted():
+                return canceled
             result = handler(copy.deepcopy(frozen), **kwargs)
             try:
                 value = json.loads(result) if isinstance(result, str) else None
@@ -621,7 +632,13 @@ def _wait_for_mcp_approval(handler):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return json.dumps({"error": "Approval wait ended. Check the approval result before trying again."})
-            time.sleep(min(3, remaining))
+            wait_left = min(3, remaining)
+            while wait_left > 0:
+                if _is_interrupted():
+                    return canceled
+                step = min(0.25, wait_left)
+                time.sleep(step)
+                wait_left -= step
     return call
 
 
