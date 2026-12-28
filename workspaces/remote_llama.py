@@ -24,7 +24,7 @@ from .model_performance_timing import decoded_output, unobserved_output, produce
 
 from .conversations import bounded_text
 from .denials import (DiagnosticDenied, metadata_refusal, model_preflight_denied,
-                      response_retry_after, retry_after_seconds)
+                      response_reset_after, response_retry_after, retry_after_seconds)
 from .errors import ProviderDenied
 from .local_model import (KeptConnection, PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE,
                           StreamProgress, TextBatcher)
@@ -289,11 +289,12 @@ ERROR_BODY_LIMIT = 4096
 class ModelStreamSelectionDenied(ProviderDenied):
     """A response that is not the selected stream, with closed diagnostics only."""
 
-    def __init__(self, status, category='unclassified', param=None, *, retry_after=None):
+    def __init__(self, status, category='unclassified', param=None, *, retry_after=None, reset_after=None):
         self.status = status
         self.category = category
         self.param = param
         self.retry_after = retry_after_seconds(retry_after)
+        self.reset_after = retry_after_seconds(reset_after)
         self.no_effect = type(status) is int and 400 <= status < 500
         super().__init__('Remote model did not return the selected stream.')
 
@@ -947,6 +948,7 @@ class RemoteLlamaTransport(KeptConnection):
                         raise ModelStreamSelectionDenied(
                             response.status, *error_diagnostic(body, status=response.status),
                             retry_after=response_retry_after(response),
+                            reset_after=response_reset_after(response),
                         )
                     if not response.content_type.startswith('text/event-stream'):
                         raise ModelStreamSelectionDenied(200, 'content-type')
