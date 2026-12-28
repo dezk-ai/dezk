@@ -3030,8 +3030,30 @@ const railSearch = (page: Page) => page.getByRole('searchbox', {name: 'Search ag
 test('conversation search: Enter in the list search shows only the server results and opens the match', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const searches: any[] = [];
-  await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches, {
-    budget: {results: [searchResult({message: recentTurn(50), turn: 50, snippet: 'Budget for March', match: [0, 6]})], cursor: null}}, 81)});
+  const beta = '30000000-0000-4000-8000-000000000002';
+  const betaChat = '20000000-0000-4000-8000-000000000002';
+  const betaTurn = '00000000-0000-4000-8000-000000000201';
+  const bots = [{id: bot, name: 'Assistant', default: true}, {id: beta, name: 'Beta', default: false}];
+  const baseChat = searchChat(searches, {
+    budget: {results: [searchResult({message: recentTurn(50), turn: 50, snippet: 'Budget for March', match: [0, 6]})], cursor: null},
+    roadmap: {results: [searchResult({conversation: betaChat, message: betaTurn, turn: 1, bot: beta, bot_name: 'Beta', title: 'Beta notes',
+      snippet: 'Roadmap review on Friday', match: [0, 7]})], cursor: null},
+  }, 81);
+  await start(page, {hash: '#conversation=' + conversation, chat: async (action, body) => {
+    if (action === 'bots') return {json: bots};
+    if (action === 'conversations') return {json: bots.filter(b => !body.bot || body.bot === b.id).map(b => ({
+      bot: b.id, conversation: b.id === bot ? conversation : betaChat, turns: 0, updated: null, title: ''}))};
+    if (action === 'active') return {json: [{bot, conversation}, {bot: beta, conversation: betaChat}]};
+    if (action === 'conversation_bot') return {json: {bot: body.conversation === betaChat ? beta : bot,
+      name: body.conversation === betaChat ? 'Beta' : 'Assistant'}};
+    if (action === 'history_page' && body.conversation === betaChat) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return {json: {turns: [{message: betaTurn, cursor: 1, run: '10000000-0000-4000-8000-000000000201',
+        text: 'Share the roadmap', chunks: ['Roadmap review on Friday.'], state: 'completed', outcome: 'completed', actions: []}],
+        next_before: null}};
+    }
+    return baseChat(action, body);
+  }});
   await expect(page.getByText('Question 89', {exact: true})).toBeVisible();
   const box = await openRailSearch(page);
   await expect(box).toHaveAccessibleDescription('Filters your agents. Press Enter to search your conversations.');
@@ -3077,6 +3099,15 @@ test('conversation search: Enter in the list search shows only the server result
   await expect(results).toHaveCount(0);
   await expect(box).toHaveValue('');
   await expect(box).toBeFocused();
+  // A match in another conversation whose history loads asynchronously.
+  await box.fill('roadmap');
+  await box.press('Enter');
+  await page.getByRole('region', {name: 'Conversations with “roadmap”'}).getByRole('listitem').getByRole('button').click();
+  const other = page.locator(`article.chat-turn[data-message="${betaTurn}"]`);
+  await expect(other).toBeFocused();
+  await expect(other).toHaveClass(/search-hit/);
+  await expect(other).toBeInViewport();
+  await expect(page.locator('#rail-search-modal')).toBeHidden();
   expect(errors).toEqual([]);
 });
 
