@@ -119,7 +119,7 @@ function timeDivider(rows: Row[], index: number): {text: string; iso: string} | 
 }
 
 type ApprovalsHandle = ReturnType<typeof useApprovals>;
-type Reveal = (message: string) => void;
+type Reveal = (message: string) => boolean;
 
 function Conversation({state: live, options, approvals, offline, reveal, onCommitted}: {
     state: State; options: Options; approvals: ApprovalsHandle; offline: boolean; reveal: Ref<Reveal>; onCommitted?: () => void}) {
@@ -196,7 +196,9 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
   // The list draws only the turns near the reader; a turn that is loaded but not drawn has no element to scroll to.
   useImperativeHandle(reveal, () => message => {
     const index = rows.findIndex(row => row.kind === 'turn' && row.turn.message === message);
-    if (index >= 0) virtual.scrollToIndex(index, {align: 'center'});
+    if (index < 0) return false;
+    virtual.scrollToIndex(index, {align: 'center'});
+    return true;
   }, [rows, virtual]);
   useEffect(() => {
     if (chatHiddenRef.current) chatDirtyWhileHiddenRef.current = true;
@@ -306,8 +308,8 @@ export function mount(container: HTMLElement, options: Options) {
       // ADR 0305: Auto-read follows every admitted turn of the open conversation, skipping stale SWR snapshots and client-only optimistic placeholders.
       if (!fromCache) followTurns(conversation, (turns as ChatTurn[]).filter(turn => !turn.optimistic));
     },
-    /** Scrolls to a loaded turn, so that the list draws it. */
-    reveal(message: string) { reveal.current?.(message); },
+    /** Scrolls to a loaded turn, so that the list draws it. Returns whether the row is in view state. */
+    reveal(message: string): boolean { return reveal.current?.(message) ?? false; },
     confirmTurns(conversation: string, turns: Turn[]) {
       followTurns(conversation, (turns as ChatTurn[]).filter(turn => !turn.optimistic));
     },

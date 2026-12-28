@@ -14,6 +14,8 @@ import {appendNote, NOTES_OFF, NotesError, notesStartFailure} from '../workspace
 import {currentBotId, isBotAvailable, isEpochActive} from './machine';
 import {roomOpen, uuid, type ChatContext} from './types';
 
+const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+
 function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): void {
   const {page, state, composer} = ctx;
 
@@ -110,6 +112,7 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
     if (document.getElementById('navigation-rail')?.closest('dialog[open]')) document.getElementById('close-navigation')?.click();
     if (!result.message) { composer.focus(); return; }
     const owner = state.conversation;
+    let missing = 0;
     for (let tries = 0; tries < 80 && !state.machine.stopped && owner === state.conversation; tries++) {
       const turn = page.history.querySelector<HTMLElement>(`article.chat-turn[data-message="${result.message}"]`);
       if (turn) {
@@ -123,11 +126,17 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
       const active = state.pages;
       const oldest = active?.turns[0]?.cursor;
       if (active && active.before !== null && typeof result.turn === 'number' && typeof oldest === 'number' && result.turn < oldest) {
+        missing = 0;
         await active.older();
         if (!state.machine.stopped && owner === state.conversation && active === state.pages) ctx.ops.render(active.turns);
+        await nextFrame();
+      } else if (ctx.views.view.reveal(result.message)) {
+        missing = 0;
+        await nextFrame();
+      } else if (++missing >= 3) {
+        break;
       } else {
-        ctx.views.view.reveal(result.message);
-        await sleep(100);
+        await nextFrame();
       }
     }
     if (owner === state.conversation) throw new SearchRefused('The conversation is open, but the matching message could not be shown.');
