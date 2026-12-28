@@ -235,7 +235,7 @@ const MemberCard = memo(function MemberCard({person, data, csrf,expanded,onToggl
       {person.factor_resettable && <form method="post" action={data.actions.status} className="people-status">
         <Csrf value={csrf}/><input type="hidden" name="membership" value={person.id}/>
         <ConfirmButton label="Reset authenticator" confirm={`Reset authenticator for ${person.name}`} cancel="Keep it" submit={{name: 'action', value: 'factor-reset'}}
-          question={`Reset ${person.name}'s authenticator? Their recovery codes stop working, they are signed out now, and they set up a new app at their next sign-in. Check that this request really comes from them.`}/>
+          question={`Reset ${person.name}'s authenticator? They are signed out now, and they set up a new app at their next sign-in. Check that this request really comes from them.`}/>
       </form>}
     </div> : person.status_value === 'deleted'
       ? (person.computer_freed

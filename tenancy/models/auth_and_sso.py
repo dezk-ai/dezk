@@ -127,14 +127,13 @@ class SignInFactor(models.Model):
 
 
 class SignInRecoveryCode(models.Model):
-    """ADR 0245: one single-use recovery code, stored only as a password hash."""
+    """A former recovery code (ADR 0245). CASA 1.3.1: no code is made or accepted since 2026-12-28. The table stays
+    for a rollback to the release before that; a reset deletes the rows of its factor."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     factor = models.ForeignKey(SignInFactor, on_delete=models.CASCADE, related_name="recovery_codes")
     digest = models.CharField(max_length=128)
     used_at = models.DateTimeField(null=True, blank=True)
-    # CASA 1.3.1: a code expires a year after this time (sign_in_factor.RECOVERY_LIFETIME). A code made before the
-    # column existed takes the time of its migration.
     created_at = models.DateTimeField(default=timezone.now, db_default=Now())
 
     class Meta:

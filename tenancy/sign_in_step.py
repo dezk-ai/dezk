@@ -1,7 +1,9 @@
 """ADR 0245: the code step of a password sign-in, and enrollment at first sign-in.
 
 A password session reaches only what a password alone reaches. This page upgrades it to
-`password_totp` after an authenticator code or a recovery code. These are application guards.
+`password_totp` after an authenticator code. CASA 3.3.1: a provider session of an administrator passes the same step;
+it keeps its method, and the session records the second factor. There are no recovery codes (CASA 1.3.1): an
+administrator or an operator resets a lost authenticator. These are application guards.
 """
 import base64
 import hashlib
@@ -18,23 +20,19 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 
-from workspaces.sign_in_seed_contract import CODE_DIGITS
-
 from . import sign_in_factor as factor
 from .models import CohortInvitation
 from .password_identity import factor_memberships, factor_required
 from .audit_sink import AuditUnavailable
 from .session_limits import AUTH_LIMITS
-from .sign_in import AUTH_AT, AUTH_SEEN, _now, address_throttled, client_address, code_throttled, method_of, record_failure, set_method, username_throttled
+from .sign_in import (AUTH_AT, AUTH_SEEN, _now, address_throttled, client_address, code_throttled, method_of,
+                      prove_second_factor, provider_factor_memberships, record_failure, set_method, username_throttled)
 
 METHOD = 'password_totp'
 # The page to return to after the code step: a local path that the sign-in page validated.
 NEXT = 'second_factor_next'
 # The first administrator of a company starts at the setup to-do list of the Admin Overview.
 SETUP_LIST = '#drawer=settings&tab=overview'
-# CASA 1.3.1: the time of the authenticator code after which this session may make new recovery codes once.
-RENEW = 'second_factor_renew'
-RENEW_SECONDS = 600
 # Opaque HMAC marker of the unconfirmed setup handle shown in this session; holds neither the seed nor the raw handle.
 SETUP = 'second_factor_setup'
 
@@ -63,6 +61,18 @@ def _qr(uri):
     return 'data:image/svg+xml;base64,' + base64.b64encode(buffer.getvalue()).decode('ascii')
 
 
+def step_memberships(request):
+    """The memberships that this session reaches only after a code."""
+    if method_of(request) == 'password':
+        return factor_memberships(request.user) if factor_required(request.user) else factor_memberships(request.user).none()
+    return provider_factor_memberships(request)
+
+
+def step_required(request):
+    """Whether this session must pass the code step."""
+    return request.user.is_authenticated and step_memberships(request).exists()
+
+
 def _account(user):
     return user.email or user.get_username()
 
@@ -74,7 +84,7 @@ def _setup_token(handle):
 
 
 def _setup(request, *, error=''):
-    member = factor_memberships(request.user).select_related('user').order_by('created_at', 'pk').first()
+    member = step_memberships(request).select_related('user').order_by('created_at', 'pk').first()
     uri = factor.begin(member)
     key = uri.split('secret=', 1)[1].split('&', 1)[0]
     unconfirmed = factor.pending(request.user)
@@ -107,7 +117,10 @@ def _finish(request):
     # request binds them to the company, which also lets a reset find this session.
     request.session.pop(AUTH_LIMITS, None)
     request.session.pop(SETUP, None)
-    set_method(request, METHOD)
+    method = METHOD if method_of(request) == 'password' else method_of(request)
+    set_method(request, method)
+    if method != METHOD:
+        prove_second_factor(request)
     # The sign-in ends at this step, so its time counts from here (a sign-in again before a change, CASA 2.4.1).
     now = _now()
     request.session[AUTH_AT] = now
@@ -116,25 +129,11 @@ def _finish(request):
     from .views import selected
     member = selected(request)
     bind(request.session, str(member.pk) if member else None, member.organization_id if member else None)
-    record_login(request, 'login.started', METHOD)
+    record_login(request, 'login.started', method, assurance='' if method == METHOD else 'dezk:totp')
 
 
 def _refused(request):
     record_failure(request.user.get_username(), client_address(request), METHOD)
-
-
-def _renew(request):
-    """CASA 1.3.1: new recovery codes, once, within 10 minutes of the authenticator code of this sign-in."""
-    started = request.session.pop(RENEW, None)
-    if method_of(request) != METHOD or type(started) not in (int, float) or not 0 <= _now() - started <= RENEW_SECONDS:
-        return redirect('home')
-    try:
-        codes = factor.renew_recovery_codes(request.user)
-    except (factor.FactorUnavailable, AuditUnavailable):
-        return _page(request, 'unavailable', status=503)
-    if codes is None:
-        return redirect('home')
-    return _page(request, 'recovery', codes=codes, expires=factor.recovery_expiry(request.user), next=_next(request))
 
 
 @never_cache
@@ -142,9 +141,7 @@ def _renew(request):
 @sensitive_post_parameters('code')
 def second_factor(request):
     user = request.user
-    if request.method == 'POST' and request.POST.get('action') == 'renew':
-        return _renew(request)
-    if method_of(request) != 'password' or not factor_required(user):
+    if not step_required(request):
         return redirect('home')
     address = client_address(request)
     if address_throttled(address) or username_throttled(user.get_username(), address=address) or code_throttled(user.get_username()):
@@ -154,16 +151,8 @@ def second_factor(request):
         if factor.active(user) is not None:
             if request.method != 'POST':
                 return _page(request, 'code')
-            authenticator = len(code) == CODE_DIGITS and code.isdigit()
-            accepted = factor.verify(user, code) if authenticator else factor.use_recovery_code(user, code)
-            if accepted:
+            if factor.verify(user, code):
                 _finish(request)
-                # CASA 1.3.1: in the last 30 days of the recovery codes, or when none is left, an authenticator
-                # code (never a recovery code) lets the member make new codes once.
-                if authenticator and factor.renewal_due(user):
-                    request.session[RENEW] = _now()
-                    return _page(request, 'renew', expires=factor.recovery_expiry(user),
-                                 next=_next(request))
                 return redirect(_next(request))
             _refused(request)
             return _page(request, 'code', error='That code was not accepted.')
@@ -184,13 +173,12 @@ def second_factor(request):
             return _page(request, 'retry', setup_token=current_token, replaced=True,
                          error='A newer setup page replaced this setup key. '
                                'Enter the code from the newer page, or scan a new setup code.')
-        codes = factor.confirm(user, code)
-        if codes is None:
+        if not factor.confirm(user, code):
             _refused(request)
             # The app keeps the first seed, so the member tries again without a second scan.
             return _page(request, 'retry', error='That code was not accepted.', setup_token=current_token)
         _finish(request)
-        return _page(request, 'recovery', codes=codes, expires=factor.recovery_expiry(user), next=_next(request))
+        return redirect(_next(request))
     except (factor.FactorUnavailable, AuditUnavailable):
         return _page(request, 'unavailable', status=503)
 
@@ -202,9 +190,8 @@ def _already_accepted_redirect(request, secret):
         return None
     from .enrollment import _digest
     if CohortInvitation.objects.filter(token_sha256=_digest(secret), accepted_by=request.user).exists():
-        if method_of(request) == 'password' and factor_required(request.user):
-            return redirect('second-factor')
-        return redirect('home')
+        # A repeated form post keeps the return path that the first post stored.
+        return redirect('second-factor' if step_required(request) else 'home')
     return None
 
 

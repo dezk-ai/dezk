@@ -333,9 +333,10 @@ def home(request):
         if page is not None and page.setup_membership(request) is not None:
             return redirect('security')
         # A role granted during a password session ends that session's reach.
-        from .password_identity import admin_sign_in_required, factor_required
+        from .password_identity import admin_sign_in_required
         from .sign_in import cleared, end_session, method_of
-        if method_of(request) == 'password' and factor_required(request.user):
+        from .sign_in_step import step_required
+        if step_required(request):
             return redirect('second-factor')
         if method_of(request) == 'password' and admin_sign_in_required(request.user):
             end_session(request)

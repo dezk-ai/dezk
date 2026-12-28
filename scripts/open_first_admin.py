@@ -5,7 +5,8 @@ start the launcher makes that administrator's account, membership and computer, 
 launch owner, and issues one owner set-up link (``tenancy.first_administrator``). It writes the link path
 once to a root-only file in the state root; the installer prints it and removes the file. A later start
 finds the pinned membership and makes nothing, unless the operator asked for a new link with the
-request file, while the administrator has not set a password.
+request file, while the administrator has not set a password. A second request file removes the authenticator of an
+administrator who lost it.
 
 The install takes no synthetic member and no member password. These are application guards.
 """
@@ -18,6 +19,7 @@ from workspaces.edition import launch_edition_of
 PIN = 'first-administrator'
 LINK_FILE = 'operator/first-administrator-link'
 REISSUE_FILE = 'operator/reissue-first-administrator'
+RESET_FILE = 'operator/reset-first-administrator-authenticator'
 
 
 def wanted(args, pinned):
@@ -68,6 +70,13 @@ def provision_owner(experiment, args, pinned, organization, *, user_model, membe
                     member, operator=operator_account(user_model, args.operator_account)))
             except EnrollmentDenied as exc:
                 print(f'No new set-up link: {exc}', flush=True)
+        request = experiment.state / RESET_FILE
+        if request.exists():
+            request.unlink()
+            removed = first_administrator.reset_authenticator(
+                member, operator=operator_account(user_model, args.operator_account))
+            print('The authenticator of the first administrator is removed.' if removed
+                  else 'The first administrator has no authenticator.', flush=True)
     else:
         if not args.administrator:
             raise ProviderDenied('The first start of an open world names its first administrator.')

@@ -91,6 +91,28 @@ def reissue(membership, *, operator, now=None):
     return secret
 
 
+def reset_authenticator(membership, *, operator):
+    """Remove the first administrator's authenticator and end their sessions, for root on the install's own host.
+
+    Another administrator does this on the People page; this path is for an administrator who is alone. The next
+    sign-in needs the password and then sets up a new authenticator. The launcher has no custody socket, so the row
+    turns RETIRING and the next enrollment retires the handle. Returns False when there is no authenticator."""
+    from .models import SignInFactor, SignInRecoveryCode
+    from .session_end import end_web_sessions
+    history = operator_history()
+    with transaction.atomic():
+        membership = Membership.objects.select_related('user', 'organization').get(pk=membership.pk)
+        if not operator.is_staff or not operator.is_active:
+            raise EnrollmentDenied('The install operator account must be an active staff account.')
+        if not SignInFactor.objects.filter(user=membership.user).update(state='retiring', confirmed_at=None):
+            return False
+        SignInRecoveryCode.objects.filter(factor_id=membership.user_id).delete()
+        history(action='sign-in.factor.reset', organization=membership.organization, operator=operator.get_username(),
+                reason='Community Edition install host', detail={'membership': str(membership.pk)})
+    end_web_sessions(membership)
+    return True
+
+
 def provisioned_owner(invitation):
     """The provisioned first administrator that this locked owner set-up invitation names, or None.
 

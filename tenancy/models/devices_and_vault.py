@@ -30,6 +30,8 @@ class DesktopSignInCode(HandoffCode):
     auth_provider = models.ForeignKey("IdentityProvider", null=True, blank=True, on_delete=models.SET_NULL,
                                       related_name="desktop_sign_in_codes")
     auth_provider_revision = models.PositiveBigIntegerField(null=True, blank=True)
+    # CASA 3.3.1: whether the browser session that made this code passed a second factor.
+    second_factor = models.BooleanField(default=False, db_default=False)
 
 
 class InstalledDevice(models.Model):
