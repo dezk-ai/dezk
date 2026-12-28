@@ -517,15 +517,18 @@ class _TurnV2Session:
         works = []
         work_indices = []
 
-        async def run_prepared(item):
+        async def run_prepared(frame, item):
             async with limit:
                 if cancelled.is_set():
                     return None
+                if frame.get('result_files') == 1:
+                    return await asyncio.to_thread(
+                        target.execute_prepared_tool_call, item, cancelled=cancelled, whole={})
                 return await asyncio.to_thread(target.execute_prepared_tool_call, item, cancelled=cancelled)
 
-        for idx, (_frame, item) in enumerate(prepared):
+        for idx, (frame, item) in enumerate(prepared):
             if item.get('type') == 'prepared':
-                works.append(asyncio.ensure_future(run_prepared(item)))
+                works.append(asyncio.ensure_future(run_prepared(frame, item)))
                 work_indices.append(idx)
         executed_by_index = {}
         if works:
@@ -547,7 +550,13 @@ class _TurnV2Session:
             if item.get('type') == 'tool_result':
                 event = item
             else:
-                event = target.commit_prepared_tool_call(self.channel, frame, item, executed_by_index[idx])
+                executed = executed_by_index[idx]
+                if (frame.get('result_files') == 1 and isinstance(executed, dict)
+                        and executed.get('result_file') is not None):
+                    saved = await self.offer_result_file(frame, executed['result_file'])
+                    event = target.commit_prepared_tool_call(self.channel, frame, item, executed, saved=saved)
+                else:
+                    event = target.commit_prepared_tool_call(self.channel, frame, item, executed)
             await self._emit_tool_result(
                 event, request_id, round_number, declared_tools,
                 observed_call_ids, observed_calls, resolved_call_ids, emit=emit)

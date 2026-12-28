@@ -281,7 +281,6 @@ class ToolExecutionMixin:
                 if whole is not None else None)
             if offered is not None:
                 content, result_file = offered
-                whole['result_file'] = result_file
             else:
                 content = browser_refusal(
                     f'The {coerced["name"]} call ran, but its result was larger than '
@@ -294,10 +293,12 @@ class ToolExecutionMixin:
             raise mb.ProviderDenied('Host tool result invalid.') from exc
         outcome = {'content': content, 'invalid_arguments': False}
         if result_file is not None:
+            if whole is not None:
+                whole['result_file'] = result_file
             outcome['result_file'] = result_file
         return outcome
 
-    def commit_prepared_tool_call(self, channel, request, prepared, executed):
+    def commit_prepared_tool_call(self, channel, request, prepared, executed, saved=None):
         """Record one executed read-only host tool durably on the event loop in exact call order."""
         mb = _mb()
         grant = prepared['grant']
@@ -322,14 +323,14 @@ class ToolExecutionMixin:
                   'entry': prepared['entry'], 'execution_call': prepared['execution_call'], 'content': content,
                   'invalid_arguments': invalid_arguments, 'observed': observed, 'resolved': resolved,
                   'records': records, 'round': round_number, 'result_file': executed.get('result_file')}
-        return self.finish_tool_call(channel, request, staged)
+        return self.finish_tool_call(channel, request, staged, saved)
 
     def call_tool(self, channel, request):
         """Serve one guest-called host tool; a whole-result file is not offered."""
         staged = self.stage_tool_call(channel, request)
         if staged.get('type') == 'tool_result':
             return staged
-        return self.finish_tool_call(channel, request, staged)
+        return self.finish_tool_call(channel, request, staged, saved)
 
     def stage_tool_call(self, channel, request):
         """Run one guest-called host tool for an outstanding call of the latest round.
