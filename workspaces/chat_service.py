@@ -1275,8 +1275,10 @@ _ACTION_SCHEMAS = {
 def _in_flight(turns):
     if isinstance(turns, dict):
         turns = turns['turns']
+    # A turn that waits for its member's answer can wait a day; its page is idle until a notice (ADR 0316).
     return isinstance(turns, list) and any(
-        isinstance(turn, dict) and turn.get('state') in ('queued', 'admitted', 'canceling') for turn in turns)
+        isinstance(turn, dict) and turn.get('state') in ('queued', 'admitted', 'canceling')
+        and turn.get('waiting') != 'answer' for turn in turns)
 
 
 def _validate_mount_options(*, max_streams, max_member_streams, manual_handoff, speech, speech_stream,
