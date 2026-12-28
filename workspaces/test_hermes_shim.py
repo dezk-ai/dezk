@@ -94,8 +94,9 @@ class HermesShimTests(SimpleTestCase):
             # The host checks this table in each model request, so a refused schema fails every turn.
             self.assertEqual(_declarations(table), [tool['function']['name'] for tool in table])
             self.assertEqual(tuple(table[-len(BRIDGE_DECLARATIONS):]), BRIDGE_DECLARATIONS)
-            self.assertEqual(augment_hashline_tool_definitions(
-                _split_pinned_tools(list(table), bridge.host_tools)), list(table))
+            # The root of an extension can be an earlier image, without the line-anchored edit fields.
+            plain = list(_split_pinned_tools(list(table), bridge.host_tools))
+            self.assertIn(list(table), (plain, augment_hashline_tool_definitions(plain)))
         table = turn_tool_catalog(DesktopBackend.ROOT_SHA)['tools']
         self.assertIsNone(turn_tool_catalog('0' * 64))
         from workspaces.image_tool_catalog import image_tools
