@@ -11,7 +11,7 @@ import {openCitation, registerSources, type SourceDetail} from './source-card';
 import {CONTINUE_TEXT, findPasteMarkers, messageText, pasteFilenameForMarker, plural} from './text';
 import {AppApprovalCard} from './inbound-apps';
 import {InstructionProposalCard, type ProposalActions} from './bot-proposals';
-import {BackgroundQuestionCard, type BackgroundQuestion} from './background-question';
+import {BackgroundQuestionCard, type AnswerQuestion, type BackgroundQuestion} from './background-question';
 import {ClarificationCard, clarificationProse, hasClarificationCard, type ClarificationQuestion} from './clarification-card';
 import {Remembered, type RememberedActions} from './remembered';
 import {SkillDraftCard, type SkillDraftActions} from './skill-draft';
@@ -111,6 +111,7 @@ export type TurnActions = {
   cancel?: (conversation: string, turn: ChatTurn) => Promise<void>;
   // ADR 0133, 2026-10-10: share a finished answer to a room the member is in.
   room?: RoomRequest;
+  answerQuestion?: AnswerQuestion;
 } & Partial<ProposalActions> & Partial<SkillDraftActions> & Partial<RememberedActions>;
 // A turn the host finished as failed (a model service error, an answer
 // that was not grounded) is a failure the member can retry, not "Incomplete".
@@ -268,7 +269,8 @@ export function turnStatus(turn: ChatTurn) {
   const extensionWait = turn.state === 'queued' && turn.waiting ? extensionText(`turn.waiting.${turn.waiting}`) : undefined;
   if (extensionWait) return extensionWait;
   if (turn.state === 'queued' && turn.waiting === 'provider' && turn.waits_until && turn.waits_until * 1000 > Date.now()) return providerWait(turn.waits_until) + '.';
-  if (turn.state === 'queued' && turn.waiting === 'answer' && turn.waits_until && turn.waits_until * 1000 > Date.now()) return answerWait(turn.waits_until) + '.';
+  if (turn.state === 'queued' && turn.waiting === 'answer')
+    return turn.waits_until && turn.waits_until * 1000 > Date.now() ? answerWait(turn.waits_until) + '.' : 'Waiting for your answer.';
   if (turn.state === 'queued' && turn.waiting === 'desktop')
     return 'Waiting · you have the agent\u2019s computer open. The agent starts when you release the computer or its session ends.';
   // ADR 0300: an agent runs one turn at a time; turns of other agents run beside it.
@@ -840,7 +842,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
           evidence={turn.citation_details} sources={turn.sources} message={turn.message} offset={turn.chunks.slice(0, setAside).join('').length}
           live={['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete'}/>}
     {showClarificationCard && <ClarificationCard key={turn.message} questions={turn.clarification!} disabled={offline} onSend={reply => actions.retry(reply)}/>}
-    {turn.state === 'queued' && turn.question && actions.room && <BackgroundQuestionCard conversation={conversation} question={turn.question} disabled={offline} answer={actions.room}/>}
+    {turn.state === 'queued' && turn.question && actions.answerQuestion && <BackgroundQuestionCard conversation={conversation} question={turn.question} disabled={offline} answer={actions.answerQuestion}/>}
     <CitationWarnings details={turn.citation_details}/>
     {/* A save to the notes is visible under the answer, not only among the steps. */}
     {!active && notesSaves(turn).map(line => <p key={line} className="muted chat-notes-saved"><span aria-hidden="true">✎ </span>{line}. Type /memory to see {line.endsWith('profile') ? 'it' : 'them'}.</p>)}
