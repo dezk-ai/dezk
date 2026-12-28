@@ -392,7 +392,9 @@ class _RespondV2Round:
                 self.prefix['instructions'],
                 has_web_search=any(tool['function']['name'] == 'web_search' for tool in declared))
              + broker._assistant_instructions())
-            + (mb.BACKGROUND_TASK_GUIDANCE if getattr(broker, '_job_turn', False) else '')
+            # An event's turn (ADR 0316 section 5) answers the member in their own conversation, so it is not a task.
+            + (mb.BACKGROUND_TASK_GUIDANCE if getattr(broker, '_job_turn', False)
+               and not getattr(broker, '_event_turn', False) else '')
             + (mb.GOAL_RUN_GUIDANCE if getattr(broker, '_goal_run', False) else '')
             + mb.turn_identity_guidance(self.bot, getattr(broker.profile, 'endpoint', None))
             + mb.CURRENT_TOOL_GUIDANCE
@@ -511,8 +513,9 @@ class _RespondV2Round:
         body = (self.steering[0]['text'] if len(self.steering) == 1
                 else '\n'.join(f'- {item["text"]}' for item in self.steering))
         # ADR 0316 section 3: only the main agent can steer a background job; its note is not the member's word.
+        # An event's turn is in the member's conversation, where only the member steers.
         sender, tag = (('main agent', 'main_agent_steering') if getattr(self.broker, '_job_turn', False)
-                       else ('member', 'member_steering'))
+                       and not getattr(self.broker, '_event_turn', False) else ('member', 'member_steering'))
         note = (
             f'The {sender} sent this steering note while you were working. '
             'Adjust your current work and final answer accordingly without starting over:\n'

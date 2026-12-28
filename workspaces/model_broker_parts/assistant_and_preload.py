@@ -496,6 +496,10 @@ class AssistantAndPreloadMixin:
                                       'notes: target memory, action add, with content.'})
             arguments = {'target': 'memory', 'action': 'add',
                          'content': f'[room: {self._room_notes[:80]}] {content.strip()}'}
+        if name != 'workspace_notes' and getattr(self, '_event_turn', False):
+            # ADR 0316 section 5: every later turn reads the saved notes, so no outside event may lead to a change.
+            return mb.json.dumps({'success': False, 'error': 'An outside event started this turn, so it cannot change '
+                                  'the saved notes. Tell the member what is worth saving.'})
         if name == 'workspace_notes':
             # dezk-ai/dezk#363: with the date of each entry of the own note and the profile.
             dated = (lambda target: self.note_session.note_dated(grant, target)) if callable(
@@ -524,6 +528,7 @@ class AssistantAndPreloadMixin:
         self._unattended_turn = context.get('member_turn') is not True
         self._goal_run = self._job_turn and context.get('goal_run') is True
         self._background_questions = context.get('background_questions') is True
+        self._event_turn = self._job_turn and context.get('event_turn') is True
         # ADR 0316 amendment of 2026-12-20: the end of the job's run time, by which an attempt pauses for the next.
         self._job_deadline = context.get('job_deadline') if self._job_turn else None
         spend = context.get('job_spend') if self._job_turn else None
