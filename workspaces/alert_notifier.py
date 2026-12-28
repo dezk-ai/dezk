@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 from cryptography.hazmat.primitives import serialization
 
 from .errors import ProviderDenied
+from .mcp_write_approval import APPROVAL_SECONDS
 from .web_push import push_request, subscription_checked, vapid_key, vapid_public
 
 SUBSCRIPTION_DAYS = 30
@@ -30,6 +31,11 @@ SUBSCRIPTIONS_PER_MEMBER = 10
 EVENT_DAYS = 7
 HISTORY_PAGE = 50
 PUSH_TTL = 3600
+# A write approval of the member's own turn also shows as a card in the open chat. No service knows whether the
+# member looks at that chat, so the push waits this long, and a decision in that time cancels it.
+ATTENDED_PUSH_SECONDS = 15
+# The source of the MCP write approvals, and the most open alerts that one read of it asks about.
+APPROVALS, OPEN_APPROVALS = 'write-approvals', 200
 # Retry delays after each failed attempt; six attempts over about an hour.
 RETRY_DELAYS = (60, 120, 300, 600, 1200)
 # Only explicit requests for attention become alerts; turn outcomes and
@@ -54,11 +60,13 @@ def _added_kinds():
 ADDED_KINDS = _added_kinds()
 ASSISTANT_KINDS = frozenset({'admin-routine', 'sign-in-policy', *ADDED_KINDS})
 KINDS = frozenset(TURN_KINDS.values()) | {'turn-finished', 'turn-failed', 'clarification-required',
-                                          'reconnect-required', 'routine-paused', 'routine-ended'} | ASSISTANT_KINDS
+                                          'reconnect-required', 'routine-paused', 'routine-ended',
+                                          'write-approval', 'write-approval-expired'} | ASSISTANT_KINDS
 DEFAULT_SEVERITY = {'turn-finished': 'info', 'turn-failed': 'warning',
                     'reconnect-required': 'warning',
                     'clarification-required': 'info', 'bot-requested': 'info', 'turn-paused': 'warning',
                     'routine-paused': 'warning', 'routine-ended': 'info',
+                    'write-approval': 'warning', 'write-approval-expired': 'warning',
                     'admin-routine': 'info', 'sign-in-policy': 'warning', **ADDED_KINDS}
 ASSISTANT_TEXT_LIMIT = 200
 # One reconnect alert a member and provider a day; each expired call is a row.
@@ -135,7 +143,7 @@ class AlertNotifier:
     """Registration and resolution for Django's uid; ingestion and delivery for the loop."""
 
     # The alert kind of the rows of each source that a connector service reads (``connector_source``).
-    source_kinds = MappingProxyType({'reconnects': 'reconnect-required'})
+    source_kinds = MappingProxyType({'reconnects': 'reconnect-required', APPROVALS: 'write-approval'})
     # {kind: default severity} of the further kinds of a subclass's ``source_kinds``.
     added_kinds = MappingProxyType({})
 
@@ -148,6 +156,9 @@ class AlertNotifier:
         # Change feeds name the companies whose sources changed;
         # cursors are cached because this loop is their only writer.
         self.feeds, self.feed_state, self.cursors = tuple(feeds), {}, {}
+        # {source: {row: event}} of the open write approval alerts. A request ends with no new row, so a source with
+        # an open alert is read on each pass.
+        self.waiting = {}
 
     @classmethod
     def served(cls, call, tenants, connectors=()):
@@ -332,14 +343,17 @@ class AlertNotifier:
         With ``names``, read only those sources."""
         created = 0
         for name, read in self.sources:
-            if names is not None and name not in names:
+            if names is not None and name not in names and not self.waiting.get(name):
                 continue
+            approvals = name.startswith(APPROVALS + ':')
             position_before = self.cursors.get(name)
             if position_before is None:
                 with self.store.operations(readonly=True) as db:
                     position_before = db.cursor(name)
+                    if approvals:
+                        self.waiting[name] = db.open_approvals(name, OPEN_APPROVALS)
             try:
-                page = read(position_before)
+                page = read(position_before, sorted(self.waiting[name])) if approvals else read(position_before)
                 latest, items = int(page['latest']), page['rows']
                 if type(items) is not list:
                     raise ProviderDenied('Invalid alert source page.')
@@ -367,6 +381,9 @@ class AlertNotifier:
                         print(f"{time.strftime('%H:%M:%S')} alert source {name.split(':')[0]}: "
                               f"row skipped: {type(exc).__name__}", file=sys.stderr, flush=True)
                 db.advance_cursor(name, position)
+                waiting = db.open_approvals(name, OPEN_APPROVALS) if approvals else None
+            if approvals:
+                self.waiting[name] = waiting
             self.cursors[name] = position
         return created
 
@@ -385,6 +402,16 @@ class AlertNotifier:
             # ADR 0097 amendment 2026-10-11: a later read under the same grant.
             self._resolve_grants(db, item['tenant'], item['subject'], [_identifier(item['grant'])])
             return 0
+        source = name
+        if kind in ('write-approval-ended', 'write-approval-expired'):
+            # The request no longer waits: its alert is done. An unattended one that expired says so once, unless the
+            # member deleted its alert.
+            event = self.waiting[name].get(item['id'])
+            if event is not None:
+                if db.event(item['tenant'], item['subject'], event, 0) is None:
+                    return 0
+                db.resolve_events(item['tenant'], item['subject'], [event], self.clock(), pending_only=True)
+            source = f'{name}:expired'
         if kind not in KINDS and kind not in self.added_kinds or kind in ('turn-failed', 'clarification-required'):
             return 0
         grant = _identifier(item['grant']) if kind == 'reconnect-required' and item.get('grant') else None
@@ -403,13 +430,14 @@ class AlertNotifier:
         if alert_markdown is not None:
             from .desktop_alert_tools import alert_markdown as checked_markdown
             alert_markdown = checked_markdown(alert_markdown)
-        inserted = db.insert_event((event, name, item['id'], item['tenant'], item['subject'], kind,
+        inserted = db.insert_event((event, source, item['id'], item['tenant'], item['subject'], kind,
                                     item.get('conversation'), self.clock(), alert_message, alert_markdown,
                                     severity_for(kind, item.get('severity'), self.added_kinds),
                                     _identifier(item['routine']) if kind == 'routine-paused' else None, grant))
         if not inserted:
             return 0
-        db.queue(event, item['tenant'], item['subject'], self.clock())
+        attended = kind == 'write-approval' and item.get('unattended') is not True
+        db.queue(event, item['tenant'], item['subject'], self.clock() + (ATTENDED_PUSH_SECONDS if attended else 0))
         return 1
 
     def deliver(self):
@@ -418,13 +446,17 @@ class AlertNotifier:
         with self.store.operations(readonly=True) as db:
             due = db.due(now)
         outcomes = []
-        for event, tenant, subject, device, attempts, kind, endpoint, p256dh, auth in due:
-            if endpoint is None:
+        for event, tenant, subject, device, attempts, kind, endpoint, p256dh, auth, created in due:
+            # A push about a waiting request is urgent, and of no use after the request has ended.
+            ttl, urgency = ((int(created + APPROVAL_SECONDS - now), 'high') if kind == 'write-approval'
+                            else (PUSH_TTL, 'normal'))
+            if endpoint is None or ttl <= 0:
                 self._finish(event, device, 'ended')
                 continue
             try:
                 url, headers, body = push_request(self.key, {'endpoint': endpoint, 'keys': {'p256dh': p256dh, 'auth': auth}},
-                                                  {'v': 1, 'event': event, 'kind': kind}, subject=self.contact, ttl=PUSH_TTL)
+                                                  {'v': 1, 'event': event, 'kind': kind}, subject=self.contact,
+                                                  ttl=ttl, urgency=urgency)
                 status = self.send(url, headers, body)
             except ProviderDenied:
                 status = None
@@ -494,19 +526,25 @@ def routine_source(call, tenant):
 
 def connector_source(call, tenant, provider, source, kinds=AlertNotifier.source_kinds):
     """A source over a connector service's ``alerts.since`` read: the rows of
-    one of ``kinds`` (by default expired credentials) for one provider."""
+    one of ``kinds`` (by default expired credentials and write approvals) for one provider."""
     tenant = _identifier(tenant)
     if source not in kinds or not isinstance(provider, str) or not provider.isalnum():
         raise ProviderDenied('Invalid alert source.')
     kind = kinds[source]
 
-    def read(after):
-        page = call({'action': 'alerts.since', 'tenant': tenant, 'source': source, 'after': after})
+    def read(after, waiting=()):
+        page = call({'action': 'alerts.since', 'tenant': tenant, 'source': source, 'after': after,
+                     **({'open': list(waiting)} if source == APPROVALS else {})})
         rows = []
         for item in page['rows']:
-            # The rows of this notifier's own kind carry no conversation; a further kind's rows carry theirs.
+            # A reconnect opens Connections, so its row carries no conversation; the rows of each other kind do.
             row = {'id': item['id'], 'tenant': tenant, 'subject': item['subject'], 'kind': kind,
-                   'conversation': None if source in AlertNotifier.source_kinds else item.get('conversation')}
+                   'conversation': None if source == 'reconnects' else item.get('conversation')}
+            if source == APPROVALS:
+                row['unattended'] = item.get('unattended') is True
+                if item['outcome'] != 'waiting':
+                    row['kind'] = ('write-approval-expired' if item['outcome'] == 'expired' and row['unattended']
+                                   else 'write-approval-ended')
             if source == 'reconnects':
                 # ADR 0097 amendment 2026-10-11: the grant a call used; a read
                 # under a grant that once expired clears its alert.

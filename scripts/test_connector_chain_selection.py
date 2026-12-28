@@ -72,7 +72,8 @@ class ConnectorSelectionTests(TestCase):
             self.assertIn('mcp=', environment['CONNECTOR_CALL_LOG_SOCKETS'])
             self.assertIn('web-search=', environment['CONNECTOR_CALL_LOG_SOCKETS'])
             self.assertNotIn('google=', environment['CONNECTOR_CALL_LOG_SOCKETS'])
-            self.assertEqual([source['provider'] for source in chain.alert_sources()], ['mcp'])
+            self.assertEqual([(source['provider'], source['sources']) for source in chain.alert_sources()],
+                             [('mcp', ['reconnects', 'write-approvals'])])
             self.assertNotIn('searxng', configs['web-search'])
             self.assertEqual(environment['WEB_SEARCH_SEARXNG_ORIGIN'], '')
             # docs/editions.md: the chain takes the launcher's host objects as opaque inputs; only an extension reads

@@ -14,9 +14,10 @@ import psycopg
 from psycopg import sql
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from .alert_notifier import (RETRY_DELAYS, AlertNotifier, connector_source, content_source,
-                             load_vapid_key, served_companies, served_sources)
+from .alert_notifier import (ATTENDED_PUSH_SECONDS, PUSH_TTL, RETRY_DELAYS, AlertNotifier, connector_source,
+                             content_source, load_vapid_key, served_companies, served_sources)
 from .conversation_service import ConversationService
+from .mcp_write_approval import APPROVAL_SECONDS
 from .service_schema_current import CurrentAlertStore
 from .firecracker import ProviderDenied
 from testing.postgresql_test_support import PrivateSchemaDatabase, install_service_fixture
@@ -435,6 +436,81 @@ class ConnectorAlertSourceTests(_AlertNotifierFixture, TestCase):
             with self.subTest(source=source), self.assertRaises(ProviderDenied):
                 connector_source(call, self.tenant, 'example', source)
 
+    def test_a_write_approval_alerts_while_it_waits_and_an_unattended_one_says_that_it_expired(self):
+        requests, asked, conversation = {}, [], str(uuid4())
+        def call(request):
+            asked.append(request)
+            if request['after'] is None:
+                return {'latest': 0, 'rows': []}
+            rows = [{'id': row, 'subject': self.subject, 'conversation': conversation, **fields}
+                    for row, fields in requests.items()
+                    if row in request['open'] and fields['outcome'] != 'waiting' or row > request['after']]
+            return {'latest': max([request['after'], *requests]), 'rows': rows}
+        self.notifier.sources = (connector_source(call, self.tenant, 'mcp', 'write-approvals'),)
+        source = self.notifier.sources[0][0]
+        history = lambda: [(row['kind'], row['severity'], row['conversation'], row['text']) for row in
+                           self.call({'action': 'alerts.history', 'owner': self.owner, 'before': None})['events']]
+        def delivered():
+            self.sent.clear()
+            self.notifier.deliver()
+            return [(json.loads(decrypt(body, receiver, auth)), headers['TTL'], headers['Urgency'])
+                    for _url, headers, body in self.sent]
+        receiver, auth, _ = self.register()
+        self.notifier.ingest()
+        # The member's own turn: the open page shows the card, so the push waits a moment and a decision ends it.
+        requests[1] = {'outcome': 'waiting'}
+        self.assertEqual(self.notifier.ingest(), 1)
+        waiting = ('write-approval', 'warning', conversation, None)
+        self.assertEqual((history(), delivered()), ([waiting], []))
+        requests[1] = {'outcome': 'decided'}
+        # A source with an open approval is read on each pass, though no feed names it.
+        self.assertEqual(self.notifier.ingest(set()), 0)
+        self.clock.now += 3600
+        self.assertEqual((history(), delivered()), ([], []))
+        asked.clear()
+        self.assertEqual((self.notifier.ingest(set()), asked), (0, []))
+        # Undecided, the push goes out: content-free, urgent, and only for as long as the request can still wait.
+        requests[2] = {'outcome': 'waiting'}
+        self.notifier.ingest({source})
+        self.clock.now += ATTENDED_PUSH_SECONDS
+        (payload, ttl, urgency), = delivered()
+        self.assertEqual((set(payload), payload['kind'], ttl, urgency),
+                         ({'v', 'event', 'kind'}, 'write-approval', str(APPROVAL_SECONDS - ATTENDED_PUSH_SECONDS), 'high'))
+        # The member's own turn that expires only ends its alert. The link of an ended alert still opens the chat.
+        requests[2] = {'outcome': 'expired'}
+        self.assertEqual((self.notifier.ingest(set()), history()), (0, []))
+        self.assertEqual(self.call({'action': 'alerts.resolve', 'owner': self.owner, 'event': payload['event']}),
+                         {'conversation': conversation, 'kind': 'write-approval'})
+        # No member watches a routine, a background job or a goal: the push goes at once, and an expiry is told once.
+        requests[3] = {'outcome': 'waiting', 'unattended': True}
+        self.notifier.ingest({source})
+        self.assertEqual([push[0]['kind'] for push in delivered()], ['write-approval'])
+        # A restarted notifier finds the open approval in its own records.
+        self.notifier.cursors.clear(); self.notifier.waiting.clear()
+        requests[3] = {'outcome': 'expired', 'unattended': True}
+        self.assertEqual(self.notifier.ingest(), 1)
+        self.assertEqual(asked[-1], {'action': 'alerts.since', 'tenant': self.tenant, 'source': 'write-approvals',
+                                     'after': 3, 'open': [3]})
+        expired = ('write-approval-expired', 'warning', conversation, None)
+        self.assertEqual(history(), [expired])
+        self.assertEqual([(push[0]['kind'], push[1:]) for push in delivered()],
+                         [('write-approval-expired', (str(PUSH_TTL), 'normal'))])
+        # A pushed approval whose push service answers too late is not sent again after its request ended.
+        requests[4] = {'outcome': 'waiting', 'unattended': True}
+        self.notifier.ingest({source})
+        self.status = 503
+        self.assertEqual(len(delivered()), 1)
+        self.clock.now += APPROVAL_SECONDS
+        self.status = 201
+        self.assertEqual(delivered(), [])
+        # An approval that the member deleted stays deleted, and its expiry is not told.
+        self.call({'action': 'alerts.delete_all', 'owner': self.owner})
+        requests[4] = {'outcome': 'expired', 'unattended': True}
+        self.assertEqual((self.notifier.ingest(), history()), (0, []))
+        # One that expired while the notifier was down is still told.
+        requests[5] = {'outcome': 'expired', 'unattended': True}
+        self.assertEqual((self.notifier.ingest({source}), history()), (1, [expired]))
+
 
 class GrantReconnectAlertTests(_AlertNotifierFixture, TestCase):
     """ADR 0097 amendment 2026-10-11: a reconnect alert is one grant's, and clears."""
@@ -636,15 +712,14 @@ class ServedCompanySetTests(TestCase):
         self.path.write_bytes(data)
         self.path.chmod(mode)
 
-    def test_the_set_grows_from_the_file_and_never_drops_a_company(self):
+    def test_only_a_private_well_formed_file_grows_the_set_and_it_never_drops_a_company(self):
         self.assertEqual(served_companies(None, [self.launch]), [self.launch])
         self.assertEqual(served_companies(self.path, [self.launch]), [self.launch])
         self.write({'tenants': [self.launch, self.second]})
         self.assertEqual(served_companies(self.path, [self.launch]), [self.launch, self.second])
         self.write({'tenants': [self.second]})
         self.assertEqual(served_companies(self.path, [self.launch]), [self.launch, self.second])
-
-    def test_a_malformed_or_shared_file_leaves_the_set_unchanged(self):
+        # A malformed or shared file leaves the set unchanged.
         for value, mode in (({'tenants': [self.second]}, 0o640), ({'tenants': [self.second]}, 0o604),
                             (b'{', 0o600), ({'tenants': [self.second], 'extra': 1}, 0o600),
                             ({'tenants': self.second}, 0o600), ({'tenants': ['not-a-company']}, 0o600),
