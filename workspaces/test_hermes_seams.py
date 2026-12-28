@@ -109,3 +109,70 @@ class HermesRuntimeSeamGateTests(SimpleTestCase):
             with self.assertRaisesRegex(ValueError, 'seams changed'):
                 hermes_runtime.prepare('/source', '/wheels', '/output', '/metadata')
             wheels.assert_not_called()
+
+        import os
+        import threading
+        from types import SimpleNamespace
+        from guest.hermes import bootstrap, turn_scope
+
+        with self.subTest('clear_provider_environment_strips_expanded_secret_patterns'):
+            env = {
+                'AWS_ACCESS_KEY_ID': 'AKIA...',
+                'DATABASE_URL': 'postgres://u:p@db/x',
+                'REDIS_URL': 'redis://:p@cache/0',
+                'GITHUB_PAT': 'ghp_xxx',
+                'DB_PASSWORD': 'pw',
+                'USER_PASSWD': 'pw',
+                'SERVICE_CREDENTIAL': 'cred',
+                'CLOUD_CREDENTIALS': 'creds',
+                'API_AUTH': 'tok',
+                'APP_DSN': 'dsn',
+                'PRIVATE_KEY_ED25519': 'key',
+                'KEEP_ME': 'safe',
+            }
+            with mock.patch.dict(os.environ, env, clear=True):
+                bootstrap.clear_provider_environment()
+                for key in env:
+                    if key == 'KEEP_ME':
+                        self.assertEqual(os.environ[key], 'safe')
+                    else:
+                        self.assertNotIn(key, os.environ, f'{key} should have been stripped')
+
+        with self.subTest('install_upstream_seams_first_and_repeat_calls_avoid_nested_lock_and_restrip'):
+            fake_config = SimpleNamespace()
+            fake_env_loader = SimpleNamespace()
+            fake_hermes_cli = SimpleNamespace(config=fake_config, env_loader=fake_env_loader)
+            submodules = {
+                'hermes_cli': fake_hermes_cli,
+                'hermes_cli.config': fake_config,
+                'hermes_cli.env_loader': fake_env_loader,
+                'guest.hermes.clarification': SimpleNamespace(install_clarification_tool=lambda: None),
+                'guest.hermes.file_undo': SimpleNamespace(install_file_undo_tool=lambda: None),
+                'guest.hermes.planning': SimpleNamespace(install_planning_tool=lambda: None),
+                'guest.hermes.project_context': SimpleNamespace(install_project_context_tool=lambda: None),
+                'guest.hermes.security_guidance': SimpleNamespace(install_security_guidance=lambda: None),
+                'guest.hermes.skills': SimpleNamespace(install_skills_tools=lambda: None),
+                'guest.hermes.workspace_notes': SimpleNamespace(
+                    install_memory_paths=lambda: None, install_workspace_notes_tool=lambda: None),
+            }
+            with (
+                mock.patch.dict(bootstrap._PROCESS, {}, clear=True),
+                mock.patch.dict('sys.modules', submodules),
+                mock.patch.object(turn_scope, 'SURFACE', threading.Lock()),
+                mock.patch.object(bootstrap, 'turn_config', side_effect=[{'first': True}, {'second': True}]),
+                mock.patch.object(bootstrap, 'pin_ambient_local_tools') as pin_tools,
+                mock.patch.object(bootstrap, 'install_programmatic_read_tool'),
+                mock.patch.object(bootstrap, 'close_kernel_stdin'),
+                mock.patch.object(bootstrap, 'hide_kernel_rpc_token'),
+                mock.patch.object(bootstrap, 'activate_durable_packages'),
+                mock.patch.object(bootstrap, '_clear_provider_environment_unlocked') as clear_unlocked,
+            ):
+                first = bootstrap.install_upstream_seams('http://127.0.0.1:1/v1')
+                self.assertEqual(first, {'first': True})
+                self.assertEqual(bootstrap._PROCESS.get('config'), {'first': True})
+                self.assertEqual(clear_unlocked.call_count, 1)
+                self.assertEqual(pin_tools.call_count, 1)
+                second = bootstrap.install_upstream_seams('http://127.0.0.1:1/v1')
+                self.assertEqual(second, {'second': True})
+                self.assertEqual(clear_unlocked.call_count, 2)
+                self.assertEqual(pin_tools.call_count, 1)
