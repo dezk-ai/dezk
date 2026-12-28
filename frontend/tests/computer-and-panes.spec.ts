@@ -160,11 +160,18 @@ test('many bots remain reachable beside the menu icons in the strip; rooms fold 
   await expect(page.locator('#bot-search-action')).toBeVisible();
   await expect.poll(() => width('#navigation-rail')).toBeGreaterThan(250);
   await expect(agentsView).toHaveAttribute('aria-pressed', 'true');
+  // The columns snap: a fold starts no column animation, which would lay out the chat again on every frame.
   await page.keyboard.press('Control+Backslash');
   await expect(html).toHaveAttribute('data-rail-list', 'collapsed');
+  expect(await page.locator('#app').evaluate(app => app.getAnimations().length)).toBe(0);
   await reloadShell(page);
   await expect(html).toHaveAttribute('data-rail-list', 'collapsed');
   await page.keyboard.press('Control+Backslash');
+  // The contents and the company name arrive over one length, with no delay.
+  for (const part of ['.app > .rail > #bot-list', '.console-company']) {
+    await expect(page.locator(part)).toHaveCSS('transition-duration', /^0\.24s/);
+    await expect(page.locator(part)).toHaveCSS('transition-delay', /^0s(, 0s)*$/);
+  }
   await expect(html).not.toHaveAttribute('data-rail-list');
 });
 
