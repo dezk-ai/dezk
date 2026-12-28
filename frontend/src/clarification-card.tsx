@@ -76,11 +76,13 @@ export function ClarificationCard({
   questions,
   disabled = false,
   note = '',
+  sentLabel = 'Sent',
   onSend,
 }: {
   questions: ClarificationQuestion[];
   disabled?: boolean;
   note?: string;
+  sentLabel?: string;
   /** A text is the reason why the answer was refused. */
   onSend: (text: string) => Promise<boolean | string> | boolean | string | void;
 }) {
@@ -240,7 +242,7 @@ export function ClarificationCard({
         {note && <p className="muted small clarify-note">{note}</p>}
         <div className="clarify-actions">
           <button type="submit" disabled={!hasAnyAnswer || locked}>
-            {busy ? 'Sending…' : sent ? 'Sent' : questions.length === 1 ? 'Send answer' : 'Send answers'}
+            {busy ? 'Sending…' : sent ? sentLabel : questions.length === 1 ? 'Send answer' : 'Send answers'}
           </button>
           {error && <span className="clarify-error" role="alert">{error}</span>}
         </div>

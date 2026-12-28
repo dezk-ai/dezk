@@ -290,7 +290,7 @@ class ContentPublisher:
                            else datetime.now(timezone.utc).replace(microsecond=0) + SCHEDULE_HORIZON)
                 enrollment = enroll_schedule(item['id'], member, workspace, conversation=item['conversation'],
                     proposer_session_digest=item['proposer_session_digest'], proposer_run=item['proposer_run'],
-                    permission_revision=item['permission_revision'], ends_at=ends_at)
+                    permission_revision=item['permission_revision'], ends_at=ends_at, extend=ends is not None)
             except (Membership.DoesNotExist, Workspace.DoesNotExist, LeaseDenied, ValueError) as exc:
                 print(f'{time.strftime("%H:%M:%S")} Schedule authority unavailable: schedule={item["id"]} '
                       f'reason={type(exc).__name__}', flush=True)

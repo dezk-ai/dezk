@@ -743,13 +743,17 @@ class TurnsTranscriptsMixin:
         found = []
         with self.read_snapshot():
             for sequence in range(QUESTIONS_PER_TURN):
-                if not self._stored(subject, conversation, message, 'question', sequence):
+                row = self.records.execute(
+                    Op.READ_SELECT, (conversation, subject, message, 'question', sequence)).fetchone()
+                if row is None:
                     break
                 cipher = self.key(subject, 'history', conversation) if cipher is None else cipher
-                item = self.read(cipher, subject, conversation, message, 'question', sequence)
-                answer = (self.read(cipher, subject, conversation, message, 'question_answer', sequence)
-                          if self._stored(subject, conversation, message, 'question_answer', sequence)
-                          else {'answered': None, 'text': None})
+                item = self._decrypted(cipher, subject, conversation, message, 'question', sequence, row[0], row[1])
+                reply = self.records.execute(
+                    Op.READ_SELECT, (conversation, subject, message, 'question_answer', sequence)).fetchone()
+                answer = (self._decrypted(cipher, subject, conversation, message, 'question_answer', sequence,
+                                          reply[0], reply[1])
+                          if reply is not None else {'answered': None, 'text': None})
                 found.append({**item, 'answered': answer['answered'], 'answer': answer['text']})
         return found
 
