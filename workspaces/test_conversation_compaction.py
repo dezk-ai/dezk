@@ -179,6 +179,230 @@ class PlanTests(TestCase):
         self.assertEqual([item['role'] for item in summary_messages('S')], ['user', 'assistant'])
         self.assertTrue(summary_messages('S')[0]['content'].startswith(MARKER))
         self._check_compaction_transcripts()
+        self._check_compaction_hygiene()
+
+    def _check_compaction_hygiene(self):
+        import asyncio
+        from .conversation_compaction import (
+            CLEAR_TARGET_PERCENT,
+            CUT_TOOL_OUTPUT,
+            KEPT_TOOL_RESULTS,
+            MIN_SUMMARY_CHARS,
+            SUBSTANTIAL_SUMMARY_INPUT_CHARS,
+            clean_compaction_summary,
+            exceeds_threshold,
+            fitted_tool_results,
+            over_threshold,
+            previous_summary,
+            turns_text,
+        )
+        from .hermes_guidance import untrusted_wrapped
+        from .model_broker_parts.turns_and_compaction import TurnsAndCompactionMixin
+
+        with self.subTest(case='kept_tool_results_and_clear_target_percent'):
+            self.assertEqual(CLEAR_TARGET_PERCENT, 80)
+            for protected in ('workspace_notes', 'project_context', 'todo_list'):
+                self.assertIn(protected, KEPT_TOOL_RESULTS)
+            messages = [{'role': 'user', 'content': 'Task'}]
+            for idx, name in enumerate(('workspace_notes', 'project_context', 'todo_list', 'terminal')):
+                messages += [
+                    {'role': 'assistant', 'tool_calls': [{'id': f'c{idx}', 'type': 'function',
+                                                          'function': {'name': name, 'arguments': '{}'}}]},
+                    {'role': 'tool', 'tool_call_id': f'c{idx}', 'name': name, 'content': f'{name}-' + 'x' * 5_000},
+                ]
+            for idx in range(4, 14):
+                messages += [
+                    {'role': 'assistant', 'tool_calls': [{'id': f'c{idx}', 'type': 'function',
+                                                          'function': {'name': 'terminal', 'arguments': '{}'}}]},
+                    {'role': 'tool', 'tool_call_id': f'c{idx}', 'name': 'terminal', 'content': 't' * 15_000},
+                ]
+            cleared, count = cleared_tool_results('rules', messages, context_tokens=32_768, percent=75)
+            self.assertGreater(count, 0)
+            self.assertTrue(cleared[2]['content'].startswith('workspace_notes-'))
+            self.assertTrue(cleared[4]['content'].startswith('project_context-'))
+            self.assertTrue(cleared[6]['content'].startswith('todo_list-'))
+            self.assertTrue(cleared[8]['content'].startswith('[Old tool output cleared'))
+            fitted, fit_count = fitted_tool_results(messages, lambda m: len(json.dumps(m)) < 30_000)
+            self.assertGreater(fit_count, 0)
+            self.assertTrue(fitted[2]['content'].startswith('workspace_notes-'))
+            self.assertTrue(fitted[4]['content'].startswith('project_context-'))
+            self.assertTrue(fitted[6]['content'].startswith('todo_list-'))
+
+        with self.subTest(case='fitted_tool_results_condenses_web_first_and_clears_incrementally'):
+            web = [{'title': f'Title {i}', 'url': f'https://example.com/{i}', 'description': 'Desc ' * 40}
+                   for i in range(10)]
+            web_payload = untrusted_wrapped('web_search', json.dumps({'success': True, 'data': {'web': web}}) + ' ' * 6_000)
+            messages = [
+                {'role': 'user', 'content': 'Research'},
+                {'role': 'assistant', 'tool_calls': [{'id': 'w1', 'type': 'function',
+                                                      'function': {'name': 'web_search', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'w1', 'name': 'web_search', 'content': web_payload},
+                {'role': 'assistant', 'tool_calls': [{'id': 'r1', 'type': 'function',
+                                                      'function': {'name': 'read_file', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'r1', 'name': 'read_file', 'content': 'small-' + 'a' * 800},
+                {'role': 'assistant', 'tool_calls': [{'id': 'r2', 'type': 'function',
+                                                      'function': {'name': 'read_file', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'r2', 'name': 'read_file', 'content': 'huge-' + 'b' * 12_000},
+                {'role': 'assistant', 'tool_calls': [{'id': 'r3', 'type': 'function',
+                                                      'function': {'name': 'terminal', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'r3', 'name': 'terminal', 'content': 'last-' + 'z' * 1_000},
+            ]
+            total_now = len(json.dumps(messages))
+            fitted_web, count_web = fitted_tool_results(messages, lambda m: len(json.dumps(m)) <= total_now - 3_000)
+            self.assertEqual(count_web, 1)
+            self.assertIn('[Old web_search result condensed', fitted_web[2]['content'])
+            self.assertEqual(fitted_web[4]['content'], messages[4]['content'])
+            self.assertEqual(fitted_web[6]['content'], messages[6]['content'])
+            fitted_inc, count_inc = fitted_tool_results(messages, lambda m: len(json.dumps(m)) <= 8_000)
+            self.assertEqual(count_inc, 2)
+            self.assertIn('[Old web_search result condensed', fitted_inc[2]['content'])
+            self.assertEqual(fitted_inc[4]['content'], messages[4]['content'])
+            self.assertTrue(fitted_inc[6]['content'].startswith('[Old tool output cleared'))
+            self.assertEqual(fitted_inc[8]['content'], messages[8]['content'])
+
+        with self.subTest(case='fitted_tool_results_newest_keeps_head_and_tail'):
+            head_marker = 'HEADER_START_'
+            tail_marker = '_TRACEBACK_END_VALUE_ERROR'
+            big = head_marker + ('x' * 30_000) + tail_marker
+            messages = [
+                {'role': 'user', 'content': 'Run tests'},
+                {'role': 'assistant', 'tool_calls': [{'id': 't1', 'type': 'function',
+                                                      'function': {'name': 'mcp_gitlab_list_commits', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 't1', 'name': 'mcp_gitlab_list_commits',
+                 'content': untrusted_wrapped('mcp_gitlab_list_commits', big)},
+            ]
+            fits = lambda m: request_tokens(m) <= 2_500
+            fitted, count = fitted_tool_results(messages, fits)
+            self.assertEqual(count, 1)
+            self.assertTrue(fits(fitted))
+            newest = fitted[-1]['content']
+            self.assertIn(head_marker, newest)
+            self.assertIn(tail_marker, newest)
+            self.assertIn(CUT_TOOL_OUTPUT.split('{')[0], newest)
+            self.assertTrue(newest.endswith('\n</untrusted_tool_result>'))
+            self.assertEqual(fitted_tool_results(fitted, fits), (fitted, 0))
+
+        with self.subTest(case='prompt_previous_summary_bytes_and_marker'):
+            turns = []
+            for i in range(40):
+                turns += [{'role': 'user', 'content': f'U{i} ' + 'q' * 1_000},
+                          {'role': 'assistant', 'content': f'A{i} ' + 'a' * 1_000}]
+            prev = '## Goal\n' + ('p' * 20_000)
+            rendered = prompt(prev, turns, context_tokens=32_768, percent=75)
+            self.assertIn('[Earlier turns omitted', rendered)
+            self.assertLess(len(rendered.encode('utf-8')), 32_768 + 8_192)
+            huge_prev = 'p' * 40_000
+            rendered_huge = prompt(huge_prev, turns, context_tokens=32_768, percent=75)
+            self.assertIn('[Earlier turns omitted', rendered_huge)
+            self.assertEqual(turns_text(turns, -10), '[Earlier turns omitted: they were longer than one summary call takes.]')
+            self.assertLess(len(prompt(prev, turns, context_tokens=200_000, percent=75).encode('utf-8')),
+                            SUMMARY_INPUT_BYTES + 8_192)
+            self.assertEqual(previous_summary(summary_messages('Saved summary.')), 'Saved summary.')
+            self.assertEqual(previous_summary([{'role': 'user', 'content': MARKER + '\nLine'}]), 'Line')
+            self.assertEqual(previous_summary([{'role': 'user', 'content': 'Not a summary'}]), '')
+            self.assertEqual(previous_summary([]), '')
+            self.assertEqual(previous_summary([{'role': 'user', 'content': 123}]), '')
+
+        with self.subTest(case='clean_compaction_summary'):
+            raw = (
+                '  <analysis>thinking about things\n<summary>inner noise</summary></analysis>\n'
+                '<summary>\n## Goal\nShip it.\n'
+                'Quoted tag: </summary> and <analysis> and <SUMMARY> and </ANALYSIS>\n'
+                '</summary>\ntrailing'
+            )
+            cleaned = clean_compaction_summary(raw)
+            self.assertTrue(cleaned.startswith('## Goal\nShip it.'))
+            self.assertTrue(cleaned.endswith('\ntrailing'))
+            self.assertNotIn('<analysis>', cleaned)
+            self.assertNotIn('</analysis>', cleaned)
+            self.assertNotIn('<summary>', cleaned)
+            self.assertNotIn('</summary>', cleaned)
+            self.assertNotIn('<SUMMARY>', cleaned)
+            self.assertNotIn('</ANALYSIS>', cleaned)
+            self.assertIn('<\u200b/summary>', cleaned)
+            self.assertIn('<\u200banalysis>', cleaned)
+            self.assertIn('<\u200bSUMMARY>', cleaned)
+            self.assertIn('<\u200b/ANALYSIS>', cleaned)
+            mid = 'Intro paragraph.\nQuoted <summary>example</summary> block.\nOutro paragraph.'
+            mid_cleaned = clean_compaction_summary(mid)
+            self.assertTrue(mid_cleaned.startswith('Intro paragraph.'))
+            self.assertTrue(mid_cleaned.endswith('Outro paragraph.'))
+            self.assertIn('<\u200bsummary>example<\u200b/summary>', mid_cleaned)
+            self.assertEqual(clean_compaction_summary(''), '')
+            self.assertEqual(clean_compaction_summary(None), '')
+
+        with self.subTest(case='exceeds_threshold_over_threshold_and_plan_tools'):
+            self.assertFalse(exceeds_threshold(0, 0, 75))
+            self.assertFalse(exceeds_threshold(100, 1000, 0))
+            self.assertFalse(exceeds_threshold(74_999, 100_000, 75))
+            self.assertTrue(exceeds_threshold(75_000, 100_000, 75))
+            self.assertFalse(exceeds_threshold(255_999, 1_000_000, 75))
+            self.assertTrue(exceeds_threshold(256_000, 1_000_000, 75))
+            # Monotonicity in headroom and consistent zero-window handling.
+            self.assertFalse(over_threshold(24_576, 32_769, 75, headroom=0))
+            self.assertTrue(over_threshold(24_576, 32_769, 75, headroom=1))
+            self.assertFalse(over_threshold(0, 0, 75, headroom=0))
+            self.assertFalse(over_threshold(0, 0, 75, headroom=1))
+
+            msgs = []
+            for i in range(16):
+                msgs += [{'role': 'user', 'content': f'Q{i} ' + 'x' * 550},
+                         {'role': 'assistant', 'content': f'A{i} ' + 'y' * 550}]
+            msgs.append({'role': 'user', 'content': 'Latest?'})
+            self.assertEqual(plan('rules', msgs, context_tokens=32_768, percent=20), 0)
+            # Moderate tools push history over threshold, and compaction brings messages + tools back below it.
+            medium_tools = [{'type': 'function', 'function': {'name': f't{i}', 'description': 'd' * 2_000}}
+                            for i in range(5)]
+            folded = plan('rules', msgs, context_tokens=32_768, percent=20, tools=medium_tools)
+            self.assertGreater(folded, 0)
+            kept_msgs = msgs[2 * folded:]
+            self.assertFalse(over_threshold(
+                estimate_tokens({'instructions': 'rules', 'messages': kept_msgs, 'tools': medium_tools}),
+                32_768, 20))
+            # Oversized tools that exceed the threshold on their own skip compaction to avoid thrashing every turn.
+            huge_tools = [{'type': 'function', 'function': {'name': f't{i}', 'description': 'd' * 2_000}}
+                          for i in range(15)]
+            self.assertEqual(plan('rules', msgs, context_tokens=32_768, percent=20, tools=huge_tools), 0)
+
+        with self.subTest(case='summary_retry_and_fallback'):
+            long_summary = '## Goal\n' + ('Detailed preserved fact. ' * 30)
+            self.assertGreaterEqual(len(long_summary), MIN_SUMMARY_CHARS)
+
+            class DummyBroker(TurnsAndCompactionMixin):
+                def __init__(self, responses):
+                    self.responses = list(responses)
+                    self.calls = []
+
+                def agent_review(self, grant, raw):
+                    return {'context': raw, 'alignment': {}, 'statement_version': 1}
+
+                def check(self, channel, grant):
+                    return grant
+
+                async def _single_call(self, channel, grant, name, reviewed, *, canceled):
+                    self.calls.append(name)
+                    item = self.responses.pop(0)
+                    if isinstance(item, Exception):
+                        raise item
+                    return item
+
+            big_prompt = 'x' * (SUBSTANTIAL_SUMMARY_INPUT_CHARS + 10)
+            b1 = DummyBroker([
+                ('completed', ['<analysis>thinking</analysis><summary>Too short.</summary>']),
+                ('completed', [f'<analysis>retry</analysis><summary>{long_summary}</summary>']),
+            ])
+            out = asyncio.run(b1._summary('ch', {'run': 'r'}, big_prompt, canceled=None))
+            self.assertEqual(b1.calls, ['host-context-summary', 'host-context-summary-retry'])
+            self.assertEqual(out, long_summary.strip())
+
+            for exc in (ProviderDenied('refused'), OSError('reset'), TimeoutError('timed out')):
+                b_fail = DummyBroker([('completed', ['Short valid.']), exc])
+                self.assertEqual(asyncio.run(b_fail._summary('ch', {'run': 'r'}, big_prompt, canceled=None)),
+                                 'Short valid.')
+
+            b3 = DummyBroker([('completed', ['<analysis>only</analysis>']), ('completed', ['<analysis>still</analysis>'])])
+            with self.assertRaises(ProviderDenied):
+                asyncio.run(b3._summary('ch', {'run': 'r'}, 'short', canceled=None))
 
     def _check_compaction_transcripts(self):
         from pathlib import Path

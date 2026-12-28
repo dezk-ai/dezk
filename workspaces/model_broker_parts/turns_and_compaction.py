@@ -33,7 +33,7 @@ class TurnsAndCompactionMixin:
             try:
                 retry_outcome, retry_chunks = await self._single_call(
                     channel, grant, 'host-context-summary-retry', reviewed, canceled=canceled)
-            except mb.ProviderDenied:
+            except (mb.ProviderDenied, OSError, TimeoutError):
                 if canceled is not None and canceled.is_set() or not cleaned:
                     raise
                 return cleaned

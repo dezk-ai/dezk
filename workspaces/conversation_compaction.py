@@ -156,10 +156,7 @@ def exceeds_threshold(used_tokens: int, context_tokens: int, percent: int) -> bo
 
 def over_threshold(used_tokens: int, context_tokens: int, percent: int, *, headroom: int = 0) -> bool:
     """Integer-arithmetic threshold check to avoid float rounding drift."""
-    if headroom <= 0:
-        return exceeds_threshold(used_tokens, context_tokens, percent)
-    threshold = threshold_tokens(context_tokens, percent)
-    return used_tokens >= max(0, threshold - headroom)
+    return exceeds_threshold(used_tokens + max(0, headroom), context_tokens, percent)
 
 # One long turn of many tool calls grows past the threshold although the conversation is new, so the
 # summary of earlier turns cannot help (live run, 2026-11-17: Qwen 3.8, 22 rounds and 39 web sources, failed with
@@ -174,9 +171,10 @@ KEEP_RECENT_MESSAGES = 8  # Hermes _MAX_TAIL_MESSAGE_FLOOR
 KEPT_TOOL_RESULTS = frozenset({'attached_skills.view', 'catalog_skills.view', 'skill_view',
                                'attached_skills_view', 'catalog_skills_view',
                                'workspace_notes', 'project_context', 'todo_list'})
-# Clearing stops at this share of the threshold so long turns keep enough headroom and do not
-# re-bust the prompt cache every 2-3 rounds. Web results condense to source lists instead of vanishing.
-CLEAR_TARGET_PERCENT = 60
+# Clearing stops at this share of the threshold. It was half the threshold, so one pass removed most of a
+# turn's results at once: in a live run (2026-11-19) a ten-firm news tick lost its ten searches, searched again and hit the
+# 16-search turn limit (ADR 0259). The margin keeps a few rounds of new results before the next pass.
+CLEAR_TARGET_PERCENT = 80
 # A cleared web result keeps a short list of what it found, so the model does not search again. Hermes
 # keeps one line for a web result; the turn's web limit here makes the sources worth their few hundred bytes.
 WEB_TOOLS = frozenset({'web_search', 'web_extract'})
@@ -328,7 +326,7 @@ MIN_SUMMARY_CHARS = 500
 SUBSTANTIAL_SUMMARY_INPUT_CHARS = 40_000
 
 _LEADING_ANALYSIS_RE = re.compile(r'^\s*<analysis>.*?</analysis>\s*', re.IGNORECASE | re.DOTALL)
-_SUMMARY_OPEN_RE = re.compile(r'<summary>', re.IGNORECASE)
+_LEADING_SUMMARY_OPEN_RE = re.compile(r'^\s*<summary>', re.IGNORECASE)
 _SUMMARY_CLOSE_RE = re.compile(r'</summary>', re.IGNORECASE)
 _CONTROL_TAG_RE = re.compile(r'<(/?(?:summary|analysis))>', re.IGNORECASE)
 
@@ -336,9 +334,10 @@ _CONTROL_TAG_RE = re.compile(r'<(/?(?:summary|analysis))>', re.IGNORECASE)
 def clean_compaction_summary(text: str) -> str:
     """Clean model output for a compaction summary.
 
-    Strips leading ``<analysis>...</analysis>`` blocks, unwraps outer
-    ``<summary>...</summary>`` (first open to last close), and neutralizes any
-    remaining echoed control tags with a zero-width space.
+    Strips leading ``<analysis>...</analysis>`` blocks, unwraps a leading
+    ``<summary>...</summary>`` wrapper (preserving any text after the closing
+    tag), and neutralizes any remaining echoed control tags with a zero-width
+    space.
     """
     if not isinstance(text, str):
         return ''
@@ -348,11 +347,14 @@ def clean_compaction_summary(text: str) -> str:
         if stripped == cleaned:
             break
         cleaned = stripped
-    open_match = _SUMMARY_OPEN_RE.search(cleaned)
+    open_match = _LEADING_SUMMARY_OPEN_RE.match(cleaned)
     if open_match is not None:
         close_matches = list(_SUMMARY_CLOSE_RE.finditer(cleaned, open_match.end()))
         if close_matches:
-            cleaned = cleaned[open_match.end():close_matches[-1].start()]
+            last_close = close_matches[-1]
+            inner = cleaned[open_match.end():last_close.start()]
+            after = cleaned[last_close.end():]
+            cleaned = f'{inner.rstrip()}\n{after.lstrip()}' if after.strip() else inner
     cleaned = _CONTROL_TAG_RE.sub('<\u200b\\1>', cleaned)
     return cleaned.strip()
 
@@ -491,15 +493,24 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
     if turns < 2:
         return 0
     threshold = threshold_tokens(context_tokens, percent)
+    tool_tokens = estimate_tokens(tools) if tools else 0
     estimate_payload = {'instructions': instructions, 'messages': messages}
     if tools:
         estimate_payload['tools'] = tools
     if not force and len(messages) <= MESSAGE_LIMIT and not over_threshold(
             estimate_tokens(estimate_payload), context_tokens, percent):
         return 0
-    # At most half the threshold, so the compacted history is under it again. Hermes's 10K floor assumes
-    # a window of 64K or more; with the broker's window at 224 messages a small threshold no longer stops it.
-    budget = min(_bounded(TAIL_TOKENS, threshold * 0.2), threshold // 2) if tail_tokens is None else tail_tokens
+    # Subtract declared tool schema overhead from the message threshold so large tool lists
+    # do not leave messages + tools over the threshold after compaction (re-compacting every turn).
+    message_threshold = max(0, threshold - tool_tokens)
+    if not force and len(messages) <= MESSAGE_LIMIT and (
+            message_threshold <= 0
+            or (tail_tokens is None
+                and estimate_tokens(messages[-3:]) + estimate_tokens(instructions) + tool_tokens >= threshold)):
+        return 0
+    # At most half the threshold (net of tool schemas), so the compacted history is under it again. Hermes's 10K
+    # floor assumes a window of 64K or more; with the broker's window at 224 messages a small threshold no longer stops it.
+    budget = min(_bounded(TAIL_TOKENS, message_threshold * 0.2), message_threshold // 2) if tail_tokens is None else tail_tokens
     kept, used = 1, estimate_tokens(messages[-3:])
     while kept < turns:
         size = estimate_tokens(messages[-3 - 2 * kept:-1 - 2 * kept])
