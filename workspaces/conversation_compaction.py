@@ -426,6 +426,10 @@ def fitted_tool_results(messages, fits):
                 count += stub is original
                 if fits(fitted):
                     break
+        # The room that this step made can hold the newest result whole.
+        fitted[newest] = message
+        if fits(fitted):
+            return fitted, count
     if len(inner) <= MIN_CUT_CHARACTERS:
         return fitted, count
     low, high = MIN_CUT_CHARACTERS, len(inner) - 1
