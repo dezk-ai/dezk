@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from .bot_effects import CALL_NOTE_ENDING, BotEffectsService
 from .content_delivery import RECORD_OPERATIONS, TURN_CLOSE_MARGIN, TURN_WRITE_BUDGET, ContentDeliveryBroker, turn_request
-from . import agent_goals, conversations
+from . import agent_goals, conversations, denials
 from .conversations import ConversationStore
 from .node_bot_runtime import NodeBotRun, NodeEffectAuthority, NodeEffectConsumer, NodeModelSession
 from .conversations import identifier
@@ -1985,8 +1985,40 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
                 self.assertEqual(reports()[last], None if case == 'stopped' else 'pending')
                 self.content_rows('DELETE FROM agent_jobs WHERE goal=?', (goal,))
                 self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
-        # The member decides on the page: start, resume with new totals under a new authority, and clear.
         seen = lambda: self.user('goal', conversation=conversation)
+        # Amendment of 2026-12-28: a run that the model provider refused for a time is no run without progress and uses
+        # up no run, but its cost counts. The goal waits longer after each one, and then for a day at most. A refusal
+        # that does not pass blocks the goal at once.
+        goal, waits = confirmed('refused', runs=1), []
+        refused = run_ends(goal, None, 'failed', outcome='provider-rate-limit')
+        row = goal_row(goal)
+        self.assertEqual((seen()['waits_until'], seen()['running'], seen()['runs'], reports()[refused]),
+                         (row['next_run'], False, 0, None))
+        clock[0] = row['next_run'] + 1
+        self.assertNotEqual(run_ends(goal, 'progress'), refused)
+        self.assertEqual([goal_row(goal)[name] for name in ('state', 'reason', 'runs', 'idle', 'spent_micros', 'waiting_since')],
+                         ['limited', 'run-limit', 1, 0, 20, None])
+        self.assertIsNone(seen()['waits_until'])
+        self.content_rows('DELETE FROM agent_jobs WHERE goal=?', (goal,))
+        self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
+        job = {'cost_micros': 10, 'state': 'expired', 'goal_result': None, 'limits': {}, 'ended': row['waiting_since']}
+        with patch.object(agent_goals, 'random', return_value=1.0):
+            for code in (*denials.PROVIDER_WAIT_CODES, 'provider-rate-limit'):
+                row = {**row, 'runs': row['runs'] + 1, **agent_goals.after_run({**row, 'runs': row['runs'] + 1}, {**job, 'outcome': code})}
+                waits.append(row['next_run'] - job['ended'])
+                job['ended'] = row['next_run']
+        self.assertEqual((waits, row['state'], row['idle'], row['runs']), ([300, 300, 600, 1200, 2400], 'active', 0, 0))
+        for code, waited, cost, end in (
+                ('provider-rate-limit', 86400, 10, ('blocked', 'provider-unavailable')),
+                ('provider-rate-limit', 60, 5_000_000, ('limited', 'budget')),
+                *((code, 60, 10, ('blocked', 'provider-refused')) for code in (
+                    'provider-billing', 'provider-authentication', 'provider-request-refused')),
+                ('model-turn-failed', 60, 10, ('limited', 'run-limit'))):
+            after = agent_goals.after_run({**row, 'runs': 1}, {
+                **job, 'outcome': code, 'cost_micros': cost, 'ended': row['waiting_since'] + waited})
+            other = code == 'model-turn-failed'  # The host's own failure counts as before.
+            self.assertEqual((after['state'], after['reason'], after['idle'], after['runs']), (*end, int(other), int(other)))
+        # The member decides on the page: start, resume with new totals under a new authority, and clear.
         decide = lambda decision, **values: self.user('goal_decide', conversation=conversation, **{
             'goal': goal, 'decision': decision, **values})['changed']
         standing = lambda: {item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)}

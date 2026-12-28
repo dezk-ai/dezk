@@ -161,7 +161,9 @@ class NotesAndFilesMixin:
     def agent_goal_run(self, row, text, limits, *, now):
         """Store the next run of an active goal as one pending background job, and count it. Return the job, or
         None when the goal changed after the caller read ``row``: then nothing is stored, so a run starts once."""
-        job, subject = str(uuid.uuid5(uuid.UUID(row['id']), f"run\0{row['runs'] + 1}")), row['subject']
+        # The name comes from the run before it, because a run that the model provider refused gives its number back.
+        job = str(uuid.uuid5(uuid.UUID(row['job'] or row['id']), f"run\0{row['runs'] + 1}"))
+        subject = row['subject']
         # A standing authority submits turns; it does not append to one.
         cipher, nonce = self.key(subject, 'submit', row['conversation']), _conv().os.urandom(12)
         with self.transaction():

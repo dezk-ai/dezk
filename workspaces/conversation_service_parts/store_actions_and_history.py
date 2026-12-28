@@ -430,6 +430,10 @@ class StoreActionsAndHistoryMixin:
         return {'id': row['id'], 'state': row['state'], 'reason': row['reason'], **content,
                 'runs': row['runs'], 'limits': row['limits'], 'spent_micros': row['spent_micros'],
                 'running': not row['settled'], 'next_run': row['next_run'], 'created': row['created'],
+                # ADR 0316 amendment of 2026-12-28: when the goal tries its model provider again; a run that waits
+                # itself gets its time from the queue. The chat edge reads it there and removes the two identifiers.
+                'waits_until': None if row['waiting_since'] is None else row['next_run'],
+                'agent': row['agent'], 'job': None if row['settled'] else row['job'],
                 'ended': row['ended'], 'last': None if last is None else last[:self.GOAL_RESULT_SHOWN]}
 
     def _handle_store_goal_decide(self, store, owner, request):
