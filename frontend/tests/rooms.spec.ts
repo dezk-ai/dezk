@@ -800,11 +800,16 @@ test('a plain question in a room is flagged before it is posted, and the chosen 
   await expect(composer.getByLabel('Message to TEST')).toHaveValue('');
   await composer.getByLabel('Message to TEST').fill('What is open in GitLab?');
   await expect(composer.getByRole('alert')).toHaveCount(0);
+  // A refusal that is still shown when the post is sent clears on submit.
+  await composer.getByLabel('Message to TEST').focus();
+  await page.keyboard.press('ControlOrMeta+V');
+  await expect(composer.getByRole('alert')).toHaveText('The pasted text is too long for a room post. Nothing was pasted.');
   await composer.getByRole('button', {name: 'Ask agents (0)'}).click();
   await page.locator('#room-ask-list').getByRole('checkbox', {name: 'Assistant (yours)'}).click();
   await expect(composer).toHaveClass(/asking/);
   await expect(composer.getByRole('button', {name: 'Ask agents (1)'})).toContainText('Assistant');
   await composer.getByRole('button', {name: 'Send · ask 1'}).click();
+  await expect(composer.getByRole('alert')).toHaveCount(0);
   await expect.poll(() => posts[0]).toMatchObject({text: 'What is open in GitLab?', asks: ['rb1']});
   // The choice is kept in this browser for the room; turning every agent off forgets it.
   const room = thread([]).room.id;

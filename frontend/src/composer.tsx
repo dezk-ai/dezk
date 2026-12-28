@@ -128,6 +128,8 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   const [files, setFiles] = useState<File[]>([]), [dropping, setDropping] = useState(false);
   const current = useRef<File[]>([]);
   current.current = files;
+  // Oversized pastes stay out of `files` so they show as inline `[pasted N lines]` markers instead of file chips.
+  const pastedTexts = useRef<{marker: string; file: File}[]>([]);
   // ADR 0305: whether dictation wrote any of the draft; the host tells the model that the message was spoken.
   const dictated = useRef(false);
   // Whether the input that follows replaces the whole field: a selection of all of it, read before the input.
@@ -157,11 +159,19 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   }
   // A recalled message puts the caret at its end, in the same render, so the next Up or Down sees it there.
   const caretToEnd = useRef(false);
+  const pendingCaret = useRef<number | null>(null);
   useLayoutEffect(() => {
     const field = input.current;
-    if (!caretToEnd.current || !field) return;
-    caretToEnd.current = false;
-    field.selectionStart = field.selectionEnd = field.value.length;
+    if (!field) return;
+    if (caretToEnd.current) {
+      caretToEnd.current = false;
+      pendingCaret.current = null;
+      field.selectionStart = field.selectionEnd = field.value.length;
+    } else if (pendingCaret.current !== null) {
+      const pos = pendingCaret.current;
+      pendingCaret.current = null;
+      field.selectionStart = field.selectionEnd = pos;
+    }
   }, [text]);
   // ADR 0202: the command list, its highlighted row, the /help note, and the command status line.
   const [active, setActive] = useState(0), [dismissed, setDismissed] = useState(false), [help, setHelp] = useState(false);
@@ -185,10 +195,11 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   function attach(list: FileList | File[] | null) {
     if (!list) return;
     const chosen = [...current.current];
+    const activePastedCount = pastedTexts.current.filter(entry => draft.current.includes(entry.marker)).length;
     for (const file of Array.from(list)) {
       if (file.size > FILE_LIMIT) { actions.error(`${file.name} is larger than 64 MiB.`); continue; }
       if (file.size === 0) { actions.error(`${file.name} is empty.`); continue; }
-      if (chosen.length >= FILES_PER_MESSAGE) { actions.error('At most 8 files per message.'); break; }
+      if (chosen.length + activePastedCount >= FILES_PER_MESSAGE) { actions.error('At most 8 files per message.'); break; }
       if (!chosen.some(item => item.name === file.name && item.size === file.size)) chosen.push(file);
     }
     current.current = chosen; setFiles(chosen);
@@ -203,15 +214,37 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     return new File([file], `Pasted image ${stamp}${index ? ` (${index + 1})` : ''}.${extension}`, {type: file.type});
   }
   const accepting = !disabled && !offline;
-  // A text that does not fit in the message becomes a text file, so that the field never cuts it.
-  function attachPastedText(text: string, others: File[]) {
-    const name = 'Pasted text ' + new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-');
-    const same = current.current.filter(file => file.name.startsWith(name)).length;
-    const file = new File([text], name + (same ? ` (${same + 1})` : '') + '.txt', {type: 'text/plain'});
-    if (accepting) attach([file, ...others]);
-    setNotice(current.current.includes(file)
-      ? {text: 'The pasted text is too long for a message, so it is attached as a text file.', tone: 'info'}
-      : {text: 'The pasted text is too long for a message, and a file cannot be attached now. Nothing was pasted.', tone: 'refused'});
+  // A text that does not fit in the message becomes a hidden text file represented by an inline marker.
+  function attachPastedText(field: HTMLTextAreaElement, pastedText: string, others: File[]) {
+    if (!accepting) {
+      setNotice({text: 'The pasted text is too long and cannot be attached right now.', tone: 'refused'});
+      return;
+    }
+    if (others.length) attach(others);
+    const {value, selectionStart, selectionEnd} = field;
+    const activePasted = pastedTexts.current.filter(entry => value.includes(entry.marker));
+    if (current.current.length + activePasted.length >= FILES_PER_MESSAGE) {
+      setNotice({text: 'At most 8 files per message. Nothing was pasted.', tone: 'refused'});
+      return;
+    }
+    const lines = pastedText.replace(/\r\n?/g, '\n').split('\n').length;
+    const base = `[pasted ${lines} ${lines === 1 ? 'line' : 'lines'}]`;
+    let marker = base;
+    for (let n = 2; value.includes(marker); n++) marker = `${base.slice(0, -1)} #${n}]`;
+    const before = value.slice(0, selectionStart), after = value.slice(selectionEnd);
+    const lead = before && !before.endsWith('\n') ? '\n' : '';
+    const trail = after && !after.startsWith('\n') ? '\n' : '';
+    const next = before + lead + marker + trail + after;
+    if (textBytes(next) > TEXT_LIMIT) {
+      setNotice({text: 'The message has no room for the pasted text marker. Nothing was pasted.', tone: 'refused'});
+      return;
+    }
+    const file = new File([pastedText], `pasted-${lines}-lines.txt`, {type: 'text/plain'});
+    pastedTexts.current = [...activePasted, {marker, file}];
+    pendingCaret.current = before.length + lead.length + marker.length;
+    recall.current = null; setDismissed(false); setActive(0); setNotice(null);
+    change(next);
+    actions.warmup?.();
   }
   // Files dropped anywhere over the chat column attach to this message.
   useEffect(() => {
@@ -348,11 +381,17 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     if (textBytes(value) > TEXT_LIMIT) { actions.error('Use at most 16 KiB of text.'); return false; }
     pending.current = true; setBusy(true);
     const attached = overrideFiles ?? files;
+    const activePastes = overrideFiles ? [] : pastedTexts.current.filter(entry => value.includes(entry.marker));
+    const combined = activePastes.length ? [...attached, ...activePastes.map(entry => entry.file)] : attached;
     try {
-      const sent = await actions.submit(value, attached, spoken);
+      const sent = await actions.submit(value, combined, spoken);
       if (sent && voiceMode()) playVoiceSendCue();
       // A file attached while the message was on its way was not sent with it.
-      if (sent && !overrideFiles && draft.current === typed) { change(''); setFiles(kept => kept.filter(file => !attached.includes(file))); }
+      if (sent && !overrideFiles && draft.current === typed) {
+        change('');
+        setFiles(kept => kept.filter(file => !attached.includes(file)));
+        pastedTexts.current = pastedTexts.current.filter(entry => !activePastes.includes(entry) && draft.current.includes(entry.marker));
+      }
       // ADR 0178: a message typed while viewing the past went to now; the page returns to live.
       if (sent && getMoment() !== null) setMoment(null);
       return sent;
@@ -473,7 +512,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     input.current?.focus();
   }
   // Attached files belong to the draft, so an emptied draft does not carry them to the next conversation.
-  useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) setFiles([]);}, show: (value, spoken = false) => { setNotice(null); dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => setFiles([]), focus: () => { if (!voiceMode()) input.current?.focus(); }, submit: value => {if (value !== undefined) change(value); return submit(value);},
+  useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) { setFiles([]); pastedTexts.current = []; }}, show: (value, spoken = false) => { setNotice(null); dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => { setFiles([]); pastedTexts.current = []; }, focus: () => { if (!voiceMode()) input.current?.focus(); }, submit: value => {if (value !== undefined) change(value); return submit(value);},
     start: setStartNote, notice: (text: string) => setNotice({text, tone: 'info'})}));
   const canSend = !disabled && !busy && !offline && !!text.trim();
   const currentModelName = modelPicker?.current ? (modelPicker.current_label || modelLabel(modelPicker, modelPicker.current)) : '';
@@ -588,7 +627,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
               const pastedText = e.clipboardData?.getData('text/plain') ?? '';
               if (pastedText && !pasteFits(e.currentTarget, pastedText, TEXT_LIMIT)) {
                 e.preventDefault();
-                attachPastedText(pastedText, pastedFiles.map(pasted));
+                attachPastedText(e.currentTarget, pastedText, pastedFiles.map(pasted));
                 return;
               }
               if (!pastedFiles.length || !accepting) return;
