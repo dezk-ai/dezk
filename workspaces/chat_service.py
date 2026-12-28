@@ -456,9 +456,9 @@ class ChatCoordinator:
         source = self.identity(cookie)
         goal = self.content({'action': 'goal', 'cookie': cookie, 'conversation': conversation})
         if goal is not None:
-            agent, job = goal.pop('agent'), goal.pop('job')
+            agent, job = goal.pop('agent', None), goal.pop('job', None)  # None from an older content service.
             try:
-                if job is not None:
+                if agent is not None and job is not None:
                     with closing(self.queue(source)) as queue:
                         goal['waits_until'] = next((row['waits_until'] for row in queue.agent_jobs(source['owner'], agent)
                                                     if row['id'] == job), None)
