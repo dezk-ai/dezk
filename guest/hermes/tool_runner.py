@@ -76,166 +76,112 @@ _PATCH_HINT_MAX_BYTES = 200
 
 
 def _sanitize_path_arg(value):
-    """Strip surrounding whitespace/quotes and stray trailing literal \\n/\\r/\\t; restore dropped leading /."""
+    """Strip quotes, whitespace, and trailing literal \\n/\\r/\\t; restore dropped leading /."""
     if not isinstance(value, str):
         return value
     cleaned = value.strip()
     while True:
-        prev = cleaned
-        if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
-            cleaned = cleaned[1:-1].strip()
-        cleaned = _LITERAL_TRAILING_WS_RE.sub('', cleaned).strip()
-        if cleaned == prev:
-            break
-    if cleaned.startswith('run/workspace/home/'):
-        cleaned = '/' + cleaned
-    return cleaned
+        inner = cleaned[1:-1].strip() if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in '"\'' else cleaned
+        nxt = _LITERAL_TRAILING_WS_RE.sub('', inner).strip()
+        if nxt == cleaned:
+            return '/' + cleaned if cleaned.startswith('run/workspace/home/') else cleaned
+        cleaned = nxt
 
 
 def _self_matching_pkill_error(command):
-    """Return a self-correcting error message if a terminal command has a self-matching pkill/pgrep -f."""
+    """Block pkill/pgrep -f commands whose literal pattern also appears elsewhere in command."""
     if not isinstance(command, str) or ('pkill' not in command and 'pgrep' not in command):
         return None
     for match in _PROC_CMD_RE.finditer(command):
-        tool = match.group(1)
-        args_str = match.group(2)
-        args_start = match.start(2)
+        tool, args_str, args_start = match.group(1), match.group(2), match.start(2)
         try:
             tokens = shlex.split(args_str)
         except ValueError:
             continue
-        has_full = False
-        after_dd = False
-        skip_next = False
+        has_full = after_dd = skip_next = False
         pattern = None
-        for token in tokens:
+        for tok in tokens:
             if skip_next:
                 skip_next = False
-                continue
-            if after_dd:
-                pattern = token
-                break
-            if token == '--':
-                after_dd = True
-                continue
-            if token == '--full':
+            elif after_dd or tok == '--' or (not tok.startswith('-') and tok != '-'):
+                if tok == '--' and not after_dd:
+                    after_dd = True
+                else:
+                    pattern = tok
+                    break
+            elif tok == '--full':
                 has_full = True
-                continue
-            if token in _PKILL_VALUE_FLAGS:
+            elif tok in _PKILL_VALUE_FLAGS:
                 skip_next = True
-                continue
-            if token.startswith('--'):
-                continue
-            if token.startswith('-') and len(token) > 1:
-                if 'f' in token[1:]:
-                    has_full = True
-                continue
-            pattern = token
-            break
-        if not has_full or pattern is None or len(pattern) < 3 or '$' in pattern or '`' in pattern:
+            elif not tok.startswith('--') and 'f' in tok[1:]:
+                has_full = True
+        if not has_full or not pattern or len(pattern) < 3 or '$' in pattern or '`' in pattern:
             continue
-        # Remove the single pattern occurrence inside args_str and check if it appears elsewhere in command.
         rel_idx = args_str.find(pattern)
-        if rel_idx == -1:
-            continue
-        pat_start = args_start + rel_idx
-        pat_end = pat_start + len(pattern)
-        elsewhere = command[:pat_start] + command[pat_end:]
-        if pattern in elsewhere:
-            return (
-                f'Blocked self-matching `{tool} -f` command: the literal pattern {pattern!r} '
-                f'appears elsewhere in this command string, so `{tool} -f` can match its own shell '
-                'wrapper via /proc/PID/cmdline (killing the terminal command itself). '
-                'Use `pkill -x <name>` (exact process name), track the process with a PID file '
-                '(`kill "$(cat app.pid)"`), or bracket the first character (`[p]attern`) instead.'
-            )
+        if rel_idx != -1 and pattern in (command[:args_start + rel_idx] + command[args_start + rel_idx + len(pattern):]):
+            return (f'Blocked self-matching `{tool} -f` command: {pattern!r} appears elsewhere in this command '
+                    f'so `{tool} -f` can kill its own shell wrapper via /proc/PID/cmdline. Use `pkill -x <name>`, '
+                    'a PID file (`kill "$(cat app.pid)"`), or bracket the first char (`[p]attern`).')
     return None
 
 
-def _truncate_utf8(text, max_bytes):
-    raw = text.encode('utf-8')
-    if len(raw) <= max_bytes:
-        return text
-    return raw[:max(0, max_bytes - 3)].decode('utf-8', 'ignore') + '...'
-
-
 def _enrich_patch_error(result, arguments, *, base_dir=None):
-    """Append nearest-match line hint, confusable detection, and stale-file nudge to patch mismatch errors."""
+    """Append bounded nearest-match line hint, confusable note, and stale-file nudge to patch mismatches."""
     if not isinstance(result, str) or not isinstance(arguments, dict):
         return result
-    old_string = arguments.get('old_string')
-    path_arg = arguments.get('path')
+    old_string, path_arg = arguments.get('old_string'), arguments.get('path')
     if not isinstance(old_string, str) or not old_string or not isinstance(path_arg, str) or not path_arg:
         return result
     try:
         parsed = json.loads(result)
     except ValueError:
         return result
-    if not isinstance(parsed, dict) or parsed.get('success') is not False:
+    error_text = parsed.get('error') if isinstance(parsed, dict) and parsed.get('success') is False else None
+    lowered = error_text.lower() if isinstance(error_text, str) else ''
+    if (not lowered or 'file not found' in lowered or 'no such file' in lowered
+            or not any(m in lowered for m in _PATCH_MISMATCH_MARKERS)):
         return result
-    error_text = parsed.get('error')
-    if not isinstance(error_text, str):
-        return result
-    lowered = error_text.lower()
-    if ('file not found' in lowered or 'no such file' in lowered
-            or not any(marker in lowered for marker in _PATCH_MISMATCH_MARKERS)):
-        return result
-    first_line = next((line for line in old_string.splitlines() if line.strip()), '')
-    hints = []
-    max_bytes = CHECKPOINT_LIMITS['max_file_size_mb'] * 1024 * 1024
     try:
         raw_path = Path(path_arg)
         if raw_path.is_absolute():
             target = raw_path
         else:
             root = Path(base_dir or '/run/workspace/home').resolve()
-            candidate = (root / raw_path).resolve()
-            if not candidate.is_relative_to(root):
+            target = (root / raw_path).resolve()
+            if not target.is_relative_to(root):
                 return result
-            target = candidate
         info = os.stat(target)
         if not stat.S_ISREG(info.st_mode):
             return result
     except (OSError, ValueError):
         return result
+    hints = []
     try:
-        if info.st_size <= max_bytes:
+        if info.st_size <= CHECKPOINT_LIMITS['max_file_size_mb'] * 1024 * 1024:
             content = target.read_text(encoding='utf-8', errors='replace')
-            file_lines = content.splitlines()
+            first_line = next((ln for ln in old_string.splitlines() if ln.strip()), '')
+            match = None
             if first_line:
-                id_tokens = re.findall(r'[A-Za-z0-9_./:-]+', first_line)
-                tokens = id_tokens if id_tokens else first_line.split()
+                tokens = re.findall(r'[A-Za-z0-9_./:-]+', first_line) or first_line.split()
                 longest = max(tokens, key=len) if tokens else first_line.strip()
                 norm_longest, _ = _normalize_confusables_with_map(longest)
-                best_exact = None
                 best_norm = None
-                for lineno, line in enumerate(file_lines, start=1):
-                    if best_exact is None and longest in line:
-                        best_exact = (lineno, line)
+                for lineno, line in enumerate(content.splitlines(), start=1):
+                    if longest in line:
+                        match = (lineno, line)
                         break
-                    if best_norm is None:
-                        norm_line, _ = _normalize_confusables_with_map(line)
-                        if norm_longest and norm_longest in norm_line:
-                            best_norm = (lineno, line)
-                match = best_exact or best_norm
-                if match is not None:
-                    lineno, line = match
-                    hints.append(f'Nearest match: line {lineno}: {_truncate_utf8(line, _PATCH_HINT_MAX_BYTES)}')
-                    has_confusable = any(ch in _CONFUSABLE_MAP for ch in old_string) or any(
-                        ch in _CONFUSABLE_MAP for ch in line
-                    )
-                    if has_confusable:
-                        hints.append(
-                            'Typography confusables detected (e.g. smart quotes, em/en dash, or NBSP) '
-                            'between old_string and the file.'
-                        )
-                elif any(ch in _CONFUSABLE_MAP for ch in old_string) or any(
-                    ch in _CONFUSABLE_MAP for ch in content
-                ):
-                    hints.append(
-                        'Typography confusables detected (e.g. smart quotes, em/en dash, or NBSP) '
-                        'between old_string and the file.'
-                    )
+                    if best_norm is None and norm_longest and norm_longest in _normalize_confusables_with_map(line)[0]:
+                        best_norm = (lineno, line)
+                match = match or best_norm
+            if match is not None:
+                raw_ln = match[1].encode('utf-8')
+                snippet = match[1] if len(raw_ln) <= _PATCH_HINT_MAX_BYTES else (
+                    raw_ln[:_PATCH_HINT_MAX_BYTES - 3].decode('utf-8', 'ignore') + '...')
+                hints.append(f'Nearest match: line {match[0]}: {snippet}')
+            sample = match[1] if match is not None else content
+            if any(ch in _CONFUSABLE_MAP for ch in old_string) or any(ch in _CONFUSABLE_MAP for ch in sample):
+                hints.append('Typography confusables detected (e.g. smart quotes, em/en dash, or NBSP) '
+                             'between old_string and the file.')
     except (OSError, UnicodeError, ValueError):
         pass
     hints.append('The file may have changed since you last read it.')
