@@ -1761,7 +1761,8 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
             # All questions of the turn share one day, and a question takes no answer after its end. At most 3.
             self.assertAlmostEqual(ask(str(uuid4())), original() + 7200 + day - 7200, delta=5)
             clock[0] += day
-            self.assertEqual(self.model.agent_context(grant)['question']['state'], 'expired')
+            self.assertEqual((self.model.agent_context(grant)['question']['state'], seen()[steered]['question']),
+                             ('expired', None))
             with self.assertRaises(ProviderDenied):
                 reply(number=1)
             self.assertIsNone(ask(str(uuid4())))

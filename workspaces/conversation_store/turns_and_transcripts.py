@@ -801,12 +801,14 @@ class TurnsTranscriptsMixin:
 
     def question_shown(self, subject, conversation, message, *, cipher=None):
         """The latest question of a turn as its member's page shows it, or None: its number and the questions.
-        ``answered`` is True when the member answered it."""
+        ``answered`` is True when the member answered it. A question whose time passed is not shown."""
         asked = self.turn_questions(subject, conversation, message, cipher=cipher)
         if not asked:
             return None
         if asked[-1]['answered'] is not None:
             return {'answered': True}
+        if _conv().time.time() >= asked[-1]['until']:
+            return None
         return {'answered': False, 'number': len(asked) - 1, 'questions': asked[-1]['questions']}
 
     def close_question(self, subject, conversation, message):
