@@ -223,18 +223,23 @@ def _bounded_result(message):
         canonical_json({**message, "content": content}, limit=MAX_RECORD_BYTES)
         return content
     raw = content.encode("utf-8")
-    keep = max(0, budget - _encoded_size(OMITTED.format(omitted=len(raw))) - 16)
-    head_len, tail_len = (keep + 1) // 2, keep // 2
-    while True:
+
+    def _assemble(total):
+        head_len, tail_len = (total + 1) // 2, total // 2
         head = raw[:head_len].decode("utf-8", "ignore")
         tail = raw[-tail_len:].decode("utf-8", "ignore") if tail_len > 0 else ""
         omitted = max(0, len(raw) - len(head.encode("utf-8")) - len(tail.encode("utf-8")))
-        bounded = head + OMITTED.format(omitted=omitted) + tail
-        if _encoded_size(bounded) <= budget or (head_len == 0 and tail_len == 0):
-            break
-        trim = max(_encoded_size(bounded) - budget + 8, 16)
-        head_len = max(0, head_len - (trim + 1) // 2)
-        tail_len = max(0, tail_len - trim // 2)
+        return head + OMITTED.format(omitted=omitted) + tail
+
+    lo, hi = 0, min(len(raw), max(0, budget - _encoded_size(OMITTED.format(omitted=len(raw)))))
+    bounded = _assemble(0)
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = _assemble(mid)
+        if _encoded_size(candidate) <= budget:
+            bounded, lo = candidate, mid + 1
+        else:
+            hi = mid - 1
     canonical_json({**message, "content": bounded}, limit=MAX_RECORD_BYTES)
     return bounded
 

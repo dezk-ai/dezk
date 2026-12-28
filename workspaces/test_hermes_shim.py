@@ -1156,3 +1156,11 @@ class HermesBootstrapTests(SimpleTestCase):
         self.assertLessEqual(len(canonical_json({**img, 'content': stripped}, limit=MAX_RECORD_BYTES)), MAX_RECORD_BYTES)
         small = {**base, 'content': 'ok data:image/png;base64,' + ('B' * 200)}
         self.assertEqual(_bounded_result(small), small['content'])
+        esc = {**base, 'content': 'H"' + ('\\n"' * 8_000) + 'T"'}
+        esc_bounded = _bounded_result(esc)
+        marker = OMITTED.split('{omitted}')[0]
+        self.assertTrue(esc_bounded.startswith('H"') and esc_bounded.endswith('T"') and marker in esc_bounded)
+        head_part, tail_part = esc_bounded.split(marker, 1)
+        self.assertTrue(len(head_part) > 1000 and len(tail_part) > 1000)
+        self.assertLess(len(head_part) + len(tail_part), len(esc['content']))
+        self.assertLessEqual(len(canonical_json({**esc, 'content': esc_bounded}, limit=MAX_RECORD_BYTES)), MAX_RECORD_BYTES)
