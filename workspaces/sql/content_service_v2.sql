@@ -755,4 +755,8 @@ ALTER TABLE "agent_goals" ADD CONSTRAINT "agent_goal_namespace" FOREIGN KEY ("te
 -- Add field authority to agentgoal
 --
 ALTER TABLE "agent_goals" ADD COLUMN "authority" text NULL;
+--
+-- Add field waiting_since to agentgoal
+--
+ALTER TABLE "agent_goals" ADD COLUMN "waiting_since" double precision NULL;
 COMMIT;

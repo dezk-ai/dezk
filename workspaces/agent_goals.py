@@ -6,12 +6,21 @@ an estimate, as a job's spend limit is.
 The objective, the check and a run's summary are untrusted data in each prompt and give no permission.
 These are application guards in trusted host code, not a security boundary.
 """
+from random import random
+
+from .denials import PROVIDER_WAIT_CODES
 from .errors import ProviderDenied
 
 OBJECTIVE_CHARS = 4000
 CHECK_CHARS = 1000
 IDLE_RUNS = 3  # Runs in sequence with no progress before the goal is blocked.
 RESULTS = ('progress', 'complete', 'blocked')
+# Amendment of 2026-12-28: the wait after a run that the model provider refused for a time grows with the time since the
+# first such run, between these bounds, and the goal waits for at most a day. Another refusal does not pass by itself.
+PROVIDER_WAIT_SECONDS = (300, 3600)
+PROVIDER_WAIT_LIMIT_SECONDS = 86400
+PROVIDER_REFUSED_CODES = ('provider-usage-limit', 'provider-billing', 'provider-authentication',
+                          'provider-request-refused', 'model-unavailable', 'model-connection-security')
 _BOUNDS = {'runs': (1, 100), 'budget_micros': (1, 50_000_000), 'wait_seconds': (60, 86400)}
 # The states that need the member: a goal that enters one reports to its conversation.
 REPORTED = ('complete', 'blocked', 'limited')
@@ -22,6 +31,8 @@ END_TEXT = {
     'run-limit': 'used all its runs before it was complete',
     'budget': 'used its budget before it was complete',
     'no-progress': f'is blocked: {IDLE_RUNS} runs in sequence made no progress',
+    'provider-unavailable': 'is blocked: the model provider refused its runs for a day',
+    'provider-refused': 'is blocked: the model provider refused its request',
     'blocked': 'is blocked',
     'complete': 'is complete',
 }
@@ -49,12 +60,20 @@ def after_run(goal, job):
     """The goal's fields after its run ``job`` ended. ``goal`` and ``job`` are stored rows with decoded ``limits``.
 
     A run with no recorded cost counts its whole spend limit, so a lost record makes the sum higher, not lower. A
-    member who paused the goal while the run was active keeps it paused, unless the run completed it."""
+    member who paused the goal while the run was active keeps it paused, unless the run completed it.
+
+    A run that ended because the model provider refused is no run without progress and uses up no run; its cost
+    counts. The goal waits and tries again (``waiting_since``), or a refusal that does not pass blocks it."""
     limits = goal['limits']
     cost = job['limits'].get('spend_micros') or 0 if job['cost_micros'] is None else job['cost_micros']
     result = job['goal_result'] if job['state'] == 'finished' else None
-    idle = 0 if result in RESULTS else goal['idle'] + (job['state'] != 'stopped')
-    changed = {'spent_micros': goal['spent_micros'] + cost, 'idle': idle, 'next_run': None}
+    refusal = job['outcome'] if job['state'] in ('failed', 'expired') else None
+    waits = refusal in PROVIDER_WAIT_CODES
+    refused = waits or refusal in PROVIDER_REFUSED_CODES
+    idle = 0 if result in RESULTS else goal['idle'] + (job['state'] != 'stopped' and not refused)
+    since = goal['waiting_since'] or job['ended'] if waits else None
+    changed = {'spent_micros': goal['spent_micros'] + cost, 'idle': idle, 'next_run': None, 'waiting_since': since,
+               'runs': goal['runs'] - refused}
 
     def to(state, reason=None):
         return {**changed, 'state': state, 'reason': reason}
@@ -68,6 +87,15 @@ def after_run(goal, job):
         return to('paused', job['outcome'] or 'run-stopped')
     if result == 'blocked':
         return to('blocked', 'blocked')
+    if refused and not waits:
+        return to('blocked', 'provider-refused')
+    if waits and changed['spent_micros'] < limits['budget_micros']:
+        waited, (first, most) = job['ended'] - since, PROVIDER_WAIT_SECONDS
+        if waited >= PROVIDER_WAIT_LIMIT_SECONDS:
+            return to('blocked', 'provider-unavailable')
+        # The spread keeps goals that one outage stopped from all starting again at once.
+        pause = max(limits['wait_seconds'], min(most, max(first, waited)) * (1 + random()) / 2)
+        return {**to('active'), 'next_run': job['ended'] + pause}
     if result not in RESULTS and limits['budget_micros'] - changed['spent_micros'] < cost:
         # The rest of the budget is too small for a run like this one, which ended at its spend limit or failed. Such
         # runs would use the rest and then look like runs with no progress.

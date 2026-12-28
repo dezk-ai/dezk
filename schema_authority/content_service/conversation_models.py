@@ -562,10 +562,11 @@ class AgentGoal(models.Model):
     authority = models.TextField(null=True)
     authority_digest = models.TextField(null=True)
     ended = models.FloatField(null=True)
+    waiting_since = models.FloatField(null=True)
     runtime_privileges = frozenset(('SELECT', 'INSERT', 'DELETE'))
     runtime_updates = frozenset(('nonce', 'ciphertext', 'limits', 'state', 'reason', 'runs', 'idle', 'spent_micros',
                                  'job', 'settled', 'next_run', 'run', 'session_digest', 'permission_revision',
-                                 'authority', 'authority_digest', 'ended'))
+                                 'authority', 'authority_digest', 'ended', 'waiting_since'))
 
     class Meta:
         db_table = 'agent_goals'
