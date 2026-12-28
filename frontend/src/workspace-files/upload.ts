@@ -1,4 +1,5 @@
 /* File uploads from the device file chooser or drag-and-drop onto the tree. */
+import {ATTACHMENT_ACCEPT} from '../client';
 import {list} from './listing';
 import {sessionCsrf, sessionStatus} from './model';
 import {dispatch, entryOf, getEpoch, getState, run} from './store';
@@ -28,6 +29,7 @@ function sendUpload(file: File, path: string, generation: number, csrf: string, 
     const abort = () => request.abort();
     const done = () => signal.removeEventListener('abort', abort);
     const fail = () => {done(); reject(new Error('Upload not confirmed. Refresh the folder before trying again. Existing names are never replaced.'));};
+    const refuseType = () => {done(); reject(new Error('This type of file is not accepted. Use a document, text, code, image, audio, video or archive file, or put the file in a ZIP.'));};
     request.open('POST', '/workspace/files/upload');
     request.withCredentials = true;
     request.timeout = 60000;
@@ -38,6 +40,7 @@ function sendUpload(file: File, path: string, generation: number, csrf: string, 
     request.upload.onprogress = event => {if (event.lengthComputable) progress(Math.floor(event.loaded * 100 / Math.max(1, event.total)));};
     request.onerror = request.ontimeout = request.onabort = fail;
     request.onload = () => {
+      if (request.status === 415) {refuseType(); return;}
       done();
       try {
         const value = JSON.parse(request.responseText);
@@ -92,7 +95,7 @@ export async function uploadFiles(files: File[], folder: string) {
 /* The device's file chooser, from an input that is not in the page, so no hidden control remains. */
 export function choose() {
   const input = document.createElement('input');
-  input.type = 'file'; input.multiple = true;
+  input.type = 'file'; input.multiple = true; input.accept = `${ATTACHMENT_ACCEPT},audio/*,video/*`;
   input.addEventListener('change', () => void uploadFiles(Array.from(input.files || []), uploadFolder()), {once: true});
   input.click();
 }

@@ -36,7 +36,7 @@ export async function vmUploads(page: Page, folders: VmFolders, fail: (path: str
     const path = decodeURIComponent(route.request().headers()['x-workspace-path']);
     const data = route.request().postDataBuffer()!.toString();
     uploads.push({path, data});
-    if (fail(path)) return route.fulfill({status: 404});
+    if (fail(path)) return route.fulfill({status: path.endsWith('.exe') ? 415 : 404});
     const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
     folders[folder].push(vmEntry(path.split('/').at(-1)!, 'file', data.length));
     await route.fulfill({json: {generation: 3, size: data.length, sha256: 'a'.repeat(64)}});
