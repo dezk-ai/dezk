@@ -632,15 +632,45 @@ function lastBotFixture(options: {scope?: () => string | undefined; beta?: () =>
   };
 }
 
-test('last bot survives refresh and a sign-in return and opens its current server context', async ({page}) => {
+test('last bot and the unsent text of each conversation survive refresh, and a sign-in return opens the current server context', async ({page}) => {
   let beta = rememberedBotChat;
   const calls = await start(page, {chat: lastBotFixture({beta: () => beta})});
+  const text = page.locator('#chat-text');
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await text.fill('Unsent to Assistant');
   await page.getByRole('button', {name: 'Beta', exact: true}).click();
   await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
+  await expect(text).toHaveValue('');
+  await text.fill('Unsent to Beta');
   await expect.poll(() => page.evaluate(scope => localStorage.getItem(`ap.${scope}.bot`), scopeA)).toBe(rememberedBotId);
   await reenterLastBotApp(page, true);
   await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
+  await expect(text).toHaveValue('Unsent to Beta');
+  // Emptied text stays empty, and the other conversation keeps its own.
+  await text.fill('');
+  await reenterLastBotApp(page, true);
+  await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
+  await expect(text).toHaveValue('');
+  await page.getByRole('button', {name: 'Assistant', exact: true}).click();
+  await expect(text).toHaveValue('Unsent to Assistant');
+  // A message that is accepted after the member has left the conversation is not unsent any more.
+  let accept = () => {};
+  await page.route('https://app.test/chat/api/submit', async route => {
+    await new Promise<void>(resolve => { accept = resolve; });
+    await route.fulfill({json: {}});
+  });
+  const submitting = page.waitForRequest(/\/chat\/api\/submit$/), accepted = page.waitForResponse(/\/chat\/api\/submit$/);
+  await page.getByRole('button', {name: 'Send', exact: true}).click();
+  await submitting;
+  await page.getByRole('button', {name: 'Beta', exact: true}).click();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
+  accept(); await accepted;
+  await page.getByRole('button', {name: 'Assistant', exact: true}).click();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await expect(text).toHaveValue('');
+  await page.getByRole('button', {name: 'Beta', exact: true}).click();
+  // The header names the bot before its conversation has opened, which is when the browser remembers it.
+  await expect.poll(() => page.evaluate(scope => localStorage.getItem(`ap.${scope}.bot`), scopeA)).toBe(rememberedBotId);
   beta = '20000000-0000-4000-8000-0000000000d2';
   await page.evaluate(() => sessionStorage.clear());
   await reenterLastBotApp(page);
@@ -650,17 +680,29 @@ test('last bot survives refresh and a sign-in return and opens its current serve
   expect(calls).not.toContain('ensure');
 });
 
-test('last bot preferences remain separate for each membership scope', async ({page}) => {
-  let scope = scopeA;
+test('last bot preferences remain separate for each membership scope, and unsent text ends with its scope and with the sign-in', async ({page}) => {
+  let scope = scopeA, ended = false;
+  const fixture = lastBotFixture({scope: () => scope});
+  // Unsent text is kept for the tab only, never in the storage that the browser keeps.
+  const stored = () => page.evaluate(() => [JSON.stringify({...sessionStorage}), JSON.stringify({...localStorage})].map(value => value.includes('Unsent')));
   await page.addInitScript(([s, id]) => localStorage.setItem(`ap.${s}.bot`, id), [scopeB, rememberedBotId]);
-  await start(page, {chat: lastBotFixture({scope: () => scope})});
+  await start(page, {chat: (action, body) => ended ? {status: 401, json: {error: 'Sign in.'}} : fixture(action, body)});
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await page.locator('#chat-text').fill('Unsent in A');
+  expect(await stored()).toEqual([true, false]);
   scope = scopeB;
   await reenterLastBotApp(page);
   await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
+  expect(await stored()).toEqual([false, false]);
   scope = scopeA;
   await reenterLastBotApp(page);
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await expect(page.locator('#chat-text')).toHaveValue('');
+  await page.locator('#chat-text').fill('Unsent in A again');
+  expect(await stored()).toEqual([true, false]);
+  ended = true;
+  await page.getByRole('button', {name: 'Beta', exact: true}).click();
+  await expect.poll(stored).toEqual([false, false]);
 });
 
 for (const unavailable of ['removed', 'suspended']) test(`last agent falls back when it is ${unavailable}`, async ({page}) => {
@@ -793,6 +835,8 @@ test('last bot preference is not stored without a membership scope', async ({pag
   await page.getByRole('button', {name: 'Beta', exact: true}).click();
   await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
   expect(await page.evaluate(() => localStorage.getItem('ap.bot'))).toBeNull();
+  await page.locator('#chat-text').fill('Unsent');
+  expect(await page.evaluate(() => JSON.stringify({...sessionStorage}))).not.toContain('Unsent');
   await reenterLastBotApp(page);
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
 });
