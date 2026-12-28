@@ -12,6 +12,7 @@ import random
 import re
 from uuid import UUID, uuid5
 
+from guest.hermes.hashline_edit import augment_hashline_tool_definitions
 from guest.hermes.protocol import LOCAL_TOOL_DECLARATIONS, MCP_TOOL_DECLARATIONS
 
 from .admission_owner import owner_checked
@@ -606,6 +607,13 @@ TOOL_SEARCH_BRIDGE_NAMES = frozenset({'tool_search', 'tool_describe', 'tool_call
 PINNED_GUEST_TOOLS = {
     declaration['function']['name']: json.loads(json.dumps(declaration))
     for declaration in LOCAL_TOOL_DECLARATIONS + MCP_TOOL_DECLARATIONS
+}
+# An image with guest/hermes/hashline_edit.py declares read_file and patch with the line-anchored
+# edit fields, byte for byte. An earlier image declares the pinned form, so a round may have either.
+HASHLINE_GUEST_TOOLS = {
+    declaration['function']['name']: declaration
+    for declaration in augment_hashline_tool_definitions(list(PINNED_GUEST_TOOLS.values()))
+    if declaration != PINNED_GUEST_TOOLS[declaration['function']['name']]
 }
 # ADR 0024 amendment 2026-10-22: every guest image before
 # hermes-memory-profile-v1 declares this earlier workspace_notes, byte for byte.
