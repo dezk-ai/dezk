@@ -102,8 +102,12 @@ FINAL_TOOL_CALL_CORRECTION = ('Tools are closed in this final answer round, so t
                               'already have: what you completed, what you found, and what remains.')
 
 # The row that may correct again in the same turn: a stop with work left, which the ending check confirms
-# each time. Any other row corrects at most once in a turn.
+# each time. Any other row corrects at most once in a turn, except those of CORRECTS_AGAIN.
 REPEATABLE = frozenset({'stopped_early'})
+# A tool call written as text is corrected again too, but only after a round that called tools: in a live run,
+# Muse Glimmer 1.5 wrote a call as text, made a real call after the correction, and wrote the next call as text
+# (2026-12-28). Written again right after its correction, or after REPEAT_CORRECTIONS, it fails the turn.
+CORRECTS_AGAIN = REPEATABLE | {'tool_call_as_text'}
 # When the model's administrator sets no correction limit, a repeatable row corrects until the turn took this
 # many corrections; then the final answer round of an internal change follows. In a live run, Haiku 5.5 narrated and
 # stopped again after each of 8 corrections and never answered.
@@ -246,7 +250,8 @@ def decide(facts):
             held = held or rule.reason
             continue
         if (rule.correctable and facts.correction_available and not facts.limit_reached and not facts.final_round
-                and (rule.reason in REPEATABLE or rule.reason not in facts.corrected)):
+                and (rule.reason not in facts.corrected
+                     or rule.reason in CORRECTS_AGAIN and not facts.repeats_spent)):
             return Decision('correct', rule.reason, stage=rule.stage)
         if facts.limit_reached and rule.correctable and rule.follow_through:
             # The administrator limited this model's corrections; the answer stands as the model wrote it.

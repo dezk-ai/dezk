@@ -267,6 +267,17 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         self.assertEqual((await broker.respond_v2('trusted',
             self.request(3, tools=[self.declaration()])))['outcome'], 'denied')
         self.assertEqual(len(transport.calls), 2)
+        with self.subTest('a real call between the two gets another correction'):
+            self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
+            self.records, self.chunks, self.delivered = [], [], []
+            self.content_outcomes, call_id, tools = [], str(uuid4()), [self.declaration()]
+            again = self.broker(BatchTransport([completed(text_event(TOOL_TEXT)), completed(tool_event(call_id)),
+                                                completed(text_event(TOOL_TEXT)), completed(text_event('Done.'))]))
+            outcomes = [(await again.respond_v2('trusted', self.request(number, tools=tools, segment=[{
+                'role': 'tool', 'tool_call_id': call_id, 'name': 'terminal', 'content': '42'}] if number == 3 else [])))['outcome']
+                        for number in (1, 2, 3, 4)]
+            self.assertEqual(outcomes, ['continuation_required', 'tool_results_required', 'continuation_required', 'completed'])
+            self.assertEqual((self.content_outcomes, again.follow_through_count), (['completed'], 2))
         with self.subTest('hold_final_strips_function_and_invoke_tags'):
             from testing.model_broker_v2_fixture import ToolProfile
             from .model_family import Presentation
