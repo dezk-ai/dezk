@@ -810,7 +810,7 @@ The record is in the controller database, so the wait survives a restart. The jo
 
 Decision 3: a refusal is no goal run without progress.
 A goal's run that ends with a temporary code gives its number back and does not count as a run without progress. Its cost counts.
-The goal starts its next run after 5 minutes, and later after a longer time, to at most one hour.
+The goal starts its next run after 2.5 to 5 minutes, and later after a longer time, to at most one hour. The spread keeps goals that one outage stopped from starting together.
 After 24 hours of refused runs in sequence, the goal is `blocked` with `provider-unavailable`.
 A refusal that does not pass blocks the goal at once with `provider-refused`.
 The goal record has one new field, `waiting_since`: the time of the first refused run in sequence.

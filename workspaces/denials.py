@@ -469,9 +469,9 @@ def response_reset_after(response, *, now=None):
     found = response_retry_after(response, now=now)
     if found is not None:
         return found
-    milliseconds = retry_after_seconds(_response_header(response, 'retry-after-ms'))
-    if milliseconds is not None:
-        return milliseconds / 1000
+    raw = _response_header(response, 'retry-after-ms')
+    if isinstance(raw, str) and len(raw) <= _RETRY_AFTER_HEADER_LIMIT and _RETRY_AFTER_NUMBER.fullmatch(raw.strip()):
+        return retry_after_seconds(float(raw) / 1000)  # The bound is in seconds, so it comes after the division.
     resets = [limit_reset_seconds(_response_header(response, reset), now=now) for reset, left in _LIMIT_HEADERS
               if retry_after_seconds(_response_header(response, left)) == 0]
     return max((reset for reset in resets if reset is not None), default=None)
