@@ -14,10 +14,13 @@ These are application guards. The operating-system boundary is the per-user micr
 from contextlib import nullcontext
 import contextvars
 import importlib
+import json
 import logging
 import os
 from pathlib import Path
 import queue
+import re
+import stat
 import sys
 import threading
 from uuid import UUID
@@ -35,6 +38,8 @@ from .bridge import _bounded_result, over_record_bound
 from .catalog import BRIDGE_BY_NAME
 from .file_lock import FileLockError, FileLockTimeout, extract_mutation_paths, file_mutation_lock
 from .hashline_edit import (
+    _CONFUSABLE_MAP,
+    _normalize_confusables_with_map,
     augment_hashline_tool_definitions,
     format_hashlines,
     install_hashline_patch_wrapper,
@@ -54,6 +59,94 @@ RELAYED_HOST_TOOLS = ('room.skill.run',)
 # Hermes refuses these in its dispatcher, because they use a store of the agent.
 STORE_TOOLS = ('todo_list', 'memory')
 CHECKPOINT_LIMITS = dict(max_snapshots=10, max_total_size_mb=128, max_file_size_mb=8)
+PATH_SANITIZED_TOOLS = frozenset({'read_file', 'write_file', 'patch', 'search_files'})
+_LITERAL_TRAILING_WS_RE = re.compile(r'(?:\\[nrt])+$')
+_PATCH_MISMATCH_MARKERS = (
+    'old_string not found', 'string not found', 'text not found',
+    'could not find', 'did not match', 'no match', 'mismatch',
+)
+_PATCH_HINT_MAX_BYTES = 200
+
+
+def _sanitize_path_arg(value):
+    """Strip quotes, whitespace, and trailing literal \\n/\\r/\\t; restore dropped leading /."""
+    if not isinstance(value, str):
+        return value
+    cleaned = value.strip()
+    while True:
+        inner = cleaned[1:-1].strip() if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in '"\'' else cleaned
+        nxt = _LITERAL_TRAILING_WS_RE.sub('', inner).strip()
+        if nxt == cleaned:
+            return '/' + cleaned if cleaned.startswith('run/workspace/home/') else cleaned
+        cleaned = nxt
+
+
+def _enrich_patch_error(result, arguments, *, base_dir=None):
+    """Append bounded nearest-match line hint, confusable note, and stale-file nudge to patch mismatches."""
+    if not isinstance(result, str) or not isinstance(arguments, dict):
+        return result
+    old_string, path_arg = arguments.get('old_string'), arguments.get('path')
+    if not isinstance(old_string, str) or not old_string or not isinstance(path_arg, str) or not path_arg:
+        return result
+    try:
+        parsed = json.loads(result)
+    except ValueError:
+        return result
+    error_text = parsed.get('error') if isinstance(parsed, dict) and parsed.get('success') is False else None
+    lowered = error_text.lower() if isinstance(error_text, str) else ''
+    if (not lowered or 'file not found' in lowered or 'no such file' in lowered
+            or not any(m in lowered for m in _PATCH_MISMATCH_MARKERS)):
+        return result
+    try:
+        raw_path = Path(path_arg)
+        if raw_path.is_absolute():
+            target = raw_path
+        else:
+            root = Path(base_dir or '/run/workspace/home').resolve()
+            target = (root / raw_path).resolve()
+            if not target.is_relative_to(root):
+                return result
+        info = os.stat(target)
+        if not stat.S_ISREG(info.st_mode):
+            return result
+    except (OSError, ValueError):
+        return result
+    hints = []
+    try:
+        if info.st_size <= CHECKPOINT_LIMITS['max_file_size_mb'] * 1024 * 1024:
+            with target.open('rb') as handle:
+                raw_head = handle.read(8192)
+                content = None if b'\x00' in raw_head else (raw_head + handle.read()).decode('utf-8', errors='replace')
+            first_line = next((ln for ln in old_string.splitlines() if ln.strip()), '') if content is not None else ''
+            match = None
+            if first_line:
+                tokens = re.findall(r'[A-Za-z0-9_./:-]+', first_line) or first_line.split()
+                longest = max(tokens, key=len) if tokens else first_line.strip()
+                norm_longest, _ = _normalize_confusables_with_map(longest)
+                best_norm = None
+                for lineno, line in enumerate(content.splitlines(), start=1):
+                    if longest in line:
+                        match = (lineno, line)
+                        break
+                    if best_norm is None and norm_longest and norm_longest in _normalize_confusables_with_map(line)[0]:
+                        best_norm = (lineno, line)
+                match = match or best_norm
+            if match is not None:
+                raw_ln = match[1].encode('utf-8')
+                snippet = match[1] if len(raw_ln) <= _PATCH_HINT_MAX_BYTES else (
+                    raw_ln[:_PATCH_HINT_MAX_BYTES - 3].decode('utf-8', 'ignore') + '...')
+                hints.append(f'Nearest match: line {match[0]}: {snippet}')
+            if content is not None and (
+                any(ch in _CONFUSABLE_MAP for ch in old_string)
+                or (match is not None and any(ch in _CONFUSABLE_MAP for ch in match[1]))
+            ):
+                hints.append('Typography confusables detected (e.g. smart quotes, em/en dash, or NBSP) '
+                             'between old_string and the file.')
+    except (OSError, UnicodeError, ValueError):
+        pass
+    hints.append('The file may have changed since you last read it.')
+    parsed['error'] = error_text.rstrip() + '\n' + '\n'.join(hints)
+    return canonical_json(parsed).decode()
 
 
 class HermesTools:
@@ -153,8 +246,13 @@ class HermesTools:
         # result spill by this ID, so concurrent turns would skip a hook or share a spill file.
         record_id, call_id = call_id, self.scope.task(call_id)
         dispatch_args = arguments
-        if name == 'read_file' and isinstance(arguments, dict) and 'hashlines' in arguments:
-            dispatch_args = {k: v for k, v in arguments.items() if k != 'hashlines'}
+        if isinstance(dispatch_args, dict):
+            if name in PATH_SANITIZED_TOOLS and 'path' in dispatch_args:
+                sanitized = _sanitize_path_arg(dispatch_args['path'])
+                if sanitized != dispatch_args['path']:
+                    dispatch_args = {**dispatch_args, 'path': sanitized}
+            if name == 'read_file' and 'hashlines' in dispatch_args:
+                dispatch_args = {k: v for k, v in dispatch_args.items() if k != 'hashlines'}
 
         def _dispatch_call():
             if name in CHECKPOINTED_TOOLS:
@@ -187,6 +285,10 @@ class HermesTools:
                 result = _dispatch_call()
         else:
             result = _dispatch_call()
+        if name == 'patch' and isinstance(result, str):
+            env = get_active_env(task_id)
+            base_dir = getattr(env, 'cwd', None) or '/run/workspace/home'
+            result = _enrich_patch_error(result, dispatch_args, base_dir=base_dir)
         if name == 'read_file' and isinstance(arguments, dict) and arguments.get('hashlines') is True and isinstance(result, str):
             offset = arguments.get('offset', 1)
             start_line = offset if (type(offset) is int and offset >= 1) else 1

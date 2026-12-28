@@ -198,7 +198,7 @@ class HermesShimTests(SimpleTestCase):
         self.assertLessEqual(len(content.encode()), MAX_RECORD_BYTES - 64)  # the host's 32 KiB record bound
         self.assertTrue(content.startswith("<item><item>"))
         self.assertIn(OMITTED.split("{omitted}")[0], content)
-        self.assertTrue(content.endswith("to see more]"))
+        self.assertTrue(content.endswith("<item>"))
         # Iteration 49 (2026-09-19): the first cut measured raw bytes; a feed full of quotes
         # and newlines grows a tenth when JSON-escaped and the cut record still overflowed.
         message = {"role": "tool", "tool_call_id": str(uuid4()), "content": '<title>"a"\n</title>' * 6000}
@@ -1140,3 +1140,73 @@ class HermesBootstrapTests(SimpleTestCase):
                       [{**MAIL_SEARCH, "extra": 1}]):
             with self.subTest(tools=tools), self.assertRaises(HostProtocolError):
                 validate_turn(_turn(host_tools=tools))
+        self._check_guest_tool_ergonomics()
+
+    def _check_guest_tool_ergonomics(self):
+        from guest.hermes.bridge import OMITTED, _bounded_result
+        from guest.hermes.protocol import MAX_RECORD_BYTES, canonical_json
+        from guest.hermes.tool_runner import (
+            HermesTools, _enrich_patch_error, _sanitize_path_arg,
+        )
+
+        for raw, exp in (('  "/run/workspace/home/foo.py\\n"  ', '/run/workspace/home/foo.py'),
+                         ('run/workspace/home/docs/a.md\\r\\n', '/run/workspace/home/docs/a.md'),
+                         ("'notes.txt\\t'", 'notes.txt'), ('/tmp/a.py\n\t', '/tmp/a.py'),
+                         ('src/app.py', 'src/app.py'), ("'", "'"), ('', ''), (123, 123)):
+            self.assertEqual(_sanitize_path_arg(raw), exp)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sample.py'
+            path.write_text('title = \u201chello\u201d \u2014 world\u00a0ok\ndef compute_billing_totals():  # ' + 'z' * 400 + '\n', encoding='utf-8')
+            (rel_dir := Path(tmp) / 'src').mkdir()
+            (rel_dir / 'app.py').write_text('def handle_webhook():\n    return 200\n', encoding='utf-8')
+            err_json = json.dumps({'success': False, 'error': 'old_string not found in file'})
+            enriched = json.loads(_enrich_patch_error(err_json, {'path': str(path), 'old_string': 'def compute_billing_totals(): return 0'}))['error']
+            nearest = next(ln for ln in enriched.splitlines() if ln.startswith('Nearest match: line 2:'))
+            self.assertLessEqual(len(nearest.split(': ', 2)[2].encode('utf-8')), 200)
+            self.assertIn('The file may have changed since you last read it.', enriched)
+            self.assertNotIn('confusables', enriched.lower())
+            self.assertNotIn('confusables', json.loads(_enrich_patch_error(err_json, {'path': str(path), 'old_string': 'no_such_symbol_here'}))['error'].lower())
+            self.assertIn('Nearest match: line 1: def handle_webhook():',
+                          json.loads(_enrich_patch_error(err_json, {'path': 'src/app.py', 'old_string': 'def handle_webhook(): pass'}, base_dir=tmp))['error'])
+            conf = json.loads(_enrich_patch_error(err_json, {'path': str(path), 'old_string': 'title = "hello" - world ok'}))['error']
+            self.assertTrue('Nearest match: line 1:' in conf and 'confusables' in conf.lower())
+            for raw_err, args, bdir in ((json.dumps({'success': False, 'error': 'Permission denied'}), {'path': str(path), 'old_string': 'x'}, None),
+                                        (json.dumps({'success': False, 'error': 'File not found: sample.py'}), {'path': str(path), 'old_string': 'x'}, None),
+                                        (err_json, {'path': str(Path(tmp) / 'missing.py'), 'old_string': 'x'}, None),
+                                        (err_json, {'path': '../sample.py', 'old_string': 'def compute_billing_totals():'}, rel_dir)):
+                self.assertEqual(_enrich_patch_error(raw_err, args, base_dir=bdir), raw_err)
+
+        seen = []
+        tools = HermesTools.__new__(HermesTools)
+        tools.scope, tools.own_note, tools.stores, tools.enabled = SimpleNamespace(task=lambda c: 't-' + c, key='k'), True, {}, []
+        tools.budget = SimpleNamespace(resolve_threshold=lambda _n: 100_000)
+        tools.model_tools = SimpleNamespace(handle_function_call=lambda n, a, **_: seen.append((n, a)) or '{"success": true}')
+        with mock.patch.dict('sys.modules', {
+            'agent.tool_executor': SimpleNamespace(_ensure_file_checkpoint=None),
+            'agent.turn_explainers': SimpleNamespace(_extract_landed_file_mutation_paths=None, file_mutation_result_landed=None),
+            'tools.terminal_tool_lifecycle': SimpleNamespace(get_active_env=lambda _t: None),
+            'tools.tool_result_storage': SimpleNamespace(maybe_persist_tool_result=lambda content, **_: content),
+        }):
+            tools.call('read_file', {'path': ' "run/workspace/home/a.txt\\n" '}, task_id='t', call_id=str(uuid4()))
+        self.assertEqual(seen, [('read_file', {'path': '/run/workspace/home/a.txt'})])
+
+        base = {'role': 'tool', 'tool_call_id': str(uuid4()), 'name': 'terminal'}
+        big = {**base, 'content': 'HEAD_LINE\n' + ('m' * 40_000) + '\nFINAL_ERROR: Boom!'}
+        bounded = _bounded_result(big)
+        self.assertTrue(bounded.startswith('HEAD_LINE\n') and OMITTED.split('{omitted}')[0] in bounded and bounded.endswith('\nFINAL_ERROR: Boom!'))
+        self.assertLessEqual(len(canonical_json({**big, 'content': bounded}, limit=MAX_RECORD_BYTES)), MAX_RECORD_BYTES)
+        img = {**base, 'content': 'before data:image/png;base64,' + ('A' * 50_000) + ' after'}
+        stripped = _bounded_result(img)
+        self.assertTrue('[inline base64 image stripped:' in stripped and 'A' * 200 not in stripped and stripped.startswith('before ') and stripped.endswith(' after'))
+        self.assertLessEqual(len(canonical_json({**img, 'content': stripped}, limit=MAX_RECORD_BYTES)), MAX_RECORD_BYTES)
+        small = {**base, 'content': 'ok data:image/png;base64,' + ('B' * 200)}
+        self.assertEqual(_bounded_result(small), small['content'])
+        esc = {**base, 'content': 'H"' + ('\\n"' * 8_000) + 'T"'}
+        esc_bounded = _bounded_result(esc)
+        marker = OMITTED.split('{omitted}')[0]
+        self.assertTrue(esc_bounded.startswith('H"') and esc_bounded.endswith('T"') and marker in esc_bounded)
+        head_part, tail_part = esc_bounded.split(marker, 1)
+        self.assertTrue(len(head_part) > 1000 and len(tail_part) > 1000)
+        self.assertLess(len(head_part) + len(tail_part), len(esc['content']))
+        self.assertLessEqual(len(canonical_json({**esc, 'content': esc_bounded}, limit=MAX_RECORD_BYTES)), MAX_RECORD_BYTES)
