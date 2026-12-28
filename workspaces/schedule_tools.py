@@ -15,12 +15,26 @@ import json
 import re
 
 from .errors import ProviderDenied
+from .routine_checks import NEW_MESSAGES, SPANS
 from .schedule_store import (EARLIEST_SECONDS, HORIZON_SECONDS, INTERVAL_MIN_SECONDS, NAME_LIMIT, PROMPT_LIMIT,
                              UNTIL_HORIZON_SECONDS)
 
 RESULT_LIMIT = 8 * 1024
 LIST_PROMPT = 200  # Characters of each prompt a list shows when the full prompts do not fit.
 
+# ADR 0042, amendment of 2026-12-28: the optional check before each run, for both tools.
+CHECK_PROPERTIES = {
+    'check': {'type': 'string', 'enum': [NEW_MESSAGES, 'none'], 'description': (
+        f"Optional, for a repeating routine. '{NEW_MESSAGES}': before each run the platform looks, without a model, for a "
+        "new message of the user in this conversation (in a room: a new post in the room), and skips the run when there "
+        "is none. Use it only when a run has nothing to do without a new message. The check does not see mail, web "
+        "pages, files, calendars or connected services, so a routine that reads those must run each time. Omit it, or "
+        "give 'none', to run each time.")},
+    'check_max_hours': {'type': 'integer', 'description': (
+        'Optional, with check: the routine runs at least once in this many hours, which is longer than the time '
+        f'between two runs and at most {SPANS[-1] // 3600}. By default once a day, or for a longer interval once in '
+        '7 or 30 days.')},
+}
 DECLARATIONS = {
     'schedule.propose': {
         'description': (
@@ -74,6 +88,7 @@ DECLARATIONS = {
                                           'For an abbreviation such as EST, give the zone it most likely means and name that zone in your answer.'}},
                          'required': ['weekdays', 'start_local', 'end_local', 'timezone'],
                          'additionalProperties': False},
+            **CHECK_PROPERTIES,
         },
         'required': ['prompt']},
     'schedule.list': {
@@ -114,6 +129,20 @@ def _due(value):
     if isinstance(value, str) and value.strip().isdigit():
         return int(value.strip())
     return value
+
+
+def _check(arguments):
+    """The ``check`` of a routine spec from the tool's two arguments; the host checks its bounds."""
+    check, hours = arguments.get('check', 'none'), _due(arguments.get('check_max_hours'))
+    if check == 'none':
+        if hours is not None:
+            raise CronScheduleRefused(f"Give check_max_hours only with check '{NEW_MESSAGES}'.")
+        return None
+    if hours is None:
+        return {'kind': check}
+    if type(hours) is not int:
+        raise CronScheduleRefused('Give check_max_hours as a whole number of hours, for example 24.')
+    return {'kind': check, 'max_seconds': hours * 3600}
 
 
 class ScheduleToolExecutor:
@@ -181,6 +210,11 @@ class ScheduleToolExecutor:
                 spec['until'] = arguments['until']
             if 'room' in arguments:
                 spec['room'] = arguments['room']
+            try:
+                if (check := _check(arguments)) is not None:
+                    spec['check'] = check
+            except CronScheduleRefused as exc:
+                return json.dumps({'refused': str(exc)}, sort_keys=True, separators=(',', ':'))
             result = self.content(grant, 'schedule.propose', spec=spec)
         elif name == 'schedule.list':
             result = _fitting(self.content(grant, 'schedule.list'), lambda items, note: items)
@@ -209,25 +243,29 @@ def schedule_host_tools(executor):
 # Hermes `cronjob` toolset stays prohibited in the guest. Rooms (ADR 0133)
 # keep the `schedule.*` tools above.
 CRONJOB_TOOL = 'cronjob_manage'
-CRONJOB_ACTIONS = ('create', 'list', 'remove')
+CRONJOB_ACTIONS = ('create', 'list', 'update', 'remove')
 # Hermes actions the host does not take from the model: pause, resume and edit
 # are the owner's on the Routines page (ADR 0042), and only the host fires a run.
-CRONJOB_OWNER_ACTIONS = ('update', 'pause', 'resume', 'run')
+# ``update`` takes the check only (amendment of 2026-12-28).
+CRONJOB_OWNER_ACTIONS = ('pause', 'resume', 'run')
+CRONJOB_UPDATE_FIELDS = {'action', 'job_id', *CHECK_PROPERTIES}
 CRONJOB_DESCRIPTION = (
     "Manage the user's routines: scheduled prompts that the platform runs later as new turns of this "
     "conversation. action='create' sets one up from a self-contained prompt and a schedule; it is active "
     "at once and needs no approval. 'list' shows this conversation's routines with their job_id, then "
     "those that ended in the last 7 days and how they ended. 'remove' cancels one by job_id (list first; "
-    "never guess an id). Only the user can pause, resume or edit a routine, on the Routines page. "
+    "never guess an id). 'update' sets or removes only the check of one routine, by job_id. Only the user "
+    "can pause or resume a routine or edit anything else of it, on the Routines page. "
     "Use this instead of waiting or polling: a turn that must wait more than a few seconds ends and "
     "creates a routine. When the user asks for something later or repeatedly, call create in this "
     "response; nothing is scheduled until its result returns a job_id, and an answer that describes a "
     "routine without that result is false. A refused result says why; tell the user when their rule "
-    "cannot fit, and do not silently change it. A run that a routine started cannot remove that routine.")
+    "cannot fit, and do not silently change it. A run that a routine started cannot remove or change that routine.")
 CRONJOB_PROPERTIES = {
     'action': {'type': 'string', 'enum': list(CRONJOB_ACTIONS),
-               'description': "One of: create, list, remove. For create, 'schedule' and 'prompt' are required."},
-    'job_id': {'type': 'string', 'description': 'Required for remove: the job_id from create or list.'},
+               'description': "One of: create, list, update, remove. For create, 'schedule' and 'prompt' are required. "
+                              "For update, 'job_id' and 'check' are required."},
+    'job_id': {'type': 'string', 'description': 'Required for update and remove: the job_id from create or list.'},
     'prompt': {'type': 'string', 'description': (
         f'For create: the full self-contained prompt each run follows, at most {PROMPT_LIMIT} bytes.')},
     'schedule': {'type': 'string', 'description': (
@@ -260,6 +298,7 @@ CRONJOB_PROPERTIES = {
         "asking the run to post anything.")},
     'preload_tools': {'type': 'array', 'maxItems': 16, 'items': {'type': 'string'},
                       'description': 'Optional exact host tool names to preload at each run. Hints grant no permission.'},
+    **CHECK_PROPERTIES,
 }
 _DURATION_UNITS = {'m': 60, 'min': 60, 'mins': 60, 'minute': 60, 'minutes': 60,
                    'h': 3600, 'hr': 3600, 'hrs': 3600, 'hour': 3600, 'hours': 3600,
@@ -445,8 +484,8 @@ def _refused(message):
 
 class CronjobToolExecutor:
     """Hermes's `cronjob_manage` on the host schedule store, through the same
-    run-bound content effects as `schedule.propose`, `schedule.list` and
-    `schedule.cancel`: the routine belongs to the run's owner, bot and
+    run-bound content effects as `schedule.propose`, `schedule.list`,
+    `schedule.cancel` and `schedule.check`: the routine belongs to the run's owner, bot and
     conversation from the grant, never to a model-supplied name."""
 
     def __init__(self, content):
@@ -469,12 +508,14 @@ class CronjobToolExecutor:
 
     def _run(self, grant, arguments):
         action = arguments.get('action')
-        if action in CRONJOB_OWNER_ACTIONS:
+        if action in CRONJOB_OWNER_ACTIONS or action == 'update' and set(arguments) - CRONJOB_UPDATE_FIELDS:
             return _refused(f"The platform does not take action '{action}'. Only the user can pause, resume or "
                             "edit a routine, on the Routines page, and the platform starts each run itself. To "
                             "change a routine, tell the user, or remove it and create a new one if they ask.")
-        allowed = set(CRONJOB_PROPERTIES) if action == 'create' else {'action', 'job_id'} if action == 'remove' else {'action'}
-        required = {'create': {'action', 'prompt', 'schedule'}, 'remove': {'action', 'job_id'}}.get(action, {'action'})
+        allowed = {'create': set(CRONJOB_PROPERTIES), 'update': CRONJOB_UPDATE_FIELDS,
+                   'remove': {'action', 'job_id'}}.get(action, {'action'})
+        required = {'create': {'action', 'prompt', 'schedule'}, 'update': {'action', 'job_id', 'check'},
+                    'remove': {'action', 'job_id'}}.get(action, {'action'})
         missing = sorted(required - set(arguments))
         foreign = sorted(set(arguments) - allowed)
         if action not in CRONJOB_ACTIONS or missing or foreign:
@@ -484,9 +525,18 @@ class CronjobToolExecutor:
                     'accepted': sorted(allowed), 'actions': list(CRONJOB_ACTIONS)}
         if action == 'list':
             return _fitting([self._job(item) for item in self.content(grant, 'schedule.list')], _jobs)
+        if action in ('update', 'remove') and not isinstance(arguments['job_id'], str):
+            return _refused('Give job_id as the text id from create or list.')
+        try:
+            check = _check(arguments)
+        except CronScheduleRefused as exc:
+            return _refused(str(exc))
+        if action == 'update':
+            result = self.content(grant, 'schedule.check', schedule=arguments['job_id'], check=check)
+            if isinstance(result, dict) and 'refused' in result:
+                return _refused(result['refused'])
+            return {'success': True, 'updated_job': self._job(result)}  # Only ``create`` answers with a new job_id.
         if action == 'remove':
-            if not isinstance(arguments['job_id'], str):
-                return _refused('Give job_id as the text id from create or list.')
             result = self.content(grant, 'schedule.cancel', schedule=arguments['job_id'])
             if isinstance(result, dict) and 'refused' in result:
                 return _refused(result['refused'])
@@ -504,6 +554,8 @@ class CronjobToolExecutor:
         for key in ('name', 'until', 'room', 'preload_tools'):
             if key in arguments:
                 spec[key] = arguments[key]
+        if check is not None:
+            spec['check'] = check
         result = self.content(grant, 'schedule.propose', spec=spec)
         if isinstance(result, dict) and 'refused' in result:
             return _refused(result['refused'])

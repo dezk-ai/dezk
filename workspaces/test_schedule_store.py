@@ -285,15 +285,15 @@ class ScheduleToolTests(unittest.TestCase):
         # ADR 0230 slice 8: a private turn's one tool takes Hermes's name and a narrowed schema, and
         # runs on the same run-bound content effects; the owner's actions are refused before any effect.
         from .schedule_tools import CronjobToolExecutor, cronjob_host_tools
-        table = cronjob_host_tools(CronjobToolExecutor(content))
-        self.assertEqual(set(table), {'cronjob_manage'})
+        table = {**table, **cronjob_host_tools(CronjobToolExecutor(content))}
+        self.assertEqual(set(table) - set(DECLARATIONS), {'cronjob_manage'})
         entry = table['cronjob_manage']
         self.assertEqual((entry['action_class'], entry['execution']), ('automation', 'guest-called'))
         parameters = entry['declaration']['function']['parameters']
         self.assertEqual((parameters['required'], parameters['properties']['action']['enum']),
-                         (['action'], ['create', 'list', 'remove']))
+                         (['action'], ['create', 'list', 'update', 'remove']))
         self.assertEqual(set(parameters['properties']), {'action', 'job_id', 'prompt', 'schedule', 'name', 'timezone',
-                                                         'until', 'room', 'preload_tools'})
+                                                         'until', 'room', 'preload_tools', 'check', 'check_max_hours'})
         # The room descriptions take the edition's words for a chat space (workspaces.model_wording).
         from .model_wording import wording
         for room in (parameters['properties']['room'], table_room):
@@ -332,8 +332,26 @@ class ScheduleToolTests(unittest.TestCase):
                          {'success': True, 'removed_job': {'job_id': 'schedule-1'}})
         self.assertEqual(calls[-2:], [(grant['run'], 'schedule.list', {}),
                                       (grant['run'], 'schedule.cancel', {'schedule': 'schedule-1'})])
+        # ADR 0042, amendment of 2026-12-28: the agent sets and removes the check, and changes nothing else.
+        cron(action='create', schedule='30m', prompt='p', check='new-messages', check_max_hours='48')
+        self.assertEqual(calls[-1][2]['spec'], {'every': 1800, 'prompt': 'p',
+                                                'check': {'kind': 'new-messages', 'max_seconds': 48 * 3600}})
+        self.assertEqual(cron(action='update', job_id='schedule-1', check='new-messages')['updated_job']['job_id'], 'schedule-1')
+        cron(action='update', job_id='schedule-1', check='none')
+        self.assertEqual(calls[-2:], [
+            (grant['run'], 'schedule.check', {'schedule': 'schedule-1', 'check': {'kind': 'new-messages'}}),
+            (grant['run'], 'schedule.check', {'schedule': 'schedule-1', 'check': None})])
+        table['schedule.propose']['execute'](grant, {}, {'name': 'schedule.propose', 'id': str(uuid4()), 'arguments': {
+            'every_seconds': 3600, 'prompt': 'p', 'check': 'new-messages', 'check_max_hours': 24}})
+        self.assertEqual(calls[-1][2]['spec'], {'every': 3600, 'prompt': 'p',
+                                                'check': {'kind': 'new-messages', 'max_seconds': 86400}})
         before = len(calls)
         for arguments, error in (
+                ({'action': 'update', 'job_id': 'schedule-1', 'prompt': 'q', 'check': 'none'}, 'Only the user can'),
+                ({'action': 'update', 'job_id': 'schedule-1'}, 'invalid-arguments'),
+                ({'action': 'create', 'schedule': '30m', 'prompt': 'p', 'check_max_hours': 24}, 'only with check'),
+                ({'action': 'create', 'schedule': '30m', 'prompt': 'p', 'check': 'new-messages', 'check_max_hours': 1.5},
+                 'whole number of hours'),
                 ({'action': 'pause', 'job_id': 'schedule-1'}, 'Only the user can pause, resume or edit'),
                 ({'action': 'run', 'job_id': 'schedule-1'}, 'Only the user can pause, resume or edit'),
                 ({'action': 'create', 'schedule': 'every 2h', 'prompt': 'p', 'deliver': 'origin'}, 'invalid-arguments'),
