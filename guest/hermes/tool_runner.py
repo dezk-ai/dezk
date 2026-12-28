@@ -330,6 +330,8 @@ class FrameDemultiplexer:
                     self.on_cancel(validate_tool_cancel(frame)['call_id'])
                 elif operation == TURN_CLOSE['operation']:
                     self.runs.put(validate_turn_close(frame))
+                    self.on_lost()
+                    self.answers.put(HostProtocolError('Turn closed.'))
                     return
                 else:
                     self.answers.put(frame)

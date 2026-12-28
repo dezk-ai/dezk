@@ -2068,3 +2068,16 @@ class GuestTurnDeadlineTests(IsolatedAsyncioTestCase):
                   mock.patch('workspaces.bot_turn_loop.TurnLoop.run', ok)):
                 self.assertEqual(await s.drive_turn({'cache_label': 'lbl', 'correction_limit': 1}),
                                  {'outcome': 'original', 'closed': True})
+
+        with self.subTest('frame_demux_turn_close_calls_on_lost_and_unblocks_answers'):
+            from guest.hermes.protocol import HostProtocolError
+            from guest.hermes.tool_runner import FrameDemultiplexer
+            lost = []
+            demux = FrameDemultiplexer(
+                SimpleNamespace(read=lambda **_kw: dict(TURN_CLOSE)),
+                lambda _cid: None, lambda: lost.append(True))
+            demux._pump()
+            self.assertEqual(lost, [True])
+            self.assertEqual(demux.next_run(), TURN_CLOSE)
+            with self.assertRaisesRegex(HostProtocolError, 'Turn closed.'):
+                demux.read()
