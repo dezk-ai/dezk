@@ -10,6 +10,7 @@ summary call on its brokered path and the content service stores the summary. A 
 feature, not a control; the summary is historical content and grants no tool, permission or approval.
 """
 import json
+import re
 
 from .model_protocol import MAX_CONTEXT_BYTES, MAX_CONTEXT_MESSAGES
 
@@ -160,7 +161,8 @@ KEEP_RECENT_MESSAGES = 8  # Hermes _MAX_TAIL_MESSAGE_FLOOR
 # A skill's text is the turn's instructions, not old output. In a live run a linkedin-watch turn on Opus lost its
 # skill to clearing after 5 of 25 pages and stopped. These results are never cleared.
 KEPT_TOOL_RESULTS = frozenset({'attached_skills.view', 'catalog_skills.view', 'skill_view',
-                               'attached_skills_view', 'catalog_skills_view'})
+                               'attached_skills_view', 'catalog_skills_view',
+                               'workspace_notes', 'project_context', 'todo_list'})
 # Clearing stops at this share of the threshold. It was half the threshold, so one pass removed most of a
 # turn's results at once: in a live run (2026-11-19) a ten-firm news tick lost its ten searches, searched again and hit the
 # 16-search turn limit (ADR 0259). The margin keeps a few rounds of new results before the next pass.
@@ -309,9 +311,45 @@ def cleared_tool_results(fixed, messages, *, context_tokens, percent):
 # refuses as too large, after compaction, keeps its tool calls but shortens their results until it fits: the older
 # results are cleared, then the newest is cut. In a live run a GitLab dashboard turn on a local model was refused at round 4 by
 # one 18 KB terminal result.
-CUT_TOOL_OUTPUT = ('\n[Output cut to fit the model\'s context window: the first {kept} of {size} characters are shown. '
-                   'Ask for a smaller part, such as fewer lines, if you need more.]')
+CUT_TOOL_OUTPUT = ('\n[Output cut to fit the model\'s context window: the first {head} and last {tail} of {size} '
+                   'characters are shown. Ask for a smaller part, such as fewer lines, if you need more.]\n')
 MIN_CUT_CHARACTERS = 500
+MIN_SUMMARY_CHARS = 500
+SUBSTANTIAL_SUMMARY_INPUT_CHARS = 40_000
+
+_LEADING_ANALYSIS_RE = re.compile(r'^(?:\s*<analysis>.*?</analysis>\s*)+', re.IGNORECASE | re.DOTALL)
+_LEADING_ANALYSIS_OPEN_RE = re.compile(r'^\s*<analysis>', re.IGNORECASE)
+_ANALYSIS_CLOSE_RE = re.compile(r'</analysis>', re.IGNORECASE)
+_SUMMARY_OPEN_RE = re.compile(r'<summary>', re.IGNORECASE)
+_LEADING_SUMMARY_OPEN_RE = re.compile(r'^\s*<summary>', re.IGNORECASE)
+_SUMMARY_CLOSE_RE = re.compile(r'</summary>', re.IGNORECASE)
+_CONTROL_TAG_RE = re.compile(r'<(/?(?:summary|analysis))>', re.IGNORECASE)
+
+
+def clean_compaction_summary(text: str) -> str:
+    """Strip leading <analysis> blocks, unwrap a leading <summary> block (keeping trailing text), and neutralize echoed control tags."""
+    if not isinstance(text, str):
+        return ''
+    cleaned = text
+    if _LEADING_ANALYSIS_OPEN_RE.match(cleaned):
+        if summary_open := _SUMMARY_OPEN_RE.search(cleaned):
+            closes = list(_ANALYSIS_CLOSE_RE.finditer(cleaned, 0, summary_open.start()))
+            if closes:
+                cleaned = cleaned[closes[-1].end():].lstrip()
+            else:
+                cleaned = _LEADING_ANALYSIS_RE.sub('', cleaned, count=1)
+        elif not _ANALYSIS_CLOSE_RE.search(cleaned):
+            return ''
+        else:
+            cleaned = _LEADING_ANALYSIS_RE.sub('', cleaned, count=1)
+    else:
+        cleaned = _LEADING_ANALYSIS_RE.sub('', cleaned, count=1)
+    if (open_match := _LEADING_SUMMARY_OPEN_RE.match(cleaned)) and (
+        closes := list(_SUMMARY_CLOSE_RE.finditer(cleaned, open_match.end()))
+    ):
+        inner, after = cleaned[open_match.end():closes[-1].start()], cleaned[closes[-1].end():]
+        cleaned = f'{inner.rstrip()}\n{after.lstrip()}' if after.strip() else inner
+    return _CONTROL_TAG_RE.sub('<\u200b\\1>', cleaned).strip()
 
 
 def _with_inner(content, inner):
@@ -322,26 +360,44 @@ def _with_inner(content, inner):
 
 
 def fitted_tool_results(messages, fits):
-    """The messages with tool results shortened until ``fits(messages)``, and the count changed. The older
-    results become CLEARED_TOOL_OUTPUT first (a skill read stays whole); then the newest result keeps the
-    longest head that fits, at least MIN_CUT_CHARACTERS, with CUT_TOOL_OUTPUT after it. The result depends only
-    on its input and ``fits``, so a replayed round builds the same context. When nothing is enough the caller's
-    own check still refuses the round."""
+    """The messages with tool results shortened until ``fits(messages)``, and the count changed. Older
+    web results condense first, then remaining non-kept older results clear largest-first (ties oldest-first),
+    checking ``fits`` after each step. If still too large, the newest result keeps a head+tail slice that fits,
+    at least MIN_CUT_CHARACTERS, with CUT_TOOL_OUTPUT between them. The result depends only on its input and
+    ``fits``, so a replayed round builds the same context."""
     fitted = list(messages)
     results = [index for index, message in enumerate(fitted)
                if message.get('role') == 'tool' and isinstance(message.get('content'), str)]
     if not results or fits(fitted):
         return fitted, 0
     count = 0
-    for index in results[:-1]:
-        message, content = fitted[index], fitted[index]['content']
-        if (message.get('name') in KEPT_TOOL_RESULTS or len(content) <= CLEAR_MIN_CHARACTERS
-                or _is_placeholder(content)):
-            continue
-        fitted[index] = {**message, 'content': CLEARED_TOOL_OUTPUT.format(name=message.get('name') or 'tool',
-                                                                          size=len(_unwrapped(content)))}
-        count += 1
-    if fits(fitted):
+    condensed = set()
+
+    def _apply(indices, condense):
+        nonlocal count
+        for index in indices:
+            message, content = fitted[index], fitted[index]['content']
+            name = message.get('name') or 'tool'
+            if name in KEPT_TOOL_RESULTS or len(content) <= CLEAR_MIN_CHARACTERS or _is_placeholder(content):
+                continue
+            web_placeholder = condensed_web_result(name, content) if condense else None
+            placeholder = web_placeholder or CLEARED_TOOL_OUTPUT.format(name=name, size=len(_unwrapped(content)))
+            if len(placeholder) < len(content):
+                fitted[index] = {**message, 'content': placeholder}
+                if web_placeholder and placeholder == web_placeholder:
+                    condensed.add(index)
+                count += 1
+                if fits(fitted):
+                    return True
+        return False
+
+    older = results[:-1]
+    web = [i for i in older if fitted[i].get('name') in WEB_TOOLS]
+    if _apply(web, True):
+        return fitted, count
+    rest = sorted((i for i in older if i not in condensed and fitted[i].get('name') not in KEPT_TOOL_RESULTS),
+                  key=lambda i: (-len(fitted[i]['content']), i))
+    if _apply(rest, False):
         return fitted, count
     newest = results[-1]
     message = fitted[newest]
@@ -350,8 +406,12 @@ def fitted_tool_results(messages, fits):
         return fitted, count
 
     def cut(kept):
-        return {**message, 'content': _with_inner(message['content'], inner[:kept] + CUT_TOOL_OUTPUT.format(
-            kept=kept, size=len(inner)))}
+        head = (kept + 1) // 2
+        tail = kept - head
+        tail_text = inner[-tail:] if tail > 0 else ''
+        return {**message, 'content': _with_inner(
+            message['content'],
+            inner[:head] + CUT_TOOL_OUTPUT.format(head=head, tail=tail, size=len(inner)) + tail_text)}
     low, high = MIN_CUT_CHARACTERS, len(inner) - 1
     while low < high:
         middle = (low + high + 1) // 2
@@ -405,7 +465,8 @@ def carried_tool_results(records):
     return [record for pair in reversed(kept) for record in pair]
 
 
-def plan(instructions, messages, *, context_tokens, percent, summary=False, force=False, tail_tokens=None):
+def plan(instructions, messages, *, context_tokens, percent, summary=False, force=False, tail_tokens=None,
+         tools=None):
     """The number of earlier turns to fold into the summary, or 0 for no compaction.
 
     ``messages`` is the prefix's history: an optional summary pair (``summary``), then whole earlier turns as
@@ -419,12 +480,21 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
     if turns < 2:
         return 0
     threshold = threshold_tokens(context_tokens, percent)
+    tool_tokens = estimate_tokens(tools) if tools else 0
+    payload = {'instructions': instructions, 'messages': messages, **({'tools': tools} if tools else {})}
     if not force and len(messages) <= MESSAGE_LIMIT and not over_threshold(
-            estimate_tokens({'instructions': instructions, 'messages': messages}), context_tokens, percent):
+            estimate_tokens(payload), context_tokens, percent):
         return 0
-    # At most half the threshold, so the compacted history is under it again. Hermes's 10K floor assumes
-    # a window of 64K or more; with the broker's window at 224 messages a small threshold no longer stops it.
-    budget = min(_bounded(TAIL_TOKENS, threshold * 0.2), threshold // 2) if tail_tokens is None else tail_tokens
+    # Skip non-forced, non-overflow compaction when tool schemas alone fill the threshold and the
+    # history is within MESSAGE_LIMIT, so every turn does not re-compact and fold down to one turn.
+    if not force and tail_tokens is None and len(messages) <= MESSAGE_LIMIT and tool_tokens >= threshold:
+        return 0
+    # Subtract tool schema overhead from the message threshold so older turns still fold down to
+    # the minimum tail (kept = 1) when tools leave little tail budget.
+    message_threshold = max(0, threshold - tool_tokens)
+    # At most half the threshold (net of tool schemas), so the compacted history is under it again. Hermes's 10K
+    # floor assumes a window of 64K or more; with the broker's window at 224 messages a small threshold no longer stops it.
+    budget = min(_bounded(TAIL_TOKENS, message_threshold * 0.2), message_threshold // 2) if tail_tokens is None else tail_tokens
     kept, used = 1, estimate_tokens(messages[-3:])
     while kept < turns:
         size = estimate_tokens(messages[-3 - 2 * kept:-1 - 2 * kept])
@@ -436,6 +506,7 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
 
 def turns_text(messages, limit=SUMMARY_INPUT_BYTES):
     """The folded turns as labelled text, newest kept when they pass the summary input bound."""
+    limit = max(0, limit)
     parts = [f"[{'USER' if item['role'] == 'user' else 'ASSISTANT'}]: {item['content']}" for item in messages]
     text, size = [], 0
     for part in reversed(parts):
@@ -498,8 +569,11 @@ def prompt(previous, messages, *, context_tokens, percent, focus=None, today=Non
         'keys, tokens, passwords, secrets, credentials, or connection strings in the summary; replace any that '
         'appear with [REDACTED].')
     # 2026-11-22: the turns take at most one byte for each token of the window, so the summary call itself fits a
-    # small window under the providers' estimate of two bytes a token (request_tokens).
-    turns = turns_text(messages, min(SUMMARY_INPUT_BYTES, context_tokens))
+    # single request. Subtract the previous summary size while keeping at least half the turn budget so folded turns
+    # are not dropped.
+    base_budget = min(SUMMARY_INPUT_BYTES, context_tokens)
+    input_budget = max(base_budget // 2, base_budget - len(previous.encode('utf-8'))) if previous else base_budget
+    turns = turns_text(messages, input_budget)
     if previous:
         text = f"""{preamble}
 
@@ -549,4 +623,7 @@ def summary_checked(text):
 
 def previous_summary(messages):
     """The summary text of a history that starts with a summary pair."""
-    return messages[0]['content'][len(MARKER) + 2:]
+    content = messages[0].get('content') if messages and isinstance(messages[0], dict) else None
+    if not isinstance(content, str) or not content.startswith(MARKER):
+        return ''
+    return content[len(MARKER) + 2:] if content.startswith(MARKER + '\n\n') else content[len(MARKER):].lstrip('\n')
