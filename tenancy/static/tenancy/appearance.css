@@ -4206,7 +4206,7 @@ body:not(.room-open) #panel > .panel-top > #expand-screen:hover:not(:disabled),
   animation: t-content-reveal 240ms ease-out both;
 }
 
-/* 7. Error state damped shake */
+/* 7. Damped shake for a refused sign-in or code. Other errors, and warnings that stay on a page, appear still. */
 @keyframes t-error-shake {
   0%, 100% { transform: translateX(0); }
   20% { transform: translateX(-6px); }
@@ -4214,8 +4214,7 @@ body:not(.room-open) #panel > .panel-top > #expand-screen:hover:not(:disabled),
   70% { transform: translateX(-3px); }
   88% { transform: translateX(1.5px); }
 }
-.error[role="alert"],
-.security-message.error[role="alert"] {
+.submit-refused {
   animation: t-error-shake 340ms var(--t-ease-smooth-out) both;
 }
 
@@ -6618,8 +6617,7 @@ html[data-theme="contrast"] #room-settings-modal :is(.room-settings-close, selec
   .usage-totals,
   .billing > section,
   #settings-security-tab .security-section,
-  .error[role="alert"],
-  .security-message.error[role="alert"],
+  .submit-refused,
   .setup-badge,
   .rail-tooltip:not([hidden]),
   .app .composer.promptbar .composer-wake[data-wake-hit="1"] { animation: none !important; }
