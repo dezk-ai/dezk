@@ -251,6 +251,9 @@ class OpenAITransport(RemoteLlamaTransport):
         # ``_active`` keeps a transport to one round at a time.
         self._secret = None
         self._active = False
+        # The server listed the model to this turn. Later rounds send no list request: the chat request
+        # itself has the key and the model checked.
+        self._listed = False
 
     def for_child(self):
         """An independent transport for a delegated child so concurrent siblings do not share
@@ -381,12 +384,15 @@ class OpenAITransport(RemoteLlamaTransport):
         return decoder
 
     async def preflight(self, session):
+        if self._listed:
+            return
         route = openai_relative_path(self.endpoint['base_url'], 'models')
         async with session.get(self.config['base_url'] + route, headers=self._headers(),
                                allow_redirects=False) as response:
             if response.status in (404, 405):
                 # OpenAI-compatible servers such as AWS Bedrock Runtime (/openai/v1) omit
                 # GET /models; the chat/completions request itself enforces auth and model ID.
+                self._listed = True
                 return
             if response.status != 200:
                 raise metadata_refusal(response.status)
@@ -401,6 +407,7 @@ class OpenAITransport(RemoteLlamaTransport):
             body = b''.join(chunks)
         if not listed_model(json.loads(body), self.profile.model):
             raise DiagnosticDenied('model-not-served')
+        self._listed = True
 
     async def events(self, payload, credential):
         if self._active:
