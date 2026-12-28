@@ -16,6 +16,7 @@ it (agent/codex_responses_adapter.py), and its stream is read into the same
 closed events. Its encrypted reasoning items stay in this worker for the turn.
 """
 import asyncio
+import hashlib
 import json
 from copy import deepcopy
 from dataclasses import replace
@@ -251,6 +252,7 @@ class OpenAITransport(RemoteLlamaTransport):
         # ``_active`` keeps a transport to one round at a time.
         self._secret = None
         self._active = False
+        self.cache_label = None
 
     def for_child(self):
         """An independent transport for a delegated child so concurrent siblings do not share
@@ -280,14 +282,16 @@ class OpenAITransport(RemoteLlamaTransport):
                 # chat_template_kwargs; the same level goes in both places.
                 wire['reasoning_effort'] = wire['chat_template_kwargs']['reasoning_effort']
         if getattr(self.profile, 'responses', False):
-            wire = self._responses_wire(wire, allow_x_search=allow_x_search)
+            wire = self._responses_wire(
+                wire, allow_x_search=allow_x_search, cache_label=getattr(self, 'cache_label', None)
+            )
         return wire
 
     def _path(self, payload):
         suffix = 'responses' if getattr(self.profile, 'responses', False) else 'chat/completions'
         return openai_relative_path(self.endpoint['base_url'], suffix)
 
-    def _responses_wire(self, wire, *, allow_x_search=False):
+    def _responses_wire(self, wire, *, allow_x_search=False, cache_label=None):
         """The Chat Completions wire as Responses API input items, as
         Hermes's _chat_messages_to_responses_input converts them: no item ids and
         store false, each kept reasoning group before the response it came from."""
@@ -333,6 +337,8 @@ class OpenAITransport(RemoteLlamaTransport):
             result['reasoning'] = {'effort': effort}
             if effort != 'none':
                 result['include'] = ['reasoning.encrypted_content']
+        if isinstance(cache_label, str) and cache_label:
+            result['prompt_cache_key'] = hashlib.sha256(cache_label.encode('utf-8')).hexdigest()[:32]
         return result
 
     @staticmethod

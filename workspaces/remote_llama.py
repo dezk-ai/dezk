@@ -280,7 +280,7 @@ REQUEST_FIELDS = frozenset({
     'model', 'messages', 'tools', 'tool_choice', 'stream', 'stream_options', 'max_tokens',
     'max_completion_tokens', 'max_output_tokens', 'temperature', 'top_p', 'parallel_tool_calls',
     'top_k', 'min_p', 'presence_penalty', 'chat_template_kwargs', 'reasoning_effort', 'stop',
-    'instructions', 'input', 'store', 'reasoning', 'include',
+    'instructions', 'input', 'store', 'reasoning', 'include', 'prompt_cache_key',
 })
 ERROR_BODY_LIMIT = 4096
 
@@ -724,10 +724,14 @@ def remote_llama_configuration(value, context_tokens=None):
     return dict(value)
 
 
+PREFLIGHT_TTL_SECONDS = 60.0
+
+
 class RemoteLlamaTransport:
     retry_pre_send_connect_timeout = True
     # The observer of this transport's provider streams (local_model.StreamObserver), or None.
     stream_observer = None
+    preflight_ttl_seconds = PREFLIGHT_TTL_SECONDS
 
     def __init__(self, config, *, sock_read_timeout=60, text_batch_seconds=TEXT_BATCH_SECONDS, profile=None):
         if type(sock_read_timeout) not in (int, float) or not 1 <= sock_read_timeout <= 300:
@@ -741,8 +745,27 @@ class RemoteLlamaTransport:
         self.sock_read_timeout = sock_read_timeout
         self.text_batch_seconds = text_batch_seconds
         self._readers = set()
+        self._connector = None
+        self._preflight_ok = None
         self._last_stream_end = None
         self.timings = []
+
+    def _ensure_connector(self):
+        if self._connector is None or self._connector.closed:
+            self._connector = aiohttp.TCPConnector(use_dns_cache=False)
+        return self._connector
+
+    def _preflight_cache_key(self):
+        auth_digest = hashlib.sha256((self._headers().get('Authorization') or '').encode('utf-8')).hexdigest()
+        return (self.config['base_url'], self.config['model_path'], self.config['build'],
+                self.config['context_tokens'], auth_digest)
+
+    def _preflight_is_fresh(self, key):
+        cached = self._preflight_ok
+        ttl = self.preflight_ttl_seconds
+        return (cached is not None and cached[0] == key
+                and type(ttl) in (int, float) and ttl > 0
+                and 0 <= time.monotonic() - cached[1] < ttl)
 
     def for_child(self):
         """An independent transport for a delegated child so concurrent siblings keep separate
@@ -803,13 +826,19 @@ class RemoteLlamaTransport:
             raise ProviderDenied('Remote transport accepts no provider credential.')
         _validate_transport_payload(payload, self.profile)
         timeout = aiohttp.ClientTimeout(total=600, connect=5, sock_read=self.sock_read_timeout)
-        async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as session:
-            try:
-                self._mark('preflight_started')
-                await self.preflight(session)
-                self._mark('preflight_completed')
-            except Exception as exc:
-                raise model_preflight_denied(exc) from exc
+        cache_key = self._preflight_cache_key()
+        if not self._preflight_is_fresh(cache_key):
+            connector = self._ensure_connector()
+            async with aiohttp.ClientSession(timeout=timeout, trust_env=False,
+                                             connector=connector, connector_owner=False) as session:
+                try:
+                    self._mark('preflight_started')
+                    await self.preflight(session)
+                    self._preflight_ok = (cache_key, time.monotonic())
+                    self._mark('preflight_completed')
+                except Exception as exc:
+                    self._preflight_ok = None
+                    raise model_preflight_denied(exc) from exc
         queue = asyncio.Queue()
         if self.stream_observer is not None:
             self.stream_observer.stream_started()
@@ -858,9 +887,19 @@ class RemoteLlamaTransport:
     async def _read(self, payload, timeout, queue):
         timing = getattr(self, 'call_timing', None)
         refused = None
+        reused = False
         began, headers_at, received = time.monotonic(), None, 0
+        trace = aiohttp.TraceConfig()
+
+        async def on_reuse(_session, _context, _params):
+            nonlocal reused
+            reused = True
+
+        trace.on_connection_reuseconn.append(on_reuse)
         try:
-            async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as session:
+            connector = self._ensure_connector()
+            async with aiohttp.ClientSession(timeout=timeout, trust_env=False, connector=connector,
+                                             connector_owner=False, trace_configs=[trace]) as session:
                 request_scope = hashlib.sha256(json.dumps(
                     payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
                 wire = self._wire(payload)
@@ -913,8 +952,7 @@ class RemoteLlamaTransport:
             if timing is not None:
                 timing.failed()
             if isinstance(exc, aiohttp.ClientError):
-                # Each request opens its own session, so its socket is never a reused one.
-                exc.stream_break = stream_break(exc, reused=False, began=began, previous_end=self._last_stream_end,
+                exc.stream_break = stream_break(exc, reused=reused, began=began, previous_end=self._last_stream_end,
                                                 headers_at=headers_at, received=received, model=self.profile.model)
             if refused is None:
                 await queue.put(exc)
@@ -935,6 +973,9 @@ class RemoteLlamaTransport:
                 task.cancel()
             from .async_host_gate import _drain
             _, cancellation = await _drain(asyncio.gather(*pending, return_exceptions=True))
+        if self._connector is not None:
+            await self._connector.close()
+            self._connector = None
         for child in list(getattr(self, '_child_transports', ())):
             stop = getattr(child, 'stop_readers', None)
             if callable(stop):
@@ -950,6 +991,9 @@ class RemoteLlamaTransport:
         if pending:
             await asyncio.wait(pending, timeout=timeout)
         settled = not any(task for task in self._readers if not task.done())
+        if settled and self._connector is not None:
+            await self._connector.close()
+            self._connector = None
         for child in list(getattr(self, '_child_transports', ())):
             child_settle = getattr(child, 'settle', None)
             if callable(child_settle):

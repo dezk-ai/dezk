@@ -549,7 +549,11 @@ class OllamaDecoder:
                     raise ProviderDenied('Model terminal usage unavailable.')
                 self.terminal = True
                 kind = 'response.completed' if value['done_reason'] == 'stop' else 'response.incomplete'
-                events.append(self.event(kind, response={'usage': usage}))
+                response = {'usage': usage}
+                cached = value.get('prompt_eval_cached_count')
+                if type(cached) is int and 0 <= cached <= usage['input_tokens']:
+                    response['cache'] = {'read': cached, 'write': 0}
+                events.append(self.event(kind, response=response))
         if len(self.buffer) > FRAME_LIMIT:
             raise ProviderDenied('Model frame limit exceeded.')
         if self.batch.due():
@@ -591,6 +595,7 @@ class OllamaTransport:
     model, the context and the gate, and provides `preflight` and `_validate`.
     Nothing else is ever addressed."""
 
+    retry_pre_send_connect_timeout = True
     # The observer of this transport's provider streams (:class:`StreamObserver`), or None.
     stream_observer = None
 
@@ -736,7 +741,16 @@ class OllamaTransport:
                 if timing is not None:
                     timing.request_started()
                 async with session.post(self.base_url + '/api/chat', json=self._wire(payload), allow_redirects=False) as response:
-                    if response.status != 200 or response.content_type != 'application/x-ndjson':
+                    if response.status != 200:
+                        from .denials import response_retry_after
+                        from .remote_llama import ModelStreamSelectionDenied
+                        category = ('rate-limit' if response.status == 429
+                                    else 'provider-error-other' if 500 <= response.status <= 599
+                                    else 'unclassified')
+                        raise ModelStreamSelectionDenied(
+                            response.status, category, retry_after=response_retry_after(response),
+                        )
+                    if response.content_type != 'application/x-ndjson':
                         raise ProviderDenied('Local model did not return the selected stream.')
                     request_scope = hashlib.sha256(json.dumps(
                         payload, sort_keys=True, separators=(',', ':'),

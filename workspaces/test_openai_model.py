@@ -76,6 +76,8 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         self.release.set()
+        if hasattr(self, 'transport'):
+            await self.transport.settle(timeout=5)
         await self.runner.cleanup()
 
     async def events(self, transport=None, credential=None):
@@ -116,10 +118,13 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         profile = OpenAIProfile(endpoint)
         transport = OpenAITransport(endpoint, profile)
         payload, _, _ = profile.request(self.context)
-        self.assertTrue([e async for e in transport.events(payload, None)])
-        self.assertIsNone(self.seen[-1][1])
-        with self.assertRaises(ProviderDenied):
-            await anext(transport.events(payload, self.credential))
+        try:
+            self.assertTrue([e async for e in transport.events(payload, None)])
+            self.assertIsNone(self.seen[-1][1])
+            with self.assertRaises(ProviderDenied):
+                await anext(transport.events(payload, self.credential))
+        finally:
+            await transport.settle(timeout=5)
         # Servers such as AWS Bedrock Runtime (/openai/v1) omit GET /models (404)
         # and validate auth on POST /chat/completions.
         self.status = 404
@@ -140,8 +145,12 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         self.models = {'data': [{'id': ENDPOINT['model'], 'pad': 'x' * 80_000}]}
         self.assertEqual((await self.events())[-1]['type'], 'response.completed')
         self.models = {'data': [{'id': ENDPOINT['model'], 'pad': 'x' * (2 * 1024 * 1024)}]}
-        with self.assertRaises(ProviderDenied):
-            await self.events()
+        fresh = OpenAITransport(self.endpoint, self.profile)
+        try:
+            with self.assertRaises(ProviderDenied):
+                await self.events(transport=fresh)
+        finally:
+            await fresh.settle(timeout=5)
 
     async def test_fragmented_tool_calls_feed_a_followup_round(self):
         self.context['tools'] = [TOOL]
@@ -200,7 +209,7 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         found = caught.exception.stream_break
         # The transport's first stream has no earlier one to be idle after.
         self.assertEqual({key: found[key] for key in ('error', 'reused', 'bytes', 'model', 'idle_seconds')},
-                         {'error': 'ClientPayloadError<TransferEncodingError', 'reused': False, 'bytes': 20,
+                         {'error': 'ClientPayloadError<TransferEncodingError', 'reused': True, 'bytes': 20,
                           'model': self.profile.model, 'idle_seconds': None})
         self.assertGreaterEqual(found['stream_seconds'], 0)
         self.cut = False
