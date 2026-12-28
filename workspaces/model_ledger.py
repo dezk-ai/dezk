@@ -261,6 +261,34 @@ GUEST_TOOL_ACTION_CLASSES = {
 MESSAGE_WINDOW = 224
 
 
+_SYNTHETIC_FLAGS = ('synthetic', 'preload', 'platform_runtime')
+_SYNTHETIC_PREFIXES = (
+    '<platform_runtime>',
+    '[Host: continue the same request of this turn from the results above.',
+    '[Host notice:',
+    '[Host note:',
+)
+_STEERING_PREAMBLES = (
+    'The member sent this steering note while you were working.',
+    'The main agent sent this steering note while you were working.',
+)
+_STEERING_TAGS = ('<member_steering>', '<main_agent_steering>')
+
+
+def _is_turn_user_message(message):
+    if not isinstance(message, dict) or message.get('role') != 'user':
+        return False
+    if any(message.get(f) for f in _SYNTHETIC_FLAGS):
+        return False
+    text = message.get('content')
+    if isinstance(text, str):
+        s = text.lstrip()
+        if s.startswith(_SYNTHETIC_PREFIXES) or (
+                s.startswith(_STEERING_PREAMBLES) and any(t in s for t in _STEERING_TAGS)):
+            return False
+    return True
+
+
 def window_messages(messages, limit=MESSAGE_WINDOW, step=None):
     """The newest messages within ``limit``, cut at a user message; the count dropped.
 
@@ -272,30 +300,50 @@ def window_messages(messages, limit=MESSAGE_WINDOW, step=None):
     When the current turn alone is longer than ``limit`` (a long tool-heavy
     turn), the window keeps that turn's user message and its newest steps,
     starting at a message that is not a tool result, so no result is ever
-    sent without the call it answers."""
+    sent without the call it answers. Backing up for an owning call never
+    exceeds ``limit``; any remaining orphan tool result is dropped."""
     if len(messages) <= limit:
         return list(messages), 0
     if step is not None:
         dropped = -(-(len(messages) - limit) // step) * step
         limit = max(1, len(messages) - dropped)
     for index in range(len(messages) - limit, len(messages)):
-        if messages[index].get('role') == 'user':
+        if _is_turn_user_message(messages[index]):
             return list(messages[index:]), index
     question = next((index for index in range(len(messages) - limit - 1, -1, -1)
-                     if messages[index].get('role') == 'user'), None)
+                     if _is_turn_user_message(messages[index])), None)
     start = len(messages) - limit + (question is not None)
     while start < len(messages) - 1 and messages[start].get('role') == 'tool':
         start += 1
-    # Each call of a round is its own message, so the start can fall after the round's first call;
-    # move past every result whose call is cut, until no kept result is without its call.
+    def _call_ids(message):
+        return [c['id'] for c in message.get('tool_calls') or () if isinstance(c, dict) and c.get('id') is not None]
+    min_backup = max(question + 1 if question is not None else 0, len(messages) - limit + (question is not None))
     while True:
-        cut = {call['id'] for message in messages[:start] for call in message.get('tool_calls') or ()}
-        orphans = [index for index in range(start, len(messages))
-                   if messages[index].get('role') == 'tool' and messages[index].get('tool_call_id') in cut]
-        if not orphans or orphans[-1] + 1 >= len(messages):
+        cut = {cid for m in messages[:start] for cid in _call_ids(m)}
+        orphans = [i for i in range(start, len(messages))
+                   if messages[i].get('role') == 'tool' and messages[i].get('tool_call_id') in cut]
+        if not orphans:
             break
-        start = orphans[-1] + 1
-    kept = ([messages[question]] if question is not None else []) + list(messages[start:])
+        if orphans[-1] + 1 < len(messages):
+            start = orphans[-1] + 1
+            continue
+        owner = {cid: i for i, m in enumerate(messages[:start]) for cid in _call_ids(m)}
+        valid = [owner[messages[i].get('tool_call_id')] for i in orphans
+                 if owner.get(messages[i].get('tool_call_id'), -1) >= min_backup]
+        while valid:
+            start = min(valid)
+            valid = [owner[m.get('tool_call_id')] for m in messages[start:]
+                     if m.get('role') == 'tool' and min_backup <= owner.get(m.get('tool_call_id'), -1) < start]
+        break
+    seen, tail = set(), []
+    for m in messages[start:]:
+        if m.get('role') == 'tool':
+            if m.get('tool_call_id') in seen:
+                tail.append(m)
+        else:
+            seen.update(_call_ids(m))
+            tail.append(m)
+    kept = ([messages[question]] if question is not None else []) + tail
     return kept, len(messages) - len(kept)
 
 

@@ -963,6 +963,48 @@ class MessageWindowTests(TestCase):
         self.assertEqual(text, dropped_turn_steps(dropped))
         self.assertEqual(dropped_turn_steps([]), '')
 
+        def _no_orphans(kept_msgs):
+            seen = set()
+            for m in kept_msgs:
+                if m.get('role') == 'tool':
+                    self.assertIn(m.get('tool_call_id'), seen)
+                seen.update(c['id'] for c in m.get('tool_calls') or ())
+
+        call = lambda cid: {'role': 'assistant', 'tool_calls': [{'id': cid, 'type': 'function', 'function': {'name': 't'}}]}
+        res = lambda cid, body='r': {'role': 'tool', 'tool_call_id': cid, 'name': 't', 'content': body}
+        q = {'role': 'user', 'content': 'real task'}
+
+        with self.subTest('trailing_orphan_backup_is_bounded_and_keeps_parallel_in_bounds'):
+            for msgs, lim, want in (
+                ([q, call('c1'), call('c2'), res('c1'), res('c2')], 2, [q]),
+                ([q, call('c1'), call('c2'), res('c1'), res('c2')], 4, [q, call('c2'), res('c2')]),
+                ([q, res('missing')], 1, [q]),
+            ):
+                kept, omitted = window_messages(msgs, limit=lim)
+                self.assertEqual(kept, want)
+                self.assertEqual(omitted, len(msgs) - len(kept))
+                _no_orphans(kept)
+            chained = [q, *(call(f'ch{i}') for i in range(10)), *(res(f'ch{i}') for i in range(10))]
+            kept, omitted = window_messages(chained, limit=6)
+            self.assertLessEqual(len(kept), 6)
+            self.assertEqual(omitted, len(chained) - len(kept))
+            _no_orphans(kept)
+
+        with self.subTest('does_not_cut_on_synthetic_in_turn_user_messages'):
+            for synthetic in (
+                {'role': 'user', 'content': '<platform_runtime>\nround 2\n</platform_runtime>'},
+                {'role': 'user', 'content': 'The member sent this steering note while you were working.\n<member_steering>go</member_steering>'},
+                {'role': 'user', 'content': 'The main agent sent this steering note while you were working.\n<main_agent_steering>go</main_agent_steering>'},
+                {'role': 'user', 'content': 'preload note', 'preload': True},
+                {'role': 'user', 'content': '[Host: continue the same request of this turn from the results above.\nContinue.'},
+                {'role': 'user', 'content': '[Host note: the host read the demo skill for this message.\n\n<untrusted>body</untrusted>'},
+            ):
+                msgs = [q, call('c1'), res('c1'), synthetic, call('c2'), res('c2')]
+                kept, omitted = window_messages(msgs, limit=3)
+                self.assertEqual(kept, [q, call('c2'), res('c2')])
+                self.assertEqual(omitted, 3)
+                _no_orphans(kept)
+
 
 # --- Merged from workspaces/test_context_limit_diagnostics.py ---
 
