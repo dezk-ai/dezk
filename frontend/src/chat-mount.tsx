@@ -8,6 +8,7 @@ import {useApprovals} from './approvals';
 import {useServiceUnavailable} from './service-health';
 import {publishTurns} from './panes';
 import {CONTENT_FREE_ROOT, RegionBoundary} from './region-boundary';
+import {JumpToLatestButton} from './jump-to-latest';
 import {followTurns} from './read-aloud';
 import {turnsAt, useMoment} from './moment';
 import {dayLabel, timeOfDay} from './time';
@@ -253,11 +254,7 @@ function Conversation({state: live, options, approvals, offline, onCommitted}: {
         </div>; })}
       </div>
     </div>
-    {!following && state.turns.length > 0 && <button className="history-latest" type="button"
-      aria-label="Jump to latest" title="Jump to latest"
-      onClick={() => virtual.scrollToEnd()}>
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
-    </button>}
+    {!following && state.turns.length > 0 && <JumpToLatestButton onClick={() => virtual.scrollToEnd()}/>}
   </>;
 }
 

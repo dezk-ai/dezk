@@ -343,10 +343,24 @@ test('room posts show a 24-hour time column, "you", the bots asked, and day divi
       created: 1_800_000_090, reply_to: 'q1', turn: 't1'},
     {id: 'q2', sequence: 2, author_kind: 'member', author: 's-alice', author_name: 'Alice Admin', text: 'Thanks.', created: now}];
   value.pending = [{turn: 't2', bot_name: 'Research', post: 'q1', state: 'running'}];
-  await start(page, {data});
-  await page.route('https://app.test/chat/api/room_stream', route => route.fulfill({contentType: 'text/event-stream',
-    body: `data: ${JSON.stringify(value)}\n\n`}));
+  const add = (count: number) => { for (let i = 0; i < count; i++) { const sequence = value.posts.at(-1).sequence + 1;
+    value.posts.push({id: 'n' + sequence, sequence, author_kind: 'member', author: 's-bob', author_name: 'Bob Builder', text: `Note ${sequence}`, created: now}); } };
+  await start(page, {data, chat: (action, body) => {
+    if (action !== 'room_post') return undefined;
+    add(1); Object.assign(value.posts.at(-1), {author: 's-alice', author_name: 'Alice Admin', text: body.text});
+    return {json: value.posts.at(-1)};
+  }});
+  // One stream that stays open, so that a change arrives at once.
+  await page.evaluate(() => {
+    const w = window as any, real = window.fetch, encoder = new TextEncoder();
+    w.fetch = (url: string, init: any) => !String(url).endsWith('/room_stream') ? real(url, init)
+      : Promise.resolve(new Response(new ReadableStream({start(controller) {
+        w.pushRoom = (thread: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(thread)}\n\n`)); w.roomOpen = true; }})));
+  });
+  const push = () => page.evaluate(thread => (window as any).pushRoom(thread), value);
   await openRoom(page);
+  await page.waitForFunction(() => (window as any).roomOpen);
+  await push();
   const history = page.locator('#room-history');
   // The fixture member's zone is Europe/London: 1 800 000 000 is 08:00 on Friday 15 January 2027.
   const question = history.locator('.room-post.columned', {hasText: 'Compare the caps.'});
@@ -365,6 +379,32 @@ test('room posts show a 24-hour time column, "you", the bots asked, and day divi
   await expect(history.locator('.room-answers .room-post.bot .room-author time')).toHaveText('08:01');
   const [when, body] = await Promise.all([question.locator('.room-when').boundingBox(), question.locator('.room-post-body').boundingBox()]);
   expect(body!.x).toBeGreaterThan(when!.x + when!.width);
+
+  // A reader at the end follows new posts. One read holds at most 200 posts, so the count of a busy room stays the same.
+  const latest = page.getByRole('button', {name: 'Jump to latest'});
+  // The browser tells the page of a scroll on the next frame.
+  const scrollUp = () => history.evaluate(element => new Promise<void>(done => {
+    element.addEventListener('scroll', () => done(), {once: true}); element.scrollTop = 200; }));
+  add(40); await push();
+  await expect(history.getByText('Note 42', {exact: true})).toBeInViewport();
+  value.posts.splice(0, 20); add(20); await push();
+  await expect(history.getByText('Note 62', {exact: true})).toBeInViewport();
+  await expect(latest).toHaveCount(0);
+  // A reader of older posts gets the Jump to latest button immediately and stays in place when a new post arrives.
+  await scrollUp();
+  await expect(latest).toBeVisible();
+  add(1); await push();
+  await expect(latest).toBeVisible();
+  expect(await history.evaluate(element => element.scrollTop)).toBe(200);
+  await latest.click();
+  await expect(history.getByText('Note 63', {exact: true})).toBeInViewport();
+  await expect(latest).toHaveCount(0);
+  // The member's own post takes them to the end.
+  await scrollUp();
+  await page.locator('#room-text').fill('My own post');
+  await page.locator('#room-text').press('Enter');
+  await expect(history.getByText('My own post', {exact: true})).toBeInViewport();
+  await expect(latest).toHaveCount(0);
 });
 
 test('a member adds their own bot in one step and asks for a colleague\'s bot with a request', async ({page}) => {

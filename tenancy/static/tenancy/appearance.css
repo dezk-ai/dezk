@@ -3027,6 +3027,8 @@ button.history-latest {
 button.history-latest::before { content: none !important; display: none !important; }
 button.history-latest:hover { background: var(--surface-hover) !important; color: var(--text) !important; filter: none; }
 button.history-latest:active { transform: translateX(-50%) scale(0.94); }
+/* Anchors the Jump to latest button over the end of the room thread without taking layout height. */
+.room-latest { position: relative; flex: none; height: 0; z-index: 2; }
 /* Radial context meter (beui.dev/components/agents/context-meter) */
 button.status-pill.context-meter {
   display: inline-flex; align-items: center; gap: 6px;
