@@ -1023,8 +1023,8 @@ class ContextLimitDiagnosticsTests(TestCase):
                 ('workspace', {'ws_err': ProviderDenied('no'), 'turn': img('a')}, 1),
             ):
                 seen = []
-                def req(ctx, *, allow_tools=True, **opts):
-                    seen.append((allow_tools, sum(len(m.get('images', ())) for m in ctx['messages'])))
+                def req(ctx, *, allow_tools=True, _seen=seen, **opts):
+                    _seen.append((allow_tools, sum(len(m.get('images', ())) for m in ctx['messages'])))
                     return {}, 10, 10
                 rnd = _round(_ProbeBroker(SimpleNamespace(endpoint={'context_tokens': 100}, request=req), **kw),
                              [{'role': 'user', 'content': 'hi'}], 1, 8)
