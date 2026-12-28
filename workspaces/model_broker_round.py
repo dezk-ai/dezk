@@ -85,7 +85,7 @@ class _RespondV2Round:
         self.held_turn = self.hold_final = False
         self.connect_retry_used = self.stream_retry_used = self.timeout_retry_used = False
         self.server_retries = 0
-        self.last_content_at = None
+        self.last_content_at = self.progress_seen = None
         self._round_start_answer_bytes = 0
         self._round_start_decoded_text_bytes = 0
 
@@ -1016,6 +1016,14 @@ class _RespondV2Round:
         self.last_content_at = broker.monotonic()
         del secret
 
+    def _note_stream_progress(self):
+        # Thinking text and the pieces of a tool call stay in the decoder, which gives no event for them. The
+        # transport's count (local_model.StreamProgress) shows that the model works, so no event is stored for it.
+        progress = getattr(self.broker.transport, 'stream_progress', None)
+        if progress is not None and progress.count and (progress, progress.count) != self.progress_seen:
+            self.progress_seen = (progress, progress.count)
+            self.last_content_at = self.broker.monotonic()
+
     async def _poll_stream_event(self):
         mb = _mb()
         broker = self.broker
@@ -1036,6 +1044,7 @@ class _RespondV2Round:
                 if self.canceled is not None and self.canceled.is_set():
                     self.outcome = 'canceled'
                     raise mb.ProviderDenied('Local model cancellation.')
+                self._note_stream_progress()
                 if not self.pending.done() and broker.monotonic() - self.last_content_at > idle_limit:
                     self.pending.cancel()
                     try:
@@ -1134,7 +1143,9 @@ class _RespondV2Round:
                 and (self.canceled is None or not self.canceled.is_set())):
             # No event arrived before the read timed out, so no text was stored
             # and no tool ran. Retry once on remote HTTP transports under the same
-            # durable round; a second timeout keeps outcome unknown.
+            # durable round; a second timeout keeps outcome unknown. A model that
+            # thought or wrote part of a call before it fell silent also gets this
+            # retry: both stayed in the decoder, so there is no effect to repeat.
             self.timeout_retry_used = True
             broker.provider_retries.append({
                 'round': self.round_number, 'provider_timeout': 'pre-output'})
