@@ -43,7 +43,7 @@ DELEGATED_TASK_GUIDANCE = (
 # ADR 0316 section 3: a background job's own turn. Its answer is the summary that the agent reads later.
 BACKGROUND_TASK_GUIDANCE = (
     '\n\nBackground job: the main agent gave you the user message as one task to do in the background. You see no '
-    'conversation history, and you cannot ask the user a question. Work only on this task, with the tools you have. '
+    'conversation history, and the user is not here. Work only on this task, with the tools you have. '
     'When you finish, answer with a short summary of what you did and found, with the exact paths, identifiers and '
     'results that the main agent needs. Your answer goes to the main agent later, not to the user.')
 # ADR 0316 amendment of 2026-12-22: a member's own turn that can start a background job decides this first. The

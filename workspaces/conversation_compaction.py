@@ -162,7 +162,9 @@ KEEP_RECENT_MESSAGES = 8  # Hermes _MAX_TAIL_MESSAGE_FLOOR
 # skill to clearing after 5 of 25 pages and stopped. These results are never cleared.
 KEPT_TOOL_RESULTS = frozenset({'attached_skills.view', 'catalog_skills.view', 'skill_view',
                                'attached_skills_view', 'catalog_skills_view',
-                               'workspace_notes', 'project_context', 'todo_list'})
+                               'workspace_notes', 'project_context', 'todo_list',
+                               # A member's answer to a question of background work (ADR 0316).
+                               'clarify'})
 # Clearing stops at this share of the threshold. It was half the threshold, so one pass removed most of a
 # turn's results at once: in a live run (2026-11-19) a ten-firm news tick lost its ten searches, searched again and hit the
 # 16-search turn limit (ADR 0259). The margin keeps a few rounds of new results before the next pass.

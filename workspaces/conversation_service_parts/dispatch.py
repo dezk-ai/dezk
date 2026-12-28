@@ -54,6 +54,8 @@ class DispatchMixin:
         # ADR 0316 section 3: the background jobs of the conversation's agent, and the member's stop of one.
         'jobs': (frozenset({'action', 'cookie', 'conversation'}),),
         'job_stop': (frozenset({'action', 'cookie', 'conversation', 'job'}),),
+        # ADR 0316 amendment of 2026-12-28: the member's answer to the question of a background turn.
+        'question_answer': (frozenset({'action', 'cookie', 'conversation', 'turn', 'question', 'text'}),),
         # ADR 0316 section 8: the agent's goal, and the member's decision on it.
         'goal': (frozenset({'action', 'cookie', 'conversation'}),),
         'goal_decide': (frozenset({'action', 'cookie', 'conversation', 'goal', 'decision'}),
@@ -187,7 +189,7 @@ class DispatchMixin:
     _ACTIVE_CONVERSATION_ACTIONS = frozenset({
         'submit', 'cancel', 'steer', 'feedback', 'rename', 'history', 'history_page',
         'shown_file', 'shown_versions', 'conversation_files', 'learn_draft', 'learn_draft_close',
-        'jobs', 'job_stop', 'goal', 'goal_decide',
+        'jobs', 'job_stop', 'question_answer', 'goal', 'goal_decide',
     })
 
     _STORE_ACTION_HANDLERS = MappingProxyType({
@@ -199,6 +201,7 @@ class DispatchMixin:
         'feedback': '_handle_store_feedback',
         'jobs': '_handle_store_jobs',
         'job_stop': '_handle_store_job_stop',
+        'question_answer': '_handle_store_question_answer',
         'goal': '_handle_store_goal',
         'goal_decide': '_handle_store_goal_decide',
         'rename': '_handle_store_rename',

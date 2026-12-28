@@ -9,6 +9,7 @@ import math
 import re
 import sys
 
+from . import background_questions
 from .denials import PROVIDER_WAIT_CODES, ProviderTransportTimeout, connection_failure
 
 STREAM_IDLE_TIMEOUT_SECONDS = 180
@@ -414,7 +415,9 @@ class _RespondV2Round:
                 'the requested work before marking it completed. Open items last to the next turn of '
                 'this conversation; clear the list when the work is done or no longer wanted. '
                 'Reserve rounds for actual work and the final answer.')
-        if any(tool['function']['name'] == 'clarify' for tool in declared):
+        if any(tool['function']['name'] == 'clarify' for tool in declared) and broker.asks_member():
+            instructions += background_questions.GUIDANCE
+        elif any(tool['function']['name'] == 'clarify' for tool in declared):
             instructions += (
                 '\n\nWhen missing information prevents the requested work, or whenever you ask '
                 'the user to choose among options (including A/B or Yes/No confirmations) or '
@@ -1550,7 +1553,8 @@ class _RespondV2Round:
                 routing_correction = mb.CLARIFY_ALONE_REFUSAL
             else:
                 try:
-                    questions = mb.normalize_clarification(call['arguments'])
+                    questions = (background_questions.called(call['arguments']) if broker.asks_member()
+                                 else mb.normalize_clarification(call['arguments']))
                     self._pending_clarification = (
                         call, reviewed_call, host_event, questions, mb.render_clarification(questions))
                     return
@@ -1644,8 +1648,11 @@ class _RespondV2Round:
                 await self.deliver(result_event)
                 broker.check(self.channel, self.grant)
         if self._pending_clarification is not None:
-            _, _, _, self.clarification_questions, self.clarification = self._pending_clarification
-            self._pending_clarification = None
+            asked, self._pending_clarification = self._pending_clarification, None
+            if self.outcome == 'completed' and broker.asks_member():
+                await self._ask_member(*asked[:4])
+            else:
+                self.clarification_questions, self.clarification = asked[3:]
         if self.clarification is not None and self.outcome == 'completed':
             for text in broker._text_parts(self.clarification):
                 text, self.separator = self.separator + text, ''
@@ -1694,6 +1701,23 @@ class _RespondV2Round:
             # closed, instead of ending with an empty answer, as Hermes retries an empty summary once.
             self.outcome = 'continuation_required'
             self.terminal_diagnostic = mb.FINAL_TOOL_CALL_RETRY
+
+    async def _ask_member(self, call, reviewed_call, host_event, questions):
+        """ADR 0316 amendment of 2026-12-28: background work asks its member a question. The call is recorded with no
+        result, the content service keeps the question, and the turn waits in the queue as for its model provider. The
+        next attempt gives the answer as the result of this call. A turn that cannot wait gets a closed result."""
+        from .denials import diagnostic
+        broker = self.broker
+        observed_call = await self._observe_and_deliver(call, reviewed_call, host_event)
+        self.outcome, until = 'tool_results_required', None
+        if self.round_number < self.round_limit and broker.waits_for_provider(self.prior + self.expected, None):
+            until = broker.note_session.question_ask(self.grant, call['id'], questions)
+            broker.check(self.channel, self.grant)
+        if until is None:
+            await self._emit_host_tool_result(call, observed_call, observed_call['name'], background_questions.REFUSED)
+            return
+        broker.last_diagnostic, broker.provider_wait = diagnostic('member-answer'), {'until': until}
+        broker.keep_goal_cost(self.grant, self.usage, self.cache)
 
     def _record_trajectory_facts(self):
         mb = _mb()
