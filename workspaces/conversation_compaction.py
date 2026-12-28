@@ -198,6 +198,10 @@ def _is_placeholder(content):
     return isinstance(inner, str) and inner.startswith(('[Old tool output cleared', '[Old web_'))
 
 
+unwrapped = _unwrapped
+is_cleared_placeholder = _is_placeholder
+
+
 def condensed_web_result(name, content):
     """A web_search or web_extract result as its titles, URLs and the head of each description or page,
     or None when the stored text is not that shape. A wrapped result stays wrapped, because its titles and

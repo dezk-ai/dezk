@@ -938,27 +938,63 @@ _TOOL_FAILURE = re.compile(
     r'is not recognized as an internal|access is denied', re.I)
 
 
-def tool_result_failure(content):
+READ_SEARCH_TOOLS = frozenset({'read_file', 'search_files', 'project_context', 'skill_view', 'workspace_notes'})
+# Short plain-text error envelopes from read/search tools (unlike large file contents mentioning error strings).
+_PLAIN_ERROR_PREFIX = re.compile(
+    rf'^\s*(?:error(?:\s*\([^)]*\))?:|(?:{_NETWORK_FAILURE.pattern}|{_TOOL_FAILURE.pattern}))', re.I)
+_PLAIN_ERROR_MAX_CHARS = 500
+_SHELL_NOOP_SENTINEL = '__dezk_shell_noop_true__'
+_SHELL_TOOL_NAMES = frozenset({'terminal', 'terminal.run'})
+SHELL_NOOP_FINAL_ROUNDS = 4
+SHELL_NOOP_FINAL_NOTICE = (
+    '[Host notice: the last {count} rounds only ran bare shell `true` no-ops.] '
+    'This is the final round. Answer now without requesting more tools. '
+    'Report what you completed, what you found, and what remains, so the user can continue.')
+
+
+def _canonical_call_signature(name, arguments):
+    """Canonical step signature; normalizes JSON keys and maps bare shell ``true`` no-ops to one sentinel."""
+    parsed = arguments
+    if isinstance(parsed, str):
+        try:
+            parsed = json.loads(parsed)
+        except ValueError:
+            pass
+    if name in _SHELL_TOOL_NAMES and isinstance(parsed, dict):
+        cmd = parsed.get('command') if parsed.get('command') is not None else parsed.get('cmd')
+        if isinstance(cmd, str) and cmd.strip().lower() == 'true':
+            return _SHELL_NOOP_SENTINEL
+    return json.dumps([name, parsed], sort_keys=True, separators=(',', ':'), default=str)
+
+
+def tool_result_failure(content, name=None):
     """'network', 'tool' or None for one tool result's text.
 
     A command result that reports exit code 0 succeeded whatever its output
-    says: a turn asked to show a failing fetch ran `curl ... || echo MARKER`
-    and every such round was counted fruitless because curl's own error line
-    was in the output (the standing suite's curl_failure case, 2026-09-26).
+    says (the standing suite's curl_failure case, 2026-09-26). Read/search
+    tools ignore raw-text matches unless unwrapped JSON signals failure
+    (``success: False``, truthy ``error``, or non-zero integer ``exit_code``)
+    or the unwrapped text is a short error envelope.
     """
     if not isinstance(content, str):
         return None
+    from .conversation_compaction import unwrapped
+    inner = unwrapped(content)
     try:
-        value = json.loads(content)
+        value = json.loads(inner)
     except ValueError:
         value = None
     if isinstance(value, dict) and type(value.get('exit_code')) is int and value['exit_code'] == 0:
         return None
-    if _NETWORK_FAILURE.search(content):
-        return 'network'
-    if _TOOL_FAILURE.search(content):
-        return 'tool'
-    return None
+    if name in READ_SEARCH_TOOLS:
+        if isinstance(value, dict):
+            if (value.get('success') is False or bool(value.get('error'))
+                    or (type(value.get('exit_code')) is int and value['exit_code'] != 0)):
+                return 'network' if _NETWORK_FAILURE.search(inner) else 'tool'
+            return None
+        if not (len(inner) <= _PLAIN_ERROR_MAX_CHARS and _PLAIN_ERROR_PREFIX.match(inner)):
+            return None
+    return 'network' if _NETWORK_FAILURE.search(inner) else 'tool' if _TOOL_FAILURE.search(inner) else None
 
 
 def fruitless_rounds(records):
@@ -969,7 +1005,8 @@ def fruitless_rounds(records):
     for item in records:
         record = item.get('record') or {}
         if record.get('type') == 'tool_result':
-            by_round.setdefault(item.get('round'), []).append(tool_result_failure(record.get('content')))
+            by_round.setdefault(item.get('round'), []).append(
+                tool_result_failure(record.get('content'), name=record.get('name')))
     count, kind = 0, None
     for round_number in sorted((r for r in by_round if type(r) is int), reverse=True):
         classes = by_round[round_number]
@@ -1013,8 +1050,8 @@ def repeated_call_rounds(records):
     for item in records:
         record = item.get('record') or {}
         if record.get('type') == 'tool_call':
-            by_round.setdefault(item.get('round'), []).append(json.dumps(
-                [record.get('name'), record.get('arguments')], sort_keys=True, default=str))
+            by_round.setdefault(item.get('round'), []).append(
+                _canonical_call_signature(record.get('name'), record.get('arguments')))
     rounds = sorted((r for r in by_round if type(r) is int), reverse=True)
     count = 0
     for newer, older in zip(rounds, rounds[1:], strict=False):
@@ -1024,37 +1061,67 @@ def repeated_call_rounds(records):
     return count + 1 if count else 0
 
 
+def shell_noop_rounds(records):
+    """How many of the latest consecutive rounds made only bare shell ``true`` no-ops."""
+    by_round = {}
+    for item in records:
+        record = item.get('record') or {}
+        if record.get('type') == 'tool_call' and type(item.get('round')) is int:
+            by_round.setdefault(item['round'], []).append(
+                _canonical_call_signature(record.get('name'), record.get('arguments')))
+    count, expected = 0, None
+    for round_number in sorted(by_round, reverse=True):
+        sigs = by_round[round_number]
+        if ((expected is not None and round_number != expected)
+                or not sigs or any(sig != _SHELL_NOOP_SENTINEL for sig in sigs)):
+            break
+        count, expected = count + 1, round_number - 1
+    return count
+
+
 def repeatable_tool(name):
     """A poll or wait tool, whose unchanged result is legitimate waiting."""
     return (not isinstance(name, str) or name in REPEATABLE_TOOLS
             or name.endswith(('_poll', '_get_result')) or 'wait' in name)
 
 
-def repeated_work_rounds(records):
+def repeated_work_rounds(records, cleared_call_ids=()):
     """How many of the latest rounds, counted back from the newest, made only
     calls that an earlier round of the turn already made, with the same tool, the same
     arguments and the same result. Qwen restarted a finished task and ran to round 85 of
     100 on dev (2026-11-19); repeated_call_rounds saw nothing, because no two adjacent
     rounds made the same calls. A round with a poll or wait call ends the count.
-    Derived from the transcript alone, so a replay rebuilds it exactly."""
+    Calls whose earlier result was cleared or condensed are exempt so obeying a
+    cleared-output placeholder is never punished as repeated work.
+    Placeholders present in the transcript are detected directly during replay;
+    results cleared or fitted only in memory for the current round are passed via
+    ``cleared_call_ids`` (bounded per turn on the live broker) and are not
+    persisted in the transcript."""
+    from .conversation_compaction import is_cleared_placeholder
+    cleared_ids = set(cleared_call_ids) if cleared_call_ids else set()
     results = {}
     for item in records:
         record = item.get('record') or {}
         if record.get('type') == 'tool_result' and isinstance(record.get('tool_call_id'), str):
-            results[record['tool_call_id']] = json.dumps(record.get('content'), sort_keys=True, default=str)
+            raw_content = record.get('content')
+            if is_cleared_placeholder(raw_content):
+                cleared_ids.add(record['tool_call_id'])
+            results[record['tool_call_id']] = json.dumps(raw_content, sort_keys=True, default=str)
     by_round = {}
     for item in records:
         record = item.get('record') or {}
         if record.get('type') == 'tool_call' and type(item.get('round')) is int:
-            key = json.dumps([record.get('name'), record.get('arguments')], sort_keys=True, default=str)
-            by_round.setdefault(item['round'], []).append((record.get('name'), key, results.get(record.get('id'))))
+            key = _canonical_call_signature(record.get('name'), record.get('arguments'))
+            call_id = record.get('id')
+            by_round.setdefault(item['round'], []).append((record.get('name'), key, results.get(call_id), call_id))
     seen, repeated = set(), {}
     for round_number in sorted(by_round):
         calls = by_round[round_number]
         repeated[round_number] = all(
             result is not None and not repeatable_tool(name) and (key, result) in seen
-            for name, key, result in calls)
-        seen.update((key, result) for _name, key, result in calls if result is not None)
+            for name, key, result, _call_id in calls)
+        seen.update((key, result) for _name, key, result, call_id in calls
+                    if result is not None and call_id not in cleared_ids)
     count, expected = 0, None
     for round_number in sorted(repeated, reverse=True):
         if (expected is not None and round_number != expected) or not repeated[round_number]:

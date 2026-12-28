@@ -227,11 +227,15 @@ from .model_ledger import (
     FRUITLESS_ROUND_LIMIT as FRUITLESS_ROUND_LIMIT,
     _NETWORK_FAILURE as _NETWORK_FAILURE,
     _TOOL_FAILURE as _TOOL_FAILURE,
+    READ_SEARCH_TOOLS as READ_SEARCH_TOOLS,
+    SHELL_NOOP_FINAL_ROUNDS as SHELL_NOOP_FINAL_ROUNDS,
+    SHELL_NOOP_FINAL_NOTICE as SHELL_NOOP_FINAL_NOTICE,
     tool_result_failure as tool_result_failure,
     fruitless_rounds as fruitless_rounds,
     failed_step as failed_step,
     empty_read_rounds as empty_read_rounds,
     repeated_call_rounds as repeated_call_rounds,
+    shell_noop_rounds as shell_noop_rounds,
     repeatable_tool as repeatable_tool,
     repeated_work_rounds as repeated_work_rounds,
     same_tool_rounds as same_tool_rounds,
@@ -503,6 +507,8 @@ class ModelBroker(
         self.correction_limit_final_round = None
         # Per round, the tool results that clearing hid and the messages the window dropped.
         self.hidden_context = {}
+        # Per-turn tool call IDs whose results were cleared/condensed (bounded LRU on long-lived brokers).
+        self._cleared_tool_call_ids = {}
         self.repeat_stop = None
         self.provider_retries = []
         self.answer_restart = None
@@ -516,6 +522,21 @@ class ModelBroker(
         self._host_tools_all, self._proxy_families, self._proxy_view = self.host_tools, (), None
         self._init_diagnostics_and_plugins(
             timing, monotonic, agent_plugin, record_plugins, record_plugin_loads)
+
+    def _track_cleared(self, grant, messages):
+        from .conversation_compaction import is_cleared_placeholder
+        key = self._turn_key(grant)
+        cleared = self._cleared_tool_call_ids.pop(key, None) or set()
+        self._cleared_tool_call_ids[key] = cleared
+        while len(self._cleared_tool_call_ids) > 32:
+            self._cleared_tool_call_ids.pop(next(iter(self._cleared_tool_call_ids)))
+        cleared.update(
+            m['tool_call_id'] for m in messages
+            if m.get('role') == 'tool' and isinstance(m.get('tool_call_id'), str)
+            and is_cleared_placeholder(m.get('content')))
+
+    def _cleared_ids_for(self, grant):
+        return self._cleared_tool_call_ids.get(self._turn_key(grant), frozenset())
 
     def _init_limits(self, profile, ledger, correction_limit, context_preload, attachment_images):
         if ledger.units != profile.units:
