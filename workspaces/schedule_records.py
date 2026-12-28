@@ -151,7 +151,14 @@ class ScheduleOperation(Enum):
     EVENT_TRIGGER_BIND_UPDATE = (
         "UPDATE event_subscriptions SET authority_digest=%s WHERE authority=%s AND state='active'")
     EVENT_TRIGGERS_OF_SELECT = (
-        'SELECT * FROM event_subscriptions WHERE tenant=%s AND subject=%s AND agent=%s ORDER BY created, id')
+        'SELECT s.*,l.received AS last_received,l.state AS last_state,l.joined AS last_joined,'
+        'l.job_state AS last_job_state,l.outcome AS last_outcome,l.job_turn AS last_job_turn '
+        'FROM event_subscriptions s LEFT JOIN LATERAL ('
+        'SELECT d.received,d.state,d.joined,j.state AS job_state,j.outcome,j.job_turn '
+        'FROM event_deliveries d LEFT JOIN agent_jobs j ON j.tenant=d.tenant AND j.id=d.job '
+        "WHERE d.tenant=s.tenant AND d.subscription=s.id AND d.state<>'joined' "
+        'ORDER BY d.received DESC, d.delivery LIMIT 1) l ON true '
+        'WHERE s.tenant=%s AND s.subject=%s AND s.agent=%s ORDER BY s.created, s.id')
     # A resume is a new approval by the member, under a new authority.
     EVENT_TRIGGER_RESUME_UPDATE = (
         "UPDATE event_subscriptions SET state='active',reason=NULL,approved=%s,authority=%s,authority_digest=NULL,"
@@ -179,10 +186,6 @@ class ScheduleOperation(Enum):
     EVENT_END_UPDATE = (
         'UPDATE event_deliveries SET state=%s,nonce=NULL,ciphertext=NULL WHERE subscription=%s AND delivery=%s '
         "AND state='waiting'")
-    EVENT_LAST_SELECT = (
-        'SELECT d.received,d.state,d.joined,j.state AS job_state,j.outcome,j.job_turn FROM event_deliveries d '
-        'LEFT JOIN agent_jobs j ON j.tenant=d.tenant AND j.id=d.job WHERE d.subscription=%s '
-        "AND d.state<>'joined' ORDER BY d.received DESC, d.delivery LIMIT 1")
     EVENT_KEPT_DELETE = "DELETE FROM event_deliveries WHERE received<%s AND state<>'waiting'"
     EVENT_DELIVERIES_DELETE = 'DELETE FROM event_deliveries WHERE subscription=%s'
     EVENT_DELIVERIES_ERASE_DELETE = 'DELETE FROM event_deliveries WHERE tenant=%s AND subject=%s'

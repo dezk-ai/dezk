@@ -8,6 +8,7 @@ import {ConfirmButton} from './confirm';
 import {CopyButton} from './copy-button';
 import {useNoPrice} from './goals';
 import type {Job} from './jobs';
+import {useServiceUnavailable} from './service-health';
 import {plural} from './text';
 import {savedStamp} from './time';
 
@@ -60,14 +61,15 @@ function lastText({last}: EventTrigger) {
 const mostText = (runs: number, spend: number) => `Up to ${plural(runs, 'run')} an hour · up to ${money(spend)} a run`;
 
 function TriggerItem({item, act}: {item: EventTrigger; act: (action: Parameters<Act>[1], values: Record<string, unknown>) => Promise<unknown>}) {
-  const [busy, setBusy] = useState(false), [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false), [note, setNote] = useState(''), offline = useServiceUnavailable();
   const label = item.name || 'Event trigger', paused = item.state === 'paused';
-  const change = async () => {
+  const run = async (action: Parameters<Act>[1], values: Record<string, unknown>) => {
     setBusy(true); setNote('');
-    try { await act('event_trigger_pause', {event_trigger: item.id, paused: !paused}); }
+    try { await act(action, values); }
     catch { setNote('That was not saved. Try again.'); }
     finally { setBusy(false); }
   };
+  const change = () => run('event_trigger_pause', {event_trigger: item.id, paused: !paused});
   return <li className={'chat-schedule routine-item event-trigger' + (paused ? ' paused' : '')} data-trigger={item.id}>
     <details className="prompt"><summary>{label}</summary>
       <p className="routine-instructions">{item.instruction || 'The stored text cannot be read. Delete this trigger and make a new one.'}</p></details>
@@ -78,18 +80,18 @@ function TriggerItem({item, act}: {item: EventTrigger; act: (action: Parameters<
     {item.last?.detail && <p className="routine-problem">{item.last.detail}</p>}
     {note && <p className="routine-error" role="alert">{note}</p>}
     <div className="routine-buttons">
-      {paused ? <ConfirmButton label="Resume" className="quiet" ariaLabel={`Resume event trigger: ${label}`} wait disabled={busy}
+      {paused ? <ConfirmButton label="Resume" className="quiet" ariaLabel={`Resume event trigger: ${label}`} wait disabled={busy || offline}
         groupLabel="Confirm event trigger resume" confirm="Resume trigger" cancel="Not now"
         question={`Resume “${label}”? It can start runs again for ${APPROVAL_DAYS} days. ${mostText(item.runs_per_hour, item.spend_micros / 1_000_000)}.`}
         onConfirm={change}/>
-        : <button type="button" className="quiet" disabled={busy} aria-label={`Pause event trigger: ${label}`} onClick={() => void change()}>Pause</button>}
+        : <button type="button" className="quiet" disabled={busy || offline} aria-label={`Pause event trigger: ${label}`} onClick={() => void change()}>Pause</button>}
       <CopyButton className="quiet" text={address(item.id)} label="Copy address" ariaLabel={`Copy address of event trigger: ${label}`}/>
     </div>
     <ConfirmButton label={<span aria-hidden="true">×</span>} className="panel-remove-trigger routine-delete-trigger"
-      ariaLabel={`Delete event trigger: ${label}`} title={`Delete event trigger: ${label}`} disabled={busy} danger wait
+      ariaLabel={`Delete event trigger: ${label}`} title={`Delete event trigger: ${label}`} disabled={busy || offline} danger wait
       groupLabel="Confirm event trigger deletion" confirm="Delete trigger" cancel="Keep trigger"
       question={`Delete “${label}”? Its address and secret stop working, and a run that it started stops.`}
-      onConfirm={() => act('event_trigger_delete', {event_trigger: item.id})}/>
+      onConfirm={() => run('event_trigger_delete', {event_trigger: item.id})}/>
   </li>;
 }
 
@@ -101,20 +103,20 @@ function SecretNote({made, close}: {made: Made; close: () => void}) {
     <p><strong>Copy the secret now. It does not show again.</strong></p>
     {[['Address', address(made.id)], ['Secret', made.secret]].map(([label, value]) => <div key={label} className="event-secret-row">
       <span className="muted">{label}</span><code>{value}</code><CopyButton text={value} ariaLabel={`Copy ${label.toLowerCase()}`}/></div>)}
-    <p className="muted">Put both in the service that sends the events. It must sign each event as Standard Webhooks describes, and it must be able to reach this address.</p>
+    <p className="muted">Put both in the service that sends the events. It must sign each event as Standard Webhooks describes, and it must be able to reach this address. Send webhook-id, webhook-timestamp, and webhook-signature headers with a JSON "type" field.</p>
     <div className="routine-edit-actions"><button type="button" onClick={close}>I copied the secret</button></div>
   </div>;
 }
 
 function TriggerForm({create, close}: {create: (trigger: Record<string, unknown>) => Promise<Record<string, unknown>>; close: (made?: Made) => void}) {
-  const id = useId(), locked = useRef(false), noPrice = useNoPrice(true);
+  const id = useId(), locked = useRef(false), noPrice = useNoPrice(true), offline = useServiceUnavailable();
   const [form, setForm] = useState({name: '', instruction: '', types: '', runs: String(RUNS.usual), spend: SPEND.usual.toFixed(2)});
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState('');
   const set = (change: Partial<typeof form>) => { setForm(value => ({...value, ...change})); setProblem(''); };
   const runs = Number(form.runs), spend = Number(form.spend);
   const known = Number.isInteger(runs) && runs >= 1 && runs <= RUNS.most && spend > 0 && spend <= SPEND.most;
   const submit = async () => {
-    if (locked.current) return;
+    if (locked.current || offline) return;
     locked.current = true; setBusy(true); setProblem('');
     try {
       const result = await create({name: form.name.trim(), instruction: form.instruction.trim(), types: form.types.split(/[\s,]+/).filter(Boolean),
@@ -147,7 +149,7 @@ function TriggerForm({create, close}: {create: (trigger: Record<string, unknown>
     </div>
     {problem && <p className="field-error" role="alert">{problem}</p>}
     <div className="routine-edit-actions">
-      <button type="submit" disabled={busy}>{busy ? 'Making…' : 'Make trigger'}</button>
+      <button type="submit" disabled={busy || offline}>{busy ? 'Making…' : 'Make trigger'}</button>
       <button type="button" className="secondary" disabled={busy} onClick={() => close()}>Cancel</button>
     </div>
   </form>;
