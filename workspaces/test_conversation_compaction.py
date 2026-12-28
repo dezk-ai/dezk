@@ -25,14 +25,17 @@ def history(turns, size=400, summary=None):
 
 class PlanTests(TestCase):
     def test_plan_folds_the_turns_before_the_tail(self):
-        # A measured size replaces four bytes to a token: this history is under the threshold by its bytes, and over
-        # it by a count of 1.4 tokens for each four bytes, which also keeps a shorter tail.
+        # Without a provider count, ASCII counts ~3 B/tok and non-ASCII ~2 B/tok (matching remote_llama.py).
+        self.assertEqual(estimate_tokens('a' * 300), (300 + 2) // 3)
+        self.assertEqual(estimate_tokens('é' * 300), 2 // 3 + 600 // 2)
+        # A measured size replaces the unmeasured estimate: this history is under threshold at scale 1.0 and 1.2,
+        # and over it at 1.4, which also keeps a shorter tail.
         sized = {'context_tokens': 200_000, 'percent': 20}
-        self.assertEqual((plan('rules', history(75, 780), **sized), plan('rules', history(75, 780), **sized, scale=1.2)),
+        self.assertEqual((plan('rules', history(55, 780), **sized), plan('rules', history(55, 780), **sized, scale=1.2)),
                          (0, 0))
-        self.assertGreater(plan('rules', history(75, 780), **sized, scale=1.4), 0)
-        self.assertGreater(plan('rules', history(75, 780), **sized, force=True, scale=1.4),
-                           plan('rules', history(75, 780), **sized, force=True))
+        self.assertGreater(plan('rules', history(55, 780), **sized, scale=1.4), 0)
+        self.assertGreater(plan('rules', history(55, 780), **sized, force=True, scale=1.4),
+                           plan('rules', history(55, 780), **sized, force=True))
         # Off (0 %), under the threshold, or with fewer than two earlier turns: nothing folds.
         self.assertEqual(plan('rules', history(40), context_tokens=200_000, percent=0), 0)
         self.assertEqual(plan('rules', history(4), context_tokens=200_000, percent=75), 0)
@@ -728,12 +731,12 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
             self.assertEqual([len(item['content']) for item in sent if item['role'] == 'tool'], [25_000] * 4)
             self.assertEqual((len(transport.calls), broker.compaction_outcome, broker.hidden_context), (3, None, {}))
         with self.subTest('the_providers_count_decides_the_compaction_after_the_answer'):
-            # 76 % of the threshold by four bytes to a token. The provider counts what it really is.
+            # 75 % of the threshold at ~3 bytes/token. The provider count decides after the answer.
             for counted, calls in ((28_000, 1), (41_000, 2)):
                 self.another_turn()
                 transport = BatchTransport([completed(text_event('Done.'), input_tokens=counted),
                                             completed(text_event('## Goal\n' + 'Ship Cedar. ' * 50))])
-                broker = self.compacting(transport, percent=20, messages=history(73, 780),
+                broker = self.compacting(transport, percent=20, messages=history(55, 780),
                                          sized=AnthropicProfileV2(context_tokens=200_000))
                 broker.turn('trusted')
                 await broker.respond_v2('trusted', self.request(), deliver=self.deliver)
@@ -855,7 +858,7 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
             # goes to the one call, with its long messages cut, and so it does under the threshold after a refusal.
             from .remote_llama import RemoteLlamaProfileV2
             small = RemoteLlamaProfileV2(context_tokens=32_768, max_output_tokens=4_096)
-            for messages, percent in ((history(90, 1_500), 75), (history(60, 800), 95)):
+            for messages, percent in ((history(90, 1_500), 75), (history(60, 650), 95)):
                 count, given, sent = await self.covered(messages, sized=small, percent=percent)
                 self.assertEqual((count, 'characters cut' in given), (len(messages) // 2 - 1, True))
             # A later round of a turn that compacted keeps the compacted history: its results shorten, and no second

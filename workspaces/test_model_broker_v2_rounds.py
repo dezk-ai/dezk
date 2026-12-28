@@ -492,14 +492,17 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         self.assertEqual([broker._bound_options(grant, number) for number in (1, 2, 3, 4)],
                          [{}, {'measured': (8, 1024)}, {'measured': (9, 1024)}, {'measured': (10, 1024)}])
         self.assertEqual(broker._bound_options({**grant, 'message': str(uuid4())}, 4), {})
-        # Clearing takes the most tokens that a round of the turn had for its text, so a cleared result stays cleared.
+        # Clearing keeps the monotonic max ratio so cleared outputs stay cleared, while planning uses the latest ratio.
         raw = {'instructions': 'x' * 2000, 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []}
         broker._observe_bound_scale(grant, 700, raw, raw, {})
+        high_plan = broker._plan_scale(grant)
         broker._observe_bound_scale(grant, 10, raw, raw, {})
         self.assertTrue(broker._clear_scale(grant, 2) < broker._clear_scale(grant, 5) < 1)
+        self.assertLess(broker._plan_scale(grant), high_plan)
         self.assertEqual(broker._bound_options(grant, 5), {'measured': (10, 1024)})
         broker.profile.model = 'another-model'
         self.assertEqual([broker._bound_options(grant, number) for number in (2, 4)], [{}, {}])
+        self.assertEqual(broker._plan_scale(grant), 1)
         # Each round read asks only for the records after those the turn's reads gave.
         self.assertEqual(whole, [0])
         self.assertEqual([start for _, start in narrow], [0, narrow[0][0]])

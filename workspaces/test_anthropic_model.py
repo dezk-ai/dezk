@@ -215,7 +215,12 @@ class AnthropicProfileTests(TestCase):
                 room = 65_536 - profile.max_output_tokens
                 self.assertGreater(estimate, room)
                 self.assertEqual(profile.request(page, measured=(30_000, estimate))[1:], (room, 65_536))
-                for measured in ((room, estimate), (10_000, estimate - 20_000), (estimate, estimate)):
+                # Append path uses exact provider count + 5% cushion + unmeasured delta without double-taxing.
+                self.assertEqual(profile.request(page, measured=(10_000, estimate - 20_000))[1:], (room, 65_536))
+                # Shrunk path scales by count/before with a 10% density-shift margin clamped to [0.5, 1.0].
+                self.assertEqual(profile.request(page, measured=(40_000, estimate + 20_000))[1:], (room, 65_536))
+                for measured in ((room, estimate), (30_000, estimate - 20_000), (estimate, estimate),
+                                 (estimate + 10_000, estimate + 20_000)):
                     with self.subTest(measured=measured), self.assertRaises(DiagnosticDenied):
                         profile.request(page, measured=measured)
                 # A request that half the bytes admit is the same with a measurement.

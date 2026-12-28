@@ -288,10 +288,11 @@ class BedrockProfileV2(BaseClaudeProfile):
             context['messages'], context['tools'],
             {**aliases, **{name: name for name in closed}}, closed,
         )
-        estimate = self._context_estimate(encoded, replay_bytes, len(messages), len(tools), context)
+        bound = self._resolve_bound(
+            encoded, replay_bytes, len(messages), len(tools), context, measured, estimate_only
+        )
         if estimate_only:
-            return estimate
-        bound = self._check_context_bound(estimate, measured)
+            return bound
         system = [{'text': context['instructions']}]
         inference_config = {'maxTokens': self.max_output_tokens}
         if self.presentation.temperature is not None:

@@ -488,62 +488,72 @@ class TurnsAndCompactionMixin:
         return (*self._turn_key(grant), getattr(self.profile, 'model', None), getattr(self.profile, 'version', None))
 
     def _latest_measured(self, grant):
-        """What the provider counted in this turn: ``request``, its count of the newest finished round and the
-        profile's estimate of the same request, and ``text``, the most tokens that a round had for each token of
-        ``request_tokens``. None before the first count."""
+        """The newest finished round's ``(input_tokens, request_estimate, raw_tokens)`` for this turn and model,
+        or None before the first count."""
         latest = getattr(self, '_latest_measurement', None)
         return latest[1] if latest and latest[0] == self._measurement_key(grant) else None
 
     def _measured(self, grant, round_number):
-        """The measurement that this round of the turn uses, or None. A round keeps the one it first used, so a
-        replay in this process builds the same request."""
+        """Freeze ``(latest_tuple, max_clear_ratio)`` for this round so a replay in this process builds the same
+        request."""
         if getattr(self.profile, 'scales_bound', False) is not True:
             return None
         kept = self.__dict__.setdefault('_round_measurements', {})
-        key = (self._measurement_key(grant), round_number)
+        turn_key = self._measurement_key(grant)
+        key = (turn_key, round_number)
         if key not in kept:
-            kept[key] = self._latest_measured(grant)
+            latest = self._latest_measured(grant)
+            peak = getattr(self, '_max_clear_ratio', None)
+            clear_ratio = peak[1] if peak and peak[0] == turn_key else None
+            kept[key] = None if latest is None else (latest, clear_ratio)
             while len(kept) > 256:
                 kept.pop(next(iter(kept)))
         return kept[key]
 
     def _bound_options(self, grant, round_number):
         """This round's measurement as a request option."""
-        measured = self._measured(grant, round_number)
-        return {} if measured is None else {'measured': measured['request']}
+        entry = self._measured(grant, round_number)
+        return {} if entry is None else {'measured': entry[0][:2]}
 
     def _clear_scale(self, grant, round_number):
-        """The scale for clearing tool results: the measured one with the margin of the prompt bound, but no more
-        than the estimate unless the count itself was more."""
+        """Monotonic max ratio for clearing tool results (so cleared outputs do not reappear and bust prompt cache),
+        with the bound margin capped at 1 unless the measured ratio itself exceeds 1."""
         from ..remote_llama import BOUND_SCALE_MARGIN
-        measured = self._measured(grant, round_number)
-        return 1 if measured is None else min(measured['text'] * BOUND_SCALE_MARGIN, max(1, measured['text']))
+        entry = self._measured(grant, round_number)
+        if entry is None:
+            return 1
+        ratio = entry[1]
+        return min(ratio * BOUND_SCALE_MARGIN, max(1, ratio))
 
     def _plan_scale(self, grant):
-        """The measured tokens for each four bytes, for the compaction plan and the shown fill."""
-        measured = self._latest_measured(grant)
-        return 1 if measured is None else 2 * measured['text']
+        """Latest measured-to-estimated ratio for compaction planning and the context meter pill."""
+        latest = getattr(self, '_latest_plan_ratio', None)
+        return latest[1] if latest and latest[0] == self._measurement_key(grant) else 1
 
     def _observe_bound_scale(self, grant, input_tokens, raw_context, context, options):
-        """Keep the provider's count of this round for the turn's later rounds. ``raw_context`` is the round's
-        context as clearing measures it, and ``context`` is the request with the statement and the images."""
+        """Record the provider's count of this round for later rounds. ``raw_context`` is the round's context
+        without statement/images; ``context`` is the full request with both."""
         mb = _mb()
-        from ..conversation_compaction import request_tokens
+        from ..conversation_compaction import estimate_tokens, request_tokens
         from ..model_protocol import image_count
         from ..remote_llama import IMAGE_TOKENS, MIN_BOUND_SCALE
         try:
-            estimate = self.profile.request(mb.deepcopy(context), estimate_only=True, **options)
+            request_estimate = self.profile.request(mb.deepcopy(context), estimate_only=True, **options)
         except (mb.ProviderDenied, ValueError, TypeError):
             return
-        if type(input_tokens) is not int or type(estimate) is not int or input_tokens < 1 or estimate < 1:
+        if type(input_tokens) is not int or type(request_estimate) is not int or input_tokens < 1 or request_estimate < 1:
             return
-        # The count has the images too, which ``raw_context`` does not hold.
-        text = request_tokens(raw_context) + IMAGE_TOKENS * image_count(context)
-        earlier = self._latest_measured(grant)
-        # The most that a round gave, so a result that an earlier round cleared does not come back.
-        self._latest_measurement = (self._measurement_key(grant), {
-            'request': (input_tokens, estimate),
-            'text': max(MIN_BOUND_SCALE, input_tokens / text, earlier['text'] if earlier else 0)})
+        images = IMAGE_TOKENS * image_count(context)
+        raw_tokens = max(1, request_tokens(raw_context) + images)
+        plan_tokens = max(1, estimate_tokens(raw_context) + images)
+        turn_key = self._measurement_key(grant)
+        clear_ratio = max(MIN_BOUND_SCALE, input_tokens / raw_tokens)
+        earlier_peak = getattr(self, '_max_clear_ratio', None)
+        if earlier_peak and earlier_peak[0] == turn_key:
+            clear_ratio = max(clear_ratio, earlier_peak[1])
+        self._latest_measurement = (turn_key, (input_tokens, request_estimate, raw_tokens))
+        self._latest_plan_ratio = (turn_key, max(MIN_BOUND_SCALE, input_tokens / plan_tokens))
+        self._max_clear_ratio = (turn_key, clear_ratio)
 
     def _compact_command_notice(self):
         """ADR 0290 section 6: what the model says after a member's /compact message."""

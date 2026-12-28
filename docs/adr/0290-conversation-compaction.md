@@ -302,31 +302,28 @@ Status: Proposed. The product owner has not accepted this amendment.
 
 The host estimates tokens from bytes: two bytes for each token when it checks a request, and four when it plans a compaction.
 The first is about twice the real count of English text, so a long turn on Claude lost tool results that would fit.
-The second is too low for newer Claude tokenizers and for many languages, so compaction began late.
+The second underestimates Anthropic's ~30 % denser Claude 4.7+/5.x tokenizer (and many non-ASCII scripts) by 30–50 %, so compaction began late.
 The provider reports the real count at the end of each round, and only the OpenAI-compatible profiles used it.
 
 ### Decision of the amendment
 
-1. The broker keeps one measurement for each turn: the provider's input count of the newest finished round, and the estimate of the same request.
-   It is of one turn and one model. A new turn or another model starts without one, and then the estimates are as before.
-2. A round keeps the measurement that it first used, so a round that is built again in the same process is the same request.
-3. The Anthropic and Bedrock profiles use the measurement only for a request that their estimate refuses.
-   The part that was counted takes its count and a margin of 20 %, and never less than one token for each four bytes.
-   Text that came later takes the full estimate, because nothing measured that kind of text.
-4. A request that a measurement admits reserves the whole room of the window for its input.
-   So its real count does not pass the reserve, which would fail the turn.
-5. Clearing of tool results takes the highest ratio that a round of the turn had, with the same margin.
-   The ratio does not go down in a turn, so a cleared result does not come back and change the cached prompt.
-   The margin alone does not clear more than the estimate did.
-6. The compaction plan and the shown fill take the ratio with no margin, and never less than one token for each four bytes.
-   The decision after the answer uses it, so a history that is really near its threshold compacts there.
-   At the start of a turn there is no count yet, so that decision does not change.
-7. A summary call does not use a measurement, because its text is another request.
-8. The size check of a round gets the names of the closed tools, as its request does.
+1. Without a provider count, compaction and the context pill estimate tokens with an ASCII/non-ASCII split matching `remote_llama.py`: 3 bytes per token for ASCII and 2 bytes per token for non-ASCII.
+2. The broker keeps one measurement per turn and model: `(input_tokens, request_estimate, raw_tokens)` for the newest finished round, plus a latest ratio for planning and a monotonic max ratio for clearing.
+   A new turn or another model starts without one, and then the unmeasured estimates apply.
+3. A round freezes the measurement and clearing ratio it first used, so a replay in the same process builds the same request.
+4. The Anthropic and Bedrock profiles use the measurement only for a request that their fail-closed estimate refuses.
+   When appending (`estimate >= before`), the counted prefix takes the provider's exact count with a 5 % cushion (`ceil(count * 1.05)`) rather than re-scaling it, and only the unmeasured delta (`estimate - before`) takes the full fail-closed estimate.
+   When shrinking (`estimate < before`, after clearing older tool results), the estimate scales by `count / before` with a 10 % density-shift margin, clamped to `[0.5, 1.0]`.
+5. A request admitted by a measurement reserves the whole room of the window for its input, so its real count does not pass the reserve.
+6. Clearing of tool results uses the monotonic max ratio across rounds of the turn (with the bound margin, capped at 1 unless the ratio itself exceeds 1), so a cleared result does not reappear and bust the prompt cache.
+7. The compaction plan and the shown fill use the latest measured-to-estimated ratio without margin, so the post-answer decision reflects the current turn's actual density.
+8. A summary call does not use a measurement, because its text is another request.
+9. The size check of a round gets the names of the closed tools, as its request does.
    Before, a Claude history with a refused call could not be read by the check, and the round was not compacted.
 
 ### Consequences
 
-- A turn on Claude keeps more tool results. Such a round reserves the full window in the budget until it settles.
+- A turn on Claude keeps more tool results and avoids double-taxing an already-counted prefix. Such a round reserves the full window in the budget until it settles.
+- Compaction starts earlier on denser Claude 4.7+/5.x and non-ASCII text even before the first provider count.
 - When the count is near the estimate, an OpenAI-compatible model no longer falls back to three bytes for each token.
 - There is no new network call.

@@ -29,7 +29,7 @@ from .model_protocol import (
     image_count,
     validate_request,
 )
-from .remote_llama import bound_scale, measured_checked
+from .remote_llama import measured_checked
 
 
 PROVIDER_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -267,18 +267,33 @@ class BaseClaudeProfile:
             + 2000 * image_count(context)
         )
 
+    def _resolve_bound(self, encoded, replay_bytes, message_count, tool_count, context, measured, estimate_only):
+        """Return the raw estimate when ``estimate_only`` is set, or the checked prompt bound."""
+        estimate = self._context_estimate(encoded, replay_bytes, message_count, tool_count, context)
+        if estimate_only:
+            return estimate
+        return self._check_context_bound(estimate, measured)
+
     def _check_context_bound(self, estimate, measured):
         """ADR 0290: the prompt bound. Only a request that the estimate refuses uses ``measured``, the provider's
-        count of an earlier request of the turn and the estimate of that request. The part that was counted takes
-        its scale. What came since takes the estimate, because nothing measured its kind of text. A request
-        admitted so reserves the whole room, so its real count cannot pass the reserve."""
+        count of an earlier request of the turn and the estimate of that request. When appending, the counted prefix
+        keeps its exact count with a 5% cushion and only the new delta takes the fail-closed estimate. When shrinking
+        (after clearing older tool results), the estimate scales with a 10% density-shift margin clamped to [0.5, 1.0].
+        A request admitted so reserves the whole room, so its real count cannot pass the reserve."""
         measured_checked(measured)
         room = self.context_tokens - self.max_output_tokens
         if estimate <= room:
             return estimate
         if measured is not None:
             count, before = measured
-            if min(estimate, before) * bound_scale(count, before) + max(0, estimate - before) <= room:
+            if estimate >= before:
+                # Exact integer ceil(count * 1.05) + unmeasured delta.
+                projected = min(estimate, (count * 105 + 99) // 100 + (estimate - before))
+            else:
+                # Exact integer ceil(estimate * min(1.0, max(0.5, count / before * 1.10))).
+                numerator = min(before * 100, max(before * 50, count * 110))
+                projected = min(estimate, (estimate * numerator + before * 100 - 1) // (before * 100))
+            if projected <= room:
                 return room
         raise DiagnosticDenied("model-context-limit")
 
