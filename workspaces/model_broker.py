@@ -79,7 +79,12 @@ from .hermes_guidance import (CURRENT_TOOL_GUIDANCE as CURRENT_TOOL_GUIDANCE,
                               WORKSPACE_FILE_GUIDANCE as WORKSPACE_FILE_GUIDANCE,
                               untrusted_wrapped as untrusted_wrapped,
                               workspace_notes_guidance as workspace_notes_guidance)
-from .shown_files import FILE_SHOW as FILE_SHOW, FILE_SHOW_GUIDANCE as FILE_SHOW_GUIDANCE
+from .shown_files import (
+    FILE_SHOW as FILE_SHOW,
+    FILE_SHOW_GUIDANCE as FILE_SHOW_GUIDANCE,
+    shown_answer as shown_answer,
+    shown_answer_events as shown_answer_events,
+)
 from .web_search_contract import (ASSISTANT_WEB_SEARCH_GUIDANCE as ASSISTANT_WEB_SEARCH_GUIDANCE,
                                   NEWS_WITHOUT_SEARCH as NEWS_WITHOUT_SEARCH,
                                   WEB_SEARCH_GUIDANCE as WEB_SEARCH_GUIDANCE)

@@ -75,6 +75,7 @@ class _RespondV2Round:
         self.round_records = []
         self.answered_pending, self.buffered_text, self.round_text = [], [], []
         self.clarification = self.clarification_questions = self.repeated_prose = self.host_answer = None
+        self.shown_answer = None
         self._pending_clarification = None
         self.observation_start = self.decoded_text_bytes = self.round_argument_bytes = 0
         self.provider_sequence = -1
@@ -764,7 +765,12 @@ class _RespondV2Round:
         broker = self.broker
         # The extension's observer of the round's model calls, or none (docs/editions.md).
         observer = getattr(broker.ledger, 'call_observer', None)
-        self.round_calls = observer.round(broker, self.grant, self.reservation) if observer is not None else None
+        # The model gave its answer with the file that it showed, so the host ends the turn with that text and
+        # makes no model call. A steering note, or a record after the results, needs the model again.
+        self.shown_answer = (mb.shown_answer(self.prior) if self.prior and not self.expected and not self.steering
+                             and broker.assistant is None and broker.delegated_child is None else None)
+        self.round_calls = (observer.round(broker, self.grant, self.reservation)
+                            if observer is not None and self.shown_answer is None else None)
         self.observation_start = self.boundary
         # The argument bound the guest named in this request, checked by validate_request.
         self.argument_bytes = self.request.get('argument_bytes', mb.LEGACY_ARGUMENT_BYTES)
@@ -998,7 +1004,8 @@ class _RespondV2Round:
             broker.transport.cache_scope = (owner['tenant'], owner['subject'], self.grant['conversation'])
         self._round_start_answer_bytes = self.answer_bytes
         self._round_start_decoded_text_bytes = self.decoded_text_bytes
-        self.stream = broker.transport.events(self.payload, secret)
+        self.stream = (broker.transport.events(self.payload, secret) if self.shown_answer is None
+                       else mb.shown_answer_events(self.shown_answer))
         self.last_content_at = broker.monotonic()
         del secret
         return None
