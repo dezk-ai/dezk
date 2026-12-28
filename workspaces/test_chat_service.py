@@ -2381,9 +2381,21 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                 if line.startswith(b'data: '):
                     frames.append(json.loads(line[6:]))
             self.assertTrue(any(len(frame['turns']) == 2 for frame in frames))
-            self.allowed = False
+            response.close()
             polls.release()
-            await asyncio.wait_for(response.read(), 4)
+            # ADR 0316 amendment of 2026-12-28: a turn can wait a day for its member's answer. Its page polls as an idle one.
+            turn = {'message': str(uuid4()), 'state': 'queued', 'outcome': 'incomplete', 'waiting': 'answer'}
+            gateway = self.coordinator.gateway
+            for waiting, interval in (('answer', .1), ('turn', .25)):
+                with self.subTest(waiting=waiting), patch.object(
+                        gateway, 'history_page', return_value={'turns': [{**turn, 'waiting': waiting}], 'next_before': None}):
+                    response = await self.post('stream_page', {'conversation': self.conversation, 'limit': 50})
+                    await response.content.readline()
+                    await polls.ready()
+                    self.assertEqual(polls.interval, interval)
+                    response.close()
+                    polls.release()
+            self.allowed = False
 
     async def test_tail_reads_stop_when_the_edge_budget_is_spent(self):
         polls = StreamPolls()
