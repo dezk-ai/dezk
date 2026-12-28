@@ -166,8 +166,12 @@ class AssistantContentTests(ContentServiceFixture, TestCase):
     def test_the_history_search_never_returns_an_answer_of_a_closed_conversation(self):
         """ADR 0209 section 5, the content half of required test 19 (the guest-channel
         half is an internal issue): a held read closes its conversation, and the history search of a
-        later conversation does not return that answer."""
+        later conversation does not return that answer. The read of one turn does not open it either, also when the
+        conversation closes during the read (ADR 0204, amendment of 2026-12-28)."""
+        from unittest.mock import patch
+        from .conversations import ConversationStore
         _, held_conversation, run, model, grant = self.assistant_run(ADMIN)
+        held_message = grant['message']
         self.record(model, grant, arguments={'kind': 'conversations'}, held=True)
         model.append(grant, 0, 'Answer: User-1a2b3c4d holds 12 roles [member:abc]')
         model.finish(grant, 'completed')
@@ -176,6 +180,7 @@ class AssistantContentTests(ContentServiceFixture, TestCase):
         _, open_conversation, run, model, grant = self.assistant_run(ADMIN)
         model.append(grant, 0, 'Answer-free summary: nothing unusual')
         model.finish(grant, 'completed')
+        open_message = grant['message']
         run.retire()
         self.run = run
         _, _, _, model, grant = self.assistant_run(ADMIN)
@@ -191,25 +196,18 @@ class AssistantContentTests(ContentServiceFixture, TestCase):
                          {held_conversation})
         self.assertEqual(bots.assistant_closed_among({**owner, 'subject': str(uuid4())}, {held_conversation}),
                          frozenset())
+        read = lambda conversation, message: model.content(grant, 'conversation.read', conversation=conversation,
+                                                           message=message, offset=0)
+        self.assertEqual(read(open_conversation, open_message)['assistant'], 'Answer-free summary: nothing unusual')
+        self.assertEqual(read(held_conversation, held_message), {'found': False})
+        turn = ConversationStore.history_turn
 
-    def test_an_admin_conversations_read_is_left_out_of_the_admin_search(self):
-        """ADR 0209 section 5: the Admin assistant's held conversations read closes its
-        conversation for the history search too."""
-        _, held_conversation, run, model, grant = self.assistant_run(ADMIN)
-        self.record(model, grant, name='list_records', arguments={'kind': 'conversations'}, held=True)
-        model.append(grant, 0, 'Conversation titles: Payroll dispute with Ada')
-        model.finish(grant, 'completed')
-        run.retire()
-        self.run = run
-        _, open_conversation, run, model, grant = self.assistant_run(ADMIN)
-        model.append(grant, 0, 'Payroll runs on the last day')
-        model.finish(grant, 'completed')
-        run.retire()
-        self.run = run
-        _, _, _, model, grant = self.assistant_run(ADMIN)
-        found = model.content(grant, 'conversation.search', query='Payroll', limit=10)
-        self.assertEqual({match['conversation'] for match in found['matches']}, {open_conversation})
-        self.assertNotIn(held_conversation, json.dumps(found))
+        def read_then_close(store, *args, **kwargs):
+            found = turn(store, *args, **kwargs)
+            bots.assistant_mark(owner, open_conversation, [], closed=True)
+            return found
+        with patch.object(ConversationStore, 'history_turn', read_then_close):
+            self.assertEqual(read(open_conversation, open_message), {'found': False})
 
     def test_a_conversation_closed_during_the_search_is_dropped(self):
         """ADR 0209 section 5: a held read that closes a conversation while a search runs

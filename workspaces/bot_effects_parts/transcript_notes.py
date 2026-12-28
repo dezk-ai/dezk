@@ -1,9 +1,13 @@
 """Context sizing, transcript formatting, call notes, and turn-note helpers."""
 
+import math
 import re
 import threading
+import time
+from collections import Counter
 
 from ..model_protocol import LEGACY_ANSWER_BYTES
+from ..work_log import work_text
 from . import _be
 
 # Turns whose first clock reading is kept; the oldest is forgotten first.
@@ -58,6 +62,11 @@ def bounded_history_context(value, start):
 # The most turns one conversation.search decrypts before it reports a
 # truncated answer.
 SEARCH_TURN_LIMIT = 1000
+# The part of a text that one match shows. Ten of them fit the 64 KiB reply also when each character is escaped.
+SNIPPET_BEFORE, SNIPPET_CHARACTERS = 160, 480
+# The most characters of a turn in one conversation.read: they fit the 32 KiB tool result and the 64 KiB reply
+# also when each character is escaped.
+READ_CHARACTERS = 4000
 # The earlier turns whose tool names a turn context carries.
 EARLIER_TURNS_RECORDED = 3
 # This is the last message of a request, and two models then ended a turn with no answer.
@@ -186,27 +195,30 @@ def paused_draft(turn, records):
     return be.PAUSED_DRAFT + '\n\n' + draft
 
 
-def search_snippet(text, needle, before=160, after=320):
-    """The window of ``text`` around the first case-insensitive match of the
-    casefolded ``needle``, or ``None``. Casefolding can change the length of
-    the text (``ß`` becomes ``ss``), so the match offsets are mapped back to
-    the original characters."""
-    folded = text.casefold()
-    position = folded.find(needle)
-    if position < 0:
-        return None
-    if len(folded) == len(text):
-        first, last = position, position + len(needle)
-    else:
-        first, ending, folded_at = None, position + len(needle) - 1, 0
-        for index, character in enumerate(text):
-            folded_at += len(character.casefold())
-            if first is None and folded_at > position:
-                first = index
-            if folded_at > ending:
-                last = index + 1
-                break
-    return text[max(0, first - before):min(len(text), last + after)]
+def searched_texts(turn, kind):
+    """The (role, offset, text) parts of a turn that ``conversation.search`` reads, the answer first. An offset
+    counts the member's message and then the answer, as ``conversation.read`` does."""
+    # Set-aside text, a failed or unverified answer, and the draft of an unfinished turn stay with the host.
+    # An application guard.
+    texts = [] if kind == 'work' else [('assistant', len(turn['text']), _be().searchable_answer(turn)),
+                                       ('user', 0, turn['text'])]
+    if kind != 'messages' and 'work' in turn:
+        # dezk-ai/dezk#363: the turn's work log entry; it finds a silent run, which has no answer to search.
+        texts.append(('work', 0, work_text(turn['work'])))
+    return texts
+
+
+def ranked(found, count):
+    """The matches of a history search, best first: a text with rarer words of the ``count`` searched, then the one
+    with more points, then the newer one. Texts that hold all the words are equal in the first."""
+    holders = Counter(index for item in found for index in item[-1].found)
+    rarity = [math.log(1 + len(found) / holders[index]) if holders[index] else 0 for index in range(count)]
+    return sorted(found, key=lambda item: (-sum(rarity[index] for index in item[-1].found), -item[-1].points))
+
+
+def date_text(seconds):
+    """A time as the work log writes it, or None when the host has no record of it."""
+    return None if seconds is None else time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(seconds))
 
 
 def proposal_outcome_note(states):

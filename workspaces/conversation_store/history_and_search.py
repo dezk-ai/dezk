@@ -183,6 +183,17 @@ class HistoryAndSearchMixin:
         return dict(self.records.execute(Op.TURN_TIMES,
             (subject, conversation, json.dumps(messages), operation)))
 
+    def turn_dates(self, subject, conversation, messages):
+        """When each of these turns of the owner's conversation was sent, in seconds. A turn with no record of it is
+        left out. The time is a clear host record, so this needs no key."""
+        return self._turn_times(identifier(subject), identifier(conversation), messages, 'turn.submitted')
+
+    def turn_neighbours(self, subject, conversation, cursor):
+        """The messages of the turns just before and just after the turn at ``cursor``, None where there is none."""
+        place = (identifier(subject), identifier(conversation), cursor)
+        return tuple(row and row[0] for row in (self.records.execute(operation, place).fetchone()
+                                                for operation in (Op.EARLIER_TURN_SELECT, Op.LATER_TURN_SELECT)))
+
     def _add_turn_times(self, subject, conversation, turns):
         messages = [turn['message'] for turn in turns]
         if not messages:

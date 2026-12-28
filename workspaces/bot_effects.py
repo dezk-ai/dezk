@@ -89,7 +89,6 @@ from .bot_effects_parts.transcript_notes import (
     recorded_calls as recorded_calls,
     room_readable as room_readable,
     run_effects,
-    search_snippet as search_snippet,
     searchable_answer as searchable_answer,
     stopped_turn_note as stopped_turn_note,
     stored_turn as stored_turn,
@@ -424,7 +423,7 @@ class BotEffectsService(
                     'room.files.list', 'room.files.read', 'room.files.write', 'room.files.stage', 'room.skill.helper',
                     'desktop.alert', 'routine.problem', 'egress.propose', 'egress.list', 'app.propose', 'app.run', 'app.list',
                     'bot.propose_instructions', 'personal_skill.draft',
-                    'conversation.search', 'skill.list', 'skill.view', 'skill.catalog.search', 'skill.catalog.view', 'skill.catalog.read', 'agent.plugin', 'attachment.list', 'attachment.key',
+                    'conversation.search', 'conversation.read', 'skill.list', 'skill.view', 'skill.catalog.search', 'skill.catalog.view', 'skill.catalog.read', 'agent.plugin', 'attachment.list', 'attachment.key',
                     'file.begin', 'file.chunk', 'file.finish',
                     'assistant.call', 'assistant.poll', 'assistant.mark', 'turn.usage') or (
                     uid == self.config['broker_uid'] and type(action) is str and action in run_effects()):

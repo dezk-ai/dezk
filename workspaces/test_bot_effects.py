@@ -4580,6 +4580,7 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         ('schedule.list', {}), ('schedule.cancel', {'schedule': str(uuid4())}),
         ('egress.propose', {'destination': 'example.org', 'reason': 'late'}), ('egress.list', {}),
         ('conversation.search', {'query': 'late', 'limit': 3}),
+        ('conversation.read', {'conversation': str(uuid4()), 'message': str(uuid4()), 'offset': 0}),
         ('file.begin', {'name': 'late.txt', 'title': 'late', 'size': 4, 'sha256': 'a' * 64}),
         ('file.chunk', {'offset': 0, 'data': 'bGF0ZQ=='}), ('file.finish', {}),
     )
@@ -4726,9 +4727,12 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         content = self.services['content']
         self.assertEqual(content.handle({'action': 'context', 'run': live}, 400)['messages'][0]['content'], 'First question')
         self.assertEqual(content.handle({'action': 'schedule.list', 'run': live}, 400), [])
+        # The request that the run answers is not a match of its own search, but the run can read its own turn.
         self.assertEqual(content.handle({'action': 'conversation.search', 'run': live,
-                                         'query': 'First', 'limit': 3}, 400)['matches'][0]['role'],
-                         'user')
+                                         'query': 'First', 'limit': 3}, 400)['matches'], [])
+        self.assertEqual(content.handle({'action': 'conversation.read', 'run': live, 'offset': 0,
+                                         **{name: self.context[name] for name in ('conversation', 'message')}},
+                                        400)['user'], 'First question')
         self.assertTrue(self.client.check(live))
         # ADR 0145: the live run shows a file, and only its owner reads it back.
         import base64
@@ -5131,6 +5135,66 @@ class SeveralBotsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         self.assertEqual([match['snippet'] for match in found['matches'] if match['role'] == 'assistant'],
                          ['Orchid sent three invoices; all are paid.'])
 
+    def test_the_history_search_ranks_word_matches_and_opens_a_match(self):
+        """ADR 0204, amendment of 2026-12-28: the best matches of all the words come first, each with its date; some of
+        the words are enough only when no text has them all; and a match opens at its place, in parts."""
+        from .bot_effects_parts.transcript_notes import READ_CHARACTERS
+        conversation = self.user('create')
+        long_answer = 'Notes. ' * 1000 + 'The renewal of the contract with Ácme is due in March.' + ' More.' * 1000
+        turns = [self.stored_turn(conversation, text, [[('text', answer)]] if outcome == 'completed' else (), outcome)[2]
+                 for text, answer, outcome in (
+                     ('When is it due?', long_answer, 'completed'),
+                     ('Acme called.', 'Recontracting: prerenewals of an acmeist group.', 'completed'),
+                     ('A contract for the office?', 'The contract is signed.', 'completed'),
+                     ('Is the contract signed?', 'Yes.', 'completed'),
+                     ('Orchids', None, None))]
+        self.content_rows("UPDATE tenant_activity SET recorded_at=? WHERE message=? AND operation='turn.submitted'",
+                          (1_772_357_400, turns[0]))
+        model, grant, _ = self.stored_turn(conversation, 'Find the acme contract renewal')
+        search = lambda query, limit=10: model.content(grant, 'conversation.search', query=query, limit=limit)
+        # The newer text has the words only inside other words. The search is not a match of itself.
+        found = search('acme contract renewal')
+        self.assertEqual([(match['message'], match['role']) for match in found['matches']],
+                         [(turns[0], 'assistant'), (turns[1], 'assistant')])
+        self.assertEqual((found['matched'], found['truncated']), ('all words', False))
+        best, = search('acme contract renewal', 1)['matches']
+        self.assertEqual(best, found['matches'][0])
+        self.assertEqual(best['at'], '2026-03-01 09:30 UTC')
+        self.assertIn('renewal of the contract with Ácme', best['snippet'])
+        self.assertLessEqual(len(best['snippet']), 482)
+        # No text has both words: the rare one counts more than the common one, then a whole word, then the newer text.
+        some = search('contract orchids')
+        self.assertEqual((some['matched'], [match['message'] for match in some['matches']]),
+                         ('some words', [turns[4], turns[3], turns[2], turns[2], turns[0], turns[1]]))
+        self.assertEqual(search('contract zebra "march is due"', 2)['truncated'], True)
+        self.assertEqual(search('"with acme is due" march')['matches'][0]['message'], turns[0])
+        self.assertEqual(search('zebra')['matches'], [])
+        # With enough of the best matches, the search does not open the older conversations, and it says so.
+        self.assertEqual([(len(found['matches']), found['truncated']) for found in (search('orchids', 1), search('orchids'))],
+                         [(1, True), (1, False)])
+        # The match opens at its place; the parts join to the whole turn, and the turns around it are named.
+        read = lambda message, offset=0: model.content(grant, 'conversation.read', conversation=conversation,
+                                                       message=message, offset=offset)
+        opened = read(turns[0], best['offset'])
+        self.assertTrue(opened['assistant'].startswith(best['snippet'].strip('…')))
+        self.assertEqual({name: opened[name] for name in ('found', 'at', 'outcome', 'previous', 'next', 'untrusted')},
+                         {'found': True, 'at': best['at'], 'outcome': 'completed', 'previous': None, 'next': turns[1],
+                          'untrusted': True})
+        self.assertTrue(opened['work'].startswith('Work log, '))
+        asked, answered, offset = '', '', 0
+        while offset is not None:
+            part = read(turns[0], offset)
+            self.assertLessEqual(len(part.get('user', '') + part.get('assistant', '')), READ_CHARACTERS)
+            asked, answered, offset = asked + part.get('user', ''), answered + part.get('assistant', ''), part['next_offset']
+        self.assertEqual((asked, answered), ('When is it due?', long_answer))
+        # The draft of a turn that did not finish stays with the host, and an unknown turn is not found.
+        self.assertEqual([name in read(turns[4]) for name in ('user', 'assistant', 'work')], [True, False, False])
+        self.assertEqual(read(str(uuid4())), {'found': False})
+        for wrong in ({'offset': -1}, {'offset': True}, {'message': 'x'}, {'conversation': None}):
+            with self.subTest(wrong=wrong), self.assertRaises(ProviderDenied):
+                model.content(grant, 'conversation.read', **{'conversation': conversation, 'message': turns[0],
+                                                             'offset': 0, **wrong})
+
     def test_node_mode_asks_the_shared_dispatch_whether_a_turn_is_live(self):
         """In node mode the consumer has no grant table; turn_live asks the
         dispatch record by message (iteration 66, 2026-09-20: reading the
@@ -5251,15 +5315,6 @@ class SeveralBotsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         self.assertIn('Answer in plain text.', c1['instructions'])  # the platform section still follows
         self.assertTrue(c1['instructions'].index('rhyming') < c1['instructions'].index('Answer in plain text.'))
         self.assertIsNone(model1.agent_context(a1)['bot']['tools'])  # nothing listed: all admitted tools
-        found = model1.content(a1, 'conversation.search', query='Say hello', limit=10)
-        self.assertEqual({match['conversation'] for match in found['matches']}, {poem})
-        self.assertFalse(found['truncated'])
-        # A search reads at most SEARCH_TURN_LIMIT turns, then says it stopped.
-        from unittest import mock
-        from . import bot_effects
-        with mock.patch.object(bot_effects, 'SEARCH_TURN_LIMIT', 0):
-            bounded = model1.content(a1, 'conversation.search', query='Say hello', limit=10)
-        self.assertEqual((bounded['matches'], bounded['truncated']), ([], True))
         model1.append(a1, 0, 'ok'); model1.finish(a1, 'completed'); run1.retire()
         self.run = run1
         run2, model2, grant2 = self.session_for(note, m2, clerk['bot_version'])
@@ -5273,6 +5328,26 @@ class SeveralBotsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         history_poem = self.user('history', conversation=poem)
         history_note = self.user('history', conversation=note)
         self.assertEqual((history_poem[0]['chunks'], history_note[0]['chunks']), (['ok'], ['ok']))
+        # Each agent finds and opens only its own conversations.
+        run3, model3, _ = self.session_for(poem, self.user('submit', conversation=poem, request=str(uuid4()),
+                                                           text='Search'), poet['bot_version'])
+        a3 = model3.authorize(model3)
+        found = model3.content(a3, 'conversation.search', query='hello say', limit=10)
+        self.assertEqual({match['conversation'] for match in found['matches']}, {poem})
+        self.assertFalse(found['truncated'])
+        for conversation, message, seen in ((poem, m1, True), (note, m2, False), (poem, m2, False),
+                                            (self.context['conversation'], self.context['message'], False)):
+            opened = model3.content(a3, 'conversation.read', conversation=conversation, message=message, offset=0)
+            self.assertEqual(opened['found'], seen)
+            self.assertEqual(len(opened) > 1, seen)
+        # A search reads at most SEARCH_TURN_LIMIT turns, then says it stopped.
+        from unittest import mock
+        from . import bot_effects
+        for limit, count in ((0, 0), (1, 0), (2, 1)):
+            with mock.patch.object(bot_effects, 'SEARCH_TURN_LIMIT', limit):
+                bounded = model3.content(a3, 'conversation.search', query='Say hello', limit=10)
+            self.assertEqual((len(bounded['matches']), bounded['truncated']), (count, limit < 2))
+        self.run = run3
 
     def test_2_editing_creates_a_version_the_next_turn_uses_and_history_keeps_the_old_one(self):
         poet = self.user('bot_create', name='Poet', instructions='Rhyme.')
@@ -6144,11 +6219,49 @@ class AlertReaderRoutingTests(TestCase):
         self.assertEqual(calls, [('content', 'ensure', 0)])
 
 
-class SearchSnippetTests(TestCase):
-    def test_the_snippet_window_follows_the_original_text_when_casefold_changes_its_length(self):
-        from .bot_effects import search_snippet
-        text = '\u00df' * 200 + 'Needle' + 'x' * 400
-        self.assertEqual(search_snippet(text, 'needle'), text[40:526])
-        self.assertEqual(search_snippet('a' * 200 + 'Needle' + 'x' * 400, 'needle'), 'a' * 160 + 'Needle' + 'x' * 320)
-        self.assertEqual(search_snippet('Stra\u00dfe', 'strasse'), 'Stra\u00dfe')
-        self.assertIsNone(search_snippet('nothing here', 'needle'))
+class SearchWordsTests(TestCase):
+    def test_a_text_matches_on_all_the_words_and_its_snippet_marks_them_as_written(self):
+        from .search_words import BEST, SearchWords
+
+        def marked(query, text, before=10, size=60, every=True):
+            match = SearchWords(query).match(text, every=every)
+            if match is None:
+                return None
+            snippet, marks, low = match.snippet(before, size)
+            body = snippet.removeprefix('…').removesuffix('…')
+            self.assertEqual(text[low:low + len(body)], body)
+            self.assertLessEqual(len(body), size)
+            return [snippet[start:start + length] for start, length in marks]
+        # Each match is the text as written, where a character folds to two, to none, or the text has accents.
+        for query, text, expected in (
+                ('STRASSE lodz', 'Łódź, Große Straße 5', ['Łódź', 'Straße']),
+                ('istanbul', '\u00df' * 40 + ' İstanbul', ['İstanbul']),
+                ('cafe zolw', 'Un cafe\u0301 pour le żółw 🎉', ['cafe\u0301', 'żółw']),
+                ('резюме', 'Моё РЕЗЮМЕ', ['РЕЗЮМЕ']), ('東京 会議', '会議は東京で', ['会議', '東京']), ('각', '생각', ['각']),
+                # Double quotes, also typographic ones: written together. An open quote is only a sign.
+                ('"due date" acme', 'Acme: due\n  date', ['Acme', 'due\n  date']), ('“due date”', 'date due', None),
+                ('"due acme', 'acme is due', ['acme', 'due']),
+                # A short word starts a word of the text and is not marked; alone, it is the search.
+                ('plan b', 'The plan: bring it', ['plan']), ('plan b', 'The plan: a club', None),
+                ('q3', 'The Q3 plan', ['Q3']), ('ai', 'said again', None), ('of', 'off', ['of']),
+                # Signs around a word do not count, unless the search has nothing else.
+                ('acme, renewal?', 'renewal - Acme', ['renewal', 'Acme']), ('??', 'Really??', ['??']),
+                ('\u0301\u0301', 'e\u0301', None), ('acme zebra', 'Only Acme', None)):
+            with self.subTest(query=query, text=text):
+                self.assertEqual(marked(query, text), expected)
+        self.assertEqual(marked('acme zebra', 'Only Acme', every=False), ['Acme'])
+        self.assertIsNone(marked('plan b', 'A bee', every=False))
+        # The snippet is where the words are closest, not at the first of them.
+        text = 'acme ' + 'x ' * 200 + 'the renewal for Acme ' + 'x ' * 200 + 'renewal'
+        snippet, marks, _ = SearchWords('acme renewal').match(text).snippet(10, 60)
+        self.assertEqual([snippet[start:start + length] for start, length in marks], ['renewal', 'Acme'])
+        self.assertTrue(snippet.startswith('…') and snippet.endswith('…'))
+        # Near the end of a text, the lead stays as short, so the first lines of the snippet show the match.
+        self.assertEqual(SearchWords('acme').match('x ' * 200 + 'Acme.').snippet(10, 60)[:2],
+                         ('…' + 'x ' * 5 + 'Acme.', [[11, 4]]))
+        # Whole words written together have the most points; then near words, words apart, and parts of words.
+        points = [SearchWords('acme renewal').match(text).points for text in (
+            'Acme renewal', 'renewal of the contract for Acme', 'acme ' + 'x ' * 200 + 'renewal',
+            'acmeist prerenewals')]
+        self.assertEqual(points, sorted(points, reverse=True))
+        self.assertEqual((points[0], len(set(points))), (BEST, 4))
