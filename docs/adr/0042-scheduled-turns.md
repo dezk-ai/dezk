@@ -279,6 +279,86 @@ The model still cannot pause, resume or edit a routine; only the owner can, on t
 A room turn keeps `schedule.propose`, `schedule.list` and `schedule.cancel` and the room routine approval of ADR 0133.
 The content effect names `schedule.propose`, `schedule.list` and `schedule.cancel` stay as the worker's wire contract.
 
+## Amendment of 2026-12-28 (Proposed): a check before a routine's run
+
+Status of this amendment: Proposed. The product owner has not accepted it.
+It extends the sections "Editing a private routine" and "Direct creation through the Hermes cron name", and it applies to the room routines of ADR 0133 (not in this repository) too.
+
+Reason.
+Many routines run often and usually find nothing, and each run costs a full model turn.
+
+Decision 1: a repeating routine can have one optional check, `new-messages`.
+Before a due run the host looks for something new where the routine runs, with no model call.
+For a private routine that is a message of the member in the routine's conversation.
+For a room routine that is a post in its room that the agent's owner may read.
+When there is nothing new, no turn starts and nothing is posted. The routine moves to its next due time.
+The host makes the check itself (`workspaces/routine_checks.py`). It never runs code that a model or a member wrote.
+A routine with no check behaves as before.
+
+Decision 2: the check has the routine's authority and no more.
+A private check runs only after the due poll has found the routine's standing authority (ADR 0053), and it asks that authority for the history of that one conversation.
+It reads the positions and the origins of turns or posts, never their text.
+
+Decision 3: a doubt runs the routine.
+The host skips a run only when all of these are true:
+
+- The routine has already run in this conversation or room with this check.
+- That run completed. It did not fail, did not stop at its limits and reported no problem. A room's run posted its answer.
+- Nothing is new after that run.
+- The next due time is still in the longest time without a run.
+
+The turns that the host starts itself are not new: the runs of routines, the reports of background jobs and the messages of other agents.
+In a room, the answers of a routine and the answers that it asked other agents for are not new. So routines do not wake each other.
+A check that fails runs the routine. After three such runs in sequence, the member gets one alert, or the room gets one notice, and the list says that the check does not work.
+
+Decision 4: the longest time without a run is part of the check.
+The member or the agent chooses it: longer than the time between two runs, and at most 30 days.
+The default is the first of 1, 7 and 30 days that is longer than the time between two runs.
+The last run before the end of a routine is never skipped.
+
+Decision 5: the routine's row holds the position of the last run, never content.
+The position moves only when a run was accepted: in the same transaction as the next due time.
+A crash before that leaves the routine due, so no change is lost. The worst result is one more run.
+An edit of the routine or of its check removes the position, so the next due time runs.
+The row also holds when the last check was made and how many runs it skipped since the last run.
+The run's prompt does not name the skips, so a replayed round builds the same request.
+
+Decision 6: the member and the agent both set, see and remove the check.
+The member uses the routine's edit form. In a room, the agent's owner uses the routines list, and the approval card shows the check.
+The list says what the check waits for, when it was last made, and how many runs it skipped.
+The agent sets the check when it creates the routine.
+In a private turn it can also set or remove the check later, with the action `update` of `cronjob_manage` and the content effect `schedule.check`.
+This is the one part of a routine that the model can change. Every other edit, pause and resume stays with the owner.
+A run cannot change the check of the routine that started it, as it cannot cancel that routine.
+
+These signals were looked at and are not part of this amendment:
+
+| Signal | Why not now |
+| --- | --- |
+| A new item in a connected service, such as mail | It is the most useful one. A connector read needs the authority of a running turn and its model account. A read with no turn needs its own decision. |
+| A changed file in the workspace | The host can read the files only from a running computer. The computer is usually off when a routine is due. |
+| A web page | A fetch needs a running turn, and most pages change on each read. |
+| A room's posts for a private routine | A private run cannot read a room, so the check would have more authority than the routine. |
+
+Limits:
+
+- A changed room folder, room setting or agent note with no post is not new to the check. The tool description and the edit form say what the check does not see.
+- The check does not know what the routine's task needs. A wrong choice delays work for at most the longest time without a run.
+- These rules are application guards in the content service, not a security boundary.
+
+Open items of this amendment:
+
+- Which connector reads may run with no turn, under which authority, and who pays for them.
+- Whether the agent should offer the check itself when a routine often has nothing to report.
+
+Behavioral tests:
+
+- A checked routine is skipped with nothing new, and it runs after a new message, after a failed run, in another conversation and at the longest time. A routine with no check runs each time.
+- A room routine is skipped with nothing new. Its own answers and the posts that its owner may not read are not new.
+- A check that this version cannot make runs the routine and is reported once.
+- The agent sets and removes the check, no other field, and not from the routine's own run.
+- Only the agent's owner changes the check of a room routine.
+
 ## Scope
 
 This record defines the `schedule.propose` operation that ADR 0024 (not in this repository) left undefined, together with `schedule.list` and `schedule.cancel`, and the bot-initiated turn they produce in the conversation contract of ADR 0021 (not in this repository).
