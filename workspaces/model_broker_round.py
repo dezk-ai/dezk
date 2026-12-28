@@ -942,10 +942,10 @@ class _RespondV2Round:
         self.attempted, self.outcome = True, 'unknown'
         if self.round_calls is not None:
             self.round_calls.begin()
-        cache_label = (self.request.get('cache_label') if isinstance(self.request, dict) else None) or (
-            self.context.get('cache_label') if isinstance(self.context, dict) else None)
         if hasattr(broker.transport, 'cache_label'):
-            broker.transport.cache_label = cache_label if isinstance(cache_label, str) and cache_label else None
+            label = ((self.request.get('cache_label') if isinstance(self.request, dict) else None)
+                     or (self.context.get('cache_label') if isinstance(self.context, dict) else None))
+            broker.transport.cache_label = label if isinstance(label, str) and label else None
         self.stream = broker.transport.events(self.payload, secret)
         del secret
         return None

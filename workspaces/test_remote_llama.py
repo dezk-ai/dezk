@@ -293,39 +293,32 @@ class RemoteTransportTests(IsolatedAsyncioTestCase):
         self.assertEqual((caught.exception.status, caught.exception.category, caught.exception.retry_after),
                          (429, 'rate-limit', 6.0))
         # Preflight caching within TTL, rerun after expiry, clearing on HTTP 4xx, and connector loop safety.
-        with self.subTest('preflight-cache-4xx-clear-and-loop-connector'):
-            import time
-            from .remote_llama import PREFLIGHT_TTL_SECONDS
-            cache_transport = RemoteLlamaTransport(CONFIG)
-            preflight_calls = 0
+        import time
+        from .remote_llama import PREFLIGHT_TTL_SECONDS
+        cache_transport, preflight_calls = RemoteLlamaTransport(CONFIG), 0
 
-            async def fake_preflight(_session):
-                nonlocal preflight_calls
-                preflight_calls += 1
+        async def fake_preflight(_session):
+            nonlocal preflight_calls
+            preflight_calls += 1
 
-            cache_transport.preflight = fake_preflight
-            ok_sess, _ = self.session_for(body)
-            with patch('workspaces.remote_llama.aiohttp.ClientSession', return_value=ok_sess):
-                [e async for e in cache_transport.events(payload, None)]
-                [e async for e in cache_transport.events(payload, None)]
-                self.assertEqual(preflight_calls, 1)
-                cache_key, _ = cache_transport._preflight_ok
-                cache_transport._preflight_ok = (cache_key, time.monotonic() - PREFLIGHT_TTL_SECONDS - 1)
-                [e async for e in cache_transport.events(payload, None)]
-                self.assertEqual(preflight_calls, 2)
-            # HTTP 4xx clears cached preflight immediately.
-            err404_sess, _ = self.session_for(b'{"error":{"message":"missing"}}', status=404)
-            with patch('workspaces.remote_llama.aiohttp.ClientSession', return_value=err404_sess):
-                with self.assertRaises(ModelStreamSelectionDenied):
-                    await anext(cache_transport.events(payload, None))
-            self.assertIsNone(cache_transport._preflight_ok)
-            # Changing event loop replaces the cached connector.
-            first_conn = cache_transport._ensure_connector()
-            cache_transport._connector_loop = object()
-            second_conn = cache_transport._ensure_connector()
-            self.assertIsNot(first_conn, second_conn)
-            await first_conn.close()
-            self.assertTrue(await cache_transport.settle(timeout=5))
+        cache_transport.preflight = fake_preflight
+        ok_sess, _ = self.session_for(body)
+        with patch('workspaces.remote_llama.aiohttp.ClientSession', return_value=ok_sess):
+            [e async for e in cache_transport.events(payload, None)]
+            [e async for e in cache_transport.events(payload, None)]
+            self.assertEqual(preflight_calls, 1)
+            cache_transport._preflight_ok = (cache_transport._preflight_ok[0], time.monotonic() - PREFLIGHT_TTL_SECONDS - 1)
+            [e async for e in cache_transport.events(payload, None)]
+            self.assertEqual(preflight_calls, 2)
+        err404_sess, _ = self.session_for(b'{"error":{"message":"missing"}}', status=404)
+        with patch('workspaces.remote_llama.aiohttp.ClientSession', return_value=err404_sess), self.assertRaises(ModelStreamSelectionDenied):
+            await anext(cache_transport.events(payload, None))
+        self.assertIsNone(cache_transport._preflight_ok)
+        first_conn = cache_transport._ensure_connector()
+        cache_transport._connector_loop = object()
+        self.assertIsNot(first_conn, cache_transport._ensure_connector())
+        await first_conn.close()
+        self.assertTrue(await cache_transport.settle(timeout=5))
 
 
 class ErrorDiagnosticTests(TestCase):

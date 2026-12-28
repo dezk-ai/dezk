@@ -714,19 +714,15 @@ class OpenAIAPIDialectTests(OpenAIHTTPTests):
                                  allow_server_tools=(bad_item['type'] == 'custom_tool_call')).feed(
                     frames({'type': 'response.output_item.done', 'item': bad_item}))
         # Responses wire sets a stable hashed prompt_cache_key when cache_label is present.
-        with self.subTest('responses-prompt-cache-key'):
-            cache_ep = {**ENDPOINT, 'base_url': 'https://api.openai.com', 'model': 'gpt-6-unlisted'}
-            cache_prof = OpenAIProfile(cache_ep)
-            cache_tr = OpenAITransport(cache_ep, cache_prof)
-            cache_payload, _, _ = cache_prof.request(
-                {'instructions': 'Be brief.', 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []})
-            self.assertNotIn('prompt_cache_key', cache_tr._wire(cache_payload))
-            cache_tr.cache_label = 'conv-secret-label-1'
-            keyed = cache_tr._wire(cache_payload)
-            self.assertIn('prompt_cache_key', keyed)
-            self.assertNotIn('conv-secret-label-1', keyed['prompt_cache_key'])
-            self.assertEqual(len(keyed['prompt_cache_key']), 32)
-            self.assertEqual(keyed['prompt_cache_key'], cache_tr._wire(cache_payload)['prompt_cache_key'])
+        cache_ep = {**ENDPOINT, 'base_url': 'https://api.openai.com', 'model': 'gpt-6-unlisted'}
+        cache_prof = OpenAIProfile(cache_ep)
+        cache_tr = OpenAITransport(cache_ep, cache_prof)
+        cache_payload, _, _ = cache_prof.request({'instructions': 'Be brief.', 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []})
+        self.assertNotIn('prompt_cache_key', cache_tr._wire(cache_payload))
+        cache_tr.cache_label = 'conv-secret-label-1'
+        key = cache_tr._wire(cache_payload)['prompt_cache_key']
+        self.assertEqual((len(key), key, 'conv-secret-label-1' in key),
+                         (32, cache_tr._wire(cache_payload)['prompt_cache_key'], False))
 
 
     async def test_refusal_and_content_filter_are_named_denials_without_provider_text(self):

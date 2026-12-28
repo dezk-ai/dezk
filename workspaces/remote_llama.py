@@ -728,11 +728,7 @@ PREFLIGHT_TTL_SECONDS = 60.0
 
 
 class RemoteLlamaTransport:
-    """Pooled HTTP/SSE transport for remote llama-server / OpenAI-compatible endpoints.
-
-    Callers must invoke ``settle()`` or ``stop_readers()`` when done with a transport
-    to close its pooled ``aiohttp.TCPConnector``.
-    """
+    """Pooled transport for llama-server / OpenAI-compatible endpoints; call ``settle()`` or ``stop_readers()`` to close."""
 
     retry_pre_send_connect_timeout = True
     # The observer of this transport's provider streams (local_model.StreamObserver), or None.
@@ -759,23 +755,15 @@ class RemoteLlamaTransport:
 
     def _ensure_connector(self):
         loop = asyncio.get_running_loop()
-        if (self._connector is None or self._connector.closed
-                or self._connector_loop is not loop):
+        if self._connector is None or self._connector.closed or self._connector_loop is not loop:
             self._connector = aiohttp.TCPConnector(use_dns_cache=False)
             self._connector_loop = loop
         return self._connector
 
-    def _preflight_cache_key(self):
-        auth_digest = hashlib.sha256((self._headers().get('Authorization') or '').encode('utf-8')).hexdigest()
-        return (self.config['base_url'], self.config['model_path'], self.config['build'],
-                self.config['context_tokens'], auth_digest)
-
-    def _preflight_is_fresh(self, key):
-        cached = self._preflight_ok
-        ttl = self.preflight_ttl_seconds
-        return (cached is not None and cached[0] == key
-                and type(ttl) in (int, float) and ttl > 0
-                and 0 <= time.monotonic() - cached[1] < ttl)
+    async def _close_connector(self):
+        if self._connector is not None:
+            conn, self._connector, self._connector_loop = self._connector, None, None
+            await conn.close()
 
     def for_child(self):
         """An independent transport for a delegated child so concurrent siblings keep separate
@@ -836,11 +824,14 @@ class RemoteLlamaTransport:
             raise ProviderDenied('Remote transport accepts no provider credential.')
         _validate_transport_payload(payload, self.profile)
         timeout = aiohttp.ClientTimeout(total=600, connect=5, sock_read=self.sock_read_timeout)
-        cache_key = self._preflight_cache_key()
-        if not self._preflight_is_fresh(cache_key):
-            connector = self._ensure_connector()
+        auth_digest = hashlib.sha256((self._headers().get('Authorization') or '').encode('utf-8')).hexdigest()
+        cache_key = (self.config['base_url'], self.config['model_path'], self.config['build'],
+                     self.config['context_tokens'], auth_digest)
+        cached, ttl = self._preflight_ok, self.preflight_ttl_seconds
+        if not (cached is not None and cached[0] == cache_key and type(ttl) in (int, float)
+                and ttl > 0 and 0 <= time.monotonic() - cached[1] < ttl):
             async with aiohttp.ClientSession(timeout=timeout, trust_env=False,
-                                             connector=connector, connector_owner=False) as session:
+                                             connector=self._ensure_connector(), connector_owner=False) as session:
                 try:
                     self._mark('preflight_started')
                     await self.preflight(session)
@@ -985,10 +976,7 @@ class RemoteLlamaTransport:
                 task.cancel()
             from .async_host_gate import _drain
             _, cancellation = await _drain(asyncio.gather(*pending, return_exceptions=True))
-        if self._connector is not None:
-            await self._connector.close()
-            self._connector = None
-            self._connector_loop = None
+        await self._close_connector()
         for child in list(getattr(self, '_child_transports', ())):
             stop = getattr(child, 'stop_readers', None)
             if callable(stop):
@@ -1004,10 +992,8 @@ class RemoteLlamaTransport:
         if pending:
             await asyncio.wait(pending, timeout=timeout)
         settled = not any(task for task in self._readers if not task.done())
-        if settled and self._connector is not None:
-            await self._connector.close()
-            self._connector = None
-            self._connector_loop = None
+        if settled:
+            await self._close_connector()
         for child in list(getattr(self, '_child_transports', ())):
             child_settle = getattr(child, 'settle', None)
             if callable(child_settle):

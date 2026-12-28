@@ -745,14 +745,11 @@ class OllamaTransport:
                         from .denials import response_retry_after
                         from .remote_llama import ModelStreamSelectionDenied
                         retry_after = response_retry_after(response)
-                        if (response.status == 429 or 500 <= response.status <= 599
-                                or retry_after is not None):
+                        if response.status == 429 or 500 <= response.status <= 599 or retry_after is not None:
                             category = ('rate-limit' if response.status == 429
                                         else 'provider-error-other' if 500 <= response.status <= 599
                                         else 'unclassified')
-                            raise ModelStreamSelectionDenied(
-                                response.status, category, retry_after=retry_after,
-                            )
+                            raise ModelStreamSelectionDenied(response.status, category, retry_after=retry_after)
                         raise ProviderDenied('Local model did not return the selected stream.')
                     if response.content_type != 'application/x-ndjson':
                         raise ProviderDenied('Local model did not return the selected stream.')
