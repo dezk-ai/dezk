@@ -760,11 +760,12 @@ class AnthropicSSEDecoder(BaseClaudeStreamDecoder):
                 block["thinking"] += delta["thinking"]
         elif (block["type"] == "thinking" and delta.get("type") == "signature_delta"
               and set(delta) == {"type", "signature"} and isinstance(delta["signature"], str)):
-            self._charge_thinking_bytes(delta["signature"])
-            if block.pop("signature_seeded", False):
-                block["signature"] = delta["signature"]
-            else:
-                block["signature"] += delta["signature"]
+            if delta["signature"]:
+                self._charge_thinking_bytes(delta["signature"])
+                if block.pop("signature_seeded", False):
+                    block["signature"] = delta["signature"]
+                else:
+                    block["signature"] += delta["signature"]
         elif block["type"] == "dropped":
             pass
         elif (block["type"] == "tool_use"

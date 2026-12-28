@@ -861,6 +861,18 @@ class AnthropicDecoderTests(TestCase):
         dec.finish()
         self.assertEqual((evts[-1]["type"], dec.provider_blocks[0]),
                          ("response.completed", {"type": "thinking", "thinking": "seed step", "signature": "sig-1-2"}))
+        # An empty signature_delta on a seeded thinking block must keep the seeded signature.
+        empty_sig = stream(
+            frame("content_block_start", index=0, content_block={"type": "thinking", "thinking": "seed", "signature": "keep-sig"}),
+            frame("content_block_delta", index=0, delta={"type": "signature_delta", "signature": ""}),
+            frame("content_block_stop", index=0),
+            frame("content_block_start", index=1, content_block={"type": "tool_use", "id": "toolu_2", "name": TOOL_ALIAS, "input": {}}),
+            frame("content_block_delta", index=1, delta={"type": "input_json_delta", "partial_json": '{"query":"x"}'}),
+            frame("content_block_stop", index=1), stop="tool_use", model=OPUS_THINKING_MODEL)
+        dec = AnthropicSSEDecoder("scope", {TOOL_ALIAS: "connector.mail.search"}, model=OPUS_THINKING_MODEL)
+        evts = dec.feed(empty_sig)
+        dec.finish()
+        self.assertEqual((evts[-1]["type"], dec.provider_blocks[0]["signature"]), ("response.completed", "keep-sig"))
         # THINKING_REPLAY_LIMIT denies explicitly instead of dropping/evicting mid-loop blocks.
         from .anthropic_bedrock_common import THINKING_REPLAY_LIMIT
         bounded = AnthropicProfileV2(model=OPUS_THINKING_MODEL, version="opus-bound")
