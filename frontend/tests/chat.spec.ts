@@ -1007,8 +1007,9 @@ test('the workspace context the platform loaded is not shown as the bot\'s choic
   await chips.locator('.toolchips-row').first().click();
   await expect(chips.locator('.toolchips-detail-wrap').first()).toHaveAttribute('aria-hidden', 'false');
   // Background context loaded by the platform stays inspectable as styled tool cards in its own collapsed disclosure.
-  const loaded = page.locator('.chat-turn-footer details.chat-loaded-only');
-  await loaded.locator('summary').click();
+  const loaded = page.locator('details.chat-loaded-only');
+  await page.locator('.chat-turn').last().getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Background information'}).click();
   await loaded.locator('.toolchips-row').first().click();
   await expect(loaded.locator('.toolchips-detail-lines').first()).toContainText('"action": "inspect"');
   // Host-observed tool refusals (such as vision_analyze with outcome=refused) count as failed, not success.
@@ -1208,8 +1209,9 @@ test('a turn names the company plugin revisions the host offered it', async ({pa
     await route.fulfill({json: result});
   });
   await page.addScriptTag({content: harness('chat.js')});
-  // Company add-ons live inside the collapsed Background information loaded disclosure.
-  await page.locator('details.chat-loaded-only > summary').click();
+  // Company add-ons live inside the Background information drawer opened from the 3-dot menu.
+  await page.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Background information'}).click();
   // Names in the summary; version and load state one click away, in plain words.
   await expect(page.locator('.chat-plugins summary')).toHaveText('Company add-ons available to this reply: word-count, lint-report, hooks');
   await expect(page.locator('.chat-plugins')).not.toContainText('host');
@@ -1624,8 +1626,11 @@ test('a turn the member canceled says so, without an internal code', async ({pag
   // Non-canceled failures keep their compact sources disclosure so members can inspect what was read before retrying.
   const sourcesSummary = page.locator('.chat-turn-footer details.chat-sources > summary');
   await expect(sourcesSummary).toHaveText('1 source');
-  // Background information loaded starts on its own full-width line so expanding it does not shift it.
-  const loadedDetails = page.locator('.chat-turn-footer details.chat-loaded-only');
+  // Background information starts closed out of the footer and opens on its own full-width line below it.
+  await expect(page.locator('details.chat-loaded-only')).toHaveCount(0);
+  await page.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Background information'}).click();
+  const loadedDetails = page.locator('details.chat-loaded-only');
   const loadedSummary = loadedDetails.locator('summary');
   await expect(loadedSummary).toHaveText('Background information loaded');
   const sourcesBox = await sourcesSummary.boundingBox();
@@ -1633,7 +1638,6 @@ test('a turn the member canceled says so, without an internal code', async ({pag
   expect(sourcesBox).not.toBeNull();
   expect(before).not.toBeNull();
   expect(before!.y).toBeGreaterThanOrEqual(sourcesBox!.y + sourcesBox!.height);
-  await loadedSummary.click();
   await expect(loadedDetails).toHaveAttribute('open', '');
   const after = await loadedSummary.boundingBox();
   expect(after).not.toBeNull();
@@ -1673,11 +1677,18 @@ test('text written before the bot used its tools is kept apart from the answer, 
   // ADR 0290: a turn that summarized the earlier messages says so.
   await expect(page.locator('.chat-compacted')).toHaveText('Earlier messages were summarized to keep this conversation going.');
   // Copy gives the answer as the member sees it, in Markdown: no draft, no written tool call.
-  const copy = page.getByRole('button', {name: 'Copy answer'});
+  const footer = page.locator('.chat-turn-footer');
+  const copy = footer.getByRole('button', {name: 'Copy answer'});
+  const more = footer.getByRole('button', {name: 'More actions'});
+  await expect(footer.locator('.chat-listen')).toHaveCount(0);
+  await expect(page.locator('.room-share')).toHaveCount(0);
+  await expect(page.locator('details.chat-loaded-only')).toHaveCount(0);
+  await expect(page.locator('details.chat-set-aside-details')).toHaveCount(0);
   await page.evaluate(() => { const w = window as any; w.kept = w.turns[0];
     w.turns[0] = {...w.kept, chunks: [w.kept.chunks[0], '\n\n**GitLab** says you are alice.\n', w.kept.chunks[2]]}; w.view.update('one', [...w.turns], false); });
   await copy.click();
-  await expect(copy).toHaveText('Copied');
+  await expect(copy).toHaveClass(/is-copied/);
+  await expect(copy).toHaveAttribute('title', 'Copied');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('**GitLab** says you are alice.');
   // Only a finished answer has it.
   for (const change of [{state: 'admitted', outcome: 'incomplete'}, {outcome: 'failed'}, {silent: true}, {chunks: []}]) {
@@ -1686,13 +1697,15 @@ test('text written before the bot used its tools is kept apart from the answer, 
   }
   await page.evaluate(() => { const w = window as any; w.turns[0] = w.kept; w.view.update('one', [...w.turns], false); });
   await expect(copy).toHaveCount(1);
-  // The earlier draft is collapsed under the answer while the tool call sits above it.
+  // The earlier draft is opened from the 3-dot menu while the tool call sits above the answer.
   await expect(page.locator('.toolchips-header')).toHaveText('1 tool call');
+  await expect(page.locator('.chat-turn details')).toHaveCount(0);
+  await more.click();
+  const menu = page.getByRole('menu', {name: 'More actions for this answer'});
+  await expect(menu.getByRole('menuitem')).toHaveText(['Open tool calls beside', 'Earlier draft']);
+  await menu.getByRole('menuitem', {name: 'Earlier draft'}).click();
   const details = page.locator('details.chat-set-aside-details');
   await expect(details).toHaveCount(1);
-  await expect(page.locator('.chat-turn details')).toHaveCount(1);
-  await expect(page.locator('.chat-set-aside')).toBeHidden();
-  await details.locator('summary').click();
   const draft = details.getByRole('region', {name: 'Earlier draft'});
   await expect(draft.locator('.chat-set-aside-label')).toHaveText('Earlier draft, before the agent used its tools · not checked against your data');
   await expect(page.locator('.chat-set-aside .chat-answer')).toHaveClass(/unverified/);

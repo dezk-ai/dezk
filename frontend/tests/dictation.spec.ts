@@ -204,12 +204,14 @@ test('Hands-free /voice mode listens, handles ambient noise, yields to Listen, a
   let before = await page.evaluate(() => (window as any).opened);
   await page.getByRole('button', {name: 'Stop reading'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(before + 1);
-  await page.getByRole('button', {name: 'Listen'}).click();
+  await page.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Listen'}).click();
   await expect(page.getByRole('button', {name: 'Stop reading'})).toBeVisible();
   before = await page.evaluate(() => (window as any).opened);
   await page.getByRole('button', {name: 'Stop reading'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(before + 1);
-  await page.getByRole('button', {name: 'Listen'}).click();
+  await page.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Listen'}).click();
   before = await page.evaluate(() => (window as any).opened);
   await page.evaluate(() => { for (const utterance of (window as any).utterances.splice(0)) utterance.onend?.(); });
   await expect.poll(() => page.evaluate(() => (window as any).opened)).toBe(before + 1);

@@ -132,12 +132,19 @@ export {
 } from './read-aloud/engine';
 
 /* "Listen" on an agent reply; while that reply is spoken it is "Stop reading". It makes no request. */
-export const ListenButton = memo(function ListenButton({text, message, conversation = ''}: {text: string; message: string; conversation?: string}) {
+export function useReplyListen(text: string, message: string) {
   const {offered, speaking: current, loading: pending} = useReadAloud();
-  const hasSpeech = useMemo(() => Boolean(speechText(text)), [text]);
+  const hasSpeech = useMemo(() => Boolean(text && speechText(text)), [text]);
   if (!offered || !hasSpeech) return null;
   const mine = current === message, isLoading = pending === message;
   const online = !readAloudState.provider && chosenVoice()?.localService === false;
+  return {mine, isLoading, online};
+}
+
+export const ListenButton = memo(function ListenButton({text, message, conversation = ''}: {text: string; message: string; conversation?: string}) {
+  const state = useReplyListen(text, message);
+  if (!state) return null;
+  const {mine, isLoading, online} = state;
   return <><button type="button" className={'quiet small-button chat-listen' + (isLoading ? ' is-loading' : '')}
     aria-pressed={mine} aria-busy={isLoading || undefined}
     aria-label={online && !mine ? 'Listen with an online voice' : undefined}
