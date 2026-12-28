@@ -159,6 +159,8 @@ export function createSubmissionController(ctx: ChatContext) {
 
   async function submitText(text: string, files: File[] = [], spoken = false): Promise<boolean> {
     if (state.machine.stopped || !state.conversation || !isBotAvailable(state.machine)) return false;
+    const initialConversation = state.conversation;
+    const initialDraft = storage.draft(initialConversation)?.text;
     await ctx.ops.templateSkillsReady();
     if (state.machine.stopped || !state.conversation || !isBotAvailable(state.machine)) return false;
     state.lastSentAt = Date.now();
@@ -191,6 +193,7 @@ export function createSubmissionController(ctx: ChatContext) {
       };
     }
     const submission = state.pending;
+    const draftText = submission.conversation === initialConversation ? initialDraft : undefined;
     const attempt = state.machine.epoch;
     let optimisticApplied = false;
     const rollbackOptimistic = () => {
@@ -216,6 +219,7 @@ export function createSubmissionController(ctx: ChatContext) {
           text: submission.text,
           ...(spoken ? {spoken: true as const} : {}),
         });
+        if (steered.steered) storage.clearSentDraft(submission.conversation, submission.text, draftText);
         if (!isEpochActive(state.machine, attempt)) return false;
         if (steered.steered) {
           state.pending = null;
@@ -266,7 +270,7 @@ export function createSubmissionController(ctx: ChatContext) {
         optimisticApplied = true;
         render([...currentTurns, optimisticTurn]);
       }
-      if (!await ctx.transport.submit(submission, attempt)) { rollbackOptimistic(); return false; }
+      if (!await ctx.transport.submit(submission, attempt, draftText)) { rollbackOptimistic(); return false; }
       optimisticApplied = false;
       if (!isEpochActive(state.machine, attempt)) return false;
       state.pending = null;
