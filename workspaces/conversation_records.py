@@ -135,8 +135,12 @@ class ConversationOperation(Enum):
     ALERT_ROWS_SELECT_2 = (
         'SELECT id,subject,operation,outcome,conversation,EXISTS(SELECT 1 FROM tenant_activity asked WHERE '
         "asked.tenant=tenant_activity.tenant AND asked.operation IN ('turn.clarification','bot.alert',"
-        "'turn.paused') AND asked.message=tenant_activity.message),alert_text,alert_markdown,alert_severity "
+        "'turn.paused') AND asked.message=tenant_activity.message),alert_text,alert_markdown,alert_severity,message "
         'FROM tenant_activity WHERE tenant=%(tenant)s AND id>%(p0)s ORDER BY id LIMIT %(p1)s')
+    # ADR 0316 amendment of 2026-12-28: whether the latest question of a background turn is asked or closed.
+    QUESTION_ACTIVITY_SELECT = (
+        'SELECT outcome FROM tenant_activity WHERE tenant_activity.tenant=%(tenant)s AND subject=%(p0)s AND '
+        "message=%(p1)s AND operation='turn.question' ORDER BY id DESC LIMIT 1")
     REQUEST_BOT_ALERT_SELECT = (
         'SELECT 1 FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '
@@ -431,7 +435,7 @@ class ConversationOperation(Enum):
         'SELECT kind FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '
         "message=%(p2)s AND kind IN ('stopped','set_aside','working','failure','citation_details',"
-        "'next_steps','correction','compacted','context_fill','steer','clarification','work','remembered') "
+        "'next_steps','correction','compacted','context_fill','steer','clarification','work','remembered','question') "
         'AND sequence=0')
     HISTORY_TURN_READ_SELECT_2 = (
         'SELECT 1 FROM ' + PACKED_CONTENT +

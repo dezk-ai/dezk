@@ -542,6 +542,9 @@ class ToolsAndGuidanceMixin:
         if not getattr(self, '_hub_install', False):
             guest_tools = [item for item in guest_tools if item['function']['name'] not in mb.HUB_INSTALL_TOOLS]
         guest_tools = [mb._host_described(item) for item in guest_tools]
+        if self.asks_member():
+            from .. import background_questions
+            guest_tools = [background_questions.declaration(item) for item in guest_tools]
         search_bridge = self._tool_search_bridge(guest_tools)
         # The first model round of a turn has the image's table, without the member's own local MCP
         # tools, and the computer adds them when it starts. With tool search they stay in the catalog and are

@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from .agent_goals import REPORTED, RESULTS, RESUMABLE, after_run, goal_limits
+from .background_questions import QUESTION_WAIT_SECONDS
 from .errors import ProviderDenied
 from .identifiers import canonical_uuid, workspace_owner
 from .timezones import zone, zone_name
@@ -583,13 +584,16 @@ class ScheduleStore:
     @stored(readonly=True)
     def agent_jobs_standing(self, now=None):
         # ADR 0316 section 4: an ended job whose report waits keeps its authority, within the same standing time.
+        # The publisher fixes ``ends`` once, before the job runs, so it covers the time that the job can wait for its
+        # member's answers. A job that asked nothing leaves this list at its earlier end, and its authority ends there.
         rows = (self.records.execute(ScheduleOperation.AGENT_JOB_STANDING_SELECT).fetchall()
                 + self.records.execute(ScheduleOperation.AGENT_JOB_REPORT_STANDING_SELECT).fetchall())
         return [{'id': row['id'], 'owner': {'tenant': row['tenant'], 'subject': row['subject'],
                                             'workspace': row['workspace']},
                  'conversation': row['conversation'], 'proposer_session_digest': row['session_digest'],
                  'proposer_run': row['run'], 'permission_revision': row['permission_revision'],
-                 'ends': row['created'] + json.loads(row['limits'])['run_seconds'] + self.JOB_STANDING_GRACE,
+                 'ends': (row['created'] + json.loads(row['limits'])['run_seconds'] + self.JOB_STANDING_GRACE
+                          + QUESTION_WAIT_SECONDS),
                  'authority_digest': row['authority_digest']} for row in rows]
 
     @stored(readonly=True)
