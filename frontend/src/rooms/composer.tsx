@@ -187,6 +187,7 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
     const {busy: curBusy, token: curToken, quote: hasQuote, targetsLength, onSend: sendFn, change: setDraft} = stateRef.current;
     if (!sentText.trim() || curBusy || !curToken || (hasQuote && !targetsLength)) return;
     if (voiceMode() && document.activeElement === inputRef.current) inputRef.current?.blur();
+    setPasteError('');  // It would hide why this post was not sent.
     void sendFn(sentText).then(ok => {
       if (ok) setDraft(current => current === sentText ? '' : current);
     });
