@@ -157,7 +157,7 @@ class ProviderServerErrorTests(ModelBrokerV2Fixture):
         now = 1_800_000_000.0
         for headers, seconds in (
                 ({'Retry-After': '90', 'x-ratelimit-remaining-tokens': '0', 'x-ratelimit-reset-tokens': '6m0s'}, 90),
-                ({'retry-after-ms': '1500'}, 1.5),
+                ({'retry-after-ms': '1500'}, 1.5), ({'retry-after-ms': '300000'}, 300.0),
                 ({'x-ratelimit-remaining-requests': '0', 'x-ratelimit-reset-requests': '1h2m3.5s',
                   'x-ratelimit-remaining-tokens': '12', 'x-ratelimit-reset-tokens': '9h'}, 3723.5),
                 ({'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': str(int(now + 45) * 1000)}, 45),
