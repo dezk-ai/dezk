@@ -582,10 +582,10 @@ class ScheduleStore:
     JOB_STANDING_GRACE = 3600
 
     @stored(readonly=True)
-    def agent_jobs_standing(self, now=None):
+    def agent_jobs_standing(self, now=None, *, asked=()):
         # ADR 0316 section 4: an ended job whose report waits keeps its authority, within the same standing time.
-        # The publisher fixes ``ends`` once, before the job runs, so it covers the time that the job can wait for its
-        # member's answers. A job that asked nothing leaves this list at its earlier end, and its authority ends there.
+        # Only a job that has asked its member a question adds QUESTION_WAIT_SECONDS to ``ends``; the publisher
+        # extends its standing authority when it sees the later end.
         rows = (self.records.execute(ScheduleOperation.AGENT_JOB_STANDING_SELECT).fetchall()
                 + self.records.execute(ScheduleOperation.AGENT_JOB_REPORT_STANDING_SELECT).fetchall())
         return [{'id': row['id'], 'owner': {'tenant': row['tenant'], 'subject': row['subject'],
@@ -593,7 +593,7 @@ class ScheduleStore:
                  'conversation': row['conversation'], 'proposer_session_digest': row['session_digest'],
                  'proposer_run': row['run'], 'permission_revision': row['permission_revision'],
                  'ends': (row['created'] + json.loads(row['limits'])['run_seconds'] + self.JOB_STANDING_GRACE
-                          + QUESTION_WAIT_SECONDS),
+                          + (QUESTION_WAIT_SECONDS if row['id'] in asked else 0)),
                  'authority_digest': row['authority_digest']} for row in rows]
 
     @stored(readonly=True)

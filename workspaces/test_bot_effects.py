@@ -1736,9 +1736,14 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
                 self.assertIsNone(ask(str(uuid4())))
         # A job that asked keeps its authority for the day that it could wait; no other job does.
         self.content_rows("UPDATE agent_jobs SET outcome=NULL, state='running' WHERE id=?", (steered,))
+        standing_ends = lambda: {item['id']: item['ends'] for item in service.handle({'action': 'schedule.standing'}, 200)}[steered]
+        base_ends = (self.content_rows('SELECT created FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0]
+                     + json.loads(self.content_rows('SELECT limits FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0])['run_seconds']
+                     + service.content.schedules.JOB_STANDING_GRACE)
         for turn, late, listed in ((grant['message'], 3700, [steered]), (grant['message'], 3700 + day, []),
                                    (running['message'], 3700, [])):
             self.content_rows(place, (conversation if turn == grant['message'] else running['conversation'], turn, steered))
+            self.assertEqual(standing_ends(), base_ends + (day if turn == grant['message'] else 0))
             with patch.object(service.content, 'wall', lambda late=late: time.time() + 1800 + late), patch.object(
                     service.content.schedules, 'agent_job_state') as ended:
                 self.assertEqual([item['id'] for item in host('job.due')], listed)
