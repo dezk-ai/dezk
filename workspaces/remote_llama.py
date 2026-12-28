@@ -728,6 +728,12 @@ PREFLIGHT_TTL_SECONDS = 60.0
 
 
 class RemoteLlamaTransport:
+    """Pooled HTTP/SSE transport for remote llama-server / OpenAI-compatible endpoints.
+
+    Callers must invoke ``settle()`` or ``stop_readers()`` when done with a transport
+    to close its pooled ``aiohttp.TCPConnector``.
+    """
+
     retry_pre_send_connect_timeout = True
     # The observer of this transport's provider streams (local_model.StreamObserver), or None.
     stream_observer = None
@@ -746,13 +752,17 @@ class RemoteLlamaTransport:
         self.text_batch_seconds = text_batch_seconds
         self._readers = set()
         self._connector = None
+        self._connector_loop = None
         self._preflight_ok = None
         self._last_stream_end = None
         self.timings = []
 
     def _ensure_connector(self):
-        if self._connector is None or self._connector.closed:
+        loop = asyncio.get_running_loop()
+        if (self._connector is None or self._connector.closed
+                or self._connector_loop is not loop):
             self._connector = aiohttp.TCPConnector(use_dns_cache=False)
+            self._connector_loop = loop
         return self._connector
 
     def _preflight_cache_key(self):
@@ -910,6 +920,8 @@ class RemoteLlamaTransport:
                                         headers=self._headers(), allow_redirects=False) as response:
                     headers_at = time.monotonic()
                     if response.status != 200:
+                        if 400 <= response.status <= 499:
+                            self._preflight_ok = None
                         body = await response.content.read(ERROR_BODY_LIMIT + 1)
                         raise ModelStreamSelectionDenied(
                             response.status, *error_diagnostic(body, status=response.status),
@@ -976,6 +988,7 @@ class RemoteLlamaTransport:
         if self._connector is not None:
             await self._connector.close()
             self._connector = None
+            self._connector_loop = None
         for child in list(getattr(self, '_child_transports', ())):
             stop = getattr(child, 'stop_readers', None)
             if callable(stop):
@@ -994,6 +1007,7 @@ class RemoteLlamaTransport:
         if settled and self._connector is not None:
             await self._connector.close()
             self._connector = None
+            self._connector_loop = None
         for child in list(getattr(self, '_child_transports', ())):
             child_settle = getattr(child, 'settle', None)
             if callable(child_settle):

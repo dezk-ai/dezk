@@ -693,6 +693,72 @@ class RegisteredModelTests(IsolatedAsyncioTestCase):
         with self.assertRaises(ProviderDenied):
             decoder.feed(json.dumps({'model': MODEL, 'done': False,
                                      'message': {'role': 'assistant', 'content': 'x'}}).encode() + b'\n')
+        # OllamaDecoder maps valid prompt_eval_cached_count; OllamaTransport enables connect retry
+        # and raises retryable ModelStreamSelectionDenied only for 429/5xx/Retry-After.
+        with self.subTest('ollama-cache-and-non-200-retry-classification'):
+            from .local_model import OllamaDecoder, OllamaTransport
+            from .remote_llama import ModelStreamSelectionDenied
+            self.assertTrue(OllamaTransport.retry_pre_send_connect_timeout)
+            ok_raw = (json.dumps({
+                'model': 'gemma4:26b', 'message': {'role': 'assistant', 'content': 'hi'},
+                'done': True, 'done_reason': 'stop', 'prompt_eval_count': 100,
+                'prompt_eval_cached_count': 64, 'eval_count': 5,
+            }) + '\n').encode()
+            self.assertEqual(OllamaDecoder('gemma4:26b', text_batch_seconds=0).feed(ok_raw)[-1]['response']['cache'],
+                             {'read': 64, 'write': 0})
+            bad_raw = (json.dumps({
+                'model': 'gemma4:26b', 'message': {'role': 'assistant', 'content': 'hi'},
+                'done': True, 'done_reason': 'stop', 'prompt_eval_count': 10,
+                'prompt_eval_cached_count': 99, 'eval_count': 1,
+            }) + '\n').encode()
+            self.assertNotIn('cache',
+                             OllamaDecoder('gemma4:26b', text_batch_seconds=0).feed(bad_raw)[-1]['response'])
+
+            async def _status_case(status, headers=None):
+                class FakeResp:
+                    def __init__(self):
+                        self.status = status
+                        self.content_type = 'application/json'
+                        self.headers = headers or {}
+                    async def __aenter__(self): return self
+                    async def __aexit__(self, *a): return False
+                class FakeSess:
+                    def __init__(self, *a, **kw): pass
+                    async def __aenter__(self): return self
+                    async def __aexit__(self, *a): return False
+                    def post(self, *a, **kw): return FakeResp()
+                async def noop_preflight(_session): return None
+                with TemporaryDirectory() as directory:
+                    gate = fake_host_gate(Path(directory) / 'gate.db', create=True)
+                    try:
+                        ep_transport = EndpointOllamaTransport(
+                            ollama_endpoint(model='gemma4:26b', context_tokens=65536, max_output_tokens=1024),
+                            gate=gate,
+                        )
+                        ep_transport.preflight = noop_preflight
+                        from unittest.mock import patch
+                        with patch('workspaces.local_model.aiohttp.ClientSession', FakeSess):
+                            try:
+                                await anext(ep_transport.events(payload, None))
+                            finally:
+                                await ep_transport.settle(timeout=5)
+                    finally:
+                        gate.close()
+
+            for status, headers, expected_cls in (
+                (429, {}, ModelStreamSelectionDenied),
+                (503, {}, ModelStreamSelectionDenied),
+                (400, {'Retry-After': '2'}, ModelStreamSelectionDenied),
+                (400, {}, ProviderDenied),
+                (401, {}, ProviderDenied),
+                (403, {}, ProviderDenied),
+                (404, {}, ProviderDenied),
+            ):
+                with self.subTest(status=status, headers=headers):
+                    with self.assertRaises(expected_cls) as caught:
+                        await _status_case(status, headers)
+                    if expected_cls is ProviderDenied:
+                        self.assertNotIsInstance(caught.exception, ModelStreamSelectionDenied)
 
 
 # --- Merged from workspaces/test_delivery_checkpoint.py ---

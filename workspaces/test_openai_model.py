@@ -234,6 +234,8 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            for transport in transports:
+                await transport.settle(timeout=5)
         # Concurrent delegated children get independent OpenAITransport instances via _child_transport
         # so overlapping sibling rounds do not trip the single-active-stream guard.
         from .model_delegation import _child_transport
@@ -629,6 +631,7 @@ class OpenAIAPIDialectTests(OpenAIHTTPTests):
         self.assertEqual(payload['tools'][0]['function']['name'], 'connector.mail.search')
         # A model no family lists, such as gpt-6.9-unlisted, sends the same payload to /v1/responses,
         # and its stream gives the same closed events.
+        await self.transport.settle(timeout=5)
         local = self.transport.config['base_url']
         self.profile = OpenAIProfile(self.endpoint)
         self.transport = OpenAITransport(self.endpoint, self.profile)
@@ -710,6 +713,20 @@ class OpenAIAPIDialectTests(OpenAIHTTPTests):
                 ResponsesDecoder('scope-strict', {'connector.mail.search'},
                                  allow_server_tools=(bad_item['type'] == 'custom_tool_call')).feed(
                     frames({'type': 'response.output_item.done', 'item': bad_item}))
+        # Responses wire sets a stable hashed prompt_cache_key when cache_label is present.
+        with self.subTest('responses-prompt-cache-key'):
+            cache_ep = {**ENDPOINT, 'base_url': 'https://api.openai.com', 'model': 'gpt-6-unlisted'}
+            cache_prof = OpenAIProfile(cache_ep)
+            cache_tr = OpenAITransport(cache_ep, cache_prof)
+            cache_payload, _, _ = cache_prof.request(
+                {'instructions': 'Be brief.', 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []})
+            self.assertNotIn('prompt_cache_key', cache_tr._wire(cache_payload))
+            cache_tr.cache_label = 'conv-secret-label-1'
+            keyed = cache_tr._wire(cache_payload)
+            self.assertIn('prompt_cache_key', keyed)
+            self.assertNotIn('conv-secret-label-1', keyed['prompt_cache_key'])
+            self.assertEqual(len(keyed['prompt_cache_key']), 32)
+            self.assertEqual(keyed['prompt_cache_key'], cache_tr._wire(cache_payload)['prompt_cache_key'])
 
 
     async def test_refusal_and_content_filter_are_named_denials_without_provider_text(self):
