@@ -189,6 +189,8 @@ class GenerationAddressGateway:
     observation_errors = 0
     # A byte meter ``meter(path, outbound, inbound)`` that an extension gives the closed service, or None.
     meter = None
+    hold_queue = None
+    token_registry = None
 
     def __init__(self, configuration, *, connection_factory=socket.create_connection,
                  clock=time.time, audit_capacity=4096,
