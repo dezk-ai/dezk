@@ -241,7 +241,7 @@ One module, `workspaces/search_words.py`, holds it for both.
 - Case and accents do not count, in the search and in the text.
 - Text in double quotes matches only as written together. Typographic quotes operate the same.
 - A word can match inside a longer word.
-- A word of one or two letters only narrows the search. It must start a word of the text, and the page does not mark it. If a search has only such words, they are the search.
+- A word of one letter only narrows the search. It must start a word of the text, and the page does not mark it. If a search has only such words, they are the search. A two-character word (for example `AI` or `Q3`) must also start a word of the text, and it is marked and centered.
 - A sign around a word does not count.
 
 ### The member's search
