@@ -318,7 +318,7 @@ class _RespondV2Round:
         mb = _mb()
         broker = self.broker
         self.prefix = await broker._compacted_prefix(
-            self.channel, self.grant, self.context, canceled=self.canceled)
+            self.channel, self.grant, self.context, canceled=self.canceled, tools=self.declared)
         self.preserves_thinking = getattr(broker.profile, 'preserves_thinking', False)
         self.thinking_calls, self.thinking_texts = (
             mb.thinking_preload_messages(self.provider_records)
