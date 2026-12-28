@@ -869,6 +869,8 @@ test('ADR 0178 test 23 on a phone: the composer holds the model picker and the h
   await expect(model).toHaveCSS('transition-property', /transform/);
   await model.click();
   await expect(page.getByRole('listbox', {name: 'Choose a model'})).toBeInViewport();
+  // The row highlight follows the arrow keys at once.
+  await expect(page.locator('.promptbar-glide')).toHaveCSS('transition-duration', '0s');
   await noSidewaysScroll(page);
 });
 

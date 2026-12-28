@@ -1131,8 +1131,6 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   margin: 0; padding: 4px; list-style: none;
   border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
   box-shadow: 0 8px 28px #0006;
-  animation: promptbar-pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
-  transform-origin: bottom center;
 }
 .room-promptbar-host .room-mentions.promptbar-menu button {
   display: inline-flex; align-items: center; gap: 8px; width: 100%; text-align: left;
@@ -1198,10 +1196,10 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
   animation: promptbar-pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
   transform-origin: bottom left;
 }
+/* No motion on the row highlight or on the / and @ menus: they follow the keyboard, so they move at once. */
 .promptbar-glide {
   position: absolute; left: 4px; right: 4px; border-radius: 6px;
   background: var(--surface-hover); pointer-events: none;
-  transition: top 200ms cubic-bezier(0.23, 1, 0.32, 1), height 200ms cubic-bezier(0.23, 1, 0.32, 1), opacity 150ms ease;
 }
 .promptbar-model-row {
   position: relative; z-index: 1; display: flex; align-items: center; gap: 10px;
@@ -1227,8 +1225,6 @@ article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
 .promptbar-anchor > .chat-commands.promptbar-menu {
   position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 25;
   border-radius: 10px; box-shadow: 0 8px 28px #0006;
-  animation: promptbar-pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
-  transform-origin: bottom center;
 }
 /* Voice/dictation status sits cleanly in-flow above the promptbar (never inside the input box
  * and never overlapping command notices or status pills above it). */
@@ -3502,7 +3498,6 @@ button.promptbar-model-row.is-dimmed:hover { opacity: 0.78; }
   position: absolute; left: 0; right: 0; top: 0;
   border-radius: 8px; background: var(--surface-hover);
   pointer-events: none; z-index: 0;
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), height 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 button.model-select-option {
   position: relative; z-index: 1;

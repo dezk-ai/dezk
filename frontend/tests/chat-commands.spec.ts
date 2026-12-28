@@ -850,6 +850,7 @@ test('the command list works with the keyboard and a screen reader, and on a pho
   await field.fill('/');
   const list = page.getByRole('listbox', {name: 'Commands'});
   await expect(list.getByRole('option')).toHaveCount(COMMAND_COUNT);
+  await expect(list).toHaveCSS('animation-name', 'none');
   await expect(field).toHaveAttribute('aria-controls', 'chat-commands');
   await field.fill('/re');
   await expect(list.getByRole('option')).toHaveText([/^\/new/, /^\/retry/, /^\/rename/, /^\/resume/, /^\/remember/]);
