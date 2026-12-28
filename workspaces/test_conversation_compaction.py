@@ -658,7 +658,7 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
                 def check(self, channel, grant):
                     return grant
 
-                async def _single_call(self, channel, grant, name, reviewed, *, canceled):
+                async def _single_call(self, channel, grant, name, reviewed, *, canceled, lean=False):
                     self.calls.append(name)
                     item = self.responses.pop(0)
                     if isinstance(item, Exception):
