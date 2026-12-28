@@ -2,10 +2,11 @@
  * when the agent has jobs. The content service gives the jobs of the member's own agent and refuses a stop of any
  * other job; this page decides nothing. A task and a step are shown only as text. */
 import {createRoot} from 'react-dom/client';
-import {BackgroundQuestionCard, type AnswerQuestion, type BackgroundQuestion} from './background-question';
+import {BackgroundQuestionCard, focusChatQuestion, useQuestionInChat, type AnswerQuestion, type BackgroundQuestion} from './background-question';
 import {ConfirmButton} from './confirm';
 import {GoalSection, type Goal, type GoalDecision} from './goals';
 import {costLabel, durationLabel} from './run-usage';
+import {useServiceUnavailable} from './service-health';
 import {answerWait, providerWait, savedStamp} from './time';
 import {liveStep} from './turn-steps';
 
@@ -44,7 +45,8 @@ const STOPPED: Record<string, string> = {'canceled-by-member': 'Stopped by you',
 
 function stateText(job: Job, now: number) {
   const seconds = Math.max(0, Math.round((job.ended ?? now) - job.created - (job.paused || 0)));
-  if (job.ended === null && !job.stopping && job.question && job.waits_until) return answerWait(job.waits_until);
+  if (job.ended === null && !job.stopping && job.question && job.waits_until)
+    return job.waits_until > now ? answerWait(job.waits_until) : 'Waiting for your answer';
   if (job.ended === null)
     return `${job.stopping ? 'Stopping…' : job.waits_until && job.waits_until > now ? providerWait(job.waits_until) : STATES[job.state]} · ${durationLabel(seconds)} of ${Math.round(job.run_seconds / 60)} min`;
   const end = job.state === 'stopped' ? STOPPED[job.outcome || ''] || STATES.stopped : STATES[job.state];
@@ -64,17 +66,20 @@ export function jobLabel(job: Job) {
   return first.length > 80 ? first.slice(0, 79) + '…' : first;
 }
 
-function JobItem({job, now, conversation, stop, answer}: {job: Job; now: number; conversation: string;
-    stop: () => Promise<unknown>; answer: AnswerQuestion}) {
+function JobItem({job, now, conversation, offline, stop, answer}: {job: Job; now: number; conversation: string;
+    offline: boolean; stop: () => Promise<unknown>; answer: AnswerQuestion}) {
   const task = job.task || 'Background job', label = jobLabel(job);
   const usage = usageText(job.usage);
+  const inChat = useQuestionInChat(conversation, job.question);
   return <li className="chat-schedule routine-item job-item" data-job={job.id}>
     <details className="prompt"><summary>{label}</summary><p className="routine-instructions">{task}</p></details>
     <span className="muted routine-when">{stateText(job, now)}</span>
     {usage && <span className="routine-line">{usage}</span>}
     {job.step && <span className="routine-line">Last step: {liveStep(job.step)}</span>}
     {job.detail && <p className="routine-problem">{job.detail}</p>}
-    {unended(job) && !job.stopping && job.question && <BackgroundQuestionCard conversation={conversation} question={job.question} answer={answer}/>}
+    {unended(job) && !job.stopping && job.question && (inChat
+      ? <p className="muted small job-question-cue">Question waiting in chat <button type="button" className="quiet small-button" onClick={() => focusChatQuestion(job.question!)}>Show</button></p>
+      : <BackgroundQuestionCard conversation={conversation} question={job.question} disabled={offline} answer={answer}/>)}
     {unended(job) && !job.stopping && <div className="routine-buttons">
       <ConfirmButton label="Stop" className="quiet job-stop" ariaLabel={`Stop background job: ${label}`} danger wait
         groupLabel="Confirm job stop" question={`Stop “${label}”? Steps it already took are not undone.`}
@@ -82,17 +87,23 @@ function JobItem({job, now, conversation, stop, answer}: {job: Job; now: number;
   </li>;
 }
 
+function JobsSection({conversation, jobs, goal, now, actions}: {conversation: string; jobs: Job[]; goal: Goal | null;
+    now: number; actions: {stop: (conversation: string, id: string) => Promise<void>;
+    decide: (conversation: string, id: string, decision: GoalDecision) => Promise<unknown>; answer: AnswerQuestion}}) {
+  const offline = useServiceUnavailable();
+  return <>{goal && <GoalSection key={'goal-' + conversation} goal={goal}
+    decide={(id, decision) => actions.decide(conversation, id, decision)}/>}{jobs.length ? <section key={conversation} className="background-jobs" aria-label="Background jobs">
+    <div className="section-row"><h3>Background jobs</h3></div>
+    <ul id="chat-job-list" className="routine-list">
+      {jobs.map(job => <JobItem key={job.id} job={job} now={now} conversation={conversation} offline={offline}
+        stop={() => actions.stop(conversation, job.id)} answer={actions.answer}/>)}</ul>
+  </section> : null}</>;
+}
+
 export function mountJobs(container: HTMLElement, actions: {stop: (conversation: string, id: string) => Promise<void>;
     decide: (conversation: string, id: string, decision: GoalDecision) => Promise<unknown>; answer: AnswerQuestion}) {
   const root = createRoot(container);
   return {update(conversation: string, jobs: Job[], goal: Goal | null = null) {
-    const now = Date.now() / 1000;
-    root.render(<>{goal && <GoalSection key={'goal-' + conversation} goal={goal}
-      decide={(id, decision) => actions.decide(conversation, id, decision)}/>}{jobs.length ? <section key={conversation} className="background-jobs" aria-label="Background jobs">
-      <div className="section-row"><h3>Background jobs</h3></div>
-      <ul id="chat-job-list" className="routine-list">
-        {jobs.map(job => <JobItem key={job.id} job={job} now={now} conversation={conversation}
-          stop={() => actions.stop(conversation, job.id)} answer={actions.answer}/>)}</ul>
-    </section> : null}</>);
+    root.render(<JobsSection conversation={conversation} jobs={jobs} goal={goal} now={Date.now() / 1000} actions={actions}/>);
   }};
 }

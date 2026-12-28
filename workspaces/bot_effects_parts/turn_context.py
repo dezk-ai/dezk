@@ -282,7 +282,8 @@ class TurnContextMixin:
                 'The user\'s date today is ' + local.strftime('%Y-%m-%d') + '. '
                 'The user\'s local time zone is ' + label + ' (' + local.strftime('UTC%z') + ').')
 
-    def round_fields(self, grant, store, owner, conversation, message, bot, run, turn, read_only, notes_imported):
+    def round_fields(self, grant, store, owner, conversation, message, bot, run, turn, read_only, notes_imported,
+                     *, questions=None):
         """The fields of an agent context that do not come from the earlier turns: the agent on this turn
         and what the turn is offered. ``agent.context`` and ``agent.round`` give the same values."""
         from ..background_questions import waited
@@ -338,7 +339,8 @@ class TurnContextMixin:
             # ADR 0316 section 3: a background job's own turn, the end of the job's run time, by which its
             # attempts pause and go on (amendment of 2026-12-20), and the job's spend limit.
             **({'job_turn': True, **self._job_bounds(owner, message, waited(
-                store.turn_questions(owner['subject'], conversation, message), _be().time.time()))}
+                store.turn_questions(owner['subject'], conversation, message) if questions is None else questions,
+                _be().time.time()))}
                if turn.get('origin') == 'job' else {}),
             # The turn context fields of the answers of a connector kind; none in the open edition.
             **self._answer_context(answers, turn, bot),
@@ -368,9 +370,8 @@ class TurnContextMixin:
                 **({} if row['goal'] is None else {'goal_run': True})}
 
     @staticmethod
-    def _question(store, owner, conversation, message):
+    def _question(asked):
         """The latest question that this turn asked its member, with its answer or whether its time passed, or None."""
-        asked = store.turn_questions(owner['subject'], conversation, message)
         if not asked:
             return None
         item = asked[-1]
@@ -885,6 +886,8 @@ class TurnContextMixin:
         if action == 'context':
             return prefix
         notes_imported = store.notes_imported(owner['subject'])  # Read once for both uses
+        questions = (store.turn_questions(owner['subject'], conversation, message)
+                     if turn.get('origin') in ('job', 'schedule') else [])
         result = {
             'base_cursor': base_cursor,
             'host_clock': host_clock,
@@ -895,7 +898,7 @@ class TurnContextMixin:
             'transcript_end': len(records),
             'next_sequence': len(records),
             **self.round_fields(grant, store, owner, conversation, message, bot, run, turn,
-                                read_only, notes_imported),
+                                read_only, notes_imported, questions=questions),
             # ADR 0290: the message of each earlier turn in the history, and whether it starts with a
             # summary, so the broker can name the last turn that a new summary covers.
             'compaction': {'turns': shown[:-1], 'summary': summary is not None},
@@ -912,6 +915,6 @@ class TurnContextMixin:
                 plan := store.plan(owner['subject'], conversation, bot['bot'])) else {}),
             # ADR 0316 amendment of 2026-12-28: the latest question of background work, for its next attempt.
             **({'question': asked} if turn.get('origin') in ('job', 'schedule') and (
-                asked := self._question(store, owner, conversation, message)) else {}),
+                asked := self._question(questions)) else {}),
         }
         return be.bounded_history_context(result, 2 if summary is not None else 0)

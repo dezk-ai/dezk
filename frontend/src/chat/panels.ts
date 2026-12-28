@@ -22,6 +22,14 @@ const JOBS_IDLE_READ_MS = 15000;
 export function mountChatPanels(ctx: ChatContext) {
   const {page, state, composer} = ctx;
 
+  const answerQuestion = async (values: {conversation: string; turn: string; question: number; text: string}) => {
+    const owner = state.conversation, attempt = state.machine.epoch;
+    if (state.machine.stopped || owner !== values.conversation) throw new Error('Conversation changed.');
+    const result = await ctx.transport.request('question_answer', values);
+    void answered(owner, attempt);
+    return result;
+  };
+
   const view = mount(page.history, {
     actions: {
       openModelKeys: page.openModelKeys,
@@ -36,14 +44,14 @@ export function mountChatPanels(ctx: ChatContext) {
       // ADR 0133, 2026-10-10: share a finished answer to a room, after a preview.
       // ADR 0133, 2026-10-11: and approve the room a private routine posts to.
       room: async (
-        action: 'rooms' | 'room_share_preview' | 'room_share' | 'schedules' | 'schedule_room' | 'goal' | 'goal_decide' | 'question_answer',
+        action: 'rooms' | 'room_share_preview' | 'room_share' | 'schedules' | 'schedule_room' | 'goal' | 'goal_decide',
         values: Record<string, unknown>,
       ) => {
         const result = await ctx.transport.request(action, values);
         if ((action === 'schedule_room' || action === 'goal_decide') && !state.machine.stopped) void refreshSchedules(state.machine.epoch);
-        if (action === 'question_answer') void answered(state.conversation, state.machine.epoch);
         return result;
       },
+      answerQuestion,
       // ADR 0052 amendment 2026-10-08: a bot's proposed instructions, read and decided by its owner.
       proposal: (id: string) => ctx.transport.request<Proposal>('bot_proposal', {proposal: id}),
       decideProposal: async (id: string, decision: 'approve' | 'decline') => {
@@ -181,13 +189,7 @@ export function mountChatPanels(ctx: ChatContext) {
       return result;
     },
     // ADR 0316 amendment of 2026-12-28: the member answers the question that a job waits for.
-    answer: async (action, values) => {
-      const owner = state.conversation, attempt = state.machine.epoch;
-      if (state.machine.stopped || owner !== values.conversation) throw new Error('Conversation changed.');
-      const result = await ctx.transport.request(action, values);
-      void answered(owner, attempt);
-      return result;
-    },
+    answer: answerQuestion,
   });
 
   /** An answer, also one that came too late, changes the job or the routine's turn that asked. */

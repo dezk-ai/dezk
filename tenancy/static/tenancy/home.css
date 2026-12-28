@@ -720,6 +720,7 @@ code{font-family:var(--mono);font-size:0.75rem;background:var(--surface);padding
 .job-question-head{margin:0 0 4px;font-size:0.8125rem;overflow-wrap:anywhere}
 .chat-schedule .background-question{grid-column:1/-1;min-width:0}
 .chat-schedule .background-question .clarify-card{max-width:none}
+.chat-schedule .job-question-cue{grid-column:1/-1;margin:2px 0 0;display:flex;align-items:center;gap:6px}
 /* The panel is in a drawer, whose own label style would undo the row of each choice. */
 .drawer .clarify-option{display:flex;margin:0;color:var(--text);font-size:0.8125rem}
 /* ADR 0141: attached files on the composer and on a message. */

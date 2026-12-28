@@ -1,7 +1,7 @@
 /* ADR 0316 amendment of 2026-12-28: a question that background work asks its member, on the card of a question in the
  * chat. The work waits, and the answer goes to the same work. The content service checks who answers and keeps the first
  * answer; this page decides nothing. An answer is not an approval. */
-import {useSyncExternalStore} from 'react';
+import {useState, useSyncExternalStore} from 'react';
 import {ClarificationCard, type ClarificationQuestion} from './clarification-card';
 import {answerWait} from './time';
 
@@ -9,11 +9,14 @@ import {answerWait} from './time';
 export type BackgroundQuestion = {number: number; turn: string; questions: ClarificationQuestion[]};
 /** A question of a background job, for the chat of the conversation that started the job. */
 export type JobQuestion = {question: BackgroundQuestion; until: number; task: string};
-export type AnswerQuestion = (action: 'question_answer', values: Record<string, unknown>) => Promise<unknown>;
+export type AnswerQuestion = (values: {conversation: string; turn: string; question: number; text: string}) => Promise<unknown>;
 
 const NONE: JobQuestion[] = [];
+const NO_KEYS: string[] = [];
 let asked: {conversation: string; items: JobQuestion[]} = {conversation: '', items: NONE};
+let chatKeys: {conversation: string; keys: string[]} = {conversation: '', keys: NO_KEYS};
 const listeners = new Set<() => void>();
+const chatListeners = new Set<() => void>();
 
 /** Show the open questions of the jobs of ``conversation``, after a read of its jobs. */
 export function publishJobQuestions(conversation: string, items: JobQuestion[]) {
@@ -27,6 +30,23 @@ export function useJobQuestions(conversation: string): JobQuestion[] {
     () => asked.conversation === conversation ? asked.items : NONE);
 }
 
+/** Track which job question keys are currently shown in the open conversation chat, so the jobs panel avoids a duplicate form. */
+export function publishChatQuestions(conversation: string, keys: string[]) {
+  if (chatKeys.conversation === conversation && JSON.stringify(chatKeys.keys) === JSON.stringify(keys)) return;
+  chatKeys = {conversation, keys: keys.length ? keys : NO_KEYS};
+  for (const listener of chatListeners) listener();
+}
+
+export function useQuestionInChat(conversation: string, question?: BackgroundQuestion | null): boolean {
+  const key = question ? questionKey(question) : '';
+  return useSyncExternalStore(listener => { chatListeners.add(listener); return () => chatListeners.delete(listener); },
+    () => !!key && chatKeys.conversation === conversation && chatKeys.keys.includes(key));
+}
+
+export function focusChatQuestion(question: BackgroundQuestion) {
+  window.dispatchEvent(new CustomEvent('platform:focus-question', {detail: questionKey(question)}));
+}
+
 export const questionKey = (question: BackgroundQuestion) => `${question.turn}-${question.number}`;
 
 /** What the work does without an answer: it goes on only when each question states a default. */
@@ -38,11 +58,15 @@ function withoutAnswer(questions: ClarificationQuestion[]) {
 
 export function BackgroundQuestionCard({conversation, question, disabled = false, answer}: {conversation: string;
     question: BackgroundQuestion; disabled?: boolean; answer: AnswerQuestion}) {
+  const [resuming, setResuming] = useState(false);
   return <div className="background-question">
-    <ClarificationCard key={questionKey(question)} questions={question.questions} disabled={disabled} note={withoutAnswer(question.questions)}
+    <ClarificationCard key={questionKey(question)} questions={question.questions} disabled={disabled}
+      note={resuming ? 'Answered — resuming…' : withoutAnswer(question.questions)}
+      sentLabel="Answered — resuming…"
       onSend={async text => {
-        const result = await answer('question_answer', {conversation, turn: question.turn, question: question.number, text}) as {answered?: boolean};
-        return result?.answered === true || 'This work no longer waits for your answer.';
+        const result = await answer({conversation, turn: question.turn, question: question.number, text}) as {answered?: boolean};
+        if (result?.answered === true) { setResuming(true); return true; }
+        return 'This work no longer waits for your answer.';
       }}/>
   </div>;
 }
@@ -50,8 +74,9 @@ export function BackgroundQuestionCard({conversation, question, disabled = false
 /** The question of a job at the end of its conversation. */
 export function JobQuestionRow({conversation, item, disabled, answer}: {conversation: string; item: JobQuestion;
     disabled: boolean; answer: AnswerQuestion}) {
-  return <section className="job-question" aria-label="Question of a background job">
-    <p className="muted job-question-head">Background job · {item.task} · {answerWait(item.until)}</p>
+  const wait = item.until * 1000 > Date.now() ? answerWait(item.until) : 'Waiting for your answer';
+  return <section className="job-question" data-question={questionKey(item.question)} tabIndex={-1} aria-label="Question of a background job">
+    <p className="muted job-question-head">Background job · {item.task} · {wait}</p>
     <BackgroundQuestionCard conversation={conversation} question={item.question} disabled={disabled} answer={answer}/>
   </section>;
 }
