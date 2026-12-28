@@ -40,7 +40,7 @@
       "scenarios": [
         {
           "path": "frontend/tests/rooms.spec.ts",
-          "name": "room posts show a 24-hour time column, \"you\", the bots asked, and day dividers"
+          "name": "room posts show a 24-hour time column, \"you\", the bots asked, and day dividers, and a new post leaves a reader of older posts in place"
         }
       ]
     },
