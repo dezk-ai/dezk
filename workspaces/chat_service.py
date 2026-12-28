@@ -358,7 +358,7 @@ class ChatCoordinator:
         self.readers_lock, self.readers, self.readers_epoch = threading.Lock(), [], 0
         self.gateway = BotGateway(content=content, dispatch=self.enqueue, history=self.history, cancel=self.cancel,
                                   run_usage=self.run_usage, activity=self.activity_state, activity_stop=self.activity_stop,
-                                  jobs=self.jobs)
+                                  jobs=self.jobs, goal=self.goal)
 
     # ADR 0209 phase 2: (tenant, subject) -> (call key, assistant summary) from the
     # published model settings; None where the launcher serves no node document.
@@ -431,7 +431,8 @@ class ChatCoordinator:
     def jobs(self, cookie, conversation):
         """ADR 0316 section 3: the background jobs of this conversation's agent, from the content service, each with
         the usage of its attempts' runs. The queue counts the attempts, and each attempt is its own run. A usage read
-        that fails leaves the usage out: the member still sees each job and can stop it."""
+        that fails leaves the usage out: the member still sees each job and can stop it. A job that waits for its
+        model provider says until when (``waits_until``, amendment of 2026-12-28)."""
         source = self.identity(cookie)
         listed = self.content({'action': 'jobs', 'cookie': cookie, 'conversation': conversation})
         jobs, runs = listed['jobs'], {}
@@ -442,6 +443,9 @@ class ChatCoordinator:
                     rows = queue.agent_jobs(source['owner'], listed['agent'])
                 runs = {row['id']: [attempt_run(turns[row['id']], number + 1) for number in range(row['attempts'])]
                         for row in rows if turns.get(row['id'])}
+                waits = {row['id']: row['waits_until'] for row in rows if row['waits_until'] is not None}
+                for job in jobs:
+                    job.update({'waits_until': waits[job['id']]} if job['id'] in waits else {})
             wanted, usage = [run for part in runs.values() for run in part], {}
             for start in range(0, len(wanted), 100):
                 usage.update(self.run_usage(cookie, wanted[start:start + 100])['runs'])
@@ -452,6 +456,24 @@ class ChatCoordinator:
         if self.identity(cookie)['owner'] != source['owner']:
             raise ProviderDenied('Background jobs read denied.')
         return jobs
+
+    def goal(self, cookie, conversation):
+        """ADR 0316 section 8: the goal of this conversation's agent, from the content service. The queue says until
+        when the goal's run waits for its model provider; a queue read that fails leaves that out."""
+        source = self.identity(cookie)
+        goal = self.content({'action': 'goal', 'cookie': cookie, 'conversation': conversation})
+        if goal is not None:
+            agent, job = goal.pop('agent'), goal.pop('job')
+            try:
+                if job is not None:
+                    with closing(self.queue(source)) as queue:
+                        goal['waits_until'] = next((row['waits_until'] for row in queue.agent_jobs(source['owner'], agent)
+                                                    if row['id'] == job), None)
+            except (ProviderDenied, OSError):
+                pass
+        if self.identity(cookie)['owner'] != source['owner']:
+            raise ProviderDenied('Goal read denied.')
+        return goal
 
     def identity(self, cookie):
         if not isinstance(cookie, str) or not cookie or len(cookie) > 4096:
@@ -613,8 +635,8 @@ class ChatCoordinator:
             else:
                 conv_rows = None
                 failures = queue.failures(source['owner'], messages)
-            resumed = set()
-            states = queue.states(source['owner'], messages, resumed=resumed)
+            resumed, waiting = set(), {}
+            states = queue.states(source['owner'], messages, resumed=resumed, waiting=waiting)
         stopped = []
         # ADR 0300: a conversation runs one turn at a time, and turns of other conversations run beside it.
         busy = any(state in ('admitted', 'canceling') for state in states.values())
@@ -641,11 +663,14 @@ class ChatCoordinator:
             if state == 'queued':
                 # The computer runs one agent turn at a time, so a turn
                 # queued behind a running one says that, not that the computer is slow.
-                turn['waiting'] = ('desktop' if workspace and workspace['kind'] == 'desktop'
+                turn['waiting'] = ('provider' if turn['message'] in waiting
+                                   else 'desktop' if workspace and workspace['kind'] == 'desktop'
                                    else 'agent' if busy
                                    else 'turn' if workspace and workspace['slot'] is not None else 'computer')
                 if held is not None:
                     turn.update(held)
+                if turn['waiting'] == 'provider':
+                    turn['waits_until'] = waiting[turn['message']]
         for turn in stopped:
             try:
                 self.content({'action': 'cancel', 'cookie': request['cookie'],
