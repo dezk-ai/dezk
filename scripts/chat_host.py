@@ -344,6 +344,13 @@ class ChatHost:
         """ADR 0316: 'host-restart' for a held bot slot that an earlier process dispatched, else None."""
         return None if slot in getattr(self, 'dispatched_slots', ()) else 'host-restart'
 
+    def later_attempt(self, slot):
+        """The ``resume`` and ``until`` of ``reconcile`` for a held bot slot that no turn of this host runs: a turn that
+        paused and whose first cleanup was refused still goes back to the queue."""
+        paused = getattr(self, 'paused_slots', {}).get(slot)
+        resume, until = paused if paused is not None else (self.restart_reason(slot), None)
+        return {'resume': resume, 'until': until}
+
     def stop_serving(self):
         """ADR 0316: the service is stopping. Its cleanup stops the computers, which ends each running turn
         with a failure; a turn that this host dispatched then stays admitted, as a stopped process leaves it.
@@ -358,6 +365,19 @@ class ChatHost:
             return False
         logging.getLogger(__name__).info('Agent turn left for the next start: slot=%s', claim['slot'])
         return True
+
+    def provider_wait(self, claim, error, code):
+        """ADR 0316 amendment of 2026-12-28: when the next attempt of this claim's turn may start, whose worker says
+        that the turn waits for its model provider, or None when the turn failed. The queue holds the bounds. A turn
+        beside the member's desktop has no later attempt (section 2)."""
+        wait = getattr(error, 'provider_wait', None)
+        if wait is None or claim.get('channel_class') == 'coexisting' or getattr(self, 'room_turn', False):
+            return None
+        try:
+            with closing(self.queue()) as queue:
+                return queue.provider_wait(self.owner.fields(), self.served_turn(claim, claim['slot']), code, wait['until'])
+        except (ProviderDenied, OSError):
+            return None
 
     def served_turn(self, claim, fallback):
         """ADR 0316: the turn that this host read for the claim at dispatch, else its slot, else ``fallback``.
@@ -466,7 +486,7 @@ class ChatHost:
             if channel['kind'] != 'bot' or channel['slot'] in running:
                 continue
             try:
-                broker().reconcile(self.owner.fields(), slot=channel['slot'], resume=self.restart_reason(channel['slot']))
+                broker().reconcile(self.owner.fields(), slot=channel['slot'], **self.later_attempt(channel['slot']))
             except ProviderDenied as exc:
                 # Retry cleanup, never replay admitted work; a slot that stays
                 # held is visible in the journal once a minute (iteration 846).
@@ -2307,7 +2327,7 @@ class ChatHost:
                             pass  # the next tick's recovery tries again
             if row is not None and row['slot'] and row['kind'] == 'bot':
                 # ADR 0316: a member turn that this restart interrupted goes back to the queue to continue.
-                dispatcher.reconcile(self.owner.fields(), resume=self.restart_reason(row['slot']))
+                dispatcher.reconcile(self.owner.fields(), **self.later_attempt(row['slot']))
         finally:
             self.close_dispatcher(dispatcher)
 
@@ -2398,7 +2418,7 @@ class ChatHost:
                 opened.append(self.dispatch_broker())
             return opened[0]
         try:
-            claim, kept, paused = None, False, False
+            claim, kept, paused, resume, until = None, False, False, None, None
             phases = PhaseTimeline()
             phases.mark('admission_started')
             try:
@@ -2507,8 +2527,17 @@ class ChatHost:
                 from workspaces.denials import from_exception
                 # ADR 0316 amendment of 2026-12-20: a job attempt that paused at its run deadline is no failure.
                 # Its turn goes back to the queue for the next attempt, or the queue records the job's end.
-                paused = not kept and claim is not None and from_exception(exc).get('code') == 'run-deadline'
+                # Amendment of 2026-12-28: neither is a turn that waits for its model provider.
+                if not kept and claim is not None:
+                    code = from_exception(exc).get('code')
+                    until = self.provider_wait(claim, exc, code)
+                    resume = code if code == 'run-deadline' or until is not None else None
+                paused = resume is not None
+                if until is not None:
+                    logging.getLogger(__name__).warning('Agent turn waits for its model provider: turn=%s code=%s seconds=%d',
+                                                        turn['id'], resume, until - time.time())
                 if paused:
+                    self.__dict__.setdefault('paused_slots', {})[claim['slot']] = (resume, until)
                     self.release_wake(turn['id'], lease)
                 elif not kept:
                     detail = from_exception(exc)
@@ -2531,7 +2560,8 @@ class ChatHost:
                     try:
                         if not kept:
                             broker().reconcile(self.owner.fields(), slot=claim['slot'],
-                                               resume='run-deadline' if paused else None)
+                                               resume=resume, until=until)
+                            getattr(self, 'paused_slots', {}).pop(claim['slot'], None)
                     except ProviderDenied:
                         pass  # Keep the slot and retry cleanup on the next tick.
                     left = self.turn_of(claim)
@@ -2616,7 +2646,7 @@ class ChatHost:
                             break
                         if row['kind'] == 'bot':
                             try:
-                                broker().reconcile(self.owner.fields(), resume=self.restart_reason(row['slot']))
+                                broker().reconcile(self.owner.fields(), **self.later_attempt(row['slot']))
                             except ProviderDenied as exc:
                                 # Retry cleanup, never replay admitted work; a slot that stays
                                 # held is visible in the journal once a minute (iteration 846).

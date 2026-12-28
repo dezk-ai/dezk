@@ -772,6 +772,21 @@ class AssistantAndPreloadMixin:
         """Whether this job attempt's run deadline passed and a later attempt continues its turn."""
         return self.attempt_continues() and self.wall() >= self._attempt_deadline - 1
 
+    def waits_for_provider(self, records, until):
+        """ADR 0316 amendment of 2026-12-28: whether this turn may wait for its model provider until ``until`` (None:
+        the provider named no time) and a later attempt continue it. Only a background job's or a routine's turn waits,
+        within the queue's bounds (``dispatch_queue``). A room's turn has a time limit of its own, and no later attempt
+        continues a turn that delegated work (``_resume_plan``)."""
+        from ..dispatch_queue import JOB_ATTEMPT_MIN_SECONDS, ROUTINE_WAIT_SECONDS
+        job, now = getattr(self, '_job_turn', False), self.wall()
+        if (not (job or getattr(self, '_scheduled_turn', False)) or getattr(self, '_room_turn', False)
+                or self.delegated_child is not None or self.assistant is not None
+                or any(item['record']['type'] == 'tool_call' and item['record']['name'] == 'delegate_task'
+                       for item in records)):
+            return False
+        end = (self._job_deadline or 0) - JOB_ATTEMPT_MIN_SECONDS if job else now + ROUTINE_WAIT_SECONDS
+        return max(now, until or 0) < end
+
     def _freeze_plugins(self, grant, offered):
         """ADR 0096: fix this turn's plugin set in name order within 1 MiB of
         files, with one frame each; a plugin whose files cannot be read, changed,

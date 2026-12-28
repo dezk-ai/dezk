@@ -270,6 +270,17 @@ def remote_worker_settled(report):
             and report.get('stream_settled') is True and audit_settled(report))
 
 
+def reported_provider_wait(result, code):
+    """ADR 0316 amendment of 2026-12-28: ``{'until': time or None}`` of a worker whose turn waits for its model
+    provider, or None. The host's queue decides whether and until when the turn waits."""
+    from workspaces.denials import PROVIDER_WAIT_CODES
+    wait = result.get('provider_wait')
+    if code not in PROVIDER_WAIT_CODES or not isinstance(wait, dict) or set(wait) != {'until'}:
+        return None
+    until = wait['until']
+    return {'until': until} if until is None or type(until) in (int, float) and 0 < until < 2**40 else None
+
+
 def model_worker_result(stdout, returncode):
     """Read only closed failure metadata from a private worker report."""
     from workspaces.denials import DiagnosticDenied, RecoverableProviderTimeout, checked, further_fields
@@ -282,6 +293,7 @@ def model_worker_result(stdout, returncode):
     if returncode:
         detail = checked(result.get('diagnostic'))
         code = detail['code']
+        wait = reported_provider_wait(result, code)
         timeout_proof = (isinstance(result.get('broker_failure'), dict)
                          and (result.get('outcome'), result['broker_failure'].get('type')) in (
                              ('failed', 'ProviderTransportTimeout'),
@@ -292,10 +304,15 @@ def model_worker_result(stdout, returncode):
                 and result.get('host_gate_idle') is True
                 and result.get('stream_settled') is True
                 and audit_settled(result)):
-            raise RecoverableProviderTimeout()
+            error = RecoverableProviderTimeout()
+            if wait is not None:
+                error.provider_wait = wait
+            raise error
         error = DiagnosticDenied(code, **further_fields(detail))
         # The dispatch loop logs this line, unless the member's Stop ended the worker.
         error.worker_failure = worker_failure_line(code, result)
+        if wait is not None:
+            error.provider_wait = wait
         raise error
     # Remote endpoints do not use the host's local-model gate (ADR 0076).
     # Keep its actual busy observation intact. Only the trusted worker's
