@@ -809,6 +809,9 @@ class HistoryAndSearchMixin:
         # so read them before `_apply_turn_marks` clears finished-answer marks.
         if 'steer' in marks:
             turn['steering'] = self.steering_notes(subject, conversation, message, cipher=cipher)
+        if include_details and terminal is None and 'question' in marks:
+            # ADR 0316 amendment of 2026-12-28: a routine's turn that waits for its member's answer.
+            turn['question'] = self.question_shown(subject, conversation, message, cipher=cipher)
         if include_work and 'work' in marks:
             # dezk-ai/dezk#363: before `_apply_turn_marks`, which clears the marks of a canceled or round-limit turn.
             from ..work_log import work_checked
