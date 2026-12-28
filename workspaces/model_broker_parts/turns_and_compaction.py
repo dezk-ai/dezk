@@ -324,7 +324,10 @@ class TurnsAndCompactionMixin:
         return await self._respond_v2(channel, request, canceled=canceled, deliver=deliver)
 
     def _overflows(self, raw_context, options=None, *, allow_tools=True):
-        """ADR 0290 section 4: whether the profile's own check refuses this context as too large."""
+        """ADR 0290 section 4: whether the profile's own check refuses this context as too large.
+
+        An ``allow_tools`` entry in ``options`` takes precedence over the ``allow_tools`` keyword default.
+        """
         mb = _mb()
         request_options = dict(options or {})
         request_options.setdefault('allow_tools', allow_tools)

@@ -565,17 +565,17 @@ class _RespondV2Round:
 
     def _probe_context_with_images(self, raw_context):
         """Build an image-augmented copy for overflow checks without mutating ``raw_context``."""
+        mb = _mb()
         broker = self.broker
-        probed = raw_context
-        if self.context is not None and callable(getattr(broker, '_with_turn_images', None)):
-            probed = broker._with_turn_images(self.grant, self.context, probed)
-        if callable(getattr(broker, '_with_workspace_images', None)):
-            mb = _mb()
-            try:
+        probed = mb.deepcopy(raw_context)
+        try:
+            if self.context is not None and callable(getattr(broker, '_with_turn_images', None)):
+                probed = broker._with_turn_images(self.grant, self.context, probed)
+            if callable(getattr(broker, '_with_workspace_images', None)):
                 probed = broker._with_workspace_images(self.grant, self.provider_records, probed)
-            except mb.ProviderDenied:
-                # Defer image-capability/conflict errors to review_and_build_payload.
-                pass
+        except mb.ProviderDenied:
+            # Defer image-capability/conflict errors to review_and_build_payload.
+            pass
         return probed
 
     def check_overflow_and_fit_context(self):
@@ -603,11 +603,24 @@ class _RespondV2Round:
                 kept = broker._kept_runtime[1]
                 broker._kept_runtime = (broker._kept_runtime[0],
                                         kept[-1:] if kept and kept[-1][0] == len(self.turn_messages) else [])
+                probed_base = self._probe_context_with_images(self.raw_context)
+            else:
+                probed_base = probed
+            orig_messages = self.raw_context['messages']
+            base_messages = probed_base['messages']
+
+            def _candidate(each):
+                if len(each) == len(base_messages) == len(orig_messages):
+                    return {
+                        **probed_base,
+                        'messages': [base_messages[i] if each[i] is orig_messages[i] else each[i]
+                                     for i in range(len(each))],
+                    }
+                return self._probe_context_with_images({**self.raw_context, 'messages': each})
+
             messages, fitted = fitted_tool_results(
-                self.raw_context['messages'],
-                lambda each: not broker._overflows(
-                    self._probe_context_with_images({**self.raw_context, 'messages': each}),
-                    self.scale_options, allow_tools=allow_tools))
+                orig_messages,
+                lambda each: not broker._overflows(_candidate(each), self.scale_options, allow_tools=allow_tools))
             if fitted:
                 self.raw_context['messages'] = messages
                 if type(self.round_number) is int:

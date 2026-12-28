@@ -958,6 +958,165 @@ class ContextLimitDiagnosticsTests(TestCase):
         self.assertEqual(provider_refusal('context-limit'), diagnostic('model-context-limit'))
         self.assertEqual(provider_refusal('PRIVATE'), diagnostic('provider-request-refused'))
 
+        from . import model_broker
+        from .model_broker_parts.turns_and_compaction import TurnsAndCompactionMixin
+        from .model_broker_round import _RespondV2Round
+
+        class _ProbeBroker(TurnsAndCompactionMixin):
+            def __init__(self, profile, *, turn_images=None, workspace_images=None,
+                         turn_error=None, workspace_error=None, mutate_in_place=False):
+                self.profile = profile
+                self.hidden_context = {}
+                self._forced_compaction = None
+                self._overflow_compaction = None
+                self._kept_runtime = (None, [])
+                self._turn_images_payload = turn_images
+                self._workspace_images_payload = workspace_images
+                self._turn_error = turn_error
+                self._workspace_error = workspace_error
+                self._mutate_in_place = mutate_in_place
+                self.image_calls = 0
+
+            def _bound_options(self, grant, round_number):
+                return {}
+
+            def _turn_key(self, grant):
+                return ('turn', grant['message'])
+
+            def _may_compact(self):
+                return True
+
+            def _with_turn_images(self, grant, context, assembled):
+                self.image_calls += 1
+                if self._turn_error is not None:
+                    raise self._turn_error
+                if not self._turn_images_payload:
+                    return assembled
+                if self._mutate_in_place:
+                    assembled['messages'][-1]['images'] = list(self._turn_images_payload)
+                    return assembled
+                msgs = list(assembled['messages'])
+                msgs[-1] = {**msgs[-1], 'images': self._turn_images_payload}
+                return {**assembled, 'messages': msgs}
+
+            def _with_workspace_images(self, grant, records, assembled):
+                if self._workspace_error is not None:
+                    raise self._workspace_error
+                if not self._workspace_images_payload:
+                    return assembled
+                if self._mutate_in_place:
+                    assembled['messages'][-1]['images'] = [
+                        *assembled['messages'][-1].get('images', ()), *self._workspace_images_payload]
+                    return assembled
+                msgs = list(assembled['messages'])
+                msgs[-1] = {**msgs[-1], 'images': [*msgs[-1].get('images', ()), *self._workspace_images_payload]}
+                return {**assembled, 'messages': msgs}
+
+        with self.subTest('overflow_probe_images_allow_tools_and_no_mutation'):
+            seen = []
+
+            class ImageAwareProfile:
+                endpoint = {'context_tokens': 100}
+
+                def request(self, context, *, allow_tools=True, **options):
+                    seen.append((allow_tools, any(m.get('images') for m in context['messages'])))
+                    total_images = sum(len(m.get('images', ())) for m in context['messages'])
+                    if total_images > 0 or not allow_tools:
+                        raise DiagnosticDenied('model-context-limit')
+                    return {}, 10, 10
+
+            broker = _ProbeBroker(
+                ImageAwareProfile(),
+                turn_images=[{'media_type': 'image/png', 'data': 'a' * 200}],
+                workspace_images=[{'media_type': 'image/png', 'data': 'b' * 200}],
+                mutate_in_place=True,
+            )
+            rnd = _RespondV2Round(broker, 'ch', {})
+            rnd.grant = {'message': 'm1'}
+            rnd.context = {'compaction': {'turns': [], 'summary': False}}
+            rnd.round_number = 8
+            rnd.last_round = 8
+            rnd.raw_context = {'instructions': 'sys', 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []}
+            rnd.unkept = rnd.raw_context['messages']
+            rnd.built = 1
+            self.assertIs(rnd.check_overflow_and_fit_context(), model_broker._REBUILD)
+            self.assertEqual(seen, [(False, True)])
+            self.assertNotIn('images', rnd.raw_context['messages'][0])
+
+        with self.subTest('overflow_probe_defers_turn_and_workspace_provider_denied'):
+            for label, kwargs in (
+                ('turn', {'turn_error': ProviderDenied('no turn images')}),
+                ('workspace', {'workspace_error': ProviderDenied('no workspace images')}),
+            ):
+                seen = []
+
+                class NonVisionProfile:
+                    endpoint = {'context_tokens': 100}
+
+                    def request(self, context, *, allow_tools=True, **options):
+                        seen.append(allow_tools)
+                        return {}, 10, 10
+
+                broker = _ProbeBroker(NonVisionProfile(), **kwargs)
+                rnd = _RespondV2Round(broker, 'ch', {})
+                rnd.grant = {'message': 'm1'}
+                rnd.context = {'compaction': {'turns': [], 'summary': False}}
+                rnd.round_number = 1
+                rnd.last_round = 8
+                rnd.raw_context = {'instructions': 'sys', 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []}
+                rnd.unkept = rnd.raw_context['messages']
+                rnd.built = 1
+                self.assertIsNone(rnd.check_overflow_and_fit_context(), label)
+                self.assertEqual(seen, [True], label)
+
+        with self.subTest('overflow_probe_builds_images_once_during_fitting'):
+            class TightProfile:
+                endpoint = {'context_tokens': 100}
+
+                def request(self, context, *, allow_tools=True, **options):
+                    size = sum(len(str(m.get('content', ''))) for m in context['messages'])
+                    if size > 600:
+                        raise DiagnosticDenied('model-context-limit')
+                    return {}, 10, 10
+
+            broker = _ProbeBroker(
+                TightProfile(),
+                turn_images=[{'media_type': 'image/png', 'data': 'a' * 10}],
+            )
+            broker._forced_compaction = ('turn', 'm1')
+            rnd = _RespondV2Round(broker, 'ch', {})
+            rnd.grant = {'message': 'm1'}
+            rnd.context = {'compaction': {'turns': [], 'summary': False}}
+            rnd.round_number = 2
+            rnd.last_round = 8
+            rnd.raw_context = {
+                'instructions': 'sys',
+                'messages': [
+                    {'role': 'user', 'content': 'hi'},
+                    {'role': 'tool', 'name': 'read', 'tool_call_id': 'c1', 'content': 'x' * 1200},
+                ],
+                'tools': [],
+            }
+            rnd.unkept = rnd.raw_context['messages']
+            rnd.built = 2
+            self.assertIsNone(rnd.check_overflow_and_fit_context())
+            self.assertEqual(broker.image_calls, 1)
+            self.assertTrue(broker.hidden_context.get(2, {}).get('fitted'))
+            self.assertNotIn('images', rnd.raw_context['messages'][-1])
+
+        with self.subTest('overflows_forwards_allow_tools_without_clobbering_options'):
+            recorded_calls = []
+
+            class Profile:
+                def request(self, context, *, allow_tools=True, **options):
+                    recorded_calls.append((allow_tools, options))
+                    return {}, 10, 10
+
+            broker = _ProbeBroker(Profile())
+            self.assertFalse(broker._overflows({'messages': []}, {'bound_scale': 1.1}, allow_tools=False))
+            self.assertFalse(broker._overflows({'messages': []}, {'allow_tools': False}, allow_tools=True))
+            self.assertEqual(recorded_calls, [(False, {'bound_scale': 1.1}), (False, {})])
+
 
 # --- Merged from workspaces/test_model_rpc_diagnostics.py ---
 
