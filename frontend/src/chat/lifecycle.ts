@@ -3,6 +3,7 @@ import {clearSharedChatToken} from '../chat-token';
 import type {ClientError} from '../client';
 import {PageHistory} from '../history';
 import {forgetRunningReplies, stopReading} from '../read-aloud';
+import {setRecapFacts} from '../recap';
 import {formatRoute, parseRoute} from '../route';
 import {RUN_STOP_EVENT} from '../run-strip';
 import {PREFETCH_FRESH_MS} from './cache';
@@ -64,6 +65,7 @@ async function openConversation(ctx: ChatContext, id: string, adoptUnsaved = fal
   if (state.conversation && state.conversation !== id) composer.clearFiles();
   const cached = ctx.cache.getConversation(id);
   state.conversation = id;
+  ctx.ops.arrive(id);
   const draft = storage.draft(id);
   composer.setConversation(id, adoptUnsaved);
   composer.showDraft(draft?.text || '', draft?.spoken);
@@ -96,6 +98,7 @@ async function openConversation(ctx: ChatContext, id: string, adoptUnsaved = fal
       composer.setAvailability({disabled: true});
     }
     ctx.views.routinesView?.update(id, cached.schedules);
+    if (cached.schedules) setRecapFacts(id, {routines: cached.schedules});
     ctx.ops.seedSkillsFromCache(id, cached.botMeta?.bot ?? null, cached.attachedSkills);
     ctx.ops.render(cached.turns, true);
     state.scheduleSignature = outcomes(cached.turns);
@@ -300,6 +303,7 @@ function bindVisibilityAndRecovery(ctx: ChatContext): number {
     const now = Date.now();
     if (now - visibleRefreshAt < 1000) return;
     visibleRefreshAt = now;
+    ctx.ops.comeBack();
     void ctx.ops.refreshConversations();
     void ctx.ops.reconcileActive();
     const activeBot = currentBotId(state.machine);

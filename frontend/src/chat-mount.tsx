@@ -15,6 +15,9 @@ import {dayLabel, timeOfDay} from './time';
 import {Said, YOU} from './speaker';
 import {messageText} from './text';
 import {clearLocalNotices, useLocalNotices, type LocalNotice} from './command-notices';
+import {clearRecap, recapOf, useRecapState, type RecapItem} from './recap';
+import {RecapLine} from './recap-line';
+import {focusTurn} from './turn-focus';
 
 type Options = {actions: TurnActions; loadOlder: () => Promise<void>};
 type State = {conversation: string; turns: Turn[]; hasOlder: boolean; botNames: Record<string, string>; botName?: string | null; loading?: boolean};
@@ -118,6 +121,9 @@ function timeDivider(rows: Row[], index: number): {text: string; iso: string} | 
   return {text: `${dayLabel(at * 1000)} · ${timeOfDay(at * 1000)}`, iso: new Date(at * 1000).toISOString()};
 }
 
+// The height of the "Where was I" line on a phone and the space around it (appearance.css).
+const RECAP_ROOM = 56;
+
 type ApprovalsHandle = ReturnType<typeof useApprovals>;
 type Reveal = (message: string) => boolean;
 
@@ -182,8 +188,13 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
     if (cached !== undefined) return cached;
     return instance.options.estimateSize(index);
   }, []);
+  // ADR 0106 amendment (Proposed): the line lies over the end of the list, which gets the same room.
+  const recapState = useRecapState(), waiting = approvals.waiting.join();
+  const recap = useMemo(() => moment === null && recapState.visit?.conversation === live.conversation
+    ? recapOf(live.turns, live.hasOlder, recapState, waiting ? waiting.split(',') : []) : null,
+    [moment, live.conversation, live.turns, live.hasOlder, recapState, waiting]);
   const virtual = useVirtualizer({count: rows.length, getScrollElement: () => scroll.current,
-    estimateSize, getItemKey: key, overscan: 4, paddingStart: START,
+    estimateSize, getItemKey: key, overscan: 4, paddingStart: START, paddingEnd: recap ? RECAP_ROOM : 0,
     initialRect, initialOffset, measureElement,
     anchorTo: 'end', followOnAppend: true, scrollEndThreshold: 64,
     observeElementRect: observeChatRect,
@@ -236,6 +247,38 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
       initialized.current = true; virtual.scrollToEnd();
     }
   }, [state.turns, virtual]);
+  // A line that comes after the first paint leaves the text where it is: the list can hold an older end position that
+  // it writes again when it gets more room. New turns still scroll as they do without the line, and so does /recap.
+  const newest = state.turns.at(-1)?.message, shown = useRef<string | undefined>(undefined);
+  const lined = !!recap, asked = !!recapState.visit?.asked;
+  useLayoutEffect(() => {
+    if (lined && shown.current && shown.current === newest && scroll.current) {
+      if (!asked) scroll.current.scrollTop = virtual.scrollOffset ?? scroll.current.scrollTop;
+      else if (followingRef.current) virtual.scrollToEnd();
+    }
+    shown.current = newest;
+  }, [lined, asked, newest, virtual]);
+  function openRecapItem(to: RecapItem['to'], opener: HTMLElement) {
+    if (to === 'routines') {
+      window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {section: 'routines', opener}}));
+      return;
+    }
+    const index = rows.findIndex(row => row.kind === 'turn' && row.turn.message === to.message);
+    if (index < 0) return;
+    const block = to.end ? 'end' : 'start';
+    virtual.scrollToIndex(index, {align: block});
+    // The list draws only the rows near the reader, so the turn can come a few frames later. The rows around it get
+    // their real heights then, and the turn takes its place clear of the header and the line (appearance.css).
+    let frames = 30;
+    const show = () => {
+      const turn = scroll.current?.querySelector<HTMLElement>(`article.chat-turn[data-message="${to.message}"]`);
+      if (turn) {
+        focusTurn(turn);
+        requestAnimationFrame(() => requestAnimationFrame(() => turn.scrollIntoView({block})));
+      } else if (--frames) requestAnimationFrame(show);
+    };
+    show();
+  }
   async function older() {
     if (loading) return;
     setLoading(true); setError('');
@@ -263,7 +306,8 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
         </div>; })}
       </div>
     </div>
-    {!following && state.turns.length > 0 && <JumpToLatestButton onClick={() => virtual.scrollToEnd()}/>}
+    {recap && <RecapLine recap={recap} open={openRecapItem} onClose={() => scroll.current?.focus({preventScroll: true})}/>}
+    {!following && state.turns.length > 0 && <JumpToLatestButton style={recap ? {bottom: RECAP_ROOM + 6} : undefined} onClick={() => virtual.scrollToEnd()}/>}
   </>;
 }
 
@@ -325,6 +369,6 @@ export function mount(container: HTMLElement, options: Options) {
       draw({conversation: '', turns: [], hasOlder: false, botNames: lastBotNames, botName: null, loading: true});
       publishTurns('', []);
     },
-    clear() { isLoading = false; lastConversation = ''; lastBotNames = {}; delete container.dataset.loading; delete container.dataset.hasTurns; clearLocalNotices(); root.render(null); publishTurns('', []); },
+    clear() { isLoading = false; lastConversation = ''; lastBotNames = {}; delete container.dataset.loading; delete container.dataset.hasTurns; clearLocalNotices(); clearRecap(); root.render(null); publishTurns('', []); },
   };
 }

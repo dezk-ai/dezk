@@ -151,6 +151,8 @@ export function useApprovals(conversation: string, botNames: Record<string, stri
   }, [elsewhere.length]);
   const ruleBusy = pendingKey !== null || offline;
   return {
+    /** The runs of this conversation with a write that waits for the member, one entry for each write. */
+    waiting: proposals.filter(p => p.conversation === conversation && p.state === 'waiting' && clock < p.expires_at * 1000).map(p => p.run),
     cards(run: string | undefined, ended = false) {
       // Decided cards are one line. The owner (2026-11-25): they go inside the turn's steps arrow,
       // and only a waiting card shows under the answer; it scrolls into view so the member sees what waits.

@@ -12,6 +12,7 @@ import {createChatCache} from './chat/cache';
 import {registerChatCommands} from './chat/commands';
 import {createLifecycleController} from './chat/lifecycle';
 import {mountChatPanels} from './chat/panels';
+import {createRecapController} from './chat/recap';
 import {createSkillsController} from './chat/skills-controller';
 import {startChatSession} from './chat/startup';
 import {createStreamController} from './chat/stream';
@@ -88,6 +89,7 @@ export function startChat(page: ChatPage) {
   const submission = createSubmissionController(ctx);
   const stream = createStreamController(ctx);
   const lifecycle = createLifecycleController(ctx);
+  const recap = createRecapController(ctx);
 
   const wiredViews: ChatViews = {
     view: panels.view,
@@ -135,12 +137,16 @@ export function startChat(page: ChatPage) {
     resubscribe: stream.resubscribe,
     watch: stream.watch,
     reconcileVisibleTurn: stream.reconcileVisibleTurn,
+    arrive: recap.arrive,
+    comeBack: recap.comeBack,
+    showRecap: recap.show,
   };
   Object.assign(ops, wiredOps);
 
   installWindowHooks(ctx);
   registerChatCommands(ctx);
   lifecycle.bindEvents();
+  recap.bindEvents();
   void startChatSession(ctx);
 
   return {

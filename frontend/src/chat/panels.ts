@@ -4,6 +4,7 @@ import {mount} from '../chat-mount';
 import type {Page} from '../history';
 import {isGoal, publishGoal, type Goal} from '../goals';
 import {mountJobs, unended, type Job} from '../jobs';
+import {setRecapFacts} from '../recap';
 import type {RoutineEditResult} from '../routine-edit';
 import type {Routine} from '../routine-types';
 import {mountRoutines} from '../routines';
@@ -205,6 +206,7 @@ export function mountChatPanels(ctx: ChatContext) {
     jobsShown = {owner, items: Array.isArray(items) ? items as Job[] : jobsShown.items, goal: isGoal(goal) ? goal : null};
     jobsView.update(owner, jobsShown.items, jobsShown.goal);
     publishGoal(owner, jobsShown.goal);
+    setRecapFacts(owner, {jobs: jobsShown.items, goal: jobsShown.goal});
     const jobsShownEl = () => Boolean(jobsRoot && !jobsRoot.hidden && jobsRoot.style.display !== 'none');
     const wait = jobsShown.items.some(unended) ? JOBS_READ_MS : JOBS_IDLE_READ_MS;
     const again = () => {
@@ -253,7 +255,7 @@ export function mountChatPanels(ctx: ChatContext) {
       const items = await ctx.transport.request('schedules', {conversation: owner});
       if (!isEpochActive(state.machine, attempt) || serial !== scheduleRead || !Array.isArray(items)) return;
       const list = items as Routine[];
-      if (owner) ctx.cache.patchConversation(owner, {schedules: list});
+      if (owner) { ctx.cache.patchConversation(owner, {schedules: list}); setRecapFacts(owner, {routines: list}); }
       routinesView?.update(owner!, list);
     } catch {
       if (isEpochActive(state.machine, attempt) && serial === scheduleRead) {

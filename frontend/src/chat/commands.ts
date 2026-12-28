@@ -384,6 +384,13 @@ export function registerChatCommands(ctx: ChatContext): void {
     return done('');
   });
 
+  // ADR 0202 amendment of 2026-12-28 (Proposed): the line that shows by itself after an absence.
+  setCommandHandler('recap', () => {
+    if (!usable()) throw new CommandRefused('Open a conversation with your agent first.');
+    ctx.ops.showRecap();
+    return done('');
+  });
+
   setCommandHandler('rename', async title => {
     if (!usable()) throw new CommandRefused('Open a conversation first.');
     try {

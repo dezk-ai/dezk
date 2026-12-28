@@ -93,4 +93,4 @@ export const failedTurn = (text: string) => ({
   actions: [],
 });
 
-export const COMMAND_COUNT = 22;
+export const COMMAND_COUNT = 23;

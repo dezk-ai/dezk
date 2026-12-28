@@ -3,6 +3,7 @@ import {upload, type ClientError} from '../client';
 import type {RunningTurn} from '../composer';
 import {runningOf, type Turn} from '../history';
 import {replyText, resumeSteeredReply} from '../read-aloud';
+import {closeRecap} from '../recap';
 import {RUN_STRIP_EVENT, type RunStripDetail} from '../run-strip';
 import {withoutSilentMarker} from '../silent-run';
 import {useSlot} from '../slots';
@@ -180,6 +181,7 @@ export function createSubmissionController(ctx: ChatContext) {
     if (state.machine.stopped || !state.conversation || !isBotAvailable(state.machine)) return false;
     state.lastSentAt = Date.now();
     page.clearFailure();
+    closeRecap();
     // ADR 0141: each file goes to the edge's spool first; the message carries
     // only the records' identifiers. A retry with the same text keeps them.
     let attachments = state.retried;

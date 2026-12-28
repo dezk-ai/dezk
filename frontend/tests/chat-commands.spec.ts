@@ -227,6 +227,60 @@ test('chat commands: /bot switches by name, and a missing or unknown name is a p
   expect(sent).toEqual([]);
 });
 
+test('after an absence one line says what happened and what waits, and /recap says it on demand', async ({page}) => {
+  const now = Math.floor(Date.now() / 1000), hour = 3600;
+  const turn = (cursor: number, ago: number, extra: Record<string, unknown>) => ({message: `00000000-0000-4000-8000-00000000000${cursor}`,
+    cursor, run: `10000000-0000-4000-8000-00000000000${cursor}`, text: 'Do the work', chunks: [`Answer ${cursor}. ` + 'A line of the answer. '.repeat(60)],
+    state: 'completed', outcome: 'completed', actions: [], started_at: now - ago, finished_at: now - ago + 60, ...extra});
+  const turns = [
+    turn(1, 5 * hour, {origin: 'schedule', routine: 'Before the member left'}),
+    turn(2, 4 * hour, {text: 'Porównaj trzy oferty'}),
+    turn(3, 3 * hour, {origin: 'schedule', routine: 'Inbox check', silent: true, chunks: ['[SILENT]']}),
+    turn(4, 2.5 * hour, {origin: 'schedule', routine: 'Morning brief'}),
+    turn(5, 2.2 * hour, {origin: 'job-report', text: 'Background job finished.'}),
+    turn(6, 2 * hour, {origin: 'schedule', routine: 'Morning brief', clarification: [{question: 'Which client?', choices: ['A', 'B'], multi_select: false}]})];
+  const job = {stopping: false, outcome: null, detail: null, created: now - 3 * hour, run_seconds: 1800, step: null, usage: null};
+  const jobs = [{...job, id: 'j1', state: 'finished', task: 'Sort the archive\nby year', ended: now - 2.3 * hour},
+    {...job, id: 'j2', state: 'failed', task: 'Read the feed', ended: now - 2.1 * hour},
+    {...job, id: 'j3', state: 'failed', task: 'An old job', ended: now - 4.5 * hour}];
+  const asked: string[] = [];
+  await start(page, {hash: '#conversation=' + conversation, chat: action => {
+    asked.push(action);
+    if (action === 'history_page') return {json: {turns, next_before: null}};
+    if (action === 'jobs') return {json: jobs};
+  }});
+  const line = page.locator('.chat-recap'), item = (name: string | RegExp) => line.getByRole('button', {name});
+  const parts = ['1 question for you', '1 job failed', '2 routine runs', '1 job finished', 'You asked “Porównaj trzy oferty”: answered'];
+  await expect(line.locator('.chat-recap-item')).toHaveText(parts);
+  await expect(line).toContainText('While you were away');
+  // The line lies over the end of the list, which gets the same room, so it hides no text and moves none.
+  const last = page.locator('article.chat-turn').last(), clear = async () =>
+    (await last.boundingBox())!.y + (await last.boundingBox())!.height <= (await line.boundingBox())!.y;
+  expect(await clear()).toBe(true);
+  const list = (await page.locator('.history-scroll').boundingBox())!.height;
+  await item(/^You asked/).click();
+  await expect(page.locator('article.chat-turn:focus')).toContainText('Porównaj trzy oferty');
+  await item('1 question for you').click();
+  await expect(page.locator('article.chat-turn:focus .clarify-card')).toBeInViewport();
+  await expect(item('1 job finished')).toHaveAttribute('title', 'Sort the archive');
+  await item('1 job failed').click();
+  await expect(page.locator('#chat-job-list')).toContainText('Read the feed');
+  await page.keyboard.press('Escape');
+  await line.getByRole('button', {name: 'Dismiss'}).click();
+  await expect(line).toHaveCount(0);
+  expect((await page.locator('.history-scroll').boundingBox())!.height).toBe(list);
+  // The member was here a moment ago, so a reload shows no line. The command gives it, with no message and no model call.
+  await page.reload();
+  await expect(page.locator('#chat-text')).toBeEnabled();
+  await expect(page.locator('article.chat-turn').last()).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await typeAndSend(page, '/recap');
+  await expect(line).toContainText('Since your last message');
+  await expect(line.locator('.chat-recap-item')).toHaveText(parts);
+  await expect.poll(clear).toBe(true);
+  expect(asked.filter(action => ['submit', 'create', 'learn'].includes(action))).toEqual([]);
+});
+
 test('chat commands open the same panels as their controls', async ({page}) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   const posted = await botModels(page);
@@ -486,9 +540,14 @@ test('command outcomes and inline confirmation buttons are readable and look lik
     expect(seen.bordered, `${theme} Open notes border`).toBe(true);
     expect(seen.height).toBeGreaterThanOrEqual(36);
   }
+  await typeAndSend(page, '/recap');
+  const recap = page.locator('.chat-recap');
+  await expect(recap.locator('.chat-recap-lead')).toHaveText('Since your last message: nothing new');
   await typeAndSend(page, '/remember shared one more fact');
   for (const [theme] of SCHEMES) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const part of ['.chat-recap-lead', '.chat-recap-item.asked', '.chat-recap-close'])
+      expect(await contrast(recap.locator(part)), `${theme} ${part}`).toBeGreaterThanOrEqual(4.5);
     expect(await contrast(page.locator('.chat-command-notice.refused')), `${theme} refusal line`).toBeGreaterThanOrEqual(4.5);
   }
   await page.locator('#chat-text').fill('');
@@ -910,25 +969,21 @@ const appendCall = (id: string, round: number, version = false) => ({type: 'tool
 
 const notesResult = (id: string, round: number, text: string) => ({type: 'tool_result', round, name: 'workspace_notes', origin: 'guest-declared', call_id: id, text});
 
-test('a refused notes save reads as failed, and the next save that worked reads as saved', async ({page}) => {
-  const turns = notesTurn([appendCall('a1', 1, true), notesResult('a1', 2, REFUSED), appendCall('a2', 2), notesResult('a2', 3, SAVED_SHARED)]);
+test('a refused notes save reads as failed and shows no saved line, and the next save that worked reads as saved', async ({page}) => {
+  const turns = [
+    ...notesTurn([appendCall('a1', 1, true), notesResult('a1', 2, REFUSED), appendCall('a2', 2), notesResult('a2', 3, SAVED_SHARED)]),
+    ...notesTurn([appendCall('a1', 1, true), notesResult('a1', 2, REFUSED),
+      {type: 'tool_call', round: 2, name: 'workspace_notes', origin: 'host-observed', call_id: 'c1', text: '{"action":"clear","scope":"bot"}'},
+      notesResult('c1', 3, REFUSED)], {message: '00000000-0000-4000-8000-000000000003', cursor: 2, chunks: ['Not saved.']})];
   await start(page, {hash: '#conversation=' + conversation, chat: action => action === 'history_page' ? {json: {turns, next_before: null}} : undefined});
-  const turn = page.locator('article.chat-turn').last();
-  await expect(turn.locator('.chat-notes-saved')).toHaveText(['✎ Saved to the shared notes. Type /memory to see them.']);
-  await turn.locator('.toolchips-header').click();
-  await expect(turn.locator('.toolchips-label')).toHaveText(['Notes save failed', 'Saved to notes']);
-});
-
-test('a notes save the guest refused shows no saved line under the answer', async ({page}) => {
-  const turns = notesTurn([appendCall('a1', 1, true), notesResult('a1', 2, REFUSED),
-    {type: 'tool_call', round: 2, name: 'workspace_notes', origin: 'host-observed', call_id: 'c1', text: '{"action":"clear","scope":"bot"}'},
-    notesResult('c1', 3, '{"success":false,"error":"inspect takes only action; append takes content; update takes content and version; clear takes version; each may name a scope, shared or agent. The version comes from inspect."}')]);
-  await start(page, {hash: '#conversation=' + conversation, chat: action => action === 'history_page' ? {json: {turns, next_before: null}} : undefined});
-  const turn = page.locator('article.chat-turn').last();
-  await expect(turn.getByText('Noted.', {exact: true})).toBeVisible();
-  await expect(turn.locator('.chat-notes-saved')).toHaveCount(0);
-  await turn.locator('.toolchips-header').click();
-  await expect(turn.locator('.toolchips-label')).toHaveText(['Notes save failed', 'Notes clear failed']);
+  const saved = page.locator('article.chat-turn').first(), refused = page.locator('article.chat-turn').last();
+  await expect(saved.locator('.chat-notes-saved')).toHaveText(['✎ Saved to the shared notes. Type /memory to see them.']);
+  await saved.locator('.toolchips-header').click();
+  await expect(saved.locator('.toolchips-label')).toHaveText(['Notes save failed', 'Saved to notes']);
+  await expect(refused.getByText('Not saved.', {exact: true})).toBeVisible();
+  await expect(refused.locator('.chat-notes-saved')).toHaveCount(0);
+  await refused.locator('.toolchips-header').click();
+  await expect(refused.locator('.toolchips-label')).toHaveText(['Notes save failed', 'Notes clear failed']);
 });
 
 test('a notes save still waiting for its result reads as saving, not saved', async ({page}) => {
@@ -953,8 +1008,8 @@ test('the command list works with the keyboard and a screen reader, and on a pho
   await expect(list).toHaveCSS('animation-name', 'none');
   await expect(field).toHaveAttribute('aria-controls', 'chat-commands');
   await field.fill('/re');
-  await expect(list.getByRole('option')).toHaveText([/^\/new/, /^\/retry/, /^\/rename/, /^\/resume/, /^\/remember/]);
-  await expect(page.locator('#chat-command-status')).toHaveText('5 commands match. Use the arrow keys to choose.');
+  await expect(list.getByRole('option')).toHaveText([/^\/new/, /^\/retry/, /^\/rename/, /^\/resume/, /^\/recap/, /^\/remember/]);
+  await expect(page.locator('#chat-command-status')).toHaveText('6 commands match. Use the arrow keys to choose.');
   await expect(field).toHaveAttribute('aria-activedescendant', 'chat-command-new');
   await field.press('ArrowDown');
   await expect(field).toHaveAttribute('aria-activedescendant', 'chat-command-retry');
