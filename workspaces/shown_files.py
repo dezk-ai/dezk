@@ -394,9 +394,11 @@ def shown_answer(records):
 
     The step ends the turn only when it did nothing but show files and the member sees each of them.
     In every other case the model runs again and reads the results."""
-    calls = [item['record'] for item in records if item['record']['type'] == 'tool_call'
-             and item['round'] == records[-1]['round']]
-    results = {item['record']['tool_call_id']: item['record']['content'] for item in records
+    if not records or records[-1]['record']['type'] != 'tool_result':
+        return None
+    step = [item for item in records if item['round'] == records[-1]['round']]
+    calls = [item['record'] for item in step if item['record']['type'] == 'tool_call']
+    results = {item['record']['tool_call_id']: item['record']['content'] for item in step
                if item['origin'] == 'host-observed' and item['record']['type'] == 'tool_result'}
     answer = None
     for call in calls:
