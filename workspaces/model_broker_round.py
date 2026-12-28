@@ -8,22 +8,11 @@ import importlib
 import math
 import sys
 
-# Default idle ceiling with no meaningful stream progress (text, tool call, or terminal event).
-# Stops keepalive-only streams from stalling a round for the full 600s HTTP total timeout.
 STREAM_IDLE_TIMEOUT_SECONDS = 180
 
 
 class _StreamIdleTimeoutError(TimeoutError):
-    """Raised when a provider stream produces no meaningful progress within the idle ceiling."""
-
-
-def _jittered_stream_retry_delay(broker):
-    """Short jittered backoff (0.2s–0.5s) before reopening a broken or timed-out stream."""
-    sample = broker.retry_random()
-    if type(sample) not in (int, float) or not math.isfinite(sample):
-        sample = 0.5
-    sample = min(max(float(sample), 0.0), 1.0)
-    return 0.2 + 0.3 * sample
+    """Raised when a provider stream produces no progress within the idle ceiling."""
 
 
 def _mb():
@@ -1014,20 +1003,17 @@ class _RespondV2Round:
         self.last_content_at = broker.monotonic()
         del secret
 
-    def _stream_idle_timeout(self):
-        broker = self.broker
-        for source in (broker.transport, broker):
-            value = getattr(source, 'stream_idle_timeout_seconds', None)
-            if type(value) in (int, float) and math.isfinite(value) and value > 0:
-                return float(value)
-        return float(STREAM_IDLE_TIMEOUT_SECONDS)
-
     async def _poll_stream_event(self):
         mb = _mb()
         broker = self.broker
         if self.last_content_at is None:
             self.last_content_at = broker.monotonic()
-        idle_limit = self._stream_idle_timeout()
+        idle_limit = next(
+            (float(v) for src in (broker.transport, broker)
+             if type(v := getattr(src, 'stream_idle_timeout_seconds', None)) in (int, float)
+             and math.isfinite(v) and v > 0),
+            float(STREAM_IDLE_TIMEOUT_SECONDS),
+        )
         self.pending = mb.asyncio.create_task(anext(self.stream))
         provider_started = broker.monotonic()
         try:
@@ -1041,7 +1027,11 @@ class _RespondV2Round:
                     self.pending.cancel()
                     try:
                         await self.pending
-                    except BaseException:
+                    except mb.asyncio.CancelledError:
+                        task = mb.asyncio.current_task()
+                        if task is not None and task.cancelling():
+                            raise
+                    except Exception:
                         pass
                     self.pending = None
                     raise _StreamIdleTimeoutError('Provider stream idle timeout exceeded.')
@@ -1050,18 +1040,18 @@ class _RespondV2Round:
         return self.pending.result()
 
     async def _retry_connect_timeout(self):
+        mb = _mb()
         broker = self.broker
         if (not self.connect_retry_used and self.provider_sequence == -1
                 and getattr(broker.transport, 'retry_pre_send_connect_timeout', False) is True
-                and broker.wall() + 0.5 + 6 < self.grant['run_deadline']
+                and broker.wall() + 6.5 < self.grant['run_deadline']
                 and (self.canceled is None or not self.canceled.is_set())):
-            delay = _jittered_stream_retry_delay(broker)
             # The HTTP client timed out acquiring a connection before
             # sending the POST. Keep the same durable round and its sink
             # reservation; every other timeout remains uncertain.
             self.connect_retry_used = True
             await self.stream.aclose()
-            await self._wait_retry_delay(delay)
+            await self._wait_retry_delay(mb.provider_retry_delay(0.5, rand=broker.retry_random))
             broker.check(self.channel, self.grant)
             self._reopen_stream()
             return
@@ -1081,10 +1071,9 @@ class _RespondV2Round:
         mb = _mb()
         broker = self.broker
         if (self.stream_retry_used or self.terminal or self.observed or self.host_results
-                or self.answered_pending or broker.wall() + 0.5 + 6 >= self.grant['run_deadline']
+                or self.answered_pending or broker.wall() + 6.5 >= self.grant['run_deadline']
                 or (self.canceled is not None and self.canceled.is_set())):
             raise
-        delay = _jittered_stream_retry_delay(broker)
         self.stream_retry_used = True
         facts = getattr(exc, 'stream_break', None)
         retry = {'round': self.round_number, 'stream_break': dict(facts) if isinstance(facts, dict)
@@ -1094,15 +1083,13 @@ class _RespondV2Round:
             broker.answer_restart = self.answer_sequence
             retry['text_set_aside'] = self.answer_sequence
         broker.provider_retries.append(retry)
-        # The new reply starts this round's answer again: restore the byte counters saved
-        # when the round's stream began so earlier rounds stay counted while discarded draft
-        # bytes do not consume the round's answer_limit budget.
+        # Restore round-start byte counts so earlier rounds stay counted while discarded draft bytes reset.
         self.round_text, self.buffered_text, self.separator = [], [], ''
         self.answer_bytes = self._round_start_answer_bytes
         self.decoded_text_bytes = self._round_start_decoded_text_bytes
         self.repeated_prose = mb.RepeatedProse(self.user_text)
         await self.stream.aclose()
-        await self._wait_retry_delay(delay)
+        await self._wait_retry_delay(mb.provider_retry_delay(0.5, rand=broker.retry_random))
         broker.check(self.channel, self.grant)
         self._reopen_stream()
         # The new stream numbers its events from the start again.
