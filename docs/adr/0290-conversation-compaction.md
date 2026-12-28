@@ -247,3 +247,49 @@ A one-use follow-up authority for such a run was also rejected for now; it needs
 A member who sends the next message during the summary call waits for it, as at a turn's start.
 The amendment does not warm the prompt cache of the new prefix after the summary.
 It does not change compaction at a turn's start, in one long turn, or when a context does not fit (section 4).
+
+## Amendment, 2026-12-28: a summary covers only the turns that its call got
+
+Status: Proposed. The product owner has not accepted this amendment.
+
+### The defect
+
+A summary call took at most one byte of turns for each token of the window.
+When the folded turns were longer, the call got the newest ones and a line that the earlier ones were left out.
+The stored summary still covered all of them, so the model never saw the oldest turns again.
+A history over the 576 KiB frame bound had the same defect: section 4 left out its oldest turns, and the next summary covered them.
+
+### Decision of the amendment
+
+1. A stored summary covers a turn only when its summary call got that turn.
+2. The call takes the oldest folded turns that fit, whole and in order.
+   The other turns stay in the history as they are, and the next compaction folds them.
+   Section 3 does not change: at most one summary call for each admitted message.
+3. The model profile's own request check decides what fits, with the company statement that the review adds.
+   So the size is in the tokens that the check counts, and the output of the call stays reserved: twice the summary target, or the model's output maximum when that is smaller.
+   This replaces item 6 of the amendment "the Hermes threshold for long windows" (`SUMMARY_INPUT_BYTES` and one byte for each token).
+4. Some histories must become small in one call: a round that the check refused, and a history whose remaining turns would still be refused.
+   Then every turn but the last earlier one goes to the call, and the long messages are cut to one length that fits.
+   A cut message keeps its head and its tail, at least 200 characters, and says how many characters are missing.
+5. A first turn that is longer than one call is cut in the same way, and so is a stored summary that leaves no room for a turn.
+   When not even that fits, the host makes no call and the history does not change.
+6. A context over the frame bound leaves out turns from the middle of the history, not the oldest.
+   The context names the place and the count (`omitted`).
+   The broker then compacts at the start of the turn, also under the threshold, and folds only turns before that place.
+   The model reads how many earlier messages are not shown.
+7. A turn that has compacted does not try a second summary call when a later round is too large.
+   It keeps its compacted history and shortens its tool results.
+   Before, the second call was refused as a conflict, and the round went back to the full history and failed.
+8. The check that a round fits also counts the company statement.
+   Before, a round whose tool results were cut to the last free token failed when the review added the statement.
+9. The review of an assembled request uses the host context bound (1,280 KiB), as item 3 of the amendment of 2026-11-23 says.
+   Before, it used the frame bound, so a history just under 576 KiB failed when the review added the statement.
+
+### Consequences
+
+- A long history can need more than one compaction, one for each message, and each one costs a summary call.
+- A cut message loses its middle in the summary. The saved history keeps it.
+- A round that is still too large fails with its existing message (section 4).
+- A model with a window over about 295K tokens now compacts when its history passes the frame bound.
+  A smaller window reaches its own limit first.
+  Before, it lost the oldest turns from its context at that size with no summary.

@@ -33,20 +33,26 @@ def bounded_agent_context(value):
 
 
 def bounded_history_context(value, start):
-    """ADR 0290 section 4: an agent context over the frame bound leaves out its oldest earlier turns after the
-    summary pair at ``start`` until it fits; the broker then compacts the history it has. A context whose
-    current message alone does not fit is refused as before."""
+    """ADR 0290 section 4: an agent context over the frame bound leaves out earlier turns after the summary pair
+    at ``start`` until it fits. They go from the middle: the newest turns stay for the answer, and the oldest
+    stay for the next summary, which must not cover a turn that nothing summarized. ``omitted`` names the place
+    and the count, and the broker then compacts the turns before it. A context whose current message alone does
+    not fit is refused as before."""
     be = _be()
+    messages, turns = value['prefix']['messages'], value['compaction']['turns']
+    left_out = 0
     while True:
         try:
             return be.bounded_agent_context(value)
         except be.ProviderDenied:
-            messages, turns = value['prefix']['messages'], value['compaction']['turns']
-            if not turns:
+            if left_out == len(turns):
                 raise
-            drop = max(1, len(turns) // 4)
-            del messages[start:start + 2 * drop]
-            del turns[:drop]
+            left_out += max(1, (len(turns) - left_out) // 4)
+            first = (len(turns) - left_out + 1) // 2
+            after = first + left_out
+            value['prefix']['messages'] = messages[:start + 2 * first] + messages[start + 2 * after:]
+            value['compaction'] = {**value['compaction'], 'turns': turns[:first] + turns[after:],
+                                   'omitted': {'at': first, 'turns': left_out}}
 
 
 # The most turns one conversation.search decrypts before it reports a

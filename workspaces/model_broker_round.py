@@ -309,6 +309,8 @@ class _RespondV2Round:
     async def assemble_raw_context(self):
         mb = _mb()
         messages, omitted, dropped_turn, dropped_steps = await self._build_turn_messages()
+        # The turns that the content service left out of the middle of a history over its frame bound.
+        omitted += 2 * ((self.context.get('compaction') or {}).get('omitted') or {}).get('turns', 0)
         instructions, stable_prefix = self._build_instructions()
         # What the window does not show changes from round to round, so it goes in the host's block at the end and
         # not in the system text: a change at the start of a request makes the provider read the full prompt again.
@@ -606,8 +608,10 @@ class _RespondV2Round:
         self.scale_options = broker._bound_options(self.grant, self.round_number)
         allow_tools = self.round_number != self.last_round
         probed = self._probe_context_with_images(self.raw_context)
+        # A turn that already compacted has made its one summary call; it keeps that history and shortens tool results.
         if (getattr(broker, '_forced_compaction', None) != broker._turn_key(self.grant) and broker._may_compact()
                 and self.context.get('compaction') is not None
+                and getattr(broker, 'compaction_outcome', None) != 'compacted'
                 and broker._overflows(probed, self.scale_options, allow_tools=allow_tools)):
             broker._forced_compaction = broker._overflow_compaction = broker._turn_key(self.grant)
             return mb._REBUILD
