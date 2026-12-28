@@ -544,6 +544,9 @@ class HermesFileUndoTests(TestCase):
         self.assertNotIn('hashlines', raw_defs[0]['function']['parameters']['properties'])
         self.assertIn('hashline_edits', aug[1]['function']['parameters']['properties'])
         self.assertEqual(aug[1]['function']['parameters']['required'], ['path'])
+        from .model_protocol import _schema
+        for field, tool in (('hashlines', aug[0]), ('hashline_edits', aug[1])):
+            _schema(tool['function']['parameters']['properties'][field])
 
         # Hermes-registered patch wrapper + HermesTools.call() delegation.
         with tempfile.TemporaryDirectory() as tmp:

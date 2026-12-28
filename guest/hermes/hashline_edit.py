@@ -589,6 +589,8 @@ def augment_hashline_tool_definitions(definitions: list[dict]) -> list[dict]:
                         'expected': {'type': 'string'},
                     },
                     'required': ['start_anchor'],
+                    # The host refuses a turn whose tool table has an open nested object.
+                    'additionalProperties': False,
                 },
             }
             if isinstance(params.get('required'), list):
