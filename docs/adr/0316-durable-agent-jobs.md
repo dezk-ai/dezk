@@ -775,6 +775,59 @@ Behavioral tests:
 - A goal continues after sign-out, and stops when the membership ends or the agent is suspended.
 - Resume and Clear apply as decision 6 says, and each has its audit record. Pause and Edit get the same test when they are built.
 
+#### Amendment of 2026-12-28 (Proposed): wait for a model provider
+
+Status of this amendment: Proposed. The product owner has not accepted it.
+It extends sections 2, 3 and 8.
+
+Reason.
+A model round tries a rate limit, an overload or an outage again after 2, 8 and 20 seconds, and then its turn failed.
+A background job, a goal's run and a routine lost their work, also when the provider named the time to come back.
+Three such runs blocked a goal with `no-progress`.
+
+Decision 1: a background job and a routine wait for a temporary refusal, and then continue.
+These codes are temporary: `provider-rate-limit`, `model-service-error`, `provider-unreachable` and `model-connection-failed`.
+Every other refusal, such as a wrong key, no credit or an unknown model, ends the turn at once with its message, as before.
+A member's own chat turn does not wait. It fails as before and says why.
+
+The model worker decides only whether the turn can wait.
+It says no when the round already gave output, in the last round, and for a turn that a later attempt cannot continue (section 2).
+The refused round keeps its own end in the ledger, and the turn expects the next round (`finish_round` with `wait`).
+A round that the provider refused or that was never sent gives its budget back. A round that timed out keeps its reservation.
+The next attempt continues from the recorded rounds, as the amendment of 2026-12-19 says.
+
+Decision 2: the queue holds the time and the bounds (`provider_wait` in `workspaces/dispatch_queue.py`).
+The resume record has the provider's code as its reason, and it adds `until` and `waits`.
+Until that time no reader of the queue sees the turn as work, so it holds no slot, no worker and no computer.
+The record is in the controller database, so the wait survives a restart. The job is `resume_pending`.
+
+- The provider's own reset time counts: `Retry-After`, or else the last reset of the limits that have nothing left.
+- Without one, the wait starts at 60 seconds and doubles, to at most 10 minutes.
+- Each wait has jitter, so that the turns that one limit stopped do not all come back at once.
+- A job waits only within its run time, which counts from its creation. A reset after that ends the job at once with the provider's code.
+- A routine's turn waits for at most 25 minutes after its first interruption, because the authority of a routine that ran once stands for 30 minutes.
+- At most 4 turns of a workspace that are not jobs wait, so that its queue of 8 turns keeps places for the member.
+
+Decision 3: a refusal is no goal run without progress.
+A goal's run that ends with a temporary code gives its number back and does not count as a run without progress. Its cost counts.
+The goal starts its next run after 5 minutes, and later after a longer time, to at most one hour.
+After 24 hours of refused runs in sequence, the goal is `blocked` with `provider-unavailable`.
+A refusal that does not pass blocks the goal at once with `provider-refused`.
+The goal record has one new field, `waiting_since`: the time of the first refused run in sequence.
+A goal run's job takes its identifier from the run before it, because a number can now occur again.
+
+Decision 4: the member sees the wait.
+The job, the goal and the routine's turn say "Waiting for the model provider, tries again at" and the time.
+Stop and Clear work while they wait.
+
+These cases do not wait: a turn that called `delegate_task`, a delegated child, a room's turn, a turn beside a desktop, and a model call that summarizes a long conversation.
+All of these are application guards in the host, the queue and the content service, not a security boundary.
+
+Open items of this amendment:
+
+- Whether the wait counts in a job's run time. This amendment says yes, so a job can wait for less than 30 minutes in total.
+- Whether a routine may wait for longer, which needs a longer authority for a routine that ran once.
+
 ### 9. Rules that stay
 
 - A trusted adapter creates the tenant principal of each attempt. The client, the model and an event never supply it.
