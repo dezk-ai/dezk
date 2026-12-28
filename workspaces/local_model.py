@@ -585,7 +585,27 @@ class StreamObserver(Protocol):
     def stream_confirmed(self) -> None: ...
 
 
-class OllamaTransport:
+class KeptConnection:
+    """One HTTP connection that a model transport keeps for its rounds, until the end of its turn."""
+
+    _connector = None
+
+    def _session(self, timeout, trace=None):
+        """A session on this transport's kept connection. A transport serves one turn of one member, so
+        its rounds share a socket and no other turn does. No cookie or credential stays in it."""
+        if self._connector is None or self._connector.closed:
+            self._connector = aiohttp.TCPConnector(use_dns_cache=False)
+        return aiohttp.ClientSession(timeout=timeout, trust_env=False, connector=self._connector,
+                                     connector_owner=False, cookie_jar=aiohttp.DummyCookieJar(),
+                                     trace_configs=[] if trace is None else [trace])
+
+    async def _close_connector(self):
+        connector, self._connector = self._connector, None
+        if connector is not None:
+            await connector.close()
+
+
+class OllamaTransport(KeptConnection):
     """The closed Ollama chat transport. A registered endpoint's transport
     (`model_endpoint_transport.EndpointOllamaTransport`) names the server, the
     model, the context and the gate, and provides `preflight` and `_validate`.
@@ -648,8 +668,10 @@ class OllamaTransport:
             total=330, connect=5, sock_read=self.sock_read_timeout)
         started = False
         try:
-            async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as session:
+            async with self._session(timeout) as session:
                 try:
+                    # Each round checks the model again: its name can point to another digest at any time,
+                    # and the chat request does not name the digest.
                     await self.preflight(session)
                 except Exception as exc:
                     raise model_preflight_denied(exc) from exc
@@ -732,7 +754,7 @@ class OllamaTransport:
         timing = getattr(self, 'call_timing', None)
         refused = None
         try:
-            async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as session:
+            async with self._session(timeout) as session:
                 if timing is not None:
                     timing.request_started()
                 async with session.post(self.base_url + '/api/chat', json=self._wire(payload), allow_redirects=False) as response:
@@ -792,7 +814,7 @@ class OllamaTransport:
                 queue.put_nowait(_STREAM_END)
 
     async def stop_readers(self):
-        """Stop local readers before gate close; server computation can be unknown."""
+        """Stop local readers and close the connection before gate close; server computation can be unknown."""
         cancellation = None
         pending = tuple(task for task in self._readers if not task.done())
         if pending:
@@ -800,6 +822,7 @@ class OllamaTransport:
                 task.cancel()
             from .async_host_gate import _drain
             _, cancellation = await _drain(asyncio.gather(*pending, return_exceptions=True))
+        await self._close_connector()
         for child in list(getattr(self, '_child_transports', ())):
             stop = getattr(child, 'stop_readers', None)
             if callable(stop):
@@ -816,6 +839,8 @@ class OllamaTransport:
         if pending:
             await asyncio.wait(pending, timeout=timeout)
         settled = not any(task for task in self._readers if not task.done())
+        if settled:
+            await self._close_connector()
         for child in list(getattr(self, '_child_transports', ())):
             child_settle = getattr(child, 'settle', None)
             if callable(child_settle):

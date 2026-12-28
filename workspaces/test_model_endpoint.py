@@ -349,6 +349,32 @@ class EndpointTransportTests(IsolatedAsyncioTestCase):
         payload, _, _ = EndpointOllamaProfileV2(endpoint()).request({**CONTEXT, 'tools': []})
         with self.assertRaises(ModelNotAttempted):
             await anext(EndpointOllamaTransport(endpoint(base_url='http://127.0.0.1:9'), gate=NoGate()).events(payload, None))
+        # The rounds of a turn share one connection and each checks the model again; the end of the turn closes it.
+        from aiohttp import web
+        seen, chat = [], json.dumps({'model': endpoint()['model'], 'message': {'role': 'assistant', 'content': 'ok'},
+                                     'done': True, 'done_reason': 'stop', 'prompt_eval_count': 5, 'eval_count': 1})
+
+        async def answer(request):
+            seen.append((request.path, request.transport))
+            if request.path == '/api/chat':
+                return web.Response(text=chat + '\n', content_type='application/x-ndjson')
+            return web.json_response(valid[0] if request.path == '/api/version' else valid[1])
+        app = web.Application()
+        app.router.add_route('*', '/{path:.*}', answer)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        self.addAsyncCleanup(runner.cleanup)
+        site = web.TCPSite(runner, '127.0.0.1', 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        turn = EndpointOllamaTransport(endpoint(base_url=f'http://127.0.0.1:{port}'), gate=NoGate())
+        for _ in range(2):
+            self.assertEqual([event async for event in turn.events(payload, None)][-1]['type'], 'response.completed')
+        self.assertEqual([path for path, _ in seen], ['/api/version', '/api/tags', '/api/chat'] * 2)
+        self.assertEqual(len({id(connection) for _, connection in seen}), 1)
+        connector = turn._connector
+        self.assertTrue(await turn.settle())
+        self.assertTrue(connector.closed)
         # The decoder accepts the registered model name; ADR 0200 removed the pins.
         self.assertEqual(OllamaDecoder('some:model').model, 'some:model')
         self.assertEqual(EndpointOllamaTransport(endpoint()).base_url, endpoint()['base_url'])
