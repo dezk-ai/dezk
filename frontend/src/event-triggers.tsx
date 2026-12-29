@@ -55,7 +55,7 @@ function stateText(item: EventTrigger) {
 function lastText({last}: EventTrigger) {
   if (!last) return 'No event yet';
   const joined = last.joined ? ` with ${plural(last.joined, 'earlier event')}` : '';
-  return `Last event ${savedStamp(last.received * 1000)}${joined}: ${last.state === 'started' ? STATES[last.job || 'finished'] : DROPPED[last.state] || last.state}`;
+  return `Last event ${savedStamp(last.received * 1000)}${joined}: ${last.state === 'started' ? (last.job ? STATES[last.job] : 'a run started') : DROPPED[last.state] || last.state}`;
 }
 
 const mostText = (runs: number, spend: number) => `Up to ${plural(runs, 'run')} an hour · up to ${money(spend)} a run`;
