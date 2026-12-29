@@ -799,7 +799,7 @@ class BedrockTransport(BaseClaudeTransport):
                 parsed.clear()
             del raw
 
-    async def _read(self, payload, credential, timeout, queue):
+    async def _read(self, payload, credential, timeout, queue, progress=None):
         timing = getattr(self, 'call_timing', None)
         stream_state = {'refused': None, 'received': 0}
         self._requests += 1
@@ -871,7 +871,7 @@ class BedrockTransport(BaseClaudeTransport):
                     )
                     self.last_cache_usage = decoder.cache_usage if cache else None
                     await self._consume_stream_chunks(
-                        response, decoder, request, began, queue, timing, stream_state
+                        response, decoder, request, began, queue, timing, stream_state, progress=progress
                     )
                     if stream_state['refused'] is None:
                         decoder.finish()

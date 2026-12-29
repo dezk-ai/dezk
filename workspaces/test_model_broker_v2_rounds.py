@@ -1071,6 +1071,136 @@ class RoundCacheTests(TestCase):
             self.assertEqual(rnd._handle_function_call.await_count > 0, working)
             self.assertNotIn(PRIVATE, repr(events))
 
+        async def check_retry_progress_isolation(case):
+            # Closing Attempt 1 cancels its reader on remote Chat/Responses/Ollama transports, clears
+            # stream_progress only if it still owns it, and late headers/chunks from a stale Attempt 1
+            # can never overwrite or increment Attempt 2's StreamProgress.
+            cancels_on_close = not case.name.startswith(('anthropic ', 'bedrock '))
+            entered = [asyncio.Event(), asyncio.Event()]
+            release = [asyncio.Event(), asyncio.Event()]
+            first_fed = asyncio.Event()
+            seen = []
+
+            class Reply:
+                status, headers = 200, {}
+
+                def __init__(self, idx):
+                    self.idx = idx
+                    self.content_type = case.content_type
+                    self.content = self
+
+                async def __aenter__(self):
+                    entered[self.idx].set()
+                    await release[self.idx].wait()
+                    return self
+
+                async def __aexit__(self, *_args):
+                    return False
+
+                def iter_chunked(self, _size):
+                    async def gen():
+                        yield case.thinking[0]
+                        if self.idx == 0:
+                            first_fed.set()
+                        else:
+                            await asyncio.Event().wait()
+                    return gen()
+
+            class Session:
+                def __init__(self, *_args, **_kwargs):
+                    pass
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *_args):
+                    return False
+
+                def post(self, *_args, **_kwargs):
+                    idx = len(seen)
+                    seen.append(idx)
+                    return Reply(idx)
+
+            async def start(stream):
+                task = asyncio.create_task(anext(stream))
+                return task
+
+            async def cancel_wait(task):
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+            with patch('aiohttp.ClientSession', Session):
+                try:
+                    s1 = case.transport.events(case.payload, case.credential)
+                    t1 = await start(s1)
+                    await asyncio.wait_for(entered[0].wait(), 2)
+                    p1 = case.transport.stream_progress
+                    self.assertIsNotNone(p1)
+                    readers1 = set(case.transport._readers)
+                    self.assertEqual(len(readers1), 1)
+                    reader1 = next(iter(readers1))
+
+                    await cancel_wait(t1)
+                    await s1.aclose()
+                    self.assertIsNone(case.transport.stream_progress)
+                    if cancels_on_close:
+                        self.assertTrue(reader1.done())
+
+                    s2 = case.transport.events(case.payload, case.credential)
+                    t2 = await start(s2)
+                    await asyncio.wait_for(entered[1].wait(), 2)
+                    p2 = case.transport.stream_progress
+                    self.assertIsNotNone(p2)
+                    self.assertIsNot(p2, p1)
+
+                    if not cancels_on_close:
+                        # Late Attempt 1 HTTP 200 headers and thinking chunk must not touch Attempt 2's progress.
+                        release[0].set()
+                        await asyncio.wait_for(first_fed.wait(), 2)
+                        await asyncio.sleep(0)
+                        await asyncio.sleep(0)
+                        self.assertIs(case.transport.stream_progress, p2)
+                        self.assertEqual(p2.count, 0)
+                        self.assertGreater(p1.count, 0)
+
+                    release[1].set()
+                    async def wait_p2():
+                        while p2.count == 0:
+                            await asyncio.sleep(0)
+                    await asyncio.wait_for(wait_p2(), 2)
+                    self.assertIs(case.transport.stream_progress, p2)
+                    await cancel_wait(t2)
+                    await s2.aclose()
+                    self.assertIsNone(case.transport.stream_progress)
+
+                    if cancels_on_close and not case.name.startswith('openai '):
+                        # Closing an older stream after a newer stream started must not clear the newer progress.
+                        entered[:] = [asyncio.Event(), asyncio.Event()]
+                        release[:] = [asyncio.Event(), asyncio.Event()]
+                        seen.clear()
+                        oa = case.transport.events(case.payload, case.credential)
+                        ta = await start(oa)
+                        await asyncio.wait_for(entered[0].wait(), 2)
+                        pa = case.transport.stream_progress
+                        ob = case.transport.events(case.payload, case.credential)
+                        tb = await start(ob)
+                        await asyncio.wait_for(entered[1].wait(), 2)
+                        pb = case.transport.stream_progress
+                        self.assertIsNot(pa, pb)
+                        await cancel_wait(ta)
+                        await oa.aclose()
+                        self.assertIs(case.transport.stream_progress, pb)
+                        await cancel_wait(tb)
+                        await ob.aclose()
+                        self.assertIsNone(case.transport.stream_progress)
+                finally:
+                    for ev in release:
+                        ev.set()
+                    await case.transport.stop_readers()
+
         with self.subTest('stream-idle-timeout-and-retry-hygiene'):
             asyncio.run(check_idle_and_retries())
         for sent in ('thinking', 'hidden', 'quiet'):
@@ -1079,6 +1209,15 @@ class RoundCacheTests(TestCase):
                     beats = case.thinking[:1] + beats if sent == 'quiet' else beats + case.call
                     with self.subTest('real-decoder-progress', stream=case.name, sent=sent):
                         asyncio.run(check_real_decoder(case, beats, sent != 'quiet'))
+        for case in provider_streams():
+            with self.subTest('stream-progress-retry-race', stream=case.name):
+                asyncio.run(check_retry_progress_isolation(case))
+        with self.subTest('responses-non-string-working-delta'):
+            from .openai_model import ResponsesDecoder
+            dec = ResponsesDecoder('scope', set(), text_batch_seconds=0)
+            frame = ('data: ' + json.dumps({'type': 'response.reasoning_summary_text.delta', 'delta': ['x']}) + '\n\n').encode()
+            dec.feed(frame)
+            self.assertEqual(dec.progress.count, 0)
 
 
 # --- Merged from workspaces/test_model_reply_observation.py ---
