@@ -3,6 +3,7 @@ import {flushSync} from 'react-dom';
 import {createRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref} from 'react';
 import {useVirtualizer, observeElementRect, type Virtualizer} from '@tanstack/react-virtual';
 import {runningOf, type Turn} from './history';
+import {JobQuestionRow, publishChatQuestions, questionKey, useJobQuestions, type JobQuestion} from './background-question';
 import {TurnView, focusTurn, running, type ChatTurn, type TurnActions} from './turn';
 import {useApprovals} from './approvals';
 import {useServiceUnavailable} from './service-health';
@@ -91,7 +92,7 @@ function NoticeRow({notice}: {notice: LocalNotice}) {
   </div>;
 }
 
-type Row = {kind: 'turn'; turn: Turn} | {kind: 'notice'; notice: LocalNotice};
+type Row = {kind: 'turn'; turn: Turn} | {kind: 'notice'; notice: LocalNotice} | {kind: 'question'; item: JobQuestion};
 /** The turns with the local rows placed after the turn that was newest when each was made. */
 function withNotices(turns: Turn[], notices: LocalNotice[], moment: number | null): Row[] {
   const shown = moment === null ? notices : notices.filter(notice => notice.at <= moment * 1000);
@@ -149,8 +150,16 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
   const initialized = useRef(false);
   const notices = useLocalNotices(state.conversation);
   const stoppable = runningOf(state.turns);
-  const rows = useMemo(() => withNotices(state.turns, notices, moment), [state.turns, notices, moment]);
-  const key = useCallback((index: number) => { const row = rows[index]; return row.kind === 'turn' ? row.turn.message : 'notice-' + row.notice.id; }, [rows]);
+  // ADR 0316 amendment of 2026-12-28: the questions that this agent's jobs ask now stand after the last message.
+  const jobQuestions = useJobQuestions(state.conversation);
+  const rows = useMemo<Row[]>(() => [...withNotices(state.turns, notices, moment),
+    ...(moment === null ? jobQuestions : []).map(item => ({kind: 'question' as const, item}))], [state.turns, notices, moment, jobQuestions]);
+  useEffect(() => {
+    publishChatQuestions(state.conversation, moment === null ? jobQuestions.map(item => questionKey(item.question)) : []);
+    return () => publishChatQuestions('', []);
+  }, [state.conversation, moment, jobQuestions]);
+  const key = useCallback((index: number) => { const row = rows[index]; return row.kind === 'turn' ? row.turn.message
+    : row.kind === 'notice' ? 'notice-' + row.notice.id : 'question-' + questionKey(row.item.question); }, [rows]);
   // The owner (2026-10-19, phone): the start marker scrolls with the messages, so it takes no row once
   // the reader has scrolled away from the start.
   const START = state.hasOlder ? 0 : 44;
@@ -302,6 +311,21 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
     catch { setError('Older messages could not be loaded. Try again.'); }
     finally { setLoading(false); }
   }
+  useEffect(() => {
+    const onFocus = (event: Event) => {
+      const target = (event as CustomEvent<string>).detail;
+      const index = rows.findIndex(row => row.kind === 'question' && questionKey(row.item.question) === target);
+      if (index < 0) return;
+      window.dispatchEvent(new CustomEvent('platform:close-drawer'));
+      virtual.scrollToIndex(index, {align: 'end'});
+      requestAnimationFrame(() => {
+        const el = scroll.current?.querySelector<HTMLElement>(`[data-question="${CSS.escape(target)}"]`);
+        el?.focus();
+      });
+    };
+    window.addEventListener('platform:focus-question', onFocus);
+    return () => window.removeEventListener('platform:focus-question', onFocus);
+  }, [rows, virtual]);
   return <>
     {approvals.summary}
     {state.hasOlder && <button type="button" className="secondary history-older" disabled={loading || offline} onClick={older}>
@@ -317,6 +341,7 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
             transform: `translateY(${item.start}px)`, paddingBottom: item.index === rows.length - 1 ? 4 : 18}}>
           {divider && <p className="chat-time-divider num"><time dateTime={divider.iso}>{divider.text}</time></p>}
           {row.kind === 'notice' ? <NoticeRow notice={row.notice}/>
+          : row.kind === 'question' ? options.actions.answerQuestion && <JobQuestionRow conversation={state.conversation} item={row.item} disabled={offline} answer={options.actions.answerQuestion}/>
           : past.open.has(row.turn.message) ? <PastTurn turn={row.turn as ChatTurn}/>
           : <TurnView turn={row.turn as ChatTurn} conversation={state.conversation} actions={options.actions} offline={offline} approvals={approvals.cards(row.turn.run as string | undefined, !running(row.turn as ChatTurn))} botName={state.botName} waitsBehind={!!stoppable && row.turn.state === 'queued' && row.turn.outcome === 'incomplete' && row.turn !== stoppable} isLast={moment === null && row.turn.message === state.turns.at(-1)?.message}/>}
         </div>; })}

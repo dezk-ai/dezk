@@ -5,6 +5,8 @@ export type ClarificationQuestion = {
   choices: string[];
   multi_select: boolean;
   placeholder?: string;
+  /** Background work only: what it does when nobody answers in time. */
+  default?: string;
 };
 
 type AnswerDraft = {
@@ -12,6 +14,8 @@ type AnswerDraft = {
   otherSelected: boolean;
   otherText: string;
 };
+
+export type ClarificationDraft = AnswerDraft[];
 
 const REPLY_ONE = 'Reply with one choice, or type another answer.';
 const REPLY_MANY = 'Reply with one or more choices, or type another answer.';
@@ -73,16 +77,26 @@ function questionAnswers(question: ClarificationQuestion, draft: AnswerDraft): s
 export function ClarificationCard({
   questions,
   disabled = false,
+  note = '',
+  sentLabel = 'Sent',
+  initialDraft,
+  onDraftChange,
   onSend,
 }: {
   questions: ClarificationQuestion[];
   disabled?: boolean;
-  onSend: (text: string) => Promise<boolean> | boolean | void;
+  note?: string;
+  sentLabel?: string;
+  initialDraft?: ClarificationDraft;
+  onDraftChange?: (draft: ClarificationDraft) => void;
+  /** A text is the reason why the answer was refused. */
+  onSend: (text: string) => Promise<boolean | string> | boolean | string | void;
 }) {
   const groupId = useId();
-  const [drafts, setDrafts] = useState<AnswerDraft[]>(() =>
-    questions.map(() => ({selected: [], otherSelected: false, otherText: ''})),
+  const [drafts, setDrafts] = useState<ClarificationDraft>(() =>
+    questions.map((_, i) => initialDraft?.[i] ?? {selected: [], otherSelected: false, otherText: ''}),
   );
+  const draftsRef = useRef<ClarificationDraft>(drafts);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
@@ -90,7 +104,10 @@ export function ClarificationCard({
   const locked = disabled || busy || sent;
 
   const updateDraft = (index: number, updater: (current: AnswerDraft) => AnswerDraft) => {
-    setDrafts(current => current.map((draft, i) => (i === index ? updater(draft) : draft)));
+    const next = draftsRef.current.map((draft, i) => (i === index ? updater(draft) : draft));
+    draftsRef.current = next;
+    setDrafts(next);
+    onDraftChange?.(next);
     if (error) setError('');
   };
 
@@ -146,16 +163,17 @@ export function ClarificationCard({
     if (!reply) return;
     setBusy(true);
     setError('');
-    let accepted = false;
+    let refused: boolean | string = false;
     try {
-      accepted = (await onSend(reply)) !== false;
+      const result = await onSend(reply);
+      refused = typeof result === 'string' ? result : result === false;
     } catch {
-      accepted = false;
+      refused = true;
     } finally {
       setBusy(false);
     }
-    if (accepted) setSent(true);
-    else setError('Could not send your answer. Try again.');
+    if (!refused) setSent(true);
+    else setError(typeof refused === 'string' ? refused : 'Could not send your answer. Try again.');
   }
 
   return (
@@ -231,9 +249,10 @@ export function ClarificationCard({
             </fieldset>
           );
         })}
+        {note && <p className="muted small clarify-note">{note}</p>}
         <div className="clarify-actions">
           <button type="submit" disabled={!hasAnyAnswer || locked}>
-            {busy ? 'Sending…' : sent ? 'Sent' : questions.length === 1 ? 'Send answer' : 'Send answers'}
+            {busy ? 'Sending…' : sent ? sentLabel : questions.length === 1 ? 'Send answer' : 'Send answers'}
           </button>
           {error && <span className="clarify-error" role="alert">{error}</span>}
         </div>

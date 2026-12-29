@@ -715,6 +715,14 @@ code{font-family:var(--mono);font-size:0.75rem;background:var(--surface);padding
 .clarify-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .clarify-actions button{margin:0;height:32px;padding:0 14px;font-size:0.875rem}
 .clarify-error{color:var(--danger);font-size:0.8125rem}
+.clarify-note{margin:0;overflow-wrap:anywhere}
+/* ADR 0316 amendment of 2026-12-28: a question of background work, after the last message and in the panel of jobs. */
+.job-question-head{margin:0 0 4px;font-size:0.8125rem;overflow-wrap:anywhere}
+.chat-schedule .background-question{grid-column:1/-1;min-width:0}
+.chat-schedule .background-question .clarify-card{max-width:none}
+.chat-schedule .job-question-cue{grid-column:1/-1;margin:2px 0 0;display:flex;align-items:center;gap:6px}
+/* The panel is in a drawer, whose own label style would undo the row of each choice. */
+.drawer .clarify-option{display:flex;margin:0;color:var(--text);font-size:0.8125rem}
 /* ADR 0141: attached files on the composer and on a message. */
 .composer-attachments,.chat-attachments{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:4px 0;padding:0;width:100%}
 /* Attached files take their own row above the composer's controls; in the

@@ -1660,6 +1660,7 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         # member appears not to exist, and a conversation of another member shows nothing.
         seen = lambda: {item['id']: item for item in self.user('jobs', conversation=conversation)['jobs']}
         self.assertIsNone(seen()[steered]['step'])
+        self.assertIsNone(seen()[steered]['question'])
         store = service.content.open_conversation(grant['owner']['tenant'], authorize=lambda *args: True,
                                                   resolve_key=service.content.access(authority)[1].resolve_key)
         try:
@@ -1678,7 +1679,7 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
             {'name': 'read_file', 'text': ('{"path":"/w/' + 'b' * 600)[:500]}, True))
         self.assertEqual(shown, {
             'id': steered, 'state': 'pending', 'stopping': False, 'outcome': None, 'detail': None, 'ended': None,
-            'run_seconds': 1800, 'task': 'Read the logs.', 'turn': running['message']})
+            'run_seconds': 1800, 'task': 'Read the logs.', 'turn': running['message'], 'question': None})
         self.assertEqual((seen()[taken]['outcome'], seen()[taken]['step']), ('job-time-limit', None))
         # Content that cannot be read is left out: the member still sees the job and can stop it.
         with patch.object(ConversationStore, 'actions', side_effect=ProviderDenied('No.')), patch.object(
@@ -1700,6 +1701,96 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
             self.assertEqual(self.user('job_stop', conversation=conversation, job=steered), {'stopping': True})
         self.assertEqual((seen()[steered]['stopping'], [item.get('stop') for item in host('job.due')]),
                          (True, ['canceled-by-member']))
+        # Amendment of 2026-12-28: a background turn asks its member a question. The grant names the turn; a member's
+        # own turn cannot wait. The questions are encrypted, and the member's job list shows them.
+        questions = [{'question': 'Which folder?', 'choices': ['Alpha', 'Beta'], 'multi_select': False, 'default': 'Alpha'}]
+        first, day = str(uuid4()), 86400
+        ask = lambda call, value=questions: self.model.question_ask(grant, call, value)
+        reply = lambda text='Beta', number=0, turn=grant['message'], **values: self.user(
+            'question_answer', **{'conversation': conversation, 'turn': turn, 'question': number, 'text': text, **values})
+        asks = lambda: [(row['outcome'], row['conversation'], row['turn']) for row in service.content.alerts_since(
+            {'action': 'alerts.since', 'tenant': grant['owner']['tenant'], 'after': 0})['rows'] if 'turn' in row]
+        original, clock, whole = time.time, [0], ConversationStore.history
+        self.assertIsNone(ask(first))
+        place = 'UPDATE agent_jobs SET job_conversation=?, job_turn=? WHERE id=?'
+        self.content_rows(place, (conversation, grant['message'], steered))
+        with patch('time.time', lambda: original() + clock[0]), patch.object(
+                ConversationStore, 'history', lambda self, *args, **options: [
+                    {**item, 'origin': 'job'} for item in whole(self, *args, **options)]):
+            started = self.model.agent_context(grant)
+            self.assertEqual((started['background_questions'], started.get('question')), (True, None))
+            until = ask(first)
+            self.assertAlmostEqual(until, original() + day, delta=5)
+            self.assertEqual(ask(first), until)
+            for call, wrong in ((first, [{**questions[0], 'question': 'Other?'}]), (str(uuid4()), []),
+                                (str(uuid4()), [{**questions[0], 'question': 'x' * 7000}])):
+                with self.assertRaises(ProviderDenied):
+                    ask(call, wrong)
+            self.assertEqual(seen()[steered]['question'], {'answered': False, 'number': 0, 'questions': questions})
+            self.assertNotIn(b'Which folder', b''.join(bytes(row[0]) for row in self.content_rows(
+                "SELECT ciphertext FROM content WHERE kind='question'")))
+            self.assertEqual(asks(), [('question-asked', conversation, grant['message'])])
+            context = self.model.agent_context(grant)['question']
+            self.assertEqual(context, {'call': first, 'questions': questions, 'until': until, 'state': 'open',
+                                       'answer': None})
+            # Only the owner's request answers, for the latest question of a turn of this agent. The first answer
+            # stands: the same one again changes nothing, and another one is refused.
+            with self.assertRaises(ProviderDenied):
+                self.model.content(grant, 'question_answer', turn=grant['message'], question=0, text='Beta')
+            for wrong in ({'turn': str(uuid4())}, {'number': 1}, {'number': 3}, {'text': 'x' * 9000},
+                          {'conversation': str(uuid4())}):
+                with self.assertRaises(ProviderDenied):
+                    reply(**wrong)
+            for column, other in (('agent', web), ('subject', str(uuid4()))):
+                kept = self.content_rows(f'SELECT {column} FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0]
+                self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (other, steered))
+                with self.assertRaises(ProviderDenied):
+                    reply()
+                self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (kept, steered))
+            with self.assertRaises(ProviderDenied) as unanswered:
+                reply(check_only=True)
+            self.assertEqual(unanswered.exception.diagnostic['code'], 'turn-ended')
+            clock[0] = 7200
+            self.assertEqual([reply(), reply(), reply(check_only=True)], [True, True, True])
+            with self.assertRaises(ProviderDenied) as refused:
+                reply('Alpha')
+            self.assertEqual(refused.exception.diagnostic['code'], 'turn-ended')
+            with self.assertRaises(ProviderDenied) as mismatch:
+                reply('Alpha', check_only=True)
+            self.assertEqual(mismatch.exception.diagnostic['code'], 'turn-ended')
+            self.assertEqual((seen()[steered]['question'], [item[0] for item in asks()]),
+                             ({'answered': True}, ['question-asked', 'question-closed']))
+            # The next attempt has the answer, and the job has the two hours back.
+            context = self.model.agent_context(grant)
+            self.assertEqual((context['question']['state'], context['question']['answer']), ('answered', 'Beta'))
+            self.assertAlmostEqual(context['job_deadline'] - started['job_deadline'], 7200, delta=5)
+            # All questions of the turn share one day, and a question takes no answer after its end. At most 3.
+            self.assertAlmostEqual(ask(str(uuid4())), original() + 7200 + day - 7200, delta=5)
+            clock[0] += day
+            self.assertEqual((self.model.agent_context(grant)['question']['state'], seen()[steered]['question']),
+                             ('expired', None))
+            with self.assertRaises(ProviderDenied):
+                reply(number=1)
+            self.assertIsNone(ask(str(uuid4())))
+            with patch('workspaces.conversation_store.turns_and_transcripts.QUESTION_WAIT_SECONDS', 9 * day):
+                self.assertIsNotNone(ask(str(uuid4())))
+                self.assertIsNone(ask(str(uuid4())))
+        # A job keeps a fixed standing window covering QUESTION_WAIT_SECONDS so its authority never rotates after
+        # asking; a job that asked nothing still ends at the earlier time.
+        self.content_rows("UPDATE agent_jobs SET outcome=NULL, state='running' WHERE id=?", (steered,))
+        standing_ends = lambda: {item['id']: item['ends'] for item in service.handle({'action': 'schedule.standing'}, 200)}[steered]
+        base_ends = (self.content_rows('SELECT created FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0]
+                     + json.loads(self.content_rows('SELECT limits FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0])['run_seconds']
+                     + service.content.schedules.JOB_STANDING_GRACE)
+        for turn, late, listed in ((grant['message'], 3700, [steered]), (grant['message'], 3700 + day, []),
+                                   (running['message'], 3700, [])):
+            self.content_rows(place, (conversation if turn == grant['message'] else running['conversation'], turn, steered))
+            self.assertEqual(standing_ends(), base_ends + day)
+            with patch.object(service.content, 'wall', lambda late=late: time.time() + 1800 + late), patch.object(
+                    service.content.schedules, 'agent_job_state') as ended:
+                self.assertEqual([item['id'] for item in host('job.due')], listed)
+                self.assertEqual(ended.call_count, 1 - len(listed))
+        self.content_rows("UPDATE agent_jobs SET outcome='canceled-by-member', state='pending' WHERE id=?", (steered,))
         # A turn that may start no job controls none.
         with patch('workspaces.bot_effects.may_message', lambda turn: False):
             self.assertEqual(control('stop', steered), refusal('background-unavailable'))
@@ -2427,9 +2518,26 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
                          'use them, and do not reload the skill or redo a step that already completed.')
         content = self.services['content']
         conversation = self.context['conversation']
-        _, woken = self.wake({'due': 600, 'every': 3600, 'prompt': 'Prepare the client brief'})
+        proposed, woken = self.wake({'due': 600, 'every': 3600, 'prompt': 'Prepare the client brief'})
         model, grant = self.woken_session(woken)
-        model.agent_context(grant)
+        # ADR 0316 amendment of 2026-12-28: a routine's turn asks its member, who answers in the routine's conversation.
+        # The turn of a routine that runs once waits only while its authority stands.
+        self.assertIs(model.agent_context(grant)['background_questions'], True)
+        self.sign_in(self.cookie_digest)
+        questions, asked = [{'question': 'Which client?', 'choices': [], 'multi_select': False}], (
+            lambda: next(turn for turn in self.user('history', conversation=conversation)
+                         if turn['message'] == woken['message']).get('question'))
+        with patch('time.time', lambda: self.now):
+            for every, wait in ((3600, 86400), (None, 1500)):
+                self.content_rows('UPDATE schedules SET every=?, fired_at=? WHERE id=?', (every, self.now, proposed['id']))
+                self.assertEqual(model.question_ask(grant, str(uuid4()), questions), self.now + wait)
+                self.assertEqual(asked(), {'answered': False, 'number': int(every is None), 'questions': questions})
+                self.assertTrue(every is None or self.user('question_answer', conversation=conversation, question=0,
+                                                           turn=woken['message'], text='The bank.'))
+            self.content_rows('UPDATE schedules SET every=3600 WHERE id=?', (proposed['id'],))
+        told = lambda: [row['outcome'] for row in content.content.alerts_since(
+            {'action': 'alerts.since', 'tenant': self.owner['tenant'], 'after': 0})['rows'] if 'turn' in row]
+        self.assertEqual(told(), ['question-asked', 'question-closed', 'question-asked'])
         model.agent_append(grant, 1, 0, 'host-observed', {'type': 'tool_call', 'id': str(uuid4()),
                                                          'name': 'connector.mail.send', 'arguments': {}})
         model.agent_append(grant, 2, 1, 'host-observed', {'type': 'message', 'role': 'assistant',
@@ -2437,6 +2545,7 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         model.append(grant, 0, 'Two of three sections are done.')
         # A final round that the repeated-work guard chose pauses the same way.
         model.finish(grant, 'completed', stopped='repeats')
+        self.assertEqual((told()[3:], asked()), (['question-closed'], None))  # The turn's end closes its question.
         self.run.retire()
         continue_ = lambda message, **extra: content.handle(
             {'action': 'schedule.continue', 'message': message, **extra}, 300)
@@ -3809,6 +3918,11 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
 
         grant = self.model.authorize(self.model)
         content = self.services['content'].content
+        self.services['content'].handle({
+            'action': 'run.paused', 'owner': self.owner, 'conversation': grant['conversation'],
+            'run': str(uuid4()), 'message': waiting, 'session_digest': self.cookie_digest,
+            'until': time.time() + 300, 'kind': 'answer'}, 300)
+        self.assertFalse(content.turn_waiting(self.owner, grant['conversation'], waiting))
         self.services['content'].handle({
             'action': 'run.paused', 'owner': self.owner, 'conversation': grant['conversation'],
             'run': str(uuid4()), 'message': waiting, 'session_digest': self.cookie_digest,

@@ -828,6 +828,66 @@ Open items of this amendment:
 - Whether the wait counts in a job's run time. This amendment says yes, so a job can wait for less than 30 minutes in total.
 - Whether a routine may wait for longer, which needs a longer authority for a routine that ran once.
 
+#### Amendment of 2026-12-28 (Proposed): background work asks the member
+
+Status of this amendment: Proposed. The product owner has not accepted it.
+It extends sections 2, 3 and 8, and it uses the wait of the amendment above.
+
+Reason.
+A job, a goal's run and a routine could not ask a question.
+Their turn ended with the question as its answer, or the agent guessed. The member then had to start the work again.
+
+Decision 1: the agent asks with `clarify`, as in a chat turn, and the member sees the same card.
+In a job's or a routine's turn the call does not end the turn. The turn waits, and the member's answer becomes the result of the same call.
+The agent can give each question a `default`: what it does without an answer.
+The report turn of a job, a room's turn and a delegated child do not wait: for them `clarify` stays as it was.
+A job's or a routine's turn that cannot wait gets a closed result, and the agent goes on without the member or ends with a clear report.
+This is a turn that called `delegate_task`, that asked 3 times, that is in its last round or that has too little time left.
+
+Decision 2: the question and the answer are content, and the wait is a queue record.
+
+- The content service keeps the question and the answer, encrypted, beside the turn. The grant of the turn names the turn.
+- The turn goes back to the queue with the closed reason `member-answer` and with `until`. It holds no slot, no worker and no computer. The job is `resume_pending`.
+- The queue record has no text of the question or of the answer.
+- An attempt that starts while the question is open, for example after a crash, waits again until the same time.
+
+Decision 3: only the member answers.
+
+- The answer comes through the authenticated chat request `question_answer`. The content service checks the login, the owner, the agent and the number of the question.
+- No tool, event, page or other agent has a path to it.
+- The first answer stands. A second click or a retry changes nothing, and a late answer is refused with a message.
+- The edge stores the answer first and then ends the wait. When it stops between the two, the next read of the page ends the wait, and at the latest the end of the wait does.
+- The answer is text for the agent. It is not an approval, and each approval keeps its own path.
+- The next attempt starts as each later attempt does. The host checks the membership, the agent, the permissions and the spend limit again.
+
+Decision 4: the bounds.
+
+- All questions of one turn wait at most 24 hours together. One turn asks at most 3 times. A question that could wait for less than 5 minutes is not asked.
+- The wait does not count in the job's 30 minutes or in the times of a crash resume. The resume record adds `paused` for this.
+- A turn waits for an answer only while fewer than 4 turns of the workspace wait: routine turns of either wait, and jobs that wait for an answer. Otherwise the turn ends with `question-limit`.
+- A routine that runs once waits for about 25 minutes, because its authority stands for 30 minutes.
+- The authority of a job has a fixed end, so this end is 24 hours later. The content service still ends a job that asked nothing at the earlier time, and its authority ends with it.
+- The model ledger keeps a run namespace open for 24 hours more, because a later attempt writes to it.
+
+Decision 5: the end of the wait without an answer.
+The work goes on with the stated defaults when each question has one, and the agent says so in its answer.
+Otherwise the work ends with `question-expired` and a clear message.
+A goal's run that ends this way counts as a run without progress.
+
+Decision 6: the member learns about the question.
+The question raises one alert of the kind `clarification-required` on the existing path. The alert has no text of the question.
+The answer or the end of the turn resolves the alert.
+The question is in the chat of the conversation that started the job or that has the routine, and in the list of background jobs.
+Stop and Clear work while the work waits.
+
+All of these are application guards in the host, the queue and the content service, not a security boundary.
+
+Open items of this amendment:
+
+- The values: 24 hours, 3 questions, 5 minutes and 4 waiting turns.
+- Whether a goal's run that got no answer counts as a run without progress.
+- Whether the alert shows the text of the question.
+
 ### 9. Rules that stay
 
 - A trusted adapter creates the tenant principal of each attempt. The client, the model and an event never supply it.

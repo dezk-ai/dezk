@@ -453,6 +453,12 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
   const decisions: Record<string, unknown>[] = [];
   let jobModel = 'free';
   let turnState: Record<string, unknown> = {};
+  const page_ = (id: string) => ({turns: [id === a ? turn(1) : {...turn(2), ...turnState, actions: [{type: 'tool_result', name: 'goal', sequence: 1,
+    text: JSON.stringify({status: 'proposed', goal: goalId, note: 'n'})}]}], next_before: null});
+  // ADR 0316 amendment of 2026-12-28: the pages that the stream sends, and the member's answers to background work.
+  let changes = 0, takesAnswer = true;
+  let onAnswer: (() => void) | null = null;
+  const answers: unknown[] = [];
   await page.route('https://chat.test/account/model/api/**', route => route.fulfill({json: {bot, current: 'paid', default: 'paid', choice: '',
     choice_dropped: false, job_choice: jobModel, choices: [{key: 'paid', label: 'Ours', rates: {input: 2_000_000, output: 10_000_000}},
       {key: 'free', label: 'Theirs', rates: null}]}}));
@@ -464,10 +470,13 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
     if (action === 'active') result = [{conversation: current, bot}];
     if (action === 'conversation_bot') result = {bot, name: 'Assistant'};
     // The resume token lets a conversation that opens again show its cached turns and routines.
-    if (action === 'history_page') return route.fulfill({headers: {'X-Chat-Resume': 'resume-' + body.conversation},
-      json: {turns: [body.conversation === a ? turn(1) : {...turn(2), ...turnState, actions: [{type: 'tool_result', name: 'goal', sequence: 1,
-        text: JSON.stringify({status: 'proposed', goal: goalId, note: 'n'})}]}], next_before: null}});
+    if (action === 'history_page') return route.fulfill({headers: {'X-Chat-Resume': 'resume-' + body.conversation}, json: page_(body.conversation)});
+    if (action === 'stream_page' && changes) {
+      changes -= 1;
+      return route.fulfill({contentType: 'text/event-stream', body: 'data: ' + JSON.stringify(page_(body.conversation)) + '\n\n'});
+    }
     if (action === 'stream_page') return route.fulfill({status: 503});
+    if (action === 'question_answer') { answers.push(body); onAnswer?.(); onAnswer = null; result = {answered: takesAnswer}; }
     if (action === 'schedules') {
       if (body.conversation === a) await new Promise<void>(resolve => {releaseOld = resolve;});
       result = [{id: body.conversation, prompt: body.conversation === a ? 'Old routine' : 'Current routine', due: '2026-09-21T20:00:00Z', every_seconds: 300}];
@@ -501,6 +510,10 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
     getJobModel: () => jobModel,
     setJobModel: (value: string) => { jobModel = value; },
     decisions,
+    answers,
+    change: () => { changes += 1; },
+    setOnAnswer: (fn: () => void) => { onAnswer = fn; },
+    setTakesAnswer: (value: boolean) => { takesAnswer = value; },
     releaseOld: () => releaseOld!()};
 }
 
@@ -593,6 +606,83 @@ test('background jobs show running progress, stop confirmation, and pause pollin
   expect(ctx.getJobReads()).toBe(reads);
   await show(true);
   await expect(list.locator('summary')).toHaveText('New job');
+  // Background work asks the member (amendment of 2026-12-28). With the panel closed, a change of the conversation reads
+  // the jobs, and a job that has just asked is read again until it waits. Then the chat shows its question.
+  await show(false);
+  const question = {number: 1, turn: '50000000-0000-4000-8000-000000000001',
+    questions: [{question: 'Which <b>list</b>?', choices: ['December', 'October'], multi_select: false, default: 'December'}]};
+  const asking = {...job, id: 'job-d', task: 'New job', asks: true};
+  const waiting = {...asking, asks: undefined, state: 'resume_pending', paused: 86400, waits_until: until, question};
+  const unread = ctx.getJobReads();
+  ctx.setJobs([asking]); ctx.change();
+  await expect(async () => {
+    await page.clock.fastForward(30000);  // The stream of this fixture failed before and waits before it opens again.
+    expect(ctx.getJobReads()).toBeGreaterThan(unread);
+  }).toPass({timeout: 5000});
+  ctx.setJobs([waiting]);
+  await page.clock.fastForward(5000);
+  const row = page.locator('.job-question');
+  await expect(row).toContainText(`Background job · New job · Waiting for your answer until ${at}`);
+  await expect(row).toContainText('Which <b>list</b>?');
+  await expect(row).toContainText('If you do not answer: December');
+  await show(true);
+  await expect(list.locator('.routine-when')).toHaveText(`Waiting for your answer until ${at}`);
+  await expect(list.locator('.clarify-card')).toHaveCount(0);
+  await expect(list.locator('.job-question-cue')).toContainText('Question waiting in chat');
+  await list.getByRole('button', {name: 'Show', exact: true}).click();
+  await expect(row).toBeFocused();
+  await expect(list.getByRole('button', {name: /^Stop background job:/})).toBeVisible();
+  // An answer that comes too late says so. Drafts survive unmounting and clear on submit.
+  await show(false);
+  ctx.setTakesAnswer(false);
+  await row.getByText('October').click();
+  await row.getByRole('button', {name: 'Send answer'}).click();
+  await expect(row.getByRole('alert')).toHaveText('This work no longer waits for your answer.');
+  ctx.setCurrent(a);
+  await page.evaluate(id => { location.hash = 'conversation=' + id; }, a);
+  await expect(row).toHaveCount(0);
+  ctx.setCurrent(b);
+  await page.evaluate(id => { location.hash = 'conversation=' + id; }, b);
+  await expect(row.getByRole('radio', {name: 'October'})).toBeChecked();
+  ctx.setTakesAnswer(true); ctx.setJobs([{...job, id: 'job-d', task: 'New job', created: job.created - 7200, paused: 7200}]);
+  await row.getByRole('button', {name: 'Send answer'}).click();
+  await expect(page.locator('.clarify-card')).toHaveCount(0);
+  await expect(list.locator('.routine-when')).toHaveText(/^Running · \d+ min \d+ s of 30 min$/);
+  const sent = {conversation: b, turn: question.turn, question: 1, text: 'October'};
+  expect(ctx.answers.splice(0)).toEqual([sent, sent]);
+  // Re-showing the same question key after submit starts with no saved draft.
+  ctx.setJobs([waiting]); ctx.change();
+  await expect(async () => {
+    await page.clock.fastForward(30000);
+    await expect(row.getByRole('radio', {name: 'October'})).toBeVisible({timeout: 250});
+  }).toPass({timeout: 5000});
+  await expect(row.getByRole('radio', {name: 'October'})).not.toBeChecked();
+  // A routine's turn asks in its own answer. Without a default for each question the work ends.
+  ctx.setJobs([]);
+  ctx.setTurn({state: 'queued', outcome: 'incomplete', answer: '', waiting: 'answer', waits_until: until,
+    question: {...question, number: 0, questions: [{question: 'Which client?', choices: [], multi_select: false}]}});
+  ctx.change();
+  const reply = page.locator('.said-reply').last();
+  await expect(async () => {
+    await page.clock.fastForward(30000);
+    await expect(reply.locator('.chat-turn-status')).toHaveText(`Waiting for your answer until ${at}.`, {timeout: 250});
+  }).toPass({timeout: 5000});
+  await expect(reply).toContainText('If you do not answer, this work ends.');
+  await reply.getByRole('textbox', {name: 'Which client?'}).fill('The bank');
+  ctx.setCurrent(a);
+  await page.evaluate(id => { location.hash = 'conversation=' + id; }, a);
+  await expect(page.locator('.clarify-card')).toHaveCount(0);
+  ctx.setCurrent(b);
+  await page.evaluate(id => { location.hash = 'conversation=' + id; }, b);
+  await expect(reply.getByRole('textbox', {name: 'Which client?'})).toHaveValue('The bank');
+  ctx.setOnAnswer(() => ctx.setTurn({state: 'queued', outcome: 'incomplete', answer: '', waiting: 'computer'}));
+  await reply.getByRole('button', {name: 'Send answer'}).click();
+  await expect(reply.locator('.chat-turn-status')).toHaveText('Waiting for the computer.');
+  await expect(page.locator('.clarify-card')).toHaveCount(0);
+  expect(ctx.answers).toEqual([{...sent, question: 0, text: 'The bank'}]);
+  // Sign-out clears any in-memory question state and drafts.
+  await page.evaluate(() => window.dispatchEvent(new Event('platform-signed-out')));
+  await expect(page.locator('.clarify-card')).toHaveCount(0);
 });
 
 test('proposed goals require approval, check budget warnings, and resume or clear', async ({page}) => {
@@ -660,6 +750,7 @@ test('proposed goals require approval, check budget warnings, and resume or clea
   // The run itself waits for the model provider, then the goal waits between its runs, and after a day it is blocked.
   const waits_until = Date.now() / 1000 + 600;
   for (const [change, text] of [[{waits_until}, /Waiting for the AI provider, tries again at \d\d:\d\d/],
+    [{waits_until, asks: true}, /Waiting for your answer until \d\d:\d\d/],
     [{waits_until, running: false, runs: 0, next_run: waits_until}, /Waiting for the AI provider, tries again at \d\d:\d\d/],
     [{state: 'blocked', reason: 'provider-unavailable', running: false}, 'Blocked: the AI provider refused its runs for a day'],
     [{state: 'blocked', reason: 'provider-refused', running: false}, 'Blocked: the AI provider refused its request']] as const) {

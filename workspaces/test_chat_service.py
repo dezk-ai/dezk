@@ -960,6 +960,83 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         goals['goal'] = {'running': False, 'waits_until': 5.0, 'agent': agent, 'job': None}
         self.assertEqual(await (await self.post('goal', {'conversation': self.conversation})).json(),
                          {'running': False, 'waits_until': 5.0})
+        # A job, a goal's run and a routine's turn that wait for their member's answer show the question. The member's
+        # answer goes to the content service first, then ends the wait once and wakes the host.
+        goals['goal'], stored, woken = {'running': True, 'waits_until': None, 'agent': agent, 'job': job}, [], []
+        questions, state = [{'question': 'Which folder?', 'choices': ['A', 'B'], 'multi_select': False}], {}
+
+        closed = ProviderDenied('Background question closed.')
+        closed.diagnostic = {'code': 'turn-ended', 'stage': 'turn'}
+
+        def content(request):
+            if request['action'] == 'question_answer':
+                stored.append({name: value for name, value in request.items() if name != 'cookie'})
+                if state.get('fails') is not None:
+                    raise state['fails']
+                if request.get('check_only'):
+                    if state.get('stored_text') == request['text']:
+                        return True
+                    raise closed
+                state['stored_text'] = request['text']
+                return True
+            asked = {'answered': True} if state.get('answered') else {
+                'answered': False, 'number': 1, 'questions': questions}
+            if request['action'] == 'jobs':
+                return {'agent': agent, 'jobs': [{'id': job, 'turn': turn, 'question': asked}, {
+                    'id': waiting, 'turn': None, 'question': None}]}
+            if request['action'] == 'history':
+                return [{'message': turn, 'outcome': 'incomplete', 'question': asked}]
+            return copy.deepcopy(goals.get(request['action'])) or original_content(request)
+        self.coordinator.content, self.coordinator.turn_queued = content, woken.append
+
+        reply = {'conversation': self.conversation, 'turn': turn, 'question': 1, 'text': 'A'}
+        jobs = lambda: self.post('jobs', {'conversation': self.conversation})
+        # The job asked, and its worker has not ended yet: the page reads again soon.
+        self.assertEqual((await (await jobs()).json())[0], {'id': job, 'usage': None, 'waits_until': now + 300, 'asks': True})
+        self.assertEqual(await (await self.post('question_answer', reply)).json(), {'answered': False})
+        self.assertEqual(stored, [{'action': 'question_answer', **reply, 'check_only': True}])
+        stored.clear()
+        with closing(self.allowed_queue()) as queue, patch.object(queue, 'wall', return_value=now + 301):
+            slot = queue.acquire(self.owner, 'bot')['slot']
+            self.assertTrue(queue.retire(self.owner, slot, resume=('member-answer', now + 301, now + 1301)))
+        shown_question = {'number': 1, 'questions': questions, 'turn': turn}
+        self.assertEqual((await (await jobs()).json())[0], {
+            'id': job, 'usage': None, 'waits_until': now + 1301, 'paused': 1000.0, 'question': shown_question})
+        self.assertEqual(await (await self.post('goal', {'conversation': self.conversation})).json(),
+                         {'running': True, 'waits_until': now + 1301, 'asks': True})
+        (shown,) = await (await self.post('history', {'conversation': self.conversation})).json()
+        self.assertEqual((shown['waiting'], shown['waits_until'], shown['question']), ('answer', now + 1301, shown_question))
+        for wrong, status in (({'text': ' '}, 404), ({'text': 'x' * 9000}, 404), ({'question': 3}, 404),
+                              ({'question': True}, 404), ({'turn': 'x'}, 404), ({'owner': self.owner}, 400)):
+            with self.subTest(wrong=wrong):
+                self.assertEqual((await self.post('question_answer', {**reply, **wrong})).status, status)
+        self.assertEqual((stored, woken), ([], []))
+        # The content service refuses a question that is closed: the answer is late. Another refusal is an error. In
+        # neither case does the turn stop waiting.
+        for state['fails'], status, body in ((closed, 200, {'answered': False}), (ProviderDenied('No.'), 404, None)):
+            answer = await self.post('question_answer', reply)
+            self.assertEqual((answer.status, await answer.json() if body else None), (status, body))
+        state.pop('fails', None)
+        # First answer ends the wait and wakes the host; repeating the identical answer succeeds idempotently without
+        # waking again, while a different answer reports answered=False.
+        other = {**reply, 'text': 'B'}
+        self.assertEqual([await (await self.post('question_answer', body)).json() for body in (reply, reply, other)],
+                         [{'answered': True}, {'answered': True}, {'answered': False}])
+        self.assertEqual((stored, woken), (
+            [{'action': 'question_answer', **reply}] * 3
+            + [{'action': 'question_answer', **reply, 'check_only': True},
+               {'action': 'question_answer', **other, 'check_only': True}],
+            [self.owner]))
+        self.assertNotIn('question', (await (await jobs()).json())[0])
+        # An answer that was stored before a crash of this service ends the wait at the next read of the page.
+        with closing(self.allowed_queue()) as queue:
+            slot = queue.acquire(self.owner, 'bot')['slot']
+            self.assertTrue(queue.retire(self.owner, slot, resume=('member-answer', time.time(), time.time() + 1000)))
+        state['answered'] = True
+        self.assertIsNone((await (await jobs()).json())[0]['question'])
+        self.assertEqual(woken, [self.owner] * 2)
+        with closing(self.allowed_queue()) as queue:
+            self.assertFalse(queue.answer_awaited(self.owner, turn))
 
     async def test_admission_guard_binds_private_chat_to_the_authenticated_owner_and_peer(self):
         calls = []
@@ -1110,14 +1187,28 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual(self.renames, ['  Budget review ', ''])
         # ADR 0316 section 3: so is the member's stop of a background job, and its record names the job.
         job, original_content = str(uuid4()), self.coordinator.gateway.content
+        closed = ProviderDenied('Background question closed.')
+        closed.diagnostic = {'code': 'turn-ended', 'stage': 'turn'}
+        original_coord_content = self.coordinator.content
         self.coordinator.gateway.content = lambda request: (
             {'stopping': True} if request['action'] == 'job_stop' else original_content(request))
+        self.coordinator.content = lambda request: (
+            (_ for _ in ()).throw(closed) if request['action'] == 'question_answer' else original_coord_content(request))
         calls.clear()
         audit.clear()
         stop = {'conversation': self.conversation, 'job': job}
         self.assertEqual(await (await self.post('job_stop', stop)).json(), {'stopping': True})
         self.assertEqual((calls, audit), ([('private_chat', self.owner['subject'])], [
             (member_record(self.owner, 'job_stop', stop), outcome) for outcome in ('reserved', 'succeeded')]))
+        # So is the member's answer to a question of background work. Its record names the turn and never has the text.
+        answer = {'conversation': self.conversation, 'turn': str(uuid4()), 'question': 0, 'text': 'Private words'}
+        self.assertEqual((await self.post('question_answer', {**answer, 'text': ''})).status, 404)
+        calls.clear()
+        audit.clear()
+        self.assertEqual(await (await self.post('question_answer', answer)).json(), {'answered': False})
+        self.assertEqual((calls, [outcome for _, outcome in audit]), (
+            [('private_chat', self.owner['subject'])], ['reserved', 'refused']))
+        self.assertEqual(audit[0][0]['fields'], {'conversation': self.conversation, 'turn': answer['turn']})
 
     async def test_conversation_search_is_private_chat_unaudited_and_closed(self):
         """ADR 0204: the owner's search is a private_chat read with a closed body. Like the
@@ -2310,9 +2401,21 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                 if line.startswith(b'data: '):
                     frames.append(json.loads(line[6:]))
             self.assertTrue(any(len(frame['turns']) == 2 for frame in frames))
-            self.allowed = False
+            response.close()
             polls.release()
-            await asyncio.wait_for(response.read(), 4)
+            # ADR 0316 amendment of 2026-12-28: a turn can wait a day for its member's answer. Its page polls as an idle one.
+            turn = {'message': str(uuid4()), 'state': 'queued', 'outcome': 'incomplete', 'waiting': 'answer'}
+            gateway = self.coordinator.gateway
+            for waiting, interval in (('answer', .1), ('turn', .25)):
+                with self.subTest(waiting=waiting), patch.object(
+                        gateway, 'history_page', return_value={'turns': [{**turn, 'waiting': waiting}], 'next_before': None}):
+                    response = await self.post('stream_page', {'conversation': self.conversation, 'limit': 50})
+                    await response.content.readline()
+                    await polls.ready()
+                    self.assertEqual(polls.interval, interval)
+                    response.close()
+                    polls.release()
+            self.allowed = False
 
     async def test_tail_reads_stop_when_the_edge_budget_is_spent(self):
         polls = StreamPolls()
