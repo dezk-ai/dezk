@@ -438,8 +438,14 @@ def plan_hashline_patch(
             return original, updated, excerpt
 
 
+WORKSPACE_HOME = Path('/run/workspace/home')
+
+
 def _read_confined_regular_file(base_dir: Path, raw_path: str, *, max_bytes: int) -> str:
-    """Read a regular UTF-8 file strictly inside `base_dir` without following symlinks."""
+    """Read a regular UTF-8 file without following symlinks.
+
+    The file is inside `base_dir`, the shell's folder, or for a full path also inside the workspace home,
+    as for an ordinary patch."""
     if not isinstance(raw_path, str) or not raw_path or '\x00' in raw_path or raw_path.startswith('~'):
         raise ValueError('Hashline path must be a regular workspace path.')
     candidate = Path(raw_path)
@@ -447,8 +453,9 @@ def _read_confined_regular_file(base_dir: Path, raw_path: str, *, max_bytes: int
         raise ValueError('Hashline path must not contain parent traversal segments.')
     base = base_dir.resolve()
     if candidate.is_absolute():
-        if not candidate.is_relative_to(base):
-            raise ValueError('Hashline path is outside the active workspace directory.')
+        base = next((root for root in (base, WORKSPACE_HOME) if candidate.is_relative_to(root)), None)
+        if base is None:
+            raise ValueError(f'Hashline path is outside the workspace. Use a path under {WORKSPACE_HOME}.')
         rel = candidate.relative_to(base)
     else:
         rel = candidate
@@ -505,7 +512,7 @@ def install_hashline_patch_wrapper(registry, *, max_file_bytes: int = 8 * 1024 *
             }).decode()
         from tools.terminal_tool_lifecycle import get_active_env
         env = get_active_env(kw.get('task_id'))
-        base_dir = Path(getattr(env, 'cwd', None) or '/run/workspace/home')
+        base_dir = Path(getattr(env, 'cwd', None) or WORKSPACE_HOME)
         try:
             original_text = _read_confined_regular_file(base_dir, path, max_bytes=max_file_bytes)
             old_span, new_span, excerpt = plan_hashline_patch(original_text, raw_edits)

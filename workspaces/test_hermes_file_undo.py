@@ -679,6 +679,19 @@ class HermesFileUndoTests(TestCase):
                     self.assertEqual(redispatched[-1][2]['tool_call_id'], 'c-ok:hashline')
                     self.assertEqual(redispatched[-1][2]['session_id'], 'sess-1')
                     self.assertEqual(orig_calls[-1][0], {'path': 'demo.py', 'old_string': 'b = 2', 'new_string': 'b = 20'})
+                    # A full path under the workspace home works when the shell is in another folder; a symlink
+                    # there and a file outside the home stay refused.
+                    elsewhere = Path(tmp) / 'elsewhere'
+                    elsewhere.mkdir()
+                    shell = types.SimpleNamespace(get_active_env=lambda task_id: types.SimpleNamespace(cwd=str(elsewhere)))
+                    edits = [{'start_anchor': f'2:{line_hash("b = 2")}', 'replacement': 'b = 20'}]
+                    home = Path(tmp).resolve()
+                    with (mock.patch.dict(sys.modules, {'tools.terminal_tool_lifecycle': shell}),
+                          mock.patch('guest.hermes.hashline_edit.WORKSPACE_HOME', home)):
+                        for path, accepted in ((home / 'demo.py', True), (home / 'link.py', False),
+                                               (home.parent / 'demo.py', False)):
+                            self.assertIs(json.loads(wrapped(
+                                {'path': str(path), 'hashline_edits': edits}, task_id='t1'))['success'], accepted, path)
                     # Refusal from orig_handler propagates without anchors.
                     refuse['value'] = True
                     blocked = json.loads(wrapped(
