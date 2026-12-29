@@ -409,7 +409,13 @@ class AnthropicProfileV2(BaseClaudeProfile):
 
     @staticmethod
     def _format_text_blocks(message):
-        return _image_blocks(message.get("images", ())) + [{"type": "text", "text": message["content"]}]
+        image_blocks = _image_blocks(message.get("images", ()))
+        blocks = list(image_blocks)
+        if message["content"].strip():
+            blocks.append({"type": "text", "text": message["content"]})
+        elif not image_blocks:
+            blocks.append({"type": "text", "text": "(empty)"})
+        return blocks
 
     @staticmethod
     def _matches_visible_assistant_block(result, visible):
