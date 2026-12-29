@@ -3,7 +3,7 @@ name: dezk-help-tools
 description: "Agent tools in Dezk: what each tool does, which tools run and which ask for approval, Approve and Deny, saved approvals, connecting accounts and tool servers (MCP), and the Steps of a reply. Use for any question about what an agent can use or do."
 license: MIT
 metadata:
-  version: "1.32.4"
+  version: "1.32.5"
   author: Dezk
   dezk:
     edition: open
@@ -45,23 +45,23 @@ To pause updates, open Manage in Shared and clear Keep up to date.
 Read tools of a connected account just run.
 Write tools of a connected account ask first: send, create, change or delete.
 A tool server tool asks first when your company marks it as a write.
-An administrator can choose Mark this tool Read on its card; then it runs without asking, for everyone in the company.
-Nothing is written to an account until you choose Approve, or until a saved approval matches.
+An administrator can choose Mark this tool Read on its card, then Confirm; then it runs without asking, for everyone in the company.
+Nothing is written to an account until you allow it on its card, or until a saved approval matches.
 Your company can require approval for each write.
 
 ## Approve or deny a change
 
-An approval card shows in the conversation with Approval needed.
-It shows the exact action and the account or tool server.
-A tool server card can show a name from the server for an ID.
-Then choose Approve or Deny.
+An approval card shows in the conversation, with the exact action and the account or tool server.
+On a tool server (MCP) card, titled Allow and the tool's name, choose Allow once, Always allow or Deny.
+Its Details show what the agent sends, and can show a name from the server for an ID.
+On any other card, titled Approval needed, choose Approve or Deny.
 A card expires; after that, ask the agent again.
 After you decide, or when it expires, the card moves into the reply's arrow, with its result.
-For a tool server (MCP) tool, you can tick Always allow <tool> on <server> for this agent.
-Then its later calls of that tool run without asking, also with other details.
+When a background job or routine of this agent waits, the chat says 1 approval waiting; choose Review to see its card.
+After Always allow, this agent's later calls of that tool run without asking, also with other details.
 After you edit the agent, or the server changes the tool, it asks again.
-If that box does not show, you approve each write.
-If an administrator chooses Mark this tool Read on a card, it says Marked Read and the answer shows the result.
+If Always allow does not show, you allow each write.
+If an administrator chooses Mark this tool Read on a card and confirms, it says Marked Read and the answer shows the result.
 To remove a saved approval, choose Stop auto-approving in Connections, Saved approvals; the next matching action asks again.
 
 ## Connect accounts and tool servers
