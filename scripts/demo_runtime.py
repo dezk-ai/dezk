@@ -852,6 +852,8 @@ class LocalWorld:
 
     def policy_administrator(self, company, saved_policy, *, members, membership_model):
         """The fixture member who seeds the hostname policy of ``company``, as its network administrator."""
+        if saved_policy is not None:
+            return None
         administrator = next(item[1] for item in members if item[1].organization_id == company.pk)
         if not administrator.has_any_role({
                 membership_model.Role.NETWORK_ADMIN,

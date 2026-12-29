@@ -41,6 +41,35 @@ class SavedNodeHostnamePolicyTests(DjangoTestCase):
         self.assertIsNone(demo_runtime.saved_hostname_policy(fresh, 'defaults-plus-team', node_authority=True))
         self.assertEqual(HostnamePolicyDocument.objects.count(), 2)
 
+        # Restart with a saved policy leaves existing administrator roles untouched.
+        from tenancy.hostname_policy import create_hostname_policy
+        from tenancy.models import Membership, MembershipRole, Organization, User
+        company = Organization.objects.create(name='Saved', slug='saved-policy-roles')
+        first_user = User.objects.create_user(username='first-member')
+        first = Membership.objects.create(organization=company, user=first_user, role=Membership.Role.MEMBER)
+        admin_user = User.objects.create_user(username='second-admin')
+        admin = Membership.objects.create(organization=company, user=admin_user, role=Membership.Role.NETWORK_ADMIN)
+        saved = create_hostname_policy(admin, mode='defaults-plus-team', company_defaults=[],
+            company_restrictions=[], company_locks=[], team_grants={})
+        world = demo_runtime.LocalWorld(SimpleNamespace())
+        self.assertIsNone(world.policy_administrator(
+            company, saved, members=[(first_user, first, None)], membership_model=Membership))
+        self.assertEqual(list(MembershipRole.objects.filter(membership=first).values_list('role', flat=True)),
+                         [Membership.Role.MEMBER])
+        MembershipRole.objects.create(membership=first, role=Membership.Role.BILLING_ADMIN)
+        self.assertIsNone(world.policy_administrator(
+            company, saved, members=[(first_user, first, None)], membership_model=Membership))
+        self.assertEqual(set(MembershipRole.objects.filter(membership=first).values_list('role', flat=True)),
+                         {Membership.Role.MEMBER, Membership.Role.BILLING_ADMIN})
+        # When no policy is saved yet, a single-role first member is still promoted.
+        MembershipRole.objects.filter(membership=first, role=Membership.Role.BILLING_ADMIN).delete()
+        first = Membership.objects.get(pk=first.pk)
+        promoted = world.policy_administrator(
+            company, None, members=[(first_user, first, None)], membership_model=Membership)
+        self.assertEqual(promoted.pk, first.pk)
+        self.assertEqual(list(MembershipRole.objects.filter(membership=first).values_list('role', flat=True)),
+                         [Membership.Role.NETWORK_ADMIN])
+
 
 class SharedRuntimeTests(TestCase):
     def setUp(self):
