@@ -731,8 +731,13 @@ class SSEDecoder:
         return result
 
     def finish(self):
+        """The last events after the server closed the stream normally. Some OpenAI-compatible servers, such as
+        Amazon Bedrock at bedrock-mantle, send no `[DONE]`: a stream with its finish reason and its usage is complete."""
+        if not self.terminal and self.finish_reason is not None and not self.buffer.strip():
+            return self._finish()
         if self.buffer.strip() or not self.terminal:
             raise ProviderDenied('Model stream ended without a complete terminal frame.')
+        return []
 
 
 def remote_llama_configuration(value, context_tokens=None):
@@ -943,7 +948,9 @@ class RemoteLlamaTransport(KeptConnection):
                             refused = exc
                             await queue.put(exc)
                     if refused is None:
-                        decoder.finish()
+                        for event in decoder.finish():
+                            producer_event(timing, event)
+                            await queue.put(event)
                         if self.stream_observer is not None:
                             self.stream_observer.stream_confirmed()
         except asyncio.CancelledError:
