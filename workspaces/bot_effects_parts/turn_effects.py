@@ -906,9 +906,11 @@ class TurnEffectsMixin:
         owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
         # ADR 0178: every broker action is a signal for the company activity view;
         # an agent record gives only its tool's name, never its arguments.
-        self.content.activity_signal(owner, conversation, grant['run'],
-            tool=be.tool_name(request.get('record')) if action == 'agent.append' else None,
-            finished=action == 'finish')
+        # ADR 0317: post-finish memory capture runs after finish signaled the run ended.
+        if action not in ('agent.memory.take', 'agent.memory.save'):
+            self.content.activity_signal(owner, conversation, grant['run'],
+                tool=be.tool_name(request.get('record')) if action == 'agent.append' else None,
+                finished=action == 'finish')
         # The owner (2026-11-17): a step shows as it happens, so a recorded step moves the open page too.
         if (action in ('append', 'agent.append', 'agent.answer', 'finish', 'citations', 'source', 'plugins',
                        'plugin_loads')

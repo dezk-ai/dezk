@@ -701,6 +701,7 @@ test('bot settings opens the right edit pane and its confirmation fits a narrow 
   // ADR 0317: the member's own choice for this agent. It is read, off at first, and saved with the agent.
   const memory = pane.getByRole('checkbox', {name: 'Save lasting facts from my messages'});
   await expect(memory).not.toBeChecked();
+  await expect(memory).toBeEnabled();
   await expect(pane.locator('.bot-memory-field label.check')).toHaveAttribute(
     'title', "Reads your messages every 4 turns and saves lasting facts to this agent's notes. Off while notes are shared with a room.");
   await expect(pane.locator('.bot-memory-field details')).toHaveCount(0);

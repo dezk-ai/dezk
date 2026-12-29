@@ -344,7 +344,7 @@ class TurnsAndCompactionMixin:
         tool result and no other content. A refused, failed or unclear call saves nothing and leaves the turn completed."""
         mb = _mb()
         from ..memory_capture import CALL_SECONDS, OUTPUT_TOKENS, RESERVE_SECONDS, batch_context, checked_facts
-        # A model route of an extension is decided for this turn's own content, and a batch has other conversations.
+        # A model route of an extension is decided for this turn's own content; memory capture uses the agent's standard model.
         if not getattr(self, '_memory_capture', False) or self.turn_route is not None:
             return
         self._memory_capture = False  # Once for a turn: a steering note can end the turn a second time.
