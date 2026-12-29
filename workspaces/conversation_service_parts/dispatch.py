@@ -55,7 +55,10 @@ class DispatchMixin:
         'jobs': (frozenset({'action', 'cookie', 'conversation'}),),
         'job_stop': (frozenset({'action', 'cookie', 'conversation', 'job'}),),
         # ADR 0316 amendment of 2026-12-28: the member's answer to the question of a background turn.
-        'question_answer': (frozenset({'action', 'cookie', 'conversation', 'turn', 'question', 'text'}),),
+        'question_answer': (
+            frozenset({'action', 'cookie', 'conversation', 'turn', 'question', 'text'}),
+            frozenset({'action', 'cookie', 'conversation', 'turn', 'question', 'text', 'check_only'}),
+        ),
         # ADR 0316 section 8: the agent's goal, and the member's decision on it.
         'goal': (frozenset({'action', 'cookie', 'conversation'}),),
         'goal_decide': (frozenset({'action', 'cookie', 'conversation', 'goal', 'decision'}),

@@ -1747,11 +1747,17 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
                 with self.assertRaises(ProviderDenied):
                     reply()
                 self.content_rows(f'UPDATE agent_jobs SET {column}=? WHERE id=?', (kept, steered))
+            with self.assertRaises(ProviderDenied) as unanswered:
+                reply(check_only=True)
+            self.assertEqual(unanswered.exception.diagnostic['code'], 'turn-ended')
             clock[0] = 7200
-            self.assertEqual([reply(), reply()], [True, True])
+            self.assertEqual([reply(), reply(), reply(check_only=True)], [True, True, True])
             with self.assertRaises(ProviderDenied) as refused:
                 reply('Alpha')
             self.assertEqual(refused.exception.diagnostic['code'], 'turn-ended')
+            with self.assertRaises(ProviderDenied) as mismatch:
+                reply('Alpha', check_only=True)
+            self.assertEqual(mismatch.exception.diagnostic['code'], 'turn-ended')
             self.assertEqual((seen()[steered]['question'], [item[0] for item in asks()]),
                              ({'answered': True}, ['question-asked', 'question-closed']))
             # The next attempt has the answer, and the job has the two hours back.
@@ -1769,7 +1775,8 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
             with patch('workspaces.conversation_store.turns_and_transcripts.QUESTION_WAIT_SECONDS', 9 * day):
                 self.assertIsNotNone(ask(str(uuid4())))
                 self.assertIsNone(ask(str(uuid4())))
-        # A job that asked keeps its authority for the day that it could wait; no other job does.
+        # A job keeps a fixed standing window covering QUESTION_WAIT_SECONDS so its authority never rotates after
+        # asking; a job that asked nothing still ends at the earlier time.
         self.content_rows("UPDATE agent_jobs SET outcome=NULL, state='running' WHERE id=?", (steered,))
         standing_ends = lambda: {item['id']: item['ends'] for item in service.handle({'action': 'schedule.standing'}, 200)}[steered]
         base_ends = (self.content_rows('SELECT created FROM agent_jobs WHERE id=?', (steered,)).fetchone()[0]
@@ -1778,7 +1785,7 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         for turn, late, listed in ((grant['message'], 3700, [steered]), (grant['message'], 3700 + day, []),
                                    (running['message'], 3700, [])):
             self.content_rows(place, (conversation if turn == grant['message'] else running['conversation'], turn, steered))
-            self.assertEqual(standing_ends(), base_ends + (day if turn == grant['message'] else 0))
+            self.assertEqual(standing_ends(), base_ends + day)
             with patch.object(service.content, 'wall', lambda late=late: time.time() + 1800 + late), patch.object(
                     service.content.schedules, 'agent_job_state') as ended:
                 self.assertEqual([item['id'] for item in host('job.due')], listed)

@@ -416,6 +416,9 @@ class StoreActionsAndHistoryMixin:
         and grants nothing."""
         cs = _cs()
         cs.identifier(request['turn'])
+        check_only = request.get('check_only', False)
+        if type(check_only) is not bool:
+            raise cs.ProviderDenied('Content operation denied.')
         row = (self.schedules.agent_job_for_turn(request['turn'])
                if self.schedules is not None and self.bots is not None else None)
         conversation = request['conversation']
@@ -425,8 +428,9 @@ class StoreActionsAndHistoryMixin:
                 raise cs.ProviderDenied('Background question not found.')
             conversation = row['job_conversation']
         store.question_answer(owner['subject'], conversation, request['turn'], request['question'], request['text'],
-                              shown=request['conversation'])
-        self.changed(owner, request['conversation'])
+                              shown=request['conversation'], check_only=check_only)
+        if not check_only:
+            self.changed(owner, request['conversation'])
         return True
 
     # ADR 0316 section 8: the length of a goal's last result that the panel shows.

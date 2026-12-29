@@ -965,11 +965,19 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         goals['goal'], stored, woken = {'running': True, 'waits_until': None, 'agent': agent, 'job': job}, [], []
         questions, state = [{'question': 'Which folder?', 'choices': ['A', 'B'], 'multi_select': False}], {}
 
+        closed = ProviderDenied('Background question closed.')
+        closed.diagnostic = {'code': 'turn-ended', 'stage': 'turn'}
+
         def content(request):
             if request['action'] == 'question_answer':
                 stored.append({name: value for name, value in request.items() if name != 'cookie'})
                 if state.get('fails') is not None:
                     raise state['fails']
+                if request.get('check_only'):
+                    if state.get('stored_text') == request['text']:
+                        return True
+                    raise closed
+                state['stored_text'] = request['text']
                 return True
             asked = {'answered': True} if state.get('answered') else {
                 'answered': False, 'number': 1, 'questions': questions}
@@ -986,6 +994,8 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         # The job asked, and its worker has not ended yet: the page reads again soon.
         self.assertEqual((await (await jobs()).json())[0], {'id': job, 'usage': None, 'waits_until': now + 300, 'asks': True})
         self.assertEqual(await (await self.post('question_answer', reply)).json(), {'answered': False})
+        self.assertEqual(stored, [{'action': 'question_answer', **reply, 'check_only': True}])
+        stored.clear()
         with closing(self.allowed_queue()) as queue, patch.object(queue, 'wall', return_value=now + 301):
             slot = queue.acquire(self.owner, 'bot')['slot']
             self.assertTrue(queue.retire(self.owner, slot, resume=('member-answer', now + 301, now + 1301)))
@@ -1003,15 +1013,20 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual((stored, woken), ([], []))
         # The content service refuses a question that is closed: the answer is late. Another refusal is an error. In
         # neither case does the turn stop waiting.
-        closed = ProviderDenied('Background question closed.')
-        closed.diagnostic = {'code': 'turn-ended', 'stage': 'turn'}
         for state['fails'], status, body in ((closed, 200, {'answered': False}), (ProviderDenied('No.'), 404, None)):
             answer = await self.post('question_answer', reply)
             self.assertEqual((answer.status, await answer.json() if body else None), (status, body))
-        state.clear()
-        self.assertEqual([await (await self.post('question_answer', reply)).json() for _ in range(2)],
-                         [{'answered': True}, {'answered': False}])
-        self.assertEqual((stored, woken), ([{'action': 'question_answer', **reply}] * 3, [self.owner]))
+        state.pop('fails', None)
+        # First answer ends the wait and wakes the host; repeating the identical answer succeeds idempotently without
+        # waking again, while a different answer reports answered=False.
+        other = {**reply, 'text': 'B'}
+        self.assertEqual([await (await self.post('question_answer', body)).json() for body in (reply, reply, other)],
+                         [{'answered': True}, {'answered': True}, {'answered': False}])
+        self.assertEqual((stored, woken), (
+            [{'action': 'question_answer', **reply}] * 3
+            + [{'action': 'question_answer', **reply, 'check_only': True},
+               {'action': 'question_answer', **other, 'check_only': True}],
+            [self.owner]))
         self.assertNotIn('question', (await (await jobs()).json())[0])
         # An answer that was stored before a crash of this service ends the wait at the next read of the page.
         with closing(self.allowed_queue()) as queue:
@@ -1172,8 +1187,13 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual(self.renames, ['  Budget review ', ''])
         # ADR 0316 section 3: so is the member's stop of a background job, and its record names the job.
         job, original_content = str(uuid4()), self.coordinator.gateway.content
+        closed = ProviderDenied('Background question closed.')
+        closed.diagnostic = {'code': 'turn-ended', 'stage': 'turn'}
+        original_coord_content = self.coordinator.content
         self.coordinator.gateway.content = lambda request: (
             {'stopping': True} if request['action'] == 'job_stop' else original_content(request))
+        self.coordinator.content = lambda request: (
+            (_ for _ in ()).throw(closed) if request['action'] == 'question_answer' else original_coord_content(request))
         calls.clear()
         audit.clear()
         stop = {'conversation': self.conversation, 'job': job}
