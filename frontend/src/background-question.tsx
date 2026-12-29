@@ -23,6 +23,8 @@ function clearQuestionDrafts() {
   questionDrafts.clear();
   asked = {conversation: '', items: NONE};
   chatKeys = {conversation: '', keys: NO_KEYS};
+  for (const listener of listeners) listener();
+  for (const listener of chatListeners) listener();
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('platform-signed-out', clearQuestionDrafts);
