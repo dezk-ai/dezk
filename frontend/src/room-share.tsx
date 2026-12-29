@@ -22,7 +22,20 @@ export function ShareToRoom({conversation, message, request, offline, onClose, o
   const [preview, setPreview] = useState<Preview | null>(null);
   const [status, setStatus] = useState(''), [busy, setBusy] = useState(false);
   const requestRef = useRef(request);
+  const panelRef = useRef<HTMLElement>(null);
+  const selectRef = useRef<HTMLSelectElement>(null);
   requestRef.current = request;
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      (selectRef.current ?? panelRef.current)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    if (rooms?.length && document.activeElement === panelRef.current) {
+      selectRef.current?.focus();
+    }
+  }, [rooms]);
   useEffect(() => {
     let alive = true;
     requestRef.current('rooms', {})
@@ -52,10 +65,10 @@ export function ShareToRoom({conversation, message, request, offline, onClose, o
     } catch { setStatus('The answer was not shared. Try again.'); }
     finally { setBusy(false); }
   }
-  return <section className="room-share open" aria-label="Share this answer to a room">
+  return <section ref={panelRef} tabIndex={-1} className="room-share open" aria-label="Share this answer to a room">
     {rooms === null && !status && <p className="muted small" role="status">Loading your rooms…</p>}
     {rooms !== null && (rooms.length
-      ? <select aria-label="Room to share to" defaultValue="" disabled={busy} onChange={e => void choose(e.target.value)}>
+      ? <select ref={selectRef} aria-label="Room to share to" defaultValue="" disabled={busy} onChange={e => void choose(e.target.value)}>
         <option value="">Choose a room…</option>{rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}</select>
       : <p className="muted small">You are not in any rooms yet.</p>)}
     {preview && <div className="room-share-preview">

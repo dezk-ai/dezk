@@ -33,7 +33,7 @@ export {actionArgument, actionName, LIVE_NAMES, livePhase, liveStep, notesSaves,
 // docs/editions.md (amendment of 2026-11-26): an extension adds the cards of a turn (`turn.card`), the status of a turn paused at
 // its limit (`turn.notice`), and the names and the read notices of its connectors (`turn.source`, citation-evidence.tsx).
 import {extensionText, registeredEntries, useSlot} from './slots';
-import type {MouseEvent as ReactMouseEvent, ReactNode} from 'react';
+import type {MouseEvent as ReactMouseEvent, ReactNode, RefObject} from 'react';
 
 /** docs/editions.md (amendment of 2026-11-26): the props of a `turn.card` entry. The slot shows twice under the answer:
  * `request` cards answer requests of the turn's agent and come before the room routine cards; `record` cards show what
@@ -412,6 +412,7 @@ const BackgroundInfo = memo(function BackgroundInfo({
   sourceCount,
   plugins,
   defaultOpen = false,
+  focusOnMount = false,
   onClose,
 }: {
   steps: PairedToolStep[];
@@ -419,9 +420,16 @@ const BackgroundInfo = memo(function BackgroundInfo({
   sourceCount: string;
   plugins?: ChatTurn['plugins'];
   defaultOpen?: boolean;
+  focusOnMount?: boolean;
   onClose?: () => void;
 }) {
   const [opened, setOpened] = useState(defaultOpen);
+  const summaryRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!focusOnMount) return;
+    const frame = requestAnimationFrame(() => summaryRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [focusOnMount]);
   return (
     <details
       className="muted small chat-loaded-only"
@@ -431,7 +439,7 @@ const BackgroundInfo = memo(function BackgroundInfo({
         else onClose?.();
       }}
     >
-      <summary>Background information loaded</summary>
+      <summary ref={summaryRef}>Background information loaded</summary>
       {opened && (
         <>
           {steps.length > 0 && (
@@ -567,13 +575,19 @@ function ShownFileCard({file, conversation, message, slides}: {file: ShownFile; 
     beside={() => openBeside(file.path ? {kind: 'file', path: file.path} : {kind: 'version', message, file: file.id})}/>;
 }
 
-const TurnListenStop = memo(function TurnListenStop({spoken, message}: {spoken: string; message: string}) {
+const TurnListenStop = memo(function TurnListenStop({spoken, message, footerRef}: {spoken: string; message: string; footerRef: RefObject<HTMLDivElement | null>}) {
   const listenState = useReplyListen(spoken, message);
   if (!listenState || (!listenState.mine && !listenState.isLoading)) return null;
   return (
     <button type="button" className={'quiet small-button chat-listen' + (listenState.isLoading ? ' is-loading' : '')}
       aria-pressed={listenState.mine} aria-busy={listenState.isLoading || undefined}
-      onClick={() => stopReading(true)}>
+      onClick={() => {
+        stopReading(true);
+        const footer = footerRef.current;
+        requestAnimationFrame(() => {
+          footer?.querySelector<HTMLButtonElement>('.chat-copy, .chat-more')?.focus();
+        });
+      }}>
       {listenState.isLoading && <span className="chat-listen-spin" aria-hidden="true"/>}
       {listenState.isLoading ? 'Loading…' : 'Stop reading'}
     </button>
@@ -667,6 +681,13 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const [shareStatus, setShareStatus] = useState('');
   const [backgroundOpen, setBackgroundOpen] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const draftSummaryRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!draftOpen) return;
+    const frame = requestAnimationFrame(() => draftSummaryRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [draftOpen]);
   const plan = useMemo(() => active && turn.actions ? planProgress(turn.actions) : null, [active, turn.actions]);
   const phaseLabel = useMemo(() => active ? livePhase(turn.actions, turn.chunks, turn.state, plan) : '', [active, turn.actions, turn.chunks, turn.state, plan]);
   const pairedBotSteps = useMemo(() => active && botSteps.length ? pairToolSteps(botSteps, active, turn.outcome) : [], [active, botSteps, turn.outcome]);
@@ -738,22 +759,6 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
         icon: 'share',
         disabled: offline,
         onClick: () => { setShareStatus(''); setShareOpen(true); },
-      });
-    }
-    if (hasToolChips && uuid(turn.message)) {
-      moreItems.push({
-        key: 'steps-beside',
-        label: 'Open tool calls beside',
-        icon: 'beside',
-        onClick: () => openBeside({kind: 'steps', message: turn.message}),
-      });
-    }
-    if (showFooterMetadata && !!turn.sources?.length && uuid(turn.message)) {
-      moreItems.push({
-        key: 'sources-beside',
-        label: 'Show sources beside',
-        icon: 'beside',
-        onClick: () => openBeside({kind: 'sources', message: turn.message}),
       });
     }
     if (showFooterMetadata && hasBackgroundInfo) {
@@ -844,13 +849,13 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     {/* The owner (2026-12-28): Listen, Share to a room, beside views, Background information, and
       * Earlier/Interrupted draft moved into the ⋯ menu, while icon-only Copy and active Stop reading
       * stay inline. */}
-    {!active && <div className="chat-turn-footer">
+    {!active && <div className="chat-turn-footer" ref={footerRef}>
       <p className={'muted chat-turn-status' + (turn.outcome === 'unverified' || turnState(turn) === 'check' ? ' warning' : '') + (turnStatus(turn) === 'Completed' ? ' plain' : '')} data-state={turnState(turn)}><span className={'state-mark ' + turnState(turn)} aria-hidden="true"></span>{pausedAtExtensionLimit(turn) ? turnCards({turn, running: running(turn), place: 'status'}) : turnStatus(turn)}</p>
       {failed(turn) && ['provider-authentication', 'model-credential-unavailable'].includes(turn.failure?.code || '') && actions.openModelKeys
         && <button type="button" className="secondary small-button" onClick={actions.openModelKeys}>Check model keys</button>}
       {paused(turn) ? <RetryButton turn={turn} offline={offline} run={() => actions.retry(CONTINUE_TEXT)}>Continue</RetryButton>
         : failed(turn) && turn.text && <RetryButton turn={turn} offline={offline} icon label={contextLimited(turn) || modelConfiguration(turn) ? 'Retry after changes' : 'Retry'} run={() => actions.retry(turn.text, (turn.attachments || []).flatMap(item => item.id || []))}/>}
-      <TurnListenStop spoken={spoken} message={turn.message}/>
+      <TurnListenStop spoken={spoken} message={turn.message} footerRef={footerRef}/>
       {showFooterMetadata && !!turn.sources?.length && <details className="chat-sources">
         <summary>{sourceBadge}</summary>
         <div className="chat-sources-head">
@@ -875,13 +880,13 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
       onClose={() => setShareOpen(false)}
       onShared={roomName => { setShareOpen(false); setShareStatus(`Shared to ${roomName}.`); }}/>}
     {!active && showFooterMetadata && backgroundOpen && hasBackgroundInfo && (
-      <BackgroundInfo steps={pairedPlatformSteps} sources={activeSources} sourceCount={sourceCount} plugins={turn.plugins} defaultOpen onClose={() => setBackgroundOpen(false)} />
+      <BackgroundInfo steps={pairedPlatformSteps} sources={activeSources} sourceCount={sourceCount} plugins={turn.plugins} defaultOpen focusOnMount onClose={() => setBackgroundOpen(false)} />
     )}
     {!active && !simple && supportCode && <p className="muted small chat-failure-code full-only">Code for support: <code>{supportCode}</code></p>}
     {!active && approvals?.done}
     {!active && setAside > 0 && draftOpen && <details className="chat-set-aside-details" open
       onToggle={event => { if (!event.currentTarget.open) setDraftOpen(false); }}>
-      <summary className="muted small">{turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}</summary>
+      <summary ref={draftSummaryRef} className="muted small">{turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}</summary>
       <section className="chat-set-aside" aria-label={turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}>
         <p className="muted small chat-set-aside-label">{turn.answer_restarted
           ? 'Interrupted draft, before the connection to the model dropped · not checked against your data'

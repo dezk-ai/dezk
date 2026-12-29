@@ -2693,6 +2693,9 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   .chat-turn-footer > :is(.chat-copy, .chat-more, .chat-retry-icon) { width: 44px; height: 44px; }
   .chat-sources-beside, .run-box > .chat-activity > summary { min-height: 44px; }
 }
+@media (pointer: coarse), (max-width: 700px) {
+  .file-card-menu [role="menuitem"], .action-menu [role="menuitem"] { min-height: 44px; }
+}
 .chat-turn > .log-row.bot.said .chat-answer { margin: 0; }
 /* The room: the same rhythm. */
 .room-thread { gap: 6px; }

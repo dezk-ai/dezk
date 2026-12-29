@@ -772,6 +772,7 @@ test('a member shares a finished answer to a room after seeing the exact text an
   // Share sits inside the finished answer's 3-dot menu.
   await page.getByRole('button', {name: 'More actions'}).click();
   await page.getByRole('menuitem', {name: 'Share to a room'}).click();
+  await expect(page.getByLabel('Room to share to')).toBeFocused();
   await page.getByLabel('Room to share to').selectOption(room);
   const panel = page.getByRole('region', {name: 'Share this answer to a room'});
   await expect(panel).toContainText('Everyone in the room sees it: Alice Admin, Bob Builder.');

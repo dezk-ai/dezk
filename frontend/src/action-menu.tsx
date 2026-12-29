@@ -31,7 +31,7 @@ export function ActionMenu({
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{top: number; left: number} | null>(null);
+  const [pos, setPos] = useState<{top: number; left: number; maxHeight: number} | null>(null);
   const focusLast = useRef(false);
   const close = (restore = false) => {
     setPos(null);
@@ -41,11 +41,20 @@ export function ActionMenu({
     const rect = trigger.current?.getBoundingClientRect();
     if (!rect || rect.bottom < 0 || rect.top > window.innerHeight) return null;
     const width = box.current?.offsetWidth || 204;
-    const height = box.current?.offsetHeight || items.length * 36 + 12;
-    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
-    const top = rect.bottom + 4 + height > window.innerHeight - 8 && rect.top - height - 4 > 8
-      ? rect.top - height - 4 : rect.bottom + 4;
-    return {top, left};
+    const margin = 8;
+    const gap = 4;
+    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - gap - margin);
+    const spaceAbove = Math.max(0, rect.top - gap - margin);
+    const borderY = box.current ? box.current.offsetHeight - box.current.clientHeight : 2;
+    const naturalHeight = box.current ? box.current.scrollHeight + borderY : items.length * 44 + 12;
+    const openBelow = spaceBelow >= naturalHeight || spaceBelow >= spaceAbove;
+    const maxHeight = Math.max(0, openBelow ? spaceBelow : spaceAbove);
+    const height = Math.min(naturalHeight, maxHeight);
+    const left = Math.max(margin, Math.min(rect.right - width, window.innerWidth - width - margin));
+    const top = openBelow
+      ? Math.min(rect.bottom + gap, Math.max(margin, window.innerHeight - margin - height))
+      : Math.max(margin, rect.top - gap - height);
+    return {top, left, maxHeight};
   };
   const open = (last = false) => {
     if (pos) { close(); return; }
@@ -61,7 +70,7 @@ export function ActionMenu({
   useLayoutEffect(() => {
     if (!pos) return;
     const next = place();
-    if (next && (Math.abs(pos.top - next.top) > 1 || Math.abs(pos.left - next.left) > 1)) {
+    if (next && (Math.abs(pos.top - next.top) > 1 || Math.abs(pos.left - next.left) > 1 || Math.abs(pos.maxHeight - next.maxHeight) > 1)) {
       setPos(next);
     }
   }, [Boolean(pos), items.length]);
@@ -78,7 +87,7 @@ export function ActionMenu({
       if (target && (target === box.current || box.current?.contains(target))) return;
       const next = place();
       if (!next) { close(Boolean(box.current?.contains(document.activeElement))); return; }
-      setPos(cur => cur && (Math.abs(cur.top - next.top) > 1 || Math.abs(cur.left - next.left) > 1) ? next : cur);
+      setPos(cur => cur && (Math.abs(cur.top - next.top) > 1 || Math.abs(cur.left - next.left) > 1 || Math.abs(cur.maxHeight - next.maxHeight) > 1) ? next : cur);
     };
     const onResize = () => close(Boolean(box.current?.contains(document.activeElement)));
     window.addEventListener('pointerdown', onPointer, true);
@@ -105,7 +114,8 @@ export function ActionMenu({
       }}>
       <ControlIcon name={busy ? 'spinner' : 'more'}/>
     </button>
-    {pos && createPortal(<div ref={box} tabIndex={-1} className={menuClassName} role="menu" aria-label={ariaLabel} style={pos}
+    {pos && createPortal(<div ref={box} tabIndex={-1} className={menuClassName} role="menu" aria-label={ariaLabel}
+      style={{top: pos.top, left: pos.left, maxHeight: pos.maxHeight, overflowY: 'auto'}}
       onClick={event => event.stopPropagation()}
       onKeyDown={event => {
         const list = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];

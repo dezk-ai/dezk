@@ -54,6 +54,7 @@ test('Listen speaks a reply with a local browser voice, silent code, voice order
   await page.keyboard.press('Escape');
   await stopPill.click();
   await expect(stopPill).toHaveCount(0);
+  await expect(page.locator('.chat-turn').first().locator('.chat-copy, .chat-more').first()).toBeFocused();
   // 0x hex numbers, bare domain/path URLs, full UUIDs, and long numeric IDs stay silent while markdown link labels read aloud.
   await page.evaluate(turns => {
     const w = window as any;
@@ -77,6 +78,7 @@ test('Listen speaks a reply with a local browser voice, silent code, voice order
   }
   await stopPill.click();
   await expect(stopPill).toHaveCount(0);
+  await expect(page.locator('.chat-turn').first().locator('.chat-copy, .chat-more').first()).toBeFocused();
   // Online voice notice and Account voice picker ordering (browser language first, then other English, then rest).
   await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false, voice: 'cloud'})));
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-2'));

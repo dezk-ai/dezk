@@ -1641,6 +1641,7 @@ test('a turn the member canceled says so, without an internal code', async ({pag
   const loadedDetails = page.locator('details.chat-loaded-only');
   const loadedSummary = loadedDetails.locator('summary');
   await expect(loadedDetails).toHaveAttribute('open', '');
+  await expect(loadedSummary).toBeFocused();
   await expect(loadedSummary).toHaveText('Background information loaded');
   const footerAfter = await footer.boundingBox();
   const sourcesAfter = await sourcesSummary.boundingBox();
@@ -1715,10 +1716,12 @@ test('text written before the bot used its tools is kept apart from the answer, 
   await expect(page.locator('.chat-turn details')).toHaveCount(0);
   await more.click();
   const menu = page.getByRole('menu', {name: 'More actions for this answer'});
-  await expect(menu.getByRole('menuitem')).toHaveText(['Open tool calls beside', 'Earlier draft']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Earlier draft']);
+  await expect(menu).not.toContainText('beside');
   await menu.getByRole('menuitem', {name: 'Earlier draft'}).click();
   const details = page.locator('details.chat-set-aside-details');
   await expect(details).toHaveCount(1);
+  await expect(details.locator('summary')).toBeFocused();
   const draft = details.getByRole('region', {name: 'Earlier draft'});
   await expect(draft.locator('.chat-set-aside-label')).toHaveText('Earlier draft, before the agent used its tools · not checked against your data');
   await expect(page.locator('.chat-set-aside .chat-answer')).toHaveClass(/unverified/);
@@ -1763,6 +1766,40 @@ test('text written before the bot used its tools is kept apart from the answer, 
     'Interrupted draft, before the connection to the model dropped · not checked against your data');
   await expect(interrupted.locator('.chat-answer')).toHaveText('The three largest invoices are');
   await expect(details.getByRole('region', {name: 'Earlier draft'})).toHaveCount(0);
+  // Short landscape viewports (667x375) keep the 3-dot menu scrollable inside the screen with 44px
+  // touch targets and omit redundant "beside" items even when sources and tool calls exist.
+  await page.addStyleTag({content: script('home.css')});
+  await page.addStyleTag({content: script('appearance.css')});
+  await page.setViewportSize({width: 667, height: 375});
+  await page.evaluate(() => {
+    const w = window as any;
+    w.turns[0] = {...w.turns[0], sources: ['wiki:page/1'], plugins: [{name: 'lint', revision: 1}]};
+    w.view.update('one', [...w.turns], false);
+  });
+  await more.click();
+  const landscapeMenu = page.getByRole('menu', {name: 'More actions for this answer'});
+  await expect(landscapeMenu.getByRole('menuitem')).toHaveText(['Background information', 'Hide interrupted draft']);
+  await expect(landscapeMenu).not.toContainText('beside');
+  const menuMetrics = await landscapeMenu.evaluate(el => {
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    const itemHeights = [...el.querySelectorAll('[role="menuitem"]')].map(item => item.getBoundingClientRect().height);
+    return {
+      overflowY: style.overflowY,
+      maxHeight: parseFloat(style.maxHeight),
+      top: rect.top,
+      bottom: rect.bottom,
+      itemHeights,
+    };
+  });
+  expect(menuMetrics.overflowY).toBe('auto');
+  expect(Number.isFinite(menuMetrics.maxHeight)).toBe(true);
+  expect(menuMetrics.top).toBeGreaterThanOrEqual(8);
+  expect(menuMetrics.bottom).toBeLessThanOrEqual(367);
+  for (const height of menuMetrics.itemHeights) expect(height).toBeGreaterThanOrEqual(44);
+  await page.keyboard.press('End');
+  await expect(landscapeMenu.getByRole('menuitem').last()).toBeInViewport();
+  await page.keyboard.press('Escape');
 });
 
 // The owner (2026-11-16): only the steps have value under an answer; no turn says that it used no tools.
