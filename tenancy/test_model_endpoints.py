@@ -511,6 +511,9 @@ class ModelEndpointTests(TestCase):
         # start with strict_tool_rules off, while other models keep them on unless toggled.
         self.assertEqual([record.strict_tool_rules, own.strict_tool_rules, fable.strict_tool_rules, gpt.strict_tool_rules],
                          [True, True, False, False])
+        # GPT-6 Luna uses the Responses API with no reasoning, and keeps the rules.
+        from tenancy.model_endpoints import default_strict_tool_rules
+        self.assertIs(default_strict_tool_rules('openai', gpt.base_url, 'gpt-6-luna'), True)
         self.assertEqual([endpoint_checked(endpoint_answer(item))['strict_tools'] for item in (fable, gpt)], [False, False])
         fable_on = register_model_endpoint(self.admin, label='fable-strict', kind='anthropic', base_url=record.base_url,
                                            model='claude-fable-5-1', context_tokens=200000, max_output_tokens=16384,

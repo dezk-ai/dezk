@@ -137,7 +137,7 @@ _SECTION_LABELS = (
     ("# Tools reachable through tool_search", "bridged-tools"),
     ("# Available host capabilities", "capabilities"),
     ("Host turn budget", "budget"),
-    ("For multi-step work", "todo"),
+    ("When a request asks for several separate results", "todo"),
     ("When missing information", "clarify"),
     ("# Verification in tool output", "family"),
     ("# Bounded source checks", "family"),

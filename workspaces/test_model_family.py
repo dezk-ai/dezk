@@ -40,7 +40,7 @@ class FamilyResolutionTests(TestCase):
         self.assertEqual(resolve('anthropic-messages', 'claude-haiku-5-5', 'claude-thinking').family, 'claude-haiku-5')
         self.assertEqual(admin_efforts('openai-api', 'gpt-7-synthetic', family='gpt-responses'),
                          ('low', 'medium', 'high', 'xhigh'))
-        for dialect, model_id, rev in (('openai-api', 'gpt-6-luna', 9), ('openai-chat', 'qwen3.8-flash-next', 10)):
+        for dialect, model_id, rev in (('openai-api', 'gpt-6-luna', 10), ('openai-chat', 'qwen3.8-flash-next', 10)):
             pres = resolve(dialect, model_id)
             self.assertEqual(pres.revision, rev)
             self.assertIn('independent deferred reads through tool_call', pres.guidance)

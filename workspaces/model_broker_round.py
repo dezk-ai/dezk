@@ -403,8 +403,9 @@ class _RespondV2Round:
             instructions += mb.WORKSPACE_FILE_GUIDANCE
         if any(tool['function']['name'] == 'todo_list' for tool in declared):
             instructions += (
-                '\n\nFor multi-step work, use todo_list for a short plan and update it as work finishes. '
-                'Skip planning for simple questions. A plan is not execution: perform and verify '
+                '\n\nWhen a request asks for several separate results, use todo_list for a short plan and update '
+                'it as work finishes. Do not plan a question or a request for one result, such as one changed '
+                'file. A plan is not execution: perform and verify '
                 'the requested work before marking it completed. Open items last to the next turn of '
                 'this conversation; clear the list when the work is done or no longer wanted. '
                 'Reserve rounds for actual work and the final answer.')

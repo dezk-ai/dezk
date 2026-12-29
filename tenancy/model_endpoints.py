@@ -458,7 +458,7 @@ _BEDROCK_FRONTIER_CLAUDE = re.compile(r'(?:^|[./:])claude-(?:opus|sonnet|fable)-
 def default_strict_tool_rules(kind, base_url, model, *, family=None, thinking=None):
     """Default strict_tool_rules for a newly registered model endpoint (ADR 0289 section 6 amendment).
 
-    Frontier thinking Anthropic models and OpenAI Responses API models start with strict tool rules
+    Frontier thinking Anthropic models and OpenAI Responses API models that reason start with strict tool rules
     off so they do not carry ~6 KB of Qwen-targeted enforcement and verification rituals. Other
     models keep them on unless an administrator turns them off; existing endpoints are unchanged."""
     if kind == ModelEndpoint.Kind.ANTHROPIC:
@@ -466,7 +466,9 @@ def default_strict_tool_rules(kind, base_url, model, *, family=None, thinking=No
         return not (thinking_required(model, thinking) or family == 'claude-thinking')
     if kind == ModelEndpoint.Kind.OPENAI and _registered_base_url(kind, base_url) == OPENAI_API_BASE:
         from workspaces.model_family import resolve
-        return resolve('openai-api', model, family or None).chat_completions
+        presentation = resolve('openai-api', model, family or None)
+        # A family that runs with no reasoning, such as GPT-6 Luna, keeps the rules on the Responses API too.
+        return presentation.chat_completions or presentation.reasoning_effort == 'none'
     if kind == ModelEndpoint.Kind.BEDROCK:
         return not (family == 'claude-thinking' or _BEDROCK_FRONTIER_CLAUDE.search((model or '').lower()) is not None)
     return True
