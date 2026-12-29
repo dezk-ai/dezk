@@ -190,8 +190,13 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   // the float and drop the top bar too; a touch screen, whose rail is a sheet, and a popped-out pane keep both.
   const fineHover = useMediaQuery(FINE_HOVER_QUERY);
   const splitApp = Boolean(panes.shown.length && shell.chat && !panes.popout);
+  const narrowPanel = useMediaQuery('(max-width: 1100px)');
   const splitTopBar = !!(panes.shown.length && shell.chat) && (!!panes.popout || !fineHover);
   const popout = Boolean(panes.popout && shell.chat);
+  const sidePanelVisible = rightSidebar.derived.dockVisible
+    && !popout
+    && !(narrowPanel && panelClass !== 'panel-shown')
+    && !(splitApp && !roomOpen && panelClass !== 'panel-shown');
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.toggleAttribute('data-split-app', splitApp);
@@ -283,10 +288,10 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         onShowPanel={handleShowPanel}
         onOpenAgentSettings={openAgentSettings} onToggleAgentSettings={toggleAgentSettings}/></RegionBoundary>
       {shell.chat && <RegionBoundary name="The panes" className="pane-columns" resetKey={panes.panes.map(formatPane).join()}><Panes state={panes} csrf={csrf} choices={paneChoices}/></RegionBoundary>}
-      <RegionBoundary name="The side panel" className="panel"><RightSidebar data={data} csrf={csrf} assistantsOn={assistantsOn}
+      <RegionBoundary name="The side panel" className={sidePanelVisible ? 'panel' : 'floating'}><RightSidebar data={data} csrf={csrf} assistantsOn={assistantsOn}
         roomOpen={roomOpen} extensionAssistantOpen={extensionAssistantOpen}
         approvalRoutes={approvalRoutes} onUnreadChange={setAlertUnread}/></RegionBoundary>
-      <RegionBoundary name="The settings" className="floating"><AppDrawers data={data} csrf={csrf} drawer={drawer} tab={tab} accountPage={accountPage}
+      <RegionBoundary name="The settings" className="floating" resetKey={`${drawer ?? ''}:${tab ?? ''}:${accountPage ?? ''}`}><AppDrawers data={data} csrf={csrf} drawer={drawer} tab={tab} accountPage={accountPage}
         agentSection={agentSection} assistantBot={assistantBot} skillUpdates={skillUpdates} backTarget={backTarget.label} backAriaLabel={backTarget.ariaLabel}
         companyTabs={companyTabs} peopleTabs={peopleTabs} peoplePage={peoplePage} shownTabs={shownTabs}
         railTabs={railTabs} drawers={drawers} settingsNotices={settingsNotices}

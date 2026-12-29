@@ -667,7 +667,7 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
   const root = createRoot(host, CONTENT_FREE_ROOT), ref = createRef<Handle>();
   let availability: {disabled: boolean; canCreate: boolean; running: RunningTurn} = {disabled: true, canCreate: false, running: null};
   setNewChatState({canCreate: false, creating: false, create: actions.create});
-  const render = () => root.render(<>{standaloneNewChat && <NewChatButton/>}<RegionBoundary name="The message box"><Composer ref={ref} actions={actions} {...availability}/></RegionBoundary></>);
+  const render = () => root.render(<RegionBoundary name="The message box">{standaloneNewChat && <NewChatButton/>}<Composer ref={ref} actions={actions} {...availability}/></RegionBoundary>);
   flushSync(render);
   return {
     setAvailability(next: Partial<typeof availability>) {

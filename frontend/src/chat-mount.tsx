@@ -286,7 +286,7 @@ export function mount(container: HTMLElement, options: Options) {
   let lastBotNames: Record<string, string> = {};
   let lastConversation = '';
   let isLoading = false;
-  const draw = (state: State, onCommitted?: () => void) => root.render(<RegionBoundary name="This conversation" resetKey={state.conversation}>
+  const draw = (state: State, onCommitted?: () => void) => root.render(<RegionBoundary name="This conversation" resetKey={state.conversation} onStopped={clearLoading}>
     <ChatShell state={state} options={options} onCommitted={onCommitted}/></RegionBoundary>);
   return {
     update(conversation: string, turns: Turn[], hasOlder: boolean, botNames: Record<string, string> = {}, botName: string | null = null, fromCache = false) {
