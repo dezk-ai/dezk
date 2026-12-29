@@ -455,14 +455,21 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         refused = DiagnosticDenied('provider-rate-limit')
         refused.provider_wait = {'until': 5.0}
         lost = ProviderDenied('Guest disconnected before the next request.')
-        for stopping, failure, until, channel_class, resume in (
-                (True, lost, None, 'exclusive', None), (False, lost, None, 'exclusive', None),
-                (False, DiagnosticDenied('run-deadline'), None, 'exclusive', 'run-deadline'),
-                (False, refused, 1300.0, 'exclusive', 'provider-rate-limit'),
-                (False, refused, None, 'exclusive', None), (False, refused, 1300.0, 'coexisting', None)):
+        for stopping, failure, until, channel_class, resume, refused_at_reconcile in (
+                (True, lost, None, 'exclusive', None, False), (False, lost, None, 'exclusive', None, False),
+                (False, DiagnosticDenied('run-deadline'), None, 'exclusive', 'run-deadline', False),
+                (False, refused, 1300.0, 'exclusive', 'provider-rate-limit', False),
+                (False, refused, 1300.0, 'exclusive', 'provider-rate-limit', True),
+                (False, refused, None, 'exclusive', None, False), (False, refused, 1300.0, 'coexisting', None, False)):
             paused, queue_wait = resume is not None, Mock(return_value=until)
-            dispatcher = SimpleNamespace(reconcile=Mock(), dispatch=Mock(return_value={
+            reconcile = Mock(side_effect=(
+                lambda *_a, **_k: self.controller_execute(
+                    "UPDATE controller_execution.turns SET state='retired', diagnostic=%s WHERE store=%s AND id=%s",
+                    (json.dumps({'code': 'provider-rate-limit', 'stage': 'provider-response'}),
+                     self.controller_store, self.run))) if refused_at_reconcile else None)
+            dispatcher = SimpleNamespace(reconcile=reconcile, dispatch=Mock(return_value={
                 **self.claim, 'channel_class': channel_class}))
+            sent_rpcs = []
             running = self.host.turns[self.claim['slot']] = HostTurn(self.claim['slot'])
             running.channel, running.turn = Mock(), self.run
             self.host.stopping = False
@@ -482,17 +489,21 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 self.assertEqual([child.poll() for _, child in started] + [reviewer.poll()], [-15, -15, -15, None])
                 with self.assertRaisesRegex(DiagnosticDenied, 'could not start'):
                     model.start_worker(model.root, {'owner': self.owner, 'run': str(uuid4())}, ['true'])
+            conv_id = str(uuid4())
             with patch.multiple(self.host, create=True, admitting=None, room_turn=False,
+                                targets={'content': {'socket': '/synthetic/content.sock', 'uid': 300}},
                                 dispatch_broker=Mock(return_value=dispatcher), close_dispatcher=Mock(),
                                 dispatcher_holds_session=Mock(return_value=True), turn_admitted=Mock(return_value=True),
                                 log_turn_wait=Mock(), browser_turn=Mock(return_value={}), wakes=dict,
                                 retain_provider_timeout=Mock(), continue_schedule=Mock(), release_wake=Mock(),
                                 settle_failed_turn=Mock(return_value=None),
                                 model=SimpleNamespace(model=Mock(side_effect=failure)),
-                                ), patch.object(WorkspaceAdmission, 'provider_wait', queue_wait), self.assertLogs('scripts.chat_host', 'INFO') as logged:
+                                ), patch.object(WorkspaceAdmission, 'provider_wait', queue_wait), \
+                    patch('scripts.chat_host.rpc', side_effect=lambda sock, req, **kw: sent_rpcs.append(req) or {}), \
+                    self.assertLogs('scripts.chat_host', 'INFO') as logged:
                 logging.getLogger('scripts.chat_host').info('mark')
-                self.host.admit_turn({'id': self.run}, {'session_digest': 'a' * 64}, desktop_held=False, beside=True, lease=None,
-                                     warmup_deadline=None)
+                self.host.admit_turn({'id': self.run}, {'session_digest': 'a' * 64, 'conversation': conv_id},
+                                     desktop_held=False, beside=True, lease=None, warmup_deadline=None)
                 for each in (self.host.settle_failed_turn, self.host.continue_schedule):
                     self.assertEqual(each.call_count, 0 if stopping or paused else 1)
                 for each in (self.host.release_wake, dispatcher.reconcile):
@@ -502,12 +513,27 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                         'slot': self.claim['slot'], 'resume': resume,
                         'until': until if resume == 'provider-rate-limit' else None})
                     self.assertEqual(vars(self.host).get('paused_slots', {}), {})  # The cleanup took it.
+                    self.assertEqual(vars(self.host).get('paused_contexts', {}), {})
                     self.assertEqual([call.args[1:] for call in queue_wait.call_args_list],
                                      [(self.run, 'provider-rate-limit', 5.0)]
                                      if failure is refused and channel_class == 'exclusive' else [])
+                    actions = [req['action'] for req in sent_rpcs]
+                    if paused and until is not None:
+                        self.assertEqual(actions, ['run.paused', 'run.failed'] if refused_at_reconcile else ['run.paused'])
+                    elif failure is refused:
+                        self.assertEqual(actions, ['run.failed'])
+                    else:
+                        self.assertEqual(actions, [])
+                    if 'run.failed' in actions:
+                        self.assertEqual(next(r for r in sent_rpcs if r['action'] == 'run.failed')['failure'],
+                                         'provider-rate-limit')
                 self.host.log_turn_wait.assert_called_once()  # each dispatched claim, while admitting or not
                 self.assertEqual(f"INFO:scripts.chat_host:Agent turn left for the next start: slot={self.claim['slot']}"
                                  in logged.output, stopping)
+            if refused_at_reconcile:
+                self.controller_execute(
+                    "UPDATE controller_execution.turns SET state='admitted', diagnostic=NULL WHERE store=%s AND id=%s",
+                    (self.controller_store, self.run))
             self.assertIsNone(running.channel)
         self.host.__dict__.clear()
         self.host.__dict__.update(kept_state[0])
