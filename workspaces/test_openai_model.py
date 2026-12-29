@@ -856,6 +856,24 @@ class OpenAIAPIPresentationTests(TestCase):
         or_wire = or_transport._wire(or_payload)
         self.assertEqual(or_wire['tools'][0]['function']['name'], 'connector_mail_search')
         self.assertEqual(or_wire['messages'][-2]['tool_calls'][0]['function']['name'], 'connector_mail_search')
+        # Kimi continues with a tool call only after IDs of its own form; another model keeps the host's IDs.
+        kimi = {**openrouter, 'model': 'moonshotai/kimi-k2.5'}
+        kimi_profile = OpenAIProfile(kimi)
+        steps = []
+        for call in (first, second):
+            steps += [{'role': 'assistant', 'tool_calls': [{'id': call, 'type': 'function', 'function': {
+                'name': 'connector.mail.search', 'arguments': {'query': 'x'}}}]},
+                {'role': 'tool', 'tool_call_id': call, 'name': 'connector.mail.search', 'content': 'ok'}]
+        kimi_payload, _, _ = kimi_profile.request({'instructions': 'Host.', 'tools': [dotted], 'messages': [
+            {'role': 'user', 'content': 'Search.'}, *steps]})
+
+        def ids(messages):
+            return [message.get('tool_call_id') or message['tool_calls'][0]['id'] for message in messages[-4:]]
+
+        self.assertEqual(ids(OpenAITransport(kimi, kimi_profile)._wire(kimi_payload)['messages']),
+                         [f'functions.connector_mail_search:{number}' for number in (0, 0, 1, 1)])
+        self.assertEqual(ids(kimi_payload['messages']), [first, first, second, second])
+        self.assertEqual(or_wire['messages'][-1]['tool_call_id'], first)
         hidden = {**or_payload, 'tools': [], 'tool_choice': 'none'}
         hidden_wire = or_transport._wire(hidden)
         self.assertNotIn('tools', hidden_wire)

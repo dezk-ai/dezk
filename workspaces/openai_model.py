@@ -369,7 +369,23 @@ class OpenAITransport(RemoteLlamaTransport):
         for message in wire['messages']:
             for call in message.get('tool_calls') or []:
                 call['function']['name'] = aliases[call['function']['name']]
+        if 'kimi' in str(wire.get('model')).lower():
+            OpenAITransport._number_calls(wire['messages'])
         return wire
+
+    @staticmethod
+    def _number_calls(messages):
+        """Give each call the ID that Kimi writes itself: functions.<name>:<number>, counted from the first message.
+
+        After other IDs Kimi often only describes its next call, or writes it in a form that the server drops, and
+        the turn ends early. Moonshot's own API renames the IDs; other servers of the model do not."""
+        renamed = {}
+        for message in messages:
+            for call in message.get('tool_calls') or []:
+                number = f"functions.{call['function']['name']}:{len(renamed)}"
+                renamed[call['id']], call['id'] = number, number
+            if message['role'] == 'tool':
+                message['tool_call_id'] = renamed[message['tool_call_id']]
 
     @staticmethod
     def _openai_api_wire(wire, aliases):
