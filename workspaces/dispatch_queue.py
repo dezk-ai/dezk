@@ -409,7 +409,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 record = resume_record(row['resume'])
                 if record is None:
                     continue
-                if resumed is not None and (record['reason'] in CRASH_REASONS or record.get('crashes')):
+                if resumed is not None and (record['reason'] in (*CRASH_REASONS, 'run-deadline') or record.get('crashes')):
                     resumed.add(row['id'])
                 if waiting is not None and row['state'] == 'queued' and record.get('until', 0) > now:
                     waiting[row['id']] = record['until']
