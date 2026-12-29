@@ -87,6 +87,8 @@ const RunDetails = memo(function RunDetails({id, state, calls, started, finished
 });
 
 let latestRun: RunStripDetail = null;
+const runIsLive = (run: RunStripDetail) => !!run && ['running', 'waiting', 'canceling'].includes(run.state);
+export const isRunActive = () => runIsLive(latestRun);
 
 export function RunStrip() {
   const [run, setRun] = useState<RunStripDetail>(() => latestRun);
@@ -102,7 +104,7 @@ export function RunStrip() {
     document.addEventListener(RUN_STRIP_EVENT, listener);
     return () => document.removeEventListener(RUN_STRIP_EVENT, listener);
   }, []);
-  const live = !!run && ['running', 'waiting', 'canceling'].includes(run.state);
+  const live = runIsLive(run);
   const liveElapsed = useClock(at => live && run?.started_at ? Math.max(0, Math.round(at / 1000 - run.started_at)) : 0, live && shown);
   useEffect(() => {
     if (!live) return;

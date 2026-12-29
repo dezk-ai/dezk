@@ -23,6 +23,8 @@ export function createRecapController(ctx: ChatContext) {
     if (seen && now - seen < ABSENCE_SECONDS * 1000) return false;
     // A dismissed line stays away for this return, also when the browser keeps no time.
     if (visit?.conversation === owner && visit.closed && now / 1000 - visit.until < ABSENCE_SECONDS) return false;
+    // Keep an open visit for the same owner so input (pointerdown/keydown) does not replace `until` and remount RecapLine.
+    if (visit?.conversation === owner && !visit.closed) return true;
     setRecapVisit({conversation: owner, seen: seen / 1000, until: now / 1000, asked: false, closed: false});
     return true;
   }

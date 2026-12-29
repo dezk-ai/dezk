@@ -2,6 +2,7 @@
  * The list gets the same room at its end (chat-mount.tsx), so the bar moves nothing and the text under it scrolls clear. */
 import {useEffect, useId, useRef, useState, type RefObject} from 'react';
 import {closeRecap, type Recap, type RecapItem} from './recap';
+import {isRunActive} from './run-strip';
 
 const MAX_VISIBLE = 2;
 
@@ -40,16 +41,21 @@ export function RecapLine({recap, open, onClose, barRef}: {
       if (document.querySelector('dialog[open], .confirm-backdrop, #account-menu')) return;
       if ([...document.querySelectorAll('[role="dialog"][aria-modal="true"]')]
         .some(el => el.isConnected && !el.hasAttribute('hidden') && el.getClientRects().length > 0)) return;
-      event.preventDefault();
-      if (moreOpen) {
+      const runActive = isRunActive();
+      const popoverFocused = moreOpen && !!target && !!localRef.current?.contains(target);
+      if (moreOpen && (!runActive || popoverFocused)) {
+        event.preventDefault();
         setMoreOpen(false);
         moreBtnRef.current?.focus({preventScroll: true});
         return;
       }
+      if (runActive) return;
+      event.preventDefault();
       closeRecap();
       onClose();
     };
     // Document bubble runs after app drawer Escape handlers and before run-strip's window Escape handler.
+    // While a run is active, only swallow Escape to close the focused "+N more" popover; otherwise let run-strip stop it.
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [moreOpen, onClose]);

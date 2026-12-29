@@ -244,6 +244,10 @@ test('after an absence one line says what happened and what waits, and /recap sa
     {...job, id: 'j2', state: 'failed', task: 'Read the feed', ended: now - 2.1 * hour},
     {...job, id: 'j3', state: 'failed', task: 'An old job', ended: now - 4.5 * hour}];
   const asked: string[] = [], cancels: unknown[] = [];
+  // Seed a stale `seen` timestamp (> 1 hour ago, matching turn 2) so the first pointerdown/keydown exercises comeBack() -> arrive().
+  await page.addInitScript(({key, value}) => {
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+  }, {key: 'ap.seen.' + conversation, value: String((now - 4 * hour) * 1000)});
   await start(page, {hash: '#conversation=' + conversation, chat: (action, body) => {
     asked.push(action);
     if (action === 'history_page') return {json: {turns, next_before: null}};
@@ -266,11 +270,19 @@ test('after an absence one line says what happened and what waits, and /recap sa
   };
   await expect.poll(clear).toBe(true);
   const list = (await page.locator('.history-scroll').boundingBox())!.height;
-  // Opening +2 more shows the remaining items and checks contrast across all 8 themes.
+  // Track the mounted bar node: the first pointerdown/keydown must not replace `until` or remount RecapLine.
+  await line.evaluate(el => {
+    (window as any).__recapEl = el;
+    (window as any).__recapAnims = 0;
+    el.addEventListener('animationstart', () => { (window as any).__recapAnims += 1; });
+  });
+  // Opening +2 more works on the first click without remounting and checks contrast across all 8 themes.
   await more.click();
   await page.mouse.move(0, 0);
   const popover = line.locator('.chat-recap-popover');
   await expect(popover.locator('.chat-recap-popover-item')).toHaveText(['2 routine runs', 'Sort the archive finished']);
+  expect(await line.evaluate(el => el === (window as any).__recapEl)).toBe(true);
+  expect(await page.evaluate(() => (window as any).__recapAnims)).toBe(0);
   await expect(popover.getByRole('button', {name: 'Sort the archive finished'})).toHaveAttribute('title', 'Sort the archive');
   const startTheme = await page.evaluate(() => document.documentElement.dataset.theme || '');
   for (const [theme] of SCHEMES) {
@@ -310,17 +322,18 @@ test('after an absence one line says what happened and what waits, and /recap sa
   expect(pb.x + pb.width).toBeLessThanOrEqual(376);
   await page.keyboard.press('Escape');
   await page.setViewportSize({width: 1280, height: 720});
-  // Opening all waiting items auto-dismisses the bar.
+  // Opening all waiting items works on the first click each and auto-dismisses the bar.
   await item('1 question for you').click();
   await expect(page.locator('article.chat-turn:focus .clarify-card')).toBeInViewport();
   await expect(line).toBeVisible();
+  expect(await line.evaluate(el => el === (window as any).__recapEl)).toBe(true);
   await item('Read the feed failed').click();
   await expect(page.locator('#chat-job-list')).toContainText('Read the feed');
   await expect(line).toHaveCount(0);
   expect((await page.locator('.history-scroll').boundingBox())!.height).toBe(list);
   await page.keyboard.press('Escape');
-  // The member was here a moment ago, so a reload shows no line. /recap shows a single named routine run,
-  // and Escape dismisses the bar without stopping a running reply.
+  // The member was here a moment ago, so a reload shows no line. /recap shows a single named routine run;
+  // while a reply is running, Escape stops it instead of being swallowed by the bar, and Dismiss closes the bar.
   turns = [
     turn(2, 4 * hour, {text: 'Check status'}),
     turn(4, 2.5 * hour, {origin: 'schedule', routine: 'Daily briefing'}),
@@ -335,8 +348,10 @@ test('after an absence one line says what happened and what waits, and /recap sa
   await expect(line.locator('.chat-recap-item')).toHaveText(['Daily briefing ran']);
   await page.locator('.history-scroll').focus();
   await page.keyboard.press('Escape');
+  await expect.poll(() => cancels).toEqual([{run: '10000000-0000-4000-8000-000000000007'}]);
+  await expect(line).toBeVisible();
+  await line.getByRole('button', {name: 'Dismiss'}).click();
   await expect(line).toHaveCount(0);
-  expect(cancels).toEqual([]);
   expect(asked.filter(action => ['submit', 'create', 'learn'].includes(action))).toEqual([]);
 });
 
