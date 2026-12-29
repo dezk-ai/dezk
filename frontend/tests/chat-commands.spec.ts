@@ -554,7 +554,7 @@ test('a refused /remember is in the danger style with a cross and leaves no conf
   await routeNotes(page, {notes: {bot: 'x'.repeat(16380), shared: ''}});
   await expect(page.locator('#chat-text')).toBeEnabled();
   await typeAndSend(page, '/remember one more fact');
-  const line = page.locator('.chat-command-notice');
+  const line = page.locator('.chat-command-notice:not(#chat-computer-start)');
   await expect(line).toHaveText("This agent's notes are full. Type /memory to tidy them, then try again.");
   await expect(line).toHaveClass(/\brefused\b/);
   await expect(line).not.toHaveClass(/\bsuccess\b/);
