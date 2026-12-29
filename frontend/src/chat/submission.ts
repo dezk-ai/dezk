@@ -15,6 +15,7 @@ import {
   isAdmittingRequest,
   isBotAvailable,
   isEpochActive,
+  isStoppingRun,
 } from './machine';
 import {botNamesOf, uuid, type ChatContext} from './types';
 
@@ -79,14 +80,15 @@ export function createSubmissionController(ctx: ChatContext) {
   async function stopRunning() {
     const owner = state.conversation;
     const turn = runningOf(state.lastTurns);
-    if (state.machine.stopped || !owner || !turn || turn.state === 'canceling' || state.machine.submission.stopping) return;
-    state.dispatch({type: 'STOP_RUN_START'});
+    if (state.machine.stopped || !owner || !turn || turn.state === 'canceling' || isStoppingRun(state.machine, turn.run)) return;
+    const run = turn.run;
+    state.dispatch({type: 'STOP_RUN_START', run});
     try {
-      await ctx.transport.request('cancel', {run: turn.run});
+      await ctx.transport.request('cancel', {run});
       const turns = await ctx.ops.readHistory(owner);
       if (!state.machine.stopped && owner === state.conversation) render(turns);
     } finally {
-      state.dispatch({type: 'STOP_RUN_END'});
+      state.dispatch({type: 'STOP_RUN_END', run});
     }
   }
 
@@ -117,7 +119,10 @@ export function createSubmissionController(ctx: ChatContext) {
     setTurnActive(runningNow);
     // The composer's Stop follows the turn that runs now.
     const runningTurn = runningOf(turns);
-    composer.setAvailability({running: runningTurn ? runningTurn.state as RunningTurn : null});
+    composer.setAvailability({
+      running: runningTurn ? runningTurn.state as RunningTurn : null,
+      runningRun: runningTurn ? runningTurn.run : null,
+    });
     page.history.dataset.conversation = state.conversation || '';
     for (const turn of turns) {
       if (['retired', 'canceled'].includes(turn.state as string) && turn.outcome === 'incomplete'

@@ -114,7 +114,7 @@ export function ComputerChip({csrf, hidden = false, onOpen}: {csrf: string; hidd
   useEffect(() => {
     if (!details) return;
     const away = (event: Event) => { if (!root.current?.contains(event.target as Node)) setDetails(false); };
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') setDetails(false); };
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setDetails(false); } };
     document.addEventListener('pointerdown', away);
     document.addEventListener('keydown', key);
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); };

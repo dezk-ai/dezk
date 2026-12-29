@@ -5,8 +5,9 @@ export const uuid = (value: unknown): value is string =>
 
 /* The turn that every Stop ends: the one that runs now. While none runs, it is the one that starts next.
  * A message that waits behind it is not stopped; it has its own Cancel. */
-export function runningOf(turns: Turn[]): Turn | undefined {
-  const open = turns.filter(turn => ['queued', 'admitted', 'canceling'].includes(turn.state as string)
+export function runningOf(turns: Turn[]): (Turn & {run: string}) | undefined {
+  const open = turns.filter((turn): turn is Turn & {run: string} =>
+    ['queued', 'admitted', 'canceling'].includes(turn.state as string)
     && turn.outcome === 'incomplete' && uuid(turn.run));
   return open.filter(turn => turn.state !== 'queued').at(-1) ?? open[0];
 }

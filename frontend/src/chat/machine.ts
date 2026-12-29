@@ -37,7 +37,7 @@ export type SubmissionPhase = 'idle' | 'uploading' | 'admitting';
 
 export type SubmissionState = {
   phase: SubmissionPhase;
-  stopping: boolean;
+  stoppingRuns: ReadonlySet<string>;
   activeRequest: string | null;
   admittingRequests: ReadonlySet<string>;
 };
@@ -83,8 +83,8 @@ export type ChatMachineEvent =
   | {type: 'ADMISSION_START'; request: string}
   | {type: 'ADMISSION_LEFT'}
   | {type: 'ADMISSION_FINISH'; request: string}
-  | {type: 'STOP_RUN_START'}
-  | {type: 'STOP_RUN_END'}
+  | {type: 'STOP_RUN_START'; run: string}
+  | {type: 'STOP_RUN_END'; run: string}
   | {type: 'SHUTDOWN'};
 
 export function createChatMachineState(): ChatMachineState {
@@ -94,7 +94,7 @@ export function createChatMachineState(): ChatMachineState {
     startup: 'idle',
     bot: {status: 'loading', hintBotId: null},
     stream: {phase: 'idle', epoch: 0, failures: 0, reconciling: false, resubscribing: false},
-    submission: {phase: 'idle', stopping: false, activeRequest: null, admittingRequests: new Set()},
+    submission: {phase: 'idle', stoppingRuns: new Set(), activeRequest: null, admittingRequests: new Set()},
     choice: 0,
     followed: 0,
     selectingBot: null,
@@ -330,17 +330,24 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
         },
       };
     }
-    case 'STOP_RUN_START':
+    case 'STOP_RUN_START': {
+      if (state.submission.stoppingRuns.has(event.run)) return state;
+      const next = new Set(state.submission.stoppingRuns);
+      next.add(event.run);
       return {
         ...state,
-        submission: {...state.submission, stopping: true},
+        submission: {...state.submission, stoppingRuns: next},
       };
-    case 'STOP_RUN_END':
-      if (!state.submission.stopping) return state;
+    }
+    case 'STOP_RUN_END': {
+      if (!state.submission.stoppingRuns.has(event.run)) return state;
+      const next = new Set(state.submission.stoppingRuns);
+      next.delete(event.run);
       return {
         ...state,
-        submission: {...state.submission, stopping: false},
+        submission: {...state.submission, stoppingRuns: next},
       };
+    }
     case 'SHUTDOWN': {
       if (state.stopped) return state;
       const epoch = state.epoch + 1;
@@ -350,7 +357,7 @@ export function chatMachineReducer(state: ChatMachineState, event: ChatMachineEv
         epoch,
         startup: state.startup === 'ready' ? 'ready' : 'unavailable',
         stream: {phase: 'stopped', epoch, failures: 0, reconciling: false, resubscribing: false},
-        submission: {phase: 'idle', stopping: false, activeRequest: null, admittingRequests: new Set()},
+        submission: {phase: 'idle', stoppingRuns: new Set(), activeRequest: null, admittingRequests: new Set()},
         selectingBot: null,
       };
     }
@@ -402,3 +409,6 @@ export const isStreamReconciling = (state: ChatMachineState): boolean =>
 
 export const isAdmittingRequest = (state: ChatMachineState, request: unknown): boolean =>
   typeof request === 'string' && state.submission.admittingRequests.has(request);
+
+export const isStoppingRun = (state: ChatMachineState, run: unknown): boolean =>
+  typeof run === 'string' && state.submission.stoppingRuns.has(run);

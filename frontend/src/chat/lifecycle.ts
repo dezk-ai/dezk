@@ -40,7 +40,7 @@ function clearChatOnSignOut(ctx: ChatContext): void {
   ctx.views.routinesView?.update('', null);
   ctx.views.skillsView?.update('', null);
   ctx.ops.renderRail();
-  composer.setAvailability({disabled: true, canCreate: false, running: null});
+  composer.setAvailability({disabled: true, canCreate: false, running: null, runningRun: null});
 }
 
 function signedOut(ctx: ChatContext): void {

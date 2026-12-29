@@ -12,7 +12,7 @@ import {RUN_STOP_EVENT} from '../run-strip';
 import {CONTINUE_TEXT} from '../text';
 import {failed, paused, type ChatTurn} from '../turn';
 import {appendNote, NOTES_OFF, NotesError, notesStartFailure} from '../workspace-notes';
-import {currentBotId, isBotAvailable, isEpochActive} from './machine';
+import {currentBotId, isBotAvailable, isEpochActive, isStoppingRun} from './machine';
 import {roomOpen, uuid, type ChatContext} from './types';
 
 const nextFrame = () => Promise.race([new Promise<void>(resolve => requestAnimationFrame(() => resolve())), sleep(50)]);
@@ -289,7 +289,7 @@ export function registerChatCommands(ctx: ChatContext): void {
     if (!usable() || !turn) {
       throw new CommandRefused('Nothing is running in this conversation.');
     }
-    if (turn.state === 'canceling' || state.machine.submission.stopping) {
+    if (turn.state === 'canceling' || isStoppingRun(state.machine, turn.run)) {
       throw new CommandRefused('The reply is already stopping.');
     }
     document.dispatchEvent(new CustomEvent(RUN_STOP_EVENT));
