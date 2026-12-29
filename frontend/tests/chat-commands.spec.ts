@@ -232,7 +232,7 @@ test('after an absence one line says what happened and what waits, and /recap sa
   const turn = (cursor: number, ago: number, extra: Record<string, unknown>) => ({message: `00000000-0000-4000-8000-00000000000${cursor}`,
     cursor, run: `10000000-0000-4000-8000-00000000000${cursor}`, text: 'Do the work', chunks: [`Answer ${cursor}. ` + 'A line of the answer. '.repeat(60)],
     state: 'completed', outcome: 'completed', actions: [], started_at: now - ago, finished_at: now - ago + 60, ...extra});
-  const turns = [
+  let turns: Record<string, unknown>[] = [
     turn(1, 5 * hour, {origin: 'schedule', routine: 'Before the member left'}),
     turn(2, 4 * hour, {text: 'Porównaj trzy oferty'}),
     turn(3, 3 * hour, {origin: 'schedule', routine: 'Inbox check', silent: true, chunks: ['[SILENT]']}),
@@ -240,44 +240,103 @@ test('after an absence one line says what happened and what waits, and /recap sa
     turn(5, 2.2 * hour, {origin: 'job-report', text: 'Background job finished.'}),
     turn(6, 2 * hour, {origin: 'schedule', routine: 'Morning brief', clarification: [{question: 'Which client?', choices: ['A', 'B'], multi_select: false}]})];
   const job = {stopping: false, outcome: null, detail: null, created: now - 3 * hour, run_seconds: 1800, step: null, usage: null};
-  const jobs = [{...job, id: 'j1', state: 'finished', task: 'Sort the archive\nby year', ended: now - 2.3 * hour},
+  let jobs = [{...job, id: 'j1', state: 'finished', task: 'Sort the archive\nby year', ended: now - 2.3 * hour},
     {...job, id: 'j2', state: 'failed', task: 'Read the feed', ended: now - 2.1 * hour},
     {...job, id: 'j3', state: 'failed', task: 'An old job', ended: now - 4.5 * hour}];
-  const asked: string[] = [];
-  await start(page, {hash: '#conversation=' + conversation, chat: action => {
+  const asked: string[] = [], cancels: unknown[] = [];
+  await start(page, {hash: '#conversation=' + conversation, chat: (action, body) => {
     asked.push(action);
     if (action === 'history_page') return {json: {turns, next_before: null}};
     if (action === 'jobs') return {json: jobs};
+    if (action === 'cancel') { cancels.push(body); return {json: {}}; }
   }});
   const line = page.locator('.chat-recap'), item = (name: string | RegExp) => line.getByRole('button', {name});
-  const parts = ['1 question for you', '1 job failed', '2 routine runs', '1 job finished', 'You asked “Porównaj trzy oferty”: answered'];
-  await expect(line.locator('.chat-recap-item')).toHaveText(parts);
-  await expect(line).toContainText('While you were away');
-  // The line lies over the end of the list, which gets the same room, so it hides no text and moves none.
-  const last = page.locator('article.chat-turn').last(), clear = async () =>
-    (await last.boundingBox())!.y + (await last.boundingBox())!.height <= (await line.boundingBox())!.y;
-  expect(await clear()).toBe(true);
+  const lead = line.locator('.chat-recap-lead'), more = line.getByRole('button', {name: /^\+\d+ more$/});
+  await expect(lead).toHaveText('While you were away');
+  await expect(line).not.toContainText('You asked');
+  await expect(line).not.toContainText('·');
+  await expect(line.locator('.chat-recap-item')).toHaveText(['1 question for you', 'Read the feed failed']);
+  await expect(more).toHaveText('+2 more');
+  await expect(line.locator('svg')).toHaveCount(1);
+  expect(await line.locator('.chat-recap-item').first().evaluate(node => getComputedStyle(node).borderTopWidth)).toBe('0px');
+  // The bar lies over the end of the list, which gets the same room, so it hides no text and moves none.
+  const last = page.locator('article.chat-turn').last(), clear = async () => {
+    const lb = await last.boundingBox(), rb = await line.boundingBox();
+    return !!lb && !!rb && lb.y + lb.height <= rb.y + 1;
+  };
+  await expect.poll(clear).toBe(true);
   const list = (await page.locator('.history-scroll').boundingBox())!.height;
-  await item(/^You asked/).click();
-  await expect(page.locator('article.chat-turn:focus')).toContainText('Porównaj trzy oferty');
+  // Opening +2 more shows the remaining items and checks contrast across all 8 themes.
+  await more.click();
+  await page.mouse.move(0, 0);
+  const popover = line.locator('.chat-recap-popover');
+  await expect(popover.locator('.chat-recap-popover-item')).toHaveText(['2 routine runs', 'Sort the archive finished']);
+  await expect(popover.getByRole('button', {name: 'Sort the archive finished'})).toHaveAttribute('title', 'Sort the archive');
+  const startTheme = await page.evaluate(() => document.documentElement.dataset.theme || '');
+  for (const [theme] of SCHEMES) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const part of ['.chat-recap-lead', '.chat-recap-item.waits', '.chat-recap-more', '.chat-recap-close', '.chat-recap-popover-item.done'])
+      expect(await contrast(line.locator(part).first()), `${theme} ${part}`).toBeGreaterThanOrEqual(4.5);
+  }
+  await page.evaluate(value => { if (value) document.documentElement.dataset.theme = value; else delete document.documentElement.dataset.theme; }, startTheme);
+  // Escape closes the popover first without dismissing the bar.
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(line).toBeVisible();
+  // Heading stays visible and unclipped on 1280px with the Computer panel open and on a 375x667 phone.
+  const checkFits = async (label: string, maxRight: number, stacked: boolean) => {
+    await expect(lead, `${label} lead`).toBeVisible();
+    const rb = (await line.boundingBox())!, lb = (await lead.boundingBox())!;
+    expect(lb.width, `${label} lead width`).toBeGreaterThan(80);
+    expect(lb.height, `${label} lead height`).toBeGreaterThan(10);
+    expect(rb.x, `${label} left`).toBeGreaterThanOrEqual(0);
+    expect(rb.x + rb.width, `${label} right`).toBeLessThanOrEqual(maxRight + 1);
+    expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `${label} no overflow`).toBe(true);
+    if (stacked) {
+      const ib = (await line.locator('.chat-recap-items').boundingBox())!;
+      expect(ib.y, `${label} stacked below heading`).toBeGreaterThanOrEqual(lb.y + lb.height - 2);
+    }
+  };
+  await typeAndSend(page, '/computer');
+  await expect(page.locator('#computer')).toBeVisible();
+  await checkFits('1280px split', 1280, true);
+  await page.locator('#collapse-panel').click();
+  await expect(page.locator('#computer')).toBeHidden();
+  await page.setViewportSize({width: 375, height: 667});
+  await checkFits('375x667 phone', 375, true);
+  await more.click();
+  const pb = (await popover.boundingBox())!;
+  expect(pb.x).toBeGreaterThanOrEqual(0);
+  expect(pb.x + pb.width).toBeLessThanOrEqual(376);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width: 1280, height: 720});
+  // Opening all waiting items auto-dismisses the bar.
   await item('1 question for you').click();
   await expect(page.locator('article.chat-turn:focus .clarify-card')).toBeInViewport();
-  await expect(item('1 job finished')).toHaveAttribute('title', 'Sort the archive');
-  await item('1 job failed').click();
+  await expect(line).toBeVisible();
+  await item('Read the feed failed').click();
   await expect(page.locator('#chat-job-list')).toContainText('Read the feed');
-  await page.keyboard.press('Escape');
-  await line.getByRole('button', {name: 'Dismiss'}).click();
   await expect(line).toHaveCount(0);
   expect((await page.locator('.history-scroll').boundingBox())!.height).toBe(list);
-  // The member was here a moment ago, so a reload shows no line. The command gives it, with no message and no model call.
+  await page.keyboard.press('Escape');
+  // The member was here a moment ago, so a reload shows no line. /recap shows a single named routine run,
+  // and Escape dismisses the bar without stopping a running reply.
+  turns = [
+    turn(2, 4 * hour, {text: 'Check status'}),
+    turn(4, 2.5 * hour, {origin: 'schedule', routine: 'Daily briefing'}),
+    turn(7, 0.05 * hour, {origin: 'schedule', routine: 'Live check', state: 'admitted', outcome: 'incomplete', chunks: [], finished_at: null})];
+  jobs = [];
   await page.reload();
   await expect(page.locator('#chat-text')).toBeEnabled();
-  await expect(page.locator('article.chat-turn').last()).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Stop', exact: true})).toBeVisible();
   await expect(line).toHaveCount(0);
   await typeAndSend(page, '/recap');
-  await expect(line).toContainText('Since your last message');
-  await expect(line.locator('.chat-recap-item')).toHaveText(parts);
-  await expect.poll(clear).toBe(true);
+  await expect(lead).toHaveText('Since your last message');
+  await expect(line.locator('.chat-recap-item')).toHaveText(['Daily briefing ran']);
+  await page.locator('.history-scroll').focus();
+  await page.keyboard.press('Escape');
+  await expect(line).toHaveCount(0);
+  expect(cancels).toEqual([]);
   expect(asked.filter(action => ['submit', 'create', 'learn'].includes(action))).toEqual([]);
 });
 
@@ -546,7 +605,7 @@ test('command outcomes and inline confirmation buttons are readable and look lik
   await typeAndSend(page, '/remember shared one more fact');
   for (const [theme] of SCHEMES) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-    for (const part of ['.chat-recap-lead', '.chat-recap-item.asked', '.chat-recap-close'])
+    for (const part of ['.chat-recap-lead', '.chat-recap-close'])
       expect(await contrast(recap.locator(part)), `${theme} ${part}`).toBeGreaterThanOrEqual(4.5);
     expect(await contrast(page.locator('.chat-command-notice.refused')), `${theme} refusal line`).toBeGreaterThanOrEqual(4.5);
   }

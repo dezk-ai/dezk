@@ -120,8 +120,8 @@ function timeDivider(rows: Row[], index: number): {text: string; iso: string} | 
   return {text: `${dayLabel(at * 1000)} · ${timeOfDay(at * 1000)}`, iso: new Date(at * 1000).toISOString()};
 }
 
-// The height of the "Where was I" pill bar and the space around it (appearance.css).
-const RECAP_ROOM = 60;
+// Default height of the "Where was I" bar and the space around it (appearance.css).
+const RECAP_ROOM = 56;
 
 type ApprovalsHandle = ReturnType<typeof useApprovals>;
 type Reveal = (message: string) => boolean;
@@ -192,8 +192,25 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
   const recap = useMemo(() => moment === null && recapState.visit?.conversation === live.conversation
     ? recapOf(live.turns, live.hasOlder, recapState, approvals.waiting) : null,
     [moment, live.conversation, live.turns, live.hasOlder, recapState, approvals.waiting]);
+  const [recapRoom, setRecapRoom] = useState(RECAP_ROOM);
+  const recapEl = useRef<HTMLDivElement | null>(null);
+  const recapActive = !!recap;
+  const recapKey = recapState.visit ? `${recapState.visit.conversation}:${recapState.visit.until}:${recapState.visit.asked}` : '';
+  useLayoutEffect(() => {
+    const el = recapEl.current;
+    if (!recapActive || !el) return;
+    const measure = () => {
+      const next = Math.ceil(el.getBoundingClientRect().height) + 16;
+      setRecapRoom(prev => prev === next ? prev : next);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [recapActive]);
   const virtual = useVirtualizer({count: rows.length, getScrollElement: () => scroll.current,
-    estimateSize, getItemKey: key, overscan: 4, paddingStart: START, paddingEnd: recap ? RECAP_ROOM : 0,
+    estimateSize, getItemKey: key, overscan: 4, paddingStart: START, paddingEnd: recap ? recapRoom : 0,
     initialRect, initialOffset, measureElement,
     anchorTo: 'end', followOnAppend: true, scrollEndThreshold: 64,
     observeElementRect: observeChatRect,
@@ -256,7 +273,7 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
       else if (followingRef.current) virtual.scrollToEnd();
     }
     shown.current = newest;
-  }, [lined, asked, newest, virtual]);
+  }, [lined, asked, newest, recapRoom, virtual]);
   function openRecapItem(to: RecapItem['to'], opener: HTMLElement) {
     if (to === 'routines') {
       window.dispatchEvent(new CustomEvent('platform:bot-edit', {detail: {section: 'routines', opener}}));
@@ -305,8 +322,8 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
         </div>; })}
       </div>
     </div>
-    {recap && <RecapLine recap={recap} open={openRecapItem} onClose={() => scroll.current?.focus({preventScroll: true})}/>}
-    {!following && state.turns.length > 0 && <JumpToLatestButton style={recap ? {bottom: RECAP_ROOM + 6} : undefined} onClick={() => virtual.scrollToEnd()}/>}
+    {recap && <RecapLine key={recapKey} recap={recap} barRef={recapEl} open={openRecapItem} onClose={() => scroll.current?.focus({preventScroll: true})}/>}
+    {!following && state.turns.length > 0 && <JumpToLatestButton style={recap ? {bottom: recapRoom + 6} : undefined} onClick={() => virtual.scrollToEnd()}/>}
   </>;
 }
 

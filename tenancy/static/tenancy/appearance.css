@@ -3039,87 +3039,106 @@ button.history-latest:hover { background: var(--surface-hover) !important; color
 button.history-latest:active { transform: translateX(-50%) scale(0.94); }
 /* Anchors the Jump to latest button over the end of the room thread without taking layout height. */
 .room-latest { position: relative; flex: none; height: 0; z-index: 2; }
-/* The "Where was I" pill bar (recap-line.tsx). It floats over the end of the list and keeps one height, so it moves nothing. */
+/* The "Where was I" bar (recap-line.tsx). Quiet flat surface with no inner borders, dots, or decorative icons. */
 .chat-recap {
   position: absolute; bottom: 8px; left: 12px; right: 12px; z-index: 3; box-sizing: border-box;
-  min-height: 40px; max-width: 900px; margin-inline: auto; padding: 5px 8px 5px 12px;
-  display: flex; align-items: center; gap: 8px;
-  border: 1px solid var(--line); border-radius: 12px;
+  min-height: 36px; max-width: 900px; margin-inline: auto; padding: 6px 8px 6px 12px;
+  display: flex; align-items: center; gap: 10px;
+  border: 1px solid var(--line); border-radius: 10px;
   background: var(--panel); color: var(--text);
-  box-shadow: 0 6px 20px var(--appearance-shadow, #0004);
-  font-size: 0.8125rem; line-height: 1.3;
+  box-shadow: 0 4px 16px var(--appearance-shadow, #0003);
+  font-size: 0.8125rem; line-height: 1.35;
   container-type: inline-size;
-  animation: promptbar-pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  animation: promptbar-pop-in 160ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
-.history-scroll:has(~ .chat-recap) .chat-turn { scroll-margin-block: 56px 68px; }
-.chat-recap-items {
-  flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px;
-  overflow-x: auto; scrollbar-width: none; padding-inline-end: 12px;
-  mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
+.history-scroll:has(~ .chat-recap) .chat-turn { scroll-margin-block: 56px 96px; }
+.chat-recap-body {
+  flex: 1 1 0; min-width: 0;
+  display: flex; align-items: center; gap: 12px;
 }
-.chat-recap-items::-webkit-scrollbar { display: none; }
 .chat-recap-lead {
-  flex: none; display: inline-flex; align-items: center; gap: 6px; padding-inline-end: 4px;
-  white-space: nowrap; font-size: 0.75rem; font-weight: 500; color: var(--muted);
+  flex: none; white-space: nowrap;
+  font-size: 0.75rem; font-weight: 500; color: var(--muted);
 }
-.chat-recap-icon { flex: none; opacity: 0.85; }
-.chat-recap button.chat-recap-item {
-  display: inline-flex; align-items: center; gap: 6px; flex: none;
-  height: 26px; min-height: 26px; padding: 3px 10px;
-  border-radius: 999px !important; font-size: 0.75rem; line-height: 1.2; white-space: nowrap;
+.chat-recap-items {
+  flex: 1 1 0; min-width: 0;
+  display: flex; align-items: center; flex-wrap: nowrap; gap: 10px;
+}
+.chat-recap button.chat-recap-item,
+.chat-recap button.chat-recap-more {
+  display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0;
+  min-height: 24px; padding: 2px 6px; margin-inline: -6px;
+  border: 0; border-radius: 6px; background: transparent; box-shadow: none;
+  font-size: 0.8125rem; line-height: 1.3; white-space: nowrap;
   cursor: pointer; filter: none;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition: background-color 140ms ease;
 }
 .chat-recap-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-recap button.chat-recap-item.waits {
-  background: var(--appearance-warning-tint);
-  border: 1px solid color-mix(in srgb, var(--stale) 40%, var(--line));
-  color: var(--text); font-weight: 600;
-}
-.chat-recap button.chat-recap-item.waits::before {
-  content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--stale);
+  color: var(--stale); font-weight: 600;
 }
 .chat-recap button.chat-recap-item.waits:hover {
-  background: color-mix(in srgb, var(--stale) 14%, var(--appearance-warning-tint));
-  border-color: color-mix(in srgb, var(--stale) 60%, var(--line));
-  color: var(--text); filter: none;
+  background: var(--surface-hover); color: var(--stale); filter: none;
 }
 .chat-recap button.chat-recap-item.done {
-  background: var(--surface); border: 1px solid var(--line); color: var(--text); font-weight: 500;
+  color: var(--text); font-weight: 500;
 }
 .chat-recap button.chat-recap-item.done:hover {
   background: var(--surface-hover); color: var(--text); filter: none;
 }
-/* The member's own words take the space that is left. */
-.chat-recap button.chat-recap-item.asked {
-  flex: 0 1 auto; min-width: 8em;
-  background: transparent; border: 1px solid var(--line-soft); color: var(--muted); font-weight: 400;
+.chat-recap button.chat-recap-more {
+  flex: none; color: var(--muted); font-weight: 500;
 }
-.chat-recap button.chat-recap-item.asked:hover {
-  background: var(--surface-hover); border-color: var(--line); color: var(--text); filter: none;
+.chat-recap button.chat-recap-more:hover,
+.chat-recap button.chat-recap-more[aria-expanded="true"] {
+  background: var(--surface-hover); color: var(--text); filter: none;
 }
+.chat-recap button.chat-recap-more[aria-expanded="true"] { transition: none; }
+.chat-recap-popover {
+  position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 4; box-sizing: border-box;
+  min-width: min(220px, 100%); max-width: min(320px, 100%); padding: 4px;
+  display: flex; flex-direction: column; gap: 2px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel); color: var(--text);
+  box-shadow: 0 8px 24px var(--appearance-shadow, #0004);
+}
+.chat-recap button.chat-recap-popover-item {
+  display: flex; align-items: center; width: 100%; min-width: 0;
+  min-height: 30px; padding: 5px 8px;
+  border: 0; border-radius: 6px; background: transparent; box-shadow: none;
+  font-size: 0.8125rem; line-height: 1.3; text-align: left;
+  cursor: pointer; filter: none;
+  transition: background-color 140ms ease;
+}
+.chat-recap button.chat-recap-popover-item.waits { color: var(--stale); font-weight: 600; }
+.chat-recap button.chat-recap-popover-item.done { color: var(--text); font-weight: 500; }
+.chat-recap button.chat-recap-popover-item:hover { background: var(--surface-hover); filter: none; }
 .chat-recap button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .chat-recap button.chat-recap-close {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px; min-width: 26px; min-height: 26px; padding: 0;
-  border: 0; border-radius: 999px !important; background: transparent; color: var(--muted);
+  width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted);
   cursor: pointer; filter: none;
   transition: background-color 140ms ease;
 }
 .chat-recap button.chat-recap-close:hover { background: var(--surface-hover); color: var(--text); filter: none; }
 @media (prefers-reduced-motion: reduce) {
   .chat-recap { animation: none; }
-  .chat-recap button.chat-recap-item, .chat-recap button.chat-recap-close { transition: none; }
+  .chat-recap button.chat-recap-item,
+  .chat-recap button.chat-recap-more,
+  .chat-recap button.chat-recap-popover-item,
+  .chat-recap button.chat-recap-close { transition: none; }
 }
 @container (max-width: 640px) {
-  .chat-recap-lead:not(.alone) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-}
-@container (max-width: 480px) {
-  .chat-recap button.chat-recap-item.asked { flex: none; max-width: 20em; }
+  .chat-recap-body { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .chat-recap-items { flex: 0 0 auto; flex-wrap: wrap; width: 100%; gap: 2px 12px; }
+  .chat-recap button.chat-recap-item { max-width: 100%; }
+  .chat-recap button.chat-recap-close { align-self: flex-start; margin-top: -3px; }
 }
 @media (max-width: 700px) {
-  .chat-recap { left: 8px; right: 8px; min-height: 44px; padding: 5px 6px 5px 10px; }
-  .chat-recap button.chat-recap-close { width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
+  .chat-recap { left: 8px; right: 8px; padding: 6px 6px 6px 10px; }
+  .chat-recap button.chat-recap-close { width: 28px; height: 28px; min-width: 28px; min-height: 28px; }
+  .chat-recap button.chat-recap-popover-item { min-height: 36px; }
 }
 /* Radial context meter (beui.dev/components/agents/context-meter) */
 button.status-pill.context-meter {
