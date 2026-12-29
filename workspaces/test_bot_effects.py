@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from .bot_effects import CALL_NOTE_ENDING, BotEffectsService
 from .content_delivery import RECORD_OPERATIONS, TURN_CLOSE_MARGIN, TURN_WRITE_BUDGET, ContentDeliveryBroker, turn_request
-from . import agent_goals, conversations
+from . import agent_goals, conversations, denials
 from .conversations import ConversationStore
 from .node_bot_runtime import NodeBotRun, NodeEffectAuthority, NodeEffectConsumer, NodeModelSession
 from .conversations import identifier
@@ -1985,8 +1985,40 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
                 self.assertEqual(reports()[last], None if case == 'stopped' else 'pending')
                 self.content_rows('DELETE FROM agent_jobs WHERE goal=?', (goal,))
                 self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
-        # The member decides on the page: start, resume with new totals under a new authority, and clear.
         seen = lambda: self.user('goal', conversation=conversation)
+        # Amendment of 2026-12-28: a run that the model provider refused for a time is no run without progress and uses
+        # up no run, but its cost counts. The goal waits longer after each one, and then for a day at most. A refusal
+        # that does not pass blocks the goal at once.
+        goal, waits = confirmed('refused', runs=1), []
+        refused = run_ends(goal, None, 'failed', outcome='provider-rate-limit')
+        row = goal_row(goal)
+        self.assertEqual((seen()['waits_until'], seen()['running'], seen()['runs'], reports()[refused]),
+                         (row['next_run'], False, 0, None))
+        clock[0] = row['next_run'] + 1
+        self.assertNotEqual(run_ends(goal, 'progress'), refused)
+        self.assertEqual([goal_row(goal)[name] for name in ('state', 'reason', 'runs', 'idle', 'spent_micros', 'waiting_since')],
+                         ['limited', 'run-limit', 1, 0, 20, None])
+        self.assertIsNone(seen()['waits_until'])
+        self.content_rows('DELETE FROM agent_jobs WHERE goal=?', (goal,))
+        self.content_rows('DELETE FROM agent_goals WHERE id=?', (goal,))
+        job = {'cost_micros': 10, 'state': 'expired', 'goal_result': None, 'limits': {}, 'ended': row['waiting_since']}
+        with patch.object(agent_goals, 'random', return_value=1.0):
+            for code in (*denials.PROVIDER_WAIT_CODES, 'provider-rate-limit'):
+                row = {**row, 'runs': row['runs'] + 1, **agent_goals.after_run({**row, 'runs': row['runs'] + 1}, {**job, 'outcome': code})}
+                waits.append(row['next_run'] - job['ended'])
+                job['ended'] = row['next_run']
+        self.assertEqual((waits, row['state'], row['idle'], row['runs']), ([300, 300, 600, 1200, 2400], 'active', 0, 0))
+        for code, waited, cost, end in (
+                ('provider-rate-limit', 86400, 10, ('blocked', 'provider-unavailable')),
+                ('provider-rate-limit', 60, 5_000_000, ('limited', 'budget')),
+                *((code, 60, 10, ('blocked', 'provider-refused')) for code in (
+                    'provider-billing', 'provider-authentication', 'provider-request-refused')),
+                ('model-turn-failed', 60, 10, ('limited', 'run-limit'))):
+            after = agent_goals.after_run({**row, 'runs': 1}, {
+                **job, 'outcome': code, 'cost_micros': cost, 'ended': row['waiting_since'] + waited})
+            other = code == 'model-turn-failed'  # The host's own failure counts as before.
+            self.assertEqual((after['state'], after['reason'], after['idle'], after['runs']), (*end, int(other), int(other)))
+        # The member decides on the page: start, resume with new totals under a new authority, and clear.
         decide = lambda decision, **values: self.user('goal_decide', conversation=conversation, **{
             'goal': goal, 'decision': decision, **values})['changed']
         standing = lambda: {item['id'] for item in service.handle({'action': 'schedule.standing'}, 200)}
@@ -3757,12 +3789,14 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
 
     def test_an_earlier_request_with_no_answer_is_closed_for_the_model(self):
         # Iteration 798: a canceled "write a story" was carried out by the next turn.
-        from .bot_effects import CANCELED_REQUEST, UNANSWERED_REQUEST
+        # ADR 0316 amendment of 2026-12-28: a turn waiting for its AI provider is described as still waiting to continue.
+        from .bot_effects import CANCELED_REQUEST, UNANSWERED_REQUEST, WAITING_REQUEST
         real_history, real_records = ConversationStore.history, ConversationStore.agent_records
-        canceled, failed = str(uuid4()), str(uuid4())
+        canceled, failed, waiting = str(uuid4()), str(uuid4()), str(uuid4())
 
         def with_earlier(store, *args, **kwargs):
             return [{'message': failed, 'text': 'Set up a routine', 'chunks': [], 'outcome': 'failed'},
+                    {'message': waiting, 'text': 'Check the morning report', 'chunks': [], 'outcome': 'incomplete'},
                     {'message': canceled, 'text': 'Write a 400-word story about a heron.', 'chunks': [],
                      'outcome': 'canceled'}] + real_history(store, *args, **kwargs)
 
@@ -3774,16 +3808,34 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
             return real_records(store, subject, conversation, message)
 
         grant = self.model.authorize(self.model)
+        content = self.services['content'].content
+        self.services['content'].handle({
+            'action': 'run.paused', 'owner': self.owner, 'conversation': grant['conversation'],
+            'run': str(uuid4()), 'message': waiting, 'session_digest': self.cookie_digest,
+            'until': time.time() - 1}, 300)
+        self.assertFalse(content.turn_waiting(self.owner, grant['conversation'], waiting))
+        self.services['content'].handle({
+            'action': 'run.paused', 'owner': self.owner, 'conversation': grant['conversation'],
+            'run': str(uuid4()), 'message': waiting, 'session_digest': self.cookie_digest,
+            'until': time.time() + 300}, 300)
+        self.assertTrue(content.turn_waiting(self.owner, grant['conversation'], waiting))
         with patch.object(ConversationStore, 'history', with_earlier), \
                 patch.object(ConversationStore, 'agent_records', records):
             context = self.model.context(grant)
+        content.clear_waiting(waiting)
+        self.assertFalse(content.turn_waiting(self.owner, grant['conversation'], waiting))
         messages = context['messages']
-        self.assertEqual(messages[:4], [
+        self.assertEqual(messages[:6], [
             {'role': 'user', 'content': 'Set up a routine'},
             {'role': 'assistant', 'content': UNANSWERED_REQUEST},
+            {'role': 'user', 'content': 'Check the morning report'},
+            {'role': 'assistant', 'content': WAITING_REQUEST},
             {'role': 'user', 'content': 'Write a 400-word story about a heron.'},
             {'role': 'assistant', 'content': CANCELED_REQUEST + '\n\n[Host note: the earlier turn on this message '
              'recorded these tool calls: terminal x1. ' + CALL_NOTE_ENDING + ']'}])
+        self.assertIn('still waiting to continue', WAITING_REQUEST)
+        self.assertNotIn('stopped', WAITING_REQUEST)
+        self.assertNotIn('ended without an answer', WAITING_REQUEST)
         # Roles alternate, so no earlier request reads as still waiting.
         self.assertTrue(all(a['role'] != b['role'] for a, b in zip(messages, messages[1:], strict=False)))
         self.assertEqual(messages[-1], {'role': 'user', 'content': 'First question'})
@@ -5882,6 +5934,72 @@ class SeveralBotsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         content.activity_signal(colleague, theirs, run, finished=True)
         clock[0] += 1
         self.assertNotIn('lost', [bot['state'] for bot in self.user('activity_state')['bots']])
+        # ADR 0316 amendment of 2026-12-28: run.paused ends the paused attempt's live run entry so Activity
+        # never shows it as lost during or after attempt 2; run.failed writes the failed ending with its code.
+        mine_conv = self.user('create')
+        mine_msg = self.user('submit', conversation=mine_conv, request=str(uuid4()), text='Mine')
+        paused_run, attempt_two = str(uuid4()), str(uuid4())
+        colleague_digest = hashlib.sha256(cookie.encode()).hexdigest()
+        content.activity_signal(self.owner, mine_conv, paused_run, tool='terminal')
+        self.assertEqual(self.services['content'].handle({
+            'action': 'run.paused', 'owner': self.owner, 'conversation': mine_conv,
+            'run': paused_run, 'message': mine_msg, 'session_digest': '0' * 64,
+            'until': clock[0] + 600}, 300), {'ok': False})
+        with self.assertRaisesRegex(ProviderDenied, 'Run owner conflicts'):
+            self.services['content'].handle({
+                'action': 'run.paused', 'owner': self.owner, 'conversation': mine_conv,
+                'run': paused_run, 'message': mine_msg, 'session_digest': colleague_digest,
+                'until': clock[0] + 600}, 300)
+        self.assertFalse(content.turn_waiting(self.owner, mine_conv, mine_msg))
+        self.assertEqual([item['run'] for item in content.live_runs.snapshot(self.owner['tenant'])], [paused_run])
+        self.assertEqual(self.services['content'].handle({
+            'action': 'run.paused', 'owner': self.owner, 'conversation': mine_conv,
+            'run': paused_run, 'message': mine_msg, 'session_digest': self.cookie_digest,
+            'until': clock[0] + 600}, 300), {'ok': True})
+        self.assertTrue(content.turn_waiting(self.owner, mine_conv, mine_msg))
+        self.assertEqual([item['run'] for item in content.live_runs.snapshot(self.owner['tenant'])], [])
+        content.activity_signal(self.owner, mine_conv, attempt_two, tool='terminal')
+        clock[0] += state['lost_after_seconds'] + 1
+        self.assertEqual([item['run'] for item in content.live_runs.snapshot(self.owner['tenant'])], [attempt_two])
+        self.assertEqual(self.services['content'].handle({
+            'action': 'run.failed', 'owner': self.owner, 'conversation': mine_conv,
+            'run': attempt_two, 'message': mine_msg, 'session_digest': '0' * 64,
+            'failure': 'provider-rate-limit'}, 300), {'finished': False})
+        with self.assertRaisesRegex(ProviderDenied, 'Run owner conflicts'):
+            self.services['content'].handle({
+                'action': 'run.failed', 'owner': self.owner, 'conversation': mine_conv,
+                'run': attempt_two, 'message': mine_msg, 'session_digest': colleague_digest,
+                'failure': 'provider-rate-limit'}, 300)
+        self.assertTrue(content.turn_waiting(self.owner, mine_conv, mine_msg))
+        self.assertEqual([item['run'] for item in content.live_runs.snapshot(self.owner['tenant'])], [attempt_two])
+        seen_ops = []
+        real_access = content.access
+        def tracking_access(digest):
+            found = real_access(digest)
+            if found is None:
+                return None
+            payload, inner = found
+            class Wrap:
+                def authorize(self, tenant, subject, op, conv, msg=None):
+                    seen_ops.append((op, conv, msg))
+                    return inner.authorize(tenant, subject, op, conv, msg)
+                def resolve_key(self, tenant, subject):
+                    return inner.resolve_key(tenant, subject)
+            return payload, Wrap()
+        with patch.object(content, 'access', tracking_access):
+            self.assertEqual(self.services['content'].handle({
+                'action': 'run.failed', 'owner': self.owner, 'conversation': mine_conv,
+                'run': attempt_two, 'message': mine_msg, 'session_digest': self.cookie_digest,
+                'failure': 'provider-rate-limit'}, 300), {'finished': True})
+        self.assertIn(('submit', mine_conv, mine_msg), seen_ops)
+        self.assertFalse(content.turn_waiting(self.owner, mine_conv, mine_msg))
+        self.assertEqual(self.services['content'].handle({
+            'action': 'run.failed', 'owner': self.owner, 'conversation': mine_conv,
+            'run': attempt_two, 'message': mine_msg, 'session_digest': self.cookie_digest,
+            'failure': 'provider-rate-limit'}, 300), {'finished': False})
+        mine_state = next(bot for bot in self.user('activity_state')['bots'] if bot['owner'] == self.owner['subject'])
+        self.assertEqual(mine_state['state'], 'failed')
+        self.assertIn('message', mine_state['runs'][-1])
         # A failed run is acknowledged for every viewer; the bot stays failed.
         store = self.current_conversations(colleague['tenant'], authorize=lambda *args: False, resolve_key=lambda *args: None)
         try:

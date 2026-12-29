@@ -2589,8 +2589,11 @@ class ModelLedger:
 
     def finish_round(self, grant, request, outcome, usage=None, charged=None, *,
                      no_effect=False, observed_calls=(), content_receipt_values=(),
-                     observation_start, observation_end, terminal_diagnostic=None, call_observations=()):
-        """Record one v2 round outcome and advance or terminate its turn."""
+                     observation_start, observation_end, terminal_diagnostic=None, call_observations=(), wait=False):
+        """Record one v2 round outcome and advance or terminate its turn.
+
+        ADR 0316 amendment of 2026-12-28: with ``wait``, a round that the model provider refused does not end its turn.
+        The turn expects the next round, which a later attempt asks for (``resume_turn``)."""
         if outcome not in ('completed', 'tool_results_required', 'continuation_required', 'failed', 'canceled',
                            'unknown', 'denied') or type(no_effect) is not bool:
             raise ProviderDenied('Invalid model round outcome.')
@@ -2600,6 +2603,8 @@ class ModelLedger:
                 or (outcome != 'failed' and not (outcome == 'continuation_required'
                                                  and terminal_diagnostic in CONTINUATION_CODES))):
             raise ProviderDenied('Invalid model terminal diagnostic.')
+        if wait and (outcome not in ('failed', 'unknown', 'denied') or observed_calls or content_receipt_values):
+            raise ProviderDenied('Invalid model provider wait.')
         usage = closed_usage(usage)
         round_number, request_id, request_digest = self.round_request(request)
         observed = canonical_observed_calls(observed_calls, round_number)
@@ -2684,7 +2689,9 @@ class ModelLedger:
                 self.call_observer.record_in_transaction(grant, row['audit_event'], call_observations)
             elif call_observations:
                 raise ProviderDenied('Invalid model performance source transaction.')
-            if outcome in ('tool_results_required', 'continuation_required') and round_number < limit:
+            if wait and round_number >= limit:
+                raise ProviderDenied('Invalid model provider wait.')
+            if wait or outcome in ('tool_results_required', 'continuation_required') and round_number < limit:
                 next_round, turn_state = round_number + 1, 'active'
             elif outcome == 'tool_results_required':
                 next_round, turn_state = round_number + 1, 'round_limit'

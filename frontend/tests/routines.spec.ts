@@ -452,6 +452,7 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
   let goal: Record<string, unknown> | null = null;
   const decisions: Record<string, unknown>[] = [];
   let jobModel = 'free';
+  let turnState: Record<string, unknown> = {};
   await page.route('https://chat.test/account/model/api/**', route => route.fulfill({json: {bot, current: 'paid', default: 'paid', choice: '',
     choice_dropped: false, job_choice: jobModel, choices: [{key: 'paid', label: 'Ours', rates: {input: 2_000_000, output: 10_000_000}},
       {key: 'free', label: 'Theirs', rates: null}]}}));
@@ -464,7 +465,7 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
     if (action === 'conversation_bot') result = {bot, name: 'Assistant'};
     // The resume token lets a conversation that opens again show its cached turns and routines.
     if (action === 'history_page') return route.fulfill({headers: {'X-Chat-Resume': 'resume-' + body.conversation},
-      json: {turns: [body.conversation === a ? turn(1) : {...turn(2), actions: [{type: 'tool_result', name: 'goal', sequence: 1,
+      json: {turns: [body.conversation === a ? turn(1) : {...turn(2), ...turnState, actions: [{type: 'tool_result', name: 'goal', sequence: 1,
         text: JSON.stringify({status: 'proposed', goal: goalId, note: 'n'})}]}], next_before: null}});
     if (action === 'stream_page') return route.fulfill({status: 503});
     if (action === 'schedules') {
@@ -489,6 +490,7 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
   return {a, b, list: page.locator('#chat-job-list'),
     setCurrent: (id: string) => { current = id; },
     setJobs: (next: unknown[]) => { jobs = next; },
+    setTurn: (next: Record<string, unknown>) => { turnState = next; },
     setRefuseJobs: (value: boolean) => { refuseJobs = value; },
     getJobReads: () => jobReads,
     getStops: () => stops,
@@ -518,8 +520,16 @@ test('background jobs show running progress, stop confirmation, and pause pollin
   const ctx = await setupRoutinesAndJobs(page);
   const {a, b, list, job} = ctx;
   ctx.releaseOld();
+  // ADR 0316 amendment of 2026-12-28: a routine's turn, a job and a goal that wait for their model provider say until when.
+  const until = Date.now() / 1000 + 300, at = await page.evaluate(value => new Intl.DateTimeFormat(undefined,
+    {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}).format(value), until * 1000);
+  const waits = `Waiting for the AI provider, tries again at ${at}`;
+  ctx.setTurn({state: 'queued', outcome: 'incomplete', answer: '', waiting: 'provider', waits_until: until});
   ctx.setCurrent(b);
   await page.evaluate(id => {location.hash = 'conversation=' + id;}, b);
+  await expect(page.locator('.chat-turn-status').last()).toHaveText(waits + '.');
+  await expect(page.locator('#stop-chat')).toHaveClass(/is-waiting/);
+  await expect(page.locator('#stop-chat')).not.toHaveCSS('background-color', 'rgb(220, 38, 38)');
   await expect(list.locator('summary')).toHaveText('Background job');
   await expect(list).toContainText('Failed');
   await expect(list).toContainText('It reached its limit.');
@@ -537,6 +547,9 @@ test('background jobs show running progress, stop confirmation, and pause pollin
   ctx.setJobs([{...job, usage: {models: ['Ours'], estimated_micro_usd: null, unpriced: true}}]);
   await page.clock.fastForward(5000);
   await expect(list.locator('.routine-line').first()).toHaveText('Ours · cost not metered');
+  ctx.setJobs([{...job, state: 'resume_pending', waits_until: until}]);
+  await page.clock.fastForward(5000);
+  await expect(list.locator('.routine-when')).toHaveText(new RegExp(`^${waits} · 2 min \\d+ s of 30 min$`));
   await list.getByRole('button', {name: 'Stop background job: Sort the archive <img src=x>'}).click();
   await page.getByRole('button', {name: 'Keep running'}).click();
   expect(ctx.getStops()).toEqual([]);
@@ -644,6 +657,19 @@ test('proposed goals require approval, check budget warnings, and resume or clea
   await expect(panel).toContainText('1 of 10 runs · up to $5.00');
   await expect(panel).not.toContainText('has no price');
   await expect(panel.getByRole('button', {name: /^Resume/})).toHaveCount(0);
+  // The run itself waits for the model provider, then the goal waits between its runs, and after a day it is blocked.
+  const waits_until = Date.now() / 1000 + 600;
+  for (const [change, text] of [[{waits_until}, /Waiting for the AI provider, tries again at \d\d:\d\d/],
+    [{waits_until, running: false, runs: 0, next_run: waits_until}, /Waiting for the AI provider, tries again at \d\d:\d\d/],
+    [{state: 'blocked', reason: 'provider-unavailable', running: false}, 'Blocked: the AI provider refused its runs for a day'],
+    [{state: 'blocked', reason: 'provider-refused', running: false}, 'Blocked: the AI provider refused its request']] as const) {
+    ctx.setGoal({...goal, state: 'active', runs: 1, running: true, ...change});
+    await again();
+    await expect(panel).toContainText(text);
+    await expect(card).toContainText(text);
+    await expect(panel.getByRole('button', {name: /^Clear goal:/})).toBeVisible();
+  }
+  ctx.setGoal({...goal, state: 'active', runs: 1, running: true});
   goal = {...ctx.getGoal()!, state: 'limited', reason: 'run-limit', runs: 10, running: false, spent_micros: 1_250_000, last: 'Moved 9.'};
   ctx.setGoal(goal);
   await again();

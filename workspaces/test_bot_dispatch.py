@@ -416,6 +416,20 @@ class BotDispatchTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             'SELECT resume FROM controller_execution.turns WHERE store=%s AND id=%s',
             (self.controller_store, message)).fetchone()[0], '{"attempt":3,"reason":"host-restart","since":1010.0}')
         self.assertIsNone(queue.failure(self.owner, message))
+        # Amendment of 2026-12-28: a routine's turn whose model provider refused for a time waits in the queue. When it
+        # cannot wait, it ends with the provider's code, not as interrupted.
+        self.now -= 30  # The login is current again.
+        for later, end in ((1200, None), (1500, {'code': 'provider-rate-limit', 'stage': 'provider-response'})):
+            message = str(uuid4())
+            queue.enqueue(self.owner, message, {**self.context, 'message': message}, background=True)
+            claim = dispatcher.dispatch(self.owner, self.cookie_digest)
+            for resume, until in (('provider-rate-limit', None), ('host-restart', self.now), ('provider-billing', self.now)):
+                with self.assertRaises(ProviderDenied):
+                    dispatcher.reconcile(self.owner, resume=resume, until=until)
+            self.assertTrue(dispatcher.reconcile(self.owner, resume='provider-rate-limit', until=self.now + later))
+            self.assertEqual((self.turn_state(message), queue.failure(self.owner, message)),
+                             ('queued' if end is None else 'retired', end))
+            queue.cancel(self.owner, message)
 
     def test_audit_outage_and_expired_source_prevent_launch(self):
         def unavailable(request):

@@ -1,11 +1,13 @@
 """HTTP behavior with explicit fake source/content and host adapters."""
 import asyncio
+import copy
 import hashlib
 import json
 from itertools import product
 import re
 import sqlite3
 import threading
+import time
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -935,6 +937,29 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                 answer = await self.post('jobs', {'conversation': self.conversation})
                 self.assertEqual((answer.status, await answer.json()), (200, [
                     {'id': job, 'usage': expected}, {'id': waiting, 'usage': None}]))
+        # Amendment of 2026-12-28: a job, a goal's run and a turn that wait for their model provider say until when. The
+        # queue knows the time, and a usage read that fails does not take it away.
+        turn, now = str(uuid4()), time.time()
+        with closing(self.allowed_queue()) as queue:
+            queue.retire(self.owner, self.desktop['slot'])
+            queue.enqueue(self.owner, turn, {
+                'conversation': self.conversation, 'message': turn, 'bot_version': str(uuid4()), 'session_digest': 'a' * 64,
+                'permission_revision': 1, 'statement_version': 1}, background=True, job=job)
+            queue.acquire(self.owner, 'bot')
+            self.assertTrue(queue.retire(self.owner, turn, resume=('provider-rate-limit', now, now + 300)))
+        goals = {'goal': {'running': True, 'waits_until': None, 'agent': agent, 'job': job},
+                 'history': [{'message': turn, 'outcome': 'incomplete'}]}
+        self.coordinator.content = lambda request: (listing() if request['action'] == 'jobs'
+                                                    else copy.deepcopy(goals.get(request['action'])) or original_content(request))
+        self.assertEqual(await (await self.post('jobs', {'conversation': self.conversation})).json(), [
+            {'id': job, 'usage': None, 'waits_until': now + 300}, {'id': waiting, 'usage': None}])
+        self.assertEqual(await (await self.post('goal', {'conversation': self.conversation})).json(),
+                         {'running': True, 'waits_until': now + 300})
+        (shown,) = await (await self.post('history', {'conversation': self.conversation})).json()
+        self.assertEqual((shown['state'], shown['waiting'], shown['waits_until']), ('queued', 'provider', now + 300))
+        goals['goal'] = {'running': False, 'waits_until': 5.0, 'agent': agent, 'job': None}
+        self.assertEqual(await (await self.post('goal', {'conversation': self.conversation})).json(),
+                         {'running': False, 'waits_until': 5.0})
 
     async def test_admission_guard_binds_private_chat_to_the_authenticated_owner_and_peer(self):
         calls = []

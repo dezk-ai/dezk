@@ -9,7 +9,10 @@ import math
 import re
 import sys
 
+from .denials import PROVIDER_WAIT_CODES, ProviderTransportTimeout, connection_failure
+
 STREAM_IDLE_TIMEOUT_SECONDS = 180
+_NO_USAGE = {'input_tokens': 0, 'output_tokens': 0}  # Of a request that the provider refused.
 
 
 class _StreamIdleTimeoutError(TimeoutError):
@@ -87,6 +90,7 @@ class _RespondV2Round:
         self.held_turn = self.hold_final = False
         self.connect_retry_used = self.stream_retry_used = self.timeout_retry_used = False
         self.server_retries = 0
+        self.provider_waits = False  # The turn waits for its model provider and does not end here.
         self.last_content_at = self.progress_seen = None
         self._round_start_answer_bytes = 0
         self._round_start_decoded_text_bytes = 0
@@ -1880,11 +1884,34 @@ class _RespondV2Round:
             broker.last_failure = {'type': 'ModelNotAttempted', 'frames': []}
         self.handled_exception = True
         self.outcome, self.charge = 'denied', 0
+        if self.attempted:
+            self._wait_for_provider(exc)
+            broker.keep_goal_cost(self.grant, _NO_USAGE)
         return mb.build_terminal_event(self.request['request'], self.round_number, self.outcome)
 
     def handle_cancelled(self):
         self.terminal_diagnostic = None
         self.outcome = 'canceled' if self.attempted else 'denied'
+
+    def _wait_for_provider(self, exc):
+        """ADR 0316 amendment of 2026-12-28: let the turn wait for its model provider when nobody waits for its answer,
+        the refusal is temporary and nothing of this round was observed. The round ends as it did, the turn stays open,
+        and the host queues its next attempt (``WorkspaceAdmission.provider_wait``)."""
+        mb = _mb()
+        broker = self.broker
+        temporary = mb.retryable_provider_refusal(exc) or isinstance(
+            exc, (ProviderTransportTimeout, mb.ModelNotAttempted, mb.aiohttp.ClientConnectionError))
+        hint = getattr(exc, 'reset_after', None)
+        hint = getattr(exc, 'retry_after', None) if hint is None else hint
+        until = None if hint is None else broker.wall() + hint
+        if (not temporary or broker.last_diagnostic['code'] not in PROVIDER_WAIT_CODES or self.outcome == 'canceled'
+                or self.provider_sequence != -1 or self.terminal or self.observed or self.host_results
+                or self.observation_receipts or self.answered_pending
+                or self.round_number >= self.round_limit
+                or not broker.waits_for_provider(self.prior + self.expected, until)):
+            return False
+        self.provider_waits, broker.provider_wait = True, {'until': until}
+        return True
 
     def _record_exception_failure(self, exc):
         mb = _mb()
@@ -1894,6 +1921,9 @@ class _RespondV2Round:
         # provider output, credentials, or conversation text.
         from .denials import from_exception
         broker.last_diagnostic = from_exception(exc)
+        if isinstance(exc, mb.aiohttp.ClientConnectionError) and self.provider_sequence == -1:
+            from .denials import diagnostic
+            broker.last_diagnostic = diagnostic(connection_failure(exc))
         broker.last_failure = {'type': type(exc).__name__, 'frames': [
             {'function': frame.name, 'line': frame.lineno}
             for frame in mb.traceback.extract_tb(exc.__traceback__)[-8:]]}
@@ -2007,10 +2037,19 @@ class _RespondV2Round:
             # A reconnect keeps the same reason without another model call.
             self.terminal_diagnostic = broker.last_diagnostic['code']
         if self.attempted:
+            never_sent = isinstance(exc, mb.aiohttp.ClientConnectorError)
+            refused = self.provider_sequence == -1 and (
+                self.outcome == 'failed' or never_sent and self.outcome == 'unknown')
+            waits = self._wait_for_provider(exc)
+            if waits and refused:
+                # The provider did no work for this round, so the round gives its reservation back.
+                self.outcome, self.usage, self.charge = 'failed', _NO_USAGE, 0
             try:
                 broker.check(self.channel, self.grant)
-                broker.keep_goal_cost(self.grant, self.usage, self.cache)
-                if self.outcome == 'canceled':
+                broker.keep_goal_cost(self.grant, _NO_USAGE if waits and refused else self.usage, self.cache)
+                if waits:
+                    pass  # The turn's content stays open for its next attempt.
+                elif self.outcome == 'canceled':
                     broker.finish_content(self.grant, 'canceled')
                 else:
                     # A turn that failed after a correction round
@@ -2051,7 +2090,8 @@ class _RespondV2Round:
                         observation_end=self.observation_start + len(self.observation_receipts),
                         terminal_diagnostic=self.terminal_diagnostic,
                         call_observations=(self.round_calls.observations(self.outcome, self.tool_seconds)
-                                           if self.round_calls is not None else ()))
+                                           if self.round_calls is not None else ()),
+                        wait=self.provider_waits)
                     source_outcome_saved = True
                 finally:
                     pending_reviews = broker.ledger.pending_tool_reviews(self.grant, self.request)

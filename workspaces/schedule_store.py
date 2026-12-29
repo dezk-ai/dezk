@@ -808,6 +808,7 @@ class ScheduleStore:
         with self.records.transaction():
             if self.records.execute(ScheduleOperation.AGENT_GOAL_SETTLE_UPDATE, (
                     state, changed['reason'], changed['idle'], changed['spent_micros'], changed['next_run'],
+                    changed['runs'], changed['waiting_since'],
                     goal['ended'] if state == goal['state'] else job['ended'] if state == 'complete' else None,
                     goal['id'], job['id'], goal['state'])).rowcount != 1:
                 return None

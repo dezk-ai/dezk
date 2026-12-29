@@ -98,6 +98,21 @@ class DenialTests(TestCase):
                 model_worker_result(stdout, 1)
             self.assertEqual(from_exception(caught.exception)['code'], expected)
             self.assertNotIn('PRIVATE', str(caught.exception))
+        # ADR 0316 amendment of 2026-12-28: a turn that waits for its model provider gives the provider's reset time or
+        # None, only with the code of a refusal that passes. Any other shape is a failure, not a wait.
+        for code, wait, kept in (('provider-rate-limit', {'until': 1300.5}, {'until': 1300.5}),
+                                 ('model-service-error', {'until': None}, {'until': None}),
+                                 ('provider-unreachable', {'until': None}, {'until': None}),
+                                 ('provider-billing', {'until': None}, None), ('provider-rate-limit', None, None),
+                                 ('provider-rate-limit', {'until': 'PRIVATE'}, None), ('provider-rate-limit', {'until': True}, None),
+                                 ('provider-rate-limit', {'until': 2.0**41}, None), ('provider-rate-limit', {}, None),
+                                 ('provider-rate-limit', {'until': 5, 'further': 1}, None)):
+            with self.subTest(code=code, wait=wait), self.assertRaises(DiagnosticDenied) as caught:
+                model_worker_result(json.dumps({
+                    'diagnostic': diagnostic(code), 'provider_wait': wait, 'outcome': 'unknown', 'host_gate_idle': True,
+                    'failure_stage': 'model-rounds', 'stream_settled': True, 'audit_stopped': True,
+                    'broker_failure': {'type': 'ProviderTransportTimeout'}}), 1)
+            self.assertEqual(getattr(caught.exception, 'provider_wait', None), kept)
         # The host log names where the worker stopped, from closed fields only.
         report = {'diagnostic': diagnostic('operation-denied'), 'failure': 'ProviderDenied',
                   'failure_stage': 'model-rounds', 'failure_detail': 'PRIVATE',

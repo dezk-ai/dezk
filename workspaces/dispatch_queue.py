@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import random
 import stat
 import time
 from uuid import UUID, uuid4, uuid5
@@ -20,6 +21,7 @@ from .admission_owner import owner_checked
 from .conversations import identifier
 from .errors import ProviderDenied
 from .controller_records import AdmissionOperation
+from .denials import PROVIDER_WAIT_CODES
 from .fleet_admission import FleetAdmissionMixin
 from .stream_wake import owner_key
 
@@ -54,13 +56,24 @@ QUEUED_FLAG_SETS = (frozenset(), frozenset({'read_only'}), frozenset({'backgroun
 # The amendment of 2026-12-20 adds ``run-deadline``: a background job's attempt that reached its run deadline. The
 # job's run time bounds its chain of attempts, and at most JOB_ATTEMPTS attempts; RESUME_ATTEMPTS and RESUME_SECONDS
 # bound only the crash reasons, counted in the record's ``crashes`` for a job's turn.
+# The amendment of 2026-12-28 (Proposed) adds the codes of a model provider that refuses for a time
+# (``denials.PROVIDER_WAIT_CODES``): a background job's or a routine's turn waits in the queue, with no slot, until the
+# record's ``until``. ``waits`` counts these waits.
 CRASH_REASONS = ('host-restart',)
-RESUME_REASONS = (*CRASH_REASONS, 'run-deadline')
+RESUME_REASONS = (*CRASH_REASONS, 'run-deadline', *PROVIDER_WAIT_CODES)
 RESUME_ATTEMPTS = 3
 RESUME_SECONDS = 3600
 JOB_ATTEMPTS = 32
 # A job attempt starts only with at least this much of the job's run time left.
 JOB_ATTEMPT_MIN_SECONDS = 60
+# The first wait for a model provider that names no reset time; each next wait is twice as long, up to the most. A job
+# waits within its run time. A routine waits for at most this long after its first interruption, because the authority
+# of a routine that ran once stands for 30 minutes (``schedule_store.FIRED_GRACE_SECONDS``).
+PROVIDER_WAIT_FIRST_SECONDS = 60
+PROVIDER_WAIT_MOST_SECONDS = 600
+ROUTINE_WAIT_SECONDS = 1500
+# At most this many routine turns of a workspace wait, so that its queue of 8 turns keeps places for its member.
+ROUTINE_WAITS = 4
 RESUME_RUN_NAMESPACE = UUID('4f1c6a0e-9d2b-5e47-8c31-0316a7e0b5d2')
 
 
@@ -81,18 +94,24 @@ def run_attempt(turn, run):
 
 
 def resume_record(value):
-    """The closed resume record of a turn row, or None for a turn that no restart interrupted. A job's turn adds
-    ``crashes``, the count of its crash resumes."""
+    """The closed resume record of a turn row, or None for a turn that nothing interrupted. A job's turn, and a turn
+    that waited for its model provider, add ``crashes``, the count of its crash resumes."""
     if value is None:
         return None
     try:
         record = json.loads(value)
-        if (not isinstance(record, dict) or set(record) - {'crashes'} != {'attempt', 'reason', 'since'}
+        if (not isinstance(record, dict)
+                or set(record) - {'crashes', 'waits', 'until'} != {'attempt', 'reason', 'since'}
                 or type(record['attempt']) is not int or not 2 <= record['attempt'] <= JOB_ATTEMPTS
                 or record['reason'] not in RESUME_REASONS
                 or type(record['since']) not in (int, float) or not 0 < record['since'] < 2**40
                 or 'crashes' in record and (type(record['crashes']) is not int
                                             or not 0 <= record['crashes'] < RESUME_ATTEMPTS)
+                or 'waits' in record and (type(record['waits']) is not int or 'crashes' not in record
+                                          or not 1 <= record['waits'] < JOB_ATTEMPTS)
+                or (record['reason'] in PROVIDER_WAIT_CODES) != ('until' in record)
+                or 'until' in record and ('waits' not in record or type(record['until']) not in (int, float)
+                                          or not 0 < record['until'] < 2**40)
                 or 'crashes' not in record and (record['attempt'] > RESUME_ATTEMPTS
                                                 or record['reason'] not in CRASH_REASONS)):
             raise ValueError
@@ -239,12 +258,13 @@ class WorkspaceAdmission(FleetAdmissionMixin):
 
     def first_queued_turn(self, owner):
         return self._execute(AdmissionOperation.FIRST_QUEUED_TURN_SELECT,
-                             (owner_checked(owner),)).fetchone()
+                             (owner_checked(owner), float(self.wall()))).fetchone()
 
     def active_owners(self):
-        """Owner bindings with a held slot or a queued turn, in one read.
+        """Owner bindings with a held slot or a queued turn that may start now, in one read.
         The coordinator ticks only these hosts; admission still checks each one."""
-        return {row['owner'] for row in self._execute(AdmissionOperation.ACTIVE_OWNERS_SELECT).fetchall()}
+        return {row['owner'] for row in self._execute(AdmissionOperation.ACTIVE_OWNERS_SELECT,
+                                                      (float(self.wall()),)).fetchall()}
 
     def poll_state(self, owner):
         """Observe one owner's polling state; admission still checks it again."""
@@ -265,7 +285,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
     def queued_turn_record(self, owner):
         """A named compatibility read for callers that distinguish absent rows."""
         return self._execute(AdmissionOperation.HAS_QUEUED_TURN_SELECT,
-                             (owner_checked(owner),)).fetchone()
+                             (owner_checked(owner), float(self.wall()))).fetchone()
 
     def member_turn_record(self, tenant, subject, turn):
         """Trusted controller read after the caller authorizes company Stop run."""
@@ -294,8 +314,7 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         return row if row is not None and row['owner'] == binding else None
 
     def has_queued_turn(self, owner):
-        return self._execute(AdmissionOperation.HAS_QUEUED_TURN_SELECT,
-                             (owner_checked(owner),)).fetchone() is not None
+        return self.queued_turn_record(owner) is not None
 
     def conversation_turns(self, owner, conversation):
         """This owner's turns of one conversation as (id, state) rows, oldest first."""
@@ -376,18 +395,24 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                     result[row['turn']] = checked(json.loads(row['diagnostic']))
         return result
 
-    def states(self, owner, turns, *, resumed=None):
+    def states(self, owner, turns, *, resumed=None, waiting=None):
         """Each named turn's state, for this owner's turns only, in one query per 500 turns.
-        ADR 0316: ``resumed``, a set, receives the turns that a restart interrupted and the queue resumed."""
-        owner = owner_checked(owner)
+        ADR 0316: ``resumed``, a set, receives the turns that a restart interrupted and the queue resumed;
+        ``waiting``, a dict, receives the time until which a queued turn waits for its model provider."""
+        owner, now = owner_checked(owner), self.wall()
         turns = list(dict.fromkeys(turns))
         result = {}
         for start in range(0, len(turns), 500):
             part = turns[start:start + 500]
             for row in self._execute(AdmissionOperation.STATES_SELECT, (owner, *part)):
                 result[row['id']] = row['state']
-                if resumed is not None and row['resumed']:
+                record = resume_record(row['resume'])
+                if record is None:
+                    continue
+                if resumed is not None and (record['reason'] in (*CRASH_REASONS, 'run-deadline') or record.get('crashes')):
                     resumed.add(row['id'])
+                if waiting is not None and row['state'] == 'queued' and record.get('until', 0) > now:
+                    waiting[row['id']] = record['until']
         return result
 
     def create_job(self, owner, job, *, agent, origin_conversation, kind, limits, trigger_key=None, created=None):
@@ -473,12 +498,14 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             raise ProviderDenied('Conflicting job conversation.')
 
     def agent_jobs(self, owner, agent, *, limit=JOB_LIST_LIMIT):
-        """This owner's jobs of one agent, newest first, at most ``limit``."""
-        binding = owner_checked(owner)
+        """This owner's jobs of one agent, newest first, at most ``limit``. ``waits_until`` is the time until which a
+        job waits for its model provider, or None."""
+        binding, now = owner_checked(owner), self.wall()
         identifier(agent)
         if type(limit) is not int or not 1 <= limit <= JOB_LIST_LIMIT:
             raise ProviderDenied('Invalid job list limit.')
-        return [{**dict(row), 'limits': json.loads(row['limits'])} for row in
+        return [{**dict(row), 'limits': json.loads(row['limits']),
+                 'waits_until': row['waits_until'] if (row['waits_until'] or 0) > now else None} for row in
                 self._execute(AdmissionOperation.AGENT_JOBS_SELECT, (binding, agent, limit)).fetchall()]
 
     def active_jobs(self, owner, agent):
@@ -943,7 +970,10 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             elif row['turn_state'] == 'queued' and now >= row['created'] + json.loads(row['limits'])['run_seconds']:
                 # Past its run time, a job's queued turn never starts: a first or a later attempt.
                 self._execute(AdmissionOperation.REJECT_QUEUED_UPDATE, (row['turn'],))
-                state, outcome = 'expired', 'job-time-limit'
+                record = resume_record(row['resume'])
+                # A turn that waited for its model provider keeps the provider's code.
+                state, outcome = 'expired', (record['reason'] if record is not None and 'until' in record
+                                             else 'job-time-limit')
             elif row['turn_state'] == 'queued' and row['state'] == 'running':
                 state = 'resume_pending'
             if state == row['state']:
@@ -1238,7 +1268,8 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         ADR 0316: ``resume`` is ``(reason, now)`` for a turn whose dispatch began and a restart interrupted. Such a
         turn goes back to the queue for its next attempt while it has fewer than RESUME_ATTEMPTS attempts and its
         first interruption is less than RESUME_SECONDS old; otherwise it retires as before. Returns True when the
-        turn went back to the queue for its next attempt.
+        turn went back to the queue for its next attempt. ``(reason, now, until)``: the turn waits for its model
+        provider, and its next attempt starts at ``until`` or later (``provider_wait``).
 
         The proof callback must verify actual host/channel fencing, not a caller
         boolean, clock expiry, canceled status, or a later journal number alone.
@@ -1325,13 +1356,14 @@ class WorkspaceAdmission(FleetAdmissionMixin):
     def _end_bot_turn(self, turn, *, requeue, resume):
         """Return an admitted bot turn to the queue or retire it; ADR 0316: or resume it. The caller holds the
         transaction and has proved its slot fenced. A job attempt that paused at its run deadline and cannot go on
-        ends with the job's time limit, or as interrupted when its attempts ran out."""
+        ends with the job's time limit, or as interrupted when its attempts ran out. A turn that can wait for its
+        model provider no longer ends with the provider's code."""
         if resume is not None:
             refusal = self._resume_turn(turn, *resume)
             if refusal is None:
                 return True
             row = self._execute(AdmissionOperation.TURN_RESUME_SELECT, (turn,)).fetchone()
-            if resume[0] == 'run-deadline' and row['state'] == 'admitted' and row['diagnostic'] is None:
+            if resume[0] not in CRASH_REASONS and row['state'] == 'admitted' and row['diagnostic'] is None:
                 from .denials import diagnostic
                 self._execute(AdmissionOperation.DIAGNOSTIC_REPLACE_INSERT,
                               (turn, row['owner'], json.dumps(diagnostic(refusal))))
@@ -1339,32 +1371,73 @@ class WorkspaceAdmission(FleetAdmissionMixin):
         self._retire_turn(turn, only_unfinished=True)
         return False
 
-    def _resume_turn(self, turn, reason, now):
-        """ADR 0316: queue the turn's next attempt, within the attempt and time limits. Return None when it went
-        back to the queue, or the code of the turn's end. A job's turn goes on until the job's run time and
-        JOB_ATTEMPTS; a crash resume of any turn also stays within RESUME_ATTEMPTS. A turn's other crash resumes
-        also stay within RESUME_SECONDS of its first interruption."""
-        if reason not in RESUME_REASONS or type(now) not in (int, float) or not 0 < now < 2**40:
-            raise ProviderDenied('Invalid turn resume.')
-        row = self._execute(AdmissionOperation.TURN_RESUME_SELECT, (turn,)).fetchone()
+    def provider_wait(self, owner, turn, reason, until=None):
+        """ADR 0316 amendment of 2026-12-28: when the next attempt of an admitted turn may start, whose model provider
+        refused for the closed ``reason``, or None when the turn cannot wait.
+
+        ``until`` is the provider's own reset time. Without one, the wait doubles with each wait of the turn. Each wait
+        has jitter, so that the turns that one limit stopped do not all return at once. ``retire`` checks it again."""
+        if reason not in PROVIDER_WAIT_CODES or until is not None and (
+                type(until) not in (int, float) or not 0 < until < 2**40):
+            raise ProviderDenied('Invalid provider wait.')
+        binding, now = owner_checked(owner), float(self.wall())
+        identifier(turn)
+        with self.records.transaction(readonly=True):
+            row = self._execute(AdmissionOperation.TURN_RESUME_SELECT, (turn,)).fetchone()
+            if row is None or row['owner'] != binding:
+                return None
+            wait = 0
+            if until is None or until < now + PROVIDER_WAIT_FIRST_SECONDS:
+                # The retries of the model round itself already covered a reset within seconds.
+                waits = (resume_record(row['resume']) or {}).get('waits', 0)
+                wait = min(PROVIDER_WAIT_MOST_SECONDS, PROVIDER_WAIT_FIRST_SECONDS * 2**waits) * random.uniform(.5, 1)
+            until = max(until or 0, now + wait) + random.uniform(1, 15)
+            return until if type(self._next_attempt(row, reason, now, until)) is dict else None
+
+    def _next_attempt(self, row, reason, now, until=None):
+        """ADR 0316: the resume record of the turn's next attempt, or the code of the turn's end. A job's turn goes on
+        until the job's run time and JOB_ATTEMPTS; a crash resume of any turn also stays within RESUME_ATTEMPTS. A
+        turn's other crash resumes also stay within RESUME_SECONDS of its first interruption. Only a job's turn or
+        another background turn waits for its model provider."""
+        waiting = reason in PROVIDER_WAIT_CODES
         # A turn with a stored end (a diagnostic) ended before the restart; it is not resumed.
-        if row is None or row['state'] != 'admitted' or row['diagnostic'] is not None:
+        if row['state'] != 'admitted' or row['diagnostic'] is not None:
             return 'turn-interrupted'
         previous = resume_record(row['resume'])
         attempt = 1 if previous is None else previous['attempt']
         since = now if previous is None else previous['since']
+        waits = (0 if previous is None else previous.get('waits', 0)) + waiting
+        crashes = (0 if previous is None else previous.get('crashes', attempt - 1)) + (reason in CRASH_REASONS)
         job = None if row['job'] is None else self._execute(AdmissionOperation.JOB_SELECT, (row['job'],)).fetchone()
         if job is None:
-            if reason not in CRASH_REASONS or attempt >= RESUME_ATTEMPTS or not 0 <= now - since < RESUME_SECONDS:
+            if waiting:
+                if (not row['background'] or attempt >= JOB_ATTEMPTS or until >= since + ROUTINE_WAIT_SECONDS
+                        or self._execute(AdmissionOperation.ROUTINE_WAITS_SELECT, (row['owner'],)).fetchone()[0]
+                        >= ROUTINE_WAITS):
+                    return reason
+            elif (reason not in CRASH_REASONS or attempt >= JOB_ATTEMPTS or crashes >= RESUME_ATTEMPTS
+                    or not 0 <= now - since < RESUME_SECONDS):
                 return 'turn-interrupted'
-            record = {'attempt': attempt + 1, 'reason': reason, 'since': since}
         else:
-            crashes = (0 if previous is None else previous.get('crashes', attempt - 1)) + (reason in CRASH_REASONS)
-            if now >= job_deadline(job) - JOB_ATTEMPT_MIN_SECONDS:
-                return 'job-time-limit'
+            if (until if waiting else now) >= job_deadline(job) - JOB_ATTEMPT_MIN_SECONDS:
+                return reason if waiting else 'job-time-limit'
             if attempt >= JOB_ATTEMPTS or crashes >= RESUME_ATTEMPTS:
-                return 'turn-interrupted'
-            record = {'attempt': attempt + 1, 'reason': reason, 'since': since, 'crashes': crashes}
+                return reason if waiting else 'turn-interrupted'
+        return {'attempt': attempt + 1, 'reason': reason, 'since': since,
+                **({'crashes': crashes} if job is not None or waits else {}),
+                **({'waits': waits} if waits else {}), **({'until': until} if waiting else {})}
+
+    def _resume_turn(self, turn, reason, now, until=None):
+        """ADR 0316: queue the turn's next attempt, within the limits of ``_next_attempt``. Return None when it went
+        back to the queue, or the code of the turn's end."""
+        if (reason not in RESUME_REASONS or type(now) not in (int, float) or not 0 < now < 2**40
+                or (reason in PROVIDER_WAIT_CODES) != (until is not None)
+                or until is not None and (type(until) not in (int, float) or not 0 < until < 2**40)):
+            raise ProviderDenied('Invalid turn resume.')
+        row = self._execute(AdmissionOperation.TURN_RESUME_SELECT, (turn,)).fetchone()
+        record = 'turn-interrupted' if row is None else self._next_attempt(row, reason, now, until)
+        if type(record) is not dict:
+            return record
         self._execute(AdmissionOperation.RESUME_UPDATE,
                       (json.dumps(record, sort_keys=True, separators=(',', ':')), turn))
         return None

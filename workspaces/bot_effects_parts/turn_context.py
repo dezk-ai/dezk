@@ -712,10 +712,19 @@ class TurnContextMixin:
         follows = just_before and bool(carried)
         calls = (be.stopped_turn_note(transcripts.of(earlier['message']),
                                       ended='listed', carried=follows) if listed else None)
+        waiting = earlier['outcome'] == 'incomplete' and (
+            earlier.get('waiting') == 'provider'
+            or self.turn_waiting(owner, conversation, earlier['message']))
         if earlier['outcome'] == 'canceled':
             # A canceled draft never ran the completion checks,
             # so it is withheld; a canceled turn with no text is closed too.
             answer = be.CANCELED_REQUEST
+        elif waiting:
+            # ADR 0316 amendment of 2026-12-28: still waiting to retry for its AI provider.
+            answer = be.WAITING_REQUEST
+            if just_before:
+                if note := be.stopped_turn_note(transcripts.of(earlier['message']), ended='listed', carried=follows):
+                    answer += '\n\n' + note
         elif answer is None:
             # The owner still sees this text; the model does not get
             # it back as an answer. Qwen restated a GitLab review the

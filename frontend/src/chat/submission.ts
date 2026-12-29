@@ -118,11 +118,13 @@ export function createSubmissionController(ctx: ChatContext) {
     const runningNow = turns.some(turn => ['queued', 'admitted', 'canceling'].includes(turn.state as string));
     if (runningNow !== state.railRunning) { state.railRunning = runningNow; ctx.ops.renderRail(); }
     setTurnActive(runningNow);
-    // The composer's Stop follows the turn that runs now.
-    const runningTurn = runningOf(turns);
+    // The composer's Stop follows the turn that runs now; a queued provider wait uses calm secondary styling.
+    const runningTurn = runningOf(turns) as (ReturnType<typeof runningOf> & {waiting?: string}) | null;
+    const turnWaiting = Boolean(runningTurn && runningTurn.state === 'queued' && runningTurn.waiting === 'provider');
     composer.setAvailability({
       running: runningTurn ? runningTurn.state as RunningTurn : null,
       runningRun: runningTurn ? runningTurn.run : null,
+      waiting: turnWaiting,
     });
     page.history.dataset.conversation = state.conversation || '';
     for (const turn of turns) {

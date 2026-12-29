@@ -29,12 +29,13 @@ _ABSENT = object()
 
 class BotGateway:
     def __init__(self, *, content: PrivateContent, dispatch, history, cancel=None, activity=None, run_usage=None,
-                 activity_stop=None, jobs=None):
+                 activity_stop=None, jobs=None, goal=None):
         self.content, self.dispatch, self.history_reader = content, dispatch, history
         self.cancel_reader = cancel
         self.activity_reader = activity
         self.run_usage_reader = run_usage
         self.jobs_reader = jobs
+        self.goal_reader = goal
         self.activity_stopper = activity_stop
 
     def create(self, cookie, bot=None, previous=None):
@@ -569,7 +570,9 @@ class BotGateway:
         """ADR 0316 section 8: the goal of this conversation's agent, for its owner, or None."""
         _session(cookie)
         identifier(conversation)
-        return self.content({'action': 'goal', 'cookie': cookie, 'conversation': conversation})
+        if not callable(self.goal_reader):
+            raise ProviderDenied('Goal unavailable.')
+        return self.goal_reader(cookie, conversation)
 
     def goal_decide(self, cookie, conversation, goal, decision, runs=None, budget_micros=None):
         """The member starts, resumes or clears a goal; a resume gives the new totals."""

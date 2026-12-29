@@ -50,6 +50,12 @@ export function timeOfDay(value: Date | number, {seconds = false, utc = false} =
   return utc ? text + 'Z' : text;
 }
 
+/** ADR 0316 amendment of 2026-12-28: work that waits for its AI provider until ``until``, in seconds since 1970. */
+export function providerWait(until: number): string {
+  const later = until * 1000 - Date.now() > 12 * 3_600_000;  // The time of day alone would not say which day.
+  return `Waiting for the AI provider, tries again ${later ? savedStamp(until * 1000) : `at ${timeOfDay(until * 1000)}`}`;
+}
+
 /** The day of a time in the member's zone, such as "Thu, Jan 15, 2027" (room day dividers). */
 export function dayLabel(value: Date | number): string {
   const date = value instanceof Date ? value : new Date(value);

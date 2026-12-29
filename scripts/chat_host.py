@@ -344,6 +344,13 @@ class ChatHost:
         """ADR 0316: 'host-restart' for a held bot slot that an earlier process dispatched, else None."""
         return None if slot in getattr(self, 'dispatched_slots', ()) else 'host-restart'
 
+    def later_attempt(self, slot):
+        """The ``resume`` and ``until`` of ``reconcile`` for a held bot slot that no turn of this host runs: a turn that
+        paused and whose first cleanup was refused still goes back to the queue."""
+        paused = getattr(self, 'paused_slots', {}).get(slot)
+        resume, until = paused if paused is not None else (self.restart_reason(slot), None)
+        return {'resume': resume, 'until': until}
+
     def stop_serving(self):
         """ADR 0316: the service is stopping. Its cleanup stops the computers, which ends each running turn
         with a failure; a turn that this host dispatched then stays admitted, as a stopped process leaves it.
@@ -358,6 +365,72 @@ class ChatHost:
             return False
         logging.getLogger(__name__).info('Agent turn left for the next start: slot=%s', claim['slot'])
         return True
+
+    def end_live_run(self, slot, message, context, until):
+        """ADR 0316 amendment of 2026-12-28: finish a paused attempt's live run entry in the content service
+        so Activity does not show it as lost during or after its next attempt, and mark the turn as waiting."""
+        target = self.targets.get('content')
+        if target is None or not isinstance(context, dict):
+            return
+        conversation, digest = context.get('conversation'), context.get('session_digest')
+        if not conversation or not digest:
+            return
+        request = {'action': 'run.paused', 'owner': self.owner.fields(), 'conversation': conversation,
+                   'run': slot, 'message': message, 'session_digest': digest, 'until': until}
+        try:
+            rpc(target['socket'], request, expected_uid=target['uid'])
+        except (ProviderDenied, OSError, KeyError, ValueError) as exc:
+            logging.getLogger(__name__).warning('Paused live run not ended: run=%s reason=%s',
+                                                slot, type(exc).__name__)
+
+    def fail_paused_turn(self, slot, message, failure, context):
+        """ADR 0316 amendment of 2026-12-28: close a paused turn whose resume the queue refused, writing its
+        failed ending in the content service so Activity shows Failed with a reason instead of Lost."""
+        target = self.targets.get('content')
+        if target is None or not isinstance(context, dict):
+            return
+        conversation, digest = context.get('conversation'), context.get('session_digest')
+        if not conversation or not digest:
+            return
+        request = {'action': 'run.failed', 'owner': self.owner.fields(), 'conversation': conversation,
+                   'run': slot, 'message': message, 'session_digest': digest, 'failure': failure}
+        try:
+            rpc(target['socket'], request, expected_uid=target['uid'])
+        except (ProviderDenied, OSError, KeyError, ValueError) as exc:
+            logging.getLogger(__name__).warning('Refused paused turn not closed: message=%s reason=%s',
+                                                message, type(exc).__name__)
+
+    def check_refused_pause(self, slot, message, resume, context):
+        """ADR 0316 amendment of 2026-12-28: if the queue refused a paused turn's resume during reconcile,
+        write its failed ending with the queue's refusal code."""
+        try:
+            with closing(self.queue()) as queue:
+                record = queue.turn_record(self.owner.fields(), message)
+                if record is None or record['state'] != 'retired':
+                    return
+                failure = queue.failure(self.owner.fields(), message)
+        except (ProviderDenied, OSError):
+            return
+        self.fail_paused_turn(slot, message, (failure or {}).get('code') or resume, context)
+
+    def _after_reconcile(self, slot, attempt):
+        getattr(self, 'paused_slots', {}).pop(slot, None)
+        saved = getattr(self, 'paused_contexts', {}).pop(slot, None)
+        if attempt.get('until') is not None and saved is not None:
+            self.check_refused_pause(slot, saved[0], attempt['resume'], saved[1])
+
+    def provider_wait(self, claim, error, code):
+        """ADR 0316 amendment of 2026-12-28: when the next attempt of this claim's turn may start, whose worker says
+        that the turn waits for its model provider, or None when the turn failed. The queue holds the bounds. A turn
+        beside the member's desktop has no later attempt (section 2)."""
+        wait = getattr(error, 'provider_wait', None)
+        if wait is None or claim.get('channel_class') == 'coexisting' or getattr(self, 'room_turn', False):
+            return None
+        try:
+            with closing(self.queue()) as queue:
+                return queue.provider_wait(self.owner.fields(), self.served_turn(claim, claim['slot']), code, wait['until'])
+        except (ProviderDenied, OSError):
+            return None
 
     def served_turn(self, claim, fallback):
         """ADR 0316: the turn that this host read for the claim at dispatch, else its slot, else ``fallback``.
@@ -466,7 +539,9 @@ class ChatHost:
             if channel['kind'] != 'bot' or channel['slot'] in running:
                 continue
             try:
-                broker().reconcile(self.owner.fields(), slot=channel['slot'], resume=self.restart_reason(channel['slot']))
+                attempt = self.later_attempt(channel['slot'])
+                broker().reconcile(self.owner.fields(), slot=channel['slot'], **attempt)
+                self._after_reconcile(channel['slot'], attempt)
             except ProviderDenied as exc:
                 # Retry cleanup, never replay admitted work; a slot that stays
                 # held is visible in the journal once a minute (iteration 846).
@@ -2307,7 +2382,7 @@ class ChatHost:
                             pass  # the next tick's recovery tries again
             if row is not None and row['slot'] and row['kind'] == 'bot':
                 # ADR 0316: a member turn that this restart interrupted goes back to the queue to continue.
-                dispatcher.reconcile(self.owner.fields(), resume=self.restart_reason(row['slot']))
+                dispatcher.reconcile(self.owner.fields(), **self.later_attempt(row['slot']))
         finally:
             self.close_dispatcher(dispatcher)
 
@@ -2398,7 +2473,7 @@ class ChatHost:
                 opened.append(self.dispatch_broker())
             return opened[0]
         try:
-            claim, kept, paused = None, False, False
+            claim, kept, paused, resume, until = None, False, False, None, None
             phases = PhaseTimeline()
             phases.mark('admission_started')
             try:
@@ -2507,8 +2582,21 @@ class ChatHost:
                 from workspaces.denials import from_exception
                 # ADR 0316 amendment of 2026-12-20: a job attempt that paused at its run deadline is no failure.
                 # Its turn goes back to the queue for the next attempt, or the queue records the job's end.
-                paused = not kept and claim is not None and from_exception(exc).get('code') == 'run-deadline'
+                # Amendment of 2026-12-28: neither is a turn that waits for its model provider.
+                if not kept and claim is not None:
+                    code = from_exception(exc).get('code')
+                    until = self.provider_wait(claim, exc, code)
+                    resume = code if code == 'run-deadline' or until is not None else None
+                paused = resume is not None
+                if until is not None:
+                    logging.getLogger(__name__).warning('Agent turn waits for its model provider: turn=%s code=%s seconds=%d',
+                                                        turn['id'], resume, until - time.time())
                 if paused:
+                    served = self.served_turn(claim, turn['id'])
+                    self.__dict__.setdefault('paused_slots', {})[claim['slot']] = (resume, until)
+                    self.__dict__.setdefault('paused_contexts', {})[claim['slot']] = (served, context)
+                    if until is not None:
+                        self.end_live_run(claim['slot'], served, context, until)
                     self.release_wake(turn['id'], lease)
                 elif not kept:
                     detail = from_exception(exc)
@@ -2519,6 +2607,8 @@ class ChatHost:
                     canceled = self.settle_failed_turn(claim, served, detail, exc, context=context)
                     if canceled is not None:
                         detail = {'code': canceled}
+                    elif claim is not None and getattr(exc, 'provider_wait', None) is not None:
+                        self.fail_paused_turn(claim['slot'], served, detail.get('code') or code, context)
                     # ADR 0260: a turn that failed before its claim still ends its agent message.
                     self.continue_schedule(served, detail.get('code'),
                                            **{key: value for key, value in detail.items() if key not in ('code', 'stage')})
@@ -2531,7 +2621,8 @@ class ChatHost:
                     try:
                         if not kept:
                             broker().reconcile(self.owner.fields(), slot=claim['slot'],
-                                               resume='run-deadline' if paused else None)
+                                               resume=resume, until=until)
+                            self._after_reconcile(claim['slot'], {'resume': resume, 'until': until})
                     except ProviderDenied:
                         pass  # Keep the slot and retry cleanup on the next tick.
                     left = self.turn_of(claim)
@@ -2616,7 +2707,9 @@ class ChatHost:
                             break
                         if row['kind'] == 'bot':
                             try:
-                                broker().reconcile(self.owner.fields(), resume=self.restart_reason(row['slot']))
+                                attempt = self.later_attempt(row['slot'])
+                                broker().reconcile(self.owner.fields(), **attempt)
+                                self._after_reconcile(row['slot'], attempt)
                             except ProviderDenied as exc:
                                 # Retry cleanup, never replay admitted work; a slot that stays
                                 # held is visible in the journal once a minute (iteration 846).
