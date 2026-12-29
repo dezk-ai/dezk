@@ -393,6 +393,7 @@ class AnthropicProfileV2(BaseClaudeProfile):
                 if texts:
                     texts[-1]["cache_control"] = dict(CACHE_CONTROL)
                     break
+        self._drop_unbound_thinking(payload)
         return payload, bound, bound + self.max_output_tokens
 
     @classmethod
@@ -944,6 +945,7 @@ class AnthropicTransport(BaseClaudeTransport):
                         thinking=getattr(self.profile, "preserves_thinking", None),
                         closed_tools=payload.get("closed_tool_names", ()),
                     )
+                    decoder.request_payload = payload
                     self.last_cache_usage = decoder.cache_usage if cache else None
                     await self._consume_stream_chunks(
                         response, decoder, request, began, queue, timing, stream_state, progress=progress

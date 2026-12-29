@@ -866,6 +866,40 @@ class AnthropicDecoderTests(TestCase):
                                            "arguments": {"query": "different"}}}]}
         with self.assertRaises(ProviderDenied):
             profile.request({"instructions": "fixed", "messages": changed, "tools": [TOOL]})
+        # Claude 5.6 refuses its own thinking when anything before it changed. The thinking stays while the request
+        # only grows, and what no longer matches is left out: it, all before it, and never one between two others.
+        bound = AnthropicProfileV2(model=OPUS_THINKING_MODEL, version="t")
+        bound.enable_prompt_cache()
+        note = {"role": "user", "content": "<platform_runtime>\nRound 1.\n</platform_runtime>"}
+        history, kept = [{"role": "user", "content": "Search."}, note], []
+
+        def sent(items):
+            wire = bound.request({"instructions": "fixed", "messages": items, "tools": [TOOL]})[0]
+            _validate_payload(wire, bound)
+            return wire, [block["signature"] for message in wire["messages"] for block in message["content"]
+                          if block["type"] == "thinking"]
+
+        for step in ("one", None, "three"):  # The second response has no thinking.
+            wire, seen = sent(history)
+            self.assertEqual(seen, kept)
+            kept = kept + [step] * bool(step)
+            call = {"name": "connector.mail.search", "arguments": {"query": str(step)}}
+            bound.remember_tool_response(
+                [{"type": "thinking", "thinking": "", "signature": step}] * bool(step)
+                + [{"type": "tool_use", "id": f"toolu_{step}", "name": TOOL_ALIAS, "input": call["arguments"]}],
+                {(key := str(uuid4())): {"provider_id": f"toolu_{step}", "alias": TOOL_ALIAS, **call}}, wire)
+            history = history + [{"role": "assistant", "tool_calls": [{"id": key, "type": "function", "function": call}]},
+                                 {"role": "tool", "tool_call_id": key, "name": call["name"], "content": f"found {step}"}]
+        self.assertEqual(sent(history)[1], ["one", "three"])
+        self.assertEqual(sent([history[0], *history[2:]])[1], [])
+        shortened = [*history[:3], {**history[3], "content": "cleared"}, *history[4:]]
+        wire, seen = sent(shortened)
+        self.assertEqual((seen, [message["role"] for message in wire["messages"]]),
+                         ([], ["user", "assistant"] * 3 + ["user"]))
+        self.assertEqual(sent(history)[1], ["one", "three"])  # A trial request changes nothing.
+        bound.remember_tool_response([{"type": "tool_use", "id": "toolu_x", "name": TOOL_ALIAS, "input": {}}],
+                                     {str(uuid4()): {"provider_id": "toolu_x", "alias": TOOL_ALIAS, **call}}, wire)
+        self.assertEqual(sent(history)[1], [])  # A response came without it, so it stays out.
         # A bridged call replays its exact block, which keeps the model's own tool name.
         bridge = {"type": "function", "function": {"name": "tool_call", "description": "Call a deferred tool.",
                   "parameters": {"type": "object", "additionalProperties": False,

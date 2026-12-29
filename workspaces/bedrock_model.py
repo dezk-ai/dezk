@@ -355,6 +355,7 @@ class BedrockProfileV2(BaseClaudeProfile):
                             or message['content'][last_text + 1] != _CACHE_POINT):
                         message['content'].insert(last_text + 1, dict(_CACHE_POINT))
                     break
+        self._drop_unbound_thinking(payload)
         return payload, bound, bound + self.max_output_tokens
 
 
@@ -873,6 +874,7 @@ class BedrockTransport(BaseClaudeTransport):
                         thinking=getattr(self.profile, 'preserves_thinking', False),
                         closed_tools=payload.get('closed_tool_names', ()),
                     )
+                    decoder.request_payload = payload
                     self.last_cache_usage = decoder.cache_usage if cache else None
                     await self._consume_stream_chunks(
                         response, decoder, request, began, queue, timing, stream_state, progress=progress

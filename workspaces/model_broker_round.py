@@ -372,7 +372,7 @@ class _RespondV2Round:
             broker.hidden_context[self.round_number] = hidden
         self.unkept = messages
         messages, self.keep_runtime = broker._with_kept_runtime(
-            self.grant, messages, turn_messages, broker._stable_prefix() and not self.preserves_thinking)
+            self.grant, messages, turn_messages, broker._stable_prefix() or self.preserves_thinking)
         self.built = len(messages)  # a correction below appends to this list
         return messages, omitted, dropped_turn, dropped_steps
 
