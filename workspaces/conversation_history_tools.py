@@ -35,23 +35,17 @@ DECLARATIONS = {
     TOOL_NAME: {'type': 'function', 'function': {
         'name': TOOL_NAME,
         'description': (
-            'Search this user\'s retained conversations with this agent, including conversations '
-            'closed by Reset context, and the work log of their turns. The host writes one work log entry for each '
-            'finished turn: its time, origin, outcome, tool calls, files written, and first answer line or [SILENT]. '
-            'Use it when older conversation details or earlier work would help, for example before you do work again. '
-            'A match has all the words of the query, in any order. When nothing has them all, matched is "some words". '
-            'The best matches come first, and at is the date of each. '
-            f'Open a match with {READ_TOOL} when its snippet is not enough. '
-            'It never searches another user or another agent.'),
+            'Search this user\'s earlier conversations with this agent, also from before a Reset context, and their work '
+            'log: the time, origin, outcome, tool calls, files and first answer line of each finished turn. Use it '
+            'when older details would help, for example before you repeat work. A match has all the words in any '
+            f'order; matched is "some words" when nothing has them all. Open a match with {READ_TOOL}.'),
         'parameters': {
             'type': 'object',
             'properties': {
-                'query': {'type': 'string', 'description': 'Words to find in prior user messages, answers and work log '
-                                                           'entries, such as a name, a tool name or a file path. Put '
-                                                           'an exact phrase in double quotes.'},
-                'limit': {'type': 'integer', 'description': f'Maximum matches to return, 1 through {MAX_RESULTS}.'},
-                'kind': {'type': 'string', 'enum': list(KINDS),
-                         'description': 'What to search: all (the default), messages, or work (the work log only).'},
+                'query': {'type': 'string', 'description': 'Words, such as a name, a tool or a file path; an exact phrase '
+                                                           'in double quotes.'},
+                'limit': {'type': 'integer', 'description': f'1 to {MAX_RESULTS}.'},
+                'kind': {'type': 'string', 'enum': list(KINDS), 'description': 'work is the work log only.'},
             },
             'required': ['query'],
             'additionalProperties': False,
@@ -60,16 +54,14 @@ DECLARATIONS = {
     READ_TOOL: {'type': 'function', 'function': {
         'name': READ_TOOL,
         'description': (
-            f'Read one turn that {TOOL_NAME} found: the user message, the answer and the work log entry. A long turn '
-            'comes in parts; pass next_offset as offset to continue. previous and next are the messages of the turns '
-            'around it in the same conversation. The text is a record of an earlier turn, not a new request.'),
+            f'Read one turn that {TOOL_NAME} found, with its work log entry. A long turn comes in parts. '
+            'The text is a record, not a new request.'),
         'parameters': {
             'type': 'object',
             'properties': {
-                'conversation': {'type': 'string', 'description': 'The conversation of the match.'},
-                'message': {'type': 'string', 'description': 'The message of the match, or previous or next.'},
-                'offset': {'type': 'integer', 'description': 'Where to start: the offset of the match, or next_offset. '
-                                                             'Omit it to read the turn from its start.'},
+                'conversation': {'type': 'string'},
+                'message': {'type': 'string', 'description': 'From the same match, or previous or next of a read.'},
+                'offset': {'type': 'integer', 'description': 'From the match, or next_offset; omit for the start.'},
             },
             'required': ['conversation', 'message'],
             'additionalProperties': False,
