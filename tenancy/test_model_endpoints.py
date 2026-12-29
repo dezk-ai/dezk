@@ -434,6 +434,13 @@ class ModelEndpointTests(TestCase):
                                        context_tokens=200000, max_output_tokens=8192, use_key=True, family='claude-haiku-5')
         self.assertEqual((select_endpoint_profile(endpoint_answer(fable)).presentation.family, listed.family),
                          ('claude-thinking', ''))
+        # The form names the earlier version whose settings a new version takes without a choice.
+        from .models_view import inherited_label
+        self.assertEqual([inherited_label(ModelEndpoint(organization=self.company, kind='anthropic', effort=effort,
+                                                        base_url=record.base_url, model=model))
+                          for model, effort in (('claude-opus-5-6', ''), ('claude-fable-5-1', ''), ('claude-opus-5-5', ''),
+                                                ('claude-haiku-5-9', ''), ('claude-haiku-5-9', 'low'))],
+                         ['Claude Sonnet or Opus 5.5', '', '', 'Claude Haiku 5.5', ''])
         from .model_endpoints import default_effort
         self.assertEqual(default_effort(fable), 'low')
         fable_16k = revise_model_endpoint(self.admin, fable, kind='anthropic', base_url=record.base_url,

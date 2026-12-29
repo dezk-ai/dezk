@@ -61,8 +61,11 @@ THINKING_MODELS = frozenset({OPUS_THINKING_MODEL, "claude-sonnet-5-5", "claude-f
 
 
 def thinking_required(model, recorded=None):
-    """True when the model refuses thinking disabled: the recorded capability, else the fallback list."""
-    return recorded == "required" if recorded in ("required", "optional") else model in THINKING_MODELS
+    """True when the model refuses thinking disabled: the recorded capability, else the fallback list
+    and the later versions of its models."""
+    if recorded in ("required", "optional"):
+        return recorded == "required"
+    return model in THINKING_MODELS or resolve_family("anthropic-messages", model).family == "claude-thinking"
 
 
 _RETRYABLE_STREAM_ERRORS = {
@@ -331,7 +334,8 @@ class AnthropicProfileV2(BaseClaudeProfile):
             raise ProviderDenied("Unsupported Anthropic effort.")
         self.preserves_thinking = required if effort in (None, "none") else True
         self.effort = default_thinking_effort(self.max_output_tokens) if effort in (None, "none") else effort
-        self.presentation = resolve_family("anthropic-messages", self.model, family)
+        self.presentation = resolve_family("anthropic-messages", self.model, family,
+                                           thinks=self.preserves_thinking)
         if self.presentation.top_p is not None or self.presentation.server_settings() or (
                 self.preserves_thinking and (self.presentation.temperature is not None
                                              or self.presentation.direct_host_tools)):

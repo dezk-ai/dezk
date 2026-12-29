@@ -1,8 +1,9 @@
 """ADR 0111 model families: presentation settings resolved for one exact model.
 
 A family groups exact model identifiers whose tool presentation is tuned
-together. Membership is this explicit table, never a name pattern; a model
-absent from it runs on the neutral presentation of its dialect.
+together. Membership is this explicit table. A model absent from it takes the
+family of the closest earlier listed version of the same line and major version
+(ADR 0111 amendment 2026-12-29), else the neutral presentation of its dialect.
 A presentation is an application guard over how the same host-authorized turn
 is shown to a model. It cannot change tools, schemas, approvals, authority
 or evidence rules, and the model never selects it. It may choose a turn's
@@ -12,6 +13,7 @@ host binds each once when the turn is admitted.
 """
 from dataclasses import dataclass, replace
 import math
+import re
 
 from .conversations import bounded_text
 from .errors import ProviderDenied
@@ -357,13 +359,37 @@ BEHAVES_LIKE = {
 }
 
 
+# A provider's model name: its line around one version, such as claude-sonnet-5-6, gpt-6.2-sol or
+# claude-haiku-4-5-20251001. The name of a self-hosted model is the operator's, so it has no line.
+VERSIONED = re.compile(r'((?:claude-[a-z]+|gpt)-)(\d{1,2})(?:[.-](\d{1,2}))?(-[a-z]+)?(?:-\d{8}|-\d{4}-\d{2}-\d{2})?')
+
+
+def _line_and_version(model):
+    found = VERSIONED.fullmatch(model) if isinstance(model, str) else None
+    return ((found[1], found[4]), (int(found[2]), int(found[3] or 0))) if found else (None, None)
+
+
+def inherited_family(dialect, model):
+    """The family of the closest earlier listed version of the same line and major version, or None."""
+    line, version = _line_and_version(model)
+    if line is None or dialect not in ('anthropic-messages', 'openai-api'):
+        return None
+    earlier = [(known, family) for name, family in MEMBERS.get(dialect, {}).items()
+               for known_line, known in (_line_and_version(name),)
+               if known_line == line and known[0] == version[0] and known <= version]
+    return max(earlier)[1] if earlier else None
+
+
 def chosen_family(dialect, model, family=None):
     """The family a model runs with: its measured one when MEMBERS lists the name, else the
-    administrator's choice from BEHAVES_LIKE (ADR 0289), else None for the neutral presentation."""
+    administrator's choice from BEHAVES_LIKE (ADR 0289), else the one it inherits from an earlier
+    version, else None for the neutral presentation."""
     known = MEMBERS.get(dialect, {}).get(model)
     if known is not None:
         return known
-    return family if family in {key for key, _ in BEHAVES_LIKE.get(dialect, ())} else None
+    if family in {key for key, _ in BEHAVES_LIKE.get(dialect, ())}:
+        return family
+    return inherited_family(dialect, model)
 
 
 def admin_efforts(dialect, model, thinking='', efforts=(), family=None):
@@ -374,7 +400,7 @@ def admin_efforts(dialect, model, thinking='', efforts=(), family=None):
     presents it with a temperature or direct host tools, which thinking forbids.
     Any other model takes its family's declared levels."""
     if dialect == 'anthropic-messages':
-        presentation = resolve(dialect, model, family)
+        presentation = resolve(dialect, model, family, thinks=True)
         levels = () if presentation.temperature is not None or presentation.direct_host_tools else tuple(efforts)
         return (('none',) if thinking == 'optional' else ()) + levels
     return ADMIN_EFFORTS.get((dialect, chosen_family(dialect, model, family)), ())
@@ -406,10 +432,15 @@ def with_sampling(presentation, endpoint):
     return replace(presentation, **chosen), f'+sampling-{digest}'
 
 
-def resolve(dialect, model, family=None):
+def resolve(dialect, model, family=None, *, thinks=False):
     """The presentation for one exact model; for a name MEMBERS does not list, the family an
-    administrator chose (ADR 0289); the dialect's neutral one otherwise."""
+    administrator chose (ADR 0289) or the one of an earlier version; the dialect's neutral one otherwise.
+    A model that `thinks` does not inherit a family that forbids thinking: it would refuse every turn."""
     if dialect not in DIALECTS or not isinstance(model, str):
         raise ProviderDenied('Invalid model family lookup.')
-    family = chosen_family(dialect, model, family)
-    return NEUTRAL[dialect] if family is None else FAMILIES[(dialect, family)]
+    chosen = chosen_family(dialect, model, family)
+    presentation = NEUTRAL[dialect] if chosen is None else FAMILIES[(dialect, chosen)]
+    inherited = model not in MEMBERS.get(dialect, {}) and chosen != family
+    if thinks and inherited and (presentation.direct_host_tools or presentation.temperature is not None):
+        return NEUTRAL[dialect]
+    return presentation

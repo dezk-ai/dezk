@@ -72,6 +72,18 @@ def behaves_like_choices(record):
     return [list(choice) for choice in BEHAVES_LIKE.get(dialect, ())]
 
 
+def inherited_label(record):
+    """The words for the family that this model takes from an earlier version without a choice, or ""."""
+    from workspaces.model_endpoint import endpoint_dialect
+    from workspaces.model_family import BEHAVES_LIKE, MEMBERS, resolve
+    from .model_endpoints import recorded_thinking
+    dialect = endpoint_dialect(record.kind, record.base_url)
+    if dialect is None or record.model in MEMBERS.get(dialect, {}):
+        return ''
+    thinks = record.effort not in ('', 'none') or recorded_thinking(record) == 'required'
+    return dict(BEHAVES_LIKE.get(dialect, ())).get(resolve(dialect, record.model, thinks=thinks).family, '')
+
+
 def model_setup_snapshot(context):
     if 'models' not in context['company_tabs']:
         return None
@@ -103,7 +115,7 @@ def model_setup_snapshot(context):
             # ADR 0289: Anthropic prompt caching for this model.
             prompt_cache=record.prompt_cache,
             # ADR 0289: the Behaves like choice, offered only for a model name the family table does not list.
-            family=record.family, families=behaves_like_choices(record),
+            family=record.family, families=behaves_like_choices(record), family_default=inherited_label(record),
             reads_images=record.reads_images,
             # ADR 0289: 0 keeps the family's; the form shows the platform bounds.
             round_limit=record.round_limit, run_seconds=record.run_seconds,
