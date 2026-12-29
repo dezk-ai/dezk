@@ -38,6 +38,7 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
         self.redirect = False
+        self.refused_field = None
         self.chat_error = None
         self.chat_status = 400
         self.cut = False
@@ -54,6 +55,8 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
             self.entered.set()
             if self.pause:
                 await self.release.wait()
+            if any(self.refused_field in message for message in body.get('messages', ())):
+                return web.json_response({'error': {'message': 'Extra inputs are not permitted'}}, status=400)
             if self.chat_error is not None:
                 return web.json_response(self.chat_error, status=self.chat_status)
             if self.cut:
@@ -155,19 +158,36 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
 
     async def test_fragmented_tool_calls_feed_a_followup_round(self):
         self.context['tools'] = [TOOL]
-        self.body = sse(chunk({'tool_calls': [{'index': 0, 'id': 'call_x', 'type': 'function',
+        def thought(text, **more):
+            return chunk({'reasoning': text, 'reasoning_details': [{'type': 'reasoning.text', 'index': 0, 'text': text, **more}]})
+        self.body = sse(thought('Read '), thought('it.', signature='SIGNED'),
+                        chunk({'reasoning_details': [{'type': 'reasoning.encrypted', 'index': 1, 'data': 'SEALED'}]}),
+                        chunk({'tool_calls': [{'index': 0, 'id': 'call_x', 'type': 'function',
                          'function': {'name': 'test_number', 'arguments': '{'}}]}),
                         chunk({'tool_calls': [{'index': 0, 'function': {'arguments': '}'}}]}),
                         chunk(finish='tool_calls'), chunk(usage={'prompt_tokens': 7, 'completion_tokens': 2}))
         events = await self.events()
         call = next(e['item'] for e in events if e['type'] == 'response.output_item.done')
         self.assertEqual(call['arguments'], {})
+        self.assertNotIn('Read ', json.dumps(events))
         self.context['messages'] += [{'role': 'assistant', 'tool_calls': [{'id': call['call_id'], 'type': 'function',
                                      'function': {'name': call['name'], 'arguments': {}}}]},
                                     {'role': 'tool', 'tool_call_id': call['call_id'], 'name': call['name'], 'content': '42'}]
         self.body = sse(chunk({'content': '42'}), chunk(finish='stop'), chunk(usage={'prompt_tokens': 10, 'completion_tokens': 1}))
         self.assertEqual((await self.events())[-1]['type'], 'response.completed')
         self.assertEqual(self.seen[-1][2]['messages'][-1]['tool_call_id'], call['call_id'])
+        # The model gets its thinking back with the call that it led to, once, in the fullest field of this server.
+        asked = self.seen[-1][2]['messages'][-2]
+        self.assertEqual(asked['reasoning_details'], [
+            {'type': 'reasoning.text', 'index': 0, 'text': 'Read it.', 'signature': 'SIGNED'},
+            {'type': 'reasoning.encrypted', 'index': 1, 'data': 'SEALED'}])
+        self.assertNotIn('reasoning', asked)
+        # A server that refuses the field gets the same request without it, and none for the rest of the turn.
+        self.refused_field, sent = 'reasoning_details', len(self.seen)
+        for _ in range(2):
+            self.assertEqual((await self.events())[-1]['type'], 'response.completed')
+        self.assertEqual(['reasoning_details' in body['messages'][-2] for _, _, body in self.seen[sent:]], [True, False, False])
+        del self.seen[sent:]
         # Non-openai-api endpoints (e.g. OpenRouter) also alias dotted tool names on the wire
         # and map returned calls back to the host's dotted names.
         dotted = {'type': 'function', 'function': {'name': 'connector.mail.search', 'description': 'Search mail.',

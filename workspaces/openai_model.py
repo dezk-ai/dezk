@@ -28,7 +28,9 @@ from .model_endpoint import OPENAI_API_BASE, PROBE_LIMIT, endpoint_checked, endp
 from .model_family import admin_efforts, with_sampling, with_turn_limits
 from .model_performance_timing import decoded_output, unobserved_output
 from .model_protocol import MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_TOOL_CALLS
-from .remote_llama import STREAM_LIMIT, RemoteLlamaProfileV2, RemoteLlamaTransport, SSEDecoder, metadata_refusal
+from .remote_llama import (
+    STREAM_LIMIT, THINKING_FIELDS, RemoteLlamaProfileV2, RemoteLlamaTransport, SSEDecoder, metadata_refusal,
+)
 
 # A Responses frame repeats a whole output item, and its terminal frame the whole
 # response, so a frame holds up to the answer and argument bounds.
@@ -106,9 +108,10 @@ class OpenAIProfile(RemoteLlamaProfileV2):
         self.presentation, suffix = with_sampling(self.presentation, self.endpoint)
         self.version += suffix
         self._reasoning = []
+        self.thinking_refused = False  # This server takes no thinking back.
 
     def remember_reasoning(self, items, call_ids):
-        """Keep one response's encrypted reasoning for the calls it made, in this worker only."""
+        """Keep one response's reasoning, as the server sent it, for the calls it made, in this worker only."""
         if not items or not call_ids:
             return
         size = len(json.dumps(items, separators=(',', ':')).encode())
@@ -292,6 +295,7 @@ class OpenAITransport(RemoteLlamaTransport):
                 # ADR 0289 section 9: Ollama and vLLM read the effort at the top level, llama-server templates in
                 # chat_template_kwargs; the same level goes in both places.
                 wire['reasoning_effort'] = wire['chat_template_kwargs']['reasoning_effort']
+            self._add_thinking(wire, payload)
         if getattr(self.profile, 'responses', False):
             wire = self._responses_wire(wire, allow_x_search=allow_x_search)
             if self.cache_scope is not None and openai_api(self.endpoint):
@@ -300,6 +304,26 @@ class OpenAITransport(RemoteLlamaTransport):
                 scope = json.dumps(self.cache_scope, separators=(',', ':')).encode()
                 wire['prompt_cache_key'] = hashlib.sha256(scope).hexdigest()[:32]
         return wire
+
+    def _add_thinking(self, wire, payload):
+        """Give the model its earlier thinking of this turn, in the field that this server sent it in.
+
+        Without it a model thinks about the same things again before each call. Pinned Hermes sends it too."""
+        if self.profile.thinking_refused or getattr(self.profile, 'responses', False):
+            return
+        added = set()
+        for message, source in zip(wire['messages'], payload['messages'], strict=True):
+            for call in source.get('tool_calls') or []:  # The wire can have other call IDs.
+                group = self.profile.reasoning_for(call['id'])
+                if group is not None and id(group) not in added:
+                    message.update(deepcopy(group['items']))
+                    added.add(id(group))
+
+    def _without_thinking(self, wire):
+        """A server that refuses the thinking, by its field or its size, gets none for the rest of the turn."""
+        found = [message.pop(field) for message in wire.get('messages', ()) for field in THINKING_FIELDS if field in message]
+        self.profile.thinking_refused = self.profile.thinking_refused or bool(found)
+        return bool(found)
 
     def _path(self, payload):
         suffix = 'responses' if getattr(self.profile, 'responses', False) else 'chat/completions'
@@ -408,8 +432,8 @@ class OpenAITransport(RemoteLlamaTransport):
         decoder = (ResponsesDecoder if responses else SSEDecoder)(
             request_scope, declared, text_batch_seconds=self.text_batch_seconds,
             aliases={aliases[name]: name for name in declared},
-            **({'on_terminal': self.profile.remember_reasoning,
-                'allow_server_tools': getattr(self.profile, 'x_search', False) and payload.get('tool_choice') != 'none'}
+            on_terminal=self.profile.remember_reasoning,
+            **({'allow_server_tools': getattr(self.profile, 'x_search', False) and payload.get('tool_choice') != 'none'}
                if responses else {}))
         self._last_decoder = decoder  # Its shape is read by last_stream.
         return decoder
