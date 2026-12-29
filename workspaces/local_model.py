@@ -716,13 +716,13 @@ class OllamaTransport(KeptConnection):
             # stream that ends short of that leaves the gate quarantined.
             queue = asyncio.Queue()
             progress = StreamProgress()
-            self.stream_progress = progress
             if self.stream_observer is not None:
                 self.stream_observer.stream_started()
             reader = asyncio.get_running_loop().create_task(
                 self._read(payload, timeout, queue, progress=progress)
             )
             started = True
+            self.stream_progress = progress
             self._readers.add(reader)
             reader.add_done_callback(self._readers.discard)
         finally:

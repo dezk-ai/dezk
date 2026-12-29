@@ -567,7 +567,7 @@ class SSEDecoder:
                 tool_progress = False
                 for fragment in delta.get('tool_calls') or []:
                     self._fragment(fragment)
-                    fn = fragment.get('function')
+                    fn = fragment.get('function') if isinstance(fragment, dict) else None
                     if isinstance(fn, dict) and (fn.get('name') or fn.get('arguments')):
                         tool_progress = True
                 if extra_output:

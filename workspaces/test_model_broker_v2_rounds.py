@@ -1168,8 +1168,10 @@ class RoundCacheTests(TestCase):
                         self.assertGreater(p1.count, 0)
 
                     release[1].set()
-                    while p2.count == 0:
-                        await asyncio.sleep(0)
+                    async def wait_p2():
+                        while p2.count == 0:
+                            await asyncio.sleep(0)
+                    await asyncio.wait_for(wait_p2(), 2)
                     self.assertIs(case.transport.stream_progress, p2)
                     await cancel_wait(t2)
                     await s2.aclose()
