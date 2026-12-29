@@ -4,6 +4,29 @@
 - Date: 2026-09-25
 - Decision owners: Product, model and agent, security, and evidence maintainers
 
+## Amendment — 2026-12-28, dezk-ai/dezk#720: the GPT-6 Luna family on the Responses API
+
+The product owner has not accepted this amendment.
+The `gpt-luna` family, for GPT-5.6 Luna, GPT-6 Luna and GPT-6 Sol, now uses the Responses API.
+This changes the amendment of 2026-11-23, which kept this family on Chat Completions.
+`gpt`, for GPT-5.5, stays on Chat Completions.
+
+On GPT-6 Luna with no reasoning, the same requests with tools gave their first output after 0.40 s, and after 0.69 s on Chat Completions (medians of 40 calls).
+Pinned Hermes uses the Responses API for these models too.
+
+On the Responses API, GPT-6 Luna wrote a `todo_list` plan in most requests that have one result, because the host text asked for a plan for "multi-step work".
+The text now asks for a plan when a request asks for several separate results.
+This text is the same for every model. Its effect was measured on GPT-6 Luna only.
+In a replay of 50 spreadsheet tasks, 2 times each, a task took 4.84 calls, and 4.81 on Chat Completions with the former text.
+
+The host gives the OpenAI prompt cache one key for each member of a company, and not one for each conversation.
+A new conversation then reads the instructions and tools that the member's last one cached.
+The key is a digest of the company and the member. Members never share a key.
+The key is a cache hint to the provider, not a security boundary.
+
+A newly registered model of this family keeps strict tool rules on, as before.
+One small request with a tool completed on GPT-6 Sol and on GPT-5.6 Luna. This amendment does not cover their speed or number of calls.
+
 ## Amendment — 2026-11-23, an internal change: the Responses API by default for the openai-api dialect
 
 On one install, GPT-6.2 Astra (`gpt-6.2-astra`) failed each turn with `provider-request-refused`.
