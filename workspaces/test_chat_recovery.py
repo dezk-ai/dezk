@@ -499,7 +499,7 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                                 settle_failed_turn=Mock(return_value=None),
                                 model=SimpleNamespace(model=Mock(side_effect=failure)),
                                 ), patch.object(WorkspaceAdmission, 'provider_wait', queue_wait), \
-                    patch('scripts.chat_host.rpc', side_effect=lambda sock, req, **kw: sent_rpcs.append(req) or {}), \
+                    patch('scripts.chat_host.rpc', side_effect=lambda sock, req, _log=sent_rpcs, **kw: _log.append(req) or {}), \
                     self.assertLogs('scripts.chat_host', 'INFO') as logged:
                 logging.getLogger('scripts.chat_host').info('mark')
                 self.host.admit_turn({'id': self.run}, {'session_digest': 'a' * 64, 'conversation': conv_id},
