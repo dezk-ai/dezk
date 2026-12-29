@@ -7,7 +7,7 @@ import uuid
 from ..conversation_records import ConversationOperation as Op
 from ..conversation_validators import identifier
 from ..errors import ProviderDenied
-from ..event_triggers import DELIVERIES_PER_HOUR, PER_AGENT, PER_OWNER
+from ..event_triggers import DELIVERIES_PER_HOUR, PER_AGENT, PER_OWNER, coalesce_event_text
 from . import _conv
 
 
@@ -52,13 +52,12 @@ class EventTriggersMixin:
         return json.loads(self._record_opened(row['subject'], row['conversation'], row,
                                               self._record_aad('event-trigger', row['subject'], row['id'])))
 
-    def event_receive(self, row, delivery, text, *, now):
+    def event_receive(self, row, delivery, text, *, now, delivery_id=None):
         """Keep one verified delivery of an active trigger. ``text`` None is an event that the filter leaves out.
-        The event joins the one that waits, which keeps the time of the burst's first event. Return ``accepted``,
-        ``duplicate`` for a delivery that was kept before, or ``busy``. Refuse a trigger that is not active now."""
+        The event joins the one that waits, preserving earlier event texts within the byte limit and keeping the
+        time of the burst's first event. Return ``accepted``, ``duplicate`` for a delivery that was kept before,
+        or ``busy``. Refuse a trigger that is not active now."""
         subject, trigger, conversation = row['subject'], row['id'], row['conversation']
-        sealed = (None, None) if text is None else self._event_sealed(
-            subject, conversation, text, self._record_aad('event', subject, trigger, delivery))
         with self.transaction():
             if self.records.execute(Op.EVENT_TRIGGER_HOLD_UPDATE, (trigger, row['authority'])).rowcount != 1:
                 raise ProviderDenied('Event refused.')
@@ -66,12 +65,19 @@ class EventTriggersMixin:
                 return 'duplicate'
             if self.records.execute(Op.EVENT_HOUR_COUNTS, (trigger, now - 3600)).fetchone()[0] >= DELIVERIES_PER_HOUR:
                 return 'busy'
-            first, joined = now, 0
+            first, joined, sealed = now, 0, (None, None)
             if text is not None:
+                previous = None
                 waiting = self.records.execute(Op.EVENT_WAITING_SELECT, (trigger,)).fetchone()
                 if waiting is not None:
                     first, joined = waiting[1], waiting[2] + 1
+                    previous = self._record_opened(
+                        subject, conversation, {'nonce': waiting[3], 'ciphertext': waiting[4]},
+                        self._record_aad('event', subject, trigger, waiting[0]))
                     self.records.execute(Op.EVENT_JOINED_UPDATE, (trigger, waiting[0]))
+                combined = coalesce_event_text(previous, delivery_id or delivery, now, text)
+                sealed = self._event_sealed(subject, conversation, combined,
+                                            self._record_aad('event', subject, trigger, delivery))
             self.records.execute(Op.EVENT_DELIVERY_INSERT, (
                 trigger, delivery, subject, now, first, joined, 'filtered' if text is None else 'waiting', *sealed))
         return 'accepted'
