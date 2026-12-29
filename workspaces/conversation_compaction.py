@@ -525,7 +525,9 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
 
 
 def _cut(text, most):
-    """``text``, or its head and tail of ``most`` characters with a mark that says how many are missing."""
+    """``text``, or its head and tail of ``most`` characters with a mark that says how many are missing.
+
+    Returns ``text`` unchanged when inserting ``CUT_TURN_TEXT`` would not shorten it, so ``len(result)`` can exceed ``most`` for short strings."""
     if most is None or len(text) <= most:
         return text
     tail = most // 2
