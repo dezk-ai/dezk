@@ -752,8 +752,9 @@ class TurnEffectsMixin:
         if request['target'] not in places or (action == 'agent.note.write'
                                                and request['target'] == 'shared'):
             raise be.ProviderDenied('Invalid workspace note.')
-        if not self.room_note_allowed(store, owner, conversation, message, request['target']):
-            raise be.ProviderDenied('Workspace note denied for a room turn.')
+        if not self.room_note_allowed(store, owner, conversation, message, request['target'], write=(
+                action == 'agent.note.write' and request['target'] in ('memory', 'user'))):
+            raise be.ProviderDenied('Workspace note denied for a room turn or an event.')
         scope, note_bot = places[request['target']]
         # dezk-ai/dezk#363: an agent's own note and the profile keep the date and the conversation of each entry.
         dated = request['target'] in ('memory', 'user')

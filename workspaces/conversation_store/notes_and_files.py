@@ -120,9 +120,19 @@ class NotesAndFilesMixin:
                     session_digest, permission_revision, moment, None))
         return jobs
 
+    def _record_aad(self, kind, subject, *names):
+        return json.dumps([kind, 1, self.tenant, subject, *names], separators=(',', ':')).encode()
+
+    def _record_opened(self, subject, conversation, row, aad):
+        cipher = self.key(subject, 'history', conversation)
+        try:
+            return cipher.decrypt(bytes(row['nonce']), bytes(row['ciphertext']), aad).decode('utf-8')
+        except (InvalidTag, ValueError, TypeError):
+            raise ProviderDenied('Content authentication failed.') from None
+
     # ADR 0316 section 8: the goals. Both writes are in one transaction, so a run and its count agree.
     def _goal_aad(self, subject, goal):
-        return json.dumps(['agent-goal', 1, self.tenant, subject, goal], separators=(',', ':')).encode()
+        return self._record_aad('agent-goal', subject, goal)
 
     def agent_goal_propose(self, subject, conversation, message, call, content, *, agent, workspace, run,
                            session_digest, permission_revision, limits, now=None):
@@ -151,12 +161,8 @@ class NotesAndFilesMixin:
 
     def agent_goal_content(self, row):
         """The objective and the check of one stored goal."""
-        cipher = self.key(row['subject'], 'history', row['conversation'])
-        try:
-            return json.loads(cipher.decrypt(bytes(row['nonce']), bytes(row['ciphertext']),
-                                             self._goal_aad(row['subject'], row['id'])))
-        except (InvalidTag, ValueError, TypeError):
-            raise ProviderDenied('Content authentication failed.') from None
+        return json.loads(self._record_opened(row['subject'], row['conversation'], row,
+                                              self._goal_aad(row['subject'], row['id'])))
 
     def agent_goal_run(self, row, text, limits, *, now):
         """Store the next run of an active goal as one pending background job, and count it. Return the job, or
@@ -197,16 +203,17 @@ class NotesAndFilesMixin:
             return self.records.execute(Op.AGENT_JOB_STOP_UPDATE, (subject, agent, job, outcome)).rowcount == 1
 
     def _job_aad(self, subject, job):
-        return json.dumps(['agent-job', 1, self.tenant, subject, job], separators=(',', ':')).encode()
+        return self._record_aad('agent-job', subject, job)
 
     def agent_job_task(self, row):
-        """The task of one stored job, for the turn that the wake writes."""
-        cipher = self.key(row['subject'], 'history', row['conversation'])
-        try:
-            return cipher.decrypt(bytes(row['nonce']), bytes(row['ciphertext']),
-                                  self._job_aad(row['subject'], row['id'])).decode('utf-8')
-        except (InvalidTag, ValueError, TypeError):
-            raise ProviderDenied('Content authentication failed.') from None
+        """The task of one stored job, for the turn that the wake writes. The task of an event's job is the member's
+        instruction alone (section 5); the event text is outside data and never shows as a task."""
+        text = self._job_text(row)
+        return text if row['subscription'] is None else json.loads(text)['instruction']
+
+    def _job_text(self, row):
+        return self._record_opened(row['subject'], row['conversation'], row,
+                                   self._job_aad(row['subject'], row['id']))
 
     # ADR 0243 section 5: the notes of a member's workspace, on the host.
     NOTE_SCOPES = ('shared', 'profile', 'bot')
