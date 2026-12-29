@@ -405,6 +405,49 @@ test('room posts show a 24-hour time column, "you", the bots asked, and day divi
   await page.locator('#room-text').press('Enter');
   await expect(history.getByText('My own post', {exact: true})).toBeInViewport();
   await expect(latest).toHaveCount(0);
+
+  // Full 200-post sliding window: evicting the 10 oldest posts while scrolled up keeps the visible anchor post in place.
+  const needed = 200 - value.posts.length;
+  add(needed); await push();
+  await expect(history.locator('[data-post-id]')).toHaveCount(200);
+  await history.evaluate(element => new Promise<void>(done => {
+    element.addEventListener('scroll', () => done(), {once: true});
+    element.scrollTop = Math.floor(element.scrollHeight / 2);
+  }));
+  await expect(latest).toBeVisible();
+  const beforeAnchor = await history.evaluate(element => {
+    const listTop = element.getBoundingClientRect().top;
+    for (const post of element.querySelectorAll<HTMLElement>('[data-post-id]')) {
+      const rect = post.getBoundingClientRect();
+      if (rect.bottom > listTop) return {id: post.dataset.postId!, offset: rect.top - listTop};
+    }
+    return null;
+  });
+  expect(beforeAnchor).not.toBeNull();
+  value.posts.splice(0, 10); add(10); await push();
+  const newestId = value.posts.at(-1).id;
+  await expect(history.locator(`[data-post-id="${newestId}"]`)).toHaveCount(1);
+  const afterOffset = await history.evaluate((element, id) => {
+    const listTop = element.getBoundingClientRect().top;
+    const post = element.querySelector<HTMLElement>(`[data-post-id="${id}"]`);
+    return post ? post.getBoundingClientRect().top - listTop : null;
+  }, beforeAnchor!.id);
+  expect(afterOffset).not.toBeNull();
+  expect(Math.abs(afterOffset! - beforeAnchor!.offset)).toBeLessThanOrEqual(1);
+  await expect(latest).toBeVisible();
+
+  // Resizing the timeline while following (e.g. a 7-line draft shrinking the thread on phone) keeps it pinned to the end.
+  await latest.click();
+  await expect(latest).toHaveCount(0);
+  const beforeHeight = await history.evaluate(element => element.clientHeight);
+  await page.locator('#room-text').fill('Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7');
+  await expect.poll(() => history.evaluate(element => element.clientHeight)).toBeLessThan(beforeHeight);
+  await expect.poll(() => history.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1);
+  await expect(latest).toHaveCount(0);
+  await page.locator('#room-text').fill('');
+  await expect.poll(() => history.evaluate(element => element.clientHeight)).toBe(beforeHeight);
+  await expect.poll(() => history.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1);
+  await expect(latest).toHaveCount(0);
 });
 
 test('a member adds their own bot in one step and asks for a colleague\'s bot with a request', async ({page}) => {

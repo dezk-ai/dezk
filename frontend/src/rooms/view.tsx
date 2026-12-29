@@ -9,6 +9,26 @@ import {RoomComposer, type RoomComposerHandle} from './composer';
 import {RoomTimeline} from './timeline';
 import {ASKED_PER_POST, rememberAsks, rememberedAsks, roomHeader, type Done, type OnError, type Post, type Room, type RoomsSnapshot, type Thread, type ThreadBot} from './types';
 
+type ScrollAnchor = {id: string; offset: number};
+
+function captureAnchor(list: HTMLElement): ScrollAnchor | null {
+  const listTop = list.getBoundingClientRect().top;
+  for (const el of list.querySelectorAll<HTMLElement>('[data-post-id]')) {
+    const id = el.dataset.postId;
+    if (!id) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom > listTop) return {id, offset: rect.top - listTop};
+  }
+  return null;
+}
+
+function findPostElement(list: HTMLElement, id: string): HTMLElement | null {
+  for (const el of list.querySelectorAll<HTMLElement>('[data-post-id]')) {
+    if (el.dataset.postId === id) return el;
+  }
+  return null;
+}
+
 export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, onThread}: {room: Room; data: RoomsSnapshot; csrf: string;
     onDone: Done; onError: OnError; setStatus: (text: string) => void; onBots: (names: Record<string, string>) => void;
     onThread: (thread: Thread | null, token: string, state: unknown) => void}) {
@@ -30,6 +50,8 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   // The answer whose facts are open.
   const [more, setMore] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLElement>(null);
+  const anchorRef = useRef<ScrollAnchor | null>(null);
   const composerRef = useRef<RoomComposerHandle>(null);
   const activeRoomRef = useRef(room.id);
   activeRoomRef.current = room.id;
@@ -42,15 +64,50 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
 
   // As in the chat, the view follows new posts only while the reader is within 64 px of the end.
   const followingRef = useRef(true), [following, setFollowing] = useState(true);
-  const jumpToBottom = useCallback(() => { followingRef.current = true; setFollowing(true); end.current?.scrollIntoView({block: 'end'}); }, []);
+  const jumpToBottom = useCallback(() => { followingRef.current = true; setFollowing(true); anchorRef.current = null; end.current?.scrollIntoView({block: 'end'}); }, []);
   const onScroll = useCallback((event: UIEvent<HTMLElement>) => {
-    const {scrollHeight, clientHeight, scrollTop} = event.currentTarget;
-    const atEnd = scrollHeight - clientHeight - scrollTop <= 64;
+    const list = event.currentTarget;
+    const atEnd = list.scrollHeight - list.clientHeight - list.scrollTop <= 64;
     followingRef.current = atEnd; setFollowing(atEnd);
+    anchorRef.current = atEnd ? null : captureAnchor(list);
   }, []);
+  // Keep pinned to the end when the timeline container resizes (e.g. a multi-line draft grows the composer on phone).
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver !== 'function') return;
+    let lastHeight = list.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const nextHeight = list.clientHeight;
+      if (nextHeight !== lastHeight) {
+        lastHeight = nextHeight;
+        if (followingRef.current) list.scrollTop = list.scrollHeight;
+      }
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [room.id]);
   // The count of posts stays the same in a long room, because one read holds only the newest ones.
   const newest = thread?.posts.at(-1)?.sequence ?? -1;
-  useLayoutEffect(() => { followingRef.current = true; setFollowing(true); }, [room.id]);
+  useLayoutEffect(() => { followingRef.current = true; setFollowing(true); anchorRef.current = null; }, [room.id]);
+  // Restore the visible anchor post when posts shift while scrolled up (e.g. 200-post sliding window).
+  useLayoutEffect(() => {
+    if (followingRef.current) return;
+    const list = listRef.current;
+    if (!list) return;
+    const anchor = anchorRef.current;
+    if (anchor) {
+      const el = findPostElement(list, anchor.id);
+      if (el) {
+        const delta = (el.getBoundingClientRect().top - list.getBoundingClientRect().top) - anchor.offset;
+        if (Math.abs(delta) > 0.5) {
+          list.scrollTop += delta;
+          anchorRef.current = {id: anchor.id, offset: el.getBoundingClientRect().top - list.getBoundingClientRect().top};
+        }
+        return;
+      }
+    }
+    anchorRef.current = captureAnchor(list);
+  }, [thread?.posts]);
   useLayoutEffect(() => {
     if (followingRef.current) end.current?.scrollIntoView({block: 'end'});
   }, [room.id, newest, thread?.posts.length, thread?.pending.length]);
@@ -103,7 +160,7 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
     setBusy(true); setError('');
     composerRef.current?.setDraft('');
     setQuote(null);
-    followingRef.current = true; setFollowing(true);
+    followingRef.current = true; setFollowing(true); anchorRef.current = null;
     setThread(current => {
       if (!current) return current;
       const nextSeq = current.posts.reduce((m, p) => Math.max(m, p.sequence || 0), 0) + 1;
@@ -149,7 +206,7 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
 
   return <>
     <RegionBoundary name="This conversation" className="thread" resetKey={room.id}><RoomTimeline room={room} data={data} csrf={csrf} token={token} chatToken={chat.token} thread={thread} state={state}
-      bots={bots} invitations={invitations} me={me} more={more} handoff={handoff} endRef={end} onScroll={onScroll}
+      bots={bots} invitations={invitations} me={me} more={more} handoff={handoff} endRef={end} listRef={listRef} onScroll={onScroll}
       onSetMore={setMore} onSetHandoff={setHandoff} onAskAgain={askAgain} onHandoff={handleHandoff}
       onSetStatus={setStatus} onDone={onDone} onError={onError}/></RegionBoundary>
     <div className="room-latest">{!following && (thread?.posts.length ?? 0) > 0 && <JumpToLatestButton onClick={jumpToBottom}/>}</div>
