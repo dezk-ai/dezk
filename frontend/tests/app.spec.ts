@@ -618,7 +618,7 @@ async function reenterLastBotApp(page: Page, refresh = false) {
 }
 
 function lastBotFixture(options: {scope?: () => string | undefined; beta?: () => string;
-    bots?: () => any[]; conversations?: (body: any) => ChatAnswer} = {}) {
+    bots?: () => any[]; conversations?: (body: any) => ChatAnswer; turns?: (body: any) => any[]} = {}) {
   return (action: string, body: any): ChatAnswer => {
     if (action === 'authorize') return {json: {csrf: 'chat-csrf', scope: options.scope ? options.scope() : scopeA}};
     if (action === 'bots') return {json: options.bots ? options.bots() : [
@@ -628,14 +628,20 @@ function lastBotFixture(options: {scope?: () => string | undefined; beta?: () =>
       : [{conversation, bot, turns: 1, updated: 1000, title: 'Newer activity'}]};
     if (action === 'conversation_bot') return {json: {bot: body.conversation === conversation ? bot : rememberedBotId,
       name: body.conversation === conversation ? 'Assistant' : 'Beta'}};
-    if (action === 'history_page') return {json: {turns: [], next_before: null}};
+    if (action === 'history_page') return {json: {turns: options.turns ? options.turns(body) : [], next_before: null}};
   };
 }
 
 test('last bot and the unsent text of each conversation survive refresh, and a sign-in return opens the current server context', async ({page}) => {
   let beta = rememberedBotChat;
-  const calls = await start(page, {chat: lastBotFixture({beta: () => beta})});
+  let assistantTurns: any[] = [];
+  const calls = await start(page, {chat: lastBotFixture({beta: () => beta, turns: body => body.conversation === conversation ? assistantTurns : []})});
   const text = page.locator('#chat-text');
+  const draftKey = `ap.${scopeA}.draft.${conversation}`;
+  const readDraft = () => page.evaluate(key => {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  }, draftKey);
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
   await text.fill('Unsent to Assistant');
   await page.getByRole('button', {name: 'Beta', exact: true}).click();
@@ -657,7 +663,7 @@ test('last bot and the unsent text of each conversation survive refresh, and a s
   let accept = () => {};
   await page.route('https://app.test/chat/api/submit', async route => {
     await new Promise<void>(resolve => { accept = resolve; });
-    await route.fulfill({json: {}});
+    await route.fulfill({json: {}}).catch(() => {});
   });
   const submitting = page.waitForRequest(/\/chat\/api\/submit$/), accepted = page.waitForResponse(/\/chat\/api\/submit$/);
   await page.getByRole('button', {name: 'Send', exact: true}).click();
@@ -668,6 +674,51 @@ test('last bot and the unsent text of each conversation survive refresh, and a s
   await page.getByRole('button', {name: 'Assistant', exact: true}).click();
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
   await expect(text).toHaveValue('');
+  await expect.poll(() => page.evaluate(scope => localStorage.getItem(`ap.${scope}.bot`), scopeA)).toBe(bot);
+  // Reload while a send is in flight, Case A: history already contains the turn with the saved request UUID.
+  let releaseInFlight = () => {};
+  const submittedRequests: string[] = [];
+  await page.unroute('https://app.test/chat/api/submit');
+  await page.route('https://app.test/chat/api/submit', async route => {
+    submittedRequests.push(route.request().postDataJSON().request);
+    await new Promise<void>(resolve => { releaseInFlight = resolve; });
+    await route.fulfill({json: {}}).catch(() => {});
+  });
+  await text.fill('In flight saved');
+  await page.getByRole('button', {name: 'Send', exact: true}).click();
+  await expect.poll(() => submittedRequests.length).toBe(1);
+  const reqA = submittedRequests[0];
+  await expect.poll(readDraft).toEqual({text: 'In flight saved', spoken: false, request: reqA});
+  assistantTurns = [{message: '10000000-0000-4000-8000-000000000001', run: '10000000-0000-4000-8000-000000000001',
+    request: reqA, cursor: 1, text: 'In flight saved', chunks: ['Saved answer'], actions: [],
+    state: 'completed', outcome: 'completed'}];
+  await reenterLastBotApp(page, true);
+  releaseInFlight();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await expect(page.getByText('In flight saved', {exact: true})).toBeVisible();
+  await expect(text).toHaveValue('');
+  await expect.poll(readDraft).toBeNull();
+  // Reload while a send is in flight, Case B: history does not contain the turn yet, so retry reuses the same request UUID.
+  await text.fill('In flight unsaved');
+  await page.getByRole('button', {name: 'Send', exact: true}).click();
+  await expect.poll(() => submittedRequests.length).toBe(2);
+  const reqB = submittedRequests[1];
+  await expect.poll(readDraft).toEqual({text: 'In flight unsaved', spoken: false, request: reqB});
+  await reenterLastBotApp(page, true);
+  releaseInFlight();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await expect(text).toHaveValue('In flight unsaved');
+  await expect.poll(readDraft).toEqual({text: 'In flight unsaved', spoken: false, request: reqB});
+  await page.unroute('https://app.test/chat/api/submit');
+  await page.route('https://app.test/chat/api/submit', async route => {
+    submittedRequests.push(route.request().postDataJSON().request);
+    await route.fulfill({json: {}});
+  });
+  await page.getByRole('button', {name: 'Send', exact: true}).click();
+  await expect.poll(() => submittedRequests.length).toBe(3);
+  expect(submittedRequests[2]).toBe(reqB);
+  await expect(text).toHaveValue('');
+  await expect.poll(readDraft).toBeNull();
   await page.getByRole('button', {name: 'Beta', exact: true}).click();
   // The header names the bot before its conversation has opened, which is when the browser remembers it.
   await expect.poll(() => page.evaluate(scope => localStorage.getItem(`ap.${scope}.bot`), scopeA)).toBe(rememberedBotId);

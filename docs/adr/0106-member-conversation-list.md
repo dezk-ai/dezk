@@ -105,7 +105,7 @@ Tests cover refresh, sign-in return, membership isolation, unavailable bots, exp
 This amendment is Proposed. Only the product owner accepts it.
 
 The page keeps the unsent text of each conversation in the tab's session storage, so a refresh does not lose it.
-The key holds the membership scope from `/chat/authorize` and the conversation. The value holds the text and whether dictation wrote it.
+The key holds the membership scope from `/chat/authorize` and the conversation. The value holds the text, whether dictation wrote it, and, for an unconfirmed send, the client request identifier so a reload neither sends it twice nor drops it.
 Without a membership scope the page stores nothing.
 The page does not put the text in `localStorage`, and it does not send the text to the server before Send.
 The browser can write session storage to its own disk to restore a tab, and a duplicated tab gets a copy. The page cannot prevent either.

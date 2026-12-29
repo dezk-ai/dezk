@@ -174,7 +174,8 @@ export const noteMove = (reason: string, from: string | null, to: string) =>
   console.info('[chat] conversation moved', reason, from, to);
 
 // ADR 0305: each draft keeps whether dictation wrote it, so the mark returns with the text.
-export type Draft = {text: string; spoken: boolean};
+// An unconfirmed send also keeps its client request UUID so a reload neither double-sends nor loses it.
+export type Draft = {text: string; spoken: boolean; request?: string};
 
 export type ChatState = {
   selectedBot: string;
@@ -298,21 +299,27 @@ export function createChatStorage(state: ChatState): ChatStorage {
     if (held || !state.scope) return held;
     try {
       const saved = JSON.parse(tabNote('draft.' + conversation) || 'null');
-      return saved && typeof saved.text === 'string' ? {text: saved.text, spoken: saved.spoken === true} : undefined;
+      if (!saved || typeof saved.text !== 'string') return undefined;
+      return {
+        text: saved.text,
+        spoken: saved.spoken === true,
+        ...(uuid(saved.request) ? {request: saved.request} : {}),
+      };
     } catch { return undefined; }
   }
   function keepDraft(conversation: string, value: Draft) {
-    if (value.text) drafts.set(conversation, value); else drafts.delete(conversation);
+    const stored: Draft = value.request && uuid(value.request)
+      ? {text: value.text, spoken: value.spoken, request: value.request}
+      : {text: value.text, spoken: value.spoken};
+    if (stored.text) drafts.set(conversation, stored); else drafts.delete(conversation);
     if (!state.scope) return;
-    if (value.text) noteTab('draft.' + conversation, JSON.stringify(value));
+    if (stored.text) noteTab('draft.' + conversation, JSON.stringify(stored));
     else try { sessionStorage.removeItem(storageKey('draft.' + conversation)); } catch {}
   }
   function clearSentDraft(conversation: string, text: string, draftText?: string) {
     const held = draft(conversation)?.text;
     if (!held) return;
-    if (held === text
-        || (draftText !== undefined && held === draftText)
-        || (held.trim().startsWith('//') && held.replace('/', '') === text)) {
+    if (held === text || (draftText !== undefined && held === draftText)) {
       keepDraft(conversation, {text: '', spoken: false});
     }
   }
