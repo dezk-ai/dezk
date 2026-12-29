@@ -102,6 +102,10 @@ class SSEDecoderTests(TestCase):
         self.assertEqual(events[3]['response']['usage'], {'input_tokens': 15, 'output_tokens': 9})
         again = SSEDecoder('scope', {'connector.mail.search'}, text_batch_seconds=0)
         self.assertEqual(again.feed(raw)[2]['item']['call_id'], call['call_id'])
+        # A server that sends no [DONE], such as bedrock-mantle: the same events once the stream closes.
+        unmarked = SSEDecoder('scope', {'connector.mail.search'}, text_batch_seconds=0)
+        self.assertEqual(unmarked.feed(raw.removesuffix(b'data: [DONE]\n\n')) + unmarked.finish(), events)
+        self.assertEqual(unmarked.finish(), [])
         # With the batch window, text arriving faster than the window is one delta
         # released before the call, and the transcript's content is unchanged.
         batched = SSEDecoder('scope', {'connector.mail.search'})
@@ -134,6 +138,11 @@ class SSEDecoderTests(TestCase):
             'error': b'data: {"error": {"message": "nope"}}\n\n',
             'no terminal': sse(chunk({'content': 'hi'})),
         }
+        # Without [DONE], a stream cut off before its finish reason, its usage or the end of a frame is not complete.
+        whole = sse(chunk({'content': 'hi'}), chunk(finish='stop'), chunk(usage={'prompt_tokens': 1, 'completion_tokens': 1}))
+        frames = whole.split(b'\n\n')
+        cases.update({f'cut after {count}': b'\n\n'.join(frames[:count]) + b'\n\n' for count in (1, 2)},
+                     **{'cut in a frame': b'\n\n'.join(frames[:2]) + b'\n\n' + frames[2][:20]})
         for name, raw in cases.items():
             with self.subTest(name=name), self.assertRaises(ProviderDenied):
                 decoder = SSEDecoder('scope', {'connector.mail.search'})
