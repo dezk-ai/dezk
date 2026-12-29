@@ -89,19 +89,119 @@ test('chat commands: /retry sends the failed message again, and nothing to retry
   expect(sent).toEqual(['Question 1', 'Next']);
 });
 
-test('chat commands: /stop cancels the running reply as Stop does', async ({page}) => {
+test('chat commands: /stop, Stop and Escape end the running reply, and a message waiting behind it has its own Cancel', async ({page}) => {
+  const otherBot = '30000000-0000-4000-8000-000000000002';
+  const otherConversation = '20000000-0000-4000-8000-000000000002';
   const cancels: unknown[] = [];
-  const running = {message: '00000000-0000-4000-8000-000000000001', cursor: 1, run: '10000000-0000-4000-8000-000000000001',
+  const earlier = {message: '00000000-0000-4000-8000-000000000000', cursor: 0, run: '10000000-0000-4000-8000-000000000000',
+    text: 'Earlier', chunks: ['Done'], state: 'completed', outcome: 'completed', actions: [], context_percent: 42};
+  let running = {message: '00000000-0000-4000-8000-000000000001', cursor: 1, run: '10000000-0000-4000-8000-000000000001',
     text: 'Question 1', chunks: [], state: 'admitted', outcome: 'incomplete', actions: []};
-  await start(page, {hash: '#conversation=' + conversation, chat: (action, body) => {
-    if (action === 'cancel') { cancels.push(body); return {json: {}}; }
-    if (action === 'history_page') return {json: {turns: [running], next_before: null}};
+  let waiting = {...running, message: '00000000-0000-4000-8000-000000000002', cursor: 2, run: '10000000-0000-4000-8000-000000000002',
+    text: 'Question 2', state: 'queued', waiting: 'agent'};
+  const otherRunning = {message: '00000000-0000-4000-8000-000000000003', cursor: 1, run: '10000000-0000-4000-8000-000000000003',
+    text: 'Agent B question', chunks: [], state: 'admitted', outcome: 'incomplete', actions: []};
+  let holdWaitingCancel = false;
+  let releaseSlowCancel!: () => void;
+  const slowCancelHeld = new Promise<void>(resolve => { releaseSlowCancel = resolve; });
+  let reads = 0;
+  let turn1Done = false;
+  await start(page, {hash: '#conversation=' + conversation, chat: async (action, body) => {
+    if (action === 'bots') return {json: [{id: bot, name: 'Assistant', default: true}, {id: otherBot, name: 'Writer'}]};
+    if (action === 'ensure' && body.bot === otherBot) return {json: otherConversation};
+    if (action === 'ensure' && body.bot === bot) return {json: conversation};
+    if (action === 'conversation_bot' && body.conversation === otherConversation) return {json: {bot: otherBot, bot_version: otherBot, name: 'Writer'}};
+    if (action === 'conversation_bot' && body.conversation === conversation) return {json: {bot, bot_version: bot, name: 'Assistant'}};
+    if (action === 'cancel') {
+      cancels.push(body);
+      if (holdWaitingCancel && body.run === waiting.run) { await slowCancelHeld; return {json: {}}; }
+      if (cancels.length === 3) running = {...running, state: 'canceling'};
+      return {json: {}};
+    }
+    if (action === 'history_page') {
+      reads += 1;
+      if (body.conversation === otherConversation) return {json: {turns: [otherRunning], next_before: null}};
+      return {json: {turns: turn1Done ? [earlier, {...running, state: 'canceled', outcome: 'canceled'}, waiting] : [earlier, running, waiting], next_before: null}};
+    }
   }});
   await expect(page.getByRole('button', {name: 'Stop', exact: true})).toHaveCount(1);
-  await expect(page.locator('#chat-composer').getByRole('button', {name: 'Stop', exact: true})).toBeVisible();
-  await typeAndSend(page, '/stop');
+  // Closing the account menu or context meter with Escape does not stop the running reply.
+  await page.locator('#account-button').click();
+  await expect(page.locator('#account-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#account-menu')).toHaveCount(0);
+  await page.locator('.context-meter').click();
+  await expect(page.locator('#context-details')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#context-details')).toHaveCount(0);
+  expect(cancels).toEqual([]);
+  const stop = page.locator('#chat-composer').getByRole('button', {name: 'Stop', exact: true});
+  const afterStop = reads;
+  await stop.click();
   await expect.poll(() => cancels).toEqual([{run: running.run}]);
+  await expect.poll(() => reads).toBeGreaterThan(afterStop);
+  await expect(stop).toBeEnabled();
+  const afterSlash = reads;
+  await typeAndSend(page, '/stop');
+  await expect.poll(() => cancels).toEqual([{run: running.run}, {run: running.run}]);
   await expect(page.locator('#chat-command-status')).toHaveText('Stopping the reply.');
+  await expect.poll(() => reads).toBeGreaterThan(afterSlash);
+  await page.locator('#chat-text').blur();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => cancels).toEqual([{run: running.run}, {run: running.run}, {run: running.run}]);
+  // Once Turn 1 is canceling, Stop disables and Escape / /stop leave Turn 2 alone.
+  await expect(page.locator('#chat-composer').getByRole('button', {name: 'Stopping…'})).toBeDisabled();
+  await page.locator('#chat-text').blur();
+  await page.keyboard.press('Escape');
+  await typeAndSend(page, '/stop');
+  await expect(page.locator('.chat-command-notice')).toHaveText('The reply is already stopping.');
+  expect(cancels).toHaveLength(3);
+  // Stop leaves the waiting message, so that message has a control of its own; the running one has none.
+  const cancel = page.locator('.chat-turn').getByRole('button', {name: 'Cancel message'});
+  await expect(cancel).toHaveCount(1);
+  // On phone width, Cancel message keeps a 40px+ tap target.
+  await page.setViewportSize({width: 390, height: 844});
+  const cancelBox = await cancel.boundingBox();
+  expect(cancelBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.locator('.chat-turn', {hasText: 'Question 2'}).getByRole('button', {name: 'Cancel message'}).click();
+  await expect.poll(() => cancels.at(-1)).toEqual({run: waiting.run});
+  expect(cancels).toHaveLength(4);
+  // Holding Escape (repeat: true) after Turn 1 finishes canceling does not cancel Turn 2.
+  turn1Done = true;
+  waiting = {...waiting, state: 'admitted'};
+  const beforeFocus = reads;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => reads).toBeGreaterThan(beforeFocus);
+  await expect(page.locator('.chat-turn').getByRole('button', {name: 'Cancel message'})).toHaveCount(0);
+  await expect(page.locator('#chat-composer').getByRole('button', {name: 'Stop', exact: true})).toBeEnabled();
+  await page.evaluate(() => {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', repeat: true, bubbles: true, cancelable: true}));
+  });
+  await page.waitForTimeout(100);
+  expect(cancels).toHaveLength(4);
+  // A slow cancel in Agent A does not disable Stop or block Escape / /stop in Agent B.
+  holdWaitingCancel = true;
+  await page.locator('#chat-composer').getByRole('button', {name: 'Stop', exact: true}).click();
+  await expect.poll(() => cancels.at(-1)).toEqual({run: waiting.run});
+  await expect(page.locator('#chat-composer').getByRole('button', {name: 'Stopping…'})).toBeDisabled();
+  await typeAndSend(page, '/bot writer');
+  await expect(page.locator('#chat-bot-line')).toHaveText('Writer');
+  const stopB = page.locator('#chat-composer').getByRole('button', {name: 'Stop', exact: true});
+  await expect(stopB).toBeEnabled();
+  const afterEscB = reads;
+  await page.locator('#chat-text').blur();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => cancels.at(-1)).toEqual({run: otherRunning.run});
+  await expect.poll(() => reads).toBeGreaterThan(afterEscB);
+  await typeAndSend(page, '/stop');
+  await expect.poll(() => cancels.filter(entry => (entry as {run: string}).run === otherRunning.run)).toHaveLength(2);
+  await expect(page.locator('#chat-command-status')).toHaveText('Stopping the reply.');
+  await typeAndSend(page, '/bot assistant');
+  await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await expect(page.locator('#chat-composer').getByRole('button', {name: 'Stopping…'})).toBeDisabled();
+  releaseSlowCancel();
+  await expect(page.locator('#chat-composer').getByRole('button', {name: 'Stop', exact: true})).toBeEnabled();
 });
 
 test('chat commands: /bot switches by name, and a missing or unknown name is a plain message', async ({page}) => {

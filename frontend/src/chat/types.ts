@@ -3,7 +3,7 @@ import type {Bot, mountBots} from '../bots';
 import type {mount} from '../chat-mount';
 import type {ClientError} from '../client';
 import type {mountComposer} from '../composer';
-import type {Page, PageHistory, Turn} from '../history';
+import {uuid, type Page, type PageHistory, type Turn} from '../history';
 import type {mountJobs} from '../jobs';
 import type {mountRoutines} from '../routines';
 import {parseRoute} from '../route';
@@ -117,8 +117,7 @@ export type SkillsViewHandle = ReturnType<typeof mountSkills>;
 export type BotsViewHandle = ReturnType<typeof mountBots>;
 export type ComputerStartHandle = ReturnType<typeof typingStart>;
 
-export const uuid = (value: unknown): value is string =>
-  typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+export {uuid};
 
 const SCOPE = /^[0-9a-f]{24}$/;
 
@@ -160,14 +159,6 @@ export const botNamesOf = (bots: Bot[]) =>
 
 export const outcomes = (turns: {message?: unknown; outcome?: unknown}[] | null) =>
   (turns || []).map(turn => `${turn.message}:${turn.outcome}`).join('|');
-
-/* The turn that a Stop in the composer ends: the newest one that still runs. */
-export function runningOf(turns: Turn[]) {
-  return [...turns].reverse().find(
-    turn => ['queued', 'admitted', 'canceling'].includes(turn.state as string)
-      && turn.outcome === 'incomplete' && uuid(turn.run),
-  );
-}
 
 // The reason for each move the member did not ask for, for the browser console.
 export const noteMove = (reason: string, from: string | null, to: string) =>

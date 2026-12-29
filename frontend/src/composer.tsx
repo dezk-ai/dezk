@@ -86,7 +86,7 @@ export function NewChatButton() {
       try { await newChatState.create(); } finally { setNewChatState({creating: false}); }
     }}/>;
 }
-const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCreate: boolean; running?: RunningTurn}>(({actions, disabled, canCreate, running = null}, ref) => {
+const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCreate: boolean; running?: RunningTurn; runningRun?: string | null}>(({actions, disabled, canCreate, running = null, runningRun = null}, ref) => {
   const offline = useServiceUnavailable();
   const {value: modelPicker, busy: modelBusy, error: modelError, pick: pickModel, pending: modelPending} = useCurrentModelPicker();
   useEffect(() => { if (modelError) showToast(modelError, {tone: 'error', dedupeKey: 'model-picker'}); }, [modelError]);
@@ -113,14 +113,22 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   const modelRowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // ADR 0305: counts the drafts that the page swaps in (`show`), so a dictation stays with its own draft.
   const [shown, setShown] = useState(0);
-  const [stopping, setStopping] = useState(false);
-  const stoppingRef = useRef(false);
+  const [stoppingRuns, setStoppingRuns] = useState<ReadonlySet<string>>(() => new Set());
+  const stoppingRef = useRef(new Set<string>());
+  const currentRunKey = runningRun ?? (running ? '__active__' : '');
+  const stopping = Boolean(currentRunKey && stoppingRuns.has(currentRunKey));
   async function stopTurn() {
-    if (!running || running === 'canceling' || offline || stoppingRef.current || !actions.stop) return;
-    stoppingRef.current = true; setStopping(true);
+    if (!running || running === 'canceling' || offline || !actions.stop) return;
+    const key = runningRun ?? '__active__';
+    if (stoppingRef.current.has(key)) return;
+    stoppingRef.current.add(key);
+    setStoppingRuns(new Set(stoppingRef.current));
     try { await actions.stop(); }
     catch (error) { actions.error(error instanceof Error && error.message ? error.message : 'The turn could not be stopped.'); }
-    finally { stoppingRef.current = false; setStopping(false); }
+    finally {
+      stoppingRef.current.delete(key);
+      setStoppingRuns(new Set(stoppingRef.current));
+    }
   }
   const [files, setFiles] = useState<File[]>([]), [dropping, setDropping] = useState(false);
   const current = useRef<File[]>([]);
@@ -315,7 +323,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     const close = (event: PointerEvent) => {
       if (!(event.target as Element | null)?.closest('.promptbar-model-wrap, .promptbar-model-menu')) setModelOpen(false);
     };
-    const esc = (event: KeyboardEvent) => { if (event.key === 'Escape') { setModelOpen(false); input.current?.focus(); } };
+    const esc = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setModelOpen(false); input.current?.focus(); } };
     document.addEventListener('pointerdown', close);
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
@@ -665,7 +673,7 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
   const host = document.createElement('div'); host.id = 'chat-composer'; container.replaceWith(host);
   const standaloneNewChat = !document.getElementById('overview') && !document.getElementById('reset-bot-context');
   const root = createRoot(host, CONTENT_FREE_ROOT), ref = createRef<Handle>();
-  let availability: {disabled: boolean; canCreate: boolean; running: RunningTurn} = {disabled: true, canCreate: false, running: null};
+  let availability: {disabled: boolean; canCreate: boolean; running: RunningTurn; runningRun: string | null} = {disabled: true, canCreate: false, running: null, runningRun: null};
   setNewChatState({canCreate: false, creating: false, create: actions.create});
   const render = () => root.render(<>{standaloneNewChat && <NewChatButton/>}<RegionBoundary name="The message box"><Composer ref={ref} actions={actions} {...availability}/></RegionBoundary></>);
   flushSync(render);

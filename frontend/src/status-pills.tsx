@@ -99,7 +99,8 @@ export function StatusPills({onOpen}: {onOpen: (kind: StatusPill['kind']) => voi
   useEffect(() => {
     if (!folded) return;
     const close = (event: Event) => {
-      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !fold.current?.contains(event.target as Node)) setFolded(false);
+      if (event instanceof KeyboardEvent) { if (event.key === 'Escape') { event.preventDefault(); setFolded(false); } return; }
+      if (!fold.current?.contains(event.target as Node)) setFolded(false);
     };
     document.addEventListener('mousedown', close); document.addEventListener('keydown', close);
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };

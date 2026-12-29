@@ -332,7 +332,8 @@ export function ModelPill() {
   useEffect(() => {
     if (!open) return;
     const close = (event: Event) => {
-      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !holder.current?.contains(event.target as Node)) setOpen(false);
+      if (event instanceof KeyboardEvent) { if (event.key === 'Escape') { event.preventDefault(); setOpen(false); } return; }
+      if (!holder.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener('mousedown', close);
     document.addEventListener('keydown', close);

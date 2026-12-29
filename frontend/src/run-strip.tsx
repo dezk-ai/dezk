@@ -108,7 +108,9 @@ export function RunStrip() {
     if (!live) return;
     const key = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (event.key !== 'Escape' || event.defaultPrevented || target?.closest('input, textarea, select, [contenteditable], dialog')) return;
+      if (event.repeat || event.key !== 'Escape' || event.defaultPrevented
+        || ['room-open', 'assistant-open', 'extension-assistant-open'].some(name => document.body.classList.contains(name))
+        || target?.closest('input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="menu"], [role="listbox"]')) return;
       document.dispatchEvent(new CustomEvent(RUN_STOP_EVENT));
     };
     window.addEventListener('keydown', key);

@@ -5,13 +5,14 @@ import {addLocalNotice} from '../command-notices';
 import {startComputer} from '../computer-state';
 import {SearchRefused, setResultOpener, setSearcher, type SearchResult} from '../conversation-search';
 import {renameConversation, setConversationTitle, setRenamer, TitleRefused} from '../conversation-title';
+import {runningOf} from '../history';
 import {openBeside} from '../panes';
 import {PAST_EVENT, setPastLister, setPastRenamer, setReopener, type PastConversation} from '../past-conversations';
 import {RUN_STOP_EVENT} from '../run-strip';
 import {CONTINUE_TEXT} from '../text';
 import {failed, paused, type ChatTurn} from '../turn';
 import {appendNote, NOTES_OFF, NotesError, notesStartFailure} from '../workspace-notes';
-import {currentBotId, isBotAvailable, isEpochActive} from './machine';
+import {currentBotId, isBotAvailable, isEpochActive, isStoppingRun} from './machine';
 import {roomOpen, uuid, type ChatContext} from './types';
 
 const nextFrame = () => Promise.race([new Promise<void>(resolve => requestAnimationFrame(() => resolve())), sleep(50)]);
@@ -284,9 +285,12 @@ export function registerChatCommands(ctx: ChatContext): void {
   const usable = () => !state.machine.stopped && !!state.conversation && isBotAvailable(state.machine) && !roomOpen();
 
   setCommandHandler('stop', () => {
-    const last = state.lastTurns[state.lastTurns.length - 1];
-    if (!usable() || !last || !uuid(last.run) || !['queued', 'admitted'].includes(last.state as string)) {
+    const turn = runningOf(state.lastTurns);
+    if (!usable() || !turn) {
       throw new CommandRefused('Nothing is running in this conversation.');
+    }
+    if (turn.state === 'canceling' || isStoppingRun(state.machine, turn.run)) {
+      throw new CommandRefused('The reply is already stopping.');
     }
     document.dispatchEvent(new CustomEvent(RUN_STOP_EVENT));
     return 'Stopping the reply.';

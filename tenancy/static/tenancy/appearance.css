@@ -2695,6 +2695,7 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
 }
 @media (pointer: coarse), (max-width: 700px) {
   .file-card-menu [role="menuitem"], .action-menu [role="menuitem"] { min-height: 44px; }
+  .chat-turn-footer > button.small-button:not(.chat-copy, .chat-more, .chat-retry-icon) { min-height: 40px; padding: 8px 12px; }
 }
 .chat-turn > .log-row.bot.said .chat-answer { margin: 0; }
 /* The room: the same rhythm. */

@@ -40,7 +40,7 @@ function clearChatOnSignOut(ctx: ChatContext): void {
   ctx.views.routinesView?.update('', null);
   ctx.views.skillsView?.update('', null);
   ctx.ops.renderRail();
-  composer.setAvailability({disabled: true, canCreate: false, running: null});
+  composer.setAvailability({disabled: true, canCreate: false, running: null, runningRun: null});
 }
 
 function signedOut(ctx: ChatContext): void {
@@ -334,15 +334,9 @@ function bindVisibilityAndRecovery(ctx: ChatContext): number {
 function bindLifecycleEvents(ctx: ChatContext): void {
   const {page, state, storage, composer, failure, drawHeader} = ctx;
 
-  // Stop in the header's run strip cancels the open conversation's running turn.
+  // /stop and Escape cancel the same turn as Stop in the composer.
   document.addEventListener(RUN_STOP_EVENT, () => {
-    const owner = state.conversation;
-    const last = state.lastTurns[state.lastTurns.length - 1];
-    if (state.machine.stopped || !owner || !last || !uuid(last.run) || !['queued', 'admitted'].includes(last.state as string)) return;
-    void ctx.transport.request('cancel', {run: last.run})
-      .then(() => ctx.ops.readHistory(owner))
-      .then(turns => { if (!state.machine.stopped && owner === state.conversation) ctx.ops.render(turns); })
-      .catch(exc => failure(exc.message));
+    void ctx.ops.stopRunning().catch(exc => failure(exc.message));
   });
 
   // An assistant's rail entry opens its bot, which has no row in the list.

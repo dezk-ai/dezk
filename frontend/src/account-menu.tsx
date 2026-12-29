@@ -16,7 +16,7 @@ export function AccountMenu({name, email, logoutUrl, privacyUrl, csrf, pages = [
   useEffect(() => {
     if (!open) return;
     const close = (event: Event) => {
-      if (event instanceof KeyboardEvent) { if (event.key === 'Escape') { setOpen(false); button.current?.focus(); } return; }
+      if (event instanceof KeyboardEvent) { if (event.key === 'Escape') { event.preventDefault(); setOpen(false); button.current?.focus(); } return; }
       if (!holder.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close);

@@ -180,14 +180,27 @@ test('submission tracks foreground phase while preserving background admittingRe
   s = chatMachineReducer(s, {type: 'ADMISSION_FINISH', request: 'req-2'});
   expect(isAdmittingRequest(s, 'req-2')).toBe(false);
 
-  // STOP_RUN_START / STOP_RUN_END toggle stopping without clobbering active admission phase.
+  // STOP_RUN_START / STOP_RUN_END track stopping per run without clobbering active admission phase.
   s = chatMachineReducer(s, {type: 'ADMISSION_START', request: 'req-stop'});
-  s = chatMachineReducer(s, {type: 'STOP_RUN_START'});
-  expect(s.submission).toMatchObject({phase: 'admitting', stopping: true, activeRequest: 'req-stop'});
-  s = chatMachineReducer(s, {type: 'STOP_RUN_END'});
-  expect(s.submission).toMatchObject({phase: 'admitting', stopping: false, activeRequest: 'req-stop'});
+  s = chatMachineReducer(s, {type: 'STOP_RUN_START', run: 'run-a'});
+  expect(s.submission.phase).toBe('admitting');
+  expect(s.submission.activeRequest).toBe('req-stop');
+  expect(s.submission.stoppingRuns.has('run-a')).toBe(true);
+  expect(s.submission.stoppingRuns.has('run-b')).toBe(false);
+  s = chatMachineReducer(s, {type: 'STOP_RUN_START', run: 'run-b'});
+  expect(s.submission.stoppingRuns.has('run-a')).toBe(true);
+  expect(s.submission.stoppingRuns.has('run-b')).toBe(true);
+  s = chatMachineReducer(s, {type: 'STOP_RUN_END', run: 'run-a'});
+  expect(s.submission.stoppingRuns.has('run-a')).toBe(false);
+  expect(s.submission.stoppingRuns.has('run-b')).toBe(true);
+  s = chatMachineReducer(s, {type: 'STOP_RUN_END', run: 'run-b'});
+  expect(s.submission.stoppingRuns.size).toBe(0);
+  expect(s.submission.phase).toBe('admitting');
+  expect(s.submission.activeRequest).toBe('req-stop');
   s = chatMachineReducer(s, {type: 'ADMISSION_FINISH', request: 'req-stop'});
-  expect(s.submission).toMatchObject({phase: 'idle', stopping: false, activeRequest: null});
+  expect(s.submission.phase).toBe('idle');
+  expect(s.submission.activeRequest).toBeNull();
+  expect(s.submission.stoppingRuns.size).toBe(0);
 });
 
 test('choice and followed guards plus irreversible SHUTDOWN', () => {
