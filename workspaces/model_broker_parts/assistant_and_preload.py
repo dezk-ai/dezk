@@ -248,7 +248,8 @@ class AssistantAndPreloadMixin:
                 or request.get('round') != 1 or initial is None
                 or prior or guest_records):
             return None
-        # A model that keeps its thinking gets only the skill reads, as text (thinking_preload_messages).
+        # A model that keeps its thinking gets the attachments and the skill reads, as text
+        # (thinking_preload_messages).
         thinking = getattr(self.profile, 'preserves_thinking', False)
         # ADR 0230: the current guest's notes read; the round declares it like the
         # provider rounds after it, which keep it because this read is in their history.
@@ -262,7 +263,7 @@ class AssistantAndPreloadMixin:
         if not thinking:
             records += mb.opening_context_records(grant['message'], names <= offered, reader is not None,
                                                   guest_absent=self._preload_without_computer(grant))
-        if (not thinking and context.get('attachments') and 'tool_call' in offered and self._catalog is not None
+        if (context.get('attachments') and 'tool_call' in offered and self._catalog is not None
                 and self._catalog.offers(FETCH_TOOL)):
             records += mb.attachment_preload_records(grant['message'], context['attachments'])
         if context.get('skill_index'):

@@ -117,7 +117,8 @@ On a new conversation it follows the project context and notes calls.
 Each fetch runs through the same executor, digest check, result-file exchange and audit as a fetch the model makes.
 The calls are host-observed, marked as preload, and excluded from the checks that judge the model's own work.
 The model then starts with each file saved in its workspace and its path in a tool result.
-A thinking-preserving profile, which skips the preload, still fetches on request.
+A thinking-preserving profile cannot take a tool call that the host wrote, so since 2026-12-29 it gets the result of each fetch as text after the member's message, as it gets the skills that the host reads.
+It still makes no project context or notes call in the opening round.
 Files on earlier messages are still fetched on request.
 This amendment does not change the upload, the spool, or the size limits.
 
