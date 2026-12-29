@@ -2856,8 +2856,11 @@ test('conversation search: an empty result says so, and more results load from t
   const searches: any[] = [];
   const next = conversation + ':5';
   await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches, {
-    'budget': {results: [searchResult({part: 'you', snippet: 'Budget for March', match: [0, 6], message: '00000000-0000-4000-8000-000000000002', turn: 2})], cursor: next},
-    ['budget@' + next]: {results: [searchResult({part: 'title', message: null, turn: null, snippet: 'Budget notes', match: [0, 6], title: 'Budget notes'})], cursor: null},
+    // Places count characters, so an emoji before a word counts once. A place out of order or outside the text marks nothing.
+    'march budget': {results: [searchResult({part: 'you', snippet: '🎉 Budget for März', match: [2, 6],
+      matches: [[2, 6], [4, 3], null, [13, 4], [17, 1]], message: '00000000-0000-4000-8000-000000000002', turn: 2})], cursor: next},
+    // An answer from before the matches of each word has only the first one.
+    ['march budget@' + next]: {results: [searchResult({part: 'title', message: null, turn: null, snippet: 'Budget notes', match: [0, 6], title: 'Budget notes'})], cursor: null},
     'walrus': {results: [], cursor: conversation + ':0'},
   })});
   const box = await openRailSearch(page);
@@ -2871,16 +2874,19 @@ test('conversation search: an empty result says so, and more results load from t
   await box.fill('walrus');
   await box.press('Enter');
   await expect(page.getByRole('region', {name: 'Conversations with “walrus”'}).getByRole('button', {name: 'Search older messages'})).toBeVisible();
-  await box.fill('budget');
+  await box.fill('march budget');
   await box.press('Enter');
-  const results = page.getByRole('region', {name: 'Conversations with “budget”'});
+  const results = page.getByRole('region', {name: 'Conversations with “march budget”'});
   await expect(results.getByRole('listitem')).toHaveCount(1);
+  await expect(results.locator('.conversation-search-snippet')).toHaveText('🎉 Budget for März');
+  await expect(results.locator('mark')).toHaveText(['Budget', 'März']);
   await expect(results.getByRole('status')).toHaveText('1 match. More can be loaded.');
   await results.getByRole('button', {name: 'Show more results'}).click();
   await expect(results.getByRole('listitem')).toHaveCount(2);
+  await expect(results.locator('mark')).toHaveText(['Budget', 'März', 'Budget']);
   await expect(results.getByRole('status')).toHaveText('2 matches so far.');
   await expect(results.getByRole('button', {name: 'Show more results'})).toHaveCount(0);
-  expect(searches.slice(-2)).toEqual([{query: 'budget'}, {query: 'budget', cursor: next}]);
+  expect(searches.slice(-2)).toEqual([{query: 'march budget'}, {query: 'march budget', cursor: next}]);
   // Escape in the box clears the search.
   await box.press('Escape');
   await expect(results).toHaveCount(0);

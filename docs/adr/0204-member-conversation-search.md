@@ -5,6 +5,7 @@
 - Decision owners: Product owner
 - Issue: An internal issue. Related: An internal issue (`/search`) and ADR 0202.
 - Product request: the product owner asked for this work on 2026-10-21.
+- Proposed amendment: 2026-12-28, a match on words, not accepted yet (last section)
 - Builds on: ADR 0021 (encrypted content), ADR 0106 (member conversation list), ADR 0198 (PostgreSQL service stores), and ADR 0202 (chat commands and conversation rename).
 
 ## Status review — 2026-10-24
@@ -219,3 +220,64 @@ They use no feature that only SQLite has.
 11. `/search <text>` gives the same results; `/search` alone and short text show a plain message; `/help` lists it; Retry of a turn whose text is `/search` sends the text.
 12. On a phone, `/search` opens the list sheet, targets are a minimum of 44 px, there is no sideways scroll, and a result closes the sheet.
 13. The results operate with the keyboard and a screen reader, and the text keeps a contrast of 4.5:1 or more in each of the six colour schemes.
+
+## Proposed amendment — 2026-12-28: a match on words
+
+This amendment is Proposed. The product owner has not accepted it.
+
+### Why
+
+Both searches found only one unbroken piece of text.
+A search for `acme contract renewal` did not find "the renewal of the contract with Acme".
+The agent's search also returned the newest matches and not the best ones, gave no date, and could not open a match.
+
+### The match
+
+It replaces the case-folded substring match, for the member's search and for the agent's `conversation_history.search`.
+One module, `workspaces/search_words.py`, holds it for both.
+
+- A text matches when it holds all the words of the search, in any order.
+- One text is one message, one answer, or one title. The words of one match do not come from two texts.
+- Case and accents do not count, in the search and in the text.
+- Text in double quotes matches only as written together. Typographic quotes operate the same.
+- A word can match inside a longer word.
+- A word of one letter only narrows the search. It must start a word of the text, and the page does not mark it. If a search has only such words, they are the search. A two-character word (for example `AI` or `Q3`) must also start a word of the text, and it is marked and centered.
+- A sign around a word does not count.
+
+### The member's search
+
+The order, the limits, the budgets, and the cursor do not change: the newest turn is first.
+Each result has one more field, `matches`: the offset and length of each matching word in the snippet, in order.
+`match` stays, and it is the first of them.
+The offsets count Unicode characters. The page counts the same way, so an emoji before a match does not move the mark.
+The snippet shows the place where the words are closest. No more than 60 characters come before it, so a phone shows it.
+
+### The agent's search
+
+The budget of turns and the choice of conversations do not change.
+The search stopped at the first matches. Now it reads on inside that budget, ranks the matches, and returns the best.
+It stops early only when no older text can be better.
+Whole words are before parts of words, words that are close together are before words that are apart, and then the newest is first.
+If no text has all the words, the search returns the texts with some of them. A rare word counts more than a common one, and the answer says `some words`.
+Each match has the date of its turn in UTC.
+The message that the agent answers now is not a match of its own search.
+
+`conversation_history.read` opens the turn of a match.
+It gives the message and the answer in parts of 4,000 characters, the work log entry, and the identifiers of the turns before and after.
+The model names the conversation and the turn, so the content service checks them again, as an application guard.
+The turn must be in a conversation of the same owner with the same agent, and not in one that a held read closed.
+Any other turn is "not found", with no reason.
+A failed or unfinished answer stays with the host, as in the search.
+An agent that has the search also has the read, also when its stored tool list names only the search.
+
+### What does not change
+
+There is no index, no clear copy, and no new row. The rejected defaults stay rejected.
+The match and the rank are a pure function of the search and the stored text.
+
+Measured on 2026-12-28 on a development computer with PostgreSQL, for 1,000 turns with 3 million characters: 0.1 s to read the turns and 0.1 s to 0.25 s to match them.
+
+### Changed behavioral tests
+
+Test 1 also covers words in any order, accents, quotes, and several marks.
+Test 10 also covers several marks after an emoji, and offsets that are not valid.

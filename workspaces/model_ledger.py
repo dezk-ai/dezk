@@ -560,15 +560,19 @@ def _bot_tools(bot):
     """A bot's tool list (ADR 0052), or None for every admitted tool. A list made before
     ADR 0230 slice 10 names a renamed browser tool by its earlier name, so each renamed
     browser tool counts under both of its names. A list made before ADR 0266 names a connector
-    service by its old tool, so it holds the name of the source tool where the edition has it (docs/editions.md)."""
+    service by its old tool, so it holds the name of the source tool where the edition has it (docs/editions.md).
+    A list that names the history search also holds the read that opens its matches (ADR 0204): a list made before
+    that read, such as that of an existing assistant, does not name it, and the read opens nothing more."""
     tools = bot.get('tools') if isinstance(bot, dict) else None
     if tools is None:
         return None
     from .connector_manifest import source_tool
+    from .conversation_history_tools import READ_TOOL, TOOL_NAME
     tool = source_tool()
     renamed = tool is not None and any(isinstance(name, str) and name.startswith('connector.')
                                        and name.rsplit('.', 1)[1] in tool.SOURCE_FAMILIES.values() for name in tools)
-    return sorted(browser_tool_aliases([*tools, *([tool.NAME] if renamed else [])]))
+    opened = [READ_TOOL] if TOOL_NAME in tools and READ_TOOL not in tools else []
+    return sorted(browser_tool_aliases([*tools, *([tool.NAME] if renamed else []), *opened]))
 
 
 NON_REVIEWED_GUEST_TOOLS = frozenset({

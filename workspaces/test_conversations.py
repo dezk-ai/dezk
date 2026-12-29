@@ -588,6 +588,22 @@ class ConversationTests(ContentServiceFixture, CorrectionStoreCases, unittest.Te
         self.assertEqual(item['snippet'][start:start + length], 'Straße')
         self.assertEqual(self.store.search(self.subject, [self.conversation], 'zebra crossing'),
                          {'results': [], 'cursor': None})
+        # Amendment of 2026-12-28: all the words of the search are in one text, in any order and without their accents;
+        # the order stays newest first, and each match in the snippet has its place in the text as written.
+        near = self.answered(self.conversation, 'Umowa z Łódź: 🎉 ' + 'x ' * 200, 'The rénewal of the CONTRACT with Ácme is due.')
+        far = self.answered(self.conversation, 'Contract notes', 'Acme. ' + 'word ' * 100 + 'A renewal for Acme: 🎉 contract.')
+        self.answered(self.conversation, 'Contract renewal', 'Without the third word.')
+        page = self.store.search(self.subject, [self.conversation], 'acme contract renewal')
+        self.assertEqual([item['message'] for item in page['results']], [far, near])
+        for item, marked in zip(page['results'], (['renewal', 'Acme', 'contract'], ['rénewal', 'CONTRACT', 'Ácme']), strict=True):
+            self.assertEqual([item['snippet'][start:start + length] for start, length in item['matches']], marked)
+            self.assertEqual(item['match'], item['matches'][0])
+        # Text in double quotes is found as written together, and a word of one or two letters only narrows.
+        for query, expected in (('"contract with acme"', [near]), ('“renewal for” acme', [far]), ('"acme contract"', []),
+                                ('renewal of acme', [near]), ('lodz umowa', [near]), ('acme renewal zz', [])):
+            with self.subTest(query=query):
+                page = self.store.search(self.subject, [self.conversation], query)
+                self.assertEqual([item['message'] for item in page['results']], expected)
 
     def test_search_reads_only_the_owners_named_conversations_and_writes_nothing(self):
         """ADR 0204: another member's conversation is not found, and the search writes no
