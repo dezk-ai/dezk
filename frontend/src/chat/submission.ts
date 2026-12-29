@@ -15,6 +15,7 @@ import {
   currentBotId,
   isAdmittingRequest,
   isBotAvailable,
+  isConversationEpochActive,
   isEpochActive,
   isStoppingRun,
 } from './machine';
@@ -24,8 +25,12 @@ async function uploadAttachments(
   ctx: ChatContext,
   files: File[],
   initial: string[] | undefined,
+  attempt: number,
+  initialConversation: string,
 ): Promise<{ok: true; ids: string[]} | {ok: false}> {
-  const {state, status, failure} = ctx;
+  const {state, status} = ctx;
+  const stillActive = () =>
+    isConversationEpochActive(state.machine, attempt, state.conversation, initialConversation);
   try {
     const base = [...(initial || [])];
     const uploadedIds = new Array<string>(files.length);
@@ -38,7 +43,7 @@ async function uploadAttachments(
     let nextIndex = 0;
     let failed = false;
     const worker = async () => {
-      while (!failed && nextIndex < files.length) {
+      while (!failed && stillActive() && nextIndex < files.length) {
         const idx = nextIndex++;
         const file = files[idx];
         status(`Uploading ${file.name}…`);
@@ -48,12 +53,14 @@ async function uploadAttachments(
         let uploaded: {id: string};
         try { uploaded = await upload<{id: string}>('/chat/attachments', usedToken, file); }
         catch (exc) {
+          if ((exc as ClientError).signedOut) { failed = true; throw exc; }
+          if (!stillActive()) return;
           if (failed || (exc as ClientError).status !== 403) { failed = true; throw exc; }
           if (state.token === usedToken) {
             try { await ensureToken(); }
             catch (tokenExc) { failed = true; throw tokenExc; }
           }
-          if (failed) return;
+          if (failed || !stillActive()) return;
           try { uploaded = await upload<{id: string}>('/chat/attachments', state.token, file); }
           catch (retryExc) { failed = true; throw retryExc; }
         }
@@ -61,10 +68,12 @@ async function uploadAttachments(
       }
     };
     await Promise.all(Array.from({length: Math.min(CONCURRENCY, files.length)}, worker));
+    if (!stillActive()) return {ok: false};
     return {ok: true, ids: [...base, ...uploadedIds]};
   } catch (exc) {
     const error = exc as ClientError;
     if (error.signedOut) { ctx.ops.signedOut(); return {ok: false}; }
+    if (!stillActive()) return {ok: false};
     if (error.status === 403) { await ctx.transport.authorize(); }
     showToast(error.message, {tone: 'error', dedupeKey: 'chat-submission'});
     return {ok: false};
@@ -179,8 +188,10 @@ export function createSubmissionController(ctx: ChatContext) {
     if (state.machine.stopped || !state.conversation || !isBotAvailable(state.machine)) return false;
     const initialConversation = state.conversation;
     const initialDraft = storage.draft(initialConversation)?.text;
+    const attempt = state.machine.epoch;
     await ctx.ops.templateSkillsReady();
-    if (state.machine.stopped || !state.conversation || !isBotAvailable(state.machine)) return false;
+    if (!isConversationEpochActive(state.machine, attempt, state.conversation, initialConversation)
+        || !isBotAvailable(state.machine)) return false;
     state.lastSentAt = Date.now();
     page.clearFailure();
     closeRecap();
@@ -191,13 +202,16 @@ export function createSubmissionController(ctx: ChatContext) {
     if (files.length) {
       const sameFiles = state.pendingFiles.length === files.length
         && state.pendingFiles.every((file, index) => file === files[index]);
-      if (state.pending && state.pending.text === text && state.pending.conversation === state.conversation && sameFiles) {
+      if (state.pending && state.pending.text === text && state.pending.conversation === initialConversation && sameFiles) {
         attachments = state.pending.attachments;
       } else {
         state.dispatch({type: 'SUBMISSION_UPLOAD_START'});
-        const uploaded = await uploadAttachments(ctx, files, attachments)
-          .finally(() => state.dispatch({type: 'SUBMISSION_UPLOAD_END'}));
-        if (!uploaded.ok) return false;
+        const uploaded = await uploadAttachments(ctx, files, attachments, attempt, initialConversation)
+          .finally(() => {
+            if (isEpochActive(state.machine, attempt)) state.dispatch({type: 'SUBMISSION_UPLOAD_END'});
+          });
+        if (!uploaded.ok || !isConversationEpochActive(state.machine, attempt, state.conversation, initialConversation)
+            || !isBotAvailable(state.machine)) return false;
         attachments = uploaded.ids;
         state.pending = null;
         state.pendingFiles = [...files];
@@ -229,7 +243,6 @@ export function createSubmissionController(ctx: ChatContext) {
         storage.keepDraft(submission.conversation, {text: draftText, spoken});
       }
     }
-    const attempt = state.machine.epoch;
     let optimisticApplied = false;
     const rollbackOptimistic = () => {
       if (!optimisticApplied || !isEpochActive(state.machine, attempt)) return;
