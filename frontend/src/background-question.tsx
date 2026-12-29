@@ -2,7 +2,7 @@
  * chat. The work waits, and the answer goes to the same work. The content service checks who answers and keeps the first
  * answer; this page decides nothing. An answer is not an approval. */
 import {useState, useSyncExternalStore} from 'react';
-import {ClarificationCard, type ClarificationQuestion} from './clarification-card';
+import {ClarificationCard, type ClarificationDraft, type ClarificationQuestion} from './clarification-card';
 import {answerWait} from './time';
 
 /** One open question: its number in the turn that asks, and that turn. */
@@ -17,6 +17,17 @@ let asked: {conversation: string; items: JobQuestion[]} = {conversation: '', ite
 let chatKeys: {conversation: string; keys: string[]} = {conversation: '', keys: NO_KEYS};
 const listeners = new Set<() => void>();
 const chatListeners = new Set<() => void>();
+const questionDrafts = new Map<string, ClarificationDraft>();
+
+function clearQuestionDrafts() {
+  questionDrafts.clear();
+  asked = {conversation: '', items: NONE};
+  chatKeys = {conversation: '', keys: NO_KEYS};
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('platform-signed-out', clearQuestionDrafts);
+  window.addEventListener('pagehide', clearQuestionDrafts);
+}
 
 /** Show the open questions of the jobs of ``conversation``, after a read of its jobs. */
 export function publishJobQuestions(conversation: string, items: JobQuestion[]) {
@@ -58,14 +69,17 @@ function withoutAnswer(questions: ClarificationQuestion[]) {
 
 export function BackgroundQuestionCard({conversation, question, disabled = false, answer}: {conversation: string;
     question: BackgroundQuestion; disabled?: boolean; answer: AnswerQuestion}) {
+  const key = questionKey(question);
   const [resuming, setResuming] = useState(false);
   return <div className="background-question">
-    <ClarificationCard key={questionKey(question)} questions={question.questions} disabled={disabled}
+    <ClarificationCard key={key} questions={question.questions} disabled={disabled}
+      initialDraft={questionDrafts.get(key)}
+      onDraftChange={next => { questionDrafts.set(key, next); }}
       note={resuming ? 'Answered — resuming…' : withoutAnswer(question.questions)}
       sentLabel="Answered — resuming…"
       onSend={async text => {
         const result = await answer({conversation, turn: question.turn, question: question.number, text}) as {answered?: boolean};
-        if (result?.answered === true) { setResuming(true); return true; }
+        if (result?.answered === true) { questionDrafts.delete(key); setResuming(true); return true; }
         return 'This work no longer waits for your answer.';
       }}/>
   </div>;

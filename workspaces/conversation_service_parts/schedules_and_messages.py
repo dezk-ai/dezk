@@ -56,11 +56,9 @@ class ScheduleAndMessageMixin:
             if set(request) != {'action'}:
                 raise cs.ProviderDenied('Content operation denied.')
             self.reconcile_schedules()
-            now = self.wall()
-            asked = self._jobs_asked(self.schedules.agent_job_rows() + self.schedules.agent_job_report_rows())
-            return (self.schedules.standing(now) + self.schedules.agent_messages_standing(now)
-                    + self.schedules.agent_jobs_standing(now, asked=asked)
-                    + self.schedules.agent_goals_standing(now))
+            return (self.schedules.standing(self.wall()) + self.schedules.agent_messages_standing(self.wall())
+                    + self.schedules.agent_jobs_standing(self.wall())
+                    + self.schedules.agent_goals_standing(self.wall()))
         if action == 'schedule.bind':
             if set(request) != {'action', 'schedule', 'authority_digest', 'conversation'}:
                 raise cs.ProviderDenied('Content operation denied.')
@@ -459,22 +457,6 @@ class ScheduleAndMessageMixin:
             store.close_question(row['subject'], row['conversation'], row['job_turn'])
         finally:
             store.close()
-
-    def _jobs_asked(self, rows):
-        """The IDs of jobs whose turn has asked the member a question."""
-        asked, by_tenant = set(), {}
-        for row in rows:
-            if row['job_turn'] is not None:
-                by_tenant.setdefault(row['tenant'], []).append(row)
-        for tenant, group in by_tenant.items():
-            store = self.open_conversation(tenant, authorize=lambda *args: False, resolve_key=lambda *args: None)
-            try:
-                for row in group:
-                    if store.asked_member(row['subject'], row['job_conversation'], row['job_turn']):
-                        asked.add(row['id'])
-            finally:
-                store.close()
-        return asked
 
     def job_standing_ended(self, row, now):
         """Whether a job's standing time is past. A job that asked its member a question has the time that it could wait

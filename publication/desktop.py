@@ -294,7 +294,7 @@ def schedule_digest(token):
 
 @transaction.atomic
 def enroll_schedule(schedule, member, workspace, *, conversation, proposer_session_digest, proposer_run,
-                    permission_revision, ends_at, extend=False):
+                    permission_revision, ends_at):
     """Create the standing authority of a schedule the bot proposed under the
     owner's login (ADR 0053), with an eligibility row the publishers refresh
     like a login's. Called only by the trusted content publisher. Returns the
@@ -311,22 +311,14 @@ def enroll_schedule(schedule, member, workspace, *, conversation, proposer_sessi
             raise LeaseDenied('Schedule authority ended.')
         if (authority.membership_id, authority.workspace_id) != (member.pk, workspace.pk):
             raise LeaseDenied('Schedule authority binding changed.')
-        capped = min(ends_at, now + timedelta(days=31))
-        extended = extend and capped > authority.ends_at + timedelta(seconds=1)
-        if authority.conversation != UUID(str(conversation)) or extended:
-            # Reset moves the routine, or a background job asked a question and
-            # needs its standing window extended. End the old eligibility first.
+        if authority.conversation != UUID(str(conversation)):
+            # Reset moves the routine, not its ID or due time. End the old
+            # eligibility before publishing authority for the new context.
             for enrollment in DesktopEligibility.objects.select_for_update().filter(
                     schedule=authority, revoked_at__isnull=True):
                 _tombstone(enrollment, 'source-restriction', now)
-            updates = []
-            if authority.conversation != UUID(str(conversation)):
-                authority.conversation = conversation
-                updates.append('conversation')
-            if extended:
-                authority.ends_at = capped
-                updates.append('ends_at')
-            authority.save(update_fields=tuple(updates))
+            authority.conversation = conversation
+            authority.save(update_fields=('conversation',))
         live = DesktopEligibility.objects.select_for_update().filter(schedule=authority, revoked_at__isnull=True).first()
         if live is not None:
             return live

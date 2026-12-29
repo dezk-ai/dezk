@@ -15,6 +15,8 @@ type AnswerDraft = {
   otherText: string;
 };
 
+export type ClarificationDraft = AnswerDraft[];
+
 const REPLY_ONE = 'Reply with one choice, or type another answer.';
 const REPLY_MANY = 'Reply with one or more choices, or type another answer.';
 
@@ -77,19 +79,24 @@ export function ClarificationCard({
   disabled = false,
   note = '',
   sentLabel = 'Sent',
+  initialDraft,
+  onDraftChange,
   onSend,
 }: {
   questions: ClarificationQuestion[];
   disabled?: boolean;
   note?: string;
   sentLabel?: string;
+  initialDraft?: ClarificationDraft;
+  onDraftChange?: (draft: ClarificationDraft) => void;
   /** A text is the reason why the answer was refused. */
   onSend: (text: string) => Promise<boolean | string> | boolean | string | void;
 }) {
   const groupId = useId();
-  const [drafts, setDrafts] = useState<AnswerDraft[]>(() =>
-    questions.map(() => ({selected: [], otherSelected: false, otherText: ''})),
+  const [drafts, setDrafts] = useState<ClarificationDraft>(() =>
+    questions.map((_, i) => initialDraft?.[i] ?? {selected: [], otherSelected: false, otherText: ''}),
   );
+  const draftsRef = useRef<ClarificationDraft>(drafts);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
@@ -97,7 +104,10 @@ export function ClarificationCard({
   const locked = disabled || busy || sent;
 
   const updateDraft = (index: number, updater: (current: AnswerDraft) => AnswerDraft) => {
-    setDrafts(current => current.map((draft, i) => (i === index ? updater(draft) : draft)));
+    const next = draftsRef.current.map((draft, i) => (i === index ? updater(draft) : draft));
+    draftsRef.current = next;
+    setDrafts(next);
+    onDraftChange?.(next);
     if (error) setError('');
   };
 
