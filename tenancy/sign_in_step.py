@@ -22,8 +22,9 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 
 from . import sign_in_factor as factor
 from .models import CohortInvitation
-from .password_identity import factor_memberships, factor_required
+from .password_identity import ADMIN_ROLES, factor_memberships, factor_required
 from .audit_sink import AuditUnavailable
+from .roles import role_query
 from .session_limits import AUTH_LIMITS
 from .sign_in import (AUTH_AT, AUTH_SEEN, _now, address_throttled, client_address, code_throttled, method_of,
                       prove_second_factor, provider_factor_memberships, record_failure, set_method, username_throttled)
@@ -84,7 +85,8 @@ def _setup_token(handle):
 
 
 def _setup(request, *, error=''):
-    member = step_memberships(request).select_related('user').order_by('created_at', 'pk').first()
+    needing = step_memberships(request)
+    member = needing.select_related('user').order_by('created_at', 'pk').first()
     uri = factor.begin(member)
     key = uri.split('secret=', 1)[1].split('&', 1)[0]
     unconfirmed = factor.pending(request.user)
@@ -93,7 +95,10 @@ def _setup(request, *, error=''):
         request.session[SETUP] = token
     else:
         request.session.pop(SETUP, None)
-    return _page(request, 'enroll', error=error, qr=_qr(uri), setup_key=key, setup_token=token)
+    # The page says why: an administrator role needs a code in each company, and any other member needs one for the
+    # company's sign-in policy.
+    return _page(request, 'enroll', error=error, qr=_qr(uri), setup_key=key, setup_token=token,
+                 administrator=needing.filter(role_query(ADMIN_ROLES)).exists(), provider=method_of(request) != 'password')
 
 
 def _page(request, mode, status=200, **context):
