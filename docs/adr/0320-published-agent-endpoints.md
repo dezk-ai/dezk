@@ -33,12 +33,10 @@ The agent proposes it, the member approves it on a card in the chat, and the mem
 A published app can receive a `POST`, but it cannot start its agent.
 
 ADR 0316 section 5 defines an event that starts a background turn.
-Its proposed amendment of 2026-12-28 adds a signed webhook that the member makes in a panel.
-That amendment has two limits for a generic endpoint:
-
-- It accepts only the signature form of Standard Webhooks, and many services can send only a fixed secret in a header.
-- It gives the model up to 16 KiB of the sender's text, in a frame that marks it as untrusted.
-  The frame is a guard and not a guarantee: a sender can write text that reads as an instruction.
+It names a webhook as one source, and leaves each source to its own record.
+It gives the model the text of the event as untrusted outside content.
+That mark is a guard and not a guarantee: a sender can write text that reads as an instruction.
+No event source is in the product yet.
 
 ## Decision
 
@@ -97,7 +95,7 @@ The member selects one check for each endpoint.
 
 - **Secret in a header.** The sender sends the endpoint's secret in `Authorization: Bearer` or in one header that the member names.
   The host keeps only a digest of the secret.
-- **Signed request.** The sender signs as Standard Webhooks says, as in the amendment of ADR 0316.
+- **Signed request.** The sender signs as Standard Webhooks says, with `webhook-id`, `webhook-timestamp` and `webhook-signature`.
   This is the better check, because a copied request stops working after 300 seconds.
 
 The host makes the secret and shows it once.
@@ -105,7 +103,7 @@ The member can replace it, which ends the old one at once.
 There is no endpoint with no secret, and no secret in the address, because addresses are in logs.
 
 A request has at most 32 KiB, and the host stops reading at this limit, before it checks a secret or a signature.
-It also limits the time to read the body, the rate of a sender and the requests at one time, as the amendment of ADR 0316 does.
+It also limits the time to read the body, the rate of a sender and the requests at one time.
 The host checks the secret or the signature before it reads the body as JSON.
 An unknown, paused or stopped endpoint gives the same `404` as a failed check.
 A failed check is a wrong or missing secret, and a wrong, missing, malformed or expired signature.
@@ -144,7 +142,7 @@ The member can also make an endpoint without the agent, in the place that lists 
 
 The endpoints are in one list with the published apps.
 There the member can pause, resume, replace the secret, replace the address, and stop.
-An approval ends after 30 days, and the member then resumes it, as in ADR 0316.
+An approval ends after 30 days, as its standing authority (ADR 0053) does, and the member then resumes it.
 
 ### 5. What a run can do
 
@@ -152,13 +150,12 @@ A run of an endpoint is an event job of ADR 0316, with its limits, its place in 
 Requests that arrive in the quiet window start one run, with a list of at most 20 sets of values and within the limit for Identifier values.
 The panel shows how many more there were.
 
-The run has the limits that the amendment of ADR 0316 gives to an event's turn: it changes no saved note, and it makes no routine, goal, background job, message or endpoint.
+The run changes no saved note, and it makes no routine, goal, background job, message or endpoint.
 
 A tool that sends or changes something outside Dezk asks the member in each run.
 An approval that the member gave earlier for the agent and the tool does not apply.
 The card can list the tools that already have such an approval, each with a choice that is off: "Let this endpoint use it without asking".
 The choice has effect only while the earlier approval stands: when the member removes that approval, the endpoint asks again.
-This answers the open item of the amendment of ADR 0316 for endpoints.
 
 ### 6. The address
 
@@ -181,7 +178,6 @@ The company setting `agent_endpoints` controls the feature, and it is off by def
 A security administrator changes it.
 When it is off, no endpoint accepts a request, no agent has the tool, and the endpoints stay in the list as paused.
 The host then also refuses to make, approve, resume or test an endpoint, and to turn one on for an app.
-The setting also controls the event triggers of the amendment of ADR 0316.
 
 ### 8. An app starts its agent
 
@@ -257,8 +253,7 @@ A service that can send no header and no signature does not work.
 
 A run costs money with no person present, so the limits and the end of the approval are important.
 
-This record changes the proposed amendment of ADR 0316: an event's turn gets the declared values, and not the text of the sender.
-The two must agree before one of them is released.
+This record is narrower than ADR 0316 section 5 for an endpoint: the turn gets the declared values, and not the text of the event.
 
 ## Rejected defaults
 
@@ -281,7 +276,7 @@ The two must agree before one of them is released.
 
 ## Delivery
 
-1. The fields and the two checks, in place of the sender's text in the event triggers of ADR 0316.
+1. The address, the two checks, the fields and the filter, and the event job of ADR 0316 that they start.
 2. The tool, the card, the list and the company setting.
 3. The help guide.
 4. An app starts its agent.
