@@ -179,12 +179,36 @@ def block_declared_tool_name(name, declared_tools, closed_tools):
     )
 
 
+def _thinking_bytes(blocks):
+    """UTF-8 bytes of thinking/reasoning content in replayed provider blocks, excluding visible text,
+    tool_use blocks (already in ``raw_context``), and cryptographic signatures."""
+    total = 0
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "thinking" and isinstance(block.get("thinking"), str):
+            total += len(block["thinking"].encode("utf-8"))
+        elif block.get("type") == "redacted_thinking" and isinstance(block.get("data"), str):
+            total += len(block["data"].encode("utf-8"))
+        elif isinstance(block.get("reasoningContent"), dict):
+            content = block["reasoningContent"]
+            reasoning = content.get("reasoningText")
+            if isinstance(reasoning, dict) and isinstance(reasoning.get("text"), str):
+                total += len(reasoning["text"].encode("utf-8"))
+            elif isinstance(content.get("redactedContent"), str):
+                total += len(content["redactedContent"].encode("utf-8"))
+    return total
+
+
 class BaseClaudeProfile:
     """Shared message normalization, context-bound calculation, and thinking-replay state."""
 
     accepts_closed_tools = True
     # The broker may pass a measurement of an earlier round (``measured``).
     scales_bound = True
+    # Without a provider count, Anthropic's docs put 1M tokens near 2.5M chars (~30%+ more tokens on newer
+    # Claude models); 1.5x bytes//4 (~2.67 B/tok) keeps planning ahead while non-Claude profiles stay at 1.
+    unmeasured_plan_scale = 1.5
     units = "tokens"
     _provider_label = "Anthropic"
 
@@ -222,10 +246,29 @@ class BaseClaudeProfile:
             "calls": deepcopy(calls),
             "visible": visible,
             "size": len(raw),
+            "thinking_size": _thinking_bytes(blocks),
         }
         for call_id in calls:
             self._tool_replay[call_id] = saved
         self._replay_bytes += len(raw)
+
+    def replayed_thinking_bytes(self, context):
+        """UTF-8 bytes of replayed thinking blocks present in ``context`` but absent from ``raw_context``."""
+        if not self.preserves_thinking or not self._tool_replay or not isinstance(context, dict):
+            return 0
+        messages = context.get("messages")
+        if not isinstance(messages, list):
+            return 0
+        seen, total = set(), 0
+        for message in messages:
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                continue
+            for call in message.get("tool_calls") or ():
+                replay = self._tool_replay.get(call.get("id")) if isinstance(call, dict) else None
+                if replay is not None and replay["group"] not in seen:
+                    seen.add(replay["group"])
+                    total += replay["thinking_size"]
+        return total
 
     @staticmethod
     def _append_blocks(messages, role, blocks):

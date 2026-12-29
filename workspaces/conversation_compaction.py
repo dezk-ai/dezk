@@ -49,17 +49,9 @@ MARKER = (
 ACKNOWLEDGMENT = 'Understood. I will use this summary only as background and answer the latest message.'
 
 
-# Without a provider count, ASCII averages ~3 bytes/token on modern Claude tokenizers and non-ASCII ~2
-# bytes/token (matching remote_llama.ASCII_BYTES_PER_TOKEN).
-ASCII_BYTES_PER_TOKEN = 3
-
-
 def estimate_tokens(value):
-    """Estimate tokens from UTF-8 JSON text without a provider count: ~3 B/tok ASCII, ~2 B/tok non-ASCII."""
-    text = json.dumps(value, ensure_ascii=False)
-    raw = text.encode('utf-8')
-    ascii_bytes = len(text.encode('ascii', 'ignore'))
-    return ascii_bytes // ASCII_BYTES_PER_TOKEN + (len(raw) - ascii_bytes) // 2
+    """Hermes's estimate without a provider count: UTF-8 bytes of the JSON text divided by 4."""
+    return len(json.dumps(value, ensure_ascii=False).encode('utf-8')) // 4
 
 
 def request_tokens(value):

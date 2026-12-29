@@ -496,10 +496,47 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
         raw = {'instructions': 'x' * 2000, 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []}
         broker._observe_bound_scale(grant, 700, raw, raw, {})
         high_plan = broker._plan_scale(grant)
+        # Round 5 freezes the plan ratio it first reads so a replay in this process builds the same decision.
+        frozen_plan = broker._plan_scale(grant, 5)
         broker._observe_bound_scale(grant, 10, raw, raw, {})
         self.assertTrue(broker._clear_scale(grant, 2) < broker._clear_scale(grant, 5) < 1)
+        self.assertEqual(broker._plan_scale(grant, 5), frozen_plan)
+        self.assertEqual(frozen_plan, high_plan)
         self.assertLess(broker._plan_scale(grant), high_plan)
-        self.assertEqual(broker._bound_options(grant, 5), {'measured': (10, 1024)})
+        self.assertEqual(broker._bound_options(grant, 5), {'measured': (700, 1024)})
+        self.assertEqual(broker._bound_options(grant, 6), {'measured': (10, 1024)})
+        # Measured plan ratio carries across turns of the same conversation & model; prefix measurement stays per-turn.
+        next_turn = {**grant, 'message': str(uuid4())}
+        self.assertEqual(broker._bound_options(next_turn, 4), {})
+        self.assertEqual(broker._plan_scale(next_turn), broker._plan_scale(grant))
+        self.assertEqual(broker._plan_scale({**grant, 'conversation': str(uuid4())}), 1)
+        # Replayed thinking text bytes (absent from raw_context) do not inflate plan or clear density ratios;
+        # signatures, visible text, and tool_use blocks are excluded from thinking_size.
+        from .anthropic_model import OPUS_THINKING_MODEL
+        thinking_profile = AnthropicProfileV2(model=OPUS_THINKING_MODEL, context_tokens=400_000)
+        t_call = str(uuid4())
+        thinking_profile.remember_tool_response([
+            {'type': 'thinking', 'thinking': 't' * 140_000, 'signature': 'sig' * 5_000},
+            {'type': 'text', 'text': 'visible'},
+            {'type': 'tool_use', 'id': 'toolu_1', 'name': 'terminal', 'input': {'command': 'ls'}},
+        ], {t_call: {'name': 'terminal', 'arguments': {'command': 'ls'}, 'alias': 'terminal', 'provider_id': 'toolu_1'}})
+        think_raw = {'instructions': 'rules', 'messages': [
+            *[{'role': 'user', 'content': 'u' * 55_600} for _ in range(5)],
+            {'role': 'assistant', 'content': 'visible'},
+            {'role': 'assistant', 'tool_calls': [{'id': t_call, 'type': 'function',
+                                                  'function': {'name': 'terminal', 'arguments': {'command': 'ls'}}}]},
+            {'role': 'tool', 'tool_call_id': t_call, 'name': 'terminal', 'content': 'ok'},
+        ], 'tools': [self.declaration()]}
+        self.assertEqual(thinking_profile.replayed_thinking_bytes(think_raw), 140_000)
+        saved_profile = broker.profile
+        broker.profile = thinking_profile
+        try:
+            think_grant = {**grant, 'message': str(uuid4())}
+            broker._observe_bound_scale(think_grant, 105_000, think_raw, think_raw, {})
+            self.assertAlmostEqual(broker._plan_scale(think_grant), 1.0, delta=0.05)
+            self.assertAlmostEqual(broker._clear_scale(think_grant, 2), 0.6, delta=0.05)
+        finally:
+            broker.profile = saved_profile
         broker.profile.model = 'another-model'
         self.assertEqual([broker._bound_options(grant, number) for number in (2, 4)], [{}, {}])
         self.assertEqual(broker._plan_scale(grant), 1)
