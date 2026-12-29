@@ -145,6 +145,12 @@ _OPEN_CATALOG = {
     'note-limit': ('turn', 'This work already has the most notes that it can take.'),
     # ADR 0316 amendment of 2026-12-20: a job attempt that reached its run deadline; the next attempt continues it.
     'run-deadline': ('turn', 'The background job paused at the end of one run. It continues in its next run.'),
+    # ADR 0316 amendment of 2026-12-28 (Proposed): background work asked its member a question and waits for the answer.
+    'member-answer': ('turn', 'The agent asked a question and waits for your answer.'),
+    'question-expired': ('turn', 'The agent asked a question and got no answer in time, so this work ended. Steps it '
+                                 'already took may have completed.'),
+    'question-limit': ('host', 'The agent had a question, but this work could not wait for your answer. Other work in '
+                               'this workspace may already wait for you. Steps it already took may have completed.'),
 }
 
 # docs/editions.md: the codes whose member text an extension may give. An extension gives its own text for
@@ -254,6 +260,9 @@ PROVIDER_REFUSAL_CODES = frozenset({'provider-usage-limit', 'provider-billing',
 # ADR 0316 amendment of 2026-12-28 (Proposed): the ends of a model request that a later request can pass. Work that
 # nobody waits for waits and continues after one of them. Every other refusal needs a change by a person.
 PROVIDER_WAIT_CODES = ('provider-rate-limit', 'model-service-error', 'provider-unreachable', 'model-connection-failed')
+# The same amendment: every reason for which such work goes back to the queue and waits until a time. ``member-answer``
+# waits for the member's answer to the work's question (``workspaces.background_questions``).
+WAIT_CODES = (*PROVIDER_WAIT_CODES, 'member-answer')
 
 
 def provider_refusal(category):

@@ -579,6 +579,60 @@ These are application guards.
 This record defines only the job seam.
 Each source adapter has its own record, its own credentials and its own egress rules.
 
+#### Amendment of 2026-12-28 (Proposed): the signed webhook
+
+Status of this amendment: Proposed. The product owner has not accepted it.
+It builds the first slice of this section: one general source, a signed webhook, and the subscription. The page names a subscription an event trigger.
+It has no adapter for a connector, a mailbox or a chat platform.
+
+Decision 1: only the member makes a subscription, in the agent's Routines panel, through the chat edge with the member's session.
+To make it is to approve its instruction, its event types and its limits. No model reaches these actions, so an agent cannot propose one yet.
+The subscription gives the owner, the agent, the instruction and the authority. The event gives only its text.
+
+- The approval stands for 30 days, as its standing authority (ADR 0053) does. Then the subscription pauses, and the member resumes it. A resume has a new authority.
+- An agent has at most 8 subscriptions and a member at most 32. An assistant takes none.
+- The target conversation is the agent's current conversation, as for an agent message. A new one is made when there is none.
+- A pause and a deletion drop the event that waits and stop the runs that the subscription started.
+- Each receipt and each start checks the subscription, the agent and the authority again.
+  So a pause, a deletion and a suspended agent stop it at once, and the end of the membership stops it when its authority goes, which is the next publisher cycle.
+
+Decision 2: the content service checks the signature, over the raw body, before anything reads the body.
+
+- The form is that of Standard Webhooks: `webhook-id`, `webhook-timestamp` and `webhook-signature` with HMAC-SHA256. The time may differ from the host's by 300 seconds.
+  GitHub signs no time, so its own form is not accepted.
+- The host makes the secret and shows it once. It is kept with the instruction in the content service, encrypted under the member's conversation key.
+  This is the proposal for the open decision on where a source keeps its secret. The control plane and the audit records never have it.
+- An unknown, a paused and a badly signed subscription give the same 404 and the same text. Such a request leaves no row.
+  The time of the answer can show that a subscription is active, because only then does the host open its secret. Its identifier is random (122 bits), so nobody can find one by trying.
+- The route is `POST /chat/hooks/<id>` on the chat edge that exists. There is no new listener.
+  It needs no sign-in: the signature is its only credential. The edge bounds the body (32 KiB), the time to read it, the rate of a client address and the requests at one time.
+
+Decision 3: the bounds of this section, in the content database, so a restart changes none of them.
+
+- A delivery identifier is kept for 7 days as a digest. A repeat gets the same 202 and starts nothing.
+- All events of one subscription have one coalescing key. The quiet window is 30 seconds and the longest wait is 300 seconds; the member cannot change them.
+- The member sets the runs in an hour, at most 60, and the spend of a run, at most the agent's own limit for a job. An event over the hour's limit is dropped, and the panel says so.
+- One subscription takes at most 600 deliveries in an hour. More get 429.
+- An event that could not start within one hour is dropped, and the panel says so.
+
+Decision 4: the event text is data.
+
+- The turn's text is the member's instruction. The event is a field of its own, cut at 16 KiB, and the model reads it in the untrusted-content frame of a connector result.
+  The frame comes from the stored turn, so a replayed round builds the same request.
+- The turn runs in the member's conversation with the job's time and spend limits. It makes no report, and it stays when the job record goes.
+- The turn cannot start a background job, message an agent, propose or cancel a routine, set a goal, install a skill from a public hub, or change the saved notes.
+  A later turn reads the notes, so a hostile event could otherwise act long after it.
+- Every tool that asks the member still asks. An approval that the member gave earlier for an agent and a tool also applies in an event's turn, as it does in a routine's.
+
+All of these are application guards in the edge and the content service, not a security boundary.
+
+Open items of this amendment:
+
+- Whether an event's turn must ask again where the member approved a tool before.
+- Whether an agent may propose a subscription that the member confirms.
+- Whether the webhook needs a record of its own, as this section says of each source adapter.
+- Whether the member gets a sign that deliveries with a bad signature arrive. Now only the sender sees the 404.
+
 ### 6. Quick member messages join into one turn
 
 When a turn of a conversation is admitted, the host takes each member message of that conversation that waits in the queue into the one turn, in order.
@@ -828,6 +882,66 @@ Open items of this amendment:
 - Whether the wait counts in a job's run time. This amendment says yes, so a job can wait for less than 30 minutes in total.
 - Whether a routine may wait for longer, which needs a longer authority for a routine that ran once.
 
+#### Amendment of 2026-12-28 (Proposed): background work asks the member
+
+Status of this amendment: Proposed. The product owner has not accepted it.
+It extends sections 2, 3 and 8, and it uses the wait of the amendment above.
+
+Reason.
+A job, a goal's run and a routine could not ask a question.
+Their turn ended with the question as its answer, or the agent guessed. The member then had to start the work again.
+
+Decision 1: the agent asks with `clarify`, as in a chat turn, and the member sees the same card.
+In a job's or a routine's turn the call does not end the turn. The turn waits, and the member's answer becomes the result of the same call.
+The agent can give each question a `default`: what it does without an answer.
+The report turn of a job, a room's turn and a delegated child do not wait: for them `clarify` stays as it was.
+A job's or a routine's turn that cannot wait gets a closed result, and the agent goes on without the member or ends with a clear report.
+This is a turn that called `delegate_task`, that asked 3 times, that is in its last round or that has too little time left.
+
+Decision 2: the question and the answer are content, and the wait is a queue record.
+
+- The content service keeps the question and the answer, encrypted, beside the turn. The grant of the turn names the turn.
+- The turn goes back to the queue with the closed reason `member-answer` and with `until`. It holds no slot, no worker and no computer. The job is `resume_pending`.
+- The queue record has no text of the question or of the answer.
+- An attempt that starts while the question is open, for example after a crash, waits again until the same time.
+
+Decision 3: only the member answers.
+
+- The answer comes through the authenticated chat request `question_answer`. The content service checks the login, the owner, the agent and the number of the question.
+- No tool, event, page or other agent has a path to it.
+- The first answer stands. A second click or a retry changes nothing, and a late answer is refused with a message.
+- The edge stores the answer first and then ends the wait. When it stops between the two, the next read of the page ends the wait, and at the latest the end of the wait does.
+- The answer is text for the agent. It is not an approval, and each approval keeps its own path.
+- The next attempt starts as each later attempt does. The host checks the membership, the agent, the permissions and the spend limit again.
+
+Decision 4: the bounds.
+
+- All questions of one turn wait at most 24 hours together. One turn asks at most 3 times. A question that could wait for less than 5 minutes is not asked.
+- The wait does not count in the job's 30 minutes or in the times of a crash resume. The resume record adds `paused` for this.
+- A turn waits for an answer only while fewer than 4 turns of the workspace wait: routine turns of either wait, and jobs that wait for an answer. Otherwise the turn ends with `question-limit`.
+- A routine that runs once waits for about 25 minutes, because its authority stands for 30 minutes.
+- The authority of a job has a fixed end, so this end is 24 hours later. The content service still ends a job that asked nothing at the earlier time, and its authority ends with it.
+- The model ledger keeps a run namespace open for 24 hours more, because a later attempt writes to it.
+
+Decision 5: the end of the wait without an answer.
+The work goes on with the stated defaults when each question has one, and the agent says so in its answer.
+Otherwise the work ends with `question-expired` and a clear message.
+A goal's run that ends this way counts as a run without progress.
+
+Decision 6: the member learns about the question.
+The question raises one alert of the kind `clarification-required` on the existing path. The alert has no text of the question.
+The answer or the end of the turn resolves the alert.
+The question is in the chat of the conversation that started the job or that has the routine, and in the list of background jobs.
+Stop and Clear work while the work waits.
+
+All of these are application guards in the host, the queue and the content service, not a security boundary.
+
+Open items of this amendment:
+
+- The values: 24 hours, 3 questions, 5 minutes and 4 waiting turns.
+- Whether a goal's run that got no answer counts as a run without progress.
+- Whether the alert shows the text of the question.
+
 ### 9. Rules that stay
 
 - A trusted adapter creates the tenant principal of each attempt. The client, the model and an event never supply it.
@@ -920,4 +1034,4 @@ Implementation choices of the retention (slice 2b, 2026-12-21):
 These items stay open:
 
 - Whether joined member messages need a short timer, or whether the queue at admission is enough.
-- Where each event source keeps its signature secret.
+- Where each event source keeps its signature secret. The amendment of 2026-12-28 in section 5 proposes it for the webhook.

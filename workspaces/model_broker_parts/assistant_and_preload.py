@@ -495,6 +495,10 @@ class AssistantAndPreloadMixin:
                                       'notes: target memory, action add, with content.'})
             arguments = {'target': 'memory', 'action': 'add',
                          'content': f'[room: {self._room_notes[:80]}] {content.strip()}'}
+        if name != 'workspace_notes' and getattr(self, '_event_turn', False):
+            # ADR 0316 section 5: every later turn reads the saved notes, so no outside event may lead to a change.
+            return mb.json.dumps({'success': False, 'error': 'An outside event started this turn, so it cannot change '
+                                  'the saved notes. Tell the member what is worth saving.'})
         if name == 'workspace_notes':
             # dezk-ai/dezk#363: with the date of each entry of the own note and the profile.
             dated = (lambda target: self.note_session.note_dated(grant, target)) if callable(
@@ -522,6 +526,8 @@ class AssistantAndPreloadMixin:
         self._job_turn = context.get('job_turn') is True
         self._unattended_turn = context.get('member_turn') is not True
         self._goal_run = self._job_turn and context.get('goal_run') is True
+        self._background_questions = context.get('background_questions') is True
+        self._event_turn = self._job_turn and context.get('event_turn') is True
         # ADR 0316 amendment of 2026-12-20: the end of the job's run time, by which an attempt pauses for the next.
         self._job_deadline = context.get('job_deadline') if self._job_turn else None
         spend = context.get('job_spend') if self._job_turn else None
@@ -698,7 +704,8 @@ class AssistantAndPreloadMixin:
         ``RESUME_UNKNOWN_NOTE``; no tool call runs again. A next round whose only records are the results of all
         those calls, as a job attempt that paused at its run deadline leaves it, sends those results again. A turn
         that delegated work, a turn whose next round has other records, and a round that recorded output after its
-        request (a crash while it streamed) are not covered: the attempt ends as an interrupted turn."""
+        request (a crash while it streamed) are not covered: the attempt ends as an interrupted turn. The call that
+        asked the member a question gets the member's answer (``_member_answer``)."""
         from ..denials import DiagnosticDenied
         from ..model_ledger import (FINAL_CONTINUATION_CODES, RESUME_UNKNOWN_NOTE, STEERING_CONTINUATION)
         records = context['records']
@@ -720,9 +727,11 @@ class AssistantAndPreloadMixin:
             segment = self._recorded_segment(records[len(prior):], outstanding, number)
             self._resume_notes = frozenset()
         else:
+            answered = self._member_answer(context.get('question'), outstanding)
             segment = [{'role': 'tool', 'tool_call_id': call['id'], 'name': self._bridge_call(call)['name'],
-                        'content': RESUME_UNKNOWN_NOTE} for call in outstanding]
-            self._resume_notes = frozenset((number, item['tool_call_id']) for item in segment)
+                        'content': answered.get(call['id'], RESUME_UNKNOWN_NOTE)} for call in outstanding]
+            self._resume_notes = frozenset((number, item['tool_call_id']) for item in segment
+                                           if item['tool_call_id'] not in answered)
         corrections, final_taken, last = 0, 0, None
         for row in self.ledger.records.earlier_corrections((subject, message, number)):
             code = self.ledger.records.round((subject, message, row[0]))['terminal_diagnostic']
@@ -736,6 +745,29 @@ class AssistantAndPreloadMixin:
                 'progress_since_correction': progress,
                 'seen_calls': sorted(wrapper['record']['id'] for wrapper in prior
                                      if wrapper['record']['type'] == 'tool_call')}
+
+    def _member_answer(self, asked, outstanding):
+        """ADR 0316 amendment of 2026-12-28: ``{call: result}`` for the outstanding ``clarify`` call whose question the
+        content service keeps, or an empty dict. A question that is still open, for example after a crash, lets the
+        turn wait again. The work ends when its time passed and it stated no default."""
+        from ..background_questions import result
+        from ..denials import DiagnosticDenied, diagnostic
+        if asked is None or asked['call'] not in {call['id'] for call in outstanding}:
+            return {}
+        text = result(asked)
+        if text is not None:
+            return {asked['call']: text}
+        if asked['state'] == 'open':
+            self.provider_wait = {'until': asked['until']}
+        self.last_diagnostic = diagnostic('member-answer' if asked['state'] == 'open' else 'question-expired')
+        raise DiagnosticDenied(self.last_diagnostic['code'])
+
+    def asks_member(self):
+        """ADR 0316 amendment of 2026-12-28: whether ``clarify`` waits for the member's answer in this turn. It is fixed
+        for the turn, so that each round has the same text."""
+        return (getattr(self, '_background_questions', False) and self.delegated_child is None and self.assistant is None
+                and not getattr(self, '_room_turn', False)
+                and callable(getattr(self.note_session, 'question_ask', None)))
 
     def _recorded_segment(self, pending, outstanding, number):
         """ADR 0316: the guest segment that the next round already recorded, as the guest sent it: one result for
@@ -771,9 +803,9 @@ class AssistantAndPreloadMixin:
 
     def waits_for_provider(self, records, until):
         """ADR 0316 amendment of 2026-12-28: whether this turn may wait for its model provider until ``until`` (None:
-        the provider named no time) and a later attempt continue it. Only a background job's or a routine's turn waits,
-        within the queue's bounds (``dispatch_queue``). A room's turn has a time limit of its own, and no later attempt
-        continues a turn that delegated work (``_resume_plan``)."""
+        the provider named no time, or the turn waits for its member) and a later attempt continue it. Only a background
+        job's or a routine's turn waits, within the queue's bounds (``dispatch_queue``). A room's turn has a time limit
+        of its own, and no later attempt continues a turn that delegated work (``_resume_plan``)."""
         from ..dispatch_queue import JOB_ATTEMPT_MIN_SECONDS, ROUTINE_WAIT_SECONDS
         job, now = getattr(self, '_job_turn', False), self.wall()
         if (not (job or getattr(self, '_scheduled_turn', False)) or getattr(self, '_room_turn', False)

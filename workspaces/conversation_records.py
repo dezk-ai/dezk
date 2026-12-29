@@ -135,8 +135,12 @@ class ConversationOperation(Enum):
     ALERT_ROWS_SELECT_2 = (
         'SELECT id,subject,operation,outcome,conversation,EXISTS(SELECT 1 FROM tenant_activity asked WHERE '
         "asked.tenant=tenant_activity.tenant AND asked.operation IN ('turn.clarification','bot.alert',"
-        "'turn.paused') AND asked.message=tenant_activity.message),alert_text,alert_markdown,alert_severity "
+        "'turn.paused') AND asked.message=tenant_activity.message),alert_text,alert_markdown,alert_severity,message "
         'FROM tenant_activity WHERE tenant=%(tenant)s AND id>%(p0)s ORDER BY id LIMIT %(p1)s')
+    # ADR 0316 amendment of 2026-12-28: whether the latest question of a background turn is asked or closed.
+    QUESTION_ACTIVITY_SELECT = (
+        'SELECT outcome FROM tenant_activity WHERE tenant_activity.tenant=%(tenant)s AND subject=%(p0)s AND '
+        "message=%(p1)s AND operation='turn.question' ORDER BY id DESC LIMIT 1")
     REQUEST_BOT_ALERT_SELECT = (
         'SELECT 1 FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '
@@ -428,7 +432,8 @@ class ConversationOperation(Enum):
         'SELECT kind FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '
         "message=%(p2)s AND kind IN ('stopped','set_aside','working','failure','citation_details',"
-        "'next_steps','correction','compacted','context_fill','steer','clarification','work') AND sequence=0")
+        "'next_steps','correction','compacted','context_fill','steer','clarification','work','question') "
+        'AND sequence=0')
     HISTORY_TURN_READ_SELECT_2 = (
         'SELECT 1 FROM ' + PACKED_CONTENT +
         ' content WHERE content.tenant=%(tenant)s AND subject=%(p0)s AND conversation=%(p1)s AND '
@@ -582,6 +587,42 @@ class ConversationOperation(Enum):
     AGENT_GOAL_RUN_UPDATE = (
         'UPDATE agent_goals SET job=%(p0)s,runs=runs+1,settled=false,next_run=NULL WHERE tenant=%(tenant)s '
         "AND id=%(p1)s AND runs=%(p2)s AND settled AND state='active'")
+    # ADR 0316 section 5: the event triggers. The advisory lock orders concurrent creates of one member across
+    # conversations; the hold changes nothing and takes the row of an active trigger, so two deliveries, or a
+    # delivery and a pause, of one trigger come one after the other.
+    EVENT_TRIGGER_LOCK = 'SELECT pg_advisory_xact_lock(%(p0)s)'
+    EVENT_TRIGGER_COUNTS = (
+        'SELECT count(*) FILTER (WHERE agent=%(p1)s),count(*) FROM event_subscriptions WHERE tenant=%(tenant)s '
+        'AND subject=%(p0)s')
+    EVENT_TRIGGER_INSERT = (
+        'INSERT INTO event_subscriptions (tenant,id,subject,workspace,agent,conversation,nonce,ciphertext,limits,'
+        'state,session_digest,permission_revision,created,approved,authority) VALUES (%(tenant)s,%(p0)s,%(p1)s,'
+        "%(p2)s,%(p3)s,%(p4)s,%(p5)s,%(p6)s,%(p7)s,'active',%(p8)s,%(p9)s,%(p10)s,%(p10)s,%(p11)s)")
+    EVENT_TRIGGER_HOLD_UPDATE = (
+        "UPDATE event_subscriptions SET state='active' WHERE tenant=%(tenant)s AND id=%(p0)s AND authority=%(p1)s "
+        "AND state='active'")
+    EVENT_DELIVERY_SELECT = (
+        'SELECT 1 FROM event_deliveries WHERE tenant=%(tenant)s AND subscription=%(p0)s AND delivery=%(p1)s')
+    EVENT_HOUR_COUNTS = (
+        'SELECT count(*) FILTER (WHERE received>%(p1)s),count(*) FILTER (WHERE started>%(p1)s) '
+        'FROM event_deliveries WHERE tenant=%(tenant)s AND subscription=%(p0)s')
+    EVENT_WAITING_SELECT = (
+        'SELECT delivery,first,joined,nonce,ciphertext FROM event_deliveries WHERE tenant=%(tenant)s '
+        "AND subscription=%(p0)s AND state='waiting'")
+    EVENT_JOINED_UPDATE = (
+        "UPDATE event_deliveries SET state='joined',nonce=NULL,ciphertext=NULL WHERE tenant=%(tenant)s "
+        "AND subscription=%(p0)s AND delivery=%(p1)s AND state='waiting'")
+    EVENT_DELIVERY_INSERT = (
+        'INSERT INTO event_deliveries (tenant,subscription,delivery,subject,received,first,joined,state,nonce,'
+        'ciphertext) VALUES (%(tenant)s,%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,%(p5)s,%(p6)s,%(p7)s,%(p8)s)')
+    EVENT_STARTED_UPDATE = (
+        "UPDATE event_deliveries SET state='started',started=%(p2)s,job=%(p3)s,nonce=NULL,ciphertext=NULL "
+        "WHERE tenant=%(tenant)s AND subscription=%(p0)s AND delivery=%(p1)s AND state='waiting'")
+    EVENT_JOB_INSERT = (
+        'INSERT INTO agent_jobs (tenant,id,subject,workspace,agent,conversation,message,call,task_index,nonce,'
+        'ciphertext,limits,state,run,session_digest,permission_revision,created,subscription) VALUES '
+        "(%(tenant)s,%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,%(p5)s,'event',0,%(p6)s,%(p7)s,%(p8)s,'pending',"
+        '%(p5)s,%(p9)s,%(p10)s,%(p11)s,%(p5)s)')
     # ADR 0275: an entry is stored in the transaction of its write, within the turn budget.
     DELIVERY_TURN_ENTRY_INSERT = (
         'INSERT INTO delivery_turn_entries (tenant,entry,turn,operation,round,position,digest,result_digest,'

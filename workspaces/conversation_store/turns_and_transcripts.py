@@ -5,6 +5,14 @@ import json
 
 from guest.hermes.protocol import single_tool_search_call
 
+from ..background_questions import (
+    QUESTION_LEAST_SECONDS,
+    QUESTION_WAIT_SECONDS,
+    QUESTIONS_PER_TURN,
+    answer_checked,
+    questions_checked,
+    waited,
+)
 from ..conversation_records import ConversationOperation as Op
 from ..conversation_validators import (
     AGENT_RECORD_LIMIT,
@@ -41,12 +49,18 @@ class TurnsTranscriptsMixin:
         return None if row is None else (row[0], row[1])
 
     def submit(self, subject, conversation, request, text, origin=None, *, preload_tools=None, attachments=None,
-               routine=None, agent=None, hop=None, spoken=False, reports=None):
+               routine=None, agent=None, hop=None, spoken=False, reports=None, event=None):
         identifier(request)
         bounded_text(text, MESSAGE_LIMIT)
-        if origin not in (None, 'schedule', 'room', 'job', 'job-report', *READ_ONLY_ORIGINS):
+        if origin not in (None, 'schedule', 'room', 'job', 'job-report', 'event', *READ_ONLY_ORIGINS):
             raise ProviderDenied('Invalid turn origin.')
         record = {'text': text, 'request': request}
+        if (event is not None) != (origin == 'event'):
+            raise ProviderDenied('Invalid turn origin.')
+        if event is not None:
+            # ADR 0316 section 5: the outside event, apart from the text, which is the member's instruction.
+            from ..event_triggers import event_checked
+            record['event'] = event_checked(event)
         if (reports is not None) != (origin == 'job-report'):
             raise ProviderDenied('Invalid turn origin.')
         if reports is not None:
@@ -65,15 +79,15 @@ class TurnsTranscriptsMixin:
                 raise ProviderDenied('Invalid turn origin.')
             record['hop'] = hop
         if routine is not None:
-            # The name of the routine that woke the turn, as it was
+            # The name of the routine or the event trigger that woke the turn, as it was
             # at the wake; a label for the page, never an identifier.
             from ..schedule_store import ScheduleRefused, checked_name
             try:
                 routine = checked_name(routine)
             except ScheduleRefused:
                 raise ProviderDenied('Invalid routine name.') from None
-            if origin != 'schedule':
-                raise ProviderDenied('Only a scheduled wake carries a routine name.')
+            if origin not in ('schedule', 'event'):
+                raise ProviderDenied('Only a scheduled wake or an event carries a routine name.')
             if routine is not None:
                 record['routine'] = routine
         if attachments:
@@ -720,6 +734,110 @@ class TurnsTranscriptsMixin:
                     ).fetchone() is None):
                 self.write(cipher, subject, conversation, message, 'steering_closed', 0, {'closed': True})
             return self.steering_notes(subject, conversation, message, cipher=cipher)
+
+    # ADR 0316 amendment of 2026-12-28: the questions that a background turn asks its member, and the answers.
+    def _stored(self, subject, conversation, message, kind, sequence):
+        return self.records.execute(Op.READ_SELECT, (conversation, subject, message, kind, sequence)).fetchone() is not None
+
+    def asked_member(self, subject, conversation, message):
+        """Whether this turn asked its member a question. It needs no key."""
+        return self._stored(subject, conversation, message, 'question', 0)
+
+    def turn_questions(self, subject, conversation, message, *, cipher=None):
+        """The questions of one turn in order, each ``{'call', 'questions', 'asked', 'until', 'answered', 'answer'}``.
+        ``answered`` and ``answer`` are None before the member's answer."""
+        found = []
+        with self.read_snapshot():
+            for sequence in range(QUESTIONS_PER_TURN):
+                row = self.records.execute(
+                    Op.READ_SELECT, (conversation, subject, message, 'question', sequence)).fetchone()
+                if row is None:
+                    break
+                cipher = self.key(subject, 'history', conversation) if cipher is None else cipher
+                item = self._decrypted(cipher, subject, conversation, message, 'question', sequence, row[0], row[1])
+                reply = self.records.execute(
+                    Op.READ_SELECT, (conversation, subject, message, 'question_answer', sequence)).fetchone()
+                answer = (self._decrypted(cipher, subject, conversation, message, 'question_answer', sequence,
+                                          reply[0], reply[1])
+                          if reply is not None else {'answered': None, 'text': None})
+                found.append({**item, 'answered': answer['answered'], 'answer': answer['text']})
+        return found
+
+    def question_ask(self, subject, conversation, message, call, questions, *, latest=None, shown=None):
+        """Keep the question that this turn's ``call`` asks, and return until when the turn waits for the answer, or
+        None when it cannot ask another one. The same call again changes nothing. ``latest`` is the end of the turn's
+        authority, if it ends. ``shown`` is the conversation that the member's alert opens."""
+        identifier(call)
+        questions = questions_checked(questions)
+        cipher = self.key(subject, 'append', conversation, message)
+        with self.transaction(conversation):
+            self.read(cipher, subject, conversation, message, 'user', 0)
+            if self.terminal_exists(subject, conversation, message):
+                raise ProviderDenied('Turn already ended.')
+            asked, now = self.turn_questions(subject, conversation, message, cipher=cipher), _conv().time.time()
+            if asked and asked[-1]['call'] == call:
+                if asked[-1]['questions'] != questions:
+                    raise ProviderDenied('Conflicting background question.')
+                return asked[-1]['until']
+            until = now + QUESTION_WAIT_SECONDS - waited(asked, now)
+            until = until if latest is None else min(until, latest)
+            if len(asked) >= QUESTIONS_PER_TURN or until < now + QUESTION_LEAST_SECONDS:
+                return None
+            self.write(cipher, subject, conversation, message, 'question', len(asked),
+                       {'call': call, 'questions': questions, 'asked': now, 'until': until})
+            self.record_activity(subject, 'turn.question', 'asked', conversation if shown is None else shown, message)
+        return until
+
+    def question_answer(self, subject, conversation, message, number, text, *, shown=None, check_only=False):
+        """Keep the member's answer to question ``number`` of a turn that waits for it. The first answer stands: the
+        same answer again changes nothing. A question that is answered, expired or not the latest one takes no other
+        answer, and a turn that ended takes none. With ``check_only=True``, only verify that the stored answer matches
+        ``text`` identically without writing."""
+        answer_checked(message, number, text)
+        cipher = self.key(subject, 'submit', conversation)
+        if check_only:
+            with self.read_snapshot():
+                asked = self.turn_questions(subject, conversation, message, cipher=cipher)
+                item = asked[number] if number == len(asked) - 1 else None
+                if item is not None and item['answered'] is not None and item['answer'] == text:
+                    return
+            from ..denials import diagnostic
+            closed = ProviderDenied('Background question closed.')
+            closed.diagnostic = diagnostic('turn-ended')
+            raise closed
+        with self.transaction(conversation):
+            asked = self.turn_questions(subject, conversation, message, cipher=cipher)
+            now, item = _conv().time.time(), asked[number] if number == len(asked) - 1 else None
+            if item is not None and item['answered'] is not None and item['answer'] == text:
+                return
+            if (item is None or item['answered'] is not None or now >= item['until']
+                    or self.terminal_exists(subject, conversation, message)):
+                # The code crosses the service RPC, which drops the text; the chat edge reads it.
+                from ..denials import diagnostic
+                closed = ProviderDenied('Background question closed.')
+                closed.diagnostic = diagnostic('turn-ended')
+                raise closed
+            self.write(cipher, subject, conversation, message, 'question_answer', number, {'text': text, 'answered': now})
+            self.record_activity(subject, 'turn.question', 'closed', conversation if shown is None else shown, message)
+
+    def question_shown(self, subject, conversation, message, *, cipher=None):
+        """The latest question of a turn as its member's page shows it, or None: its number and the questions.
+        ``answered`` is True when the member answered it. A question whose time passed is not shown."""
+        asked = self.turn_questions(subject, conversation, message, cipher=cipher)
+        if not asked:
+            return None
+        if asked[-1]['answered'] is not None:
+            return {'answered': True}
+        if _conv().time.time() >= asked[-1]['until']:
+            return None
+        return {'answered': False, 'number': len(asked) - 1, 'questions': asked[-1]['questions']}
+
+    def close_question(self, subject, conversation, message):
+        """The turn ended: an alert that still asks for its answer is done."""
+        with self.mutation():
+            row = self.records.execute(Op.QUESTION_ACTIVITY_SELECT, (subject, message)).fetchone()
+            if row is not None and row[0] == 'asked':
+                self.record_activity(subject, 'turn.question', 'closed', conversation, message)
 
     def steering_notes(self, subject, conversation, message, *, cipher=None):
         """Ordered mid-turn steering notes recorded on one turn."""

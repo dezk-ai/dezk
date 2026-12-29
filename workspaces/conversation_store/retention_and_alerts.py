@@ -284,6 +284,11 @@ class RetentionAlertsMixin:
                     if row[6] is not None:
                         rows.append({'id': row[0], 'subject': row[1], 'outcome': 'clarification',
                                      'conversation': row[4], 'text': row[6]})
+                elif row[2] == 'turn.question':
+                    # ADR 0316 amendment of 2026-12-28: background work asks its member, or no longer waits for the
+                    # answer. The alert has no text: the question stays in the chat.
+                    rows.append({'id': row[0], 'subject': row[1], 'outcome': f'question-{row[3]}',
+                                 'conversation': row[4], 'turn': row[9]})
                 elif row[2] == 'turn.paused':
                     # ADR 0131: a scheduled turn stopped at its limits; the owner is asked to continue.
                     rows.append({'id': row[0], 'subject': row[1], 'outcome': 'paused', 'conversation': row[4],

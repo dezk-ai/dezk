@@ -247,8 +247,8 @@ class ModelSession:
         optional = {'bot', 'plugins', 'preload_tools', 'preload_hint_issues', 'attachments', 'host_clock',
                     'sovereignty', 'guest_hub_skills', 'skill_index', 'host_notes', 'agent_roster',
                     'agent_roster_more', 'member_turn', 'scheduled_turn', 'job_turn', 'job_deadline', 'job_spend', 'goal_run',
-                    'steering'} | (
-                        {'earlier_tools', 'compaction', 'carried', 'plan'} if whole else set())
+                    'event_turn', 'steering', 'background_questions'} | (
+                        {'earlier_tools', 'compaction', 'carried', 'plan', 'question'} if whole else set())
         added = set(value) - optional - fields if isinstance(value, dict) else set()
         answers = None
         if added:
@@ -290,7 +290,12 @@ class ModelSession:
                                              or type(value['job_spend']) is not int
                                              or not 0 < value['job_spend'] <= JOB_SPEND_MICROS)
                 or 'goal_run' in value and (value['goal_run'] is not True or value.get('job_turn') is not True)
+                # ADR 0316 section 5: an outside event started this job's turn, in the member's conversation.
+                or 'event_turn' in value and (value['event_turn'] is not True or value.get('job_turn') is not True
+                                              or 'goal_run' in value)
                 or 'steering' in value and not _steering_checked(value['steering'])
+                or 'background_questions' in value and (value['background_questions'] is not True
+                                                        or 'member_turn' in value)
                 or whole and (type(value['base_cursor']) is not int
                               or not 1 <= value['base_cursor'] < 2 ** 63)
                 or type(value['generation']) is not int
@@ -309,6 +314,12 @@ class ModelSession:
                 raise ValueError
         except (KeyError, TypeError, ValueError, ProviderDenied) as exc:
             raise ProviderDenied('Agent context acknowledgment conflicts.') from exc
+        if 'question' in value:
+            # ADR 0316 amendment of 2026-12-28: only background work asks a question and waits for the answer.
+            from .background_questions import question_checked
+            if 'background_questions' not in value:
+                raise ProviderDenied('Agent context acknowledgment conflicts.')
+            value['question'] = question_checked(value['question'])
         if 'skill_index' in value:
             # Metadata rows only; the broker bounds what it renders.
             from .skill_index import checked
@@ -423,6 +434,16 @@ class ModelSession:
         if result not in ({'kept': True}, {'kept': False}):
             raise ProviderDenied('Kept plan acknowledgment conflicts.')
         return result['kept']
+
+    def question_ask(self, grant, call, questions):
+        """ADR 0316 amendment of 2026-12-28: keep the question of this background turn, and return until when the turn
+        waits for its member's answer, or None when it cannot ask."""
+        result = self.content(grant, 'agent.question', schema=1, call=call, questions=questions)
+        if (not isinstance(result, dict) or set(result) != {'until'}
+                or result['until'] is not None and (type(result['until']) not in (int, float)
+                                                    or not 0 < result['until'] < 2**40)):
+            raise ProviderDenied('Background question acknowledgment conflicts.')
+        return result['until']
 
     def goal_cost(self, grant, cost):
         """ADR 0316 section 8: keep what this goal run's turn cost."""

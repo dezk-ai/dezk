@@ -112,7 +112,7 @@ test('at the largest text Routines keeps a usable height and the panel has no Ac
     // Routines live inside the Agent settings modal.
     await openAgentSettings(page, 'Routines');
     const schedules = page.locator('#chat-schedules');
-    await expect(schedules.locator('.chat-schedule')).toHaveCount(6);
+    await expect(schedules.locator('#chat-schedule-list .chat-schedule')).toHaveCount(6);
     await expect(page.locator('#agent-settings')).not.toContainText('Shared with activity viewers');
     const sizes = await page.evaluate(() => {
       const modal = document.querySelector('#agent-settings .agent-main')!.getBoundingClientRect();

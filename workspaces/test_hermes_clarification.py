@@ -2,9 +2,11 @@
 from uuid import uuid4
 
 from guest.hermes.protocol import LOCAL_TOOL_DECLARATIONS
+from .denials import DiagnosticDenied
+from .dispatch_queue import attempt_run
 from .firecracker import ProviderDenied
 from .hermes_clarification import MAX_CHOICES, normalize_clarification, render_clarification, validate_clarification_questions
-from testing.model_broker_v2_fixture import ModelBrokerV2Fixture, BatchTransport, completed, tool_event
+from testing.model_broker_v2_fixture import ModelBrokerV2Fixture, BatchTransport, completed, text_event, tool_event
 from unittest import TestCase
 from guest.hermes.protocol import HostProtocolError, plugin_files_digest, validate_plugin_frame, validate_turn
 from workspaces.model_protocol import build_plugin_frame
@@ -57,6 +59,11 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
             {'question': 'Anything else?', 'choices': [], 'multi_select': False, 'placeholder': 'e.g. Friday'},
             {'question': 'Too long?', 'choices': [], 'multi_select': False},
             {'question': 'Blank?', 'choices': [], 'multi_select': False}])
+        # Only background work states what it does without an answer.
+        for background, stated in ((False, {}), (True, {'default': 'Mail'})):
+            self.assertEqual(normalize_clarification({'question': 'Q?', 'choices': ['Mail'], 'default': ' Mail '},
+                                                     background=background),
+                             [{'question': 'Q?', 'choices': ['Mail'], 'multi_select': False, **stated}])
         self.assertEqual(validate_clarification_questions(normalized), normalized)
         self.assertEqual(render_clarification(normalized), render_clarification({'questions': normalized}))
         for bad in (None, [], [{}], [{'question': 'Q?', 'choices': [], 'multi_select': True}],
@@ -67,6 +74,8 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
                     [{'question': 'Q?', 'choices': [], 'multi_select': False, 'placeholder': 'p' * 129}],
                     [{'question': 'Q?', 'choices': [], 'multi_select': False, 'placeholder': 7}],
                     [{'question': 'Q?', 'choices': ['A'], 'multi_select': False, 'placeholder': 'hint'}],
+                    [{'question': 'Q?', 'choices': [], 'multi_select': False, 'default': ' '}],
+                    [{'question': 'Q?', 'choices': [], 'multi_select': False, 'default': 'd' * 513}],
                     [{'question': 'Q?', 'choices': [], 'multi_select': False, 'extra': 1}]):
             with self.subTest(bad=bad), self.assertRaisesRegex(
                     ProviderDenied, 'Invalid clarification request'):
@@ -124,7 +133,73 @@ class ClarificationRenderingTests(ModelBrokerV2Fixture):
             'clarification_questions': [{'question': 'When is it due?', 'choices': [],
                                          'multi_select': False, 'placeholder': 'e.g. Friday'}],
         }])
+        # ADR 0316 amendment of 2026-12-28: a job's or a routine's turn asks with the same tool and waits. The next
+        # attempt gives the model the answer as the result of the same call; an answer that never came ends the work,
+        # or gives the stated default. The content service holds the question, and the guest runs no call.
+        job = {'job_turn': True, 'job_deadline': 4600, 'job_spend': 1_000_000, 'background_questions': True}
+        named = {'question': 'Which Alex?', 'choices': ['Alex Chen', 'Alex Rivera'], 'multi_select': False}
+        limited = {**named, 'default': 'Alex Chen'}
+        asked = lambda state, questions=(named,), answer=None: {
+            'questions': list(questions), 'until': 5000, 'state': state, 'answer': answer}
+        for name, context, question, then in (
+                ('job', job, named, asked('answered', answer='Alex Rivera')),
+                ('routine', {'scheduled_turn': True, 'background_questions': True}, named, asked('answered', answer='Both')),
+                ('default', job, limited, asked('expired', [limited])), ('expired', job, named, asked('expired')),
+                ('crash', job, named, asked('open')), ('unkept', job, named, None), ('spent', job, named, 'spent'),
+                ('job-end', {**job, 'job_deadline': 1050}, named, 'spent')):
+            with self.subTest(name=name):
+                self.setUp()
+                call_id, kept, tools = str(uuid4()), [], [declaration()]
+                transport = BatchTransport([completed(tool_event(call_id, 'clarify', {'questions': [question]})),
+                                            completed(text_event('done'))])
 
+                def attempt(number, *, kept=kept, then=then, transport=transport, context=context, **more):
+                    self.grant.update(run=attempt_run(self.grant['message'], number), generation=number, session_epoch=number)
+                    broker = self.broker(transport, agent_context=lambda grant: {
+                        **self.agent_context(grant), **context, **more})
+                    broker.note_session = SimpleNamespace(question_ask=lambda grant, call, questions: (
+                        kept.append((call, questions)) or (None if then == 'spent' else 5000)))
+                    return broker
+                broker = attempt(1)
+                broker.turn(None)
+                if then == 'spent':
+                    # A turn that cannot ask, or whose job is almost over, goes on without the member.
+                    waits = await broker.respond_v2(None, self.request(tools=tools), deliver=self.deliver)
+                    self.assertEqual((waits['outcome'], broker.provider_wait, len(kept)),
+                                     ('tool_results_required', None, int(name == 'spent')))
+                    self.assertIn('cannot ask a question now', self.records[-1]['record']['content'])
+                    continue
+                with self.assertRaises(DiagnosticDenied):
+                    await broker.respond_v2(None, self.request(tools=tools), deliver=self.deliver)
+                self.assertEqual((broker.last_diagnostic['code'], broker.provider_wait, kept),
+                                 ('member-answer', {'until': 5000}, [(call_id, [question])]))
+                self.assertEqual((self.content_outcomes, self.chunks), ([], []))  # The turn did not end.
+                shown = transport.calls[0][0]['context']
+                self.assertIn('An answer is not an approval', shown['instructions'])
+                self.assertNotIn('A clarify call ends this turn', shown['instructions'])
+                self.assertIn('default', shown['tools'][0]['function']['parameters']['properties']['questions']['items'][
+                    'properties'])
+                later = attempt(2, **({} if then is None else {'question': {'call': call_id, **then}}))
+                if name in ('expired', 'crash'):
+                    code = {'expired': 'question-expired', 'crash': 'member-answer'}[name]
+                    with self.assertRaises(DiagnosticDenied):
+                        later.turn(None)
+                    self.assertEqual((later.last_diagnostic['code'], later.provider_wait),
+                                     (code, {'until': 5000} if name == 'crash' else None))
+                    continue
+                later.turn(None)
+                (result,) = later.resume_plan['segment']
+                self.assertEqual((later.resume_plan['round'], result['tool_call_id'], result['name']), (2, call_id, 'clarify'))
+                self.assertIn({'default': 'Default: Alex Chen', 'unkept': 'unknown'}.get(name) or then['answer'],
+                              result['content'])
+                self.assertEqual('is not an approval' in result['content'] or 'not an approval' in result['content'],
+                                 name in ('job', 'routine'))
+                done = await later.respond_v2(None, self.request(2, tools=tools, segment=[result]), deliver=self.deliver)
+                self.assertEqual((done['outcome'], self.content_outcomes), ('completed', ['completed']))
+                sent = transport.calls[1][0]['context']
+                self.assertEqual((sent['tools'], sent['instructions']),
+                                 (shown['tools'], shown['instructions'].replace('ound 1 of', 'ound 2 of')))
+                self.assertIn(result['content'], [message.get('content') for message in sent['messages']])
 
     async def test_clarification_cannot_be_combined_with_another_call(self):
         transport = BatchTransport([completed(
