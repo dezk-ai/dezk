@@ -399,6 +399,9 @@ export type ChatOps = {
   resubscribe: () => void;
   watch: (attempt: number, revalidateOnFail?: boolean) => Promise<void>;
   reconcileVisibleTurn: (force?: boolean) => Promise<void>;
+  arrive: (owner: string) => void;
+  comeBack: () => void;
+  showRecap: () => void;
 };
 
 export type ChatContext = {

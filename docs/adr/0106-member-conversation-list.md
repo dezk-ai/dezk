@@ -192,3 +192,61 @@ The page refreshes the list after authorization and after each sent message.
 4. The edge accepts only the closed optional cursor and bot fields and refuses a login without chat access.
 5. A new device opens the newest listed conversation and lists the others.
 6. A stale saved pointer never displaces the newest listed conversation.
+
+## Where was I — amendment of 2026-12-28
+
+Status: Proposed. The product owner has not accepted this amendment.
+
+### The problem
+
+An agent has one long chat with its member.
+Routines, background jobs, goals and other agents add turns to it while the member is away.
+A member who comes back must read upwards to find what happened and what waits for them.
+
+### Decision of the amendment
+
+1. After an absence, one line at the end of the chat says what waits for the member, what was done, and what they asked last.
+   Waiting are an open question, an approval, a failed or paused run, a failed job, and a goal or a routine that needs the member.
+2. The line uses only facts that the page already reads: the turns, the agent's jobs, goal and routines, and the waiting approvals.
+   It makes no model call. It adds no chat action and no record on the host.
+3. The page keeps one time for each conversation: the member's last input while that conversation was open.
+   It keeps it in the browser, under the same opaque membership scope as the last bot.
+   It holds no text, it grants nothing, and sign-out removes it.
+   No existing signal has this time. An alert has a read time of its own, the acknowledgement of a failed run is an administrator's, and the session activity names no conversation.
+4. The member's own last message also proves that they were there, on any device.
+   The later of the two times starts the catch-up.
+   After a sign-out, and on another device, only the message counts, so the line can repeat something that the member saw.
+5. The line shows after an absence of one hour or more, and only when something happened.
+   A meeting or a break is shorter, and the date line between turns already shows a gap of 15 minutes.
+   A shorter time would bring the line back during one working session.
+   A routine run with nothing to report is no news. The answer to the last message is at the end of the chat, so it brings no line by itself.
+6. The line keeps one height and lies over the end of the list, which gets the same room. It moves no text.
+   Each item opens its turn, or the Routines section, which also holds the jobs and the goal.
+   Dismiss, a new message, or another conversation ends the line.
+7. `/recap` shows the same line on demand ([ADR 0202](0202-chat-commands-and-personal-skills.md)).
+
+### No sentence from a model
+
+A short sentence from a model, only when the member asks for it, was part of the request.
+This record rejected titles from the model because of the added call and the second copy of content.
+A sentence that is asked for and never stored would respect both reasons.
+It is not built, because the platform has no path for it:
+
+- The summary call of [ADR 0290](0290-conversation-compaction.md) runs only inside an admitted turn.
+  The grant, the model policy, the audit record and the cost record are of that turn, and one admitted message has at most one summary call.
+- The text of a model call reaches the page only as stored content of a turn.
+  So the sentence would be stored, and the conversation would get one more turn.
+
+The product owner can choose one of these:
+
+- A hidden run whose text the host deletes after the member reads it.
+- A new class of model call outside a turn, with its own grant, key reason, audit record and cost record.
+- No such sentence. This amendment proposes this one.
+
+### Open decisions of the amendment
+
+- Whether one hour is the right absence.
+- Whether the time moves to the host, so that it follows the member across devices and sign-outs. That needs a stored record and a chat action.
+- The line is in English, as the rest of the page. Only the quoted message is in the member's own language.
+
+A browser test covers the line, its items, the dismissal, a reload soon after, and `/recap`.

@@ -38,6 +38,7 @@ export const COMMANDS: CommandSpec[] = [
   {name: 'search', argument: 'required', usage: '/search text', summary: 'Search your conversations.'},
   // The agent's Past conversations, as its ⋯ menu entry opens them.
   {name: 'resume', argument: 'none', summary: 'Reopen an earlier conversation with this agent.'},
+  {name: 'recap', argument: 'none', summary: 'Show what happened here since you were away, and what waits for you.'},
   {name: 'link', argument: 'none', summary: 'Copy the link to this conversation.'},
   {name: 'files', argument: 'none', summary: 'Open your files.'},
   {name: 'computer', argument: 'none', summary: 'Show the computer of this agent.'},
