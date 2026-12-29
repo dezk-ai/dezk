@@ -512,7 +512,10 @@ class EncryptedJailerBackend(JailerBackend):
         name = self.mapping_name(state, growing=True)
         # A crashed grow may have left its own mapping; nothing else uses this name.
         self.close_mapping(name)
-        resized = False
+        # On a repeated grow the file is already at new_bytes and ext4 may already
+        # have grown in the earlier attempt, so rollback must verify filesystem size
+        # before truncating back to old_bytes.
+        resized = st.st_size > old_bytes
         if st.st_size < new_bytes:
             # The guest can fill the added bytes, so the volume must hold them and its reserve.
             # Nothing has changed yet, so the computer boots on its old disk.
