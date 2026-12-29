@@ -22,13 +22,13 @@ class ContextPreloadTests(ModelBrokerV2Fixture):
         broker.turn('trusted')
         return broker
 
-    def fetching(self, transport, extra=None):
+    def fetching(self, transport, extra=None, **overrides):
         from .chat_attachments import DECLARATION, FETCH_TOOL
         table = {name: {'declaration': declaration, 'execute': lambda grant, request, call: '{}',
                         'action_class': 'connector', 'execution': 'guest-called', 'programmatic_read': True}
                  for name, declaration in {FETCH_TOOL: DECLARATION, **(extra or {})}.items()}
         from guest.hermes.catalog import BRIDGE_BY_NAME
-        return self.preloading(transport, host_tools=table), self.tools() + [BRIDGE_BY_NAME[name] for name in ('tool_search', 'tool_describe', 'tool_call')]
+        return self.preloading(transport, host_tools=table, **overrides), self.tools() + [BRIDGE_BY_NAME[name] for name in ('tool_search', 'tool_describe', 'tool_call')]
 
     def results(self, calls):
         return [{'role': 'tool', 'tool_call_id': call['id'], 'name': call['name'],
@@ -338,41 +338,51 @@ class ContextPreloadTests(ModelBrokerV2Fixture):
         await broker.respond_v2('trusted', self.request(tools=tools), deliver=self.deliver)
         self.assertEqual([event['call']['name'] for event in self.delivered], ['workspace_notes', 'tool_call'])
 
-    async def test_a_thinking_profile_gets_its_skill_reads_as_text(self):
+    async def test_a_thinking_profile_gets_its_skill_reads_and_attachments_as_text(self):
         # Such a model cannot take a host-written tool call before its signed thinking, and Sonnet 5.5
-        # ignored a line that named the skill. The host reads the skill, and the model gets its text.
+        # ignored a line that named the skill. The host reads the skill and saves the files, and the model gets
+        # the text, so it does not spend its first call on a fetch.
         from .hermes_guidance import HOST_PRELOAD_NOTICE
-        from .model_broker import HOST_SKILL_TEXT
+        from .model_broker import HOST_ATTACHMENT_TEXT, HOST_SKILL_TEXT
         profile = ToolProfile()
         profile.preserves_thinking = True
         transport = BatchTransport([completed(text_event('Done.'))])
         rows = [{'name': 'local-notes', 'description': 'Notes.', 'source': 'personal', 'read': 'skill_view'}]
         context = self.agent_context
-        self.agent_context = lambda grant: {**context(grant), 'skill_index': rows, 'prefix': {
+        self.agent_context = lambda grant: {**context(grant), 'skill_index': rows, 'attachments': ['resume.pdf'], 'prefix': {
             **context(grant)['prefix'], 'messages': [{'role': 'user', 'content': '/local-notes'}]}}
-        tools = self.tools() + [self.declaration('skill_view')]
         # A carried call has no signed thinking, so such a profile keeps the names-only note.
         earlier = str(uuid4())
         self.carried = [{'type': 'tool_call', 'id': earlier, 'name': 'terminal', 'arguments': {}},
                         {'type': 'tool_result', 'tool_call_id': earlier, 'name': 'terminal', 'content': 'ok'}]
-        broker = self.preloading(transport, profile=profile)
-        terminal = await broker.respond_v2('trusted', self.request(tools=tools), deliver=self.deliver)
+        broker, tools = self.fetching(transport, profile=profile)
+        tools += [self.declaration('skill_view')]
+        first = self.request(tools=tools)
+        terminal = await broker.respond_v2('trusted', first, deliver=self.deliver)
         self.assertEqual((terminal['outcome'], transport.calls), ('tool_results_required', []))
         calls = [event['call'] for event in self.delivered]
-        self.assertEqual([(call['name'], call['arguments']) for call in calls], [('skill_view', {'name': 'local-notes'})])
-        segment = [{**result, 'content': 'Keep notes in notes.md.'} for result in self.results(calls)]
+        self.assertEqual([(call['name'], call['arguments']) for call in calls], [
+            ('tool_call', {'name': 'attachment.fetch', 'arguments': {'name': 'resume.pdf'}}),
+            ('skill_view', {'name': 'local-notes'})])
+        # The host answers the fetch, and the computer answers the read of its own skill.
+        frame = {'operation': 'tool.call', 'schema': 1, 'request': first['request'], 'round': 1,
+                 'call_id': calls[0]['id'], 'name': 'tool_call', 'arguments': calls[0]['arguments']}
+        broker.finish_tool_call('trusted', frame, broker.stage_tool_call('trusted', frame))
+        segment = [{**self.results(calls)[1], 'content': 'Keep notes in notes.md.'}]
         terminal = await broker.respond_v2('trusted', self.request(2, segment=segment, tools=tools),
                                            deliver=self.deliver)
         self.assertEqual(terminal['outcome'], 'completed')
         sent = transport.calls[0][0]['context']
-        self.assertEqual([message['role'] for message in sent['messages']], ['user', 'user', 'user'])
-        self.assertIn(HOST_SKILL_TEXT.format(name='local-notes'), sent['messages'][1]['content'])
-        self.assertIn('Keep notes in notes.md.', sent['messages'][1]['content'])
+        self.assertEqual([message['role'] for message in sent['messages']], ['user'] * 4)
+        self.assertIn(HOST_ATTACHMENT_TEXT.format(name='resume.pdf'), sent['messages'][1]['content'])
+        self.assertIn(HOST_SKILL_TEXT.format(name='local-notes'), sent['messages'][2]['content'])
+        self.assertIn('Keep notes in notes.md.', sent['messages'][2]['content'])
         self.assertNotIn(HOST_PRELOAD_NOTICE, sent['messages'][-1]['content'])
         self.assertNotIn('before you answer: local-notes.', sent['instructions'])
         # The read stays a host-observed record, so the turn's evidence of the skill read is unchanged.
         self.assertEqual([(wrapper['origin'], wrapper['record']['name']) for wrapper in self.records
-                          if wrapper['record']['type'] == 'tool_call'], [('host-observed', 'skill_view')])
+                          if wrapper['record']['type'] == 'tool_call'],
+                         [('host-observed', 'attachment.fetch'), ('host-observed', 'skill_view')])
 
     async def test_the_preload_is_off_by_default(self):
         transport = BatchTransport([completed(text_event('Hello.'))])

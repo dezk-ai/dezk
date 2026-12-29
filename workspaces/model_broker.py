@@ -218,6 +218,7 @@ from .model_ledger import (
     CONTEXT_PRELOAD_NAMESPACE as CONTEXT_PRELOAD_NAMESPACE,
     attachment_preload_records as attachment_preload_records,
     skill_command_records as skill_command_records,
+    HOST_ATTACHMENT_TEXT as HOST_ATTACHMENT_TEXT,
     HOST_SKILL_TEXT as HOST_SKILL_TEXT,
     thinking_preload_messages as thinking_preload_messages,
     SKILL_VIEW_TOOLS as SKILL_VIEW_TOOLS,

@@ -855,10 +855,14 @@ def skill_command_records(message, rows, local):
 HOST_SKILL_TEXT = ('[Host note: the host read the {name} skill for this message, because the message names it or '
                    'matches its keywords. Its text follows. Follow it to do what the member asked. You do not need '
                    'to read it again, and do not mention this read.]')
+HOST_ATTACHMENT_TEXT = ('[Host note: the host fetched the attached file {name} for this message. The result follows. '
+                        'If it gives a path, read the file there and do not fetch it again. Do not mention this step.]')
 
 
 def thinking_preload_messages(records):
-    """The opening round's skill reads as user messages, by call id; the calls themselves are left out."""
+    """The opening round's skill reads and saved attachments as user messages, by call id; the calls themselves
+    are left out."""
+    from .chat_attachments import FETCH_TOOL
     calls = {wrapper['record']['id']: wrapper['record'] for wrapper in records
              if wrapper['record'].get('type') == 'tool_call' and wrapper['record'].get('preload') is True}
     messages = {}
@@ -867,8 +871,9 @@ def thinking_preload_messages(records):
         call = calls.get(record.get('tool_call_id')) if record.get('type') == 'tool_result' else None
         if call is not None:
             name = str(call['arguments'].get('name', ''))
+            note = HOST_ATTACHMENT_TEXT if call['name'] == FETCH_TOOL else HOST_SKILL_TEXT
             messages[record['tool_call_id']] = {
-                'role': 'user', 'content': HOST_SKILL_TEXT.format(name=name) + '\n\n'
+                'role': 'user', 'content': note.format(name=name) + '\n\n'
                 + untrusted_wrapped(record['name'], record['content'])}
     return calls, messages
 
