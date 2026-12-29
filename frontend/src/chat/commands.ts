@@ -2,7 +2,6 @@
 import {CommandRefused, done, setCommandHandler} from '../chat-commands';
 import {sleep, type ClientError} from '../client';
 import {addLocalNotice} from '../command-notices';
-import {startComputer} from '../computer-state';
 import {SearchRefused, setResultOpener, setSearcher, type SearchResult} from '../conversation-search';
 import {renameConversation, setConversationTitle, setRenamer, TitleRefused} from '../conversation-title';
 import {runningOf} from '../history';
@@ -11,7 +10,7 @@ import {PAST_EVENT, setPastLister, setPastRenamer, setReopener, type PastConvers
 import {RUN_STOP_EVENT} from '../run-strip';
 import {CONTINUE_TEXT} from '../text';
 import {failed, paused, type ChatTurn} from '../turn';
-import {appendNote, NOTES_OFF, NotesError, notesStartFailure} from '../workspace-notes';
+import {appendNote, NotesError} from '../workspace-notes';
 import {currentBotId, isBotAvailable, isEpochActive, isStoppingRun} from './machine';
 import {roomOpen, uuid, type ChatContext} from './types';
 
@@ -203,24 +202,13 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
 }
 
 function registerNotesAndLearningCommands(ctx: ChatContext, usable: () => boolean): void {
-  const {state, composer, computerStart} = ctx;
+  const {state, composer} = ctx;
 
-  const notesOff = () => new CommandRefused(NOTES_OFF, {
-    label: 'Start computer',
-    run: async () => {
-      try { await startComputer(); }
-      catch (exc) { throw new CommandRefused((await notesStartFailure(exc)).message); }
-      return 'Starting your computer. Send the note again when it is on.';
-    },
-  });
-
-  // ADR 0202 amendment of 2026-10-22: /remember adds one dated line to the notes
-  // through the Files edge, with no model turn; /memory opens the notes beside the chat.
-  // The /memory command and the Open notes control of a saved note's row.
+  // ADR 0243 section 5: /remember adds one dated line to the host notes with no model turn;
+  // /memory opens the notes beside the chat. Both work whether the computer is on or off.
   const openNotes = async () => {
     const bot = currentBotId(state.machine);
     if (state.machine.stopped || !bot || roomOpen()) throw new CommandRefused('Open a conversation with your agent first.');
-    if (!await computerStart.awake()) throw notesOff();
     openBeside({kind: 'notes', bot});
     return 'The notes of this agent are open.';
   };
@@ -232,11 +220,8 @@ function registerNotesAndLearningCommands(ctx: ChatContext, usable: () => boolea
     const shared = /^shared(?:\s|$)/.test(text);
     const note = shared ? text.slice(6).trim() : text;
     if (!note) throw new CommandRefused('Type /remember shared and what all your agents should remember.');
-    // Owner request 2026-10-23: a computer that is starting, or off, is started and awaited first.
-    if (!await computerStart.awake()) throw notesOff();
     try { await appendNote(shared ? 'shared' : 'bot', bot, note); }
     catch (error) {
-      if (error instanceof NotesError && error.reason === 'off') throw notesOff();
       throw new CommandRefused(error instanceof NotesError ? error.message
         : 'The note was not confirmed. Type /memory to check the notes before you try again.');
     }

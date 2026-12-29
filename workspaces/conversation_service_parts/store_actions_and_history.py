@@ -534,6 +534,31 @@ class StoreActionsAndHistoryMixin:
             owner['subject'], request['conversation'], before=request['before'], limit=request['limit'],
             include_feedback=True), response_limit=cs.RPC_HISTORY_RESPONSE_LIMIT)
 
+    def _checked_note_target(self, owner, request):
+        cs = _cs()
+        scope, bot = request['scope'], request['bot']
+        if (type(scope) is not str or scope not in cs.ConversationStore.NOTE_SCOPES
+                or type(bot) is not str or (scope == 'bot') != bool(bot)):
+            raise cs.ProviderDenied('Invalid workspace note.')
+        if scope == 'bot':
+            cs.identifier(bot)
+            if self.bots is None:
+                raise cs.ProviderDenied('Agents unavailable.')
+            self.bots.current(owner, bot)
+        return scope, bot
+
+    def _handle_store_note_read(self, store, owner, request):
+        scope, bot = self._checked_note_target(owner, request)
+        return store.member_note_read(owner['subject'], scope, bot)
+
+    def _handle_store_note_append(self, store, owner, request):
+        scope, bot = self._checked_note_target(owner, request)
+        return store.member_note_append(owner['subject'], scope, request['text'], request['date'], bot)
+
+    def _handle_store_note_save(self, store, owner, request):
+        scope, bot = self._checked_note_target(owner, request)
+        return store.member_note_save(owner['subject'], scope, request['text'], request['version'], bot)
+
     def _handle_store_history(self, store, owner, request):
         cs = _cs()
         history = store.history(owner['subject'], request['conversation'], include_requests=True,

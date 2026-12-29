@@ -142,6 +142,10 @@ ADMISSION_CAPABILITIES = {
     'skill_install_request': 'private_chat',
     'learn_draft': 'private_chat',
     'learn_draft_close': 'private_chat',
+    # ADR 0243 section 5: the member's host notes for /memory and /remember.
+    'note_read': 'private_chat',
+    'note_append': 'private_chat',
+    'note_save': 'private_chat',
 }
 # docs/editions.md (amendment of 2026-11-26): an extension may add chat edge actions with their schema, admission
 # capability, record and handler (the ``chat_actions`` registry of ``workspaces.extensions``). The open edition has
@@ -1167,6 +1171,9 @@ _ACTION_SCHEMAS = {
     'learn': (frozenset({'conversation', 'request', 'topic'}),),
     'learn_draft': (frozenset({'conversation', 'draft'}),),
     'learn_draft_close': (frozenset({'conversation', 'draft'}),),
+    'note_read': (frozenset({'scope', 'bot'}),),
+    'note_append': (frozenset({'scope', 'bot', 'text', 'date'}),),
+    'note_save': (frozenset({'scope', 'bot', 'text', 'version'}),),
     'activity_state': (frozenset(), frozenset({'range'})),
     'activity_ack': (frozenset({'owner', 'bot', 'at'}),),
     'activity_stream': (frozenset(),),
@@ -1915,6 +1922,8 @@ class _ChatApiHandler:
                     result = await database_task(_admit_and_call)
                 finally:
                     admitted = admitted_box[0]
+                if action in ('note_append', 'note_save') and isinstance(result, dict) and 'error' in result:
+                    return web.json_response(result, status=422, headers=headers)
                 return web.json_response(result, headers=headers)
             await database_task(self._edge.coordinator.admit, source, capability)
             admitted = True

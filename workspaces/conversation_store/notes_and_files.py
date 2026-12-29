@@ -317,6 +317,83 @@ class NotesAndFilesMixin:
                                json.dumps({'schema': 1, 'entries': dates}, separators=(',', ':')), moment)
             self._note_put(cipher, subject, scope, bot, text, moment)
 
+    def member_note_read(self, subject, scope, bot=''):
+        """One note of the member, authorized as a history read, for the chat notes view."""
+        self._note_checked(scope, bot)
+        cipher = self._note_cipher(subject, 'history')
+        text = self._note_text(cipher, subject, scope, bot)
+        present = bool(text)
+        value = text if present else ''
+        return {
+            'scope': scope,
+            'exists': present,
+            'version': hashlib.sha256(value.encode('utf-8')).hexdigest() if present else 'absent',
+            'text': value,
+            'size': len(value.encode('utf-8')),
+            'limit': self.NOTE_BYTES,
+        }
+
+    def member_note_append(self, subject, scope, text, day, bot='', *, now=None):
+        """Add one dated /remember line to the member's own or shared host note."""
+        from ..workspace_files import NoteTextRefused, note_entry
+        from ..workspace_note_tools import NOTES_BUDGET
+        self._note_checked(scope, bot)
+        if scope == 'profile':
+            raise ProviderDenied('Invalid workspace note.')
+        try:
+            entry = note_entry(text, day).strip()
+        except NoteTextRefused as exc:
+            return {'error': exc.code, 'message': exc.message}
+        cipher = self._note_cipher(subject, 'submit')
+        moment = _conv().time.time() if now is None else now
+        with self.transaction():
+            current = (self._note_text(cipher, subject, scope, bot) or '').rstrip()
+            result = (current + '\n\u00a7\n' if current else '') + entry + '\n'
+            size = len(result.encode('utf-8'))
+            if len(result) - 1 > NOTES_BUDGET or size > self.NOTE_BYTES:
+                return {'error': 'too-large', 'message': 'This note is full. Type /memory to tidy it, then try again.'}
+            self._note_put(cipher, subject, scope, bot, result, moment)
+        return {
+            'scope': scope,
+            'version': hashlib.sha256(result.encode('utf-8')).hexdigest(),
+            'size': size,
+            'limit': self.NOTE_BYTES,
+        }
+
+    def member_note_save(self, subject, scope, text, version, bot='', *, now=None):
+        """Replace or clear one host note when its stored version still matches."""
+        from ..workspace_files import NoteTextRefused, checked_note_text
+        self._note_checked(scope, bot)
+        if type(version) is not str or (version != 'absent' and not re.fullmatch(r'[0-9a-f]{64}', version)):
+            raise ProviderDenied('Invalid workspace note.')
+        try:
+            if type(text) is str:
+                try:
+                    raw_size = len(text.encode('utf-8'))
+                except UnicodeError:
+                    raw_size = 0
+                if raw_size > self.NOTE_BYTES:
+                    return {'error': 'too-large', 'message': 'The notes can be at most 16 KiB. Make them shorter.'}
+            cleaned = checked_note_text(text)
+        except NoteTextRefused as exc:
+            return {'error': exc.code, 'message': exc.message}
+        cipher = self._note_cipher(subject, 'submit')
+        moment = _conv().time.time() if now is None else now
+        size = len(cleaned.encode('utf-8'))
+        with self.transaction():
+            current = self._note_text(cipher, subject, scope, bot)
+            current_version = hashlib.sha256(current.encode('utf-8')).hexdigest() if current else 'absent'
+            if current_version != version:
+                return {'error': 'changed',
+                        'message': 'The notes changed after you opened them. Refresh, then edit them again.'}
+            self._note_put(cipher, subject, scope, bot, cleaned, moment)
+        return {
+            'scope': scope,
+            'version': hashlib.sha256(cleaned.encode('utf-8')).hexdigest() if cleaned else 'absent',
+            'size': size,
+            'limit': self.NOTE_BYTES,
+        }
+
     # Set by ConversationService.open_conversation: the members whose notes are known to be on the host
     # (decision D), or None to read each time. Only notes_delete and a member's erase end that state.
     notes_known = None

@@ -134,6 +134,10 @@ class DispatchMixin:
         'activity_ack': (frozenset({'action', 'cookie', 'owner', 'bot', 'at'}),),
         # ADR 0195: the live run an administrator's Stop names, for the edge.
         'activity_stop_target': (frozenset({'action', 'cookie', 'owner', 'bot', 'since'}),),
+        # ADR 0243 section 5: the member's host notes for /memory and /remember.
+        'note_read': (frozenset({'action', 'cookie', 'scope', 'bot'}),),
+        'note_append': (frozenset({'action', 'cookie', 'scope', 'bot', 'text', 'date'}),),
+        'note_save': (frozenset({'action', 'cookie', 'scope', 'bot', 'text', 'version'}),),
         # docs/editions.md decision 2g: the open per-turn usage of the login's own runs.
         'run_usage': (frozenset({'action', 'cookie', 'runs'}),),
     })
@@ -214,6 +218,9 @@ class DispatchMixin:
         'conversation_files': '_handle_store_conversation_files',
         'history_page': '_handle_store_history_page',
         'history': '_handle_store_history',
+        'note_read': '_handle_store_note_read',
+        'note_append': '_handle_store_note_append',
+        'note_save': '_handle_store_note_save',
     })
 
     def handle(self, request, uid):

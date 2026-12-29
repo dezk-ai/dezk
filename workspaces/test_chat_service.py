@@ -226,6 +226,31 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                                  'snippet': 'Budget review', 'match': [0, 6], 'title': 'Budget review', 'renamed': True,
                                  'at': 1, 'bot': None, 'bot_name': None}] if 'budget' in request['query'].casefold() else [],
                     'cursor': None}
+        if request['action'] in ('note_read', 'note_append', 'note_save'):
+            notes = self.__dict__.setdefault('host_notes', {})
+            key = (request['scope'], request['bot'])
+            current = notes.get(key, '')
+            version = lambda text: hashlib.sha256(text.encode('utf-8')).hexdigest() if text else 'absent'
+            if request['action'] == 'note_read':
+                return {'scope': request['scope'], 'exists': bool(current), 'version': version(current),
+                        'text': current, 'size': len(current.encode('utf-8')), 'limit': 16384}
+            if request['action'] == 'note_append':
+                from .workspace_files import NoteTextRefused, note_entry
+                try:
+                    entry = note_entry(request['text'], request['date']).strip()
+                except NoteTextRefused as exc:
+                    return {'error': exc.code, 'message': exc.message}
+                updated = ((current.rstrip() + '\n\u00a7\n') if current.rstrip() else '') + entry + '\n'
+                if len(updated) - 1 > 2200 or len(updated.encode('utf-8')) > 16384:
+                    return {'error': 'too-large', 'message': 'This note is full.'}
+                notes[key] = updated
+                return {'scope': request['scope'], 'version': version(updated), 'size': len(updated.encode('utf-8')), 'limit': 16384}
+            if len(request['text'].encode('utf-8')) > 16384:
+                return {'error': 'too-large', 'message': 'Too large.'}
+            if request['version'] != version(current):
+                return {'error': 'changed', 'message': 'Changed.'}
+            notes[key] = request['text']
+            return {'scope': request['scope'], 'version': version(request['text']), 'size': len(request['text'].encode('utf-8')), 'limit': 16384}
         if request['conversation'] != self.conversation:
             raise ProviderDenied('Not found.')
         if request['action'] == 'submit':
@@ -2334,8 +2359,26 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual(self.attached, [])
         for action, body in (('skill_detach', {'conversation': self.conversation, 'name': 'pdf', 'extra': 1}),):
             self.assertEqual((await self.post(action, body)).status, 400)
+        # ADR 0243 section 5: host note routes round-trip and return 422 on tagged refusals.
+        from datetime import datetime, timezone
+        today = datetime.now(timezone.utc).date().isoformat()
+        response = await self.post('note_read', {'scope': 'bot', 'bot': BOT})
+        self.assertEqual((response.status, (await response.json())['version']), (200, 'absent'))
+        response = await self.post('note_append', {'scope': 'bot', 'bot': BOT, 'text': 'Prefers metric.', 'date': today})
+        self.assertEqual(response.status, 200)
+        saved_ver = (await response.json())['version']
+        response = await self.post('note_read', {'scope': 'bot', 'bot': BOT})
+        self.assertEqual((response.status, (await response.json())['text']), (200, f'- {today}: Prefers metric.\n'))
+        response = await self.post('note_append', {'scope': 'bot', 'bot': BOT, 'text': 'password is hunter2!', 'date': today})
+        self.assertEqual((response.status, (await response.json())['error']), (422, 'invalid-note'))
+        response = await self.post('note_save', {'scope': 'bot', 'bot': BOT, 'text': 'x', 'version': 'absent'})
+        self.assertEqual((response.status, (await response.json())['error']), (422, 'changed'))
+        response = await self.post('note_save', {'scope': 'bot', 'bot': BOT, 'text': 'x' * 16385, 'version': saved_ver})
+        self.assertEqual((response.status, (await response.json())['error']), (422, 'too-large'))
+        self.assertEqual((await self.post('note_read', {'scope': 'bot'})).status, 400)
         self.allowed = False
         self.assertEqual((await self.post('skills', {'conversation': self.conversation})).status, 403)
+        self.assertEqual((await self.post('note_read', {'scope': 'bot', 'bot': BOT})).status, 403)
 
     async def test_personal_skill_selection_is_private_chat_and_audited_without_text(self):
         """ADR 0202: selection and removal need private_chat, not bot_authoring, and each
