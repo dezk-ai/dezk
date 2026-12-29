@@ -370,11 +370,13 @@ class ChatHost:
         """ADR 0316 amendment of 2026-12-28: finish a paused attempt's live run entry in the content service
         so Activity does not show it as lost during or after its next attempt, and mark the turn as waiting."""
         target = self.targets.get('content')
-        conversation = context.get('conversation') if isinstance(context, dict) else None
-        if target is None or not conversation:
+        if target is None or not isinstance(context, dict):
+            return
+        conversation, digest = context.get('conversation'), context.get('session_digest')
+        if not conversation or not digest:
             return
         request = {'action': 'run.paused', 'owner': self.owner.fields(), 'conversation': conversation,
-                   'run': slot, 'message': message, 'until': until}
+                   'run': slot, 'message': message, 'session_digest': digest, 'until': until}
         try:
             rpc(target['socket'], request, expected_uid=target['uid'])
         except (ProviderDenied, OSError, KeyError, ValueError) as exc:
