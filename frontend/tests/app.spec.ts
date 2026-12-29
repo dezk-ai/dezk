@@ -814,7 +814,7 @@ test('last bot and the unsent text of each conversation survive refresh, and a s
   await reenterLastBotApp(page, true);
   releaseInFlight();
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
-  await expect(page.getByText('In flight saved', {exact: true})).toBeVisible();
+  await expect(page.locator('#chat-history').getByText('In flight saved', {exact: true})).toBeVisible();
   await expect(text).toHaveValue('');
   await expect.poll(readDraft).toBeNull();
   // Reload while a send is in flight, Case B: history does not contain the turn yet, so retry reuses the same request UUID.
