@@ -112,6 +112,15 @@ class SSEDecoderTests(TestCase):
         events = batched.feed(raw)
         self.assertEqual([e['type'] for e in events], ['response.output_text.delta', 'response.output_item.done', 'response.completed'])
         self.assertEqual(events[0]['delta'], 'Let me look.')
+        # DeepSeek V3.2 on Amazon Bedrock ends the text before each call with the tag of its own tool syntax.
+        call = chunk({'tool_calls': [{'index': 0, 'function': {'name': 'connector.mail.search', 'arguments': '{}'}}]})
+        for seconds in (0, 60):
+            for calls, text in (([call], 'If a < b, look.'), ([], 'If a < b, look.\n\n<\uff5cDSML\uff5cfunction_calls')):
+                with self.subTest(seconds=seconds, calls=len(calls)):
+                    marked = SSEDecoder('scope', {'connector.mail.search'}, text_batch_seconds=seconds).feed(sse(
+                        *(chunk({'content': part}) for part in ('If a <', ' b, look.', '\n\n<\uff5cDSML', '\uff5cfunction_calls')),
+                        *calls, chunk(finish='stop'), chunk(usage={'prompt_tokens': 15, 'completion_tokens': 9})))
+                    self.assertEqual(''.join(e.get('delta', '') for e in marked), text)
         for details, expected in (
             ({'cached_tokens': 3}, {'read': 3, 'write': 0}),
             ({'cached_tokens': 3, 'cache_write_tokens': 4}, {'read': 3, 'write': 4}),

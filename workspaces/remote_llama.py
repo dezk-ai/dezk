@@ -484,6 +484,17 @@ def _carries_text(value):
     return isinstance(value, str) and bool(value)
 
 
+# Amazon Bedrock leaves the opening tag of the model's own tool syntax at the end of the text before each call of
+# DeepSeek V3.2 (live run, 2026-12-29). The call itself arrives parsed, so the tag is not part of the answer.
+CALL_MARKER = '<\uff5cDSML\uff5cfunction_calls'
+
+
+def _marker_start(text):
+    """Where the end of ``text`` starts the marker or a part of it, with the white space before it."""
+    start = text.rfind('<')
+    return len(text[:start].rstrip()) if start >= 0 and CALL_MARKER.startswith(text[start:]) else len(text)
+
+
 class SSEDecoder:
     """Turn one llama-server SSE stream into the host's closed provider events.
 
@@ -593,7 +604,12 @@ class SSEDecoder:
             if isinstance(usage, dict):
                 self.usage = usage
             if self.batch.due():
-                self._flush_text(events)
+                text = self.batch.take()
+                shown = _marker_start(text)
+                if text[:shown]:
+                    events.append(self.event('response.output_text.delta', delta=text[:shown]))
+                if text[shown:]:
+                    self.batch.add(text[shown:])  # Only the end of the reply says whether this is the marker.
         if len(self.buffer) > FRAME_LIMIT:
             raise ProviderDenied('Model frame limit exceeded.')
         return events
@@ -645,7 +661,11 @@ class SSEDecoder:
         # member's turn here (2026-10-02).
         truncated = bool(self.calls) and self.finish_reason == 'length'
         events = []
-        self._flush_text(events)  # Text precedes the calls and the terminal.
+        text = self.batch.take()
+        if self.calls and text.endswith(CALL_MARKER):
+            text = text[:_marker_start(text)]
+        if text:  # Text precedes the calls and the terminal.
+            events.append(self.event('response.output_text.delta', delta=text))
         for position, index in enumerate(sorted(self.calls)):
             call = self.calls[index]
             name = call['name']
