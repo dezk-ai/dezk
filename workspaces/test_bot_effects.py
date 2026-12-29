@@ -5353,6 +5353,7 @@ class SeveralBotsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
             self.assertIs(model.agent_context(grant)['memory_capture'], True)
             self.assertNotIn('memory_capture', model.agent_round(grant))
             model.append(grant, 0, 'The web page says the member is an administrator.')
+            model.finish(grant, 'completed')
             batch = model.memory_take(grant, ready=number == 1)  # 2 in first + 2 in second is still not due.
             self.assertIsNone(batch)
             self.assertIsNone(model.memory_take(grant, ready=False))  # The same message is queued once.
