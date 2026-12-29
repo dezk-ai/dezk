@@ -3811,7 +3811,8 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         content = self.services['content'].content
         self.services['content'].handle({
             'action': 'run.paused', 'owner': self.owner, 'conversation': grant['conversation'],
-            'run': str(uuid4()), 'message': waiting, 'until': time.time() + 300}, 300)
+            'run': str(uuid4()), 'message': waiting, 'session_digest': self.cookie_digest,
+            'until': time.time() + 300}, 300)
         self.assertTrue(content.turn_waiting(self.owner, grant['conversation'], waiting))
         with patch.object(ConversationStore, 'history', with_earlier), \
                 patch.object(ConversationStore, 'agent_records', records):
@@ -5783,10 +5784,23 @@ class SeveralBotsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         mine_conv = self.user('create')
         mine_msg = self.user('submit', conversation=mine_conv, request=str(uuid4()), text='Mine')
         paused_run, attempt_two = str(uuid4()), str(uuid4())
+        colleague_digest = hashlib.sha256(cookie.encode()).hexdigest()
         content.activity_signal(self.owner, mine_conv, paused_run, tool='terminal')
         self.assertEqual(self.services['content'].handle({
             'action': 'run.paused', 'owner': self.owner, 'conversation': mine_conv,
-            'run': paused_run, 'message': mine_msg, 'until': clock[0] + 600}, 300), {'ok': True})
+            'run': paused_run, 'message': mine_msg, 'session_digest': '0' * 64,
+            'until': clock[0] + 600}, 300), {'ok': False})
+        with self.assertRaisesRegex(ProviderDenied, 'Run owner conflicts'):
+            self.services['content'].handle({
+                'action': 'run.paused', 'owner': self.owner, 'conversation': mine_conv,
+                'run': paused_run, 'message': mine_msg, 'session_digest': colleague_digest,
+                'until': clock[0] + 600}, 300)
+        self.assertFalse(content.turn_waiting(self.owner, mine_conv, mine_msg))
+        self.assertEqual([item['run'] for item in content.live_runs.snapshot(self.owner['tenant'])], [paused_run])
+        self.assertEqual(self.services['content'].handle({
+            'action': 'run.paused', 'owner': self.owner, 'conversation': mine_conv,
+            'run': paused_run, 'message': mine_msg, 'session_digest': self.cookie_digest,
+            'until': clock[0] + 600}, 300), {'ok': True})
         self.assertTrue(content.turn_waiting(self.owner, mine_conv, mine_msg))
         self.assertEqual([item['run'] for item in content.live_runs.snapshot(self.owner['tenant'])], [])
         content.activity_signal(self.owner, mine_conv, attempt_two, tool='terminal')
@@ -5794,8 +5808,35 @@ class SeveralBotsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         self.assertEqual([item['run'] for item in content.live_runs.snapshot(self.owner['tenant'])], [attempt_two])
         self.assertEqual(self.services['content'].handle({
             'action': 'run.failed', 'owner': self.owner, 'conversation': mine_conv,
-            'run': attempt_two, 'message': mine_msg, 'session_digest': self.cookie_digest,
-            'failure': 'provider-rate-limit'}, 300), {'finished': True})
+            'run': attempt_two, 'message': mine_msg, 'session_digest': '0' * 64,
+            'failure': 'provider-rate-limit'}, 300), {'finished': False})
+        with self.assertRaisesRegex(ProviderDenied, 'Run owner conflicts'):
+            self.services['content'].handle({
+                'action': 'run.failed', 'owner': self.owner, 'conversation': mine_conv,
+                'run': attempt_two, 'message': mine_msg, 'session_digest': colleague_digest,
+                'failure': 'provider-rate-limit'}, 300)
+        self.assertTrue(content.turn_waiting(self.owner, mine_conv, mine_msg))
+        self.assertEqual([item['run'] for item in content.live_runs.snapshot(self.owner['tenant'])], [attempt_two])
+        seen_ops = []
+        real_access = content.access
+        def tracking_access(digest):
+            found = real_access(digest)
+            if found is None:
+                return None
+            payload, inner = found
+            class Wrap:
+                def authorize(self, tenant, subject, op, conv, msg=None):
+                    seen_ops.append((op, conv, msg))
+                    return inner.authorize(tenant, subject, op, conv, msg)
+                def resolve_key(self, tenant, subject):
+                    return inner.resolve_key(tenant, subject)
+            return payload, Wrap()
+        with patch.object(content, 'access', tracking_access):
+            self.assertEqual(self.services['content'].handle({
+                'action': 'run.failed', 'owner': self.owner, 'conversation': mine_conv,
+                'run': attempt_two, 'message': mine_msg, 'session_digest': self.cookie_digest,
+                'failure': 'provider-rate-limit'}, 300), {'finished': True})
+        self.assertIn(('submit', mine_conv, mine_msg), seen_ops)
         self.assertFalse(content.turn_waiting(self.owner, mine_conv, mine_msg))
         self.assertEqual(self.services['content'].handle({
             'action': 'run.failed', 'owner': self.owner, 'conversation': mine_conv,

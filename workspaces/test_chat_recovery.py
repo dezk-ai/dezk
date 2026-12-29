@@ -524,6 +524,9 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                         self.assertEqual(actions, ['run.failed'])
                     else:
                         self.assertEqual(actions, [])
+                    if 'run.paused' in actions:
+                        self.assertEqual(next(r for r in sent_rpcs if r['action'] == 'run.paused')['session_digest'],
+                                         'a' * 64)
                     if 'run.failed' in actions:
                         self.assertEqual(next(r for r in sent_rpcs if r['action'] == 'run.failed')['failure'],
                                          'provider-rate-limit')
