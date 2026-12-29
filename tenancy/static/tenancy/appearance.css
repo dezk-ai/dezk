@@ -1319,20 +1319,26 @@ article.chat-turn:focus-visible { outline: 2px solid var(--run); outline-offset:
 }
 .drawer.page > .page-nav-bar .page-close:hover { background: var(--surface-hover); color: var(--text); }
 .drawer.page > .page-nav-bar .page-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.drawer.page > .page-nav-bar .page-centered-tabs {
+.drawer.page > .page-nav-bar .page-centered-tabs,
+#connectors.drawer > .tabs {
   display: flex; align-items: center; justify-content: flex-start; gap: 4px;
   max-width: 100%; min-width: 0; margin: 0; padding: 2px; border: 0; overflow-x: auto;
   scrollbar-width: thin;
 }
-.drawer.page > .page-nav-bar .page-centered-tabs .tab {
+#connectors.drawer > .tabs { margin: 0 0 12px; }
+.drawer.page > .page-nav-bar .page-centered-tabs .tab,
+#connectors.drawer > .tabs .tab {
   flex: none; display: inline-flex; align-items: center; gap: 6px;
   min-height: 30px; padding: 4px 11px; border: 1px solid transparent; border-radius: 8px;
   background: transparent; color: var(--muted); font-size: 0.8125rem; font-weight: 500;
   white-space: nowrap; cursor: pointer; box-shadow: none;
 }
-.drawer.page > .page-nav-bar .page-centered-tabs .tab:hover { background: var(--surface-hover); color: var(--text); }
+.drawer.page > .page-nav-bar .page-centered-tabs .tab:hover,
+#connectors.drawer > .tabs .tab:hover { background: var(--surface-hover); color: var(--text); }
 .drawer.page > .page-nav-bar .page-centered-tabs .tab.active,
-.drawer.page > .page-nav-bar .page-centered-tabs .tab[aria-selected="true"] {
+.drawer.page > .page-nav-bar .page-centered-tabs .tab[aria-selected="true"],
+#connectors.drawer > .tabs .tab.active,
+#connectors.drawer > .tabs .tab[aria-selected="true"] {
   border-color: var(--line); background: var(--surface-active); color: var(--text); box-shadow: none;
 }
 .drawer.page > .page-nav-bar .page-centered-tabs .setup-badge {
@@ -1376,7 +1382,8 @@ article.chat-turn:focus-visible { outline: 2px solid var(--run); outline-offset:
   }
   .drawer.page > .page-nav-bar .page-back,
   .drawer.page > .page-nav-bar .page-close { min-height: 44px; min-width: 44px; }
-  .drawer.page > .page-nav-bar .page-centered-tabs .tab { min-height: 40px; padding: 6px 12px; }
+  .drawer.page > .page-nav-bar .page-centered-tabs .tab,
+  #connectors.drawer > .tabs .tab { min-height: 40px; padding: 6px 12px; }
   .drawer.page > .page-body { padding: 14px 14px 28px; }
 }
 
