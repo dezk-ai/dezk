@@ -6696,21 +6696,73 @@ html[data-theme="contrast"] #room-settings-modal :is(.room-settings-close, selec
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  padding: 14px;
   color: var(--text);
   font-size: 0.8125rem;
   line-height: 1.45;
 }
+.region-stopped:not(.login-card) { padding: 14px; }
 .region-stopped p { margin: 0; }
-.region-stopped.floating {
+.region-stopped-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.region-stopped-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.region-stopped-actions button.small-button {
+  min-height: 30px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.region-stopped-dismiss {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  margin: -2px -4px -2px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.region-stopped-dismiss:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.region-stopped.pane-columns { background: var(--panel); }
+.region-stopped-stack {
   position: fixed;
-  top: 12px;
+  top: calc(max(var(--chrome-top, 52px), 48px) + env(safe-area-inset-top) + 8px);
   left: 50%;
-  z-index: 130;
   transform: translateX(-50%);
-  max-width: calc(100vw - 24px);
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: max-content;
+  max-width: min(460px, calc(100vw - 24px));
+  pointer-events: none;
+}
+.region-stopped-stack:empty { display: none; }
+.region-stopped.floating {
+  pointer-events: auto;
+  width: 100%;
+  box-sizing: border-box;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px var(--appearance-shadow, #0006);
 }
 :is(#chat-history, #room-main) > .region-stopped { align-items: center; margin: auto; text-align: center; }
+:is(#chat-history, #room-main) > .region-stopped .region-stopped-actions { justify-content: center; }

@@ -18,7 +18,7 @@ import {PhoneTabs, TopBar} from './console-frame';
 import {setFeatures} from './features';
 import {initFilesPreferences} from './files-preferences';
 import {interfaceMode, useSimpleMode} from './interface-mode';
-import {FINE_HOVER_QUERY, useMediaQuery, useMenuFolds, usePhone} from './media-queries';
+import {FINE_HOVER_QUERY, NARROW_PANEL_QUERY, useMediaQuery, useMenuFolds, usePhone} from './media-queries';
 import {formatPane, openBeside, Panes, usePanes} from './panes';
 import {isRightSidebarOverlay, type RightSidebarOverlay} from './right-sidebar/model';
 import {dispatchRightSidebar, initRightSidebarStore, toggleRightSidebarOverlay, useRightSidebar} from './right-sidebar/store';
@@ -73,6 +73,13 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   const desktopInPane = Boolean(shell.chat && !panes.popout && panes.shown.some(pane => pane.kind === 'desktop'));
   const roomOpen = useBodyClass('room-open');
   const extensionAssistantOpen = useBodyClass('extension-assistant-open');
+  // Owner, 2026-11-14: with a mouse the strip stays beside split panes, so split panes keep
+  // the float and drop the top bar too; a touch screen, whose rail is a sheet, and a popped-out pane keep both.
+  const fineHover = useMediaQuery(FINE_HOVER_QUERY);
+  const narrowPanel = useMediaQuery(NARROW_PANEL_QUERY);
+  const splitApp = Boolean(panes.shown.length && shell.chat && !panes.popout);
+  const splitTopBar = !!(panes.shown.length && shell.chat) && (!!panes.popout || !fineHover);
+  const popout = Boolean(panes.popout && shell.chat);
   // Initialize the centralized right-sidebar store once per App mount so repeated startApp() calls never leak state.
   useState(() => {
     const initialOverlay: RightSidebarOverlay | null =
@@ -81,18 +88,18 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         : data.notices.connector ? 'connectors' : null;
     initRightSidebarStore({
       overlay: initialOverlay,
-      context: {simple, phone, desktopInPane, roomOpen, extensionAssistantOpen, alertsAvailable},
+      context: {simple, phone, desktopInPane, roomOpen, extensionAssistantOpen, alertsAvailable, narrowPanel, splitApp, popout},
     }, {notify: false});
   });
   const rightSidebar = useRightSidebar();
-  const {assistantOpen, activeOverlay, anyOverlayOpen, panelClass} = rightSidebar.derived;
+  const {assistantOpen, activeOverlay, anyOverlayOpen, panelClass, sidePanelVisible} = rightSidebar.derived;
   const panelWidth = rightSidebar.state.panelWidth;
   useLayoutEffect(() => {
     dispatchRightSidebar({
       type: 'SYNC_CONTEXT',
-      context: {simple, phone, desktopInPane, roomOpen, extensionAssistantOpen, alertsAvailable},
+      context: {simple, phone, desktopInPane, roomOpen, extensionAssistantOpen, alertsAvailable, narrowPanel, splitApp, popout},
     });
-  }, [simple, phone, desktopInPane, roomOpen, extensionAssistantOpen, alertsAvailable]);
+  }, [simple, phone, desktopInPane, roomOpen, extensionAssistantOpen, alertsAvailable, narrowPanel, splitApp, popout]);
   // A link with a Files pane opens the rail on the Files tree, on a wide screen.
   useState(() => { if (filesAvailable && initial.panes.includes('files') && !initial.popout && !phone) dispatchSidebar({type: 'SELECT_VIEW', view: 'files'}); });
   const chosenView = useSidebarView();
@@ -186,12 +193,6 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
           </button>
         </span>
       : null, [filesAvailable, csrf, openComputer, canOpenDesktop, showComputerFallback, fallbackComputerTitle]);
-  // Owner, 2026-11-14: with a mouse the strip stays beside split panes, so split panes keep
-  // the float and drop the top bar too; a touch screen, whose rail is a sheet, and a popped-out pane keep both.
-  const fineHover = useMediaQuery(FINE_HOVER_QUERY);
-  const splitApp = Boolean(panes.shown.length && shell.chat && !panes.popout);
-  const splitTopBar = !!(panes.shown.length && shell.chat) && (!!panes.popout || !fineHover);
-  const popout = Boolean(panes.popout && shell.chat);
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.toggleAttribute('data-split-app', splitApp);
@@ -283,10 +284,10 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         onShowPanel={handleShowPanel}
         onOpenAgentSettings={openAgentSettings} onToggleAgentSettings={toggleAgentSettings}/></RegionBoundary>
       {shell.chat && <RegionBoundary name="The panes" className="pane-columns" resetKey={panes.panes.map(formatPane).join()}><Panes state={panes} csrf={csrf} choices={paneChoices}/></RegionBoundary>}
-      <RegionBoundary name="The side panel" className="panel"><RightSidebar data={data} csrf={csrf} assistantsOn={assistantsOn}
+      <RegionBoundary name="The side panel" className={sidePanelVisible ? 'panel' : 'floating'}><RightSidebar data={data} csrf={csrf} assistantsOn={assistantsOn}
         roomOpen={roomOpen} extensionAssistantOpen={extensionAssistantOpen}
         approvalRoutes={approvalRoutes} onUnreadChange={setAlertUnread}/></RegionBoundary>
-      <RegionBoundary name="The settings" className="floating"><AppDrawers data={data} csrf={csrf} drawer={drawer} tab={tab} accountPage={accountPage}
+      <RegionBoundary name="The settings" className="floating" resetKey={`${drawer ?? ''}:${tab ?? ''}:${accountPage ?? ''}`}><AppDrawers data={data} csrf={csrf} drawer={drawer} tab={tab} accountPage={accountPage}
         agentSection={agentSection} assistantBot={assistantBot} skillUpdates={skillUpdates} backTarget={backTarget.label} backAriaLabel={backTarget.ariaLabel}
         companyTabs={companyTabs} peopleTabs={peopleTabs} peoplePage={peoplePage} shownTabs={shownTabs}
         railTabs={railTabs} drawers={drawers} settingsNotices={settingsNotices}

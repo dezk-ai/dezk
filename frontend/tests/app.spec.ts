@@ -511,25 +511,144 @@ test('a signed-out bootstrap goes to sign-in, a failed one offers a retry, and a
   await start(other, {hash: `#conversation=${conversation}&pane=steps`, chat: action => action === 'history_page'
     ? {json: {turns: [{...turn, steering: [{sequence: 1, text: broken}], failure: {code: broken, message: 'x'}, outcome: 'failed'}], next_before: null}} : undefined});
   await expect(stopped('This conversation')).toBeVisible();
+  await expect(other.locator('#chat-history')).not.toHaveAttribute('data-loading', 'true');
+  await expect(other.locator('#chat-starters')).toBeHidden();
   await expect(stopped('This pane')).toBeVisible();
   await expect(other.locator('#bot-list .bot-item')).toHaveCount(1);
   await other.locator('#chat-text').fill('Not sent yet');
   await expect(other.getByRole('button', {name: 'Send', exact: true})).toBeEnabled();
-  await stopped('This conversation').getByRole('button', {name: 'Reload'}).click();
+  await expect(stopped('This conversation').getByRole('button', {name: 'Reload page'})).toBeVisible();
+  await stopped('This conversation').getByRole('button', {name: 'Try again'}).click();
   await expect(stopped('This conversation')).toBeVisible();
-  // The agent list stops; the conversation and the message box stay.
-  await start(other, {hash: '#conversation=' + conversation, chat: action => action === 'bots'
-    ? {json: [{id: bot, name: 'Assistant', default: true, icon: '', model: broken, owner: broken, shared: true, instructions: broken}, {id: bot.replace(/1$/, '2'), name: broken}]} : undefined});
+  // A transient render error recovers with Try again, and an unsafe identifier-shaped error.name is sanitized to Error.
+  const unsafeErrorName = 'sk_live_abc123';
+  const transient = await page.context().newPage();
+  const transientLines: string[] = [];
+  transient.on('console', message => transientLines.push(message.text()));
+  await transient.addInitScript(({errorMessage, errorName}) => {
+    (window as any).__failTransient = true;
+    const orig = String.prototype.trimEnd;
+    String.prototype.trimEnd = function () {
+      if ((window as any).__failTransient && String(this) === 'Transient question 1') {
+        const err = new Error(errorMessage);
+        err.name = errorName;
+        throw err;
+      }
+      return orig.call(this);
+    };
+  }, {errorMessage: secret, errorName: unsafeErrorName});
+  await start(transient, {hash: '#conversation=' + conversation, chat: action => action === 'history_page'
+    ? {json: {turns: [{...turn, text: 'Transient question 1', started_at: 1_700_000_000}], next_before: null}} : undefined});
+  await expect(transient.getByRole('alert').filter({hasText: 'This conversation stopped working.'})).toBeVisible();
+  await expect(transient.getByRole('alert').filter({hasText: 'This conversation stopped working.'})).not.toContainText('The rest of the page still works.');
+  await transient.evaluate(() => { (window as any).__failTransient = false; });
+  await transient.getByRole('alert').filter({hasText: 'This conversation stopped working.'}).getByRole('button', {name: 'Try again'}).click();
+  await expect(transient.getByText('Transient question 1', {exact: true})).toBeVisible();
+  expect(transientLines.some(line => line.includes('region stopped: This conversation Error'))).toBe(true);
+  expect(transientLines.join('\n')).not.toContain(secret);
+  expect(transientLines.join('\n')).not.toContain(unsafeErrorName);
+  await transient.close();
+  // A Composer crash keeps the standalone NewChatButton accessible outside the boundary.
+  const standaloneComposer = await page.context().newPage();
+  await standaloneComposer.route('https://composer.test/**', route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/static/tenancy/chat-assets/' + bundle) {
+      return route.fulfill({contentType: 'application/javascript; charset=utf-8', body: asset('chat-assets/' + bundle)});
+    }
+    return route.fulfill({contentType: 'text/html; charset=utf-8', body: `<!doctype html><html><head><script src="/static/tenancy/chat-assets/${bundle}" defer></script></head><body><div id="chat-form"></div></body></html>`});
+  });
+  await standaloneComposer.goto('https://composer.test/');
+  await standaloneComposer.waitForFunction(() => Boolean((window as any).PlatformChatView?.mountComposer));
+  await standaloneComposer.evaluate(() => {
+    const orig = DOMTokenList.prototype.contains;
+    DOMTokenList.prototype.contains = function (token: string) {
+      if (token === 'room-open') throw new Error('composer render crash');
+      return orig.call(this, token);
+    };
+    const w = window as any;
+    const composer = w.PlatformChatView.mountComposer(document.getElementById('chat-form'), {
+      submit: async () => false,
+      create: async () => {},
+      error: () => {},
+    });
+    composer.setAvailability({disabled: false, canCreate: true});
+  });
+  await expect(standaloneComposer.getByRole('alert').filter({hasText: 'The message box stopped working.'})).toBeVisible();
+  await expect(standaloneComposer.getByRole('button', {name: 'New conversation (reset context)'})).toBeEnabled();
+  await standaloneComposer.close();
+  // Multiple floating crashes stack below the top bar without overlapping, can be dismissed, and reset on resetKey change.
+  const stackedData = bootstrap() as any;
+  stackedData.member.timezone = broken;
+  stackedData.member.announcements_url = 'https://app.test/api/announcements/';
+  stackedData.announcements = {context: 'ctx', feed_url: 'https://app.test/api/announcements/feed/', dismiss_url: 'https://app.test/api/announcements/dismiss/'};
+  await other.route('https://app.test/api/announcements/feed/', route => route.fulfill({json: {
+    server_now: new Date().toISOString(),
+    poll_after_seconds: 60,
+    announcements: [{id: 'a1', revision: 1, scope: 'company', importance: 'Information', title: broken, message: 'Body', issuer: 'Ops', popup_due: false,
+      starts_at: new Date(Date.now() - 1000).toISOString(), ends_at: new Date(Date.now() + 60_000).toISOString()}],
+  }}));
+  await start(other, {data: stackedData, hash: '#conversation=' + conversation});
+  const stack = other.locator('#region-stopped-stack');
+  await expect(stack.getByRole('alert').filter({hasText: 'The settings stopped working.'})).toBeVisible();
+  await expect(stack.getByRole('alert').filter({hasText: 'The notices stopped working.'})).toBeVisible();
+  const topBarBox = await other.locator('.console-top').boundingBox();
+  const stackBox = await stack.boundingBox();
+  // On desktop .console-top is the vertical left strip; on phone it is the horizontal top bar.
+  const overlapsTopBar = stackBox!.x < topBarBox!.x + topBarBox!.width
+    && stackBox!.x + stackBox!.width > topBarBox!.x
+    && stackBox!.y < topBarBox!.y + topBarBox!.height
+    && stackBox!.y + stackBox!.height > topBarBox!.y;
+  expect(overlapsTopBar).toBe(false);
+  const alerts = await stack.getByRole('alert').all();
+  const boxes = await Promise.all(alerts.map(a => a.boundingBox()));
+  const sorted = boxes.filter(Boolean).sort((a, b) => a!.y - b!.y);
+  expect(sorted[0]!.y + sorted[0]!.height).toBeLessThanOrEqual(sorted[1]!.y + 1);
+  await stack.getByRole('button', {name: 'Dismiss The notices notice'}).click();
+  await expect(stack.getByRole('alert').filter({hasText: 'The notices stopped working.'})).toHaveCount(0);
+  await expect(stack.getByRole('alert').filter({hasText: 'The settings stopped working.'})).toBeVisible();
+  // Dismissing The settings hides it until resetKey (drawer/tab/accountPage) changes.
+  await stack.getByRole('button', {name: 'Dismiss The settings notice'}).click();
+  await expect(stack.getByRole('alert').filter({hasText: 'The settings stopped working.'})).toHaveCount(0);
+  await other.evaluate(() => { location.hash = '#drawer=account'; });
+  await expect(stack.getByRole('alert').filter({hasText: 'The settings stopped working.'})).toBeVisible();
+  await other.unroute('https://app.test/api/announcements/feed/');
+  // The agent list stops; the conversation and the message box stay, and a resetKey change recovers it.
+  const secondBot = bot.replace(/1$/, '2');
+  const secondChat = conversation.replace(/1$/, '2');
+  await other.addInitScript(() => {
+    (window as any).__failBotList = true;
+    const orig = String.prototype.charAt;
+    String.prototype.charAt = function (pos) {
+      if ((window as any).__failBotList && String(this) === 'Broken Agent') {
+        throw new RangeError('bot list crash');
+      }
+      return orig.call(this, pos);
+    };
+  });
+  await start(other, {hash: '#conversation=' + conversation, chat: (action, body) => {
+    if (action === 'bots') return {json: [{id: bot, name: 'Assistant', default: true, icon: ''}, {id: secondBot, name: 'Broken Agent', default: false, icon: ''}]};
+    if (action === 'conversations') return {json: [{bot, conversation, turns: 1, updated: null, title: ''}, {bot: secondBot, conversation: secondChat, turns: 0, updated: null, title: ''}]};
+    if (action === 'history_page') return {json: {turns: [turn], next_before: null}};
+    if (action === 'conversation_bot') return {json: body.conversation === secondChat
+      ? {bot: secondBot, name: 'Broken Agent'}
+      : {bot, name: 'Assistant'}};
+    return undefined;
+  }});
   await expect(stopped('The agent list')).toBeVisible();
   await expect(other.getByText('Question 1', {exact: true})).toBeVisible();
   await expect(other.locator('#chat-text')).toBeVisible();
+  await other.evaluate(() => { (window as any).__failBotList = false; });
+  await other.evaluate(hash => { location.hash = hash; }, '#conversation=' + secondChat);
+  await expect(stopped('The agent list')).toHaveCount(0);
+  await expect(other.locator('#bot-list .bot-item')).toHaveCount(2);
   // The page itself stops.
   const data = bootstrap() as any;
   data.account.email = broken;
   data.member.display_name = '';
   await start(other, {data});
   await expect(stopped('This page')).toContainText('Reload it to continue.');
-  await expect(stopped('This page').getByRole('button', {name: 'Reload'})).toBeVisible();
+  await expect(stopped('This page').getByRole('button', {name: 'Reload page'})).toBeVisible();
+  await expect(stopped('This page').getByRole('button', {name: 'Try again'})).toHaveCount(0);
   expect(lines.filter(line => line.includes('region stopped')).length).toBeGreaterThanOrEqual(4);
   expect(lines.join('\n')).not.toContain(secret);
 });
