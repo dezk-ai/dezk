@@ -3005,7 +3005,8 @@ function searchResult(overrides: Record<string, unknown> = {}) {
     title: 'Offsite plan', renamed: true, at: 1_800_000_000, bot, bot_name: 'Assistant', ...overrides};
 }
 
-function searchChat(searches: any[], pages: Record<string, {results: unknown[]; cursor: string | null}> = {}) {
+const recentTurn = (n: number) => `00000000-0000-4000-8000-0000000001${n}`;
+function searchChat(searches: any[], pages: Record<string, {results: unknown[]; cursor: string | null}> = {}, recent = 1) {
   return (action: string, body: any): ChatAnswer => {
     if (action === 'conversation_search') {
       searches.push(body);
@@ -3015,7 +3016,9 @@ function searchChat(searches: any[], pages: Record<string, {results: unknown[]; 
     // Two pages of history: the match is on the older page, so the page loads it to show the turn.
     if (action === 'history_page') return {json: body.before === null
       ? {turns: [{message: '00000000-0000-4000-8000-000000000002', cursor: 2, run: '10000000-0000-4000-8000-000000000002',
-        text: 'Question 2', chunks: ['Answer 2'], state: 'completed', outcome: 'completed', actions: []}], next_before: 2}
+        text: 'Question 2', chunks: ['Answer 2'], state: 'completed', outcome: 'completed', actions: []},
+        ...Array.from({length: recent - 1}, (_, i) => i + 10).map(n => ({message: recentTurn(n), cursor: n, run: `10000000-0000-4000-8000-0000000001${n}`,
+          text: `Question ${n}`, chunks: [`Answer ${n}`], state: 'completed', outcome: 'completed', actions: []}))], next_before: 2}
       : {turns: [{message: olderTurn, cursor: 1, run: '10000000-0000-4000-8000-000000000009',
         text: 'Plan the offsite', chunks: ['The Lisbon venue holds forty people.'], state: 'completed', outcome: 'completed', actions: []}],
         next_before: null}};
@@ -3027,8 +3030,31 @@ const railSearch = (page: Page) => page.getByRole('searchbox', {name: 'Search ag
 test('conversation search: Enter in the list search shows only the server results and opens the match', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const searches: any[] = [];
-  await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches)});
-  await expect(page.getByText('Question 2', {exact: true})).toBeVisible();
+  const beta = '30000000-0000-4000-8000-000000000002';
+  const betaChat = '20000000-0000-4000-8000-000000000002';
+  const betaTurn = '00000000-0000-4000-8000-000000000201';
+  const bots = [{id: bot, name: 'Assistant', default: true}, {id: beta, name: 'Beta', default: false}];
+  const baseChat = searchChat(searches, {
+    budget: {results: [searchResult({message: recentTurn(50), turn: 50, snippet: 'Budget for March', match: [0, 6]})], cursor: null},
+    roadmap: {results: [searchResult({conversation: betaChat, message: betaTurn, turn: 1, bot: beta, bot_name: 'Beta', title: 'Beta notes',
+      snippet: 'Roadmap review on Friday', match: [0, 7]})], cursor: null},
+  }, 81);
+  await start(page, {hash: '#conversation=' + conversation, chat: async (action, body) => {
+    if (action === 'bots') return {json: bots};
+    if (action === 'conversations') return {json: bots.filter(b => !body.bot || body.bot === b.id).map(b => ({
+      bot: b.id, conversation: b.id === bot ? conversation : betaChat, turns: 0, updated: null, title: ''}))};
+    if (action === 'active') return {json: [{bot, conversation}, {bot: beta, conversation: betaChat}]};
+    if (action === 'conversation_bot') return {json: {bot: body.conversation === betaChat ? beta : bot,
+      name: body.conversation === betaChat ? 'Beta' : 'Assistant'}};
+    if (action === 'history_page' && body.conversation === betaChat) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return {json: {turns: [{message: betaTurn, cursor: 1, run: '10000000-0000-4000-8000-000000000201',
+        text: 'Share the roadmap', chunks: ['Roadmap review on Friday.'], state: 'completed', outcome: 'completed', actions: []}],
+        next_before: null}};
+    }
+    return baseChat(action, body);
+  }});
+  await expect(page.getByText('Question 89', {exact: true})).toBeVisible();
   const box = await openRailSearch(page);
   await expect(box).toHaveAccessibleDescription('Filters your agents. Press Enter to search your conversations.');
   // One character only filters the bots and sends nothing.
@@ -3048,13 +3074,23 @@ test('conversation search: Enter in the list search shows only the server result
   await expect(item.locator('mark')).toHaveText('Lisbon');
   await expect(results.getByRole('status')).toHaveText('1 match.');
   await expect(page.getByRole('button', {name: 'Search conversations for “Lisbon”'})).toHaveCount(0);
-  // The result opens the conversation at the matching turn, loading the older page it is on.
+  // The result opens the conversation at the matching turn, loading the older page it is on. The list draws only the
+  // turns near the reader, so it must bring that turn into view.
   await item.getByRole('button').click();
   const turn = page.locator(`article.chat-turn[data-message="${olderTurn}"]`);
   await expect(turn).toBeFocused();
   await expect(turn).toHaveClass(/search-hit/);
   await expect(turn).toBeInViewport();
   await expect(page.locator('#rail-search-modal')).toBeHidden();
+  // A match among the turns that are loaded already, but not drawn.
+  await openRailSearch(page);
+  await box.fill('budget');
+  await box.press('Enter');
+  const loaded = page.locator(`article.chat-turn[data-message="${recentTurn(50)}"]`);
+  await expect(loaded).toHaveCount(0);
+  await page.getByRole('region', {name: 'Conversations with “budget”'}).getByRole('listitem').getByRole('button').click();
+  await expect(loaded).toBeFocused();
+  await expect(loaded).toBeInViewport();
   // Reopen and verify Clear empties the box and the results.
   await openRailSearch(page);
   await box.fill('Lisbon');
@@ -3063,6 +3099,15 @@ test('conversation search: Enter in the list search shows only the server result
   await expect(results).toHaveCount(0);
   await expect(box).toHaveValue('');
   await expect(box).toBeFocused();
+  // A match in another conversation whose history loads asynchronously.
+  await box.fill('roadmap');
+  await box.press('Enter');
+  await page.getByRole('region', {name: 'Conversations with “roadmap”'}).getByRole('listitem').getByRole('button').click();
+  const other = page.locator(`article.chat-turn[data-message="${betaTurn}"]`);
+  await expect(other).toBeFocused();
+  await expect(other).toHaveClass(/search-hit/);
+  await expect(other).toBeInViewport();
+  await expect(page.locator('#rail-search-modal')).toBeHidden();
   expect(errors).toEqual([]);
 });
 
@@ -3155,7 +3200,7 @@ test('conversation search: Retry of a turn whose text is /search sends the text 
   expect(searches).toEqual([]);
 });
 
-test('conversation search works on a phone with 44 px targets, and a result closes the sheet', async ({page}) => {
+test('conversation search works on a phone with 44 px targets, and a result closes the sheet', async ({page, browser}) => {
   await page.setViewportSize({width: 375, height: 700});
   const searches: any[] = [];
   await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches)});
@@ -3177,6 +3222,35 @@ test('conversation search works on a phone with 44 px targets, and a result clos
   await expect(modal).toBeHidden();
   await expect(page.locator(`article.chat-turn[data-message="${olderTurn}"]`)).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  // Touch phones (including iOS WebKit's deferred resize adjustments) must keep the hit centered after settling.
+  const touch = await browser.newContext({viewport: {width: 375, height: 667}, isMobile: true, hasTouch: true});
+  try {
+    const tp = await touch.newPage();
+    const target = recentTurn(50);
+    await start(tp, {hash: '#conversation=' + conversation, chat: searchChat([], {
+      budget: {results: [searchResult({message: target, turn: 50, snippet: 'Budget for March', match: [0, 6]})], cursor: null},
+    }, 81)});
+    await expect(tp.getByText('Question 89', {exact: true})).toBeVisible();
+    await expect(tp.locator(`article.chat-turn[data-message="${target}"]`)).toHaveCount(0);
+    await typeAndSend(tp, '/search budget');
+    await tp.locator('#rail-search-modal').getByRole('region', {name: 'Conversations with “budget”'}).getByRole('listitem').getByRole('button').click();
+    const hit = tp.locator(`article.chat-turn[data-message="${target}"]`);
+    await expect(hit).toBeFocused();
+    await expect(hit).toHaveClass(/search-hit/);
+    await tp.waitForTimeout(500);
+    const pos = await tp.evaluate(id => {
+      const box = document.querySelector('.history-scroll')?.getBoundingClientRect();
+      const rect = document.querySelector(`article.chat-turn[data-message="${id}"]`)?.getBoundingClientRect();
+      if (!box || !rect) return null;
+      return {top: box.top, bottom: box.bottom, center: rect.top + rect.height / 2, mid: box.top + box.height / 2};
+    }, target);
+    expect(pos).not.toBeNull();
+    expect(pos!.center).toBeGreaterThan(pos!.top);
+    expect(pos!.center).toBeLessThan(pos!.bottom);
+    expect(Math.abs(pos!.center - pos!.mid)).toBeLessThan(60);
+  } finally {
+    await touch.close();
+  }
 });
 
 test('conversation search works with the keyboard and keeps contrast in each colour scheme', async ({page}) => {

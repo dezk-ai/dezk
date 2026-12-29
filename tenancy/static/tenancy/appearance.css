@@ -912,8 +912,8 @@ body:is(.room-open, .assistant-open) .chat-conversation-title { display: none; }
 @media (min-width: 701px) {
   .rail[data-view="rooms"] .conversation-search-host { display: none; }
 }
-article.chat-turn.search-hit { outline: 2px solid var(--run); outline-offset: 2px; }
-article.chat-turn:focus { outline: 2px solid var(--run); outline-offset: 2px; }
+article.chat-turn.search-hit { background: color-mix(in srgb, var(--run) 10%, transparent); border-radius: 10px; outline: 2px solid var(--run); outline-offset: -2px; }
+article.chat-turn:focus-visible { outline: 2px solid var(--run); outline-offset: -2px; }
 @media (max-width: 700px) {
   .conversation-search-clear, .conversation-search-more, .rail-search-conversations button { min-height: 44px; min-width: 44px; }
   .conversation-search { max-height: none; overflow: visible; }

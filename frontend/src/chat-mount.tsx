@@ -1,6 +1,6 @@
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {createRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref} from 'react';
 import {useVirtualizer, observeElementRect, type Virtualizer} from '@tanstack/react-virtual';
 import type {Turn} from './history';
 import {TurnView, running, type ChatTurn, type TurnActions} from './turn';
@@ -119,9 +119,10 @@ function timeDivider(rows: Row[], index: number): {text: string; iso: string} | 
 }
 
 type ApprovalsHandle = ReturnType<typeof useApprovals>;
+type Reveal = (message: string) => boolean;
 
-function Conversation({state: live, options, approvals, offline, onCommitted}: {
-    state: State; options: Options; approvals: ApprovalsHandle; offline: boolean; onCommitted?: () => void}) {
+function Conversation({state: live, options, approvals, offline, reveal, onCommitted}: {
+    state: State; options: Options; approvals: ApprovalsHandle; offline: boolean; reveal: Ref<Reveal>; onCommitted?: () => void}) {
   // ADR 0178: at a moment in the past the chat shows what existed then.
   const moment = useMoment();
   const past = turnsAt(live.turns, moment);
@@ -192,6 +193,13 @@ function Conversation({state: live, options, approvals, offline, onCommitted}: {
       setAtStart((instance.scrollOffset ?? 0) <= 8);
     },
   });
+  // The list draws only the turns near the reader; a turn that is loaded but not drawn has no element to scroll to.
+  useImperativeHandle(reveal, () => message => {
+    const index = rows.findIndex(row => row.kind === 'turn' && row.turn.message === message);
+    if (index < 0) return false;
+    virtual.scrollToIndex(index, {align: 'center'});
+    return true;
+  }, [rows, virtual]);
   useEffect(() => {
     if (chatHiddenRef.current) chatDirtyWhileHiddenRef.current = true;
   }, [state.turns]);
@@ -258,11 +266,11 @@ function Conversation({state: live, options, approvals, offline, onCommitted}: {
   </>;
 }
 
-function ChatShell({state, options, onCommitted}: {state: State; options: Options; onCommitted?: () => void}) {
+function ChatShell({state, options, reveal, onCommitted}: {state: State; options: Options; reveal: Ref<Reveal>; onCommitted?: () => void}) {
   const offline = useServiceUnavailable();
   const approvals = useApprovals(state.conversation, state.botNames, offline, state.botName);
   if (state.loading) return null;
-  return <Conversation key={state.conversation} state={state} options={options} approvals={approvals} offline={offline} onCommitted={onCommitted}/>;
+  return <Conversation key={state.conversation} state={state} options={options} approvals={approvals} offline={offline} reveal={reveal} onCommitted={onCommitted}/>;
 }
 
 export function mount(container: HTMLElement, options: Options) {
@@ -283,8 +291,9 @@ export function mount(container: HTMLElement, options: Options) {
   let lastBotNames: Record<string, string> = {};
   let lastConversation = '';
   let isLoading = false;
+  const reveal = createRef<Reveal>();
   const draw = (state: State, onCommitted?: () => void) => root.render(<RegionBoundary name="This conversation" resetKey={state.conversation} onStopped={clearLoading}>
-    <ChatShell state={state} options={options} onCommitted={onCommitted}/></RegionBoundary>);
+    <ChatShell state={state} options={options} reveal={reveal} onCommitted={onCommitted}/></RegionBoundary>);
   return {
     update(conversation: string, turns: Turn[], hasOlder: boolean, botNames: Record<string, string> = {}, botName: string | null = null, fromCache = false) {
       lastBotNames = botNames;
@@ -299,6 +308,8 @@ export function mount(container: HTMLElement, options: Options) {
       // ADR 0305: Auto-read follows every admitted turn of the open conversation, skipping stale SWR snapshots and client-only optimistic placeholders.
       if (!fromCache) followTurns(conversation, (turns as ChatTurn[]).filter(turn => !turn.optimistic));
     },
+    /** Scrolls to a loaded turn, so that the list draws it. Returns whether the row is in view state. */
+    reveal(message: string): boolean { return reveal.current?.(message) ?? false; },
     confirmTurns(conversation: string, turns: Turn[]) {
       followTurns(conversation, (turns as ChatTurn[]).filter(turn => !turn.optimistic));
     },
