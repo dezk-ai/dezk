@@ -680,6 +680,7 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
     // A stopped message box has no handle; the controller goes on without it.
     setDraft(text: string) {ref.current?.draft(text);},
     showDraft(text: string, spoken = false) {ref.current?.show(text, spoken);},
+    getDraft() {return host.querySelector('textarea')?.value ?? '';},
     hasDraft() {return !!host.querySelector('textarea')?.value.trim();},
     clearFiles() {ref.current?.clearFiles();},
     focus() {ref.current?.focus();},

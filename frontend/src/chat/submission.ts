@@ -90,11 +90,22 @@ export function createSubmissionController(ctx: ChatContext) {
     }
   }
 
+  function reconcileSentDraft(turns: Turn[]) {
+    const owner = state.conversation;
+    if (!owner) return;
+    const held = storage.draft(owner);
+    if (!held?.request) return;
+    if (!turns.some(turn => !(turn as ChatTurn).optimistic && turn.request === held.request)) return;
+    storage.keepDraft(owner, {text: '', spoken: false});
+    if (composer.getDraft() === held.text) composer.showDraft('');
+  }
+
   function render(read: Turn[] | null, fromCache = false) {
     if (!read) return;
     // A stored turn whose admission is still in flight is on its way, so it does not offer Send now.
     const turns = read.map(turn => isAdmittingRequest(state.machine, turn.request) ? {...turn, sending: true} : turn);
     state.lastTurns = turns;
+    reconcileSentDraft(turns);
     if (fromCache) {
       page.history.dataset.conversation = state.conversation || '';
       ctx.views.view.update(state.conversation!, turns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name, true);
@@ -159,6 +170,8 @@ export function createSubmissionController(ctx: ChatContext) {
 
   async function submitText(text: string, files: File[] = [], spoken = false): Promise<boolean> {
     if (state.machine.stopped || !state.conversation || !isBotAvailable(state.machine)) return false;
+    const initialConversation = state.conversation;
+    const initialDraft = storage.draft(initialConversation)?.text;
     await ctx.ops.templateSkillsReady();
     if (state.machine.stopped || !state.conversation || !isBotAvailable(state.machine)) return false;
     state.lastSentAt = Date.now();
@@ -181,16 +194,30 @@ export function createSubmissionController(ctx: ChatContext) {
         state.pendingFilesKey = key;
       }
     }
+    const hasFiles = files.length > 0 || (attachments?.length ?? 0) > 0;
     if (!state.pending || state.pending.text !== text || state.pending.conversation !== state.conversation) {
+      const stored = storage.draft(state.conversation);
+      const matchesDraft = stored && uuid(stored.request)
+        && (stored.text === text
+          || (state.conversation === initialConversation && initialDraft !== undefined && stored.text === initialDraft));
+      const request = !hasFiles && matchesDraft ? stored.request! : crypto.randomUUID();
       state.pending = {
         conversation: state.conversation,
-        request: crypto.randomUUID(),
+        request,
         text,
         ...(attachments?.length ? {attachments} : {}),
         ...(spoken ? {spoken: true as const} : {}),
       };
     }
     const submission = state.pending;
+    const draftText = submission.conversation === initialConversation ? initialDraft : undefined;
+    if (draftText !== undefined && storage.draft(submission.conversation)?.text === draftText) {
+      if (!hasFiles) {
+        storage.keepDraft(submission.conversation, {text: draftText, spoken, request: submission.request});
+      } else if (storage.draft(submission.conversation)?.request) {
+        storage.keepDraft(submission.conversation, {text: draftText, spoken});
+      }
+    }
     const attempt = state.machine.epoch;
     let optimisticApplied = false;
     const rollbackOptimistic = () => {
@@ -216,6 +243,7 @@ export function createSubmissionController(ctx: ChatContext) {
           text: submission.text,
           ...(spoken ? {spoken: true as const} : {}),
         });
+        if (steered.steered) storage.clearSentDraft(submission.conversation, submission.text, draftText);
         if (!isEpochActive(state.machine, attempt)) return false;
         if (steered.steered) {
           state.pending = null;
@@ -266,7 +294,7 @@ export function createSubmissionController(ctx: ChatContext) {
         optimisticApplied = true;
         render([...currentTurns, optimisticTurn]);
       }
-      if (!await ctx.transport.submit(submission, attempt)) { rollbackOptimistic(); return false; }
+      if (!await ctx.transport.submit(submission, attempt, draftText)) { rollbackOptimistic(); return false; }
       optimisticApplied = false;
       if (!isEpochActive(state.machine, attempt)) return false;
       state.pending = null;

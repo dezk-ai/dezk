@@ -84,7 +84,7 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
     }
   }
 
-  async function submit(body: Pending, attempt: number): Promise<boolean> {
+  async function submit(body: Pending, attempt: number, draftText?: string): Promise<boolean> {
     // Only this idempotent admission is retried, with its original request key.
     // The host stores the turn before it answers, which can take seconds while the computer starts.
     // Leaving the conversation frees the composer, and the admission continues so the message is not parked.
@@ -105,7 +105,11 @@ export function createChatTransport(ctx: ChatContext): ChatTransport {
         delay: (error, attempts) => error.status === 503
           ? (attempts < 12 ? Math.min(150 * 2 ** attempts, 3000) : null)
           : attempts < 3 && error.status === 403 ? 150 * 2 ** attempts : null,
-      }).then(() => true).finally(() => state.dispatch({type: 'ADMISSION_FINISH', request: body.request}));
+      }).then(() => {
+        // The composer empties itself, but not after the member has left this conversation.
+        storage.clearSentDraft(body.conversation, body.text, draftText);
+        return true;
+      }).finally(() => state.dispatch({type: 'ADMISSION_FINISH', request: body.request}));
       admitted.catch(() => {}); // after the member has left, the turn's Send now reports this
       await Promise.race([admitted, left]);
       return isEpochActive(state.machine, attempt);
