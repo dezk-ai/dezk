@@ -64,12 +64,17 @@ A field has a name, a place in the JSON body, and one of these types:
 | Whole number | A number between two limits |
 | Yes or no | `true` or `false` |
 | Date and time | An RFC 3339 time |
-| Identifier | At most 64 letters, digits and `-` `_` `.`, with no space |
+| Identifier | At most 64 characters of `A-Z`, `a-z`, `0-9`, `-`, `_` and `.` |
 
 There is no type for free text, for a web address or for a list.
+An endpoint has at most two Identifier fields, and one run gets at most 512 characters of Identifier values in all.
+So a sender cannot join many values into a long text.
+
+A field is required or optional.
+A missing optional value is absent from the list, and an invalid optional value is refused as an invalid required one is.
 
 The host reads only the declared places.
-A request with a missing or invalid required value gets `400` and starts nothing.
+A request with a missing required value or an invalid value gets `400` and starts nothing.
 The host drops each other part of the body.
 The dropped parts are in no turn, no record and no log, and the model never gets them.
 
@@ -81,8 +86,10 @@ When the agent needs more, it reads it with its own tools.
 For example, the sender gives the number of a failed build, and the agent reads that build through the member's connector.
 What it reads there is untrusted content, as in each other turn.
 
-A filter can name one Choice field and the values that start a run.
-A request with a different value gets the normal answer and starts nothing.
+A filter can name one place in the body and at most 32 values that start a run.
+The host checks the filter before the fields.
+A request with no such value, or with a different one, gets the normal answer and starts nothing.
+So a service that sends many kinds of events gets no error for the kinds that the endpoint does not use.
 
 ### 3. How a sender proves itself
 
@@ -97,8 +104,11 @@ The host makes the secret and shows it once.
 The member can replace it, which ends the old one at once.
 There is no endpoint with no secret, and no secret in the address, because addresses are in logs.
 
+A request has at most 32 KiB, and the host stops reading at this limit, before it checks a secret or a signature.
+It also limits the time to read the body, the rate of a sender and the requests at one time, as the amendment of ADR 0316 does.
 The host checks the secret or the signature before it reads the body as JSON.
-An unknown, paused or stopped endpoint and a wrong secret give the same `404`.
+An unknown, paused or stopped endpoint gives the same `404` as a failed check.
+A failed check is a wrong or missing secret, and a wrong, missing, malformed or expired signature.
 
 With a secret in a header, the member can name the header that holds the sender's delivery identifier.
 The host then drops a repeat for 7 days.
@@ -114,13 +124,16 @@ An agent can use it only in a turn that the member started, so an event cannot m
 The card in the chat shows:
 
 - the agent and the full instruction;
-- each field, with its type and its accepted values;
-- the check;
+- each field, with its place in the body, its type and its accepted values;
+- the filter, with its place and its values;
+- the check, with each header that the endpoint names;
 - the highest number of runs in an hour, and the highest spend of a run and of an hour;
 - if the address can be reached from outside, as section 6 says.
 
 The member can change the limits on the card, and then selects **Publish endpoint** or **Decline**.
 After the approval, the card shows the address and the secret once, with a copy control for each.
+The secret is only in the open page of the member.
+It is not in the conversation, its history or its export, and no model gets it.
 **Send a test event** starts one run with values that the member enters.
 It does not show that an outside sender can reach the address, and the card says so.
 
@@ -133,7 +146,7 @@ An approval ends after 30 days, and the member then resumes it, as in ADR 0316.
 ### 5. What a run can do
 
 A run of an endpoint is an event job of ADR 0316, with its limits, its place in the queue and its quiet window.
-Requests that arrive in the quiet window start one run, with a list of at most 20 sets of values.
+Requests that arrive in the quiet window start one run, with a list of at most 20 sets of values and within the limit for Identifier values.
 The panel shows how many more there were.
 
 The run has the limits that the amendment of ADR 0316 gives to an event's turn: it changes no saved note, and it makes no routine, goal, background job, message or endpoint.
@@ -141,6 +154,7 @@ The run has the limits that the amendment of ADR 0316 gives to an event's turn: 
 A tool that sends or changes something outside Dezk asks the member in each run.
 An approval that the member gave earlier for the agent and the tool does not apply.
 The card can list the tools that already have such an approval, each with a choice that is off: "Let this endpoint use it without asking".
+The choice has effect only while the earlier approval stands: when the member removes that approval, the endpoint asks again.
 This answers the open item of the amendment of ADR 0316 for endpoints.
 
 ### 6. The address
@@ -174,8 +188,11 @@ The page of the app sends the values to a reserved path below its own address.
 The web server answers that path itself and does not pass it to the app.
 So the app has no secret, and the page needs no other network permission.
 
+The web server takes the request only from the page of that app in its current visit.
+It needs the one-time value of the visit in the path, the content type `application/json`, and the origin that the browser gives to that page.
+A request from another site, another app or another page of Dezk is refused, also when the person is signed in.
 The host knows the app and the signed-in visitor from the visit, and not from the request.
-It adds the visitor to the values.
+It adds the visitor to the values as the member identifier of the host, in the form of an Identifier, and never as a name that a person can edit.
 This shows which session sent the request, and not that the person selected a button: the code of the app can send it alone.
 
 It is off for each app until the owner turns it on, on the same card.
@@ -185,7 +202,7 @@ The owner's limits apply, and each visitor has a lower one.
 ### Audit
 
 The host reserves audit capacity before it makes, changes or stops an endpoint, and before it starts a run.
-The record has the endpoint, the member, the agent and the outcome.
+The record has the endpoint, the member, the agent and the outcome, and for a run that an app starts, the visitor.
 It has no secret and no value.
 A wrong secret is counted, and the list shows the count to the member.
 
@@ -199,8 +216,9 @@ The microVM stays the operating-system boundary of the agent's computer.
 
 A member can connect a service to an agent with an address and a secret, with no code when the service can send a header.
 A hostile sender that has the secret can start the approved instruction, up to its limits, with values of the approved types.
-It cannot write text that the model reads as an instruction, except the 64 characters of an Identifier.
-A member who does not want that risk uses a Choice or a Whole number.
+The Identifier type is the only place for words that the sender selects.
+Words with hyphens between them are possible there, at most 512 characters in one run.
+The card says this beside such a field, and the agent proposes a Choice or a Whole number where one is sufficient.
 
 Some uses are not possible, such as "summarize the text of this message".
 The agent must read that text from its source with a tool.
@@ -242,13 +260,16 @@ The two must agree before one of them is released.
 
 1. A request with a right secret starts the approved instruction, and the turn has only the declared values.
 2. A sentence in an undeclared part of the body is in no turn, no record and no log.
-3. A value of a wrong type, a Choice that is not listed, an Identifier with a space, and a missing required value get `400` and start nothing.
+3. A value of a wrong type, a Choice that is not listed, an Identifier with a space or a letter outside `A-Z` and `a-z`, and a missing required value get `400` and start nothing.
+   Many requests in one quiet window give the model at most 512 characters of Identifier values.
 4. A request cannot change the instruction, the agent, the model, a tool or a limit.
-5. A wrong secret, an unknown endpoint and a paused endpoint give the same answer.
-6. The agent's request makes no endpoint before the member approves it, and the agent never gets the secret.
+5. A wrong secret, a wrong or expired signature, an unknown endpoint and a paused endpoint give the same answer.
+   A body over the limit is refused before the secret is checked, and an event that the filter does not name gets the normal answer.
+6. The agent's request makes no endpoint before the member approves it, and the secret is in no turn and in no stored conversation.
 7. An event's turn cannot make an endpoint.
-8. A tool that sends or changes something outside Dezk asks again in the run, also with an earlier approval, unless the member selected it on the card.
+8. A tool that sends or changes something outside Dezk asks again in the run, also with an earlier approval, unless the member selected it on the card and the earlier approval still stands.
 9. With the company setting off, each endpoint refuses requests at once.
 10. A loopback and a private address show their warning, and the member can still publish.
 11. An app starts only the endpoints of its own agent, a public app starts none, and the program of the app never gets the request.
+    The same request from another site, from another app or without the visit is refused.
 12. A run stops at the limits of the hour and of the spend.
