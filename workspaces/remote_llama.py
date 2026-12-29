@@ -16,6 +16,7 @@ import asyncio
 import hashlib
 import json
 import time
+from contextlib import asynccontextmanager
 from uuid import UUID, uuid5
 
 import aiohttp
@@ -496,6 +497,28 @@ def _marker_start(text):
     return len(text[:start].rstrip()) if start >= 0 and CALL_MARKER.startswith(text[start:]) else len(text)
 
 
+# Where a server of this API puts the model's thinking, the most complete first. A reply can have more than one.
+THINKING_FIELDS = ('reasoning_details', 'reasoning_content', 'reasoning')
+
+
+def _join_thinking(whole, part):
+    """Add one streamed piece: text to text, and the entries of ``reasoning_details`` as one entry for each block."""
+    if isinstance(part, str):
+        return (whole or '') + part
+    whole = whole or []
+    for entry in part:
+        if not isinstance(entry, dict):
+            continue
+        key = {'reasoning.text': 'text', 'reasoning.summary': 'summary'}.get(entry.get('type'))
+        last = whole[-1] if whole else {}
+        if key and all(last.get(name) == entry.get(name) for name in ('type', 'index')):
+            last.update({name: value for name, value in entry.items() if value is not None and name != key})
+            last[key] = (last.get(key) or '') + (entry.get(key) or '')
+        else:
+            whole.append(dict(entry))
+    return whole
+
+
 class SSEDecoder:
     """Turn one llama-server SSE stream into the host's closed provider events.
 
@@ -505,7 +528,7 @@ class SSEDecoder:
     """
 
     def __init__(self, request_scope=None, declared_tools=None, text_batch_seconds=TEXT_BATCH_SECONDS,
-                 aliases=None):
+                 aliases=None, on_terminal=None):
         self.batch = TextBatcher(text_batch_seconds)
         self.progress = StreamProgress()
         # Provider tool name -> host name, for a dialect that renames tools on the wire.
@@ -521,6 +544,8 @@ class SSEDecoder:
         self.usage = None
         # Delta field names that carried a value, counted; never their content.
         self.fields = {}
+        # The model's thinking by field, for ``on_terminal`` only: it is no event and no log has it.
+        self.thinking, self.on_terminal = {}, on_terminal
         self.call_scope = request_scope or ''
         self.declared_tools = set(declared_tools) if declared_tools is not None else None
 
@@ -568,6 +593,9 @@ class SSEDecoder:
                             extra_output = True
                             if _carries_text(carried):
                                 extra_text = True
+                            if self.on_terminal is not None and field in THINKING_FIELDS and isinstance(
+                                    carried, (str, list)) and isinstance(carried, type(self.thinking.get(field, carried))):
+                                self.thinking[field] = _join_thinking(self.thinking.get(field), carried)
                 if delta.get('refusal'):
                     # A declined request, never an empty answer. Its text is not retained.
                     raise ProviderDenied('Model provider refused the request.')
@@ -753,6 +781,9 @@ class SSEDecoder:
         if self.finish_reason == 'length':
             response['incomplete_details'] = {'reason': 'max_output_tokens'}
         events.append(self.event(kind, response=response))
+        thinking = next(({field: self.thinking[field]} for field in THINKING_FIELDS if self.thinking.get(field)), None)
+        if thinking:
+            self.on_terminal(thinking, [event['item']['call_id'] for event in events if 'item' in event])
         return events
 
     def event(self, kind, **fields):
@@ -913,6 +944,22 @@ class RemoteLlamaTransport(KeptConnection):
     def _wire(self, payload):
         return {**payload, 'model': self.config['model_path']}
 
+    @asynccontextmanager
+    async def _post(self, session, payload, wire):
+        def send():
+            return session.post(self.config['base_url'] + self._path(payload), json=wire,
+                                headers=self._headers(), allow_redirects=False)
+        async with send() as response:
+            if response.status not in (400, 422) or not self._without_thinking(wire):
+                yield response
+                return
+        async with send() as response:
+            yield response
+
+    def _without_thinking(self, wire):
+        """Whether ``wire`` had the model's earlier thinking, which this takes out."""
+        return False
+
     def _path(self, payload):
         return '/v1/chat/completions'
 
@@ -960,8 +1007,7 @@ class RemoteLlamaTransport(KeptConnection):
                 self._mark('provider_request_started')
                 if timing is not None:
                     timing.request_started()
-                async with session.post(self.config['base_url'] + self._path(payload), json=wire,
-                                        headers=self._headers(), allow_redirects=False) as response:
+                async with self._post(session, payload, wire) as response:
                     headers_at = time.monotonic()
                     if response.status != 200:
                         body = await response.content.read(ERROR_BODY_LIMIT + 1)
