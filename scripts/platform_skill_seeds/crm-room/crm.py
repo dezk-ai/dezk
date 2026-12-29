@@ -13,6 +13,7 @@ import html
 import json
 import re
 import sys
+import unicodedata
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -46,11 +47,25 @@ def slug(name):
     return re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')[:60] or 'account'
 
 
+def contact_name(raw):
+    return clean(raw or '').lstrip('#').strip()
+
+
 def key(name):
-    words = [word for word in re.findall(r'[a-z0-9]+', name.lower())]
+    normalized = unicodedata.normalize('NFKC', str(name)).casefold()
+    words, current = [], []
+    for ch in normalized:
+        if unicodedata.category(ch)[0] in ('L', 'N', 'M'):
+            current.append(ch)
+        elif current:
+            words.append(''.join(current))
+            current = []
+    if current:
+        words.append(''.join(current))
     while len(words) > 1 and words[-1] in SUFFIXES:
         words.pop()
-    return ''.join(words)
+    joined = ''.join(words)
+    return joined if any(unicodedata.category(ch)[0] in ('L', 'N') for ch in joined) else ''
 
 
 def read_accounts():
@@ -154,9 +169,12 @@ def contact_from_text(text):
 
 
 def contact_change(contacts, accounts, op, today):
-    name, by = clean(op.get('name') or op.get('contact') or '').lstrip('#').strip(), clean(op.get('by', ''))
+    name, by = contact_name(op.get('name') or op.get('contact')), clean(op.get('by', ''))
     if not name or not by:
         raise Refused('Each contact change names name and by (the member who posted it).')
+    wanted = key(name)
+    if not wanted:
+        raise Refused('Contact name needs at least one letter or digit.')
     account_name = None
     if clean(op.get('account', '')):
         account, close = find(accounts, op['account'])
@@ -165,7 +183,7 @@ def contact_change(contacts, accounts, op, today):
         account_name = account['name']
     lists = {field: checked_items(field, op.get(one, op.get(many))) for field, (one, many) in LISTS.items()}
     removed = [clean(item).lower() for item in (op.get('remove') or [])] if isinstance(op.get('remove', []), list) else []
-    same = [c for c in contacts if key(c['name']) == key(name)]
+    same = [c for c in contacts if key(c['name']) == wanted]
     if account_name and len(same) > 1:
         same = [c for c in same if c['Account'] == account_name] or same
     if len(same) > 1 and not op.get('new'):
@@ -326,10 +344,13 @@ def checked_value(field, value):
 
 def find(accounts, name):
     wanted = key(name)
+    if not wanted:
+        return None, []
     exact = [a for a in accounts.values() if key(a['name']) == wanted]
     if len(exact) == 1:
         return exact[0], []
-    close = [a['name'] for a in accounts.values() if wanted and (wanted in key(a['name']) or key(a['name']) in wanted)]
+    close = [a['name'] for a in accounts.values()
+             if (candidate := key(a['name'])) and (wanted in candidate or candidate in wanted)]
     return None, sorted(set(close + [a['name'] for a in exact]))
 
 
@@ -347,17 +368,24 @@ def change(accounts, op, today, contacts):
     # The "Name, role, email" text also makes or updates the contact's record, checked before any write.
     person = contact_from_text(op['contact']) if op.get('contact') else None
     if person:
+        if not key(contact_name(person.get('name'))):
+            raise Refused('Contact name needs at least one letter or digit.')
         for field, (_one, many) in LISTS.items():
             checked_items(field, person.get(many))
     account, close = find(accounts, name)
     kind = op.get('op', 'update')
     if kind == 'add':
+        if not key(name):
+            raise Refused('Account name needs at least one letter or digit.')
         if account is not None or (close and not op.get('new')):
             return {'account': name, 'refused': 'similar accounts exist; ask which one, or send new: true',
                     'matches': close or [account['name']]}
-        path = Path(f'crm-acct-{slug(name)}.md')
-        if path.exists():
-            path = Path(f'crm-acct-{slug(name)}-{len(accounts) + 1}.md')
+        base = slug(name)
+        path = Path(f'crm-acct-{base}.md')
+        suffix = 2
+        while path.exists():
+            path = Path(f'crm-acct-{base}-{suffix}.md')
+            suffix += 1
         account = {'name': name, 'path': path, 'Owner': by, 'Stage': 'lead', 'Value': '-', 'Next step': '-',
                    'Due': '-', 'Updated': today, 'contacts': [], 'notes': []}
         accounts[name] = account
@@ -428,8 +456,11 @@ def main(argv=None):
                                     'refused': str(error)})
             result = {'results': results}
         elif args.command == 'show' and args.contact:
-            same = [c for c in contacts if key(c['name']) == key(args.contact)
-                    and (not args.account or key(c['Account']) == key(args.account))]
+            wanted_contact = key(args.contact)
+            wanted_account = key(args.account) if args.account else ''
+            same = [c for c in contacts
+                    if wanted_contact and key(c['name']) == wanted_contact
+                    and (not args.account or (wanted_account and key(c['Account']) == wanted_account))]
             if len(same) != 1:
                 raise Refused('No single contact matches. Matches: '
                               + (', '.join(f"{c['name']} ({c['Account']})" for c in same) or 'none') + '.')
