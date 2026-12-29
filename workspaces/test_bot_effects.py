@@ -3812,6 +3812,11 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         self.services['content'].handle({
             'action': 'run.paused', 'owner': self.owner, 'conversation': grant['conversation'],
             'run': str(uuid4()), 'message': waiting, 'session_digest': self.cookie_digest,
+            'until': time.time() - 1}, 300)
+        self.assertFalse(content.turn_waiting(self.owner, grant['conversation'], waiting))
+        self.services['content'].handle({
+            'action': 'run.paused', 'owner': self.owner, 'conversation': grant['conversation'],
+            'run': str(uuid4()), 'message': waiting, 'session_digest': self.cookie_digest,
             'until': time.time() + 300}, 300)
         self.assertTrue(content.turn_waiting(self.owner, grant['conversation'], waiting))
         with patch.object(ConversationStore, 'history', with_earlier), \

@@ -1,5 +1,7 @@
 """Room actions, room turns, alerts, and tenant activity handlers for ``ConversationService``."""
 
+import time
+
 from ..activity_state import WINDOW_SECONDS
 from . import _cs
 
@@ -377,7 +379,9 @@ class RoomAndActivityMixin:
         """ADR 0316 amendment of 2026-12-28: whether ``message`` is waiting for its AI provider to continue."""
         with self.activity_lock:
             entry = self.__dict__.get('waiting_turns', {}).get(message)
-        return entry is not None and entry[:3] == (owner['tenant'], owner['subject'], conversation)
+        return (entry is not None
+                and entry[:3] == (owner['tenant'], owner['subject'], conversation)
+                and entry[3] > getattr(self, 'wall', time.time)())
 
     def clear_waiting(self, message):
         """Clear a turn's provider-wait marker once it finishes, fails, or is canceled."""

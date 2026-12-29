@@ -2038,7 +2038,7 @@ class _RespondV2Round:
                 self.outcome, self.usage, self.charge = 'failed', _NO_USAGE, 0
             try:
                 broker.check(self.channel, self.grant)
-                broker.keep_goal_cost(self.grant, _NO_USAGE if refused else self.usage, self.cache)
+                broker.keep_goal_cost(self.grant, _NO_USAGE if waits and refused else self.usage, self.cache)
                 if waits:
                     pass  # The turn's content stays open for its next attempt.
                 elif self.outcome == 'canceled':
