@@ -173,7 +173,7 @@ export type ChatState = {
   token: string;
   conversation: string | null;
   pending: Pending | null;
-  pendingFilesKey: string;
+  pendingFiles: File[];
   stream: AbortController | null;
   machine: ChatMachineState;
   dispatch: (event: ChatMachineEvent) => ChatMachineState;
@@ -214,7 +214,7 @@ export function createChatState(): ChatState {
     token: '',
     conversation: null,
     pending: null,
-    pendingFilesKey: '',
+    pendingFiles: [],
     stream: null,
     machine: createChatMachineState(),
     dispatch(event: ChatMachineEvent) {

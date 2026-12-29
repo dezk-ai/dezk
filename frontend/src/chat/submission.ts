@@ -185,8 +185,9 @@ export function createSubmissionController(ctx: ChatContext) {
     let attachments = state.retried;
     state.retried = undefined;
     if (files.length) {
-      const key = files.map(file => file.name + ':' + file.size).join('|');
-      if (state.pending && state.pending.text === text && state.pending.conversation === state.conversation && state.pendingFilesKey === key) {
+      const sameFiles = state.pendingFiles.length === files.length
+        && state.pendingFiles.every((file, index) => file === files[index]);
+      if (state.pending && state.pending.text === text && state.pending.conversation === state.conversation && sameFiles) {
         attachments = state.pending.attachments;
       } else {
         state.dispatch({type: 'SUBMISSION_UPLOAD_START'});
@@ -195,8 +196,10 @@ export function createSubmissionController(ctx: ChatContext) {
         if (!uploaded.ok) return false;
         attachments = uploaded.ids;
         state.pending = null;
-        state.pendingFilesKey = key;
+        state.pendingFiles = [...files];
       }
+    } else if (state.pendingFiles.length) {
+      state.pendingFiles = [];
     }
     const hasFiles = files.length > 0 || (attachments?.length ?? 0) > 0;
     if (!state.pending || state.pending.text !== text || state.pending.conversation !== state.conversation) {
@@ -251,6 +254,7 @@ export function createSubmissionController(ctx: ChatContext) {
         if (!isEpochActive(state.machine, attempt)) return false;
         if (steered.steered) {
           state.pending = null;
+          state.pendingFiles = [];
           resumeSteeredReply(submission.conversation, steered.message, state.lastTurns as ChatTurn[], steered.sequence);
           const targetId = steered.message;
           let targetIdx = targetId ? state.lastTurns.findIndex(turn => turn.message === targetId) : -1;
@@ -302,6 +306,7 @@ export function createSubmissionController(ctx: ChatContext) {
       optimisticApplied = false;
       if (!isEpochActive(state.machine, attempt)) return false;
       state.pending = null;
+      state.pendingFiles = [];
       // An extension's page reads that had stopped after failures try once more.
       for (const entry of useSlot('page.read')) entry.hook?.({sent: true});
       void ctx.ops.refreshConversations(); // this conversation now leads the list

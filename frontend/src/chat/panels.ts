@@ -26,7 +26,10 @@ export function mountChatPanels(ctx: ChatContext) {
       // A retry sends the files the failed turn carried, by their stored identifiers.
       retry: (text: string, attachments?: string[]) => {
         state.retried = attachments;
-        return composer.submit(text);
+        return composer.submit(text, attachments?.length ? {hasServerAttachments: true} : undefined).then(sent => {
+          if (!sent) state.retried = undefined;
+          return sent;
+        });
       },
       // ADR 0133, 2026-10-10: share a finished answer to a room, after a preview.
       // ADR 0133, 2026-10-11: and approve the room a private routine posts to.

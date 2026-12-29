@@ -8,7 +8,7 @@ import {withoutSilentMarker} from './silent-run';
 import {showToast} from './toast';
 import {CitationWarnings, SourceRecord, sourceId, sourceLabel, sourceNames, webHost, type CitationDetails} from './citation-evidence';
 import {openCitation, registerSources, type SourceDetail} from './source-card';
-import {CONTINUE_TEXT, messageText, plural} from './text';
+import {CONTINUE_TEXT, findPasteMarkers, messageText, pasteFilenameForMarker, plural} from './text';
 import {AppApprovalCard} from './inbound-apps';
 import {InstructionProposalCard, type ProposalActions} from './bot-proposals';
 import {ClarificationCard, clarificationProse, hasClarificationCard, type ClarificationQuestion} from './clarification-card';
@@ -781,6 +781,14 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
       });
     }
   }
+  const visibleAttachments = useMemo(() => {
+    if (!turn.attachments?.length) return [];
+    if (!turn.text) return turn.attachments;
+    const markers = findPasteMarkers(turn.text);
+    if (!markers.length) return turn.attachments;
+    const hidden = new Set(markers.map(m => pasteFilenameForMarker(m.marker)).filter((name): name is string => name !== null));
+    return turn.attachments.filter(item => !hidden.has(item.name));
+  }, [turn.attachments, turn.text]);
   const steeringNotes = turn.steering && turn.steering.length > 0 && (
     <div className="chat-turn-steering" role="note" aria-label="Steering notes">
       {turn.steering.map(item => <p key={item.sequence} className="chat-turn-steering-item">
@@ -802,7 +810,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     {saidHead(asker, null, 'log-who')}<div className="log-body said-body">
     <p className="chat-user">{turn.origin === 'schedule' && <span className="chat-origin muted">From a routine · {turn.routine ? <><span className="chat-origin-name">{turn.routine}</span> · </> : null}</span>}{delivered && <span className="chat-origin muted">{delivered} <span className="chat-origin-name">{asker}</span> · </span>}{report && <span className="chat-origin muted">Background job report · </span>}{messageText(turn.text)}</p>
     {!active && steeringNotes}
-    {turn.attachments && turn.attachments.length > 0 && <Attachments items={turn.attachments} message={turn.message}/>}
+    {visibleAttachments.length > 0 && <Attachments items={visibleAttachments} message={turn.message}/>}
     </div></div>
     {/* Owner 2026-11-18: no cursor blinks in the answer; the moving bar shows the agent is working. */}
     <div className={'log-row bot said said-reply' + (active ? ' running' : '') + (['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete' ? ' answering' : '')}
