@@ -579,6 +579,67 @@ class RejectionReasonTests(TestCase):
             self.assertFalse(os.path.exists(relay.SESSION_SOCKET % key))
             self.assertEqual(seen, ['inspect-selected', *extended, 'inspect-selected', 'close', 'close'])
 
+        # Stale lock cleanup ignores a live Chrome on another profile and protects its own.
+        import shutil
+        with TemporaryDirectory() as root:
+            proc = Path(root) / 'proc'
+            proc.mkdir()
+            visible_profile = Path(root) / 'profile'
+            hidden_profile = visible_profile / 'agent-sessions' / 'session-a'
+            hidden_profile.mkdir(parents=True)
+            for name in relay.SINGLETON_FILES:
+                (hidden_profile / name).write_text('stale')
+
+            def add_proc(pid, *args):
+                entry = proc / str(pid)
+                entry.mkdir()
+                (entry / 'cmdline').write_bytes(b'\0'.join(os.fsencode(arg) for arg in args) + b'\0')
+
+            add_proc(101, relay.CHROME, f'--user-data-dir={visible_profile}', '--ozone-platform=x11')
+            real_open = open
+            real_listdir = os.listdir
+
+            def fake_open(path, *args, **kwargs):
+                if isinstance(path, str) and path.startswith('/proc/'):
+                    return real_open(str(proc) + path[len('/proc'):], *args, **kwargs)
+                return real_open(path, *args, **kwargs)
+
+            with mock.patch.object(relay, 'PROFILE', str(hidden_profile)), \
+                    mock.patch.object(relay.os, 'listdir', side_effect=lambda p: real_listdir(proc) if p == '/proc' else real_listdir(p)), \
+                    mock.patch('builtins.open', side_effect=fake_open):
+                self.assertTrue(relay.chrome_running())
+                self.assertTrue(relay.chrome_running(str(visible_profile)))
+                self.assertFalse(relay.chrome_running(str(hidden_profile)))
+                relay.clear_stale_profile_lock()
+                for name in relay.SINGLETON_FILES:
+                    self.assertFalse(os.path.lexists(hidden_profile / name))
+
+                for pid, flag_args, expected in (
+                    (102, [f'--user-data-dir={hidden_profile}'], True),
+                    (103, ['--user-data-dir', str(hidden_profile)], True),
+                    (104, ['--user-data-dir', '', str(hidden_profile)], False),
+                    (105, [f'--user-data-dir={hidden_profile}', f'--user-data-dir={visible_profile}'], False),
+                    (106, [f'--user-data-dir={visible_profile}', f'--user-data-dir={hidden_profile}'], True),
+                    (107, [f'--user-data-dir={visible_profile}', '--', f'--user-data-dir={hidden_profile}'], False),
+                ):
+                    with self.subTest(flag_args=flag_args):
+                        for entry in list(proc.iterdir()):
+                            if entry.name != '101':
+                                shutil.rmtree(entry)
+                        for name in relay.SINGLETON_FILES:
+                            (hidden_profile / name).write_text('held')
+                        add_proc(pid, relay.CHROME, *flag_args, '--headless=new')
+                        self.assertEqual(relay.chrome_running(str(hidden_profile)), expected)
+                        if expected:
+                            with self.assertRaisesRegex(RuntimeError, 'Browser profile is held by a live process.'):
+                                relay.clear_stale_profile_lock()
+                            for name in relay.SINGLETON_FILES:
+                                self.assertTrue(os.path.lexists(hidden_profile / name))
+                        else:
+                            relay.clear_stale_profile_lock()
+                            for name in relay.SINGLETON_FILES:
+                                self.assertFalse(os.path.lexists(hidden_profile / name))
+
 
 class SharedVisibleBrowserTests(TestCase):
     def request(self, action, **fields):
