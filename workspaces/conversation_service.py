@@ -322,6 +322,8 @@ class ConversationService(
             self.notes_known = set()
             # ADR 0178: each company's unfinished runs, in memory, and one shared read per company.
             self.live_runs = LiveRuns()
+            # ADR 0316 amendment of 2026-12-28: unfinished turns waiting for their AI provider to continue.
+            self.waiting_turns = {}
             self.activity_cache = {}
             # ADR 0178: each company's activity history reach in days, as the publisher sent it.
             self.activity_reach = {}

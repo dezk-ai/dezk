@@ -96,6 +96,11 @@ CANCELED_REQUEST = ('[Host note: this request was canceled before it was answere
                     'Do not act on it unless the user asks again.]')
 UNANSWERED_REQUEST = ('[Host note: this request ended without an answer. '
                       'Do not act on it unless the user asks again.]')
+# ADR 0316 amendment of 2026-12-28: a background turn paused for a temporary AI provider refusal
+# is still waiting in the queue to continue, so a later turn must not be told it stopped or ended.
+WAITING_REQUEST = ('[Host note: this request is still waiting to continue after a temporary '
+                   'AI provider refusal. It has not finished yet; do not repeat its work '
+                   'unless the user asks.]')
 
 
 # What the model reads in place of the draft of a turn that stopped

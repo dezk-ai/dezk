@@ -1161,6 +1161,15 @@ article.chat-turn:focus-visible { outline: 2px solid var(--run); outline-offset:
 .app .composer.promptbar #stop-chat.is-stop {
   background: #dc2626 !important; color: #fff !important;
 }
+.app .composer.promptbar .promptbar-action-btn.is-stop.is-waiting,
+.app .composer.promptbar #stop-chat.is-stop.is-waiting {
+  background: var(--surface) !important; color: var(--muted) !important;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.app .composer.promptbar .promptbar-action-btn.is-stop.is-waiting:hover:not(:disabled),
+.app .composer.promptbar #stop-chat.is-stop.is-waiting:hover:not(:disabled) {
+  background: var(--surface-hover) !important; color: var(--text) !important;
+}
 .app .composer.promptbar .promptbar-action-btn:enabled:active { transform: scale(0.92); }
 .app .composer.promptbar .promptbar-action-btn .action-send-icon,
 .app .composer.promptbar .promptbar-action-btn .action-stop-icon {

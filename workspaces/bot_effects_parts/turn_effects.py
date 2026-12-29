@@ -911,6 +911,10 @@ class TurnEffectsMixin:
             self.content.activity_signal(owner, conversation, grant['run'],
                 tool=be.tool_name(request.get('record')) if action == 'agent.append' else None,
                 finished=action == 'finish')
+        if action == 'finish':
+            clear_waiting = getattr(self.content, 'clear_waiting', None)
+            if callable(clear_waiting):
+                clear_waiting(message)
         # The owner (2026-11-17): a step shows as it happens, so a recorded step moves the open page too.
         if (action in ('append', 'agent.append', 'agent.answer', 'finish', 'citations', 'source', 'plugins',
                        'plugin_loads')

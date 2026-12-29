@@ -528,6 +528,8 @@ test('background jobs show running progress, stop confirmation, and pause pollin
   ctx.setCurrent(b);
   await page.evaluate(id => {location.hash = 'conversation=' + id;}, b);
   await expect(page.locator('.chat-turn-status').last()).toHaveText(waits + '.');
+  await expect(page.locator('#stop-chat')).toHaveClass(/is-waiting/);
+  await expect(page.locator('#stop-chat')).not.toHaveCSS('background-color', 'rgb(220, 38, 38)');
   await expect(list.locator('summary')).toHaveText('Background job');
   await expect(list).toContainText('Failed');
   await expect(list).toContainText('It reached its limit.');
@@ -659,8 +661,8 @@ test('proposed goals require approval, check budget warnings, and resume or clea
   const waits_until = Date.now() / 1000 + 600;
   for (const [change, text] of [[{waits_until}, /Waiting for the AI provider, tries again at \d\d:\d\d/],
     [{waits_until, running: false, runs: 0, next_run: waits_until}, /Waiting for the AI provider, tries again at \d\d:\d\d/],
-    [{state: 'blocked', reason: 'provider-unavailable', running: false}, 'Blocked: the model provider refused its runs for a day'],
-    [{state: 'blocked', reason: 'provider-refused', running: false}, 'Blocked: the model provider refused its request']] as const) {
+    [{state: 'blocked', reason: 'provider-unavailable', running: false}, 'Blocked: the AI provider refused its runs for a day'],
+    [{state: 'blocked', reason: 'provider-refused', running: false}, 'Blocked: the AI provider refused its request']] as const) {
     ctx.setGoal({...goal, state: 'active', runs: 1, running: true, ...change});
     await again();
     await expect(panel).toContainText(text);

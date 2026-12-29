@@ -345,6 +345,7 @@ class StoreActionsAndHistoryMixin:
 
     def _handle_store_cancel(self, store, owner, request):
         store.finish(owner['subject'], request['conversation'], request['message'], 'canceled')
+        self.clear_waiting(request['message'])
         if self.schedules is not None:
             self.schedules.agent_messages_cancel(request['message'])  # ADR 0260 section 5
         self.changed(owner, request['conversation'])

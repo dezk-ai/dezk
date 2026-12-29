@@ -31,8 +31,8 @@ END_TEXT = {
     'run-limit': 'used all its runs before it was complete',
     'budget': 'used its budget before it was complete',
     'no-progress': f'is blocked: {IDLE_RUNS} runs in sequence made no progress',
-    'provider-unavailable': 'is blocked: the model provider refused its runs for a day',
-    'provider-refused': 'is blocked: the model provider refused its request',
+    'provider-unavailable': 'is blocked: the AI provider refused its runs for a day',
+    'provider-refused': 'is blocked: the AI provider refused its request',
     'blocked': 'is blocked',
     'complete': 'is complete',
 }

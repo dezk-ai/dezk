@@ -3789,12 +3789,14 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
 
     def test_an_earlier_request_with_no_answer_is_closed_for_the_model(self):
         # Iteration 798: a canceled "write a story" was carried out by the next turn.
-        from .bot_effects import CANCELED_REQUEST, UNANSWERED_REQUEST
+        # ADR 0316 amendment of 2026-12-28: a turn waiting for its AI provider is described as still waiting to continue.
+        from .bot_effects import CANCELED_REQUEST, UNANSWERED_REQUEST, WAITING_REQUEST
         real_history, real_records = ConversationStore.history, ConversationStore.agent_records
-        canceled, failed = str(uuid4()), str(uuid4())
+        canceled, failed, waiting = str(uuid4()), str(uuid4()), str(uuid4())
 
         def with_earlier(store, *args, **kwargs):
             return [{'message': failed, 'text': 'Set up a routine', 'chunks': [], 'outcome': 'failed'},
+                    {'message': waiting, 'text': 'Check the morning report', 'chunks': [], 'outcome': 'incomplete'},
                     {'message': canceled, 'text': 'Write a 400-word story about a heron.', 'chunks': [],
                      'outcome': 'canceled'}] + real_history(store, *args, **kwargs)
 
@@ -3806,16 +3808,28 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
             return real_records(store, subject, conversation, message)
 
         grant = self.model.authorize(self.model)
+        content = self.services['content'].content
+        self.services['content'].handle({
+            'action': 'run.paused', 'owner': self.owner, 'conversation': grant['conversation'],
+            'run': str(uuid4()), 'message': waiting, 'until': time.time() + 300}, 300)
+        self.assertTrue(content.turn_waiting(self.owner, grant['conversation'], waiting))
         with patch.object(ConversationStore, 'history', with_earlier), \
                 patch.object(ConversationStore, 'agent_records', records):
             context = self.model.context(grant)
+        content.clear_waiting(waiting)
+        self.assertFalse(content.turn_waiting(self.owner, grant['conversation'], waiting))
         messages = context['messages']
-        self.assertEqual(messages[:4], [
+        self.assertEqual(messages[:6], [
             {'role': 'user', 'content': 'Set up a routine'},
             {'role': 'assistant', 'content': UNANSWERED_REQUEST},
+            {'role': 'user', 'content': 'Check the morning report'},
+            {'role': 'assistant', 'content': WAITING_REQUEST},
             {'role': 'user', 'content': 'Write a 400-word story about a heron.'},
             {'role': 'assistant', 'content': CANCELED_REQUEST + '\n\n[Host note: the earlier turn on this message '
              'recorded these tool calls: terminal x1. ' + CALL_NOTE_ENDING + ']'}])
+        self.assertIn('still waiting to continue', WAITING_REQUEST)
+        self.assertNotIn('stopped', WAITING_REQUEST)
+        self.assertNotIn('ended without an answer', WAITING_REQUEST)
         # Roles alternate, so no earlier request reads as still waiting.
         self.assertTrue(all(a['role'] != b['role'] for a, b in zip(messages, messages[1:], strict=False)))
         self.assertEqual(messages[-1], {'role': 'user', 'content': 'First question'})
@@ -5914,6 +5928,32 @@ class SeveralBotsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         content.activity_signal(colleague, theirs, run, finished=True)
         clock[0] += 1
         self.assertNotIn('lost', [bot['state'] for bot in self.user('activity_state')['bots']])
+        # ADR 0316 amendment of 2026-12-28: run.paused ends the paused attempt's live run entry so Activity
+        # never shows it as lost during or after attempt 2; run.failed writes the failed ending with its code.
+        mine_conv = self.user('create')
+        mine_msg = self.user('submit', conversation=mine_conv, request=str(uuid4()), text='Mine')
+        paused_run, attempt_two = str(uuid4()), str(uuid4())
+        content.activity_signal(self.owner, mine_conv, paused_run, tool='terminal')
+        self.assertEqual(self.services['content'].handle({
+            'action': 'run.paused', 'owner': self.owner, 'conversation': mine_conv,
+            'run': paused_run, 'message': mine_msg, 'until': clock[0] + 600}, 300), {'ok': True})
+        self.assertTrue(content.turn_waiting(self.owner, mine_conv, mine_msg))
+        self.assertEqual([item['run'] for item in content.live_runs.snapshot(self.owner['tenant'])], [])
+        content.activity_signal(self.owner, mine_conv, attempt_two, tool='terminal')
+        clock[0] += state['lost_after_seconds'] + 1
+        self.assertEqual([item['run'] for item in content.live_runs.snapshot(self.owner['tenant'])], [attempt_two])
+        self.assertEqual(self.services['content'].handle({
+            'action': 'run.failed', 'owner': self.owner, 'conversation': mine_conv,
+            'run': attempt_two, 'message': mine_msg, 'session_digest': self.cookie_digest,
+            'failure': 'provider-rate-limit'}, 300), {'finished': True})
+        self.assertFalse(content.turn_waiting(self.owner, mine_conv, mine_msg))
+        self.assertEqual(self.services['content'].handle({
+            'action': 'run.failed', 'owner': self.owner, 'conversation': mine_conv,
+            'run': attempt_two, 'message': mine_msg, 'session_digest': self.cookie_digest,
+            'failure': 'provider-rate-limit'}, 300), {'finished': False})
+        mine_state = next(bot for bot in self.user('activity_state')['bots'] if bot['owner'] == self.owner['subject'])
+        self.assertEqual(mine_state['state'], 'failed')
+        self.assertIn('message', mine_state['runs'][-1])
         # A failed run is acknowledged for every viewer; the bot stays failed.
         store = self.current_conversations(colleague['tenant'], authorize=lambda *args: False, resolve_key=lambda *args: None)
         try:
