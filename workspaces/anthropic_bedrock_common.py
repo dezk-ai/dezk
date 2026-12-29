@@ -200,6 +200,29 @@ def _thinking_bytes(blocks):
     return total
 
 
+def _is_thinking(block):
+    return block.get("type") in ("thinking", "redacted_thinking") or "reasoningContent" in block
+
+
+def _prefix_digests(payload):
+    """One digest for the content before each message of a request, and a last one for the whole request.
+
+    Claude compares the system text, the tools and the earlier messages, but not thinking or cache marks."""
+    def plain(blocks):
+        blocks = [{"text": blocks}] if isinstance(blocks, str) else blocks
+        return json.dumps([
+            {key: value for key, value in block.items() if key != "cache_control"} for block in blocks
+            if not _is_thinking(block) and "cachePoint" not in block
+        ], sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+
+    tools = payload.get("tools") or (payload.get("toolConfig") or {}).get("tools") or []
+    digest = hashlib.sha256(plain(payload["system"]) + b"\0" + plain(tools))
+    for message in payload["messages"]:
+        yield digest.hexdigest()
+        digest.update(b"\0" + message["role"].encode() + plain(message["content"]))
+    yield digest.hexdigest()
+
+
 class BaseClaudeProfile:
     """Shared message normalization, context-bound calculation, and thinking-replay state."""
 
@@ -224,7 +247,35 @@ class BaseClaudeProfile:
     def charge(self, usage):
         return usage["input_tokens"] + usage["output_tokens"]
 
-    def remember_tool_response(self, blocks, calls):
+    def _replays_in(self, payload):
+        """(message index, replay state) of each earlier response in a request, oldest first."""
+        by_id = {call["provider_id"]: saved for saved in self._tool_replay.values()
+                 for call in saved["calls"].values()}
+        for index, message in enumerate(payload["messages"]):
+            ids = [block.get("id") or (block.get("toolUse") or {}).get("toolUseId") for block in message["content"]]
+            saved = next((by_id[item] for item in ids if item in by_id), None)
+            if message["role"] == "assistant" and saved is not None:
+                yield index, saved
+
+    def _drop_unbound_thinking(self, payload):
+        """Leave out the thinking that Claude would refuse because something before it changed.
+
+        Claude 5.6 answers 400 when the content before a thinking block is not what it was (a correction that
+        was sent once, shortened tool results, dropped messages). The thinking that stays must be an unbroken
+        run, so everything up to the newest block that no longer matches is left out."""
+        if not self.preserves_thinking or not self._tool_replay:
+            return
+        replays = list(self._replays_in(payload))
+        digests = list(_prefix_digests(payload)) if replays else []
+        stale = max((index for index, saved in replays
+                     if saved["prefix"] is not None and saved["prefix"] != digests[index]), default=-1)
+        for index, _ in replays:
+            if index <= stale:
+                message = payload["messages"][index]
+                message["content"] = [block for block in message["content"] if not _is_thinking(block)]
+
+    def remember_tool_response(self, blocks, calls, payload=None):
+        """Keep a response for the turn's next requests. ``payload`` is the request that produced it."""
         if not self.preserves_thinking or not calls:
             return
         if (not isinstance(blocks, list) or not isinstance(calls, dict)
@@ -247,7 +298,15 @@ class BaseClaudeProfile:
             "visible": visible,
             "size": len(raw),
             "thinking_size": _thinking_bytes(blocks),
+            "prefix": None,
         }
+        if payload is not None:
+            if any(_is_thinking(block) for block in blocks):
+                *_, saved["prefix"] = _prefix_digests(payload)
+            for index, earlier in self._replays_in(payload):
+                if (earlier["prefix"] is not None
+                        and not any(_is_thinking(block) for block in payload["messages"][index]["content"])):
+                    earlier["prefix"] = ""  # Left out once: this response does not follow it, so it stays out.
         for call_id in calls:
             self._tool_replay[call_id] = saved
         self._replay_bytes += len(raw)
@@ -741,7 +800,9 @@ class BaseClaudeTransport:
                     first_text = True
                     self._mark("first_text_decoded", request, began)
                 if decoder.terminal and decoder.call_mappings and not captured:
-                    self.profile.remember_tool_response(decoder.provider_blocks, decoder.call_mappings)
+                    self.profile.remember_tool_response(
+                        decoder.provider_blocks, decoder.call_mappings,
+                        getattr(decoder, "request_payload", None))
                     captured = True
                 for event in emitted:
                     producer_event(timing, event)

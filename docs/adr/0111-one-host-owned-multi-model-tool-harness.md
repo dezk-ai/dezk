@@ -72,6 +72,20 @@ Without the count, and with the rule of ADR 0088 for the skills of the computer,
 - The limits do not change, and the host still enforces them.
 
 The replay counts model calls, and it does not measure time.
+
+## Amendment — 2026-12-29: a request does not change what Claude thought about
+
+Claude signs each thinking block together with the system text, the tools and the messages before it.
+Claude Sonnet 5.6 and Claude Opus 5.6 refuse a request in which that content changed, with status 400.
+The host moved its runtime block to the end of each request, so a turn on these models failed after its first thinking.
+
+- For a model that keeps its thinking, the runtime block of each step now stays where it was sent, as it does for a model with a prompt cache.
+- Some content must still change, for example when the host shortens old tool results or sends a correction once.
+- The host then leaves out the thinking that no longer matches, and all thinking before it, and sends the rest.
+- The model then works without that thinking, and the turn continues.
+
+The host compares its own requests, and it does not use the beta setting of the provider for this.
+The rule applies to Claude on the Anthropic API and on Amazon Bedrock.
 No other model family was measured.
 
 ## Amendment — 2026-12-02: default step limit

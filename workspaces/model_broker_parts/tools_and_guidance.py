@@ -482,7 +482,8 @@ class ToolsAndGuidanceMixin:
 
         Each round's request then extends the one before it exactly, so a server that resumes a cached
         prompt only from a checkpoint near its end (llama.cpp with a sliding-window model such as Gemma)
-        reuses it. Replacing the block made every round on dev read 13,800 tokens again. A block is kept
+        reuses it. Replacing the block made every round on dev read 13,800 tokens again. Claude also refuses
+        its own signed thinking when a block before it is gone. A block is kept
         in memory for this turn only; after a restart, or when the window has cut into this turn, none is
         sent, which only costs the cache. Returns the messages and whether this round's block is kept."""
         mb = _mb()

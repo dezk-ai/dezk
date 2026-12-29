@@ -187,7 +187,7 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
                 self.assertIn('earlier messages of this conversation are not shown', '\n'.join(
                     message['content'] for message in context['messages']
                     if message.get('content', '').startswith('<platform_runtime>')))
-                self.assertEqual(context['messages'][-1]['role'], 'tool' if number == 2 and not preserves_thinking else 'user')
+                self.assertEqual(context['messages'][-1]['role'], 'tool' if number == 2 else 'user')
 
     async def test_anthropic_non_stream_status_is_retained_without_provider_content(self):
         class RefusedTransport(BatchTransport):
