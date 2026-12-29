@@ -389,7 +389,7 @@ class RoomAndActivityMixin:
         End its live run entry so Activity does not show it as lost, and mark the turn as waiting to continue."""
         cs = _cs()
         from ..admission_owner import owner_checked
-        if set(request) != {'action', 'owner', 'conversation', 'run', 'message', 'until'}:
+        if set(request) != {'action', 'owner', 'conversation', 'run', 'message', 'session_digest', 'until'}:
             raise cs.ProviderDenied('Content operation denied.')
         owner_checked(request['owner'])
         for field in ('conversation', 'run', 'message'):
@@ -398,6 +398,15 @@ class RoomAndActivityMixin:
         if type(until) not in (int, float) or not 0 < until < 2**40:
             raise cs.ProviderDenied('Invalid provider wait.')
         owner = request['owner']
+        found = self.access(request['session_digest'])
+        if found is None:
+            return {'ok': False}
+        content, _access = found
+        session_owner = content['payload']['owner']
+        if (session_owner['tenant'] != owner['tenant']
+                or session_owner['subject'] != owner['subject']
+                or session_owner['workspace'] != owner['workspace']):
+            raise cs.ProviderDenied('Run owner conflicts.')
         self.activity_signal(owner, request['conversation'], request['run'], finished=True)
         with self.activity_lock:
             waiting = self.__dict__.setdefault('waiting_turns', {})
@@ -421,8 +430,6 @@ class RoomAndActivityMixin:
         if request['failure'] not in CATALOG:
             raise cs.ProviderDenied('Invalid failure code.')
         owner = request['owner']
-        self.activity_signal(owner, request['conversation'], request['run'], finished=True)
-        self.clear_waiting(request['message'])
         found = self.access(request['session_digest'])
         if found is None:
             return {'finished': False}
@@ -432,10 +439,16 @@ class RoomAndActivityMixin:
                 or session_owner['subject'] != owner['subject']
                 or session_owner['workspace'] != owner['workspace']):
             raise cs.ProviderDenied('Run owner conflicts.')
+        self.activity_signal(owner, request['conversation'], request['run'], finished=True)
+        self.clear_waiting(request['message'])
         def authorize(tenant, subject, operation, conversation, message=None):
-            if (operation == 'finish' and conversation == request['conversation']
-                    and message == request['message']):
-                operation = 'history'
+            if (tenant != owner['tenant'] or subject != owner['subject']
+                    or conversation != request['conversation']):
+                return False
+            if operation == 'finish':
+                if message != request['message']:
+                    return False
+                operation = 'submit'
             return access.authorize(tenant, subject, operation, conversation, message)
 
         store = self.open_conversation(owner['tenant'], authorize=authorize, resolve_key=access.resolve_key,
