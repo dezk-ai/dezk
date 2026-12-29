@@ -366,3 +366,53 @@ class DesktopDiskSizeTests(SimpleTestCase):
         disk.is_symlink.return_value = True
         with self.assertRaises(ProviderDenied):
             backend.disk_identity({})
+
+        # Repeated disk grow rollback must verify filesystem size before truncating.
+        from .encrypted_disks import DiskGrowFailed
+        old_bytes, new_bytes = 1024 * 1024, 2 * 1024 * 1024
+
+        def make_grow_backend(disk, *, fs_bytes=None, open_error=None, e2fsck_error=None):
+            grow = object.__new__(EncryptedJailerBackend)
+            grow.disk_sizes = Mock(return_value={old_bytes, new_bytes})
+            grow._check_disk_writeback = Mock()
+            grow.disk = Mock(return_value=disk)
+            grow.mapping_name = Mock(return_value='grow-mapping')
+            grow.close_mapping = Mock()
+            grow.cryptsetup = Mock()
+            grow._grow_tool = Mock(side_effect=e2fsck_error) if e2fsck_error is not None else Mock()
+            grow.open_mapping = (Mock(side_effect=open_error) if open_error is not None
+                                 else Mock(return_value=Path('/dev/mapper/grow-mapping')))
+            grow.filesystem_bytes = (Mock(side_effect=fs_bytes) if isinstance(fs_bytes, Exception)
+                                     else Mock(return_value=fs_bytes))
+            return grow
+
+        def root_stat_patch(disk):
+            real_stat = Path.stat
+
+            def root_stat(path, *args, **kwargs):
+                res = real_stat(path, *args, **kwargs)
+                if path == disk:
+                    return SimpleNamespace(st_uid=0, st_mode=res.st_mode, st_size=res.st_size)
+                return res
+
+            return patch.object(Path, 'stat', autospec=True, side_effect=root_stat)
+
+        cases = (
+            ('repeated_already_grown', new_bytes, new_bytes, None, ProviderDenied('e2fsck failed'), False, new_bytes),
+            ('repeated_open_failure', new_bytes, None, ProviderDenied('cannot open'), None, False, new_bytes),
+            ('repeated_still_old_size', new_bytes, old_bytes, None, ProviderDenied('e2fsck failed'), True, old_bytes),
+            ('fresh_open_failure', old_bytes, None, ProviderDenied('cannot open'), None, True, old_bytes),
+        )
+        for label, start_size, fs_bytes, open_err, e2fsck_err, expect_rolled_back, expect_size in cases:
+            with self.subTest(case=label), TemporaryDirectory() as root:
+                target = Path(root) / 'disk.crypt'
+                target.write_bytes(b'')
+                with target.open('r+b') as handle:
+                    handle.truncate(start_size)
+                target.chmod(0o600)
+                grow = make_grow_backend(target, fs_bytes=fs_bytes, open_error=open_err, e2fsck_error=e2fsck_err)
+                with root_stat_patch(target), patch('workspaces.volume_space.require'):
+                    with self.assertRaises(DiskGrowFailed) as exc:
+                        grow.grow_disk({}, old_bytes, new_bytes)
+                self.assertEqual(exc.exception.rolled_back, expect_rolled_back)
+                self.assertEqual(target.stat().st_size, expect_size)
