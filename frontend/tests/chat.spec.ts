@@ -1007,8 +1007,9 @@ test('the workspace context the platform loaded is not shown as the bot\'s choic
   await chips.locator('.toolchips-row').first().click();
   await expect(chips.locator('.toolchips-detail-wrap').first()).toHaveAttribute('aria-hidden', 'false');
   // Background context loaded by the platform stays inspectable as styled tool cards in its own collapsed disclosure.
-  const loaded = page.locator('.chat-turn-footer details.chat-loaded-only');
-  await loaded.locator('summary').click();
+  const loaded = page.locator('details.chat-loaded-only');
+  await page.locator('.chat-turn').last().getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Background information'}).click();
   await loaded.locator('.toolchips-row').first().click();
   await expect(loaded.locator('.toolchips-detail-lines').first()).toContainText('"action": "inspect"');
   // Host-observed tool refusals (such as vision_analyze with outcome=refused) count as failed, not success.
@@ -1208,8 +1209,9 @@ test('a turn names the company plugin revisions the host offered it', async ({pa
     await route.fulfill({json: result});
   });
   await page.addScriptTag({content: harness('chat.js')});
-  // Company add-ons live inside the collapsed Background information loaded disclosure.
-  await page.locator('details.chat-loaded-only > summary').click();
+  // Company add-ons live inside the Background information drawer opened from the 3-dot menu.
+  await page.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Background information'}).click();
   // Names in the summary; version and load state one click away, in plain words.
   await expect(page.locator('.chat-plugins summary')).toHaveText('Company add-ons available to this reply: word-count, lint-report, hooks');
   await expect(page.locator('.chat-plugins')).not.toContainText('host');
@@ -1624,21 +1626,37 @@ test('a turn the member canceled says so, without an internal code', async ({pag
   // Non-canceled failures keep their compact sources disclosure so members can inspect what was read before retrying.
   const sourcesSummary = page.locator('.chat-turn-footer details.chat-sources > summary');
   await expect(sourcesSummary).toHaveText('1 source');
-  // Background information loaded starts on its own full-width line so expanding it does not shift it.
-  const loadedDetails = page.locator('.chat-turn-footer details.chat-loaded-only');
+  // Background information starts closed out of the footer and opens on its own full-width line below it without shifting the footer controls.
+  const footer = page.locator('.chat-turn-footer');
+  const moreButton = footer.getByRole('button', {name: 'More actions'});
+  await expect(page.locator('details.chat-loaded-only')).toHaveCount(0);
+  const footerBefore = await footer.boundingBox();
+  const sourcesBefore = await sourcesSummary.boundingBox();
+  const moreBefore = await moreButton.boundingBox();
+  expect(footerBefore).not.toBeNull();
+  expect(sourcesBefore).not.toBeNull();
+  expect(moreBefore).not.toBeNull();
+  await moreButton.click();
+  await page.getByRole('menuitem', {name: 'Background information'}).click();
+  const loadedDetails = page.locator('details.chat-loaded-only');
   const loadedSummary = loadedDetails.locator('summary');
-  await expect(loadedSummary).toHaveText('Background information loaded');
-  const sourcesBox = await sourcesSummary.boundingBox();
-  const before = await loadedSummary.boundingBox();
-  expect(sourcesBox).not.toBeNull();
-  expect(before).not.toBeNull();
-  expect(before!.y).toBeGreaterThanOrEqual(sourcesBox!.y + sourcesBox!.height);
-  await loadedSummary.click();
   await expect(loadedDetails).toHaveAttribute('open', '');
-  const after = await loadedSummary.boundingBox();
-  expect(after).not.toBeNull();
-  expect(after!.x).toBe(before!.x);
-  expect(after!.y).toBe(before!.y);
+  await expect(loadedSummary).toBeFocused();
+  await expect(loadedSummary).toHaveText('Background information loaded');
+  const footerAfter = await footer.boundingBox();
+  const sourcesAfter = await sourcesSummary.boundingBox();
+  const moreAfter = await moreButton.boundingBox();
+  const loadedBox = await loadedSummary.boundingBox();
+  expect(footerAfter).not.toBeNull();
+  expect(sourcesAfter).not.toBeNull();
+  expect(moreAfter).not.toBeNull();
+  expect(loadedBox).not.toBeNull();
+  expect(loadedBox!.y).toBeGreaterThanOrEqual(footerBefore!.y + footerBefore!.height);
+  expect(footerAfter!.height).toBe(footerBefore!.height);
+  expect(sourcesAfter!.x).toBe(sourcesBefore!.x);
+  expect(sourcesAfter!.y).toBe(sourcesBefore!.y);
+  expect(moreAfter!.x).toBe(moreBefore!.x);
+  expect(moreAfter!.y).toBe(moreBefore!.y);
 });
 
 
@@ -1659,7 +1677,8 @@ test('an unverified answer without a notice of its check code shows the generic 
 });
 
 // The recorded steps are the oracle for the label and the earlier draft.
-test('text written before the bot used its tools is kept apart from the answer', async ({page}) => {
+test('text written before the bot used its tools is kept apart from the answer, and Copy gives the answer alone', async ({page, context}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: 'https://chat.test'});
   await island(page, 1);
   await page.evaluate(() => {
     const w = window as any;
@@ -1671,13 +1690,38 @@ test('text written before the bot used its tools is kept apart from the answer',
   });
   // ADR 0290: a turn that summarized the earlier messages says so.
   await expect(page.locator('.chat-compacted')).toHaveText('Earlier messages were summarized to keep this conversation going.');
-  // The earlier draft is collapsed under the answer while the tool call sits above it.
+  // Copy gives the answer as the member sees it, in Markdown: no draft, no written tool call.
+  const footer = page.locator('.chat-turn-footer');
+  const copy = footer.getByRole('button', {name: 'Copy answer'});
+  const more = footer.getByRole('button', {name: 'More actions'});
+  await expect(footer.locator('.chat-listen')).toHaveCount(0);
+  await expect(page.locator('.room-share')).toHaveCount(0);
+  await expect(page.locator('details.chat-loaded-only')).toHaveCount(0);
+  await expect(page.locator('details.chat-set-aside-details')).toHaveCount(0);
+  await page.evaluate(() => { const w = window as any; w.kept = w.turns[0];
+    w.turns[0] = {...w.kept, chunks: [w.kept.chunks[0], '\n\n**GitLab** says you are alice.\n', w.kept.chunks[2]]}; w.view.update('one', [...w.turns], false); });
+  await copy.click();
+  await expect(copy).toHaveClass(/is-copied/);
+  await expect(copy).toHaveAttribute('title', 'Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('**GitLab** says you are alice.');
+  // Only a finished answer has it.
+  for (const change of [{state: 'admitted', outcome: 'incomplete'}, {outcome: 'failed'}, {silent: true}, {chunks: []}]) {
+    await page.evaluate(change => { const w = window as any; w.turns[0] = {...w.kept, ...change}; w.view.update('one', [...w.turns], false); }, change);
+    await expect(copy).toHaveCount(0);
+  }
+  await page.evaluate(() => { const w = window as any; w.turns[0] = w.kept; w.view.update('one', [...w.turns], false); });
+  await expect(copy).toHaveCount(1);
+  // The earlier draft is opened from the 3-dot menu while the tool call sits above the answer.
   await expect(page.locator('.toolchips-header')).toHaveText('1 tool call');
+  await expect(page.locator('.chat-turn details')).toHaveCount(0);
+  await more.click();
+  const menu = page.getByRole('menu', {name: 'More actions for this answer'});
+  await expect(menu.getByRole('menuitem')).toHaveText(['Earlier draft']);
+  await expect(menu).not.toContainText('beside');
+  await menu.getByRole('menuitem', {name: 'Earlier draft'}).click();
   const details = page.locator('details.chat-set-aside-details');
   await expect(details).toHaveCount(1);
-  await expect(page.locator('.chat-turn details')).toHaveCount(1);
-  await expect(page.locator('.chat-set-aside')).toBeHidden();
-  await details.locator('summary').click();
+  await expect(details.locator('summary')).toBeFocused();
   const draft = details.getByRole('region', {name: 'Earlier draft'});
   await expect(draft.locator('.chat-set-aside-label')).toHaveText('Earlier draft, before the agent used its tools · not checked against your data');
   await expect(page.locator('.chat-set-aside .chat-answer')).toHaveClass(/unverified/);
@@ -1722,6 +1766,40 @@ test('text written before the bot used its tools is kept apart from the answer',
     'Interrupted draft, before the connection to the model dropped · not checked against your data');
   await expect(interrupted.locator('.chat-answer')).toHaveText('The three largest invoices are');
   await expect(details.getByRole('region', {name: 'Earlier draft'})).toHaveCount(0);
+  // Short landscape viewports (667x375) keep the 3-dot menu scrollable inside the screen with 44px
+  // touch targets and omit redundant "beside" items even when sources and tool calls exist.
+  await page.addStyleTag({content: script('home.css')});
+  await page.addStyleTag({content: script('appearance.css')});
+  await page.setViewportSize({width: 667, height: 375});
+  await page.evaluate(() => {
+    const w = window as any;
+    w.turns[0] = {...w.turns[0], sources: ['wiki:page/1'], plugins: [{name: 'lint', revision: 1}]};
+    w.view.update('one', [...w.turns], false);
+  });
+  await more.click();
+  const landscapeMenu = page.getByRole('menu', {name: 'More actions for this answer'});
+  await expect(landscapeMenu.getByRole('menuitem')).toHaveText(['Background information', 'Hide interrupted draft']);
+  await expect(landscapeMenu).not.toContainText('beside');
+  const menuMetrics = await landscapeMenu.evaluate(el => {
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    const itemHeights = [...el.querySelectorAll('[role="menuitem"]')].map(item => item.getBoundingClientRect().height);
+    return {
+      overflowY: style.overflowY,
+      maxHeight: parseFloat(style.maxHeight),
+      top: rect.top,
+      bottom: rect.bottom,
+      itemHeights,
+    };
+  });
+  expect(menuMetrics.overflowY).toBe('auto');
+  expect(Number.isFinite(menuMetrics.maxHeight)).toBe(true);
+  expect(menuMetrics.top).toBeGreaterThanOrEqual(8);
+  expect(menuMetrics.bottom).toBeLessThanOrEqual(367);
+  for (const height of menuMetrics.itemHeights) expect(height).toBeGreaterThanOrEqual(44);
+  await page.keyboard.press('End');
+  await expect(landscapeMenu.getByRole('menuitem').last()).toBeInViewport();
+  await page.keyboard.press('Escape');
 });
 
 // The owner (2026-11-16): only the steps have value under an answer; no turn says that it used no tools.

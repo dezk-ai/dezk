@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
+import {ControlIcon} from './control-icons';
 import {showToast} from './toast';
 
 export interface CopyButtonProps {
@@ -8,6 +9,7 @@ export interface CopyButtonProps {
   failedLabel?: string;
   className?: string;
   icon?: boolean;
+  iconOnly?: boolean;
   ariaLabel?: string;
 }
 
@@ -18,6 +20,7 @@ export function CopyButton({
   failedLabel = 'Copy failed',
   className = 'secondary small-button',
   icon = false,
+  iconOnly = false,
   ariaLabel,
 }: CopyButtonProps) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -48,20 +51,29 @@ export function CopyButton({
       type="button"
       className={cls}
       aria-label={ariaLabel}
+      title={iconOnly ? (state === 'idle' ? (ariaLabel || label) : shown) : undefined}
       onClick={() => void onCopy()}
     >
-      {icon && (
+      {(icon || iconOnly) && (
         <span className="t-icon-swap" aria-hidden="true">
-          <svg className={'t-icon-layer' + (state !== 'copied' ? ' is-shown' : '')} width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="9" y="9" width="12" height="12" rx="2.5"/>
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-          </svg>
-          <svg className={'t-icon-layer' + (state === 'copied' ? ' is-shown' : '')} width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M20 6L9 17l-5-5"/>
-          </svg>
+          <span className={'t-icon-layer' + (state !== 'copied' ? ' is-shown' : '')}>
+            {iconOnly ? <ControlIcon name="copy"/> : (
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="9" y="9" width="12" height="12" rx="2.5"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+            )}
+          </span>
+          <span className={'t-icon-layer' + (state === 'copied' ? ' is-shown' : '')}>
+            {iconOnly ? <ControlIcon name="check"/> : (
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20 6L9 17l-5-5"/>
+              </svg>
+            )}
+          </span>
         </span>
       )}
-      <span>{shown}</span>
+      {iconOnly ? <span className="visually-hidden" aria-live="polite">{state === 'idle' ? '' : shown}</span> : <span>{shown}</span>}
     </button>
   );
 }
