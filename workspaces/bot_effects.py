@@ -392,12 +392,12 @@ class BotEffectsService(
                     raise ProviderDenied('Alert reader denied.')
                 return self.content.handle(request, uid)
             if uid == self.config['caller_uid'] and action in (
-                    'create', 'ensure', 'submit', 'steer', 'skill_install_prepare', 'history', 'history_page', 'shown_file', 'shown_versions', 'conversation_files', 'attachment_wrap', 'attachment_key', 'feedback', 'rename', 'conversation_search', 'learn_draft', 'learn_draft_close', 'changes', 'cancel', 'jobs', 'job_stop', 'goal', 'goal_decide', 'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_room',
+                    'create', 'ensure', 'submit', 'steer', 'skill_install_prepare', 'history', 'history_page', 'shown_file', 'shown_versions', 'conversation_files', 'attachment_wrap', 'attachment_key', 'feedback', 'rename', 'conversation_search', 'learn_draft', 'learn_draft_close', 'memory_undo', 'changes', 'cancel', 'jobs', 'job_stop', 'goal', 'goal_decide', 'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_room',
                     'schedule_preview', 'schedule_edit',
                     'schedule.due', 'schedule.wake', 'schedule.continue', 'message.due', 'message.wake',
                     'job.due', 'job.wake', 'job.state', 'job.reports', 'job.report', 'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.finished', 'run.bot',
                     'conversations', 'active', 'past_conversations', 'reopen_conversation',
-                    'bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_job_spend', 'bot_delete', 'bot_share', 'bot_unshare',
+                    'bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_job_spend', 'bot_memory_capture', 'bot_delete', 'bot_share', 'bot_unshare',
                     'turn_bot', 'bot_proposal', 'bot_proposal_decide',
                     'assistant_calls', 'assistant_result', 'assistant_unavailable',
                     'rooms', 'room_reviews', 'room_history', 'room_post', 'room_changes', 'room_consent', 'room_routine',
@@ -419,7 +419,7 @@ class BotEffectsService(
             if uid == self.config['broker_uid'] and action in (
                     'context', 'append', 'finish', 'agent.context', 'agent.round', 'steering.close', 'agent.append', 'agent.answer', 'agent.sources',
                     'agent.note.read', 'agent.note.write', 'agent.note.import', 'agent.message', 'agent.job', 'agent.jobs', 'agent.summary',
-                    'agent.plan', 'agent.goal', 'agent.goal.propose',
+                    'agent.memory.take', 'agent.memory.save', 'agent.plan', 'agent.goal', 'agent.goal.propose',
                     'alignment', 'source', 'citations', 'plugins', 'plugin_loads', 'schedule.propose', 'schedule.list', 'schedule.cancel',
                     'room.files.list', 'room.files.read', 'room.files.write', 'room.files.stage', 'room.skill.helper',
                     'desktop.alert', 'routine.problem', 'egress.propose', 'egress.list', 'app.propose', 'app.run', 'app.list',

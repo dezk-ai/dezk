@@ -248,7 +248,7 @@ class ModelSession:
                     'sovereignty', 'guest_hub_skills', 'skill_index', 'host_notes', 'agent_roster',
                     'agent_roster_more', 'member_turn', 'scheduled_turn', 'job_turn', 'job_deadline', 'job_spend', 'goal_run',
                     'steering'} | (
-                        {'earlier_tools', 'compaction', 'carried', 'plan'} if whole else set())
+                        {'earlier_tools', 'compaction', 'carried', 'plan', 'memory_capture'} if whole else set())
         added = set(value) - optional - fields if isinstance(value, dict) else set()
         answers = None
         if added:
@@ -277,6 +277,9 @@ class ModelSession:
                 or 'compaction' in value and not _compaction_checked(value['compaction'], value['prefix'])
                 or 'guest_hub_skills' in value and value['guest_hub_skills'] is not True
                 or 'host_notes' in value and value['host_notes'] is not True
+                # ADR 0317: only on a turn that the member started, with the notes on the host.
+                or 'memory_capture' in value and (value['memory_capture'] is not True
+                                                  or value.get('member_turn') is not True or 'host_notes' not in value)
                 or 'scheduled_turn' in value and value['scheduled_turn'] is not True
                 or 'member_turn' in value and (value['member_turn'] is not True
                                                or 'scheduled_turn' in value or 'job_turn' in value)
@@ -415,6 +418,24 @@ class ModelSession:
         result = self.content(grant, 'agent.summary', schema=1, through=through, text=text)
         if result != {'stored': True}:
             raise ProviderDenied('Conversation summary acknowledgment conflicts.')
+
+    def memory_take(self, grant, *, ready):
+        """ADR 0317: keep the turn's message for the next batch, and return the batch when it is due, else None.
+        ``ready`` False only keeps the message."""
+        result = self.content(grant, 'agent.memory.take', schema=1, ready=ready)
+        batch = result.get('batch') if isinstance(result, dict) and set(result) == {'batch'} else False
+        if batch is not None and not (
+                isinstance(batch, dict) and set(batch) == {'known', 'messages'}
+                and type(batch['known']) is list and all(type(entry) is str for entry in batch['known'])
+                and type(batch['messages']) is list and batch['messages']
+                and all(isinstance(item, dict) and set(item) == {'date', 'text'}
+                        and all(type(value) is str for value in item.values()) for item in batch['messages'])):
+            raise ProviderDenied('Memory capture acknowledgment conflicts.')
+        return batch
+
+    def memory_save(self, grant, facts):
+        """ADR 0317: add facts to the agent's own note. Return the facts that were added."""
+        return self.content(grant, 'agent.memory.save', schema=1, facts=facts)['saved']
 
     def plan_write(self, grant, todos):
         """dezk-ai/dezk#363: keep the turn's plan for the next turn of its conversation, or remove the kept plan.

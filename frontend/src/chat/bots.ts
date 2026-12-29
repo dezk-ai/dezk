@@ -566,6 +566,11 @@ export function createBotsController(ctx: ChatContext) {
     choose: (id: string) => selectBot(ctx, local, id),
     prefetch: (id: string) => prefetchBot(ctx, id),
     reset: (botId: string) => ctx.ops.resetBotContext(botId),
+    memoryCapture: async (bot, on) => {
+      const result = await ctx.transport.request<{on?: unknown} | null>('bot_memory_capture', {bot, ...(on === undefined ? {} : {on})});
+      if (typeof result?.on !== 'boolean') throw new Error('The choice could not be read.');
+      return result.on;
+    },
     mutate: async (action, payload) => {
       if (state.machine.stopped) throw new Error('Signed out.');
       const activeBot = currentBotId(state.machine);

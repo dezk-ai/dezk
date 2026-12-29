@@ -21,6 +21,18 @@ class RoomsAndSchedulesMixin:
         content service's own application guard. The stored origin of the turn decides room or member, and
         a room turn with no room record is refused: a missing record fails closed."""
         be = _be()
+        origin = self.stored_origin(store, owner, conversation, message)
+        if origin is be._ORIGIN_UNKNOWN:
+            return False
+        if origin != 'room':
+            return True
+        rooms = getattr(self.content, 'rooms', None)
+        room = rooms.turn_for(conversation, message) if rooms is not None else None
+        return room is not None and target == 'memory' and be.MEMORY_SOURCE in room['profile']
+
+    def stored_origin(self, store, owner, conversation, message):
+        """The stored origin of the turn, None for the member's own message, or _ORIGIN_UNKNOWN for no such turn."""
+        be = _be()
         key = (owner['subject'], conversation, message)
         with be._TURN_VALUES_LOCK:
             origin = self.__dict__.get('_turn_origins', {}).get(key, be._ORIGIN_UNKNOWN)
@@ -28,14 +40,26 @@ class RoomsAndSchedulesMixin:
             # No origin kept for this turn, for example after a restart: read the turn's own request.
             turn = store.history_turn(owner['subject'], conversation, message, include_details=False,
                                       required=False, prior=False)
-            if turn is None:
-                return False
-            origin = turn.get('origin')
-        if origin != 'room':
-            return True
+            origin = be._ORIGIN_UNKNOWN if turn is None else turn.get('origin')
+        return origin
+
+    def captures_memory(self, store, owner, bot, origin):
+        """ADR 0317: whether a turn may save facts from the member's messages. The member started the turn and
+        turned the capture on for this agent, the agent has its memory tool, and no room reads the agent's own note:
+        such a room would show what the member said in a private chat."""
+        be = _be()
+        if origin is not None or bot.get('kind') or (bot['tools'] is not None and 'memory' not in bot['tools']):
+            return False
+        try:
+            enabled = store.memory_capture(owner['subject'], bot['bot'])
+        except be.ProviderDenied:
+            return False
+        if not enabled:
+            return False
         rooms = getattr(self.content, 'rooms', None)
-        room = rooms.turn_for(conversation, message) if rooms is not None else None
-        return room is not None and target == 'memory' and be.MEMORY_SOURCE in room['profile']
+        return rooms is None or not any(
+            item['bot'] == bot['bot'] and item['owner'] == owner['subject'] and be.MEMORY_SOURCE in item['profile']
+            for room in rooms.visible(owner['tenant'], owner['subject']) for item in room['bots'])
 
     def shared_notes(self, store, owner, bot, conversation, message):
         """Owner, 2026-11-12: a room turn's text of the agent's own note, where its owner

@@ -259,6 +259,12 @@ class BotAndSkillMixin:
             if self.schedules is not None:
                 self.schedules.expire_bot(owner, request['bot'], 'bot-deleted')
                 self.remove_deleted_agent_jobs(owner, request['bot'])
+            store = self.open_conversation(owner['tenant'], authorize=lambda *args: False,
+                                           resolve_key=lambda *args: None)
+            try:
+                store.delete_memory_capture(owner['subject'], request['bot'])
+            finally:
+                store.close()
         elif action == 'bot_share':
             # ADR 0010 row 3: the definition only, with a named subject of the
             # tenant; the recipient runs it on their own computer.

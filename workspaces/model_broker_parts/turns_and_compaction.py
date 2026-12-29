@@ -1,4 +1,5 @@
 """Summary/ending calls, cache warmup, compaction, delegated turns, and respond/respond_v2."""
+import sys
 
 from . import _mb
 
@@ -336,6 +337,37 @@ class TurnsAndCompactionMixin:
         else:
             # A summary refused at a cost limit does not label the completed turn.
             self.last_diagnostic, self.last_failure = kept[0], kept[1]
+
+    async def _capture_memory(self, channel, grant, *, canceled):
+        """ADR 0317: after the answer of a turn that the member started, one host-only call reads a due batch of
+        the member's own messages and saves the lasting facts in them to the agent's own note. It reads no answer, no
+        tool result and no other content. A refused, failed or unclear call saves nothing and leaves the turn completed."""
+        mb = _mb()
+        from ..memory_capture import CALL_SECONDS, OUTPUT_TOKENS, RESERVE_SECONDS, batch_context, checked_facts
+        # A model route of an extension is decided for this turn's own content; memory capture uses the agent's standard model.
+        if not getattr(self, '_memory_capture', False) or self.turn_route is not None:
+            return
+        self._memory_capture = False  # Once for a turn: a steering note can end the turn a second time.
+        kept = (getattr(self, 'last_diagnostic', None), getattr(self, 'last_failure', None), self.call_refusal)
+        try:
+            batch = self.note_session.memory_take(
+                grant, ready=grant['run_deadline'] - self.wall() > CALL_SECONDS + RESERVE_SECONDS)
+            if batch is None:
+                return
+            reviewed = self.agent_review(grant, batch_context(batch))
+            self.check(channel, grant)
+            if reviewed['context'].get('tools'):
+                raise mb.ProviderDenied('Memory capture tools are prohibited.')
+            outcome, chunks = await mb.asyncio.wait_for(self._single_call(
+                channel, grant, 'host-memory-capture', reviewed, canceled=canceled, output_tokens=OUTPUT_TOKENS,
+                lean=True), CALL_SECONDS)
+            facts = checked_facts(''.join(chunks), batch['messages']) if outcome == 'completed' else []
+            if facts:
+                self.note_session.memory_save(grant, facts)
+        except (Exception, mb.asyncio.CancelledError) as exc:  # The member has the answer: no fault of this extra call may fail the turn.
+            print(f'memory-capture: {type(exc).__name__}', file=sys.stderr, flush=True)
+        finally:
+            self.last_diagnostic, self.last_failure, self.call_refusal = kept
 
     async def _compact(self, channel, grant, context, *, canceled, tools=None, round_number=None):
         """ADR 0290 section 3: fold the turns before the recent tail, and the stored summary, into a new summary;

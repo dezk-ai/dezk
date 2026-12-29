@@ -1857,6 +1857,8 @@ class _RespondV2Round:
                 self.terminal_diagnostic = mb.STEERING_CONTINUATION
             else:
                 raise
+        if recorded == 'completed':
+            await broker._capture_memory(self.channel, self.grant, canceled=self.canceled)
         return mb.build_terminal_event(self.request['request'], self.round_number, recorded, self.usage)
 
     def handle_not_attempted(self, exc):

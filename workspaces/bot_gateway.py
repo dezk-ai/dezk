@@ -192,6 +192,15 @@ class BotGateway:
             raise ProviderDenied('Invalid job spend limit.')
         return self.content({'action': 'bot_job_spend', 'cookie': cookie, 'bot': bot, 'micros': micros})
 
+    def bot_memory_capture(self, cookie, bot, on=None):
+        """ADR 0317: whether the agent saves lasting facts from the member's messages. ``on`` sets the choice."""
+        _session(cookie)
+        identifier(bot)
+        if on is not None and type(on) is not bool:
+            raise ProviderDenied('Invalid memory capture choice.')
+        return self.content({'action': 'bot_memory_capture', 'cookie': cookie, 'bot': bot,
+                             **({} if on is None else {'on': on})})
+
     def bot_proposal(self, cookie, proposal):
         """ADR 0052 amendment 2026-10-08: the owner's view of a bot's proposed instructions."""
         _session(cookie)
@@ -856,6 +865,14 @@ class BotGateway:
             raise ProviderDenied('Invalid workspace note.')
         return self.content({'action': 'note_save', 'cookie': cookie, 'scope': scope, 'bot': bot,
                              'text': text, 'version': version})
+
+    def memory_undo(self, cookie, conversation, message):
+        """ADR 0317: remove from the agent's memory what one turn saved from the member's messages."""
+        _session(cookie)
+        identifier(conversation)
+        identifier(message)
+        return self.content({'action': 'memory_undo', 'cookie': cookie, 'conversation': conversation,
+                             'message': message})
 
     def cancel(self, cookie, run):
         if self.cancel_reader is None:
