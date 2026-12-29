@@ -111,6 +111,18 @@ The host moved its runtime block to the end of each request, so a turn on these 
 
 The host compares its own requests, and it does not use the beta setting of the provider for this.
 The rule applies to Claude on the Anthropic API and on Amazon Bedrock.
+
+## Amendment — 2026-12-29: tool call IDs that Kimi can read
+
+A Kimi model writes each tool call with the ID `functions.<name>:<number>` and expects this form in the messages before.
+After other IDs it often only describes its next call, or it writes the call in a form that the server drops.
+The API of Moonshot renames the IDs, and other servers, such as Amazon Bedrock and vLLM, do not.
+
+- When the name of an OpenAI-compatible model contains `kimi`, the host sends each earlier call with an ID of this form.
+- The host keeps its own IDs in the transcript, the audit and the approvals.
+- This is a wire format and not guidance, so it is not a family and it has no setting.
+
+In 12 live requests for one step on Kimi K2.5, the model made the next call 12 times with these IDs and once with the IDs of the host.
 No other model family was measured.
 
 ## Amendment — 2026-12-02: default step limit
