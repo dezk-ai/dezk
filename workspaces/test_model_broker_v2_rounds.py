@@ -1381,6 +1381,14 @@ class ContextLimitDiagnosticsTests(TestCase):
             self.assertTrue(all(n == 1 for n in seen_imgs))
             self.assertTrue(broker.hidden_context.get(2, {}).get('fitted'))
             self.assertNotIn('images', rnd.raw_context['messages'][-1])
+            # A failed turn-start compaction also skips _REBUILD on overflow so it does not trigger a second call.
+            failed_broker = _ProbeBroker(SimpleNamespace(endpoint={'context_tokens': 100}, request=req))
+            failed_broker.compaction_outcome = 'failed'
+            failed_rnd = _round(failed_broker, [{'role': 'user', 'content': 'hi'},
+                                                {'role': 'tool', 'name': 'read', 'tool_call_id': 'c1',
+                                                 'content': 'x' * 1200}], 2, 8)
+            self.assertIsNone(failed_rnd.check_overflow_and_fit_context())
+            self.assertIsNone(failed_broker._forced_compaction)
 
         with self.subTest('overflows_forwards_allow_tools_without_clobbering_options'):
             calls = []

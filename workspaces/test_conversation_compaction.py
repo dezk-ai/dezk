@@ -290,6 +290,20 @@ class PlanTests(TestCase):
         count, text = summary_prompt(None, turns, checked(small), shorten=True, context_tokens=32_768, percent=75)
         self.assertEqual((count, checked(small)(text)), (60, True))
         self.assertEqual([number for number in range(60) if f'Question {number}. q' not in text], [])
+        # Under shorten=True, an oversized previous summary shrinks along with all folded turns instead of folding 1.
+        big_prev = 'GOAL ' + 's' * 60_000
+        count, text = summary_prompt(big_prev, turns[:20], checked(small), shorten=True,
+                                     context_tokens=32_768, percent=75)
+        self.assertEqual((count, checked(small)(text), 'GOAL ' in text, 'characters cut' in text),
+                         (10, True, True, True))
+        self.assertEqual([number for number in range(10) if f'Question {number}. q' not in text], [])
+        # _cut never lengthens a short string, keeping binary-search lengths bounded by len(text).
+        from .conversation_compaction import CUT_TURN_TEXT, _cut
+        short_msg = 'a' * (200 + len(CUT_TURN_TEXT) - 20)
+        self.assertEqual(_cut(short_msg, 200), short_msg)
+        for length in range(195, 200 + len(CUT_TURN_TEXT) + 5):
+            sample = 'a' * length
+            self.assertLessEqual(len(_cut(sample, 200)), length)
         # Nothing is claimed when not even a cut turn fits.
         self.assertEqual(summary_prompt(None, turns, lambda text: False, context_tokens=32_768, percent=75), (0, None))
         self.assertEqual([item['role'] for item in summary_messages('S')], ['user', 'assistant'])
@@ -751,8 +765,18 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
         from .anthropic_model import AnthropicProfileV2
         wide = AnthropicProfileV2(context_tokens=1_000_000)
         count, _, sent = await self.covered(bounded['prefix']['messages'], sized=wide, percent=0, omitted=gap)
-        self.assertTrue(0 < count <= at)
+        self.assertEqual(count, at)
         self.assertIn(f"{2 * gap['turns']} earlier messages of this conversation are not shown", sent[-1]['content'])
+        # Even when kept turns fit inside plan()'s tail budget (or only one turn precedes the gap), all omitted['at']
+        # turns before the gap fold so the omitted middle can return.
+        for kept_count in (1, 2):
+            small_omitted = {'at': 1, 'turns': 5}
+            small_msgs = history(kept_count, size=50)
+            self.assertEqual(plan('Follow the host instructions.', small_msgs, context_tokens=1_000_000,
+                                  percent=50, force=True), 0)
+            count, _, sent = await self.covered(small_msgs, sized=wide, percent=0, omitted=small_omitted)
+            self.assertEqual(count, 1)
+            self.assertIn('10 earlier messages of this conversation are not shown', sent[-1]['content'])
         with self.subTest('the_review_takes_what_the_host_bound_takes'):
             # A history just under the frame bound: no guest frame carries the round, so the statement and the host's
             # own text around that history do not make the round too large.

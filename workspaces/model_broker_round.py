@@ -630,7 +630,7 @@ class _RespondV2Round:
         # A turn that already compacted has made its one summary call; it keeps that history and shortens tool results.
         if (getattr(broker, '_forced_compaction', None) != broker._turn_key(self.grant) and broker._may_compact()
                 and self.context.get('compaction') is not None
-                and getattr(broker, 'compaction_outcome', None) != 'compacted'
+                and getattr(broker, 'compaction_outcome', None) is None
                 and broker._overflows(probed, self.scale_options, allow_tools=allow_tools)):
             broker._forced_compaction = broker._overflow_compaction = broker._turn_key(self.grant)
             return mb._REBUILD
