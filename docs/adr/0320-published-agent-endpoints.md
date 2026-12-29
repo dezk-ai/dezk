@@ -1,6 +1,6 @@
 # ADR 0320: Published Agent Endpoints
 
-- Status: Proposed
+- Status: Accepted on 2026-12-29 by the product owner
 - Date: 2026-12-29
 - Decision owners: Product owner, model and agent lane, control plane lane
 - Builds on: [ADR 0316](0316-durable-agent-jobs.md) section 5, [ADR 0053](0053-standing-schedule-authority.md), [ADR 0201](0201-published-app-panes.md)
@@ -207,7 +207,28 @@ An app that is open to anyone with the link cannot use it, because its visitor i
 When the owner makes an app public, its endpoints pause.
 The owner's limits apply, and each visitor has a lower one.
 
+### 9. Editions
+
+The product owner decided on 2026-12-29 that endpoints are in the open edition.
+[The editions](../editions.md) says what each edition has.
+
+| Part | Open edition | Commercial edition |
+| --- | --- | --- |
+| Generic endpoints: a defined instruction, declared values, and a secret or a signature | Yes | Yes |
+| The card, the list, pause and stop | Yes | Yes |
+| The run and spend limits of each endpoint | Yes | Yes |
+| The company setting `agent_endpoints` | Yes | Yes |
+| An app starts its agent | Yes | Yes |
+| Audit records of endpoints and their runs | No | Yes |
+| Company spend caps, which also count the runs of endpoints | No | Yes |
+| An adapter for a service that needs OAuth, if a later record adds one | No | Yes |
+
+The checks of a request are the same code in both editions.
+
 ### Audit
+
+This section applies to the commercial edition.
+The open edition calls the same audit interface, which keeps no record there, and it makes no audit claim.
 
 The host reserves audit capacity before it makes, changes or stops an endpoint, and before it starts a run.
 The record has the endpoint, the member, the agent and the outcome, and for a run that an app starts, the visitor.
