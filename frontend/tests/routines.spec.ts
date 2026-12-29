@@ -457,6 +457,7 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
     text: JSON.stringify({status: 'proposed', goal: goalId, note: 'n'})}]}], next_before: null});
   // ADR 0316 amendment of 2026-12-28: the pages that the stream sends, and the member's answers to background work.
   let changes = 0, takesAnswer = true;
+  let onAnswer: (() => void) | null = null;
   const answers: unknown[] = [];
   await page.route('https://chat.test/account/model/api/**', route => route.fulfill({json: {bot, current: 'paid', default: 'paid', choice: '',
     choice_dropped: false, job_choice: jobModel, choices: [{key: 'paid', label: 'Ours', rates: {input: 2_000_000, output: 10_000_000}},
@@ -475,7 +476,7 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
       return route.fulfill({contentType: 'text/event-stream', body: 'data: ' + JSON.stringify(page_(body.conversation)) + '\n\n'});
     }
     if (action === 'stream_page') return route.fulfill({status: 503});
-    if (action === 'question_answer') { answers.push(body); result = {answered: takesAnswer}; }
+    if (action === 'question_answer') { answers.push(body); onAnswer?.(); onAnswer = null; result = {answered: takesAnswer}; }
     if (action === 'schedules') {
       if (body.conversation === a) await new Promise<void>(resolve => {releaseOld = resolve;});
       result = [{id: body.conversation, prompt: body.conversation === a ? 'Old routine' : 'Current routine', due: '2026-09-21T20:00:00Z', every_seconds: 300}];
@@ -511,6 +512,7 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
     decisions,
     answers,
     change: () => { changes += 1; },
+    setOnAnswer: (fn: () => void) => { onAnswer = fn; },
     setTakesAnswer: (value: boolean) => { takesAnswer = value; },
     releaseOld: () => releaseOld!()};
 }
@@ -673,7 +675,7 @@ test('background jobs show running progress, stop confirmation, and pause pollin
   ctx.setCurrent(b);
   await page.evaluate(id => { location.hash = 'conversation=' + id; }, b);
   await expect(reply.getByRole('textbox', {name: 'Which client?'})).toHaveValue('The bank');
-  ctx.setTurn({state: 'queued', outcome: 'incomplete', answer: '', waiting: 'computer'});
+  ctx.setOnAnswer(() => ctx.setTurn({state: 'queued', outcome: 'incomplete', answer: '', waiting: 'computer'}));
   await reply.getByRole('button', {name: 'Send answer'}).click();
   await expect(reply.locator('.chat-turn-status')).toHaveText('Waiting for the computer.');
   await expect(page.locator('.clarify-card')).toHaveCount(0);
