@@ -103,7 +103,8 @@ class EligibilityRetentionTests(TestCase):
         self.assertEqual(purge()['RoomTurnAuthority'], 1)
         with self.assertRaisesRegex(LeaseDenied, 'would end at once'):
             enroll_room_turn(turn, self.member, self.workspace, room=room, room_bot=bot, asker=self.member, ends_at=past)
-        # Only an explicit extension moves a standing authority's ends_at forward, replacing its live eligibility.
+        # A standing authority keeps its live eligibility and session digest when enroll_schedule is called again
+        # with a later ends_at, so a queued turn's session_digest stays valid after asking a question.
         extending, convo = uuid4(), uuid4()
         initial = enroll_schedule(extending, self.member, self.workspace, conversation=convo,
                                   proposer_session_digest='a' * 64, proposer_run=uuid4(),
@@ -111,13 +112,9 @@ class EligibilityRetentionTests(TestCase):
         same = enroll_schedule(extending, self.member, self.workspace, conversation=convo,
                                proposer_session_digest='a' * 64, proposer_run=uuid4(),
                                permission_revision=0, ends_at=ends + timedelta(days=1))
-        self.assertEqual((same.pk, ScheduleAuthority.objects.get(pk=extending).ends_at), (initial.pk, ends))
-        extended = enroll_schedule(extending, self.member, self.workspace, conversation=convo,
-                                   proposer_session_digest='a' * 64, proposer_run=uuid4(),
-                                   permission_revision=0, ends_at=ends + timedelta(days=1), extend=True)
-        self.assertNotEqual(extended.pk, initial.pk)
-        self.assertIsNotNone(DesktopEligibility.objects.get(pk=initial.pk).revoked_at)
-        self.assertEqual(ScheduleAuthority.objects.get(pk=extending).ends_at, ends + timedelta(days=1))
+        self.assertEqual((same.pk, same.session_digest, ScheduleAuthority.objects.get(pk=extending).ends_at),
+                         (initial.pk, initial.session_digest, ends))
+        self.assertIsNone(DesktopEligibility.objects.get(pk=initial.pk).revoked_at)
 
 
 class PublisherSweepTests(TestCase):
