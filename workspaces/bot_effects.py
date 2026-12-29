@@ -407,6 +407,7 @@ class BotEffectsService(
                     'bot_skill_catalog_select', 'bot_skill_catalog_remove',
                     'bot_personal_skills', 'bot_personal_select', 'bot_personal_remove', 'personal_skill_forget',
                     'skill_personal_attach', 'skill_personal_detach',
+                    'note_read', 'note_append', 'note_save',
                     'activity_state', 'activity_ack', 'activity_stop_target', 'run_usage'):
                 return self.content.handle(request, uid)
             if uid == self.config['caller_uid'] and type(action) is str:

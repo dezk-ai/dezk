@@ -423,19 +423,18 @@ test('chat commands in Simple mode say where bot settings and the model choice a
 type FakeNotes = {bot: string; shared: string; profile?: string};
 
 async function routeNotes(page: Page, {notes = {bot: '', shared: ''} as FakeNotes,
-    status = {state: 'awake', generation: 3, upload: true, manage: true, skills: true, notes: true} as any} = {}) {
+    status = {state: 'asleep', generation: null, upload: false, manage: false, skills: false, notes: false} as any} = {}) {
   const calls: {route: string; body: any}[] = [];
   const version = (text: string) => text ? text.length.toString(16).padStart(64, '0') : 'absent';
   await page.route('https://app.test/desktop/authorize', route => route.fulfill({json: {csrf: 'runtime-files-csrf', eligibility_pending: false}}));
   await page.route('https://app.test/workspace/files/status', route => route.fulfill({json: status}));
   await page.route('https://app.test/workspace/files/start', route => { calls.push({route: 'start', body: {}});
     return route.fulfill({status: 202, json: status}); });
-  await page.route('https://app.test/workspace/notes/*', route => {
-    const name = new URL(route.request().url()).pathname.split('/').at(-1)!;
-    expect(route.request().headers()['x-csrftoken']).toBe('runtime-files-csrf');
+  await page.route('https://app.test/chat/api/note_*', route => {
+    const name = new URL(route.request().url()).pathname.split('/').at(-1)!.replace(/^note_/, '');
+    expect(route.request().headers()['x-csrftoken']).toBe('chat-csrf');
     const body = route.request().postDataJSON();
     calls.push({route: name, body});
-    if (status.state !== 'awake') return route.fulfill({status: 409, json: status});
     const key = body.scope as keyof FakeNotes, text = notes[key] ?? '';
     if (name === 'read') return route.fulfill({json: {scope: key, exists: !!text, version: version(text), text, size: text.length, limit: 16384}});
     if (name === 'append') {
@@ -484,39 +483,20 @@ test('/remember saves to this bot\'s notes and /remember shared to the shared no
   await expect(page.getByRole('listbox', {name: 'Commands'}).getByRole('option')).toHaveText([/^\/remember text\s*Save a note for this agent/]);
 });
 
-test('/remember says when the notes are full, the computer is off, or the text looks like a secret', async ({page}) => {
+test('/remember says when the notes are full or the text looks like a secret, even with the computer off', async ({page}) => {
   await start(page, {hash: '#conversation=' + conversation});
-  const status = {state: 'awake', generation: 3, upload: true, manage: true, skills: true, notes: true};
-  const calls = await routeNotes(page, {notes: {bot: 'x'.repeat(16380), shared: ''}, status});
+  const calls = await routeNotes(page, {notes: {bot: 'x'.repeat(16380), shared: ''}});
   await expect(page.locator('#chat-text')).toBeEnabled();
   await typeAndSend(page, '/remember one more fact');
   await expect(page.locator('.chat-command-notice')).toHaveText("This agent's notes are full. Type /memory to tidy them, then try again.");
   // A refused command keeps the text, so the member can send it again.
   await expect(page.locator('#chat-text')).toHaveValue('/remember one more fact');
-  await page.route('https://app.test/workspace/notes/append', route => route.fulfill({status: 422,
+  await page.route('https://app.test/chat/api/note_append', route => route.fulfill({status: 422,
     json: {error: 'invalid-note', message: 'This looks like a password, key or token. Notes are not a safe place for secrets, so it was not saved.'}}));
   await typeAndSend(page, '/remember my password is hunter2!');
   await expect(page.locator('.chat-command-notice')).toHaveText(/^This looks like a password, key or token\./);
-  await page.unroute('https://app.test/workspace/notes/append');
-  Object.assign(status, {state: 'asleep', generation: null, notes: false});
-  // The keystroke start is refused here, so the command offers Start computer (owner request 2026-10-23).
-  let refusedOnce = false;
-  await page.route('https://app.test/workspace/files/start', route => {
-    if (refusedOnce) return route.fallback();
-    refusedOnce = true;
-    return route.fulfill({status: 409, json: status});
-  });
-  await typeAndSend(page, '/remember a fact for later');
-  await expect(page.locator('.chat-command-notice')).toHaveText('Your computer is off. Start it, then try again.');
-  await page.getByRole('button', {name: 'Start computer', exact: true}).click();
-  await expect(page.locator('.chat-command-notice')).toHaveText('Starting your computer. Send the note again when it is on.');
-  expect(calls.filter(call => call.route === 'start')).toHaveLength(1);
-  await expect(page.locator('#chat-text')).toHaveValue('/remember a fact for later');
-  // An image without workspace-notes-v1 says so plainly and suggests asking the bot.
-  Object.assign(status, {state: 'awake', generation: 3, notes: false});
-  await page.route('https://app.test/workspace/notes/append', route => route.fulfill({status: 404, json: {error: 'feature-missing'}}));
-  await typeAndSend(page, '/remember a fact for later');
-  await expect(page.locator('.chat-command-notice')).toHaveText(/^Your computer cannot change notes from here yet\. Ask your agent to remember it/);
+  await page.unroute('https://app.test/chat/api/note_append');
+  expect(calls.filter(call => call.route === 'start')).toHaveLength(0);
 });
 
 test('/remember leaves a local confirmation row with the saved text and Open notes, and a success line above the field', async ({page}) => {
@@ -545,7 +525,7 @@ test('/remember leaves a local confirmation row with the saved text and Open not
     await row.elementHandle())).toBe(true);
   expect(sent).toEqual([]);
   // The composer line: a check in the success colour, and the same words in the role=status region.
-  const line = page.locator('.chat-command-notice');
+  const line = page.locator('.chat-command-notice:not(#chat-computer-start)');
   await expect(line).toHaveText("Saved to this agent's notes.");
   await expect(line).toHaveClass(/\bsuccess\b/);
   await expect(line.locator('svg.chat-command-mark')).toBeVisible();
@@ -574,7 +554,7 @@ test('a refused /remember is in the danger style with a cross and leaves no conf
   await routeNotes(page, {notes: {bot: 'x'.repeat(16380), shared: ''}});
   await expect(page.locator('#chat-text')).toBeEnabled();
   await typeAndSend(page, '/remember one more fact');
-  const line = page.locator('.chat-command-notice');
+  const line = page.locator('.chat-command-notice:not(#chat-computer-start)');
   await expect(line).toHaveText("This agent's notes are full. Type /memory to tidy them, then try again.");
   await expect(line).toHaveClass(/\brefused\b/);
   await expect(line).not.toHaveClass(/\bsuccess\b/);
@@ -656,27 +636,28 @@ test('/memory opens this bot\'s notes beside the chat to read and edit, with the
   const pane = page.getByRole('article', {name: 'Pane: Notes'});
   const field = pane.getByLabel('Notes of this agent');
   await expect(field).toHaveValue(notes.bot);
-  await expect(pane).toContainText(`/run/workspace/hermes/memories/bots/${bot}/MEMORY.md`);
-  await expect(pane).toContainText('They do not change your company\'s rules.');
+  await expect(pane).not.toContainText('/run/workspace/');
+  await expect(pane).toContainText('Do not keep passwords or keys here.');
   await field.fill('- 2026-10-20: Prefers metric units and short answers.\n');
   await pane.getByRole('button', {name: 'Save'}).click();
   await expect(pane.getByRole('status')).toHaveText('Saved the notes.');
   expect(calls.find(call => call.route === 'save')!.body).toEqual({scope: 'bot', bot,
     text: '- 2026-10-20: Prefers metric units and short answers.\n', version: (36).toString(16).padStart(64, '0')});
   expect(notes.bot).toBe('- 2026-10-20: Prefers metric units and short answers.\n');
-  // The shared notes: every bot on the computer reads them.
+  // The shared notes: every agent reads them.
   await pane.getByRole('button', {name: 'Shared'}).click();
   await expect(pane.getByRole('button', {name: 'Shared'})).toHaveAttribute('aria-pressed', 'true');
   await expect(pane.getByLabel('Shared notes')).toHaveValue(notes.shared);
-  await expect(pane).toContainText('Every agent on your computer reads these notes');
-  // A change on the computer after the member opened the notes fails closed.
+  await expect(pane).toContainText('Every agent reads these notes');
+  // A change elsewhere after the member opened the notes fails closed.
   notes.shared += '- 2026-10-22: Saved by an agent meanwhile.\n';
   await pane.getByLabel('Shared notes').fill('replaced');
   await pane.getByRole('button', {name: 'Save'}).click();
-  await expect(pane.getByRole('alert')).toHaveText('The notes changed on your computer after you opened them. Refresh, then edit them again.');
+  await expect(pane.getByRole('alert')).toHaveText('The notes changed after you opened them. Refresh, then edit them again.');
   expect(notes.shared).toContain('Saved by an agent meanwhile.');
   await pane.getByRole('button', {name: 'Refresh'}).click();
   await expect(pane.getByLabel('Shared notes')).toHaveValue(notes.shared);
+  expect(calls.filter(call => call.route === 'start')).toHaveLength(0);
   // /help lists both commands.
   await typeAndSend(page, '/help');
   await expect(page.locator('#chat-command-help')).toContainText('/remember text');
@@ -697,8 +678,8 @@ test('/memory shows the user profile beside the notes, and how much of each the 
   await expect(pane.getByRole('button', {name: 'Profile'})).toHaveAttribute('aria-pressed', 'true');
   const field = pane.getByLabel('Your profile');
   await expect(field).toHaveValue(notes.profile);
-  await expect(pane).toContainText('/run/workspace/hermes/memories/USER.md');
-  await expect(pane).toContainText('Every agent on your computer reads it before each reply');
+  await expect(pane).not.toContainText('/run/workspace/');
+  await expect(pane).toContainText('Every agent reads it before each reply');
   await expect(pane).toContainText('(38 of 1,400 characters)');
   expect(calls.filter(call => call.route === 'read').at(-1)!.body).toEqual({scope: 'profile', bot: ''});
   await field.fill('Name: Ana Ruiz.\n');
@@ -741,20 +722,15 @@ test('a retried /remember is only text and writes no note', async ({page}) => {
   expect(calls).toEqual([]);
 });
 
-test('/memory on a computer that is off starts it, waits, then opens the notes', async ({page}) => {
+test('/memory on a computer that is off opens the host notes without starting it', async ({page}) => {
   await start(page, {hash: '#conversation=' + conversation});
-  const status = {state: 'asleep', generation: null, upload: false, manage: false, skills: false, notes: false} as any;
-  const calls = await routeNotes(page, {status, notes: {bot: '- 2026-10-20: Prefers metric units.\n', shared: ''}});
+  const calls = await routeNotes(page, {notes: {bot: '- 2026-10-20: Prefers metric units.\n', shared: ''}});
   await expect(page.locator('#chat-text')).toBeEnabled();
   await typeAndSend(page, '/memory');
-  await expect(page.locator('#chat-computer-start')).toHaveText('Starting your computer…');
-  // The status shows before the start request leaves, so wait for the route to see it.
-  await expect.poll(() => calls.map(call => call.route)).toEqual(['start']);
-  Object.assign(status, {state: 'awake', generation: 3, upload: true, manage: true, skills: true, notes: true});
   const pane = page.getByRole('article', {name: 'Pane: Notes'});
   await expect(pane.getByLabel('Notes of this agent')).toHaveValue('- 2026-10-20: Prefers metric units.\n');
   await expect(page.locator('#chat-computer-start')).toHaveCount(0);
-  expect(calls.filter(call => call.route === 'start')).toHaveLength(1);
+  expect(calls.map(call => call.route)).toEqual(['read']);
 });
 
 async function routeComputer(page: Page, status: any, start: (count: number) => {status: number} = () => ({status: 202})) {
@@ -815,81 +791,64 @@ test('typing does not start a computer that is on', async ({page}) => {
   await expect(page.locator('#chat-computer-start')).toHaveCount(0);
 });
 
-test('/remember while the computer starts waits for it, then saves the note', async ({page}) => {
+test('/remember while the computer is off saves immediately without starting it', async ({page}) => {
   await start(page, {hash: '#conversation=' + conversation});
-  const status = offStatus();
-  const calls = await routeNotes(page, {status});
-  await expect(page.locator('#chat-text')).toBeEnabled();
-  await typeAndSend(page, '/remember Prefers metric units.');
-  await expect(page.locator('#chat-computer-start')).toHaveText('Starting your computer…');
-  // "Starting your computer…" shows before the start request reaches the fixture.
-  await expect.poll(() => calls.map(call => call.route)).toEqual(['start']);
-  Object.assign(status, onStatus);
+  const calls = await routeNotes(page, {status: offStatus()});
+  const field = page.locator('#chat-text');
+  await expect(field).toBeEnabled();
+  await field.pressSequentially('/remember Prefers metric units.');
+  await field.press('Enter');
   await expect(page.locator('.chat-command-notice')).toHaveText("Saved to this agent's notes.");
-  await expect(page.locator('#chat-text')).toHaveValue('');
-  expect(calls.map(call => call.route)).toEqual(['start', 'append']);
+  await expect(field).toHaveValue('');
+  await expect(page.locator('#chat-computer-start')).toHaveCount(0);
+  expect(calls.map(call => call.route)).toEqual(['append']);
 });
 
-test('a refused start is shown once, and /remember then offers Start computer and keeps the text', async ({page}) => {
+test('a refused start is shown once on typing, and /remember still saves with the computer off', async ({page}) => {
   await start(page, {hash: '#conversation=' + conversation});
+  const noteCalls = await routeNotes(page, {status: offStatus()});
   const counts = await routeComputer(page, offStatus(), count => ({status: count === 1 ? 409 : 202}));
   const field = page.locator('#chat-text');
   await expect(field).toBeEnabled();
-  await field.pressSequentially('/remember a fact');
+  await field.pressSequentially('Hello');
   await expect(page.locator('#chat-computer-start')).toHaveText('Your computer did not start.');
   await expect(page.locator('#chat-computer-start')).toHaveClass(/refused/);
-  await field.pressSequentially(' for later');
+  await field.pressSequentially(' there');
   await page.waitForTimeout(300);
   expect(counts.start).toBe(1);
-  await page.keyboard.press('Escape');
-  await field.press('Enter');
-  await expect(page.locator('#chat-computer-start')).toHaveCount(0);
-  await expect(page.locator('.chat-command-notice')).toHaveText('Your computer is off. Start it, then try again.');
-  await expect(field).toHaveValue('/remember a fact for later');
+  await field.fill('');
+  await typeAndSend(page, '/remember a fact for later');
+  await expect(page.locator('.chat-command-notice').first()).toHaveText("Saved to this agent's notes.");
+  await expect(field).toHaveValue('');
+  expect(noteCalls.filter(call => call.route === 'append')).toHaveLength(1);
   expect(counts.start).toBe(1);
-  await expect(page.locator('.chat-command-notice')).toHaveClass(/\brefused\b/);
-  // The offered control is a bordered button at least 36 px tall, not text (owner, 2026-10-23).
-  const offered = page.getByRole('button', {name: 'Start computer', exact: true});
-  expect(await offered.evaluate(node => { const style = getComputedStyle(node);
-    return [parseFloat(style.borderTopWidth) >= 1, style.borderTopColor !== 'rgba(0, 0, 0, 0)', node.getBoundingClientRect().height >= 36]; }))
-    .toEqual([true, true, true]);
-  await offered.click();
-  await expect(page.locator('.chat-command-notice')).toHaveText('Starting your computer. Send the note again when it is on.');
-  await expect(page.locator('.chat-command-notice')).not.toHaveClass(/\b(success|refused)\b/);
-  expect(counts.start).toBe(2);
 });
 
-test('Files, the chip, the keystroke start and a waiting /remember share one status poll', async ({page}) => {
+test('Files, the chip, and the keystroke start share one status poll', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   await pausedRequestClock(page, {observe: COMPUTER_CLOCK_REQUESTS, timestamps: ['/workspace/files/status']});
   await start(page, {files: true, hash: '#conversation=' + conversation});
   const status = offStatus();
   const calls = await routeNotes(page, {status});
   await expect(page.locator('#computer-chip')).toHaveAttribute('data-state', 'off');
-  // The owner (2026-11-07): Files is a My Work entry with Alerts.
   await page.locator('#files-button').click();
   await expect(page.locator('#rail-files')).toBeVisible();
-  // Files starts a computer that is off once; the keystroke and /remember join that start.
   await expect.poll(() => calls.filter(call => call.route === 'start').length).toBe(1);
-  await typeAndSend(page, '/remember Prefers metric units.');
   await stepRequestClock(page, 3_000);
   const from = await page.evaluate(() => (window as any).requestClockFixture.times.length);
   await stepRequestClock(page, 20_000);
   const times: number[] = await page.evaluate(() => (window as any).requestClockFixture.times);
   const gaps = times.slice(from).map((time, index, all) => index ? time - all[index - 1] : Infinity);
-  // One chain asks every 2 s while a command waits; two pollers would ask closer together.
-  expect(times.length - from).toBeGreaterThanOrEqual(8);
-  expect(times.length - from).toBeLessThanOrEqual(11);
+  expect(times.length - from).toBeGreaterThanOrEqual(3);
+  expect(times.length - from).toBeLessThanOrEqual(6);
   expect(Math.min(...gaps)).toBeGreaterThanOrEqual(1_500);
   expect(calls.filter(call => call.route === 'start')).toHaveLength(1);
   Object.assign(status, onStatus);
-  await stepRequestClock(page, 2_500);
-  await expect(page.locator('.chat-command-notice')).toHaveText("Saved to this agent's notes.");
+  await stepRequestClock(page, 5_500);
   await expect(page.locator('#computer-chip')).toHaveAttribute('data-state', 'on');
-  expect(calls.map(call => call.route)).toEqual(['start', 'append']);
 });
 
-test('a start is sent once while it runs, from the chip, the keystroke, /remember and Files', async ({page}) => {
+test('a start is sent once while it runs, from the chip, the keystroke and Files', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   await start(page, {files: true, hash: '#conversation=' + conversation});
   const status = offStatus();
@@ -905,27 +864,22 @@ test('a start is sent once while it runs, from the chip, the keystroke, /remembe
   await expect(chip).toHaveAttribute('data-state', 'off');
   await chip.click();
   await expect(chip).toHaveAttribute('data-state', 'starting');
-  // While the request runs, the keystroke, /remember and a second chip click send no second start.
   await page.locator('#chat-text').pressSequentially('Hi');
-  await typeAndSend(page, '/remember Prefers metric units.');
   await chip.click();
   await page.waitForTimeout(300);
   expect(calls.filter(call => call.route === 'start')).toHaveLength(1);
   release();
   await expect(page.locator('#chat-computer-start')).toHaveText('Starting your computer…');
-  // After the answer the start waits for the computer; Files does not send it again.
-  // The owner (2026-11-07): Files is a My Work entry with Alerts.
   await page.locator('#files-button').click();
   await expect(page.locator('#rail-files')).toContainText('Starting your computer…');
   await page.locator('#rail-files').click();
   await page.waitForTimeout(300);
   expect(calls.filter(call => call.route === 'start')).toHaveLength(1);
   Object.assign(status, onStatus);
-  await expect(page.locator('.chat-command-notice')).toHaveText("Saved to this agent's notes.");
-  expect(calls.map(call => call.route)).toEqual(['start', 'append']);
+  await expect(page.locator('#computer-chip')).toHaveAttribute('data-state', 'on');
 });
 
-test('a command waits for the computer only until its time limit, then offers Start computer and the poll slows', async ({page}) => {
+test('a computer start that never answers turns unavailable after its time limit, while /remember works immediately', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 800});
   await pausedRequestClock(page, {observe: COMPUTER_CLOCK_REQUESTS});
   await start(page, {hash: '#conversation=' + conversation});
@@ -935,21 +889,15 @@ test('a command waits for the computer only until its time limit, then offers St
   await page.route('https://app.test/workspace/files/status', route => { reads += 1; return route.fulfill({json: status}); });
   await expect(page.locator('#computer-chip')).toHaveAttribute('data-state', 'off');
   await typeAndSend(page, '/remember a fact for later');
-  await expect(page.locator('#chat-computer-start')).toHaveText('Starting your computer…');
+  await expect(page.locator('.chat-command-notice')).toHaveText("Saved to this agent's notes.");
+  expect(calls.map(call => call.route)).toEqual(['append']);
+  await page.locator('#computer-chip').click();
   await expect(page.locator('#computer-chip')).toHaveAttribute('data-state', 'starting');
-  // The computer never comes on: the wait ends after 90 s.
-  await stepRequestClock(page, 92_000, {step: 1_000});
-  await expect(page.locator('.chat-command-notice')).toHaveText('Your computer is off. Start it, then try again.');
-  await expect(page.locator('#chat-computer-start')).toHaveCount(0);
-  await expect(page.locator('#chat-text')).toHaveValue('/remember a fact for later');
-  expect(calls.map(call => call.route)).toEqual(['start']);
-  // No command waits now, so the one poll asks every 5 s while the start runs, not every 2 s.
+  await expect.poll(() => calls.filter(call => call.route === 'start').length).toBe(1);
   const read = reads;
   await stepRequestClock(page, 20_000, {step: 1_000});
   expect(reads - read).toBeGreaterThanOrEqual(3);
   expect(reads - read).toBeLessThanOrEqual(5);
-  // A start that the status reports reads as Starting, not unavailable, until the start time limit.
-  // (a start still off 125 s after it was accepted did not start, so the status changes before that.)
   await stepRequestClock(page, 5_000, {step: 1_000});
   Object.assign(status, {state: 'starting'});
   await stepRequestClock(page, 6_000, {step: 1_000});
@@ -959,7 +907,7 @@ test('a command waits for the computer only until its time limit, then offers St
   await stepRequestClock(page, 10_000, {step: 1_000});
   await expect(page.locator('#computer-chip')).toHaveAttribute('data-state', 'unavailable');
   await expect(page.locator('#computer-chip')).toHaveAttribute('aria-label', /did not start in time/);
-  expect(calls.map(call => call.route)).toEqual(['start']);
+  expect(calls.map(call => call.route)).toEqual(['append', 'start']);
 });
 
 test('sign-in starts the computer once, and typing in the Admin assistant bot composer starts it when off', async ({page}) => {

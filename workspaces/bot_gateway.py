@@ -821,6 +821,42 @@ class BotGateway:
         return self.content({'action': 'learn_draft_close', 'cookie': cookie, 'conversation': conversation,
                              'draft': draft})
 
+    def note_read(self, cookie, scope, bot):
+        """Read one host note of the signed-in member."""
+        _session(cookie)
+        if type(scope) is not str or scope not in ('shared', 'profile', 'bot') or type(bot) is not str or (
+                scope == 'bot') != bool(bot):
+            raise ProviderDenied('Invalid workspace note.')
+        if bot:
+            identifier(bot)
+        return self.content({'action': 'note_read', 'cookie': cookie, 'scope': scope, 'bot': bot})
+
+    def note_append(self, cookie, scope, bot, text, date):
+        """Append one dated /remember line to the member's own or shared host note."""
+        _session(cookie)
+        if type(scope) is not str or scope not in ('shared', 'bot') or type(bot) is not str or (
+                scope == 'bot') != bool(bot):
+            raise ProviderDenied('Invalid workspace note.')
+        if bot:
+            identifier(bot)
+        if type(text) is not str or type(date) is not str or len(date) > 10:
+            raise ProviderDenied('Invalid workspace note.')
+        return self.content({'action': 'note_append', 'cookie': cookie, 'scope': scope, 'bot': bot,
+                             'text': text, 'date': date})
+
+    def note_save(self, cookie, scope, bot, text, version):
+        """Replace or clear one host note of the member when its version matches."""
+        _session(cookie)
+        if type(scope) is not str or scope not in ('shared', 'profile', 'bot') or type(bot) is not str or (
+                scope == 'bot') != bool(bot):
+            raise ProviderDenied('Invalid workspace note.')
+        if bot:
+            identifier(bot)
+        if type(text) is not str or type(version) is not str:
+            raise ProviderDenied('Invalid workspace note.')
+        return self.content({'action': 'note_save', 'cookie': cookie, 'scope': scope, 'bot': bot,
+                             'text': text, 'version': version})
+
     def cancel(self, cookie, run):
         if self.cancel_reader is None:
             raise ProviderDenied('Bot cancellation is not configured.')

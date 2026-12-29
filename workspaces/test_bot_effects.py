@@ -1497,6 +1497,41 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         with patch.object(ConversationStore, 'history_turn', lambda *args, **values: {'origin': 'room'}), \
                 patch.object(rooms, 'turn_for', return_value=None), self.assertRaises(ProviderDenied):
             self.model.note_read(grant, 'user')
+        # ADR 0243 section 5: host member notes share rows with the memory tool and enforce 422 refusals.
+        from datetime import datetime, timezone
+        owner = grant['owner']
+        bot_id = service.content.conversation_bot(owner, self.context['conversation'])
+        today = datetime.now(timezone.utc).date().isoformat()
+        # Memory tool write is visible to note_read.
+        profile = self.user('note_read', scope='profile', bot='')
+        self.assertEqual((profile['exists'], profile['text']), (True, 'Prefers short answers.'))
+        # /remember append is visible to memory tool read (same host row, appended after Room entry.).
+        appended = self.user('note_append', scope='bot', bot=bot_id, text='Prefers metric units.', date=today)
+        self.assertEqual(appended['scope'], 'bot')
+        expected = f'Room entry.\n\u00a7\n- {today}: Prefers metric units.\n'
+        self.assertEqual(self.model.note_read(grant, 'memory'), expected)
+        # Secret refusal leaves note unchanged.
+        refused = self.user('note_append', scope='bot', bot=bot_id, text='my password is hunter2!', date=today)
+        self.assertEqual(refused['error'], 'invalid-note')
+        self.assertEqual(self.model.note_read(grant, 'memory'), expected)
+        # Save conflict and save too-large refusals.
+        stale = self.user('note_save', scope='bot', bot=bot_id, text='new text', version='absent')
+        self.assertEqual(stale['error'], 'changed')
+        big = self.user('note_save', scope='bot', bot=bot_id, text='x' * (ConversationStore.NOTE_BYTES + 1), version=appended['version'])
+        self.assertEqual(big['error'], 'too-large')
+        # Append too-large refusal (past always-loaded budget).
+        saved = self.user('note_save', scope='bot', bot=bot_id, text='x' * 2195, version=appended['version'])
+        full = self.user('note_append', scope='bot', bot=bot_id, text='one more fact', date=today)
+        self.assertEqual(full['error'], 'too-large')
+        # Save clear resets exists/version to absent.
+        cleared = self.user('note_save', scope='bot', bot=bot_id, text='', version=saved['version'])
+        self.assertEqual((cleared['version'], cleared['size']), ('absent', 0))
+        self.assertFalse(self.user('note_read', scope='bot', bot=bot_id)['exists'])
+        self.assertEqual(self.model.note_read(grant, 'memory'), '')
+        # Shared note round-trip visible to memory tool read.
+        shared = self.user('note_append', scope='shared', bot='', text='Team is in Berlin.', date=today)
+        self.assertEqual(shared['scope'], 'shared')
+        self.assertEqual(self.model.note_read(grant, 'shared'), f'- {today}: Team is in Berlin.\n')
 
 
     def test_background_jobs_run_under_standing_authority_and_retain_reports(self):
