@@ -369,10 +369,14 @@ class TurnsAndCompactionMixin:
 
         def folded(overflow):
             """The turns to fold, the turns that the summary call takes of them, and its prompt."""
-            fold = plan(prefix['instructions'], prefix['messages'], context_tokens=window, percent=percent,
-                        summary=compaction['summary'], force=forced, tail_tokens=0 if overflow else None, tools=tools)
-            if omitted is not None:
-                fold = min(fold, omitted['at'])
+            if omitted is not None and (forced or overflow):
+                fold = omitted['at']
+            else:
+                fold = plan(prefix['instructions'], prefix['messages'], context_tokens=window, percent=percent,
+                            summary=compaction['summary'], force=forced, tail_tokens=0 if overflow else None,
+                            tools=tools)
+                if omitted is not None:
+                    fold = min(fold, omitted['at'])
             if not fold:
                 return 0, 0, None
             return fold, *summary_prompt(

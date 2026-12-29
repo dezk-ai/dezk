@@ -525,11 +525,14 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
 
 
 def _cut(text, most):
-    """``text``, or its head and tail of ``most`` characters with a mark that says how many are missing."""
+    """``text``, or its head and tail of ``most`` characters with a mark that says how many are missing.
+
+    Returns ``text`` unchanged when inserting ``CUT_TURN_TEXT`` would not shorten it, so ``len(result)`` can exceed ``most`` for short strings."""
     if most is None or len(text) <= most:
         return text
     tail = most // 2
-    return text[:most - tail] + CUT_TURN_TEXT.format(cut=len(text) - most) + text[len(text) - tail:]
+    shortened = text[:most - tail] + CUT_TURN_TEXT.format(cut=len(text) - most) + text[len(text) - tail:]
+    return text if len(shortened) >= len(text) else shortened
 
 
 def turns_text(messages, most=None):
@@ -554,7 +557,8 @@ def summary_prompt(previous, messages, fits, *, shorten=False, **options):
 
     def cut(count, *, summary_too=False):
         low = MIN_TURN_CHARACTERS
-        high = max(len(text) for text in [item['content'] for item in messages[:2 * count]] + [previous or ''])
+        high = max([len(item['content']) for item in messages[:2 * count]]
+                   + ([len(previous)] if summary_too and previous else []), default=0)
 
         def tried(most):
             return made(count, most, _cut(previous, most) if summary_too and previous else previous)
@@ -572,7 +576,8 @@ def summary_prompt(previous, messages, fits, *, shorten=False, **options):
             middle = (whole + high + 1) // 2
             candidate = made(middle)
             whole, high, text = (middle, high, candidate) if candidate else (whole, middle - 1, text)
-    if whole < turns and shorten and (shortened := cut(turns)):
+    if whole < turns and shorten and (
+            shortened := cut(turns) or (previous and cut(turns, summary_too=True))):
         return turns, shortened
     if not whole and turns and (shortened := cut(1, summary_too=True)):
         return 1, shortened
