@@ -18,7 +18,7 @@ from .http_request_head import read_body
 from .rate_limit import TokenBuckets
 
 PATH = '/chat/hooks/{trigger}'
-READ_SECONDS = 10
+READ_SECONDS = 5         # Short timeout to read the bounded body before taking a shared slot.
 AT_ONCE = 8              # The requests that this edge passes on at one time, so that members keep their threads.
 RATE, BURST = 2, 60      # Requests a second from one client address, and the burst it can start with.
 SIGNED_HEADERS = {'delivery': 'webhook-id', 'timestamp': 'webhook-timestamp', 'signature': 'webhook-signature'}
@@ -33,21 +33,23 @@ def mount_event_hook(app, receive):
 
     async def hook(request):
         client = edge_client_address(request.remote or '', request.headers, trusted_client_header)
-        if len(running) >= AT_ONCE or not buckets.take(client):
+        if not buckets.take(client):
             raise web.HTTPTooManyRequests(headers={**_HEADERS, 'Retry-After': '10'})
         if request.headers.get('Content-Encoding', 'identity') != 'identity':
             raise web.HTTPUnsupportedMediaType(headers=_HEADERS)  # The signature covers the bytes as sent.
+        signed = {name: request.headers.getall(header, []) for name, header in SIGNED_HEADERS.items()}
+        if any(len(values) != 1 or len(values[0]) > 1024 for values in signed.values()):
+            raise web.HTTPNotFound(headers=_HEADERS)
+        try:
+            body = await asyncio.wait_for(read_body(request.content, BODY_LIMIT), READ_SECONDS)
+        except TimeoutError:
+            raise web.HTTPRequestTimeout(headers=_HEADERS) from None
+        if len(body) > BODY_LIMIT:
+            raise web.HTTPRequestEntityTooLarge(max_size=BODY_LIMIT, actual_size=len(body), headers=_HEADERS)
+        if len(running) >= AT_ONCE:
+            raise web.HTTPTooManyRequests(headers={**_HEADERS, 'Retry-After': '10'})
         running.add(slot := object())
         try:
-            try:
-                body = await asyncio.wait_for(read_body(request.content, BODY_LIMIT), READ_SECONDS)
-            except TimeoutError:
-                raise web.HTTPRequestTimeout(headers=_HEADERS) from None
-            if len(body) > BODY_LIMIT:
-                raise web.HTTPRequestEntityTooLarge(max_size=BODY_LIMIT, actual_size=len(body), headers=_HEADERS)
-            signed = {name: request.headers.getall(header, []) for name, header in SIGNED_HEADERS.items()}
-            if any(len(values) != 1 or len(values[0]) > 1024 for values in signed.values()):
-                raise web.HTTPNotFound(headers=_HEADERS)
             try:
                 answer = await database_task(receive, {
                     'action': 'event.receive', 'trigger': request.match_info['trigger'],

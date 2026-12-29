@@ -57,7 +57,7 @@ class EventTriggerRows:
     def event_triggers_of(self, owner, agent):
         """The triggers of one agent of the owner, each with its latest delivery and the state of the job it made."""
         owner, last_keys, found = self._owner(owner), (
-            'received', 'state', 'joined', 'job_state', 'outcome', 'job_turn'), []
+            'received', 'state', 'joined', 'job_state', 'outcome'), []
         for row in self.records.execute(ScheduleOperation.EVENT_TRIGGERS_OF_SELECT,
                                         (owner['tenant'], owner['subject'], agent)).fetchall():
             data = dict(row)

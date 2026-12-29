@@ -607,8 +607,8 @@ class ConversationOperation(Enum):
         'SELECT count(*) FILTER (WHERE received>%(p1)s),count(*) FILTER (WHERE started>%(p1)s) '
         'FROM event_deliveries WHERE tenant=%(tenant)s AND subscription=%(p0)s')
     EVENT_WAITING_SELECT = (
-        'SELECT delivery,first,joined FROM event_deliveries WHERE tenant=%(tenant)s AND subscription=%(p0)s '
-        "AND state='waiting'")
+        'SELECT delivery,first,joined,nonce,ciphertext FROM event_deliveries WHERE tenant=%(tenant)s '
+        "AND subscription=%(p0)s AND state='waiting'")
     EVENT_JOINED_UPDATE = (
         "UPDATE event_deliveries SET state='joined',nonce=NULL,ciphertext=NULL WHERE tenant=%(tenant)s "
         "AND subscription=%(p0)s AND delivery=%(p1)s AND state='waiting'")
