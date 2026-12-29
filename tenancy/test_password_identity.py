@@ -156,6 +156,7 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             setup_page = self.client.get(reverse('second-factor'))
             self.assertEqual(setup_page.context['mode'], 'enroll')
             self.assertContains(setup_page, 'You are an administrator, so Dezk asks for a code')
+            self.assertContains(setup_page, 'if someone gets your password')  # A provider sign-in reads another ending.
             check_account_and_signout(setup_page)
             first_token = setup_page.context['setup_token']
             first_key = setup_page.context['setup_key']
