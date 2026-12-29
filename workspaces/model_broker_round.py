@@ -1768,6 +1768,14 @@ class _RespondV2Round:
             # round is a final answer round with no tools, as at the step and time limits.
             self.outcome = 'continuation_required'
             self.terminal_diagnostic = mb.CORRECTION_LIMIT_FINAL
+        elif (decision.terminal == 'fail' and decision.reason == 'tool_call_as_text'
+              and self.last_round == self.round_number < self.round_limit
+              and not broker.ledger.final_continuation_taken(
+                  self.grant, self.round_number, mb.FINAL_TOOL_CALL_RETRY)):
+            # The host closed the tools early, for example for time, and the model wrote its next call as text
+            # (DeepSeek V3.2, live run, 2026-12-29): it is asked once for a text answer, so its work is not lost.
+            self.outcome = 'continuation_required'
+            self.terminal_diagnostic = mb.FINAL_TOOL_CALL_RETRY
         elif decision.terminal == 'correct':
             self.outcome = 'continuation_required'
             if decision.reason == 'model_answer_empty':

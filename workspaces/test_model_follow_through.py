@@ -10,7 +10,8 @@ from testing.model_broker_v2_fixture import (
 from .job_spend import JobSpend
 from .model_prices import MICRO, RATE_FIELDS
 from .completion_policy import (
-    CONTINUE_SAME_REQUEST, CORRECTION, ENDING_CHECK_OPEN, SILENT_FAILURE_CORRECTION, SILENT_RETRY_CORRECTION)
+    CONTINUE_SAME_REQUEST, CORRECTION, ENDING_CHECK_OPEN, FINAL_TOOL_CALL_CORRECTION, SILENT_FAILURE_CORRECTION,
+    SILENT_RETRY_CORRECTION)
 
 # ADR 0250: a tool call written as text is the one answer shape that still takes a correction.
 TOOL_TEXT = '<tool_call>\n<function=fetch>\n</function>\n</tool_call>'
@@ -278,6 +279,24 @@ class FollowThroughTests(ModelBrokerV2Fixture):
                         for number in (1, 2, 3, 4)]
             self.assertEqual(outcomes, ['continuation_required', 'tool_results_required', 'continuation_required', 'completed'])
             self.assertEqual((self.content_outcomes, again.follow_through_count), (['completed'], 2))
+        # The host closed the tools early, here for repeated work, so the call could only be written as text
+        # (DeepSeek V3.2, live run, 2026-12-29). The turn is asked once for a text answer.
+        for replies, expected in (((TOOL_TEXT, 'The file is ready.'), 'completed'), ((TOOL_TEXT, TOOL_TEXT), 'failed')):
+            with self.subTest('a call as text after the tools closed early', expected=expected):
+                self.grant = {**self.grant, 'run': str(uuid4()), 'message': str(uuid4())}
+                self.records, self.chunks, self.delivered = [], [], []
+                self.content_outcomes, self.content_flags = [], []
+                ids, tools = [str(uuid4()) for _ in range(5)], [self.declaration('terminal')]
+                transport = BatchTransport([completed(tool_event(item, 'terminal', {'command': 'ls'})) for item in ids]
+                                           + [completed(text_event(text)) for text in replies])
+                closed = self.broker(transport)
+                results = [await closed.respond_v2('trusted', self.request(number, tools=tools, segment=[{
+                    'role': 'tool', 'tool_call_id': ids[number - 2], 'name': 'terminal', 'content': 'same',
+                }] if 2 <= number <= 6 else [])) for number in range(1, 8)]
+                self.assertEqual([item['outcome'] for item in results[5:]], ['continuation_required', expected])
+                self.assertEqual(self.content_outcomes, [expected])
+                self.assertIn(json.dumps(FINAL_TOOL_CALL_CORRECTION)[1:-1], json.dumps(transport.calls[6][0]))
+                self.assertEqual(self.content_flags[-1]['set_aside'], 1)
         with self.subTest('hold_final_strips_function_and_invoke_tags'):
             from testing.model_broker_v2_fixture import ToolProfile
             from .model_family import Presentation
