@@ -543,10 +543,16 @@ class SSEDecoder:
                 delta = choice.get('delta') or {}
                 if not isinstance(delta, dict):
                     raise ProviderDenied('Unsupported model output.')
+                extra_output = extra_text = False
                 for field, carried in delta.items():
-                    if (carried not in (None, '', [], {}) and isinstance(field, str) and field.isascii()
-                            and len(field) <= 32 and (field in self.fields or len(self.fields) < 16)):
-                        self.fields[field] = self.fields.get(field, 0) + 1
+                    if carried not in (None, '', [], {}):
+                        if (isinstance(field, str) and field.isascii() and len(field) <= 32
+                                and (field in self.fields or len(self.fields) < 16)):
+                            self.fields[field] = self.fields.get(field, 0) + 1
+                        if field not in ('role', 'content', 'tool_calls'):
+                            extra_output = True
+                            if _carries_text(carried):
+                                extra_text = True
                 if delta.get('refusal'):
                     # A declined request, never an empty answer. Its text is not retained.
                     raise ProviderDenied('Model provider refused the request.')
@@ -558,19 +564,19 @@ class SSEDecoder:
                     if self.answer_bytes > MAX_ANSWER_BYTES:
                         raise ProviderDenied('Model answer limit exceeded.')
                     self.batch.add(content)
+                tool_progress = False
                 for fragment in delta.get('tool_calls') or []:
                     self._fragment(fragment)
-                if any(carried not in (None, '', [], {}) and field not in ('role', 'content', 'tool_calls')
-                       for field, carried in delta.items()):
+                    fn = fragment.get('function')
+                    if isinstance(fn, dict) and (fn.get('name') or fn.get('arguments')):
+                        tool_progress = True
+                if extra_output:
                     # These fields can include reasoning that this decoder does
                     # not validate or expose as a complete output-token stream.
                     unobserved_output(self)
-                if any(_carries_text(carried) for field, carried in delta.items()
-                       if field not in ('role', 'content', 'tool_calls')):
+                if extra_text:
                     self.progress.count += 1  # Thinking text, under the name that this server gives it.
-                if content or any(isinstance(fragment, dict) and isinstance(fragment.get('function'), dict)
-                        and (fragment['function'].get('name') or fragment['function'].get('arguments'))
-                        for fragment in delta.get('tool_calls') or []):
+                if content or tool_progress:
                     self.progress.count += 1
                     decoded_output(self)
                 reason = choice.get('finish_reason')
@@ -844,18 +850,36 @@ class RemoteLlamaTransport(KeptConnection):
             except Exception as exc:
                 raise model_preflight_denied(exc) from exc
         queue = asyncio.Queue()
+        progress = StreamProgress()
+        self.stream_progress = progress
         if self.stream_observer is not None:
             self.stream_observer.stream_started()
-        reader = asyncio.get_running_loop().create_task(self._read(payload, timeout, queue))
+        reader = asyncio.get_running_loop().create_task(self._read(payload, timeout, queue, progress=progress))
         self._readers.add(reader)
         reader.add_done_callback(self._readers.discard)
-        while True:
-            item = await queue.get()
-            if item is _STREAM_END:
-                return
-            if isinstance(item, BaseException):
-                raise item
-            yield item
+        ended = False
+        try:
+            while True:
+                item = await queue.get()
+                if item is _STREAM_END:
+                    ended = True
+                    return
+                if isinstance(item, BaseException):
+                    raise item
+                yield item
+        finally:
+            if self.stream_progress is progress:
+                self.stream_progress = None
+            if not ended and not reader.done():
+                reader.cancel()
+                try:
+                    await reader
+                except asyncio.CancelledError:
+                    task = asyncio.current_task()
+                    if task is not None and task.cancelling():
+                        raise
+                except Exception:
+                    pass
 
     def _wire(self, payload):
         return {**payload, 'model': self.config['model_path']}
@@ -888,7 +912,7 @@ class RemoteLlamaTransport(KeptConnection):
         return {'fields': dict(decoder.fields), 'finish_reason': reason and reason[:32],
                 'text_bytes': decoder.answer_bytes, 'calls': len(decoder.calls), 'dropped': len(decoder.dropped)}
 
-    async def _read(self, payload, timeout, queue):
+    async def _read(self, payload, timeout, queue, progress=None):
         timing = getattr(self, 'call_timing', None)
         refused = None
         began, headers_at, received = time.monotonic(), None, 0
@@ -919,7 +943,8 @@ class RemoteLlamaTransport(KeptConnection):
                     if not response.content_type.startswith('text/event-stream'):
                         raise ModelStreamSelectionDenied(200, 'content-type')
                     decoder = self._decoder(request_scope, payload)
-                    self.stream_progress = decoder.progress
+                    if progress is not None:
+                        decoder.progress = progress
                     drained = 0
                     first_chunk = True
                     async for chunk in response.content.iter_chunked(4096):

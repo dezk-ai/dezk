@@ -165,7 +165,7 @@ class ResponsesDecoder(SSEDecoder):
             elif kind == 'response.output_item.done':
                 self._item(value.get('item'))
                 self.progress.count += 1
-            elif kind in WORKING_DELTAS and value.get('delta'):
+            elif kind in WORKING_DELTAS and isinstance(value.get('delta'), str) and value['delta']:
                 self.progress.count += 1
             elif kind in ('response.completed', 'response.incomplete'):
                 events.extend(self._terminal(kind, value.get('response')))
@@ -441,15 +441,19 @@ class OpenAITransport(RemoteLlamaTransport):
                 raise ProviderDenied('Invalid model bearer credential.')
         self._active = True
         self._secret = secret
+        inner = super().events(payload, None)
         try:
-            async for event in super().events(payload, None):
+            async for event in inner:
                 yield event
         finally:
-            # Cancellation closes this round's network task and its credential context.
-            readers = set(self._readers)
-            for reader in readers:
-                reader.cancel()
-            if readers:
-                await asyncio.gather(*readers, return_exceptions=True)
-            self._secret = None
-            self._active = False
+            try:
+                await inner.aclose()
+            finally:
+                # Cancellation closes this round's network task and its credential context.
+                readers = set(self._readers)
+                for reader in readers:
+                    reader.cancel()
+                if readers:
+                    await asyncio.gather(*readers, return_exceptions=True)
+                self._secret = None
+                self._active = False

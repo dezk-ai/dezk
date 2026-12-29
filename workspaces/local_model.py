@@ -715,22 +715,42 @@ class OllamaTransport(KeptConnection):
             # uncertain: the reader drains the provider to its end and only a
             # stream that ends short of that leaves the gate quarantined.
             queue = asyncio.Queue()
+            progress = StreamProgress()
+            self.stream_progress = progress
             if self.stream_observer is not None:
                 self.stream_observer.stream_started()
-            reader = asyncio.get_running_loop().create_task(self._read(payload, timeout, queue))
+            reader = asyncio.get_running_loop().create_task(
+                self._read(payload, timeout, queue, progress=progress)
+            )
             started = True
             self._readers.add(reader)
             reader.add_done_callback(self._readers.discard)
         finally:
             if not started:
                 gate_value(await self._gate.release(), 'release')
-        while True:
-            item = await queue.get()
-            if item is _STREAM_END:
-                return
-            if isinstance(item, BaseException):
-                raise item
-            yield item
+        ended = False
+        try:
+            while True:
+                item = await queue.get()
+                if item is _STREAM_END:
+                    ended = True
+                    return
+                if isinstance(item, BaseException):
+                    raise item
+                yield item
+        finally:
+            if self.stream_progress is progress:
+                self.stream_progress = None
+            if not self.on_this_host and not ended and not reader.done():
+                reader.cancel()
+                try:
+                    await reader
+                except asyncio.CancelledError:
+                    task = asyncio.current_task()
+                    if task is not None and task.cancelling():
+                        raise
+                except Exception:
+                    pass
 
     async def _acquire_gate(self, *, wait_seconds=None):
         """Hold the single resident slot, waiting for another turn's round to
@@ -790,7 +810,7 @@ class OllamaTransport(KeptConnection):
                 retry_after=response_retry_after(response))
         return ProviderDenied('Local model did not return the selected stream.')
 
-    async def _read(self, payload, timeout, queue):
+    async def _read(self, payload, timeout, queue, progress=None):
         timing = getattr(self, 'call_timing', None)
         refused = None
         try:
@@ -806,7 +826,8 @@ class OllamaTransport(KeptConnection):
                         payload, sort_keys=True, separators=(',', ':'),
                         ensure_ascii=False, allow_nan=False).encode()).hexdigest()
                     decoder = self._decoder(request_scope, {item['function']['name'] for item in payload['tools']})
-                    self.stream_progress = decoder.progress
+                    if progress is not None:
+                        decoder.progress = progress
                     drained = 0
                     async for chunk in response.content.iter_chunked(4096):
                         if refused is not None:

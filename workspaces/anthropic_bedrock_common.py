@@ -617,21 +617,27 @@ class BaseClaudeTransport:
             del credential
             timeout = aiohttp.ClientTimeout(total=600, connect=5, sock_read=self.sock_read_timeout)
             queue = asyncio.Queue()
+            progress = StreamProgress()
+            self.stream_progress = progress
             if self.stream_observer is not None:
                 self.stream_observer.stream_started()
             reader = asyncio.get_running_loop().create_task(
-                self._read(payload, checked, timeout, queue)
+                self._read(payload, checked, timeout, queue, progress=progress)
             )
             self._readers.add(reader)
             reader.add_done_callback(self._readers.discard)
             del checked
-            while True:
-                item = await queue.get()
-                if item is STREAM_END:
-                    return
-                if isinstance(item, BaseException):
-                    raise item
-                yield item
+            try:
+                while True:
+                    item = await queue.get()
+                    if item is STREAM_END:
+                        return
+                    if isinstance(item, BaseException):
+                        raise item
+                    yield item
+            finally:
+                if self.stream_progress is progress:
+                    self.stream_progress = None
 
         return iterate()
 
@@ -640,8 +646,9 @@ class BaseClaudeTransport:
             self._connector = aiohttp.TCPConnector(use_dns_cache=False)
         return self._connector
 
-    async def _consume_stream_chunks(self, response, decoder, request, began, queue, timing, state):
-        self.stream_progress = decoder.progress
+    async def _consume_stream_chunks(self, response, decoder, request, began, queue, timing, state, progress=None):
+        if progress is not None:
+            decoder.progress = progress
         drained = 0
         captured = False
         first_text = first_queued = False
