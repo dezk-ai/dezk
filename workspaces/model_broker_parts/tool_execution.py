@@ -15,10 +15,12 @@ class ToolExecutionMixin:
             corrected = self.ledger.last_continuation(grant, round_number)
         if corrected is None:
             return {}
-        earlier = sum(1 for item in prior if item['origin'] == 'host-observed'
-                      and item['record']['type'] == 'message'
-                      and item['round'] <= corrected)
-        return {'set_aside': earlier} if 0 < earlier < answer_sequence else {}
+        earlier = [item for item in prior if item['origin'] == 'host-observed'
+                   and item['record']['type'] == 'message'
+                   and item['round'] <= corrected]
+        if not ''.join(item['record'].get('content') or '' for item in earlier).strip():
+            return {}
+        return {'set_aside': len(earlier)} if len(earlier) < answer_sequence else {}
 
     def _restart_aside(self, flags, answer_sequence):
         """Owner, 2026-11-19: the finish flags with the answer pieces written before a broken

@@ -199,6 +199,16 @@ class AnthropicProfileTests(TestCase):
         from .denials import DiagnosticDenied
         with self.assertRaises(DiagnosticDenied):
             AnthropicProfileV2(context_tokens=65_536).request(page)
+        blank, _, _ = AnthropicProfileV2().request({
+            "instructions": "Host-owned instructions.",
+            "tools": [],
+            "messages": [
+                {"role": "user", "content": "Search."},
+                {"role": "assistant", "content": " \n"},
+                {"role": "user", "content": "Try again."},
+            ],
+        })
+        self.assertEqual(blank["messages"][1]["content"], [{"type": "text", "text": "(empty)"}])
 
     def test_a_result_answered_between_a_rounds_calls_follows_all_of_them(self):
         """Iteration 514's interleaving: every tool_use of the round goes in one
