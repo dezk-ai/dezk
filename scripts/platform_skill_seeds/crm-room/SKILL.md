@@ -8,7 +8,7 @@ metadata:
   dezk:
     keywords: [crm, customer, customers, account, accounts, lead, leads, prospect, prospects, deal, deals, contact, contacts, phone, email, linkedin, pipeline, next step, digest]
     room_helpers:
-      crm.py: 51a8c397352b55cc4000bbfbefe5ef52b46cca7287094f65cd851441bf1c9488
+      crm.py: 504ff46215008484b01ad444a4c67c0098fb5f85df352cad1dcff7f51661d481
     room_files: crm-
     room_views:
       crm-board.html: Pipeline

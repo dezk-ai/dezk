@@ -448,6 +448,69 @@ class ArtifactSkillsTests(unittest.TestCase):
             due = Path(folder, 'crm-view-due.html').read_text()
             self.assertLess(due.index('Acme Corp'), due.index('&lt;script&gt;x'))
             self.assertIn('<tr class="late"><td>Acme Corp</td>', due)
+            # Non-Latin account and contact names stay distinct and get non-colliding files.
+            non_latin = run('apply', '--date', '2026-11-20', stdin=json.dumps([
+                {'op': 'add', 'account': '株式会社トヨタ', 'by': 'Lee', 'stage': 'lead', 'value': '1000'},
+                {'op': 'add', 'account': 'ソニー株式会社', 'by': 'Lee', 'stage': 'proposal', 'value': '2000'},
+                {'op': 'add', 'account': 'Азия Тех', 'by': 'Lee', 'stage': 'lead', 'value': '3000'},
+                {'account': 'ソニー株式会社', 'by': 'Lee', 'stage': 'negotiation', 'value': '2500'},
+                {'account': '存在しない会社', 'by': 'Lee', 'stage': 'won'},
+                {'op': 'contact', 'name': '山田太郎', 'by': 'Lee', 'account': '株式会社トヨタ', 'role': 'VP'},
+                {'op': 'contact', 'name': '佐藤花子', 'by': 'Lee', 'account': 'ソニー株式会社', 'role': 'CTO'},
+            ]))['results']
+            self.assertEqual(['refused' in item for item in non_latin], [False, False, False, False, True, False, False])
+            self.assertEqual(len({non_latin[0]['file'], non_latin[1]['file'], non_latin[2]['file']}), 3)
+            self.assertIn('no single account matches', non_latin[4]['refused'])
+            toyota = run('show', '--date', '2026-11-20', '--account', '株式会社トヨタ')['text']
+            sony = run('show', '--date', '2026-11-20', '--account', 'ソニー株式会社')['text']
+            self.assertIn('- Stage: lead', toyota)
+            self.assertIn('- Value: 1000', toyota)
+            self.assertIn('- Stage: negotiation', sony)
+            self.assertIn('- Value: 2500', sony)
+            self.assertEqual(run('show', '--date', '2026-11-20', '--contact', '山田太郎')['contact']['role'], 'VP')
+            self.assertEqual(run('show', '--date', '2026-11-20', '--contact', '佐藤花子')['contact']['role'], 'CTO')
+            # Punctuation-only names are refused on creation rather than writing unreachable records.
+            before_files = set(Path(folder).glob('crm-acct-*.md'))
+            punctuation = run('apply', '--date', '2026-11-20', stdin=json.dumps([
+                {'op': 'add', 'account': '---', 'by': 'Lee'},
+                {'op': 'contact', 'name': '---', 'by': 'Lee'},
+            ]))['results']
+            self.assertIn('letter or digit', punctuation[0]['refused'])
+            self.assertIn('letter or digit', punctuation[1]['refused'])
+            self.assertEqual(set(Path(folder).glob('crm-acct-*.md')), before_files)
+            # Invalid inline contact on add refuses before writing the account or index.
+            partial = run('apply', '--date', '2026-11-20', stdin=json.dumps([
+                {'op': 'add', 'account': 'NoPartialCo', 'by': 'Lee', 'contact': '---, pat@example.com'},
+            ]))['results']
+            self.assertIn('letter or digit', partial[0]['refused'])
+            self.assertFalse(Path(folder, 'crm-acct-nopartialco.md').exists())
+            self.assertNotIn('NoPartialCo', Path(folder, 'crm-index.md').read_text())
+            # Existing numbered fallback filenames are skipped cleanly by the suffix loop.
+            taken = [Path(folder, 'crm-acct-account-4.md'), Path(folder, 'crm-acct-account-5.md')]
+            for idx, placeholder in enumerate(taken, 4):
+                placeholder.write_text(f'# Placeholder {idx}\n')
+            extra = run('apply', '--date', '2026-11-20', stdin=json.dumps([
+                {'op': 'add', 'account': '現代自動車', 'by': 'Lee', 'stage': 'lead'},
+            ]))['results']
+            self.assertNotIn('refused', extra[0])
+            self.assertEqual(extra[0]['file'], 'crm-acct-account-6.md')
+            for idx, placeholder in enumerate(taken, 4):
+                self.assertEqual(placeholder.read_text(), f'# Placeholder {idx}\n')
+            # Indic combining marks (e.g., Devanagari vowel sign ा) stay distinct; lone marks are refused.
+            indic = run('apply', '--date', '2026-11-20', stdin=json.dumps([
+                {'op': 'add', 'account': 'कम', 'by': 'Lee', 'stage': 'lead', 'value': '100'},
+                {'op': 'add', 'account': 'काम', 'by': 'Lee', 'stage': 'proposal', 'value': '200'},
+                {'account': 'काम', 'by': 'Lee', 'stage': 'won', 'value': '300'},
+                {'op': 'add', 'account': '\u0301', 'by': 'Lee'},
+            ]))['results']
+            self.assertEqual(['refused' in item for item in indic], [False, False, False, True])
+            self.assertIn('letter or digit', indic[3]['refused'])
+            kam = run('show', '--date', '2026-11-20', '--account', 'कम')['text']
+            kaam = run('show', '--date', '2026-11-20', '--account', 'काम')['text']
+            self.assertIn('- Stage: lead', kam)
+            self.assertIn('- Value: 100', kam)
+            self.assertIn('- Stage: won', kaam)
+            self.assertIn('- Value: 300', kaam)
 
 
     def test_dashboard_page_keeps_source_details_out_and_its_starter_compiles(self):
