@@ -1,6 +1,7 @@
 """Guest tool review and host-executed tool tests for the model.respond v2 broker path."""
 from django.test import SimpleTestCase
 from copy import deepcopy
+import contextlib
 import hashlib
 import json
 from types import SimpleNamespace
@@ -1779,7 +1780,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         from tempfile import TemporaryDirectory
         from threading import Thread
         from .connector_host_mcp import HostCalls
-        from .worker_assembly import HOST_MCP_WAIT_SECONDS, host_mcp_call
+        from .worker_assembly import HOST_MCP_WAIT_SECONDS, _turn_host_mcp_call, host_mcp_call
         self.assertLess(HostCalls.WAIT_SECONDS, HOST_MCP_WAIT_SECONDS)
         with TemporaryDirectory() as root, socket.socket(socket.AF_UNIX) as server:
             path = f'{root}/s'
@@ -1803,7 +1804,10 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         with patch('workspaces.service_rpc.rpc', lambda path, request, **_options: (seen.append(request), replies.pop(0))[1]):
             self.assertEqual(host_mcp_call(self.grant, tool, {}, check=lambda: None, clock=lambda: 0,
                                            sleep=lambda _: None), 'done')
-        self.assertEqual(('opened' in seen[0], seen[1]['opened']), (False, ['a', 'b']))
+            self.assertEqual(('opened' in seen[0], seen[1]['opened'], 'unattended' in seen[1]), (False, ['a', 'b'], False))
+            replies.append({'result': 'done', 'waiting': False, 'opened': ['a', 'b']})
+            _turn_host_mcp_call()(self.grant, tool, {}, check=lambda: None, unattended=True)
+        self.assertIs(seen[2]['unattended'], True)
         def stopped():
             raise ProviderDenied('Stopped.')
         with patch('workspaces.service_rpc.rpc', lambda *a, **k: {'result': 'w', 'waiting': True, 'opened': ['a', 'b']}):
@@ -1812,6 +1816,43 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
             self.assertIn('Approval wait ended', host_mcp_call(
                 self.grant, tool, {}, check=lambda: None, clock=lambda: clock.append(clock[-1] + APPROVAL_SECONDS) or clock[-1],
                 sleep=lambda _: None))
+        # The end of the turn withdraws a write that still waits. A failed poll does not, because the turn can ask again;
+        # neither does a write that has its answer or whose wait ran out, or a read.
+        waits, refused = {'result': 'w', 'waiting': True, 'opened': ['a', 'b']}, ProviderDenied('Host MCP calls are busy.')
+        done, read, options = {**waits, 'waiting': False}, {**tool, 'tool': 'search', 'read': True}, {'sleep': lambda _: None}
+        withdrawn = {'action': 'mcp.withdraw', 'owner': self.grant['owner'], 'dispatch': self.grant['run'],
+                     'label': 'docs', 'tool': 'create', 'arguments': {'title': 'x'}}
+
+        def expired(turn):
+            turn(self.grant, tool, {'title': 'x'}, check=lambda: None, clock=iter([0, APPROVAL_SECONDS]).__next__, **options)
+
+        def ask(turn, called=tool, check=lambda: None):
+            with contextlib.suppress(ProviderDenied):
+                turn(self.grant, called, {'title': 'x'}, check=check, **options)
+        for name, answers, steps, asked in (
+                ('stopped', [waits], [lambda turn: ask(turn, check=stopped)], [withdrawn]),
+                ('lost answer', [waits, refused], [ask], [withdrawn]),
+                ('asked again', [waits, refused, waits, done], [ask, ask], []),
+                ('decided', [waits, done], [ask], []), ('expired', [waits], [expired], []),
+                ('read', [refused], [lambda turn: ask(turn, read)], [])):
+            with self.subTest(end=name):
+                sent, turn = [], _turn_host_mcp_call()
+
+                def service(path, request, *, sent=sent, answers=answers, **_options):
+                    if request['action'] == 'mcp.withdraw':
+                        sent.append(request)
+                        raise ProviderDenied('A failed withdrawal leaves the expiry.')
+                    answer = answers.pop(0)
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+                with patch('workspaces.service_rpc.rpc', service):
+                    for step in steps:
+                        step(turn)
+                    self.assertEqual((sent, answers), ([], []))
+                    turn.end()
+                    turn.end()
+                self.assertEqual(sent, asked)
         broker.native_mcp_tools.update(big)
         stubs = [proxy_mcp_stub(name) for name in broker.native_mcp_tools]
         self.assertEqual(broker._declared_tools(stubs), [offered])

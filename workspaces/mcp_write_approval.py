@@ -35,7 +35,8 @@ from .mcp_approval_records import MCPProposal
 APPROVAL_SECONDS = 240
 # The states a proposal passes through. `waiting` becomes `approved`,
 # `denied` or `expired`; `approved` becomes `attempted` exactly once, then
-# `completed`; `refused` ends a proposal whose authority lapsed before it ran.
+# `completed`; `refused` ends a proposal whose authority lapsed before it ran,
+# also one that its turn withdrew while it waited.
 STATES = ('waiting', 'approved', 'denied', 'expired', 'refused', 'attempted', 'completed')
 VALUE_FIELDS = {'owner', 'run', 'request', 'operation', 'label', 'tool', 'arguments', 'grant',
                 'connector_revision', 'origin'}
@@ -45,6 +46,7 @@ RULE_FIELDS = {'tenant_epoch', 'policy', 'fingerprint', 'remember'}
 # The scope fields an earlier rule may differ in and still be replaced by a new one.
 RULE_REVISION_FIELDS = frozenset({'tenant_epoch', 'policy', 'fingerprint'})
 LIST_LIMIT = 10
+ALERT_PAGE = 200
 
 
 def _json(value):
@@ -80,9 +82,12 @@ def invocation_checked(value):
     card and authorize nothing."""
     if value is None:
         return None
-    if type(value) is not dict or set(value) - {'rule', 'names'} != INVOCATION_FIELDS:
+    if (type(value) is not dict or set(value) - {'rule', 'names', 'unattended'} != INVOCATION_FIELDS
+            or value.get('unattended', True) is not True):
         raise ProviderDenied('Invalid MCP write invocation.')
     checked = {key: _uuid(value[key], key) for key in sorted(INVOCATION_FIELDS)}
+    if 'unattended' in value:
+        checked['unattended'] = True
     if 'names' in value:
         checked['names'] = names_checked(value['names'])
     if 'rule' in value:
@@ -233,6 +238,17 @@ class MCPWriteApprovals:
                 self.records.wake(json.loads(self.records.row(request)['owner']))
             return changed
 
+    def withdraw(self, owner, run, request):
+        """End the wait of a proposal whose turn ended: no card asks for it, nobody can approve it and no alert says
+        that it expired. False when it does not wait: the member decided first, it expired, or it is not of this
+        owner and run."""
+        owner = owner_checked(owner)
+        with self.records.transaction():
+            changed = self.records.withdraw(_json(owner), _uuid(run, 'run'), _uuid(request, 'request'), self.wall())
+            if changed:
+                self.records.wake(owner)
+            return changed
+
     def row(self, request):
         with self.records.transaction(readonly=True):
             return self.records.row(request)
@@ -264,15 +280,41 @@ class MCPWriteApprovals:
                 'effect_outcome': None if outcome is None else {'outcome': outcome['outcome']},
                 # A page aid from the remote server, beside the exact arguments; never sent.
                 'names': invocation.get('names', {}),
-                'marked_read': decision.get('marked_read') is True}
+                'marked_read': decision.get('marked_read') is True,
+                'unattended': invocation.get('unattended') is True}
 
     def listing(self, owner):
         owner = owner_checked(owner)
         now = self.wall()
         with self.records.transaction(readonly=True):
-            rows = self.records.listing(_json(owner),LIST_LIMIT)
+            rows = self.records.listing(_json(owner),LIST_LIMIT,now)
             rules = self.records.rule_rows(_json(owner))
         return {'proposals': [self.display(row, now) for row in rows], 'rules': [self.rule_display(row) for row in rules]}
+
+    def alert_rows(self, tenant, after, open_rows):
+        """The write approval alerts of one company for the notifier: its requests past a cursor that wait for their
+        member, and those of ``open_rows`` that no longer wait. A row names the member, the conversation and, while it
+        waits, the end of the wait, never
+        the connector, the tool or an argument. A request past the cursor that ended is left out, except an
+        unattended one that expired: its member is still told. None starts at the newest row."""
+        now = self.wall()
+        with self.records.transaction(readonly=True):
+            if after is None:
+                return {'latest': self.records.latest_id(tenant), 'rows': []}
+            ended = self.records.alert_ended(tenant, open_rows, now) if open_rows else []
+            scanned = self.records.alert_scan(tenant, after, ALERT_PAGE)
+
+        def shown(row):
+            invocation = json.loads(row['invocation']) if row['invocation'] else {}
+            outcome = ('waiting' if row['state'] == 'waiting' and now < row['expires_at'] else
+                       'expired' if row['state'] in ('waiting', 'expired') and row['decision'] is None else 'decided')
+            return {'id': row['id'], 'subject': json.loads(row['owner'])['subject'], 'outcome': outcome,
+                    'conversation': invocation.get('conversation'),
+                    **({'expires_at': row['expires_at']} if outcome == 'waiting' else {}),
+                    **({'unattended': True} if invocation.get('unattended') is True else {})}
+        fresh = [row for row in map(shown, scanned) if row['id'] not in open_rows and (
+            row['outcome'] == 'waiting' or row['outcome'] == 'expired' and 'unattended' in row)]
+        return {'latest': scanned[-1]['id'] if scanned else after, 'rows': [*map(shown, ended), *fresh]}
 
     @staticmethod
     def rule_display(row):

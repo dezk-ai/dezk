@@ -440,6 +440,12 @@ def _rule_fingerprint(fingerprint, description):
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
+def write_request(dispatch, label, tool, arguments):
+    """The identifier of the proposal of one exact write call in one dispatch."""
+    arguments = json.dumps(arguments, sort_keys=True, separators=(",", ":"))
+    return str(uuid5(NAMESPACE, f"{dispatch}\n{label}\n{tool}\n{arguments}"))
+
+
 class MCPRouteWrites:
     """Propose an MCP write tool call for approval, and answer its state (ADR 0230).
 
@@ -455,15 +461,15 @@ class MCPRouteWrites:
             raise ProviderDenied("MCP route write store unavailable.")
         self.approvals, self.run_context, self.audit_sink = approvals, run_context, audit_sink
 
-    def propose(self, owner, dispatch, grant, write, look_up=None):
+    def propose(self, owner, dispatch, grant, write, look_up=None, unattended=False):
         """The proposal row of this exact call in this dispatch, created waiting when new.
-        ``look_up(rules, arguments)`` finds the card's names once, before a new proposal is inserted."""
+        ``look_up(rules, arguments)`` finds the card's names once, before a new proposal is inserted.
+        ``unattended`` is the host's word that no member started the turn; it is for the alert only."""
         if self.run_context is None:
             raise ProviderDenied("MCP route write run context unavailable.")
         context = self.run_context(dict(owner), dispatch)
         invocation = context["invocation"]
-        arguments = json.dumps(write["arguments"], sort_keys=True, separators=(",", ":"))
-        request = str(uuid5(NAMESPACE, f"{dispatch}\n{write['label']}\n{write['tool']}\n{arguments}"))
+        request = write_request(dispatch, write["label"], write["tool"], write["arguments"])
         value = {"owner": dict(owner), "run": dispatch, "request": request,
                  "operation": f"{write['label']}.{write['tool']}", "label": write["label"], "tool": write["tool"],
                  "arguments": dict(write["arguments"]), "grant": dict(grant) if grant is not None else None,
@@ -477,7 +483,8 @@ class MCPRouteWrites:
         names = (look_up(write["names"], write["arguments"])
                  if look_up is not None and write.get("names") and self.approvals.row(request) is None else None)
         row = self.approvals.propose(value, {**{key: invocation[key] for key in ("conversation", "message", "bot_version")},
-                                             **rule, **({"names": names} if names else {})})
+                                             **rule, **({"names": names} if names else {}),
+                                             **({"unattended": True} if unattended else {})})
         stored = json.loads(row["value"])
         if row["state"] in ("waiting", "approved") and (stored["connector_revision"] != write["revision"]
                                                          or stored["origin"] != write["origin"]):

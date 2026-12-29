@@ -778,6 +778,18 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
                     tools=[own.declaration(), delegate_task_declaration(jobs, default)]), deliver=own.deliver)
                 self.assertEqual(done['outcome'], 'completed')
                 self.assertEqual('# Long work' in transport.calls[0][0]['context']['instructions'], default)
+                # A Write tool call of a turn that no member started says so, for the alert of its approval.
+                asked = []
+                broker.host_mcp_labels = frozenset({'docs'})
+                broker.host_mcp_call = lambda _grant, tool, _arguments, asked=asked, **options: asked.append(
+                    (tool['tool'], options.get('unattended')))
+                broker.native_mcp_tools = {f'mcp__docs__{name}': {
+                    'label': 'docs', 'tool': name, 'read': name == 'search', 'host_name': f'connector.docs.{name}',
+                    'declaration': own.declaration(f'mcp__docs__{name}')} for name in ('search', 'create')}
+                broker._host_mcp_tools('trusted')
+                for name in broker.native_mcp_tools:
+                    broker.host_tools[name]['execute'](own.grant, {}, {'arguments': {}})
+                self.assertEqual(asked, [('search', None), ('create', None if 'member_turn' in context else True)])
         self.assertEqual([item['round'] for item in del_broker.round_timings], [1])
         self.assertEqual(del_broker._delegations[(d_call, 1)],
                          {'refused': True, 'refusal_reason': 'task-out-of-range'})

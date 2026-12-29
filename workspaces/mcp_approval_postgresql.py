@@ -23,8 +23,10 @@ class PostgreSQLMCPRecords(MCPQueries):
 
     def wake(self, owner):
         # Delivered at commit; an open page then reads its approvals once.
+        from .alert_changes import CHANGES
         from .stream_wake import account_key
         self._records.notify([account_key(owner['tenant'], owner['subject'], 'approvals')])
+        CHANGES.mark(owner['tenant'])  # The alert notifier reads only marked tenants.
 
     def _execute(self, query, values=()):
         return self._records._execute(query,values)

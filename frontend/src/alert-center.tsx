@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {authorizeChatToken, getSharedChatToken, rejectSharedChatToken} from './chat-token';
 import {post, type ClientError} from './client';
+import {roomOpen} from './chat/types';
 import {markdown} from './markdown';
 import {formatRoute, parseRoute} from './route';
 import {Slot, useSlot} from './slots';
@@ -31,7 +32,11 @@ const FALLBACK: Record<string,string> = {
   'turn-paused':'A scheduled run paused at its limits. Open the conversation to continue it.',
   'routine-paused':'A routine that posts to a room is paused until you approve it again.',
   'routine-ended':'A routine ended because its room was deleted.',
+  'write-approval':'An agent is waiting for your approval.',
+  'write-approval-expired':'A request expired before you approved it. Nothing was sent.',
   'admin-routine':'An Admin assistant routine finished.', 'sign-in-policy':'The sign-in rule of your company changed.'};
+// A write approval's alert opens the chat, where its card is.
+const CHAT_LINK: Record<string,string> = {'write-approval':'Review request', 'write-approval-expired':'Open chat'};
 // An assistant routine's alert links to its results in that assistant.
 const ROUTINE_ASSISTANT: Record<string,string> = {'admin-routine':'admin'};
 /** What an extension's kind may do in the history list: read the chat edge, mark its alert read, and show a problem. */
@@ -191,15 +196,21 @@ export const AlertCenter = memo(function AlertCenter({csrf, open = true, onUnrea
     if (generation !== historyGeneration.current) return;
     const resolved = new Set(alertKinds().flatMap(entry => entry.withdrawn?.(next) ?? []).filter(id=>UUID.test(id)));
     if (seen.current) {
-      const fresh = next.events.filter(item=>!seen.current!.has(item.event) && !item.read);
+      // The open chat shows its own waiting card, so it needs no popup.
+      const shown = roomOpen() ? null : parseRoute(location.hash).conversation;
+      const fresh = next.events.filter(item=>!seen.current!.has(item.event) && !item.read
+        && !(item.kind === 'write-approval' && item.conversation === shown));
       if (fresh.length && popups) setPopup(fresh[fresh.length-1]);
     }
     seen.current = new Set([...(seen.current || []),...next.events.map(item=>item.event)]);
+    // An alert that the page would hold and does not hold has ended.
+    const oldest = next.before === null ? 0 : next.events[next.events.length-1]?.created ?? Infinity;
+    const ended = (item:Event) => resolved.has(item.event)
+      || item.created > oldest && !next.events.some(first=>first.event===item.event);
     setEvents(previous=>next.before === null ? next.events : [...next.events,...previous.filter(item=>
-      !deleted.current.has(item.event) && !resolved.has(item.event)
+      !deleted.current.has(item.event) && !ended(item)
       && !next.events.some(first=>first.event===item.event))]);
-    setPopup(current=>current && (resolved.has(current.event) ||
-      (next.before === null && !next.events.some(item=>item.event===current.event))) ? null : current);
+    setPopup(current=>current && ended(current) ? null : current);
     if (!loadedOlder.current || next.before === null) setOlder(next.before);
     if (next.before === null) loadedOlder.current = false;
     setUnread(next.unread);
@@ -319,6 +330,9 @@ export const AlertCenter = memo(function AlertCenter({csrf, open = true, onUnrea
         // The app switches the drawer itself and keeps the conversation in the link (GUI sweep).
         if (onOpenConnections) onOpenConnections();
         else location.hash = formatRoute({...parseRoute(location.hash), drawer: 'connectors'}); }}>Open Connections</button>}
+    {CHAT_LINK[item.kind] && item.conversation && UUID.test(item.conversation) &&
+      <a href={'/#conversation=' + item.conversation}
+        onClick={()=>{ if (!item.read) void markRead(item.event); setPopup(null); }}>{CHAT_LINK[item.kind]}</a>}
     {!item.read&&<button type="button" className="secondary small" onClick={()=>void markRead(item.event)}>Mark read</button>}
     <button type="button" className="secondary small" onClick={()=>void deleteAlert(item)}>Delete</button></div>;
   const shown = events.filter(item => (severityFilter === 'all' || item.severity === severityFilter)

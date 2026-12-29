@@ -17,6 +17,7 @@ from uuid import uuid4
 from unittest.mock import patch
 
 from . import node_bot_runtime
+from .alert_changes import CHANGES
 from .connector_endpoint_registry import MCPEndpoints
 from .connector_host import current_write_run
 from .firecracker import ProviderDenied
@@ -82,12 +83,13 @@ class MCPWriteApprovalContract:
             self.invocation = {key: str(uuid4()) for key in ('conversation', 'message', 'bot_version')}
         return self._request
 
-    def propose(self, request=None, **overrides):
+    def propose(self, request=None, *, unattended=None, **overrides):
         """The proposal the route proxy records for one write tool call (`MCPRouteWrites`)."""
         value = {'owner': self.owner, 'run': self.dispatch, 'request': request or self.request_id,
                  'operation': 'docs.read_page', 'label': 'docs', 'tool': 'read_page', 'arguments': {'id': 'p1'},
                  'grant': None, 'connector_revision': 1, 'origin': self.fake.base, **overrides}
-        return self.approvals.propose(value, self.invocation)
+        return self.approvals.propose(value, {**self.invocation,
+                                              **({} if unattended is None else {'unattended': unattended})})
 
     def tool_calls(self):
         return [message for _, _, message in self.state.requests
@@ -106,8 +108,8 @@ class MCPWriteApprovalContract:
         self.assertEqual(self.propose()['state'], 'waiting')
         self.assertEqual(self.tool_calls(), [])
         card = self.listing()['proposals'][0]
-        self.assertEqual((card['kind'], card['state'], card['can_remember'], card['run'], card['conversation']),
-                         ('mcp', 'waiting', False, self.dispatch, self.invocation['conversation']))
+        self.assertEqual((card['kind'], card['state'], card['can_remember'], card['run'], card['conversation'], card['unattended']),
+                         ('mcp', 'waiting', False, self.dispatch, self.invocation['conversation'], False))
         self.assertEqual(card['payload'], {'operation': 'docs.read_page', 'connector': 'docs', 'tool': 'read_page',
                                            'arguments': {'id': 'p1'}})
         self.assertEqual(card['destination'], {'connector': 'docs', 'origin': self.fake.base, 'revision': 1})
@@ -121,6 +123,24 @@ class MCPWriteApprovalContract:
                 self.service.handle({'action': action, 'owner': self.owner, 'dispatch': self.dispatch,
                                      'operation': 'docs.read_page', 'arguments': {'id': 'p1'}, 'grant': None}, 100)
         self.assertEqual(self.tool_calls(), [])
+        # The worker's call says when no member watches the turn; the proxy workers get that mark, or none.
+        ran = []
+        self.service.host_calls = SimpleNamespace(run=lambda *_call, **options: ran.append(options) or ('ok', False, (None, 'r')))
+        call = {'action': 'mcp.call', 'owner': self.owner, 'dispatch': self.dispatch, 'label': 'docs',
+                'tool': 'read_page', 'arguments': {}}
+        self.service.handle(call, 100)
+        self.service.handle({**call, 'unattended': True}, 100)
+        self.assertEqual(ran, [{'unattended': False}, {'unattended': True}])
+        with self.assertRaisesRegex(ProviderDenied, 'Invalid connector host call'):
+            self.service.handle({**call, 'unattended': False}, 100)
+        # More than LIST_LIMIT proposals: the oldest unexpired waiting one stays listed beside recent decided ones.
+        oldest = self.propose(request=str(uuid4()))
+        newer = [self.propose(request=str(uuid4())) for _ in range(11)]
+        for row in newer:
+            self.approvals.withdraw(self.owner, self.dispatch, row['request'])
+        listed = self.listing()['proposals']
+        self.assertIn(oldest['nonce'], [item['nonce'] for item in listed])
+        self.assertEqual(len([item for item in listed if item['state'] != 'waiting']), 10)
 
     def test_an_approved_write_is_decided_once(self):
         self.propose()
@@ -239,7 +259,25 @@ class MCPWriteApprovalContract:
         self.assertEqual((broken['state'], json.loads(broken['outcome'])['code']), ('refused', 'audit-unavailable'))
 
     def test_an_expired_write_or_one_of_an_ended_turn_never_runs_and_cannot_be_approved_late(self):
+        tenant, before = self.owner['tenant'], self.approvals.alert_rows(self.owner['tenant'], None, [])
+        self.assertNotIn(tenant, CHANGES.since(None)['tenants'])
         nonce = self.propose()['nonce']
+        self.assertIn(tenant, CHANGES.since(None)['tenants'])
+        # The alert notifier learns of each waiting request once, with no connector, tool or argument.
+        first = self.approvals.row(self.request_id)['id']
+        waiting = lambda row, **fields: {'id': row, 'subject': self.owner['subject'], 'outcome': 'waiting',
+                                         'conversation': self.invocation['conversation'],
+                                         'expires_at': self.clock.now + APPROVAL_SECONDS, **fields}
+        self.assertEqual(before['rows'], [])
+        self.assertEqual(self.approvals.alert_rows(tenant, before['latest'], []), {'latest': first, 'rows': [waiting(first)]})
+        self.assertEqual(self.approvals.alert_rows(tenant, first, [first]), {'latest': first, 'rows': []})
+        self.assertEqual(self.approvals.alert_rows(str(uuid4()), 0, [first]), {'latest': 0, 'rows': []})
+        with self.assertRaisesRegex(ProviderDenied, 'Invalid MCP write invocation'):
+            self.propose(request=str(uuid4()), unattended=False)
+        unwatched = self.propose(request=str(uuid4()), unattended=True)['id']
+        self.assertTrue(next(item for item in self.listing()['proposals'] if item['unattended']))
+        self.assertEqual(self.approvals.alert_rows(tenant, first, [first]),
+                         {'latest': unwatched, 'rows': [waiting(unwatched, unattended=True)]})
         # Once the node dispatch retires the turn's run, a late decision is refused.
         retired = set()
 
@@ -262,8 +300,43 @@ class MCPWriteApprovalContract:
         self.assertEqual((self.approvals.row(self.request_id)['state'], self.tool_calls(), self.audit.records),
                          ('waiting', [], []))
         self.assertEqual(self.decide(True, nonce=running['nonce'])['state'], 'approved')
+        # A decided request ends its alert, and a request that was decided first raises none.
+        self.assertEqual(self.approvals.alert_rows(tenant, unwatched, [first, running['id']]), {
+            'latest': running['id'], 'rows': [{'id': running['id'], 'subject': self.owner['subject'], 'outcome': 'decided',
+                                               'conversation': self.invocation['conversation']}]})
         self.approvals.run_current = None
+        # The end of the turn that waits withdraws its request: the card and the alert end, and nobody can approve it.
+        # Only the worker can ask, and only for the exact call of its own owner and dispatch.
+        from .connector_proxy_mcp import write_request
+        call = {'action': 'mcp.withdraw', 'owner': self.owner, 'dispatch': self.dispatch, 'label': 'docs',
+                'tool': 'read_page', 'arguments': {'id': 'p1'}}
+        stopped = self.propose(request=write_request(self.dispatch, 'docs', 'read_page', {'id': 'p1'}), unattended=True)
+        for other in ({'owner': {**self.owner, 'subject': str(uuid4())}}, {'dispatch': str(uuid4())}, {'tool': 'search'},
+                      {'arguments': {'id': 'p2'}}):
+            self.assertEqual(self.service.handle({**call, **other}, 100), {'withdrawn': False})
+        for bad, uid in ((call, 200), ({**call, 'request': stopped['request']}, 100), ({**call, 'arguments': None}, 100)):
+            with self.assertRaises(ProviderDenied):
+                self.service.handle(bad, uid)
+        self.assertEqual(self.approvals.row(stopped['request'])['state'], 'waiting')
+        self.assertEqual([self.service.handle(call, 100) for _ in range(2)], [{'withdrawn': True}, {'withdrawn': False}])
+        self.assertEqual([(row['id'], row['outcome']) for row in self.approvals.alert_rows(
+            tenant, stopped['id'], [stopped['id']])['rows']], [(stopped['id'], 'decided')])
+        with self.assertRaisesRegex(ProviderDenied, 'changed or decided'):
+            self.decide(True, nonce=stopped['nonce'])
+        self.assertEqual((self.propose(request=stopped['request'])['state'],
+                          self.approvals.transition(stopped['request'], 'approved', 'attempted')), ('refused', False))
+        # A decided request stays decided.
+        self.assertFalse(self.approvals.withdraw(self.owner, running['run'], running['request']))
+        self.assertEqual(self.approvals.row(running['request'])['state'], 'approved')
         self.clock.now += APPROVAL_SECONDS
+        # So does one that expired: its member is still told.
+        self.assertFalse(self.approvals.withdraw(self.owner, self.dispatch, self.approvals.row_by_nonce(
+            next(card['nonce'] for card in self.listing()['proposals'] if card['state'] == 'expired'))['request']))
+        ended = lambda after, rows: [(row['id'], row['outcome'], row.get('unattended'))
+                                     for row in self.approvals.alert_rows(tenant, after, rows)['rows']]
+        self.assertEqual(ended(running['id'], [first, unwatched]), [(first, 'expired', None), (unwatched, 'expired', True)])
+        # A reader that was down learns of an unattended request that expired, and of no other ended one.
+        self.assertEqual(ended(0, []), [(unwatched, 'expired', True)])
         self.assertEqual(next(card['state'] for card in self.listing()['proposals'] if card['nonce'] == nonce), 'expired')
         with self.assertRaisesRegex(ProviderDenied, 'changed or decided'):
             self.decide(True, nonce=nonce)

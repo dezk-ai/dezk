@@ -428,6 +428,8 @@ class ModelBroker(
     runner_notes = False
     native_mcp_tools = MappingProxyType({})
     host_mcp_call = None
+    # No member's own message started this turn: a routine, a background job, a goal or a report of jobs.
+    _unattended_turn = False
     host_mcp_labels = frozenset()
     # ADR 0230 slice 6: the company's search provider and Hermes's web tools for it; none by default.
     native_web_tools = MappingProxyType({})

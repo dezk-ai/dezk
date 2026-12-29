@@ -260,7 +260,7 @@ function Conversation({state: live, options, approvals, offline, onCommitted}: {
 
 function ChatShell({state, options, onCommitted}: {state: State; options: Options; onCommitted?: () => void}) {
   const offline = useServiceUnavailable();
-  const approvals = useApprovals(state.conversation, state.botNames, offline);
+  const approvals = useApprovals(state.conversation, state.botNames, offline, state.botName);
   if (state.loading) return null;
   return <Conversation key={state.conversation} state={state} options={options} approvals={approvals} offline={offline} onCommitted={onCommitted}/>;
 }
@@ -291,6 +291,7 @@ export function mount(container: HTMLElement, options: Options) {
       const switching = !fromCache && (isLoading || lastConversation !== conversation);
       isLoading = false;
       lastConversation = conversation;
+      container.dataset.hasTurns = turns.length > 0 ? 'true' : 'false';
       const commit = () => draw({conversation, turns, hasOlder, botNames, botName}, clearLoading);
       if (switching) flushSync(commit); else commit();
       // ADR 0178: the panes beside the chat follow the same turns.
@@ -305,12 +306,13 @@ export function mount(container: HTMLElement, options: Options) {
       isLoading = true;
       lastConversation = '';
       container.dataset.loading = 'true';
+      delete container.dataset.hasTurns;
       clearLocalNotices();
       // Keep ChatShell mounted across cold agent switches so useApprovals stays alive
       // without restarting /approvals polling on every switch.
       draw({conversation: '', turns: [], hasOlder: false, botNames: lastBotNames, botName: null, loading: true});
       publishTurns('', []);
     },
-    clear() { isLoading = false; lastConversation = ''; lastBotNames = {}; delete container.dataset.loading; clearLocalNotices(); root.render(null); publishTurns('', []); },
+    clear() { isLoading = false; lastConversation = ''; lastBotNames = {}; delete container.dataset.loading; delete container.dataset.hasTurns; clearLocalNotices(); root.render(null); publishTurns('', []); },
   };
 }

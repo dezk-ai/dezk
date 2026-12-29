@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
@@ -98,6 +99,22 @@ class CurrentPostgreSQLMCPTests(ConnectorRecordsFixture, SharedProviderContract,
             finally:approvals.close()
         with ThreadPoolExecutor(max_workers=2) as pool:answers=list(pool.map(transition,range(2)))
         self.assertEqual(sorted(answers),[False,True])
+        # An approval that races the end of its turn: one of them wins, and a withdrawn write is never sent.
+        for _ in range(4):
+            row,barrier=self.propose(request=str(uuid4())),threading.Barrier(2)
+            def race(end,row=row,barrier=barrier):
+                approvals=self.open_approvals()
+                try:
+                    barrier.wait(5)
+                    try:
+                        if end:return approvals.withdraw(self.owner,self.dispatch,row['request'])
+                        return approvals.decide(self.owner,row['nonce'],row['revision'],True)['state']=='approved'
+                    except ProviderDenied:return False
+                finally:approvals.close()
+            with ThreadPoolExecutor(max_workers=2) as pool:ended,approved=pool.map(race,(True,False))
+            self.assertEqual(ended+approved,1)
+            self.assertEqual(self.approvals.row(row['request'])['state'],'refused' if ended else 'approved')
+            self.assertEqual(self.approvals.transition(row['request'],'approved','attempted'),approved)
         self.assertEqual(self.tool_calls(),[])
 
     def test_runtime_cannot_change_exact_proposal_evidence_or_delete_it(self):

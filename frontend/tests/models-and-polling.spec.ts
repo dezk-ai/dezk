@@ -37,7 +37,7 @@ test('a confirmed server outage shows a page-wide warning and clears after recov
     state: 'waiting', expires_at: Date.now() / 1000 + 60, can_remember: false,
     payload: {connector: 'GitHub', tool: 'create_issue', arguments: {title: 'Example'}}, destination: {connector: 'GitHub', origin: 'https://mcp.example.test'},
   }], rules: []}}));
-  const approve = page.getByRole('button', {name: 'Approve', exact: true});
+  const approve = page.getByRole('button', {name: 'Allow once', exact: true});
   await expect(approve).toBeDisabled();
   const geometry = await page.evaluate(() => ({
     bannerBottom: document.getElementById('service-disconnected')!.getBoundingClientRect().bottom,

@@ -84,11 +84,11 @@ def _failed(proxy, label, step, status):
     return _refused(proxy, step, status)
 
 
-def _post(proxy, label, session, message, revision=None):
+def _post(proxy, label, session, message, revision=None, unattended=False):
     headers = (("content-type", "application/json"), ("accept", "application/json, text/event-stream"),
                *((("mcp-protocol-version", revision),) if revision else ()),
                *((("mcp-session-id", session),) if session else ()))
-    return proxy.handle(ProxyRequest("POST", f"/mcp/{label}", headers, json.dumps(message).encode()))
+    return proxy.handle(ProxyRequest("POST", f"/mcp/{label}", headers, json.dumps(message).encode(), unattended))
 
 
 def bounded(text):
@@ -236,7 +236,7 @@ def _usable_opened(opened):
             and isinstance(opened[1], str) and bool(opened[1]))
 
 
-def call_tool(proxy, label, tool, arguments, opened=None):
+def call_tool(proxy, label, tool, arguments, opened=None, unattended=False):
     """Call one tool and return its result text, whether a write still waits for the member,
     and the session, which a repeat of a waiting call reuses. A refusal raises; the server's own
     HTTP 429 or 5xx is a result."""
@@ -249,7 +249,7 @@ def call_tool(proxy, label, tool, arguments, opened=None):
             session, revision = _open(proxy, label)
             current = (session, revision)
         reply = _post(proxy, label, session, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                                              "params": {"name": tool, "arguments": arguments}}, revision)
+                                              "params": {"name": tool, "arguments": arguments}}, revision, unattended)
         if (reused and session is not None and reply.status == 404
                 and not getattr(proxy, "refusal", None) and not getattr(proxy, "detail", None)):
             _body(reply)
@@ -257,7 +257,7 @@ def call_tool(proxy, label, tool, arguments, opened=None):
             session, revision = _open(proxy, label)
             current = (session, revision)
             reply = _post(proxy, label, session, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                                                  "params": {"name": tool, "arguments": arguments}}, revision)
+                                                  "params": {"name": tool, "arguments": arguments}}, revision, unattended)
         if reply.status != 200:
             _body(reply)
             raise _failed(proxy, label, "call", reply.status)
@@ -301,8 +301,8 @@ class HostCalls:
         self.accepted = None
         self._slots = threading.BoundedSemaphore(max_concurrent) if max_concurrent is not None else None
 
-    def run(self, owner, dispatch, label, tool, arguments, opened=None):
-        return self.submit(owner, dispatch, lambda proxy: call_tool(proxy, label, tool, arguments, opened))
+    def run(self, owner, dispatch, label, tool, arguments, opened=None, unattended=False):
+        return self.submit(owner, dispatch, lambda proxy: call_tool(proxy, label, tool, arguments, opened, unattended))
 
     def submit(self, owner, dispatch, work):
         """Run ``work(proxy)`` on a route proxy worker, with this owner's and dispatch's proxy."""
