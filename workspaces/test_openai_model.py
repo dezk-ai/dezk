@@ -688,11 +688,10 @@ class OpenAIAPIDialectTests(OpenAIHTTPTests):
                          ['message', 'reasoning', 'message', 'function_call', 'function_call_output'])
         self.assertEqual(replay[1], {'type': 'reasoning', 'encrypted_content': 'SEALED', 'summary': []})
         self.assertEqual((replay[3]['call_id'], replay[4]['call_id']), (call['call_id'], call['call_id']))
-        # The rounds of one conversation name one prompt cache by a digest; without a conversation none is named.
+        # The rounds of one member name one prompt cache by a digest; without a member none is named.
         self.assertNotIn('prompt_cache_key', self.seen[-1][2])
         named = []
-        for scope in (('tenant', 'member', 'talk-1'), ('tenant', 'member', 'talk-1'),
-                      ('tenant', 'member', 'talk-2'), ('tenant', 'other', 'talk-1')):
+        for scope in (('tenant', 'member'), ('tenant', 'member'), ('other', 'member'), ('tenant', 'other')):
             self.transport.cache_scope = scope
             await self.events()
             named.append(self.seen[-1][2]['prompt_cache_key'])
@@ -706,7 +705,7 @@ class OpenAIAPIDialectTests(OpenAIHTTPTests):
         plain_payload, _, _ = xai_prof.request({'instructions': 'Be brief.', 'tools': [],
                                                 'messages': [{'role': 'user', 'content': 'What is trending on X?'}]})
         xai_transport = OpenAITransport(xai_ep, xai_prof)
-        xai_transport.cache_scope = ('tenant', 'member', 'talk-1')
+        xai_transport.cache_scope = ('tenant', 'member')
         xai_wire = xai_transport._wire(plain_payload)
         self.assertNotIn('prompt_cache_key', xai_wire)  # Another server can refuse a field that it does not know.
         self.assertEqual((xai_transport._path(plain_payload), xai_wire['tools'], xai_wire['tool_choice'],
