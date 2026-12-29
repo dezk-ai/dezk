@@ -630,18 +630,31 @@ test('background jobs show running progress, stop confirmation, and pause pollin
   await list.getByRole('button', {name: 'Show', exact: true}).click();
   await expect(row).toBeFocused();
   await expect(list.getByRole('button', {name: /^Stop background job:/})).toBeVisible();
-  // An answer that comes too late says so. An answer that the work takes goes to the turn that asked, and the card goes.
+  // An answer that comes too late says so. Drafts survive unmounting and clear on submit.
   await show(false);
   ctx.setTakesAnswer(false);
   await row.getByText('October').click();
   await row.getByRole('button', {name: 'Send answer'}).click();
   await expect(row.getByRole('alert')).toHaveText('This work no longer waits for your answer.');
+  ctx.setCurrent(a);
+  await page.evaluate(id => { location.hash = 'conversation=' + id; }, a);
+  await expect(row).toHaveCount(0);
+  ctx.setCurrent(b);
+  await page.evaluate(id => { location.hash = 'conversation=' + id; }, b);
+  await expect(row.getByRole('radio', {name: 'October'})).toBeChecked();
   ctx.setTakesAnswer(true); ctx.setJobs([{...job, id: 'job-d', task: 'New job', created: job.created - 7200, paused: 7200}]);
   await row.getByRole('button', {name: 'Send answer'}).click();
   await expect(page.locator('.clarify-card')).toHaveCount(0);
   await expect(list.locator('.routine-when')).toHaveText(/^Running · \d+ min \d+ s of 30 min$/);
   const sent = {conversation: b, turn: question.turn, question: 1, text: 'October'};
   expect(ctx.answers.splice(0)).toEqual([sent, sent]);
+  // Re-showing the same question key after submit starts with no saved draft.
+  ctx.setJobs([waiting]); ctx.change();
+  await expect(async () => {
+    await page.clock.fastForward(30000);
+    await expect(row.getByRole('radio', {name: 'October'})).toBeVisible({timeout: 250});
+  }).toPass({timeout: 5000});
+  await expect(row.getByRole('radio', {name: 'October'})).not.toBeChecked();
   // A routine's turn asks in its own answer. Without a default for each question the work ends.
   ctx.setJobs([]);
   ctx.setTurn({state: 'queued', outcome: 'incomplete', answer: '', waiting: 'answer', waits_until: until,
@@ -653,12 +666,21 @@ test('background jobs show running progress, stop confirmation, and pause pollin
     await expect(reply.locator('.chat-turn-status')).toHaveText(`Waiting for your answer until ${at}.`, {timeout: 250});
   }).toPass({timeout: 5000});
   await expect(reply).toContainText('If you do not answer, this work ends.');
-  ctx.setTurn({state: 'queued', outcome: 'incomplete', answer: '', waiting: 'computer'});
   await reply.getByRole('textbox', {name: 'Which client?'}).fill('The bank');
+  ctx.setCurrent(a);
+  await page.evaluate(id => { location.hash = 'conversation=' + id; }, a);
+  await expect(page.locator('.clarify-card')).toHaveCount(0);
+  ctx.setCurrent(b);
+  await page.evaluate(id => { location.hash = 'conversation=' + id; }, b);
+  await expect(reply.getByRole('textbox', {name: 'Which client?'})).toHaveValue('The bank');
+  ctx.setTurn({state: 'queued', outcome: 'incomplete', answer: '', waiting: 'computer'});
   await reply.getByRole('button', {name: 'Send answer'}).click();
   await expect(reply.locator('.chat-turn-status')).toHaveText('Waiting for the computer.');
   await expect(page.locator('.clarify-card')).toHaveCount(0);
   expect(ctx.answers).toEqual([{...sent, question: 0, text: 'The bank'}]);
+  // Sign-out clears any in-memory question state and drafts.
+  await page.evaluate(() => window.dispatchEvent(new Event('platform-signed-out')));
+  await expect(page.locator('.clarify-card')).toHaveCount(0);
 });
 
 test('proposed goals require approval, check budget warnings, and resume or clear', async ({page}) => {
