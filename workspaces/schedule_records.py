@@ -152,9 +152,9 @@ class ScheduleOperation(Enum):
         "UPDATE event_subscriptions SET authority_digest=%s WHERE authority=%s AND state='active'")
     EVENT_TRIGGERS_OF_SELECT = (
         'SELECT s.*,l.received AS last_received,l.state AS last_state,l.joined AS last_joined,'
-        'l.job_state AS last_job_state,l.outcome AS last_outcome,l.job_turn AS last_job_turn '
+        'l.job_state AS last_job_state,l.outcome AS last_outcome '
         'FROM event_subscriptions s LEFT JOIN LATERAL ('
-        'SELECT d.received,d.state,d.joined,j.state AS job_state,j.outcome,j.job_turn '
+        'SELECT d.received,d.state,d.joined,j.state AS job_state,j.outcome '
         'FROM event_deliveries d LEFT JOIN agent_jobs j ON j.tenant=d.tenant AND j.id=d.job '
         "WHERE d.tenant=s.tenant AND d.subscription=s.id AND d.state<>'joined' "
         'ORDER BY d.received DESC, d.delivery LIMIT 1) l ON true '

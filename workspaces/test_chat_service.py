@@ -483,6 +483,25 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual((await hook(gzip.compress(body), headers={**signed, 'Content-Encoding': 'gzip'}))[0], 415)
         self.assertEqual((await self.client.get(f'/chat/hooks/{trigger}')).status, 405)
         self.assertEqual(seen, [])
+        # Slow clients reading their bodies do not hold the 8 shared slots.
+        answer = {'status': 'accepted'}
+        gate = asyncio.Event()
+
+        async def slow_body():
+            await gate.wait()
+            yield body
+
+        slow_tasks = [asyncio.create_task(self.client.post(f'/chat/hooks/{trigger}', data=slow_body(), headers=signed))
+                      for _ in range(8)]
+        await asyncio.sleep(0.05)
+        try:
+            self.assertEqual((await hook())[0], 202)
+        finally:
+            gate.set()
+            slow_responses = await asyncio.gather(*slow_tasks)
+        self.assertEqual([response.status for response in slow_responses], [202] * 8)
+        for response in slow_responses:
+            response.close()
         # One address has a bounded rate.
         answer = {'status': 'accepted'}
         self.assertIn(429, [(await hook())[0] for _ in range(62)])

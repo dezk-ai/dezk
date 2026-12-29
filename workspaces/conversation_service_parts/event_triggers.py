@@ -5,7 +5,7 @@ import binascii
 import json
 import logging
 
-from ..event_triggers import (APPROVAL_SECONDS, BODY_LIMIT, BURST_SECONDS, EVENT_LIMIT, MISSED_SECONDS, QUIET_SECONDS,
+from ..event_triggers import (APPROVAL_SECONDS, BODY_LIMIT, BURST_SECONDS, MISSED_SECONDS, QUIET_SECONDS,
                               delivery_key, event_type, new_secret, signature_valid, trigger_checked)
 from ..job_reports import JOB_LIMITS
 from . import _cs
@@ -50,7 +50,7 @@ class EventTriggerMixin:
                 return {'status': 'invalid'}  # Only the holder of the secret learns this.
             wanted = not trigger['types'] or event_type(body) in trigger['types']
             status = store.event_receive(row, delivery_key(request['delivery']),
-                                         cs.fitted(text, EVENT_LIMIT) if wanted else None, now=now)
+                                         text if wanted else None, now=now, delivery_id=request['delivery'])
         finally:
             if store is not None:
                 store.close()
