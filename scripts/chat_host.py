@@ -366,9 +366,9 @@ class ChatHost:
         logging.getLogger(__name__).info('Agent turn left for the next start: slot=%s', claim['slot'])
         return True
 
-    def end_live_run(self, slot, message, context, until):
+    def end_live_run(self, slot, message, context, until, *, kind='provider'):
         """ADR 0316 amendment of 2026-12-28: finish a paused attempt's live run entry in the content service
-        so Activity does not show it as lost during or after its next attempt, and mark the turn as waiting."""
+        so Activity does not show it as lost during or after its next attempt, and mark provider waits."""
         target = self.targets.get('content')
         if target is None or not isinstance(context, dict):
             return
@@ -377,6 +377,8 @@ class ChatHost:
             return
         request = {'action': 'run.paused', 'owner': self.owner.fields(), 'conversation': conversation,
                    'run': slot, 'message': message, 'session_digest': digest, 'until': until}
+        if kind != 'provider':
+            request['kind'] = kind
         try:
             rpc(target['socket'], request, expected_uid=target['uid'])
         except (ProviderDenied, OSError, KeyError, ValueError) as exc:
@@ -2597,7 +2599,8 @@ class ChatHost:
                     self.__dict__.setdefault('paused_slots', {})[claim['slot']] = (resume, until)
                     self.__dict__.setdefault('paused_contexts', {})[claim['slot']] = (served, context)
                     if until is not None:
-                        self.end_live_run(claim['slot'], served, context, until)
+                        self.end_live_run(claim['slot'], served, context, until,
+                                          kind='answer' if resume == 'member-answer' else 'provider')
                     self.release_wake(turn['id'], lease)
                 elif not kept:
                     detail = from_exception(exc)

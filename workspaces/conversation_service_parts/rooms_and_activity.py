@@ -393,8 +393,12 @@ class RoomAndActivityMixin:
         End its live run entry so Activity does not show it as lost, and mark the turn as waiting to continue."""
         cs = _cs()
         from ..admission_owner import owner_checked
-        if set(request) != {'action', 'owner', 'conversation', 'run', 'message', 'session_digest', 'until'}:
+        required = {'action', 'owner', 'conversation', 'run', 'message', 'session_digest', 'until'}
+        if not required <= set(request) <= required | {'kind'}:
             raise cs.ProviderDenied('Content operation denied.')
+        kind = request.get('kind', 'provider')
+        if kind not in ('provider', 'answer'):
+            raise cs.ProviderDenied('Invalid provider wait.')
         owner_checked(request['owner'])
         for field in ('conversation', 'run', 'message'):
             cs.identifier(request[field])
@@ -412,12 +416,13 @@ class RoomAndActivityMixin:
                 or session_owner['workspace'] != owner['workspace']):
             raise cs.ProviderDenied('Run owner conflicts.')
         self.activity_signal(owner, request['conversation'], request['run'], finished=True)
-        with self.activity_lock:
-            waiting = self.__dict__.setdefault('waiting_turns', {})
-            waiting[request['message']] = (owner['tenant'], owner['subject'], request['conversation'], until)
-            if len(waiting) > 4096:
-                for key in sorted(waiting, key=lambda item: waiting[item][3])[:-2048]:
-                    del waiting[key]
+        if kind == 'provider':
+            with self.activity_lock:
+                waiting = self.__dict__.setdefault('waiting_turns', {})
+                waiting[request['message']] = (owner['tenant'], owner['subject'], request['conversation'], until)
+                if len(waiting) > 4096:
+                    for key in sorted(waiting, key=lambda item: waiting[item][3])[:-2048]:
+                        del waiting[key]
         return {'ok': True}
 
     def run_failed(self, action, request):
