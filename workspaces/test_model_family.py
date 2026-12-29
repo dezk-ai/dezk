@@ -48,7 +48,7 @@ class FamilyResolutionTests(TestCase):
                 ('anthropic-messages', 'claude-sonnet-5-1', 'claude-sonnet'),
                 ('anthropic-messages', 'claude-opus-5', 'neutral'), ('anthropic-messages', 'claude-sonnet-6', 'neutral'),
                 ('anthropic-messages', 'claude-fable-5-2', 'neutral'), ('openai-api', 'gpt-6.3-sol', 'gpt-responses'),
-                ('openai-api', 'gpt-7-sol', 'neutral'), ('openai-chat', 'claude-sonnet-5-6', 'neutral')):
+                ('openai-api', 'gpt-6.3-sol-2026-12-01', 'gpt-responses'), ('openai-api', 'gpt-7-sol', 'neutral'), ('openai-chat', 'claude-sonnet-5-6', 'neutral')):
             with self.subTest(model=model, dialect=dialect):
                 self.assertEqual(resolve(dialect, model).family, family)
         self.assertEqual(resolve('anthropic-messages', 'claude-sonnet-5-6', 'claude-sonnet').family, 'claude-sonnet')

@@ -361,7 +361,7 @@ BEHAVES_LIKE = {
 
 # A provider's model name: its line around one version, such as claude-sonnet-5-6, gpt-6.2-sol or
 # claude-haiku-4-5-20251001. The name of a self-hosted model is the operator's, so it has no line.
-VERSIONED = re.compile(r'((?:claude-[a-z]+|gpt)-)(\d{1,2})(?:[.-](\d{1,2}))?(-[a-z]+)?(?:-\d{8})?')
+VERSIONED = re.compile(r'((?:claude-[a-z]+|gpt)-)(\d{1,2})(?:[.-](\d{1,2}))?(-[a-z]+)?(?:-\d{8}|-\d{4}-\d{2}-\d{2})?')
 
 
 def _line_and_version(model):
@@ -372,7 +372,7 @@ def _line_and_version(model):
 def inherited_family(dialect, model):
     """The family of the closest earlier listed version of the same line and major version, or None."""
     line, version = _line_and_version(model)
-    if line is None:
+    if line is None or dialect not in ('anthropic-messages', 'openai-api'):
         return None
     earlier = [(known, family) for name, family in MEMBERS.get(dialect, {}).items()
                for known_line, known in (_line_and_version(name),)

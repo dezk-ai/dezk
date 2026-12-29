@@ -75,9 +75,13 @@ def behaves_like_choices(record):
 def inherited_label(record):
     """The words for the family that this model takes from an earlier version without a choice, or ""."""
     from workspaces.model_endpoint import endpoint_dialect
-    from workspaces.model_family import BEHAVES_LIKE, inherited_family
+    from workspaces.model_family import BEHAVES_LIKE, MEMBERS, resolve
+    from .model_endpoints import recorded_thinking
     dialect = endpoint_dialect(record.kind, record.base_url)
-    return dict(BEHAVES_LIKE.get(dialect, ())).get(inherited_family(dialect, record.model), '')
+    if dialect is None or record.model in MEMBERS.get(dialect, {}):
+        return ''
+    thinks = record.effort not in ('', 'none') or recorded_thinking(record) == 'required'
+    return dict(BEHAVES_LIKE.get(dialect, ())).get(resolve(dialect, record.model, thinks=thinks).family, '')
 
 
 def model_setup_snapshot(context):
