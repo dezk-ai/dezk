@@ -95,7 +95,7 @@ export function NewChatButton() {
       try { await newChatState.create(); } finally { setNewChatState({creating: false}); }
     }}/>;
 }
-const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCreate: boolean; running?: RunningTurn; runningRun?: string | null}>(({actions, disabled, canCreate, running = null, runningRun = null}, ref) => {
+const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCreate: boolean; running?: RunningTurn; runningRun?: string | null; waiting?: boolean}>(({actions, disabled, canCreate, running = null, runningRun = null, waiting = false}, ref) => {
   const offline = useServiceUnavailable();
   const {value: modelPicker, busy: modelBusy, error: modelError, pick: pickModel, pending: modelPending} = useCurrentModelPicker();
   useEffect(() => { if (modelError) showToast(modelError, {tone: 'error', dedupeKey: 'model-picker'}); }, [modelError]);
@@ -775,9 +775,9 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         {/* While a turn runs, Stop morphs in place of Send. If the user types a follow-up,
             Stop stays beside Send; Enter never stops a turn. */}
         <span className="promptbar-actions">
-          {running && actions.stop && !!text.trim() && <button id="stop-chat" type="button" className="promptbar-action-btn is-stop secondary"
+          {running && actions.stop && !!text.trim() && <button id="stop-chat" type="button" className={'promptbar-action-btn is-stop secondary' + (waiting && running === 'queued' ? ' is-waiting' : '')}
             disabled={offline || stopping || running === 'canceling'}
-            title="Stop the running turn" aria-label={running === 'canceling' || stopping ? 'Stopping…' : 'Stop'}
+            title={waiting && running === 'queued' ? 'Cancel the waiting turn' : 'Stop the running turn'} aria-label={running === 'canceling' || stopping ? 'Stopping…' : 'Stop'}
             onMouseDown={event => event.preventDefault()}
             onClick={() => { void stopTurn(); }}>
             <svg className="action-stop-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -786,11 +786,12 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
           </button>}
           {(() => {
             const isStop = Boolean((running || busy) && actions.stop && !text.trim());
+            const isWaiting = isStop && waiting && running === 'queued';
             const stopDisabled = offline || stopping || running === 'canceling' || (!running && busy);
             const sendTitle = running === 'admitted' ? 'Steer the running turn' : 'Send';
             return <button id={isStop ? 'stop-chat' : 'send-chat'} type={isStop ? 'button' : 'submit'}
-              className={'promptbar-action-btn' + (isStop ? ' is-stop' : canSend ? ' ready' : '')}
-              title={isStop ? 'Stop the running turn' : sendTitle}
+              className={'promptbar-action-btn' + (isStop ? ' is-stop' + (isWaiting ? ' is-waiting' : '') : canSend ? ' ready' : '')}
+              title={isStop ? (isWaiting ? 'Cancel the waiting turn' : 'Stop the running turn') : sendTitle}
               aria-label={isStop ? (running === 'canceling' || stopping ? 'Stopping…' : 'Stop') : 'Send'}
               disabled={isStop ? stopDisabled : !canSend}
               onMouseDown={isStop ? event => event.preventDefault() : undefined}
@@ -813,7 +814,7 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
   const host = document.createElement('div'); host.id = 'chat-composer'; container.replaceWith(host);
   const standaloneNewChat = !document.getElementById('overview') && !document.getElementById('reset-bot-context');
   const root = createRoot(host, CONTENT_FREE_ROOT), ref = createRef<Handle>();
-  let availability: {disabled: boolean; canCreate: boolean; running: RunningTurn; runningRun: string | null} = {disabled: true, canCreate: false, running: null, runningRun: null};
+  let availability: {disabled: boolean; canCreate: boolean; running: RunningTurn; runningRun: string | null; waiting: boolean} = {disabled: true, canCreate: false, running: null, runningRun: null, waiting: false};
   setNewChatState({canCreate: false, creating: false, create: actions.create});
   const render = () => root.render(<>{standaloneNewChat && <NewChatButton/>}<RegionBoundary name="The message box"><Composer ref={ref} actions={actions} {...availability}/></RegionBoundary></>);
   flushSync(render);

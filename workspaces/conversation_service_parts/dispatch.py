@@ -147,6 +147,8 @@ class DispatchMixin:
         **{name: 'room_turns' for name in (
             'room.due', 'room.wake', 'room.ended', 'room.turn', 'room.finished')},
         'run.bot': '_handle_run_bot',
+        'run.paused': 'run_paused',
+        'run.failed': 'run_failed',
     })
 
     _REQUEST_ONLY_CONTENT_HANDLERS = MappingProxyType({

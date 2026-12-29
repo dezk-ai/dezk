@@ -71,7 +71,7 @@ export function resumeTotals({runs, spent_micros, limits, reason}: Goal) {
 }
 
 const BLOCKED: Record<string, string> = {'no-progress': 'Blocked: three runs made no progress',
-  'provider-unavailable': 'Blocked: the model provider refused its runs for a day', 'provider-refused': 'Blocked: the model provider refused its request'};
+  'provider-unavailable': 'Blocked: the AI provider refused its runs for a day', 'provider-refused': 'Blocked: the AI provider refused its request'};
 
 function stateText(goal: Goal) {
   if (goal.state === 'proposed') return 'Waiting for you to start it';
