@@ -40,6 +40,26 @@ class FamilyResolutionTests(TestCase):
         self.assertEqual(resolve('anthropic-messages', 'claude-haiku-5-5', 'claude-thinking').family, 'claude-haiku-5')
         self.assertEqual(admin_efforts('openai-api', 'gpt-7-synthetic', family='gpt-responses'),
                          ('low', 'medium', 'high', 'xhigh'))
+        # ADR 0111 amendment 2026-12-29: a new version takes the family of the closest earlier listed one
+        # of its line and major version; an administrator's choice wins, and no version takes a later one's.
+        for dialect, model, family in (
+                ('anthropic-messages', 'claude-sonnet-5-6', 'claude-thinking'),
+                ('anthropic-messages', 'claude-sonnet-5-6-20261201', 'claude-thinking'),
+                ('anthropic-messages', 'claude-sonnet-5-1', 'claude-sonnet'),
+                ('anthropic-messages', 'claude-opus-5', 'neutral'), ('anthropic-messages', 'claude-sonnet-6', 'neutral'),
+                ('anthropic-messages', 'claude-fable-5-2', 'neutral'), ('openai-api', 'gpt-6.3-sol', 'gpt-responses'),
+                ('openai-api', 'gpt-7-sol', 'neutral'), ('openai-chat', 'claude-sonnet-5-6', 'neutral')):
+            with self.subTest(model=model, dialect=dialect):
+                self.assertEqual(resolve(dialect, model).family, family)
+        self.assertEqual(resolve('anthropic-messages', 'claude-sonnet-5-6', 'claude-sonnet').family, 'claude-sonnet')
+        # Haiku 5.5's settings forbid thinking, so a later Haiku that thinks runs on the neutral ones.
+        self.assertEqual([resolve('anthropic-messages', 'claude-haiku-5-9', thinks=thinks).family
+                          for thinks in (False, True)], ['claude-haiku-5', 'neutral'])
+        self.assertEqual(admin_efforts('anthropic-messages', 'claude-haiku-5-9', 'required', ('low', 'high')), ('low', 'high'))
+        from workspaces.anthropic_model import AnthropicProfileV2, thinking_required
+        self.assertEqual([AnthropicProfileV2(model='claude-haiku-5-9', thinking=thinking).presentation.family
+                          for thinking in ('optional', 'required')], ['claude-haiku-5', 'neutral'])
+        self.assertEqual([thinking_required(model) for model in ('claude-sonnet-5-6', 'claude-sonnet-5')], [True, False])
         for dialect, model_id, rev in (('openai-api', 'gpt-6-luna', 10), ('openai-chat', 'qwen3.8-flash-next', 10)):
             pres = resolve(dialect, model_id)
             self.assertEqual(pres.revision, rev)

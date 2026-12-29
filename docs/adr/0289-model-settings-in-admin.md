@@ -54,7 +54,9 @@ A form without the field keeps the saved setting, as for effort.
 ### 2. Behaves like (done)
 
 An administrator chooses the presentation of a model name that the family table does not list.
-`ModelEndpoint.family` holds a key of `BEHAVES_LIKE` in `workspaces/model_family.py`, or "" for the neutral presentation.
+`ModelEndpoint.family` holds a key of `BEHAVES_LIKE` in `workspaces/model_family.py`, or "" for no choice.
+Without a choice, a new version of a listed model takes the family of the closest earlier version, and any other name gets the neutral presentation (ADR 0111 amendment of 2026-12-29).
+The form then names that earlier version beside Default.
 The choices are the measured families of the dialect that the model's kind and address run with (`endpoint_dialect`).
 A model name that the table lists keeps its measured family: a save drops the choice, and the registry answer refuses one.
 The registry answer carries `family`, and each endpoint profile resolves its presentation with it.

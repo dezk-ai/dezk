@@ -10,7 +10,7 @@ export type ModelRates = {input: number; output: number; cache_read?: number; ca
 export type Endpoint = {id: string; label: string; registration_label?:string; kind: string; kind_label: string; base_url: string; model: string;
   test_ok?:boolean|null; generation?:PromptResult|null; tuning?:{report:TuningReport; tested:string}|null; tuning_state?:TuningState;
   context_tokens: number; max_output_tokens: number; use_key: boolean; enabled: boolean; revision: number;
-  effort?: string; efforts?: string[]; prompt_cache?: boolean; family?: string; families?: [string, string][]; reads_images?: boolean; round_limit?: number; run_seconds?: number; sampling?: Record<string,number>; sampling_offered?: boolean; strict_tool_rules?: boolean; skill_list?: string; compact_at?: number; cache_warmup?: boolean; check_ending?: boolean; x_search?: boolean; x_search_offered?: boolean; correction_limit?: number; rates?: ModelRates | null;
+  effort?: string; efforts?: string[]; prompt_cache?: boolean; family?: string; families?: [string, string][]; family_default?: string; reads_images?: boolean; round_limit?: number; run_seconds?: number; sampling?: Record<string,number>; sampling_offered?: boolean; strict_tool_rules?: boolean; skill_list?: string; compact_at?: number; cache_warmup?: boolean; check_ending?: boolean; x_search?: boolean; x_search_offered?: boolean; correction_limit?: number; rates?: ModelRates | null;
   selectable: boolean; reason: string; selected: boolean; digest: string; test_text: string; tested: string;
   key: null|{id:string;version:number;state:string;named_key?:string;name?:string}; registered: string;
   // An extension may add entries of the endpoint and show them with a model badge (Badge, badgeText).

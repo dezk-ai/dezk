@@ -4,6 +4,31 @@
 - Date: 2026-09-25
 - Decision owners: Product, model and agent, security, and evidence maintainers
 
+## Amendment — 2026-12-29: a new version takes the settings of the closest earlier one
+
+The product owner decided this on 2026-12-29.
+Before this amendment, a model name that the family table did not list ran on the neutral profile until someone qualified it.
+Claude Sonnet 5.6 and Claude Opus 5.6 therefore ran without the settings that version 5.5 has.
+
+A model name that the table does not list now takes the family of the closest earlier listed version.
+The earlier version must be of the same line and the same major version: Claude Sonnet 5.6 takes the family of Claude Sonnet 5.5, and GPT-6.3 Sol takes the family of GPT-6.2 Sol.
+A new major version, a line without an earlier listed version, and a version older than each listed one stay on the neutral profile.
+The host reads the line and the version from the names that Anthropic and OpenAI give their models.
+It does not do this for a self-hosted model, because its operator chooses the name, or for a model on Amazon Bedrock.
+
+These rules win over an inherited family, in this order:
+
+1. The exact name in the family table.
+2. The Behaves like choice of an administrator ([ADR 0289](0289-model-settings-in-admin.md)).
+
+A family can forbid thinking.
+A model that thinks does not inherit such a family, because it would refuse each turn; it runs on the neutral profile.
+The profile version of the round record names the family, so a record shows which settings a turn had.
+
+An inherited family is a starting point and not a qualification.
+A new version still joins the table only after it passes tool-use qualification, and its own entry then replaces what it inherited.
+A family remains an application guard over presentation: it changes no authority, schema, approval or evidence rule.
+
 ## Amendment — 2026-12-28, dezk-ai/dezk#720: the GPT-6 Luna family on the Responses API
 
 The product owner accepted this amendment on 2026-12-29.
@@ -221,9 +246,8 @@ This grouping by product tier is a starting hypothesis, not a finding.
 Model generation may predict tool behavior better than tier, and evaluation may split or merge families.
 
 Family membership is an explicit, versioned host record that lists exact model identifiers.
-The host never assigns a family by matching a model name pattern.
 A new model version joins a family only after it passes tool-use qualification under that family's profile.
-Until then it runs on the neutral profile for its dialect.
+Until then it takes the family of the closest earlier listed version, or runs on the neutral profile for its dialect (amendment of 2026-12-29).
 A model that performs worse under its family profile than under the neutral profile is evidence to split that family.
 Family guidance is host-authored text under version control and belongs to the host-owned instructions of ADR 0024.
 Tenants, guests, and models do not supply or edit family guidance.
@@ -281,7 +305,7 @@ Presentation selection and diagnostic classification are application guards, not
 8. Compare a direct tool and a deferred wrapper that resolve to the same operation and observe identical final host checks.
 9. Reject a foreign or stale owner and observe the same denial regardless of provider or presentation profile.
 10. Inspect operator and public diagnostics after a malformed synthetic stream and observe the fixed stage and code without provider content or secrets.
-11. Select a model identifier absent from every family record and observe the neutral profile for its dialect in the round record.
+11. Select a model identifier absent from every family record and observe the family of the closest earlier listed version in the round record, or the neutral profile for its dialect when there is none.
 12. Add a model identifier to a family record and observe the family profile only on turns admitted after that membership revision.
 13. Define a family, an exact-model override, and a dialect default for the same setting and observe the exact-model value in the resolved profile.
 14. Run the standing suite under a family profile and under the neutral profile for the same model and observe both results bound to their profile revisions.

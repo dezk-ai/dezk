@@ -376,16 +376,16 @@ function Sampling({endpoint,drafted}:{endpoint:Endpoint;drafted?:Record<string,s
   </details>;
 }
 
-// ADR 0289: a model name Dezk has no settings for runs with plain defaults unless it behaves like a known one.
+// ADR 0289: a model name Dezk does not list takes the settings of an earlier version it knows, else plain defaults.
 function BehavesLike({endpoint,drafted}:{endpoint:Endpoint;drafted?:string}) {
   const choices=endpoint.families ?? [];
   const saved=drafted ?? endpoint.family ?? '';
   return <><label htmlFor="model-endpoint-family">Behaves like</label>
     <select id="model-endpoint-family" name="family" defaultValue={choices.some(([key])=>key===saved) ? saved : ''} aria-describedby="model-family-help">
-      <option value="">Default (plain settings)</option>
+      <option value="">{endpoint.family_default ? `Default (same as ${endpoint.family_default})` : 'Default (plain settings)'}</option>
       {choices.map(([key,label])=><option key={key} value={key}>{label}</option>)}
     </select>
-    <p id="model-family-help" className="muted small">Dezk has no settings for this model name. Choose the model it is most like to use that model's tested settings for tools, rounds and instructions. Changing this needs no new test.</p></>;
+    <p id="model-family-help" className="muted small">{endpoint.family_default ? 'Dezk has no settings of its own for this version, so it uses those of the closest earlier one. Choose another model to use its settings instead.' : "Dezk has no settings for this model name. Choose the model it is most like to use that model's tested settings for tools, rounds and instructions."} Changing this needs no new test.</p></>;
 }
 
 function BedrockCredentialFields({fieldName,idPrefix,resetKey}:{fieldName:'api_key'|'new_key';idPrefix:string;resetKey?:string|number}) {
