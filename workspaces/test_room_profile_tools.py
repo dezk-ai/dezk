@@ -92,15 +92,6 @@ class RoomProfileToolsTests(TestCase):
         self.assertFalse(json.loads(ModelBroker.note_call(sharing, 'c', 'memory', {
             'target': 'memory', 'action': 'add', 'content': 'x'}))['success'])
         self.assertEqual(len(saved), 1)
-        # ADR 0316 section 5: a turn that an outside event started reads the saved notes and changes none.
-        event = SimpleNamespace(_room_turn=False, _event_turn=True, _note_tool=None, note_session=notes,
-                                check=lambda channel: {'run': 'r'})
-        for change in ({'action': 'add', 'content': 'x'}, {'operations': [{'action': 'add', 'content': 'x'}]}):
-            self.assertIn('outside event', json.loads(ModelBroker.note_call(
-                event, 'c', 'memory', {'target': 'memory', **change}))['error'])
-        self.assertIn('Prefers short answers.', ModelBroker.note_call(event, 'c', 'workspace_notes', {
-            'action': 'inspect_all'}))
-        self.assertEqual(len(saved), 1)
         # dezk-ai/dezk#363: a member's workspace_notes read lists the entries of the own note and the profile with
         # their dates, oldest first. A routine run or an agent message only proposes a removal.
         dated = {'memory': ('Acme pays late.\n§\nPrefers short answers.', [[86400 * 3, 'c1'], None]),

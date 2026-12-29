@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from 'react';
 import {ConfirmButton} from './confirm';
 import {hasRates, useModelPicker} from './model-pill';
 import {plural} from './text';
-import {answerWait, providerWait, savedStamp} from './time';
+import {providerWait, savedStamp} from './time';
 
 const GOAL_POLL_MS = 15_000;
 const listeners = new Map<string, Set<(goal: Goal | null) => void>>();
@@ -43,9 +43,8 @@ export type Goal = {
   running: boolean;
   /** Seconds since 1970. */
   next_run: number | null;
-  /** The goal, or its run, waits until then: for the model provider, or with `asks` for the member's answer. */
+  /** The goal, or its run, waits for the model provider until then. */
   waits_until?: number | null;
-  asks?: boolean;
   ended: number | null;
   /** The answer of the last run. */
   last: string | null;
@@ -80,7 +79,7 @@ function stateText(goal: Goal) {
   if (goal.state === 'limited') return goal.reason === 'budget' ? 'Stopped: its budget is used' : 'Stopped: all its runs are used';
   if (goal.state === 'blocked') return BLOCKED[goal.reason || ''] || 'Blocked: it needs you';
   if (goal.state === 'paused') return goal.reason === 'canceled-by-member' ? 'Paused: you stopped its run' : 'Paused';
-  if (goal.waits_until && goal.waits_until * 1000 > Date.now()) return (goal.asks ? answerWait : providerWait)(goal.waits_until);
+  if (goal.waits_until && goal.waits_until * 1000 > Date.now()) return providerWait(goal.waits_until);
   if (goal.running) return `Working on run ${goal.runs}`;
   return goal.next_run && goal.next_run * 1000 > Date.now() ? `Next run ${savedStamp(goal.next_run * 1000)}` : 'Starting the next run';
 }
@@ -97,10 +96,10 @@ const labelOf = (goal: Goal) => {
   return first.length > 80 ? first.slice(0, 79) + '…' : first;
 };
 
-/** Whether the open agent's background jobs, and so its goal's runs, use a model with no price; with ``chat``, whether
- * its chat does. False while the page does not know the model. */
-export function useNoPrice(chat = false) {
-  const picker = useModelPicker(), key = (!chat && picker?.job_choice) || picker?.current;
+/** Whether the open agent's background jobs, and so its goal's runs, use a model with no price. False while the page does
+ * not know the model. */
+function useNoPrice() {
+  const picker = useModelPicker(), key = picker?.job_choice || picker?.current;
   const model = picker?.choices.find(choice => choice.key === key);
   return !!model && !hasRates(model.rates);
 }

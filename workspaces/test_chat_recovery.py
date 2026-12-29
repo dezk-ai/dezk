@@ -454,18 +454,13 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         kept_state = dict(self.host.__dict__), dict(self.host.turns)
         refused = DiagnosticDenied('provider-rate-limit')
         refused.provider_wait = {'until': 5.0}
-        # A turn that asked its member a question waits the same way, and says so when the queue takes no other one.
-        asked = DiagnosticDenied('member-answer')
-        asked.provider_wait = {'until': 5.0}
         lost = ProviderDenied('Guest disconnected before the next request.')
         for stopping, failure, until, channel_class, resume, refused_at_reconcile in (
                 (True, lost, None, 'exclusive', None, False), (False, lost, None, 'exclusive', None, False),
                 (False, DiagnosticDenied('run-deadline'), None, 'exclusive', 'run-deadline', False),
                 (False, refused, 1300.0, 'exclusive', 'provider-rate-limit', False),
                 (False, refused, 1300.0, 'exclusive', 'provider-rate-limit', True),
-                (False, refused, None, 'exclusive', None, False), (False, refused, 1300.0, 'coexisting', None, False),
-                (False, asked, 1300.0, 'exclusive', 'member-answer', False),
-                (False, asked, None, 'exclusive', None, False)):
+                (False, refused, None, 'exclusive', None, False), (False, refused, 1300.0, 'coexisting', None, False)):
             paused, queue_wait = resume is not None, Mock(return_value=until)
             reconcile = Mock(side_effect=(
                 lambda *_a, **_k: self.controller_execute(
@@ -516,16 +511,16 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 if not stopping:
                     self.assertEqual(dispatcher.reconcile.call_args.kwargs, {
                         'slot': self.claim['slot'], 'resume': resume,
-                        'until': None if resume in (None, 'run-deadline') else until})
+                        'until': until if resume == 'provider-rate-limit' else None})
                     self.assertEqual(vars(self.host).get('paused_slots', {}), {})  # The cleanup took it.
                     self.assertEqual(vars(self.host).get('paused_contexts', {}), {})
                     self.assertEqual([call.args[1:] for call in queue_wait.call_args_list],
-                                     [(self.run, failure.diagnostic['code'], 5.0)]
-                                     if failure in (refused, asked) and channel_class == 'exclusive' else [])
+                                     [(self.run, 'provider-rate-limit', 5.0)]
+                                     if failure is refused and channel_class == 'exclusive' else [])
                     actions = [req['action'] for req in sent_rpcs]
                     if paused and until is not None:
                         self.assertEqual(actions, ['run.paused', 'run.failed'] if refused_at_reconcile else ['run.paused'])
-                    elif failure in (refused, asked):
+                    elif failure is refused:
                         self.assertEqual(actions, ['run.failed'])
                     else:
                         self.assertEqual(actions, [])
@@ -534,9 +529,7 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                                          'a' * 64)
                     if 'run.failed' in actions:
                         self.assertEqual(next(r for r in sent_rpcs if r['action'] == 'run.failed')['failure'],
-                                         'question-limit' if failure is asked else 'provider-rate-limit')
-                    if failure is asked and until is None:
-                        self.assertEqual(self.host.settle_failed_turn.call_args.args[2]['code'], 'question-limit')
+                                         'provider-rate-limit')
                 self.host.log_turn_wait.assert_called_once()  # each dispatched claim, while admitting or not
                 self.assertEqual(f"INFO:scripts.chat_host:Agent turn left for the next start: slot={self.claim['slot']}"
                                  in logged.output, stopping)

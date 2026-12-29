@@ -67,16 +67,9 @@ ADMISSION_CAPABILITIES = {
     # ADR 0316 section 3: the background jobs in the agent panel, and the member's stop of one.
     'jobs': 'private_chat',
     'job_stop': 'private_chat',
-    # ADR 0316 amendment of 2026-12-28: the member's answer to the question of a background turn.
-    'question_answer': 'private_chat',
     # ADR 0316 section 8: the agent's goal, and the member's decision on it.
     'goal': 'private_chat',
     'goal_decide': 'private_chat',
-    # ADR 0316 section 5: the event triggers, only where the profile has routines.
-    'event_triggers': 'schedules',
-    'event_trigger_create': 'schedules',
-    'event_trigger_pause': 'schedules',
-    'event_trigger_delete': 'schedules',
     'schedules': 'schedules',
     'schedule_cancel': 'schedules',
     'schedule_pause': 'schedules',
@@ -159,8 +152,7 @@ ADMISSION_CAPABILITIES = {
 # audit sink before it is forwarded. Note: open code names only the action and its outcome
 # fields; the sink of the tree composes any record (:func:`member_record`).
 RECORDED_ACTIONS = frozenset({
-    'warmup', 'rename', 'reopen_conversation', 'job_stop', 'question_answer', 'goal_decide',
-    'event_trigger_create', 'event_trigger_pause', 'event_trigger_delete',
+    'warmup', 'rename', 'reopen_conversation', 'job_stop', 'goal_decide',
     'schedule_cancel', 'schedule_pause', 'schedule_edit', 'schedule_room',
     'bot_skill_catalog_select', 'bot_skill_catalog_remove', 'bot_personal_select', 'bot_personal_remove',
     'personal_skill_forget', 'skill_personal_attach', 'skill_personal_detach',
@@ -180,8 +172,7 @@ READ_ACTIONS = frozenset({'room_file', 'own_attachment', 'shown_file'})
 # The identifier fields of a member action that an open tree passes to its sink; every other
 # field, such as a title, a post's text or a skill's name and description, stays out of the open record fields.
 RECORD_IDENTIFIERS = frozenset({'conversation', 'message', 'file', 'attachment', 'schedule', 'bot', 'room', 'room_bot',
-                                'turn', 'routine', 'subject', 'member', 'run', 'ask', 'asks', 'goal',
-                                'event_trigger'})
+                                'turn', 'routine', 'subject', 'member', 'run', 'ask', 'asks', 'goal'})
 
 
 def member_record(owner, action, fields):
@@ -231,16 +222,8 @@ def audited_call(client, source, action, values, call):
                 or bool({'runs', 'budget_micros'} & set(values)) != (values['decision'] == 'resume')
                 or any(type(values[name]) is not int for name in ('runs', 'budget_micros') if name in values)):
             raise ProviderDenied('Invalid goal decision.')
-    if action == 'question_answer':
-        # ADR 0316 amendment of 2026-12-28: so is a malformed answer. The record never has its text.
-        from .background_questions import answer_checked
+    if action in ('skill_personal_attach', 'skill_personal_detach'):
         identifier(values['conversation'])
-        answer_checked(values['turn'], values['question'], values['text'])
-    if action in ('skill_personal_attach', 'skill_personal_detach', 'event_trigger_create'):
-        identifier(values['conversation'])
-    if action in ('event_trigger_pause', 'event_trigger_delete'):
-        identifier(values['conversation'])
-        identifier(values['event_trigger'])
     # ADR 0295: a delivery record names only identifiers, checked before the record.
     if action == 'own_attachment':
         identifier(values['attachment'])
@@ -270,9 +253,8 @@ def audited_call(client, source, action, values, call):
         (action == 'room_share' and result.get('posted') is False)
         or (action == 'schedule_edit' and result.get('saved') is False)
         or (action == 'schedule_room' and result.get('approved') is False)
-        or (action == 'question_answer' and result.get('answered') is False)
         # ADR 0202 note 2026-10-21: an attach refused by a bound changed nothing.
-        or (action in ('skill_personal_attach', 'event_trigger_create') and 'refused' in result))
+        or (action == 'skill_personal_attach' and 'refused' in result))
     return reserved_call(client, member_record(source['owner'], action, values), call, read=action in READ_ACTIONS,
                          refused=refused)
 
@@ -369,7 +351,7 @@ class ChatCoordinator:
         self.readers_lock, self.readers, self.readers_epoch = threading.Lock(), [], 0
         self.gateway = BotGateway(content=content, dispatch=self.enqueue, history=self.history, cancel=self.cancel,
                                   run_usage=self.run_usage, activity=self.activity_state, activity_stop=self.activity_stop,
-                                  jobs=self.jobs, goal=self.goal, answer=self.question_answer)
+                                  jobs=self.jobs, goal=self.goal)
 
     # ADR 0209 phase 2: (tenant, subject) -> (call key, assistant summary) from the
     # published model settings; None where the launcher serves no node document.
@@ -443,33 +425,20 @@ class ChatCoordinator:
         """ADR 0316 section 3: the background jobs of this conversation's agent, from the content service, each with
         the usage of its attempts' runs. The queue counts the attempts, and each attempt is its own run. A usage read
         that fails leaves the usage out: the member still sees each job and can stop it. A job that waits for its
-        model provider says until when (``waits_until``, amendment of 2026-12-28), and one that waits for its member
-        also shows its ``question``, with the turn that asks. ``asks`` says that a job asked and does not wait yet: it
-        takes an answer when it waits. ``paused`` is the time that a job waited for answers."""
+        model provider says until when (``waits_until``, amendment of 2026-12-28)."""
         source = self.identity(cookie)
         listed = self.content({'action': 'jobs', 'cookie': cookie, 'conversation': conversation})
         jobs, runs = listed['jobs'], {}
         turns = {job['id']: job.pop('turn') for job in jobs}
-        asked = {job['id']: job.pop('question', None) for job in jobs}
         try:
             if any(turns.values()):
                 with closing(self.queue(source)) as queue:
                     rows = queue.agent_jobs(source['owner'], listed['agent'])
                 runs = {row['id']: [attempt_run(turns[row['id']], number + 1) for number in range(row['attempts'])]
                         for row in rows if turns.get(row['id'])}
-                held = {row['id']: row for row in rows}
+                waits = {row['id']: row['waits_until'] for row in rows if row['waits_until'] is not None}
                 for job in jobs:
-                    row, question = held.get(job['id']), asked[job['id']]
-                    if row is None:
-                        continue
-                    if row['paused']:
-                        job['paused'] = row['paused']
-                    if row['waits_until'] is not None:
-                        job['waits_until'] = row['waits_until']
-                    if row['waits_for'] == 'member-answer':
-                        job['question'] = self.open_question(source, turns[job['id']], question)
-                    elif question is not None and not question['answered']:
-                        job['asks'] = True
+                    job.update({'waits_until': waits[job['id']]} if job['id'] in waits else {})
             wanted, usage = [run for part in runs.values() for run in part], {}
             for start in range(0, len(wanted), 100):
                 usage.update(self.run_usage(cookie, wanted[start:start + 100])['runs'])
@@ -483,7 +452,7 @@ class ChatCoordinator:
 
     def goal(self, cookie, conversation):
         """ADR 0316 section 8: the goal of this conversation's agent, from the content service. The queue says until
-        when the goal's run waits, and whether for its member's answer; a queue read that fails leaves that out."""
+        when the goal's run waits for its model provider; a queue read that fails leaves that out."""
         source = self.identity(cookie)
         goal = self.content({'action': 'goal', 'cookie': cookie, 'conversation': conversation})
         if goal is not None:
@@ -491,54 +460,13 @@ class ChatCoordinator:
             try:
                 if agent is not None and job is not None:
                     with closing(self.queue(source)) as queue:
-                        run = next((row for row in queue.agent_jobs(source['owner'], agent) if row['id'] == job), {})
-                    goal['waits_until'] = run.get('waits_until')
-                    if goal['waits_until'] is not None and run['waits_for'] == 'member-answer':
-                        goal['asks'] = True
+                        goal['waits_until'] = next((row['waits_until'] for row in queue.agent_jobs(source['owner'], agent)
+                                                    if row['id'] == job), None)
             except (ProviderDenied, OSError):
                 pass
         if self.identity(cookie)['owner'] != source['owner']:
             raise ProviderDenied('Goal read denied.')
         return goal
-
-    def open_question(self, source, turn, asked):
-        """ADR 0316 amendment of 2026-12-28: the question that this waiting turn shows, or None. A turn whose question
-        is answered still waits only when an earlier answer call stopped part way, so this read ends the wait."""
-        if asked is None:
-            return None
-        if asked.pop('answered'):
-            self.end_answer_wait(source, turn)
-            return None
-        return {**asked, 'turn': turn}
-
-    def end_answer_wait(self, source, turn):
-        with closing(self.queue(source)) as queue:
-            waited = queue.member_answered(source['owner'], turn)
-        if waited and self.turn_queued is not None:
-            self.turn_queued(source['owner'])
-
-    def question_answer(self, cookie, conversation, turn, question, text):
-        """ADR 0316 amendment of 2026-12-28: the member answers the question that a background turn waits for. The
-        content service checks the login, the owner and the question, and keeps the first answer. Then the queue ends
-        the wait. ``answered`` is False when the turn does not wait for this answer: it was answered, stopped or its
-        time passed. Repeating the identical stored answer returns True. The answer is text for the agent. It decides
-        no approval."""
-        source = self.identity(cookie)
-        with closing(self.queue(source)) as queue:
-            awaited = queue.answer_awaited(source['owner'], turn)
-        request = {'action': 'question_answer', 'cookie': cookie, 'conversation': conversation, 'turn': turn,
-                   'question': question, 'text': text}
-        if not awaited:
-            request['check_only'] = True
-        try:
-            self.content(request)
-        except ProviderDenied as exc:
-            if (getattr(exc, 'diagnostic', None) or {}).get('code') == 'turn-ended':
-                return {'answered': False}
-            raise
-        if awaited:
-            self.end_answer_wait(source, turn)
-        return {'answered': True}
 
     def identity(self, cookie):
         if not isinstance(cookie, str) or not cookie or len(cookie) > 4096:
@@ -700,13 +628,13 @@ class ChatCoordinator:
             else:
                 conv_rows = None
                 failures = queue.failures(source['owner'], messages)
-            resumed, waiting, asking = set(), {}, {}
-            states = queue.states(source['owner'], messages, resumed=resumed, waiting=waiting, asking=asking)
+            resumed, waiting = set(), {}
+            states = queue.states(source['owner'], messages, resumed=resumed, waiting=waiting)
         stopped = []
         # ADR 0300: a conversation runs one turn at a time, and turns of other conversations run beside it.
         busy = any(state in ('admitted', 'canceling') for state in states.values())
         for turn in turns:
-            state, asked = states.get(turn['message'], 'unsubmitted'), turn.pop('question', None)
+            state = states.get(turn['message'], 'unsubmitted')
             turn['run'] = turn['message'] if turn['message'] in states else None
             turn['state'] = state
             if turn['message'] in resumed:
@@ -729,7 +657,6 @@ class ChatCoordinator:
                 # The computer runs one agent turn at a time, so a turn
                 # queued behind a running one says that, not that the computer is slow.
                 turn['waiting'] = ('provider' if turn['message'] in waiting
-                                   else 'answer' if turn['message'] in asking
                                    else 'desktop' if workspace and workspace['kind'] == 'desktop'
                                    else 'agent' if busy
                                    else 'turn' if workspace and workspace['slot'] is not None else 'computer')
@@ -737,11 +664,6 @@ class ChatCoordinator:
                     turn.update(held)
                 if turn['waiting'] == 'provider':
                     turn['waits_until'] = waiting[turn['message']]
-                elif turn['waiting'] == 'answer':
-                    # ADR 0316 amendment of 2026-12-28: the member answers it here.
-                    turn['waits_until'] = asking[turn['message']]
-                    if (question := self.open_question(source, turn['message'], asked)) is not None:
-                        turn['question'] = question
         for turn in stopped:
             try:
                 self.content({'action': 'cancel', 'cookie': request['cookie'],
@@ -1190,14 +1112,9 @@ _ACTION_SCHEMAS = {
     'conversation_search': (frozenset({'query'}), frozenset({'query', 'cursor'})),
     'jobs': (frozenset({'conversation'}),),
     'job_stop': (frozenset({'conversation', 'job'}),),
-    'question_answer': (frozenset({'conversation', 'turn', 'question', 'text'}),),
     'goal': (frozenset({'conversation'}),),
     'goal_decide': (frozenset({'conversation', 'goal', 'decision'}),
                     frozenset({'conversation', 'goal', 'decision', 'runs', 'budget_micros'})),
-    'event_triggers': (frozenset({'conversation'}),),
-    'event_trigger_create': (frozenset({'conversation', 'trigger'}),),
-    'event_trigger_pause': (frozenset({'conversation', 'event_trigger', 'paused'}),),
-    'event_trigger_delete': (frozenset({'conversation', 'event_trigger'}),),
     'schedules': (frozenset({'conversation'}),),
     'schedule_cancel': (frozenset({'conversation', 'schedule'}),),
     'schedule_pause': (frozenset({'conversation', 'schedule', 'paused'}),),
@@ -1286,10 +1203,8 @@ _ACTION_SCHEMAS = {
 def _in_flight(turns):
     if isinstance(turns, dict):
         turns = turns['turns']
-    # A turn that waits for its member's answer can wait a day; its page is idle until a notice (ADR 0316).
     return isinstance(turns, list) and any(
-        isinstance(turn, dict) and turn.get('state') in ('queued', 'admitted', 'canceling')
-        and turn.get('waiting') != 'answer' for turn in turns)
+        isinstance(turn, dict) and turn.get('state') in ('queued', 'admitted', 'canceling') for turn in turns)
 
 
 def _validate_mount_options(*, max_streams, max_member_streams, manual_handoff, speech, speech_stream,
@@ -2387,7 +2302,5 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
     app.router.add_post('/chat/speech', speech_handlers.speech_part)
     app.router.add_get('/chat/speech/stream', speech_handlers.speech_stream_ws)
     app.router.add_post('/chat/api/{action}', api.handle)
-    from .event_hook import mount_event_hook
-    mount_event_hook(app, lambda request: coordinator.gateway.content(request))
     # The coordinator follows owner notices through this same listener.
     return hub

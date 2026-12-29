@@ -417,85 +417,12 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual(await response.json(), {'state': 'skipped'})
         self.assertEqual(len(self.warmup.calls), 1)
 
-    async def test_a_signed_event_needs_no_login_and_every_refusal_is_the_same(self):
-        """ADR 0316 section 5: the edge bounds an event and passes its exact bytes on; the member's page makes the
-        trigger, and the audit record never holds its text or its secret."""
-        import base64
-        import gzip
-        seen, answer = [], {'status': 'accepted'}
-
-        def content(request):
-            seen.append(request)
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
-        self.coordinator.gateway.content = content
-        trigger, body = str(uuid4()), b'{ "type":"a", "x":"\xc3\xa9" }'
-        signed = {'webhook-id': 'msg_1', 'webhook-timestamp': '1700000000', 'webhook-signature': 'v1,AAAA'}
-
-        async def hook(data=body, to=trigger, headers=signed):
-            response = await self.client.post(f'/chat/hooks/{to}', data=data, headers=headers)
-            return response.status, await response.text()
-        self.assertEqual(await hook(), (202, '{"accepted": true}'))
-        self.assertEqual(seen, [{'action': 'event.receive', 'trigger': trigger, 'delivery': 'msg_1',
-                                 'timestamp': '1700000000', 'signature': 'v1,AAAA',
-                                 'body': base64.b64encode(body).decode()}])
-        # A repeat has the same answer as the first. The unknown trigger, the bad signature and a missing or
-        # overlong header have one answer.
-        answer = {'status': 'duplicate'}
-        self.assertEqual((await hook())[0], 202)
-        answer = ProviderDenied('Event refused.')
-        refused = await hook()
-        self.assertEqual(refused[0], 404)
-        self.assertEqual({await hook(to='unknown'), await hook(headers={}),
-                          await hook(headers={**signed, 'webhook-signature': 'v' * 1025})}, {refused})
-        for reply, status in (({'status': 'invalid'}, 400), ({'status': 'busy'}, 429), (OSError('down'), 503)):
-            answer = reply
-            self.assertEqual((await hook())[0], status)
-        # A body over the bound, and a compressed one, never reach the content service.
-        seen.clear()
-        self.assertEqual((await hook(b'x' * (32 * 1024 + 1)))[0], 413)
-        self.assertEqual((await hook(gzip.compress(body), headers={**signed, 'Content-Encoding': 'gzip'}))[0], 415)
-        self.assertEqual((await self.client.get(f'/chat/hooks/{trigger}')).status, 405)
-        self.assertEqual(seen, [])
-        # Slow clients reading their bodies do not hold the 8 shared slots.
-        answer = {'status': 'accepted'}
-        gate = asyncio.Event()
-
-        async def slow_body():
-            await gate.wait()
-            yield body
-
-        slow_tasks = [asyncio.create_task(self.client.post(f'/chat/hooks/{trigger}', data=slow_body(), headers=signed))
-                      for _ in range(8)]
-        await asyncio.sleep(0.05)
-        try:
-            self.assertEqual((await hook())[0], 202)
-        finally:
-            gate.set()
-            slow_responses = await asyncio.gather(*slow_tasks)
-        self.assertEqual([response.status for response in slow_responses], [202] * 8)
-        for response in slow_responses:
-            response.close()
-        # One address has a bounded rate.
-        answer = {'status': 'accepted'}
-        self.assertIn(429, [(await hook())[0] for _ in range(62)])
-        # The member's own actions need the login, and the record names only identifiers.
-        audit, seen[:] = Mock(), []
+    async def test_typing_warmup_reserves_audit_before_host_effect(self):
+        audit = Mock()
+        audit.reserve.side_effect = ProviderDenied('Audit unavailable.')
         self.coordinator.audit_sink = audit
-        spec, answer = {'name': 'Builds', 'instruction': 'private text'}, {'id': trigger, 'secret': 'whsec_private'}
-        response = await self.post('event_trigger_create', {'conversation': self.conversation, 'trigger': spec})
-        self.assertEqual((response.status, await response.json()), (200, answer))
-        for action, values in (('event_trigger_pause', {'paused': True}), ('event_trigger_delete', {})):
-            answer = {'changed': True}
-            values = {'conversation': self.conversation, 'event_trigger': trigger, **values}
-            self.assertEqual((await self.post(action, values)).status, 200)
-            self.assertEqual((await self.post(action, {**values, 'event_trigger': 'free text'})).status, 404)
-            self.assertEqual((await self.post(action, values, Origin='https://foreign.test')).status, 403)
-        self.assertEqual([(item['action'], item['trigger']) for item in seen], [
-            ('event_trigger_create', spec), ('event_trigger_pause', trigger), ('event_trigger_delete', trigger)])
-        self.assertNotIn('private', str(audit.mock_calls))
-        self.assertEqual(audit.reserve.call_count, 3)
+        self.assertEqual((await self.post('warmup', {})).status, 404)
+        self.assertEqual(self.warmup.calls, [])
 
     async def test_a_room_file_uploads_in_parts_and_downloads_as_an_opaque_file(self):
         """ADR 0133, 2026-10-10: an owner's file reaches the content service in
@@ -1008,83 +935,6 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         goals['goal'] = {'running': False, 'waits_until': 5.0, 'agent': agent, 'job': None}
         self.assertEqual(await (await self.post('goal', {'conversation': self.conversation})).json(),
                          {'running': False, 'waits_until': 5.0})
-        # A job, a goal's run and a routine's turn that wait for their member's answer show the question. The member's
-        # answer goes to the content service first, then ends the wait once and wakes the host.
-        goals['goal'], stored, woken = {'running': True, 'waits_until': None, 'agent': agent, 'job': job}, [], []
-        questions, state = [{'question': 'Which folder?', 'choices': ['A', 'B'], 'multi_select': False}], {}
-
-        closed = ProviderDenied('Background question closed.')
-        closed.diagnostic = {'code': 'turn-ended', 'stage': 'turn'}
-
-        def content(request):
-            if request['action'] == 'question_answer':
-                stored.append({name: value for name, value in request.items() if name != 'cookie'})
-                if state.get('fails') is not None:
-                    raise state['fails']
-                if request.get('check_only'):
-                    if state.get('stored_text') == request['text']:
-                        return True
-                    raise closed
-                state['stored_text'] = request['text']
-                return True
-            asked = {'answered': True} if state.get('answered') else {
-                'answered': False, 'number': 1, 'questions': questions}
-            if request['action'] == 'jobs':
-                return {'agent': agent, 'jobs': [{'id': job, 'turn': turn, 'question': asked}, {
-                    'id': waiting, 'turn': None, 'question': None}]}
-            if request['action'] == 'history':
-                return [{'message': turn, 'outcome': 'incomplete', 'question': asked}]
-            return copy.deepcopy(goals.get(request['action'])) or original_content(request)
-        self.coordinator.content, self.coordinator.turn_queued = content, woken.append
-
-        reply = {'conversation': self.conversation, 'turn': turn, 'question': 1, 'text': 'A'}
-        jobs = lambda: self.post('jobs', {'conversation': self.conversation})
-        # The job asked, and its worker has not ended yet: the page reads again soon.
-        self.assertEqual((await (await jobs()).json())[0], {'id': job, 'usage': None, 'waits_until': now + 300, 'asks': True})
-        self.assertEqual(await (await self.post('question_answer', reply)).json(), {'answered': False})
-        self.assertEqual(stored, [{'action': 'question_answer', **reply, 'check_only': True}])
-        stored.clear()
-        with closing(self.allowed_queue()) as queue, patch.object(queue, 'wall', return_value=now + 301):
-            slot = queue.acquire(self.owner, 'bot')['slot']
-            self.assertTrue(queue.retire(self.owner, slot, resume=('member-answer', now + 301, now + 1301)))
-        shown_question = {'number': 1, 'questions': questions, 'turn': turn}
-        self.assertEqual((await (await jobs()).json())[0], {
-            'id': job, 'usage': None, 'waits_until': now + 1301, 'paused': 1000.0, 'question': shown_question})
-        self.assertEqual(await (await self.post('goal', {'conversation': self.conversation})).json(),
-                         {'running': True, 'waits_until': now + 1301, 'asks': True})
-        (shown,) = await (await self.post('history', {'conversation': self.conversation})).json()
-        self.assertEqual((shown['waiting'], shown['waits_until'], shown['question']), ('answer', now + 1301, shown_question))
-        for wrong, status in (({'text': ' '}, 404), ({'text': 'x' * 9000}, 404), ({'question': 3}, 404),
-                              ({'question': True}, 404), ({'turn': 'x'}, 404), ({'owner': self.owner}, 400)):
-            with self.subTest(wrong=wrong):
-                self.assertEqual((await self.post('question_answer', {**reply, **wrong})).status, status)
-        self.assertEqual((stored, woken), ([], []))
-        # The content service refuses a question that is closed: the answer is late. Another refusal is an error. In
-        # neither case does the turn stop waiting.
-        for state['fails'], status, body in ((closed, 200, {'answered': False}), (ProviderDenied('No.'), 404, None)):
-            answer = await self.post('question_answer', reply)
-            self.assertEqual((answer.status, await answer.json() if body else None), (status, body))
-        state.pop('fails', None)
-        # First answer ends the wait and wakes the host; repeating the identical answer succeeds idempotently without
-        # waking again, while a different answer reports answered=False.
-        other = {**reply, 'text': 'B'}
-        self.assertEqual([await (await self.post('question_answer', body)).json() for body in (reply, reply, other)],
-                         [{'answered': True}, {'answered': True}, {'answered': False}])
-        self.assertEqual((stored, woken), (
-            [{'action': 'question_answer', **reply}] * 3
-            + [{'action': 'question_answer', **reply, 'check_only': True},
-               {'action': 'question_answer', **other, 'check_only': True}],
-            [self.owner]))
-        self.assertNotIn('question', (await (await jobs()).json())[0])
-        # An answer that was stored before a crash of this service ends the wait at the next read of the page.
-        with closing(self.allowed_queue()) as queue:
-            slot = queue.acquire(self.owner, 'bot')['slot']
-            self.assertTrue(queue.retire(self.owner, slot, resume=('member-answer', time.time(), time.time() + 1000)))
-        state['answered'] = True
-        self.assertIsNone((await (await jobs()).json())[0]['question'])
-        self.assertEqual(woken, [self.owner] * 2)
-        with closing(self.allowed_queue()) as queue:
-            self.assertFalse(queue.answer_awaited(self.owner, turn))
 
     async def test_admission_guard_binds_private_chat_to_the_authenticated_owner_and_peer(self):
         calls = []
@@ -1197,11 +1047,6 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             def outcome(inner, value, request, outcome):
                 audit.append((value, outcome))
 
-        # Without the audit reservation no action runs, and no typing warm-up reaches the host.
-        self.coordinator.audit_sink = Mock(**{'reserve.side_effect': ProviderDenied('Audit unavailable.')})
-        for action, values in (('warmup', {}), ('rename', {'conversation': self.conversation, 'title': 'Plan'})):
-            self.assertEqual((await self.post(action, values)).status, 404)
-        self.assertEqual((self.warmup.calls, getattr(self, 'renames', [])), ([], []))
         self.coordinator.guard = guard
         self.coordinator.audit_sink = Audit()
         response = await self.post('rename', {'conversation': self.conversation, 'title': '  Budget review '})
@@ -1240,28 +1085,14 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual(self.renames, ['  Budget review ', ''])
         # ADR 0316 section 3: so is the member's stop of a background job, and its record names the job.
         job, original_content = str(uuid4()), self.coordinator.gateway.content
-        closed = ProviderDenied('Background question closed.')
-        closed.diagnostic = {'code': 'turn-ended', 'stage': 'turn'}
-        original_coord_content = self.coordinator.content
         self.coordinator.gateway.content = lambda request: (
             {'stopping': True} if request['action'] == 'job_stop' else original_content(request))
-        self.coordinator.content = lambda request: (
-            (_ for _ in ()).throw(closed) if request['action'] == 'question_answer' else original_coord_content(request))
         calls.clear()
         audit.clear()
         stop = {'conversation': self.conversation, 'job': job}
         self.assertEqual(await (await self.post('job_stop', stop)).json(), {'stopping': True})
         self.assertEqual((calls, audit), ([('private_chat', self.owner['subject'])], [
             (member_record(self.owner, 'job_stop', stop), outcome) for outcome in ('reserved', 'succeeded')]))
-        # So is the member's answer to a question of background work. Its record names the turn and never has the text.
-        answer = {'conversation': self.conversation, 'turn': str(uuid4()), 'question': 0, 'text': 'Private words'}
-        self.assertEqual((await self.post('question_answer', {**answer, 'text': ''})).status, 404)
-        calls.clear()
-        audit.clear()
-        self.assertEqual(await (await self.post('question_answer', answer)).json(), {'answered': False})
-        self.assertEqual((calls, [outcome for _, outcome in audit]), (
-            [('private_chat', self.owner['subject'])], ['reserved', 'refused']))
-        self.assertEqual(audit[0][0]['fields'], {'conversation': self.conversation, 'turn': answer['turn']})
 
     async def test_conversation_search_is_private_chat_unaudited_and_closed(self):
         """ADR 0204: the owner's search is a private_chat read with a closed body. Like the
@@ -2454,21 +2285,9 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                 if line.startswith(b'data: '):
                     frames.append(json.loads(line[6:]))
             self.assertTrue(any(len(frame['turns']) == 2 for frame in frames))
-            response.close()
-            polls.release()
-            # ADR 0316 amendment of 2026-12-28: a turn can wait a day for its member's answer. Its page polls as an idle one.
-            turn = {'message': str(uuid4()), 'state': 'queued', 'outcome': 'incomplete', 'waiting': 'answer'}
-            gateway = self.coordinator.gateway
-            for waiting, interval in (('answer', .1), ('turn', .25)):
-                with self.subTest(waiting=waiting), patch.object(
-                        gateway, 'history_page', return_value={'turns': [{**turn, 'waiting': waiting}], 'next_before': None}):
-                    response = await self.post('stream_page', {'conversation': self.conversation, 'limit': 50})
-                    await response.content.readline()
-                    await polls.ready()
-                    self.assertEqual(polls.interval, interval)
-                    response.close()
-                    polls.release()
             self.allowed = False
+            polls.release()
+            await asyncio.wait_for(response.read(), 4)
 
     async def test_tail_reads_stop_when_the_edge_budget_is_spent(self):
         polls = StreamPolls()
@@ -2762,7 +2581,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         await client.start_server()
         self.addAsyncCleanup(client.close)
         # ADR 0305 slice 2 + streaming dictation: a browser never reaches edge-only speech routes.
-        for route in ('/chat/api', '/chat/api/submit', '/chat/api/stream', '/chat/api/unknown', '/chat/hooks/x', '/api/speech/speak',
+        for route in ('/chat/api', '/chat/api/submit', '/chat/api/stream', '/chat/api/unknown', '/api/speech/speak',
                       '/api/speech/stream-session', '/api/speech/stream-finish'):
             response = await client.post(route, json={'text': 'synthetic-private-sentinel'},
                                          headers={'X-Dezk-Speech-Edge': '1'})

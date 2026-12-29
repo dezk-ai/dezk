@@ -52,17 +52,8 @@ export function timeOfDay(value: Date | number, {seconds = false, utc = false} =
 
 /** ADR 0316 amendment of 2026-12-28: work that waits for its AI provider until ``until``, in seconds since 1970. */
 export function providerWait(until: number): string {
-  return `Waiting for the AI provider, tries again ${waitEnd(until, true)}`;
-}
-
-/** The same amendment: background work that waits for its member's answer until ``until``. */
-export function answerWait(until: number): string {
-  return `Waiting for your answer until ${waitEnd(until, false)}`;
-}
-
-function waitEnd(until: number, withAt: boolean): string {
   const later = until * 1000 - Date.now() > 12 * 3_600_000;  // The time of day alone would not say which day.
-  return later ? savedStamp(until * 1000) : `${withAt ? 'at ' : ''}${timeOfDay(until * 1000)}`;
+  return `Waiting for the AI provider, tries again ${later ? savedStamp(until * 1000) : `at ${timeOfDay(until * 1000)}`}`;
 }
 
 /** The day of a time in the member's zone, such as "Thu, Jan 15, 2027" (room day dividers). */

@@ -272,10 +272,10 @@ def remote_worker_settled(report):
 
 def reported_provider_wait(result, code):
     """ADR 0316 amendment of 2026-12-28: ``{'until': time or None}`` of a worker whose turn waits for its model
-    provider or its member's answer, or None. The host's queue decides whether and until when the turn waits."""
-    from workspaces.denials import WAIT_CODES
+    provider, or None. The host's queue decides whether and until when the turn waits."""
+    from workspaces.denials import PROVIDER_WAIT_CODES
     wait = result.get('provider_wait')
-    if code not in WAIT_CODES or not isinstance(wait, dict) or set(wait) != {'until'}:
+    if code not in PROVIDER_WAIT_CODES or not isinstance(wait, dict) or set(wait) != {'until'}:
         return None
     until = wait['until']
     return {'until': until} if until is None or type(until) in (int, float) and 0 < until < 2**40 else None

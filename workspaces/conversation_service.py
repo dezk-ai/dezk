@@ -45,7 +45,6 @@ from .conversation_authority import (
 from .conversation_service_parts.bots_and_skills import BotAndSkillMixin as _BotAndSkillMixin
 from .conversation_service_parts.dispatch import DispatchMixin as _DispatchMixin
 from .conversation_service_parts.rooms_and_activity import RoomAndActivityMixin as _RoomAndActivityMixin
-from .conversation_service_parts.event_triggers import EventTriggerMixin as _EventTriggerMixin
 from .conversation_service_parts.schedules_and_messages import (
     LIMITS_ALERT as LIMITS_ALERT,
     LIMITS_RELAY_CLAUSE as LIMITS_RELAY_CLAUSE,
@@ -150,7 +149,6 @@ class ConversationService(
     _RoomAndActivityMixin,
     _BotAndSkillMixin,
     _StoreActionsAndHistoryMixin,
-    _EventTriggerMixin,
 ):
     turn_observer = None
     # The service roles of this class; an extension's subclass serves the further role that it gives.
@@ -165,7 +163,7 @@ class ConversationService(
 
     REFRESHABLE_READS = frozenset({'history', 'history_page', 'changes', 'bots', 'bot_skills', 'bot_personal_skills',
                                   'schedules', 'turn_bot', 'skill_install_prepare', 'conversations', 'active', 'conversation_search', 'past_conversations',
-                                  'rooms', 'room_history', 'room_changes', 'jobs', 'goal', 'event_triggers'})
+                                  'rooms', 'room_history', 'room_changes', 'jobs', 'goal'})
 
     # The world-wide repair pass ran on every schedule poll (every 5 s from
     # every workspace host), opening a store per owner. It only repairs
@@ -375,7 +373,6 @@ class ConversationService(
 del (
     _BotAndSkillMixin,
     _DispatchMixin,
-    _EventTriggerMixin,
     _RoomAndActivityMixin,
     _ScheduleAndMessageMixin,
     _StoreActionsAndHistoryMixin,

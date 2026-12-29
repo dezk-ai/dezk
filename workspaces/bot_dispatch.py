@@ -11,7 +11,7 @@ from uuid import UUID, uuid5
 
 from .desktop_authority import (canonical_bytes, digest_checked, integer_checked,
                                 identity_checked, uuid_checked)
-from .denials import WAIT_CODES
+from .denials import PROVIDER_WAIT_CODES
 from .dispatch_queue import WorkspaceAdmission
 from .admission_owner import owner_checked
 from .controller_selection import admission_records
@@ -490,11 +490,11 @@ class BotDispatcher:
         ADR 0316: ``resume`` is the closed reason (``RESUME_REASONS``) when the host knows that a restart, or a job
         attempt's run deadline, not the turn's end, stopped the run. A turn whose dispatch began then goes back to the queue for its next attempt,
         within the attempt and time limits; a turn beside a desktop retires as before. Returns True when the turn went back to the queue for its next attempt.
-        Amendment of 2026-12-28: with ``until``, the code of a model provider that refused for a time or of a question
-        to the member, the next attempt starts at that time or later."""
+        Amendment of 2026-12-28: with ``until``, the code of a model provider that refused for a time, the next attempt
+        starts at that time or later."""
         from .dispatch_queue import CRASH_REASONS, RESUME_REASONS
         if (resume is not None and resume not in RESUME_REASONS
-                or (resume in WAIT_CODES) != (until is not None)):
+                or (resume in PROVIDER_WAIT_CODES) != (until is not None)):
             raise ProviderDenied('Invalid turn resume.')
         queue = WorkspaceAdmission(self.path, records=admission_records(self.controller, self.path), eligible=lambda *args: False,
                                    generation=self.generation, fenced=self.fenced)

@@ -22,7 +22,6 @@ EFFECT_FIELDS = {
     'agent.note.import': {'action', 'schema', 'run', 'notes'},
     'agent.summary': {'action', 'schema', 'run', 'through', 'text'},
     'agent.plan': {'action', 'schema', 'run', 'todos'},
-    'agent.question': {'action', 'schema', 'run', 'call', 'questions'},
     'agent.goal': {'action', 'schema', 'run', 'result', 'cost'},
     'agent.goal.propose': {'action', 'schema', 'run', 'round', 'call', 'goal', 'limits'},
     'agent.append': {'action', 'schema', 'run', 'round', 'sequence', 'origin', 'record'},
@@ -330,7 +329,6 @@ class TurnEffectsMixin:
         'agent.note.import': '_effect_agent_note_import',
         'agent.summary': '_effect_agent_summary',
         'agent.plan': '_effect_agent_plan',
-        'agent.question': '_effect_agent_question',
         'agent.note.read': '_effect_agent_note',
         'agent.note.write': '_effect_agent_note',
         'agent.answer': '_effect_agent_answer',
@@ -706,28 +704,6 @@ class TurnEffectsMixin:
         return store.store_plan(grant['owner']['subject'], grant['conversation'], grant['message'], bot['bot'],
                                 request['todos'])
 
-    def _effect_agent_question(self, action, request, grant, bot, opts, store, current):
-        # ADR 0316 amendment of 2026-12-28: the grant names the turn. The host decides whether and until when it waits:
-        # only a background job's or a routine's turn, and a routine that runs once only while its authority stands.
-        from ..schedule_store import FIRED_GRACE_SECONDS
-        owner, conversation, message = grant['owner'], grant['conversation'], grant['message']
-        schedules, latest, shown = getattr(self.content, 'schedules', None), None, conversation
-        job = None if schedules is None else schedules.agent_job_for_turn(message)
-        if job is not None:
-            shown = job['conversation']
-        else:
-            chain = None if schedules is None else schedules.chain(message)
-            if chain is None:
-                return {'until': None}
-            if chain['schedule']['every'] is None:
-                latest = (chain['schedule']['fired_at'] or 0) + FIRED_GRACE_SECONDS - 300
-        until = store.question_ask(owner['subject'], conversation, message, request['call'], request['questions'],
-                                   latest=latest, shown=shown)
-        if until is not None:
-            for changed in {conversation, shown}:
-                self.content.changed(owner, changed)
-        return {'until': until}
-
     def _effect_agent_summary(self, action, request, grant, bot, opts, store, current):
         # ADR 0290: the turns it covers must be earlier turns of the run's own conversation; the grant
         # names the conversation, and the request names only the last covered turn and the text.
@@ -752,9 +728,8 @@ class TurnEffectsMixin:
         if request['target'] not in places or (action == 'agent.note.write'
                                                and request['target'] == 'shared'):
             raise be.ProviderDenied('Invalid workspace note.')
-        if not self.room_note_allowed(store, owner, conversation, message, request['target'], write=(
-                action == 'agent.note.write' and request['target'] in ('memory', 'user'))):
-            raise be.ProviderDenied('Workspace note denied for a room turn or an event.')
+        if not self.room_note_allowed(store, owner, conversation, message, request['target']):
+            raise be.ProviderDenied('Workspace note denied for a room turn.')
         scope, note_bot = places[request['target']]
         # dezk-ai/dezk#363: an agent's own note and the profile keep the date and the conversation of each entry.
         dated = request['target'] in ('memory', 'user')

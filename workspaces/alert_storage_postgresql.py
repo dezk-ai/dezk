@@ -57,11 +57,6 @@ class PostgreSQLAlertRecords:
         return dict(self.db.execute('''SELECT source_row,id FROM events WHERE source=%s AND kind='write-approval'
             AND resolved_at IS NULL ORDER BY position LIMIT %s''', (source, limit)).fetchall())
 
-    def question_events(self, source, tenant, subject, turn):
-        return [r[0] for r in self.db.execute('''SELECT id FROM events WHERE source=%s AND tenant=%s AND subject=%s
-            AND kind='clarification-required' AND routine=%s AND resolved_at IS NULL''',
-            (source, tenant, subject, turn)).fetchall()]
-
     def history(self, tenant, subject, before, since, limit):
         return self.db.execute('''SELECT position,id,kind,created,text,markdown,severity,read_at,conversation,
             source,source_row,grant_handle,routine FROM events WHERE tenant=%s AND subject=%s AND position<%s

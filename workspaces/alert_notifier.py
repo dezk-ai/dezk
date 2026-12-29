@@ -40,15 +40,11 @@ APPROVALS, OPEN_APPROVALS = 'write-approvals', 200
 RETRY_DELAYS = (60, 120, 300, 600, 1200)
 # Only explicit requests for attention become alerts; turn outcomes and
 # clarification questions stay in chat.
-# ADR 0131: a scheduled turn that stopped at its limits is an exception,
-# because no member is watching it. ADR 0316 amendment of 2026-12-28 (Proposed): so is a question of
-# background work, which waits for the member's answer. ``question-closed`` resolves its alert.
+# ADR 0131: a scheduled turn that stopped at its limits is the one exception,
+# because no member is watching it.
 TURN_KINDS = {'bot-requested': 'bot-requested',
-              'paused': 'turn-paused',
-              'question-asked': 'clarification-required',
-              'question-closed': 'question-closed'}
-# Recognize legacy kinds from earlier launches, but do not create new failed-turn alerts or an alert for a
-# clarification of a turn that a member started.
+              'paused': 'turn-paused'}
+# Recognize legacy kinds from earlier launches, but do not create new failed-turn or clarification alerts.
 # ADR 0133, 2026-10-11: a routine paused because its room changed; its owner
 # must approve it again. A later approval or end resolves the alert. A routine
 # that ended because its room was deleted tells its owner once.
@@ -63,7 +59,7 @@ def _added_kinds():
 
 ADDED_KINDS = _added_kinds()
 ASSISTANT_KINDS = frozenset({'admin-routine', 'sign-in-policy', *ADDED_KINDS})
-KINDS = frozenset(TURN_KINDS.values()) - {'question-closed'} | {'turn-finished', 'turn-failed', 'clarification-required',
+KINDS = frozenset(TURN_KINDS.values()) | {'turn-finished', 'turn-failed', 'clarification-required',
                                           'reconnect-required', 'routine-paused', 'routine-ended',
                                           'write-approval', 'write-approval-expired'} | ASSISTANT_KINDS
 DEFAULT_SEVERITY = {'turn-finished': 'info', 'turn-failed': 'warning',
@@ -402,10 +398,6 @@ class AlertNotifier:
             events = db.routine_events(name, item['tenant'], item['subject'], routine)
             db.resolve_events(item['tenant'], item['subject'], events, self.clock(), pending_only=True)
             return 0
-        if kind == 'question-closed':
-            events = db.question_events(name, item['tenant'], item['subject'], _identifier(item['turn']))
-            db.resolve_events(item['tenant'], item['subject'], events, self.clock(), pending_only=True)
-            return 0
         if kind == 'reconnect-resolved':
             # ADR 0097 amendment 2026-10-11: a later read under the same grant.
             self._resolve_grants(db, item['tenant'], item['subject'], [_identifier(item['grant'])])
@@ -420,8 +412,7 @@ class AlertNotifier:
                     return 0
                 db.resolve_events(item['tenant'], item['subject'], [event], self.clock(), pending_only=True)
             source = f'{name}:expired'
-        if (kind not in KINDS and kind not in self.added_kinds or kind == 'turn-failed'
-                or kind == 'clarification-required' and item.get('turn') is None):
+        if kind not in KINDS and kind not in self.added_kinds or kind in ('turn-failed', 'clarification-required'):
             return 0
         grant = _identifier(item['grant']) if kind == 'reconnect-required' and item.get('grant') else None
         if kind == 'reconnect-required' and db.reconnect_exists(
@@ -445,9 +436,7 @@ class AlertNotifier:
         inserted = db.insert_event((event, source, item['id'], item['tenant'], item['subject'], kind,
                                     item.get('conversation'), created, alert_message, alert_markdown,
                                     severity_for(kind, item.get('severity'), self.added_kinds),
-                                    # The routine that paused, or the turn that waits for an answer.
-                                    _identifier(item['routine'] if kind == 'routine-paused' else item['turn'])
-                                    if kind in ('routine-paused', 'clarification-required') else None, grant))
+                                    _identifier(item['routine']) if kind == 'routine-paused' else None, grant))
         if not inserted:
             return 0
         attended = kind == 'write-approval' and item.get('unattended') is not True
@@ -515,7 +504,7 @@ def content_source(call, tenant):
                 continue
             rows.append({'id': item['id'], 'tenant': tenant, 'subject': item['subject'],
                          'kind': kind, 'conversation': item['conversation'],
-                         **{key: item[key] for key in ('text', 'markdown', 'severity', 'turn') if key in item}})
+                         **{key: item[key] for key in ('text', 'markdown', 'severity') if key in item}})
         return {'latest': page['latest'], 'rows': rows}
     return f'content:{tenant}', read
 

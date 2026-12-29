@@ -95,7 +95,6 @@ export function startChat(page: ChatPage) {
     view: panels.view,
     routinesView: panels.routinesView,
     jobsView: panels.jobsView,
-    eventsView: panels.eventsView,
     skillsView: skills.skillsView,
     botsView: bots.botsView,
   };
@@ -128,7 +127,6 @@ export function startChat(page: ChatPage) {
     openingContext: bots.openingContext,
     refreshSchedules: panels.refreshSchedules,
     refreshJobs: panels.refreshJobs,
-    followJobs: panels.followJobs,
     seedSkillsFromCache: skills.seedSkillsFromCache,
     refreshSkills: skills.refreshSkills,
     refreshSelectedSkills: skills.refreshSelectedSkills,

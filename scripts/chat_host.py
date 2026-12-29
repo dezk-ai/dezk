@@ -421,8 +421,8 @@ class ChatHost:
 
     def provider_wait(self, claim, error, code):
         """ADR 0316 amendment of 2026-12-28: when the next attempt of this claim's turn may start, whose worker says
-        that the turn waits for its model provider or its member, or None when the turn failed. The queue holds the
-        bounds. A turn beside the member's desktop has no later attempt (section 2)."""
+        that the turn waits for its model provider, or None when the turn failed. The queue holds the bounds. A turn
+        beside the member's desktop has no later attempt (section 2)."""
         wait = getattr(error, 'provider_wait', None)
         if wait is None or claim.get('channel_class') == 'coexisting' or getattr(self, 'room_turn', False):
             return None
@@ -1359,8 +1359,7 @@ class ChatHost:
         if job is not None:
             from workspaces.dispatch_queue import job_deadline
             from workspaces.model_protocol import MAX_RUN_SECONDS
-            return int(min(MAX_RUN_SECONDS, max(JOB_ATTEMPT_FLOOR_SECONDS,
-                                                job_deadline(job, job['paused']) - time.time())))
+            return int(min(MAX_RUN_SECONDS, max(JOB_ATTEMPT_FLOOR_SECONDS, job_deadline(job) - time.time())))
         reader = getattr(self.model, 'turn_run_seconds', None)
         if not callable(reader):
             return RUN_SECONDS
@@ -2580,7 +2579,7 @@ class ChatHost:
             except Exception as exc:
                 phases.mark('admission_failed')
                 kept = self.left_for_restart(claim)
-                from workspaces.denials import diagnostic, from_exception
+                from workspaces.denials import from_exception
                 # ADR 0316 amendment of 2026-12-20: a job attempt that paused at its run deadline is no failure.
                 # Its turn goes back to the queue for the next attempt, or the queue records the job's end.
                 # Amendment of 2026-12-28: neither is a turn that waits for its model provider.
@@ -2590,7 +2589,7 @@ class ChatHost:
                     resume = code if code == 'run-deadline' or until is not None else None
                 paused = resume is not None
                 if until is not None:
-                    logging.getLogger(__name__).warning('Agent turn waits: turn=%s code=%s seconds=%d',
+                    logging.getLogger(__name__).warning('Agent turn waits for its model provider: turn=%s code=%s seconds=%d',
                                                         turn['id'], resume, until - time.time())
                 if paused:
                     served = self.served_turn(claim, turn['id'])
@@ -2601,8 +2600,6 @@ class ChatHost:
                     self.release_wake(turn['id'], lease)
                 elif not kept:
                     detail = from_exception(exc)
-                    if detail['code'] == 'member-answer':
-                        detail = diagnostic('question-limit')  # The queue takes no other waiting turn.
                     # Release still requires every consumer retirement and model
                     # quiescence; otherwise stop() fences the generation.
                     self.retain_provider_timeout(claim, exc)

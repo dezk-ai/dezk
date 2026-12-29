@@ -29,14 +29,13 @@ _ABSENT = object()
 
 class BotGateway:
     def __init__(self, *, content: PrivateContent, dispatch, history, cancel=None, activity=None, run_usage=None,
-                 activity_stop=None, jobs=None, goal=None, answer=None):
+                 activity_stop=None, jobs=None, goal=None):
         self.content, self.dispatch, self.history_reader = content, dispatch, history
         self.cancel_reader = cancel
         self.activity_reader = activity
         self.run_usage_reader = run_usage
         self.jobs_reader = jobs
         self.goal_reader = goal
-        self.answer_writer = answer
         self.activity_stopper = activity_stop
 
     def create(self, cookie, bot=None, previous=None):
@@ -558,16 +557,6 @@ class BotGateway:
         identifier(job)
         return self.content({'action': 'job_stop', 'cookie': cookie, 'conversation': conversation, 'job': job})
 
-    def question_answer(self, cookie, conversation, turn, question, text):
-        """ADR 0316 amendment of 2026-12-28: the member answers the question that a background turn waits for."""
-        from .background_questions import answer_checked
-        _session(cookie)
-        identifier(conversation)
-        answer_checked(turn, question, text)
-        if not callable(self.answer_writer):
-            raise ProviderDenied('Background questions unavailable.')
-        return self.answer_writer(cookie, conversation, turn, question, text)
-
     def goal(self, cookie, conversation):
         """ADR 0316 section 8: the goal of this conversation's agent, for its owner, or None."""
         _session(cookie)
@@ -584,35 +573,6 @@ class BotGateway:
         return self.content({'action': 'goal_decide', 'cookie': cookie, 'conversation': conversation, 'goal': goal,
                              'decision': decision, **({} if runs is None and budget_micros is None else {
                                  'runs': runs, 'budget_micros': budget_micros})})
-
-    def event_triggers(self, cookie, conversation):
-        """ADR 0316 section 5: the event triggers of this conversation's agent, for its owner."""
-        _session(cookie)
-        identifier(conversation)
-        return self.content({'action': 'event_triggers', 'cookie': cookie, 'conversation': conversation})
-
-    def event_trigger_create(self, cookie, conversation, trigger):
-        """The member makes a trigger, which approves its instruction and limits. Only this answer has the secret."""
-        _session(cookie)
-        identifier(conversation)
-        return self.content({'action': 'event_trigger_create', 'cookie': cookie, 'conversation': conversation,
-                             'trigger': trigger})
-
-    def event_trigger_pause(self, cookie, conversation, event_trigger, paused):
-        _session(cookie)
-        identifier(conversation)
-        identifier(event_trigger)
-        if type(paused) is not bool:
-            raise ProviderDenied('Invalid event trigger.')
-        return self.content({'action': 'event_trigger_pause', 'cookie': cookie, 'conversation': conversation,
-                             'trigger': event_trigger, 'paused': paused})
-
-    def event_trigger_delete(self, cookie, conversation, event_trigger):
-        _session(cookie)
-        identifier(conversation)
-        identifier(event_trigger)
-        return self.content({'action': 'event_trigger_delete', 'cookie': cookie, 'conversation': conversation,
-                             'trigger': event_trigger})
 
     def schedules(self, cookie, conversation):
         _session(cookie)

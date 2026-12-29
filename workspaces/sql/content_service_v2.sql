@@ -759,23 +759,4 @@ ALTER TABLE "agent_goals" ADD COLUMN "authority" text NULL;
 -- Add field waiting_since to agentgoal
 --
 ALTER TABLE "agent_goals" ADD COLUMN "waiting_since" double precision NULL;
---
--- Add field subscription to agentjob
---
-ALTER TABLE "agent_jobs" ADD COLUMN "subscription" text NULL;
---
--- Create model EventDelivery
---
-CREATE TABLE "event_deliveries" ("tenant" text NOT NULL, "subscription" text NOT NULL, "delivery" text NOT NULL, "subject" text NOT NULL, "received" double precision NOT NULL, "first" double precision NOT NULL, "joined" integer DEFAULT 0 NOT NULL, "state" text NOT NULL, "started" double precision NULL, "job" text NULL, "nonce" bytea NULL, "ciphertext" bytea NULL, PRIMARY KEY ("tenant", "subscription", "delivery"));
---
--- Create model EventSubscription
---
-CREATE TABLE "event_subscriptions" ("tenant" text NOT NULL, "id" text NOT NULL, "subject" text NOT NULL, "workspace" text NOT NULL, "agent" text NOT NULL, "conversation" text NOT NULL, "nonce" bytea NOT NULL, "ciphertext" bytea NOT NULL, "limits" text NOT NULL, "state" text NOT NULL, "reason" text NULL, "session_digest" text NOT NULL, "permission_revision" bigint NOT NULL, "created" double precision NOT NULL, "approved" double precision NOT NULL, "authority" text NOT NULL, "authority_digest" text NULL, CONSTRAINT "event_subscription_states" CHECK ((("reason" IS NULL AND "state" = 'active') OR ("reason" IS NOT NULL AND "state" = 'paused'))), CONSTRAINT "event_subscription_namespace" FOREIGN KEY ("tenant") REFERENCES "conversation_namespaces" ("tenant") DEFERRABLE INITIALLY DEFERRED, PRIMARY KEY ("tenant", "id"));
-ALTER TABLE "event_deliveries" ADD CONSTRAINT "event_delivery_states" CHECK ((("ciphertext" IS NOT NULL AND "nonce" IS NOT NULL AND "state" = 'waiting') OR ("ciphertext" IS NULL AND "nonce" IS NULL AND "state" IN ('joined', 'filtered', 'started', 'over-limit', 'missed', 'dropped'))));
-ALTER TABLE "event_deliveries" ADD CONSTRAINT "event_delivery_started" CHECK ((("job" IS NOT NULL AND "started" IS NOT NULL AND "state" = 'started') OR (NOT ("state" = 'started') AND "job" IS NULL AND "started" IS NULL)));
-CREATE UNIQUE INDEX "event_delivery_waiting" ON "event_deliveries" ("tenant", "subscription") WHERE "state" = 'waiting';
-ALTER TABLE "event_deliveries" ADD CONSTRAINT "event_delivery_namespace" FOREIGN KEY ("tenant") REFERENCES "conversation_namespaces" ("tenant") DEFERRABLE INITIALLY DEFERRED;
-CREATE INDEX "event_delivery_received" ON "event_deliveries" ("received");
-CREATE INDEX "event_subscription_id" ON "event_subscriptions" ("id");
-CREATE INDEX "event_subscription_agent" ON "event_subscriptions" ("tenant", "subject", "agent");
 COMMIT;

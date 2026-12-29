@@ -73,21 +73,6 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.queue.enqueue(self.owner, turn, self.context)
         return turn
 
-    def asks(self, clock, seconds, *, message=None, job=None, attempt=1, background=True):
-        """A turn, new without ``message``, runs and asks its member a question. Return it and whether it waits."""
-        if message is None:
-            message = str(uuid4())
-            self.queue.enqueue(self.owner, message, {**self.context, 'conversation': str(uuid4()), 'message': message},
-                               background=background, **({} if job is None else {'job': job}))
-        slot, until = self.queue.acquire(self.owner, 'bot')['slot'], clock[0] + seconds
-        self.assertEqual(slot, attempt_run(message, attempt))
-        self.retired.add(slot)
-        allowed = self.queue.provider_wait(self.owner, message, 'member-answer', until)
-        waits = self.queue.retire(self.owner, slot, resume=('member-answer', clock[0], until))
-        self.assertEqual(allowed is not None, waits)
-        self.waits_until = allowed
-        return message, waits
-
     def test_manual_handoff_receipt_stays_on_turn_outside_bot_authority_context(self):
         desktop = self.queue.acquire(self.owner, 'desktop')
         turn = str(uuid4())
@@ -383,49 +368,6 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.queue.retire(self.owner, turn)  # Fencing never needs live user authority.
         with self.assertRaises(ProviderDenied):
             self.queue.acquire(self.owner, 'desktop')
-
-        # ADR 0316 amendment of 2026-12-28: a turn that waits for its member's answer holds no slot.
-        self.allowed = True
-        clock, agent, limited = [time.time()], str(uuid4()), 'provider-rate-limit'
-        with patch.object(self.queue, 'wall', side_effect=lambda: clock[0]):
-            # A job's run time stops while it waits: 20 hours later it has the time that it had. All its questions share
-            # one day, and an answer that comes early gives back the rest of the wait.
-            job = str(uuid4())
-            self.queue.create_job(self.owner, job, agent=agent, origin_conversation=str(uuid4()), kind='background',
-                                  limits={'run_seconds': 1800, 'spend_micros': 1_000_000, 'rounds': 50}, created=clock[0])
-            clock[0] += 600
-            message, waits = self.asks(clock, 86400, job=job)
-            self.assertEqual((waits, self.queue.settle_jobs(self.owner)), (True, [(job, 'resume_pending', None)]))
-            shown = lambda: {row['id']: (row['waits_for'], row['waits_until']) for row in self.queue.agent_jobs(
-                self.owner, agent)}[job]
-            self.assertEqual(shown(), ('member-answer', clock[0] + 86400))
-            clock[0] += 72000
-            self.assertEqual(self.queue.settle_jobs(self.owner), [])
-            self.assertTrue(self.queue.member_answered(self.owner, message))
-            self.assertEqual(shown()[1], None)
-            # The answer gives no authority: the next attempt starts only under one that still stands.
-            self.allowed = False
-            with self.assertRaises(ProviderDenied):
-                self.queue.acquire(self.owner, 'bot')
-            self.allowed = True
-            self.assertEqual(self.asks(clock, 86400, message=message, attempt=2), (message, True))
-            self.assertEqual((shown(), self.waits_until), (('member-answer', clock[0] + 14400), clock[0] + 14400))
-            clock[0] += 14400
-            slot = self.queue.acquire(self.owner, 'bot')['slot']
-            self.assertEqual((slot, self.queue.turn_job(self.owner, message)['paused']), (attempt_run(message, 3), 86400))
-            self.assertIsNone(self.queue.provider_wait(self.owner, message, 'member-answer', clock[0] + 600))
-            self.assertIsNotNone(self.queue.provider_wait(self.owner, message, limited, clock[0] + 1100))
-            self.assertIsNone(self.queue.provider_wait(self.owner, message, limited, clock[0] + 1200 - 59))
-            # The host was away after the wait: the run time that was left passed, and the job says so.
-            self.retired.add(slot)
-            self.assertTrue(self.queue.retire(self.owner, slot, resume=('host-restart', clock[0])))
-            clock[0] += 1200
-            self.assertEqual(self.queue.settle_jobs(self.owner), [(job, 'expired', 'job-time-limit')])
-            # The member's Stop ends a turn that waits, and no answer brings it back.
-            message, waits = self.asks(clock, 9000)
-            self.assertTrue(waits and self.queue.cancel(self.owner, message))
-            self.assertEqual((self.queue.member_answered(self.owner, message), self.queue.acquire(self.owner, 'bot')),
-                             (False, None))
 
     def test_member_cancel_names_the_end_and_outranks_the_hosts_later_report(self):
         # GUI sweep 2026-10-11: a member's Cancel showed the host's
@@ -832,44 +774,14 @@ class DispatchQueueTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 self.assertEqual((record['attempt'], record['crashes'], record['waits'], 'until' in record), (3, 1, 1, False))
                 self.queue.cancel(self.owner, message)
         # Waiting routines leave places in the queue for the member's own messages.
-        ends, routines = [], []
+        ends = []
         for _ in range(5):
             message, now = str(uuid4()), time.time()
-            routines.append(message)
             self.queue.enqueue(self.owner, message, {**self.context, 'conversation': str(uuid4()), 'message': message}, background=True)
             claim = self.queue.acquire(self.owner, 'bot')
             self.retired.add(claim['slot'])
             ends.append(self.queue.retire(self.owner, message, resume=('model-service-error', now, now + 600)))
         self.assertEqual(ends, [True] * 4 + [False])
-
-        # A question to the member waits the same way, exactly until its end. Its limit counts both kinds of wait.
-        clock = [now]
-        with patch.object(self.queue, 'wall', side_effect=lambda: clock[0]):
-            refused = [self.asks(clock, 9000)]
-            self.queue.cancel(self.owner, routines[0])
-            refused += [self.asks(clock, 9000, background=False)]  # A member's own turn never waits.
-            asked, waits = self.asks(clock, 9000)
-            self.assertTrue(waits)
-            refused += [self.asks(clock, 9000)]
-            self.assertEqual([(waits, self.queue.failure(self.owner, turn)['code']) for turn, waits in refused],
-                             [(False, 'question-limit')] * 3)
-            for turn in routines[1:4]:
-                self.queue.cancel(self.owner, turn)
-            # The page tells this wait from a provider's. Only the answer ends it early, and only once.
-            asking, waiting = {}, {}
-            self.queue.states(self.owner, [asked], asking=asking, waiting=waiting)
-            self.assertEqual((asking, waiting, self.queue.acquire(self.owner, 'bot')), ({asked: now + 9000}, {}, None))
-            self.assertEqual((self.queue.answer_awaited(foreign, asked), self.queue.member_answered(foreign, asked)),
-                             (False, False))
-            clock[0] += 7200
-            self.assertEqual([self.queue.answer_awaited(self.owner, asked), self.queue.member_answered(self.owner, asked),
-                              self.queue.member_answered(self.owner, asked), self.queue.answer_awaited(self.owner, asked)],
-                             [True, True, False, False])
-            # The two hours do not count in the time in which the turn can resume after a crash.
-            slot = self.queue.acquire(self.owner, 'bot')['slot']
-            self.retired.add(slot)
-            self.assertTrue(self.queue.retire(self.owner, slot, resume=('host-restart', clock[0] + 60)))
-            self.queue.cancel(self.owner, asked)
 
     def test_two_connections_cannot_claim_same_workspace(self):
         self.enqueue()

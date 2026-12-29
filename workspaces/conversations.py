@@ -104,7 +104,6 @@ from .conversation_validators import (
 )
 
 from .conversation_store.evidence_and_finish import EvidenceFinishMixin as _EvidenceFinishMixin
-from .conversation_store.event_triggers import EventTriggersMixin as _EventTriggersMixin
 from .conversation_store.history_and_search import HistoryAndSearchMixin as _HistoryAndSearchMixin
 from .conversation_store.notes_and_files import NotesAndFilesMixin as _NotesAndFilesMixin
 from .conversation_store.retention_and_alerts import RetentionAlertsMixin as _RetentionAlertsMixin
@@ -117,7 +116,6 @@ class ConversationStore(
     _TurnsTranscriptsMixin,
     _EvidenceFinishMixin,
     _HistoryAndSearchMixin,
-    _EventTriggersMixin,
 ):
     """One operator-provisioned tenant database with mandatory injected guards.
 
@@ -372,7 +370,7 @@ class ConversationStore(
     # of the conversation. A row of another operation is not a turn's own event: the expiry keeps it and the pages
     # do not read it.
     TURN_OPERATIONS = ('turn.submitted', 'turn.started', 'turn.finished', 'turn.clarification', 'turn.paused',
-                       'bot.alert', 'routine.problem', 'routine.quiet', 'turn.question')
+                       'bot.alert', 'routine.problem', 'routine.quiet')
 
     def _prefetched(self, subject, conversation, messages, kinds=None, start=0, include_feedback=False):
         """The turns' content rows in one read, where the records support it; a history page

@@ -538,7 +538,6 @@ class EvidenceFinishMixin:
                 pending = ProviderDenied('Steering pending.')
                 pending.diagnostic = diagnostic('member-steering')
                 raise pending
-            asked = self.asked_member(subject, conversation, message)
             reads.close()  # Before the first write: the prefetched rows no longer describe the message.
             if details and (details['references'] or details['omitted']):
                 self.write(cipher, subject, conversation, message, 'citation_details', 0, details)
@@ -578,8 +577,6 @@ class EvidenceFinishMixin:
                 self.record_activity(subject, 'turn.clarification', 'asked', conversation, message)
                 self.records.execute(Op.FINISH_INSERT,
                                 (self._last_activity_id, preview))
-            if asked:
-                self.close_question(subject, conversation, message)
             state = {'completed': 'successful', 'unverified': 'unverified', 'failed': 'failed',
                      'canceled': 'canceled', 'round_limit': 'limit-reached'}[outcome]
             if outcome == 'completed':

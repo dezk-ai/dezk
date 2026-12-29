@@ -350,7 +350,7 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
         return web.FileResponse(target, headers={'X-Content-Type-Options': 'nosniff'})
 
     async def forward(request, release_slot=None):
-        if (request.path.startswith(('/desktop/api/', '/chat/api', '/chat/hooks/'))
+        if (request.path.startswith('/desktop/api/') or request.path.startswith('/chat/api')
                 or request.path == '/desktop/ws' or request.headers.get('Upgrade')
                 or request.path in (SPEAK_PATH, STREAM_SESSION_PATH, STREAM_FINISH_PATH)):
             raise web.HTTPNotFound()

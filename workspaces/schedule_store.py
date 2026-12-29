@@ -22,14 +22,12 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from .agent_goals import REPORTED, RESULTS, RESUMABLE, after_run, goal_limits
-from .background_questions import QUESTION_WAIT_SECONDS
 from .errors import ProviderDenied
 from .identifiers import canonical_uuid, workspace_owner
 from .timezones import zone, zone_name
 from .synchronized import LeafLock, synchronized
 from .schedule_records import ScheduleOperation
 from .content_store_operation import stored_operation
-from .event_trigger_rows import EventTriggerRows
 
 
 def schedule_stops():
@@ -348,7 +346,7 @@ def checked_spec(spec, now, zone_id=None):
 AGENT_MESSAGE_SECONDS = 86400  # ADR 0260 section 4: a pending message expires after 24 hours.
 
 
-class ScheduleStore(EventTriggerRows):
+class ScheduleStore:
     """Schedules in the content database, opened only through `from_records`."""
 
     @classmethod
@@ -585,16 +583,13 @@ class ScheduleStore(EventTriggerRows):
     @stored(readonly=True)
     def agent_jobs_standing(self, now=None):
         # ADR 0316 section 4: an ended job whose report waits keeps its authority, within the same standing time.
-        # The publisher fixes ``ends`` once, before the job runs, so it covers the time that the job can wait for its
-        # member's answers. A job that asked nothing leaves this list at its earlier end, and its authority ends there.
         rows = (self.records.execute(ScheduleOperation.AGENT_JOB_STANDING_SELECT).fetchall()
                 + self.records.execute(ScheduleOperation.AGENT_JOB_REPORT_STANDING_SELECT).fetchall())
         return [{'id': row['id'], 'owner': {'tenant': row['tenant'], 'subject': row['subject'],
                                             'workspace': row['workspace']},
                  'conversation': row['conversation'], 'proposer_session_digest': row['session_digest'],
                  'proposer_run': row['run'], 'permission_revision': row['permission_revision'],
-                 'ends': (row['created'] + json.loads(row['limits'])['run_seconds'] + self.JOB_STANDING_GRACE
-                          + QUESTION_WAIT_SECONDS),
+                 'ends': row['created'] + json.loads(row['limits'])['run_seconds'] + self.JOB_STANDING_GRACE,
                  'authority_digest': row['authority_digest']} for row in rows]
 
     @stored(readonly=True)
@@ -1082,7 +1077,6 @@ class ScheduleStore(EventTriggerRows):
                                  (owner['tenant'], owner['subject'], _uuid(bot, 'bot')))
             self.records.execute(ScheduleOperation.AGENT_GOAL_BOT_UPDATE,
                                  (owner['tenant'], owner['subject'], _uuid(bot, 'bot')))
-            self._event_triggers_pause_agent(owner, bot)
             return self.records.execute(ScheduleOperation.EXPIRE_BOT_UPDATE, (reason, now, owner['tenant'], owner['subject'],
                                                     _uuid(bot, 'bot'))).rowcount
 
@@ -1146,8 +1140,6 @@ class ScheduleStore(EventTriggerRows):
             target = (_uuid(tenant, 'tenant'), _uuid(subject, 'subject'))
             self.records.execute(ScheduleOperation.AGENT_JOB_ERASE_DELETE, target)
             self.records.execute(ScheduleOperation.AGENT_GOAL_ERASE_DELETE, target)
-            self.records.execute(ScheduleOperation.EVENT_DELIVERIES_ERASE_DELETE, target)
-            self.records.execute(ScheduleOperation.EVENT_TRIGGERS_ERASE_DELETE, target)
             self.records.execute(ScheduleOperation.ERASE_MEMBER_TURNS_DELETE, target)
             return self.records.execute(ScheduleOperation.ERASE_MEMBER_DELETE, target).rowcount
 

@@ -8,7 +8,6 @@ from uuid import uuid4
 from testing.model_broker_v2_fixture import (
     ModelBrokerV2Fixture, BatchTransport, completed, text_event, tool_event)
 from .job_spend import JobSpend
-from .model_delegation import BACKGROUND_TASK_GUIDANCE
 from .model_prices import MICRO, RATE_FIELDS
 from .completion_policy import (
     CONTINUE_SAME_REQUEST, CORRECTION, ENDING_CHECK_OPEN, SILENT_FAILURE_CORRECTION, SILENT_RETRY_CORRECTION)
@@ -353,18 +352,6 @@ class FollowThroughTests(ModelBrokerV2Fixture):
         self.assertIn('The main agent sent this steering note', note)
         self.assertIn('<main_agent_steering>\nActually make it a table.\n</main_agent_steering>', note)
         self.assertNotIn('member', note)
-        self.assertIn(BACKGROUND_TASK_GUIDANCE, late_transport.calls[1][0]['context']['instructions'])
-        # Section 5: an event's job runs in the member's conversation, so the notes there are the member's.
-        for flags, tag, guided in (({}, 'main_agent_steering', True), ({'event_turn': True}, 'member_steering', False)):
-            job, transport = self.subject_fixture(), BatchTransport([completed(text_event('Answer'))])
-            job.steering = [{'sequence': 0, 'text': 'Actually make it a table.'}]
-            broker = job.broker(transport, agent_context=lambda grant, job=job, flags=flags: {
-                **job.agent_context(grant), 'job_turn': True, 'job_deadline': 4600, **flags})
-            broker.turn('trusted')
-            await broker.respond_v2('trusted', job.request())
-            context = transport.calls[0][0]['context']
-            self.assertIn(f'<{tag}>', json.dumps(context['messages']))
-            self.assertIs(BACKGROUND_TASK_GUIDANCE in context['instructions'], guided)
 
     async def test_correction_cannot_change_tools_or_introduce_guest_messages(self):
         for segment, tools in (([], []), ([{'role': 'user', 'content': 'replace the request'}],

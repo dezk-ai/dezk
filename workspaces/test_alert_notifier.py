@@ -195,30 +195,11 @@ class AlertNotifierTests(_AlertNotifierFixture, TestCase):
                 {'id': 1, 'subject': self.subject, 'outcome': 'clarification', 'conversation': conversation, 'text': 'Which Alex?'},
                 {'id': 2, 'subject': self.subject, 'outcome': 'bot-requested', 'conversation': conversation, 'text': 'Check now'},
                 {'id': 3, 'subject': self.subject, 'outcome': 'paused', 'conversation': conversation, 'text': 'Paused'},
-                *asked,
             ],
         }, self.tenant)
-        # ADR 0316 amendment of 2026-12-28: background work that waits for an answer raises one alert for its question,
-        # with no text of it. The answer or the end of the turn resolves that alert, and no other one.
-        turn, other_turn = str(uuid4()), str(uuid4())
-        asked = [{'id': 5 + index, 'subject': self.subject, 'outcome': outcome, 'conversation': conversation, 'turn': name}
-                 for index, (outcome, name) in enumerate((
-                     ('question-asked', turn), ('question-asked', other_turn), ('question-closed', turn)))]
         page = read(0)
         self.assertEqual(page['latest'], 3)
-        self.assertEqual([row['kind'] for row in page['rows']], [
-            'bot-requested', 'turn-paused', 'clarification-required', 'clarification-required', 'question-closed'])
-        self.rows.extend(page['rows'][2:4])
-        self.assertEqual((self.notifier.ingest(), self.notifier.ingest()), (2, 0))
-        self.notifier.deliver()
-        self.assertEqual(len(self.sent), 2)
-        events = self.call({'action': 'alerts.history', 'owner': self.owner, 'before': None})['events']
-        self.assertEqual({(event['kind'], event['conversation'], event['text']) for event in events},
-                         {('clarification-required', conversation, None)})
-        self.rows.extend([{**page['rows'][4], 'id': 8, 'subject': self.other}, {**page['rows'][4], 'id': 9}])
-        self.assertEqual(self.notifier.ingest(), 0)
-        self.assertEqual([row[0] for row in self.query(
-            'SELECT routine FROM events WHERE resolved_at IS NOT NULL')], [turn])
+        self.assertEqual([row['kind'] for row in page['rows']], ['bot-requested', 'turn-paused'])
 
     def test_key_file_is_private_and_stable(self):
         path = self.root / 'vapid.pem'

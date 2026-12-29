@@ -464,16 +464,11 @@ class TurnsAndCompactionMixin:
         mb = _mb()
         request = mb.redacted_request(self, request)
         result = await self._respond_v2(channel, request, canceled=canceled, deliver=deliver)
-        if result is mb._REBUILD:
-            # The refused build's kept runtime block is not sent again; the next round only loses its cache.
-            self._compacted, self._kept_runtime = None, (None, [])
-            result = await self._respond_v2(channel, request, canceled=canceled, deliver=deliver)
-        if self.provider_wait is not None and (self.last_diagnostic or {}).get('code') == 'member-answer':
-            # ADR 0316 amendment of 2026-12-28: the round is settled, and its question waits for the member. The
-            # attempt ends here, so that no loop runs the call.
-            from ..denials import DiagnosticDenied
-            raise DiagnosticDenied('member-answer')
-        return result
+        if result is not mb._REBUILD:
+            return result
+        # The refused build's kept runtime block is not sent again; the next round only loses its cache.
+        self._compacted, self._kept_runtime = None, (None, [])
+        return await self._respond_v2(channel, request, canceled=canceled, deliver=deliver)
 
     def _overflows(self, raw_context, options=None, *, allow_tools=True):
         """ADR 0290 section 4: whether the profile's own check refuses this context, with the company statement,
