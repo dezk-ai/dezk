@@ -112,7 +112,10 @@ A failed check is a wrong or missing secret, and a wrong, missing, malformed or 
 
 With a secret in a header, the member can name the header that holds the sender's delivery identifier.
 The host then drops a repeat for 7 days.
-With no such header, each request is a new event.
+The host compares identifiers only after the secret is right, only within one endpoint, and only for a request that it accepted.
+A repeat gets the normal answer.
+An identifier has at most 256 characters, and a longer one gets `400`.
+With no such header, or with an empty one, each request is a new event.
 
 ### 4. Publish
 
@@ -177,6 +180,7 @@ It links to the guide for an HTTPS address.
 The company setting `agent_endpoints` controls the feature, and it is off by default.
 A security administrator changes it.
 When it is off, no endpoint accepts a request, no agent has the tool, and the endpoints stay in the list as paused.
+The host then also refuses to make, approve, resume or test an endpoint, and to turn one on for an app.
 The setting also controls the event triggers of the amendment of ADR 0316.
 
 ### 8. An app starts its agent
@@ -189,14 +193,18 @@ The web server answers that path itself and does not pass it to the app.
 So the app has no secret, and the page needs no other network permission.
 
 The web server takes the request only from the page of that app in its current visit.
-It needs the one-time value of the visit in the path, the content type `application/json`, and the origin that the browser gives to that page.
+It needs the value of the visit, the content type `application/json`, and the origin that the browser gives to that page.
 A request from another site, another app or another page of Dezk is refused, also when the person is signed in.
+At each request the host checks that the visitor is still signed in, still has access to the app, and that the app is not public.
 The host knows the app and the signed-in visitor from the visit, and not from the request.
 It adds the visitor to the values as the member identifier of the host, in the form of an Identifier, and never as a name that a person can edit.
+The host reserves the name of this value, so no declared field can have it, and it does not count in the limits for Identifier fields.
+Requests of different visitors never join into one run.
 This shows which session sent the request, and not that the person selected a button: the code of the app can send it alone.
 
 It is off for each app until the owner turns it on, on the same card.
 An app that is open to anyone with the link cannot use it, because its visitor is not known.
+When the owner makes an app public, its endpoints pause.
 The owner's limits apply, and each visitor has a lower one.
 
 ### Audit
@@ -204,7 +212,7 @@ The owner's limits apply, and each visitor has a lower one.
 The host reserves audit capacity before it makes, changes or stops an endpoint, and before it starts a run.
 The record has the endpoint, the member, the agent and the outcome, and for a run that an app starts, the visitor.
 It has no secret and no value.
-A wrong secret is counted, and the list shows the count to the member.
+Each failed check is counted, and the list shows the count to the member.
 
 ### Control classification
 
@@ -248,6 +256,7 @@ The two must agree before one of them is released.
 - If a signed request in the form of one more family of services is a third check: a named header, a prefix, and hexadecimal or base64 text.
 - The layout of the card and of the list.
 - The lower limit of one visitor of an app.
+- If the page of an app sends the value of the visit in a header, so that it is not in one more address.
 
 ## Delivery
 
@@ -268,7 +277,7 @@ The two must agree before one of them is released.
 6. The agent's request makes no endpoint before the member approves it, and the secret is in no turn and in no stored conversation.
 7. An event's turn cannot make an endpoint.
 8. A tool that sends or changes something outside Dezk asks again in the run, also with an earlier approval, unless the member selected it on the card and the earlier approval still stands.
-9. With the company setting off, each endpoint refuses requests at once.
+9. With the company setting off, each endpoint refuses requests at once, and the host refuses to make, approve, resume or test one.
 10. A loopback and a private address show their warning, and the member can still publish.
 11. An app starts only the endpoints of its own agent, a public app starts none, and the program of the app never gets the request.
     The same request from another site, from another app or without the visit is refused.
