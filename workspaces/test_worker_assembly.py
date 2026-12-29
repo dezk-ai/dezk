@@ -353,8 +353,10 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
                             for entry in tools.values()))
 
     def test_conversation_history_search_is_v2_only_and_can_be_disabled(self):
-        tool = self.assemble(host_conversation_history_tools=True).broker.host_tools['conversation_history.search']
-        self.assertEqual((tool['action_class'], tool['execution']), ('connector', 'guest-called'))
+        tools = self.assemble(host_conversation_history_tools=True).broker.host_tools
+        self.assertEqual({name: (tool['action_class'], tool['execution']) for name, tool in tools.items()
+                          if name != 'message_agent'},
+                         {f'conversation_history.{name}': ('connector', 'guest-called') for name in ('read', 'search')})
         self.assertEqual(set(self.assemble(host_conversation_history_tools=False).broker.host_tools), {'message_agent'})
         for invalid in ('yes', 1, {}):
             with self.subTest(invalid=invalid), self.assertRaises(ProviderDenied):

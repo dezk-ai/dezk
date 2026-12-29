@@ -177,8 +177,8 @@ class FinalAnswerRoundTests(ModelBrokerV2Fixture):
             '</parameter>\n</function>\n</tool_call>')], profile)
 
 
-    async def test_empty_answer_on_a_profile_with_a_stream_shape_is_failed(self):
-        """The empty-answer path put the stream shape in the variable
+    async def test_an_empty_answer_is_asked_for_once_more_and_then_fails_with_its_stream_shape(self):
+        """A turn is not lost to one empty reply. The empty-answer path once put the stream shape in the variable
         that held the provider stream, so the cleanup called ``aclose`` on a
         dictionary and the round raised after it was recorded."""
         shape = {'fields': {}, 'finish_reason': 'stop', 'text_bytes': 0, 'calls': 0, 'dropped': 0}
@@ -203,13 +203,44 @@ class FinalAnswerRoundTests(ModelBrokerV2Fixture):
                         await stream.aclose()
                 return Recorded()
 
-        broker = self.broker(ShapeTransport([completed()]))
-        result = await broker.respond_v2('trusted', self.request())
-        self.assertEqual(closed, [True])  # the provider stream itself was closed
-        self.assertEqual(result['outcome'], 'failed')
-        self.assertEqual(broker.last_diagnostic['code'], 'model-answer-empty')
-        self.assertEqual(broker.last_failure['stream'], shape)
-        self.assertEqual(self.content_outcomes, ['failed'])
+        from .completion_policy import EMPTY_ANSWER_CORRECTION
+        read, retry = tool_event(str(uuid4()), 'connector.mail.read', {}), ('continuation_required', 'empty-answer-retry')
+        failed = ('failed', 'model-answer-empty')
+        for index, (case, host_read, replies, rounds) in enumerate((
+                ('empty twice, no tools', False, [[], []], [retry, failed]),
+                ('blank text, then an answer', True, [[text_event(' \n')], [text_event('Done.')]], [retry, ('completed', None)]),
+                ('empty again after a tool round', True, [[], [read], []], [retry, ('tool_results_required', None), failed]))):
+            with self.subTest(case=case):
+                if index:
+                    while self._cleanups:
+                        cleanup, args, kwargs = self._cleanups.pop()
+                        cleanup(*args, **kwargs)
+                    self.setUp()
+                closed.clear()
+                options = {'host_tools': self.host_tools(name='connector.mail.read')[1]} if host_read else {}
+                transport = ShapeTransport([completed(*reply) for reply in replies])
+                broker = self.broker(transport, **options)
+                request = self.request(1)
+                first = await broker.respond_v2('trusted', request, deliver=self.deliver)
+                self.assertEqual((first['outcome'], self.content_outcomes), ('continuation_required', []))
+                self.assertEqual(broker.follow_through_corrections, [{'round': 1, 'kind': 'model_answer_empty'}])
+                # A reconnected worker replays the round without a model call, asks in the same words, and asks once.
+                self.ledger.close()
+                self.ledger = self.reopen_ledger()
+                broker = self.broker(transport, **options)
+                self.assertEqual(await broker.respond_v2('trusted', request, deliver=self.deliver), first)
+                for number in range(2, len(rounds) + 1):
+                    result = await broker.respond_v2('trusted', self.request(number), deliver=self.deliver)
+                self.assertEqual((result['outcome'], self.content_outcomes), (rounds[-1][0], [rounds[-1][0]]))
+                self.assertNotIn('set_aside', self.content_flags[-1])
+                self.assertEqual([tuple(row) for row in self.ledger_db.execute(
+                    'SELECT state, terminal_diagnostic FROM rounds ORDER BY round_number').fetchall()], rounds)
+                asked = [message.get('content') or '' for message in transport.calls[1][0]['context']['messages']]
+                self.assertTrue(any(EMPTY_ANSWER_CORRECTION.strip() in text for text in asked), asked)
+                self.assertEqual((len(transport.calls), closed), (len(rounds), [True] * len(rounds)))
+                if rounds[-1] == failed:
+                    self.assertEqual(broker.last_diagnostic['code'], 'model-answer-empty')
+                    self.assertEqual(broker.last_failure['stream'], shape)
 
     async def test_guest_called_and_nested_reads_cannot_execute_in_final_round(self):
         outputs, tools = self.host_tools(name='connector.mail.read')

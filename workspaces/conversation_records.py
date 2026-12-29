@@ -65,6 +65,12 @@ class ConversationOperation(Enum):
     TURN_CURSOR_SELECT = (
         'SELECT cursor FROM conversation_turns WHERE conversation_turns.tenant=%(tenant)s AND expired_at IS '
         'NULL AND subject=%(p0)s AND conversation=%(p1)s AND message=%(p2)s')
+    EARLIER_TURN_SELECT = (
+        'SELECT message FROM conversation_turns WHERE conversation_turns.tenant=%(tenant)s AND expired_at IS '
+        'NULL AND subject=%(p0)s AND conversation=%(p1)s AND cursor<%(p2)s ORDER BY cursor DESC LIMIT 1')
+    LATER_TURN_SELECT = (
+        'SELECT message FROM conversation_turns WHERE conversation_turns.tenant=%(tenant)s AND expired_at IS '
+        'NULL AND subject=%(p0)s AND conversation=%(p1)s AND cursor>%(p2)s ORDER BY cursor LIMIT 1')
     EXPIRE_TURN_CONTENT_INSERT = (
         'UPDATE conversation_turns SET expired_at=%(p4)s WHERE tenant=%(tenant)s AND conversation=%(p0)s AND '
         'subject=%(p1)s AND message=%(p2)s AND cursor=%(p3)s AND expired_at IS NULL')

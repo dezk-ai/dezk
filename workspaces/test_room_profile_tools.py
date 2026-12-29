@@ -55,6 +55,9 @@ class RoomProfileToolsTests(TestCase):
             self.assertEqual(_bot_tools({'tools': ['connector.work.mail', 'read_file']}),
                              ['connector.work.mail', 'read_file'])
         self.assertEqual(_bot_tools({'tools': ['connector.mcp.issues', 'read_file']}), ['connector.mcp.issues', 'read_file'])
+        # A list made before the read of a match names only the search, as the list of an existing assistant does.
+        self.assertEqual(_bot_tools({'tools': ['conversation_history.search']}),
+                         ['conversation_history.read', 'conversation_history.search'])
         record = ModelBroker._bot_record(broker, {'bot': {'tools': None, 'families': ['drive']}})
         self.assertEqual(record['tools'], ['connector.drive'])
         # A room that shares the agent's own note adds the memory tool, and only it.

@@ -29,6 +29,7 @@ from .model_protocol import (
     image_count,
     validate_request,
 )
+from .remote_llama import measured_checked
 
 
 PROVIDER_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -178,10 +179,36 @@ def block_declared_tool_name(name, declared_tools, closed_tools):
     )
 
 
+def _thinking_bytes(blocks):
+    """UTF-8 bytes of thinking/reasoning content in replayed provider blocks, excluding visible text,
+    tool_use blocks (already in ``raw_context``), and cryptographic signatures."""
+    total = 0
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "thinking" and isinstance(block.get("thinking"), str):
+            total += len(block["thinking"].encode("utf-8"))
+        elif block.get("type") == "redacted_thinking" and isinstance(block.get("data"), str):
+            total += len(block["data"].encode("utf-8"))
+        elif isinstance(block.get("reasoningContent"), dict):
+            content = block["reasoningContent"]
+            reasoning = content.get("reasoningText")
+            if isinstance(reasoning, dict) and isinstance(reasoning.get("text"), str):
+                total += len(reasoning["text"].encode("utf-8"))
+            elif isinstance(content.get("redactedContent"), str):
+                total += len(content["redactedContent"].encode("utf-8"))
+    return total
+
+
 class BaseClaudeProfile:
     """Shared message normalization, context-bound calculation, and thinking-replay state."""
 
     accepts_closed_tools = True
+    # The broker may pass a measurement of an earlier round (``measured``).
+    scales_bound = True
+    # Without a provider count, Anthropic's docs put 1M tokens near 2.5M chars (~30%+ more tokens on newer
+    # Claude models); 1.5x bytes//4 (~2.67 B/tok) keeps planning ahead while non-Claude profiles stay at 1.
+    unmeasured_plan_scale = 1.5
     units = "tokens"
     _provider_label = "Anthropic"
 
@@ -219,10 +246,29 @@ class BaseClaudeProfile:
             "calls": deepcopy(calls),
             "visible": visible,
             "size": len(raw),
+            "thinking_size": _thinking_bytes(blocks),
         }
         for call_id in calls:
             self._tool_replay[call_id] = saved
         self._replay_bytes += len(raw)
+
+    def replayed_thinking_bytes(self, context):
+        """UTF-8 bytes of replayed thinking blocks present in ``context`` but absent from ``raw_context``."""
+        if not self.preserves_thinking or not self._tool_replay or not isinstance(context, dict):
+            return 0
+        messages = context.get("messages")
+        if not isinstance(messages, list):
+            return 0
+        seen, total = set(), 0
+        for message in messages:
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                continue
+            for call in message.get("tool_calls") or ():
+                replay = self._tool_replay.get(call.get("id")) if isinstance(call, dict) else None
+                if replay is not None and replay["group"] not in seen:
+                    seen.add(replay["group"])
+                    total += replay["thinking_size"]
+        return total
 
     @staticmethod
     def _append_blocks(messages, role, blocks):
@@ -256,16 +302,43 @@ class BaseClaudeProfile:
         closed = sorted(set(closed_tools) - set(aliases))
         return encoded, tools, aliases, closed
 
-    def _check_context_bound(self, encoded, replay_bytes, message_count, tool_count, context):
-        bound = (
+    def _context_estimate(self, encoded, replay_bytes, message_count, tool_count, context):
+        return (
             (len(encoded) + replay_bytes) // 2
             + 64 * (message_count + tool_count + 1)
             + 8192
             + 2000 * image_count(context)
         )
-        if bound + self.max_output_tokens > self.context_tokens:
-            raise DiagnosticDenied("model-context-limit")
-        return bound
+
+    def _resolve_bound(self, encoded, replay_bytes, message_count, tool_count, context, measured, estimate_only):
+        """Return the raw estimate when ``estimate_only`` is set, or the checked prompt bound."""
+        estimate = self._context_estimate(encoded, replay_bytes, message_count, tool_count, context)
+        if estimate_only:
+            return estimate
+        return self._check_context_bound(estimate, measured)
+
+    def _check_context_bound(self, estimate, measured):
+        """ADR 0290: the prompt bound. Only a request that the estimate refuses uses ``measured``, the provider's
+        count of an earlier request of the turn and the estimate of that request. When appending, the counted prefix
+        keeps its exact count with a 5% cushion and only the new delta takes the fail-closed estimate. When shrinking
+        (after clearing older tool results), the estimate scales with a 10% density-shift margin clamped to [0.5, 1.0].
+        A request admitted so reserves the whole room, so its real count cannot pass the reserve."""
+        measured_checked(measured)
+        room = self.context_tokens - self.max_output_tokens
+        if estimate <= room:
+            return estimate
+        if measured is not None:
+            count, before = measured
+            if estimate >= before:
+                # Exact integer ceil(count * 1.05) + unmeasured delta.
+                projected = min(estimate, (count * 105 + 99) // 100 + (estimate - before))
+            else:
+                # Exact integer ceil(estimate * min(1.0, max(0.5, count / before * 1.10))).
+                numerator = min(before * 100, max(before * 50, count * 110))
+                projected = min(estimate, (estimate * numerator + before * 100 - 1) // (before * 100))
+            if projected <= room:
+                return room
+        raise DiagnosticDenied("model-context-limit")
 
     def _convert_messages(self, messages, tools, aliases, closed=()):
         label = self._provider_label
@@ -617,21 +690,27 @@ class BaseClaudeTransport:
             del credential
             timeout = aiohttp.ClientTimeout(total=600, connect=5, sock_read=self.sock_read_timeout)
             queue = asyncio.Queue()
+            progress = StreamProgress()
+            self.stream_progress = progress
             if self.stream_observer is not None:
                 self.stream_observer.stream_started()
             reader = asyncio.get_running_loop().create_task(
-                self._read(payload, checked, timeout, queue)
+                self._read(payload, checked, timeout, queue, progress=progress)
             )
             self._readers.add(reader)
             reader.add_done_callback(self._readers.discard)
             del checked
-            while True:
-                item = await queue.get()
-                if item is STREAM_END:
-                    return
-                if isinstance(item, BaseException):
-                    raise item
-                yield item
+            try:
+                while True:
+                    item = await queue.get()
+                    if item is STREAM_END:
+                        return
+                    if isinstance(item, BaseException):
+                        raise item
+                    yield item
+            finally:
+                if self.stream_progress is progress:
+                    self.stream_progress = None
 
         return iterate()
 
@@ -640,8 +719,9 @@ class BaseClaudeTransport:
             self._connector = aiohttp.TCPConnector(use_dns_cache=False)
         return self._connector
 
-    async def _consume_stream_chunks(self, response, decoder, request, began, queue, timing, state):
-        self.stream_progress = decoder.progress
+    async def _consume_stream_chunks(self, response, decoder, request, began, queue, timing, state, progress=None):
+        if progress is not None:
+            decoder.progress = progress
         drained = 0
         captured = False
         first_text = first_queued = False

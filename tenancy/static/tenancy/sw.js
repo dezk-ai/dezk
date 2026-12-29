@@ -14,6 +14,8 @@ const TEXT = {
     'turn-paused': 'A scheduled run paused at its limits. Open the conversation to continue it.',
     'routine-paused': 'A routine that posts to a room is paused until you approve it again.',
     'routine-ended': 'A routine ended because its room was deleted.',
+    'write-approval': 'An agent is waiting for your approval.',
+    'write-approval-expired': 'A request expired before you approved it. Nothing was sent.',
     'admin-routine': 'An Admin assistant routine finished.',
     'sign-in-policy': 'Your company sign-in rule changed.',
 };

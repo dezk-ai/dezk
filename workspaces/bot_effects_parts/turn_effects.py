@@ -49,6 +49,7 @@ EFFECT_FIELDS = {
     'bot.propose_instructions': {'action', 'run', 'mode', 'text', 'reason'},
     'personal_skill.draft': {'action', 'run', 'name', 'description', 'text'},
     'conversation.search': {'action', 'run', 'query', 'limit'},
+    'conversation.read': {'action', 'run', 'conversation', 'message', 'offset'},
     'skill.list': {'action', 'run'},
     'skill.catalog.search': {'action', 'run', 'query', 'offset'},
     'skill.catalog.view': {'action', 'run', 'scope', 'catalog_id', 'revision', 'digest', 'file_path', 'offset'},
@@ -318,6 +319,7 @@ class TurnEffectsMixin:
         'attachment.list': '_effect_attachment',
         'attachment.key': '_effect_attachment',
         'conversation.search': '_effect_conversation_search',
+        'conversation.read': '_effect_conversation_read',
         'agent.sources': '_effect_agent_sources',
         'agent.round': '_effect_agent_round',
         'steering.close': '_effect_steering_close',
@@ -469,7 +471,8 @@ class TurnEffectsMixin:
                 state['adjacent'] = True
             else:
                 state['adjacent'] = False
-            search_read = action == 'conversation.search' and operation == 'history' and item is None
+            search_read = (action in ('conversation.search', 'conversation.read') and operation == 'history'
+                           and item is None)
             # ADR 0243 section 5: a note is the member's, and the grant's owner is the member.
             if action in ('agent.note.read', 'agent.note.write', 'agent.note.import'):
                 # The call may read its own turn's request, for the turn's origin.

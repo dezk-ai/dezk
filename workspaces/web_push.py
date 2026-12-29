@@ -117,10 +117,11 @@ def vapid_headers(key, endpoint: str, subject: str, *, now=None) -> dict:
     return {'Authorization': f'vapid t={token}, k={vapid_public(key)}'}
 
 
-def push_request(key, subscription, payload: dict, *, subject: str, ttl=3600):
-    """The URL, headers and body of one push; the caller sends it."""
+def push_request(key, subscription, payload: dict, *, subject: str, ttl=3600, urgency='normal'):
+    """The URL, headers and body of one push; the caller sends it. A push service holds a ``normal`` push for a
+    sleeping phone; ``high`` wakes it (RFC 8030 section 5.3)."""
     checked = subscription_checked(subscription)
     body = encrypt(json.dumps(payload, separators=(',', ':')).encode(), checked['keys']['p256dh'], checked['keys']['auth'])
     headers = {**vapid_headers(key, checked['endpoint'], subject), 'Content-Encoding': 'aes128gcm',
-               'Content-Type': 'application/octet-stream', 'TTL': str(int(ttl)), 'Urgency': 'normal'}
+               'Content-Type': 'application/octet-stream', 'TTL': str(int(ttl)), 'Urgency': urgency}
     return checked['endpoint'], headers, body

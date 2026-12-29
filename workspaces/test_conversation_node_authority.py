@@ -338,6 +338,8 @@ class ConversationHistoryToolTests(TestCase):
 
     def content(self, grant, action, **values):
         self.calls.append((grant, action, values))
+        if action == 'conversation.read':
+            return {'found': values['offset'] == 0}
         return {'query': values['query'], 'matches': [], 'truncated': False, 'untrusted': True}
 
     def call(self, arguments, name='conversation_history.search'):
@@ -360,5 +362,16 @@ class ConversationHistoryToolTests(TestCase):
                                 ({'query': 'x', 'kind': 'work', 'limit': 2}, {'kind': 'work'})):
             self.call(arguments)
             self.assertEqual(self.calls.pop()[2], {'query': 'x', 'limit': arguments.get('limit', 5), **sent})
+        # The read takes the identifiers of a match, and it says plainly that a turn is not there.
+        read = lambda arguments: json.loads(self.call(arguments, name='conversation_history.read'))
+        match = {'conversation': str(uuid4()), 'message': str(uuid4())}
+        for arguments in ({}, {'conversation': match['conversation']}, {**match, 'message': 'x'}, {**match, 'offset': -1},
+                          {**match, 'offset': '0'}, {**match, 'owner': 'x'}, ['x']):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(read(arguments)['refused'], 'tool-arguments-invalid')
+        self.assertEqual(self.calls, [])
+        self.assertEqual(read(match), {'found': True})
+        self.assertEqual(self.calls.pop()[1:], ('conversation.read', {**match, 'offset': 0}))
+        self.assertIn('no such turn', read({**match, 'offset': 7})['guidance'])
         with self.assertRaises(ProviderDenied):
             self.call({'query': 'x'}, name='conversation_history.delete')

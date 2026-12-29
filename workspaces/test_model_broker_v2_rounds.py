@@ -452,18 +452,20 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
             return self.agent_round(grant, start)
 
         call_id, again = str(uuid4()), str(uuid4())
-        transport = BatchTransport([completed(tool_event(call_id)), completed(tool_event(again, arguments={'command': 'ls'})),
-                                    completed(text_event('done'))])
+        transport = BatchTransport([
+            completed(tool_event(call_id)),
+            completed(tool_event(again, arguments={'command': 'ls'}), input_tokens=9),
+            completed(text_event('done'), input_tokens=10)])
         broker = self.broker(transport, agent_context=context, agent_round=round_context)
-        # A profile that takes a measured prompt scale gets, from round 2 on, the scale that the provider's
-        # count of the round before gave (8 counted tokens of a 1,024-token estimate: the 0.5 floor).
-        scales, original = [], broker.profile.request
+        # A profile that takes a measured prompt size gets, from round 2 on, the provider's count of the round
+        # before and the estimate of the same request.
+        counts, original = [], broker.profile.request
         broker.profile.scales_bound = True
 
         def scaled(context, *, allow_tools=True, estimate_only=False, **options):
             if estimate_only:
                 return 1024
-            scales.append(options.get('bound_scale'))
+            counts.append(options.get('measured'))
             return original(context, allow_tools=allow_tools)
         broker.profile.request = scaled
         broker.turn('trusted')
@@ -483,7 +485,61 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
             'name': 'terminal', 'content': "/second {'HERMES_RPC_TOKEN': 'x9_-Q'}",
         }]), deliver=self.deliver)
         self.assertEqual(third['outcome'], 'completed')
-        self.assertEqual((scales[0], scales.count(0.5)), (None, 2))
+        self.assertEqual(counts, [None, (8, 1024), (9, 1024)])
+        # A round that is built again in this process keeps the measurement that it first used, and a measurement
+        # is of one turn and one model.
+        grant = broker.check('trusted')
+        self.assertEqual([broker._bound_options(grant, number) for number in (1, 2, 3, 4)],
+                         [{}, {'measured': (8, 1024)}, {'measured': (9, 1024)}, {'measured': (10, 1024)}])
+        self.assertEqual(broker._bound_options({**grant, 'message': str(uuid4())}, 4), {})
+        # Clearing keeps the monotonic max ratio so cleared outputs stay cleared, while planning uses the latest ratio.
+        raw = {'instructions': 'x' * 2000, 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []}
+        broker._observe_bound_scale(grant, 700, raw, raw, {})
+        high_plan = broker._plan_scale(grant)
+        # Round 5 freezes the plan ratio it first reads so a replay in this process builds the same decision.
+        frozen_plan = broker._plan_scale(grant, 5)
+        broker._observe_bound_scale(grant, 10, raw, raw, {})
+        self.assertTrue(broker._clear_scale(grant, 2) < broker._clear_scale(grant, 5) < 1)
+        self.assertEqual(broker._plan_scale(grant, 5), frozen_plan)
+        self.assertEqual(frozen_plan, high_plan)
+        self.assertLess(broker._plan_scale(grant), high_plan)
+        self.assertEqual(broker._bound_options(grant, 5), {'measured': (700, 1024)})
+        self.assertEqual(broker._bound_options(grant, 6), {'measured': (10, 1024)})
+        # Measured plan ratio carries across turns of the same conversation & model; prefix measurement stays per-turn.
+        next_turn = {**grant, 'message': str(uuid4())}
+        self.assertEqual(broker._bound_options(next_turn, 4), {})
+        self.assertEqual(broker._plan_scale(next_turn), broker._plan_scale(grant))
+        self.assertEqual(broker._plan_scale({**grant, 'conversation': str(uuid4())}), 1)
+        # Replayed thinking text bytes (absent from raw_context) do not inflate plan or clear density ratios;
+        # signatures, visible text, and tool_use blocks are excluded from thinking_size.
+        from .anthropic_model import OPUS_THINKING_MODEL
+        thinking_profile = AnthropicProfileV2(model=OPUS_THINKING_MODEL, context_tokens=400_000)
+        t_call = str(uuid4())
+        thinking_profile.remember_tool_response([
+            {'type': 'thinking', 'thinking': 't' * 140_000, 'signature': 'sig' * 5_000},
+            {'type': 'text', 'text': 'visible'},
+            {'type': 'tool_use', 'id': 'toolu_1', 'name': 'terminal', 'input': {'command': 'ls'}},
+        ], {t_call: {'name': 'terminal', 'arguments': {'command': 'ls'}, 'alias': 'terminal', 'provider_id': 'toolu_1'}})
+        think_raw = {'instructions': 'rules', 'messages': [
+            *[{'role': 'user', 'content': 'u' * 55_600} for _ in range(5)],
+            {'role': 'assistant', 'content': 'visible'},
+            {'role': 'assistant', 'tool_calls': [{'id': t_call, 'type': 'function',
+                                                  'function': {'name': 'terminal', 'arguments': {'command': 'ls'}}}]},
+            {'role': 'tool', 'tool_call_id': t_call, 'name': 'terminal', 'content': 'ok'},
+        ], 'tools': [self.declaration()]}
+        self.assertEqual(thinking_profile.replayed_thinking_bytes(think_raw), 140_000)
+        saved_profile = broker.profile
+        broker.profile = thinking_profile
+        try:
+            think_grant = {**grant, 'message': str(uuid4())}
+            broker._observe_bound_scale(think_grant, 105_000, think_raw, think_raw, {})
+            self.assertAlmostEqual(broker._plan_scale(think_grant), 1.0, delta=0.05)
+            self.assertAlmostEqual(broker._clear_scale(think_grant, 2), 0.6, delta=0.05)
+        finally:
+            broker.profile = saved_profile
+        broker.profile.model = 'another-model'
+        self.assertEqual([broker._bound_options(grant, number) for number in (2, 4)], [{}, {}])
+        self.assertEqual(broker._plan_scale(grant), 1)
         # Each round read asks only for the records after those the turn's reads gave.
         self.assertEqual(whole, [0])
         self.assertEqual([start for _, start in narrow], [0, narrow[0][0]])
@@ -778,6 +834,18 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
                     tools=[own.declaration(), delegate_task_declaration(jobs, default)]), deliver=own.deliver)
                 self.assertEqual(done['outcome'], 'completed')
                 self.assertEqual('# Long work' in transport.calls[0][0]['context']['instructions'], default)
+                # A Write tool call of a turn that no member started says so, for the alert of its approval.
+                asked = []
+                broker.host_mcp_labels = frozenset({'docs'})
+                broker.host_mcp_call = lambda _grant, tool, _arguments, asked=asked, **options: asked.append(
+                    (tool['tool'], options.get('unattended')))
+                broker.native_mcp_tools = {f'mcp__docs__{name}': {
+                    'label': 'docs', 'tool': name, 'read': name == 'search', 'host_name': f'connector.docs.{name}',
+                    'declaration': own.declaration(f'mcp__docs__{name}')} for name in ('search', 'create')}
+                broker._host_mcp_tools('trusted')
+                for name in broker.native_mcp_tools:
+                    broker.host_tools[name]['execute'](own.grant, {}, {'arguments': {}})
+                self.assertEqual(asked, [('search', None), ('create', None if 'member_turn' in context else True)])
         self.assertEqual([item['round'] for item in del_broker.round_timings], [1])
         self.assertEqual(del_broker._delegations[(d_call, 1)],
                          {'refused': True, 'refusal_reason': 'task-out-of-range'})
@@ -1071,6 +1139,136 @@ class RoundCacheTests(TestCase):
             self.assertEqual(rnd._handle_function_call.await_count > 0, working)
             self.assertNotIn(PRIVATE, repr(events))
 
+        async def check_retry_progress_isolation(case):
+            # Closing Attempt 1 cancels its reader on remote Chat/Responses/Ollama transports, clears
+            # stream_progress only if it still owns it, and late headers/chunks from a stale Attempt 1
+            # can never overwrite or increment Attempt 2's StreamProgress.
+            cancels_on_close = not case.name.startswith(('anthropic ', 'bedrock '))
+            entered = [asyncio.Event(), asyncio.Event()]
+            release = [asyncio.Event(), asyncio.Event()]
+            first_fed = asyncio.Event()
+            seen = []
+
+            class Reply:
+                status, headers = 200, {}
+
+                def __init__(self, idx):
+                    self.idx = idx
+                    self.content_type = case.content_type
+                    self.content = self
+
+                async def __aenter__(self):
+                    entered[self.idx].set()
+                    await release[self.idx].wait()
+                    return self
+
+                async def __aexit__(self, *_args):
+                    return False
+
+                def iter_chunked(self, _size):
+                    async def gen():
+                        yield case.thinking[0]
+                        if self.idx == 0:
+                            first_fed.set()
+                        else:
+                            await asyncio.Event().wait()
+                    return gen()
+
+            class Session:
+                def __init__(self, *_args, **_kwargs):
+                    pass
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *_args):
+                    return False
+
+                def post(self, *_args, **_kwargs):
+                    idx = len(seen)
+                    seen.append(idx)
+                    return Reply(idx)
+
+            async def start(stream):
+                task = asyncio.create_task(anext(stream))
+                return task
+
+            async def cancel_wait(task):
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+            with patch('aiohttp.ClientSession', Session):
+                try:
+                    s1 = case.transport.events(case.payload, case.credential)
+                    t1 = await start(s1)
+                    await asyncio.wait_for(entered[0].wait(), 2)
+                    p1 = case.transport.stream_progress
+                    self.assertIsNotNone(p1)
+                    readers1 = set(case.transport._readers)
+                    self.assertEqual(len(readers1), 1)
+                    reader1 = next(iter(readers1))
+
+                    await cancel_wait(t1)
+                    await s1.aclose()
+                    self.assertIsNone(case.transport.stream_progress)
+                    if cancels_on_close:
+                        self.assertTrue(reader1.done())
+
+                    s2 = case.transport.events(case.payload, case.credential)
+                    t2 = await start(s2)
+                    await asyncio.wait_for(entered[1].wait(), 2)
+                    p2 = case.transport.stream_progress
+                    self.assertIsNotNone(p2)
+                    self.assertIsNot(p2, p1)
+
+                    if not cancels_on_close:
+                        # Late Attempt 1 HTTP 200 headers and thinking chunk must not touch Attempt 2's progress.
+                        release[0].set()
+                        await asyncio.wait_for(first_fed.wait(), 2)
+                        await asyncio.sleep(0)
+                        await asyncio.sleep(0)
+                        self.assertIs(case.transport.stream_progress, p2)
+                        self.assertEqual(p2.count, 0)
+                        self.assertGreater(p1.count, 0)
+
+                    release[1].set()
+                    async def wait_p2():
+                        while p2.count == 0:
+                            await asyncio.sleep(0)
+                    await asyncio.wait_for(wait_p2(), 2)
+                    self.assertIs(case.transport.stream_progress, p2)
+                    await cancel_wait(t2)
+                    await s2.aclose()
+                    self.assertIsNone(case.transport.stream_progress)
+
+                    if cancels_on_close and not case.name.startswith('openai '):
+                        # Closing an older stream after a newer stream started must not clear the newer progress.
+                        entered[:] = [asyncio.Event(), asyncio.Event()]
+                        release[:] = [asyncio.Event(), asyncio.Event()]
+                        seen.clear()
+                        oa = case.transport.events(case.payload, case.credential)
+                        ta = await start(oa)
+                        await asyncio.wait_for(entered[0].wait(), 2)
+                        pa = case.transport.stream_progress
+                        ob = case.transport.events(case.payload, case.credential)
+                        tb = await start(ob)
+                        await asyncio.wait_for(entered[1].wait(), 2)
+                        pb = case.transport.stream_progress
+                        self.assertIsNot(pa, pb)
+                        await cancel_wait(ta)
+                        await oa.aclose()
+                        self.assertIs(case.transport.stream_progress, pb)
+                        await cancel_wait(tb)
+                        await ob.aclose()
+                        self.assertIsNone(case.transport.stream_progress)
+                finally:
+                    for ev in release:
+                        ev.set()
+                    await case.transport.stop_readers()
+
         with self.subTest('stream-idle-timeout-and-retry-hygiene'):
             asyncio.run(check_idle_and_retries())
         for sent in ('thinking', 'hidden', 'quiet'):
@@ -1079,6 +1277,15 @@ class RoundCacheTests(TestCase):
                     beats = case.thinking[:1] + beats if sent == 'quiet' else beats + case.call
                     with self.subTest('real-decoder-progress', stream=case.name, sent=sent):
                         asyncio.run(check_real_decoder(case, beats, sent != 'quiet'))
+        for case in provider_streams():
+            with self.subTest('stream-progress-retry-race', stream=case.name):
+                asyncio.run(check_retry_progress_isolation(case))
+        with self.subTest('responses-non-string-working-delta'):
+            from .openai_model import ResponsesDecoder
+            dec = ResponsesDecoder('scope', set(), text_batch_seconds=0)
+            frame = ('data: ' + json.dumps({'type': 'response.reasoning_summary_text.delta', 'delta': ['x']}) + '\n\n').encode()
+            dec.feed(frame)
+            self.assertEqual(dec.progress.count, 0)
 
 
 # --- Merged from workspaces/test_model_reply_observation.py ---
@@ -1350,6 +1557,20 @@ class ContextLimitDiagnosticsTests(TestCase):
             self.assertEqual(seen, [(False, 2)])
             self.assertNotIn('images', rnd.raw_context['messages'][0])
 
+        with self.subTest('overflow_probe_reads_a_call_to_the_reserved_tool'):
+            # The check gets the names that the request gets, or it could not read this history and saw no overflow.
+            from .anthropic_model import AnthropicProfileV2
+            profile = AnthropicProfileV2(context_tokens=65_536)
+            profile.endpoint, call = {'context_tokens': 65_536}, str(uuid4())
+            broker = _ProbeBroker(profile)
+            broker.assistant = None
+            rnd = _round(broker, [
+                {'role': 'user', 'content': 'x' * 60_000}, {'role': 'user', 'content': 'x' * 60_000},
+                {'role': 'assistant', 'tool_calls': [{'id': call, 'type': 'function', 'function': {
+                    'name': model_broker.UNAVAILABLE_TOOL, 'arguments': {}}}]},
+                {'role': 'tool', 'tool_call_id': call, 'name': model_broker.UNAVAILABLE_TOOL, 'content': 'No.'}], 2, 8)
+            self.assertIs(rnd.check_overflow_and_fit_context(), model_broker._REBUILD)
+
         with self.subTest('overflow_probe_defers_each_image_error_independently'):
             for label, kw, want in (
                 ('turn', {'turn_err': ProviderDenied('no'), 'workspace': img('b')}, 1),
@@ -1380,13 +1601,21 @@ class ContextLimitDiagnosticsTests(TestCase):
             self.assertTrue(all(n == 1 for n in seen_imgs))
             self.assertTrue(broker.hidden_context.get(2, {}).get('fitted'))
             self.assertNotIn('images', rnd.raw_context['messages'][-1])
+            # A failed turn-start compaction also skips _REBUILD on overflow so it does not trigger a second call.
+            failed_broker = _ProbeBroker(SimpleNamespace(endpoint={'context_tokens': 100}, request=req))
+            failed_broker.compaction_outcome = 'failed'
+            failed_rnd = _round(failed_broker, [{'role': 'user', 'content': 'hi'},
+                                                {'role': 'tool', 'name': 'read', 'tool_call_id': 'c1',
+                                                 'content': 'x' * 1200}], 2, 8)
+            self.assertIsNone(failed_rnd.check_overflow_and_fit_context())
+            self.assertIsNone(failed_broker._forced_compaction)
 
         with self.subTest('overflows_forwards_allow_tools_without_clobbering_options'):
             calls = []
             broker = _ProbeBroker(SimpleNamespace(request=lambda c, *, allow_tools=True, **o: (calls.append((allow_tools, o)), ({}, 10, 10))[1]))
-            self.assertFalse(broker._overflows({'messages': []}, {'bound_scale': 1.1}, allow_tools=False))
+            self.assertFalse(broker._overflows({'messages': []}, {'measured': (8, 9)}, allow_tools=False))
             self.assertFalse(broker._overflows({'messages': []}, {'allow_tools': False}, allow_tools=True))
-            self.assertEqual(calls, [(False, {'bound_scale': 1.1}), (False, {})])
+            self.assertEqual(calls, [(False, {'measured': (8, 9)}), (False, {})])
 
 
 # --- Merged from workspaces/test_model_rpc_diagnostics.py ---

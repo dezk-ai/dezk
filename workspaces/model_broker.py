@@ -60,6 +60,7 @@ from .review_modes import review_modes_checked
 from .observations import PERMITTED_WITH_GAP as OBSERVATION_CLASSES  # noqa: F401
 from .completion_policy import (CORRECTION as CORRECTION, FINAL_CORRECTION as FINAL_CORRECTION,
                                 FINAL_TOOL_CALL_CORRECTION as FINAL_TOOL_CALL_CORRECTION,
+                                EMPTY_ANSWER_CORRECTION as EMPTY_ANSWER_CORRECTION,
                                 STOPPED_EARLY_CORRECTION as STOPPED_EARLY_CORRECTION,
                                 SILENT_FAILURE_CORRECTION as SILENT_FAILURE_CORRECTION,
                                 SILENT_RETRY_CORRECTION as SILENT_RETRY_CORRECTION,
@@ -138,6 +139,7 @@ from .model_ledger import (
     CORRECTION_LIMIT_FINAL as CORRECTION_LIMIT_FINAL,
     FINAL_TOOL_CALL_RETRY as FINAL_TOOL_CALL_RETRY,
     STEERING_CONTINUATION as STEERING_CONTINUATION,
+    EMPTY_ANSWER_RETRY as EMPTY_ANSWER_RETRY,
     FINAL_CONTINUATION_CODES as FINAL_CONTINUATION_CODES,
     CONTINUATION_CODES as CONTINUATION_CODES,
     truncated_call_refusal as truncated_call_refusal,
@@ -426,6 +428,8 @@ class ModelBroker(
     runner_notes = False
     native_mcp_tools = MappingProxyType({})
     host_mcp_call = None
+    # No member's own message started this turn: a routine, a background job, a goal or a report of jobs.
+    _unattended_turn = False
     host_mcp_labels = frozenset()
     # ADR 0230 slice 6: the company's search provider and Hermes's web tools for it; none by default.
     native_web_tools = MappingProxyType({})

@@ -1004,4 +1004,10 @@ async def serve_turn_v2(reader, writer, broker, channel, *, turn_seconds=TURN_SE
         session.terminal_outcome = await session.drive_turn(turn)
         return session.terminal_outcome
     finally:
-        await session.close()
+        # However the turn ended, it waits for no approval any more.
+        end_calls = getattr(getattr(broker, 'host_mcp_call', None), 'end', None)
+        try:
+            if callable(end_calls):
+                await asyncio.to_thread(end_calls)  # Its calls wait for the connector service.
+        finally:
+            await session.close()

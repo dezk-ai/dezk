@@ -446,6 +446,20 @@ class BotChannelV2Tests(IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ProviderDenied, 'needs the current image'):
             await self.serve(self.opening, broker=broker)
         self.assertEqual(broker.calls, [])
+        # Each end of the turn ends its host calls once, which withdraws a write that still waits.
+        for ended in (None, ProviderDenied('Stopped.'), asyncio.CancelledError()):
+            with self.subTest(ended=ended):
+                reader = asyncio.StreamReader()
+                broker = Complete(reader, [self.first, self.second], self.declaration)
+                broker.host_mcp_call = SimpleNamespace(end=Mock())
+                if ended is not None:
+                    broker.respond_v2 = Mock(side_effect=ended)
+                    with self.assertRaises(type(ended)) as caught:
+                        await self.serve(self.opening, broker=broker)
+                    self.assertIs(caught.exception, ended)
+                else:
+                    await self.serve(self.opening, broker=broker)
+                broker.host_mcp_call.end.assert_called_once_with()
 
     async def test_missing_newline_extra_bytes_and_oversize_deny_before_response(self):
         catalog = encoded(build_tool_catalog([self.declaration]))

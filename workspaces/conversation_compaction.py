@@ -257,18 +257,20 @@ def hidden_context(round_number, messages, omitted, summarized=0):
     return hidden
 
 
-def cleared_tool_results(fixed, messages, *, context_tokens, percent):
+def cleared_tool_results(fixed, messages, *, context_tokens, percent, scale=1):
     """The messages, and the count of tool results cleared, so that ``fixed`` and the messages stay under
     the threshold.
 
     Over the threshold, the oldest tool results longer than CLEAR_MIN_CHARACTERS become CLEARED_TOOL_OUTPUT
     (a web result keeps its sources), web results first and then the others, oldest first, until the estimate is at most CLEAR_TARGET_PERCENT of
     the threshold or only the newest KEEP_RECENT_MESSAGES
-    remain; when that is still over the threshold, those are cleared too, all but the newest tool result. The result depends only on its input, so a replayed round builds the same context."""
+    remain; when that is still over the threshold, those are cleared too, all but the newest tool result. ``scale``
+    is the measured tokens for each token of the estimate, from the provider's count of the turn.
+    The result depends only on its input, so a replayed round builds the same context."""
     threshold = threshold_tokens(context_tokens, percent or default_percent(context_tokens))
     # The providers' fail-closed bound counts half the bytes as tokens, not a quarter, so clearing
     # measures the same way; with a quarter it began only after the provider had refused the request.
-    size = request_tokens({'fixed': fixed, 'messages': messages})
+    size = request_tokens({'fixed': fixed, 'messages': messages}) * scale
     cleared, count = list(messages), 0
     if threshold < 1 or size <= threshold:
         return cleared, 0
@@ -301,7 +303,7 @@ def cleared_tool_results(fixed, messages, *, context_tokens, percent):
                 continue
             cleared[index] = {**message, 'content': placeholder}
             count += 1
-            size -= request_tokens(content) - request_tokens(placeholder)
+            size -= (request_tokens(content) - request_tokens(placeholder)) * scale
             if size <= threshold * CLEAR_TARGET_PERCENT // 100:
                 return cleared, count
     return cleared, count
@@ -486,13 +488,16 @@ def carried_tool_results(records):
 
 
 def plan(instructions, messages, *, context_tokens, percent, summary=False, force=False, tail_tokens=None,
-         tools=None):
+         tools=None, scale=1):
     """The number of earlier turns to fold into the summary, or 0 for no compaction.
 
     ``messages`` is the prefix's history: an optional summary pair (``summary``), then whole earlier turns as
     user and assistant pairs, then the current user message. The tail keeps the newest whole turns up to the
     tail size, and always the last earlier turn and the current message. ``tail_tokens`` replaces the tail size:
-    a round refused as too large keeps only that least tail (2026-11-22, below)."""
+    a round refused as too large keeps only that least tail (2026-11-22, below). ``scale`` is the measured-to-estimated
+    token ratio from the provider's count of the turn."""
+    def tokens(value):
+        return int(estimate_tokens(value) * scale)
     if not percent or context_tokens < 1024:
         return 0
     start = 2 if summary else 0
@@ -500,10 +505,10 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
     if turns < 2:
         return 0
     threshold = threshold_tokens(context_tokens, percent)
-    tool_tokens = estimate_tokens(tools) if tools else 0
+    tool_tokens = tokens(tools) if tools else 0
     payload = {'instructions': instructions, 'messages': messages, **({'tools': tools} if tools else {})}
     if not force and len(messages) <= MESSAGE_LIMIT and not over_threshold(
-            estimate_tokens(payload), context_tokens, percent):
+            tokens(payload), context_tokens, percent):
         return 0
     # Skip non-forced, non-overflow compaction when tool schemas alone fill the threshold and the
     # history is within MESSAGE_LIMIT, so every turn does not re-compact and fold down to one turn.
@@ -515,9 +520,9 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
     # At most half the threshold (net of tool schemas), so the compacted history is under it again. Hermes's 10K
     # floor assumes a window of 64K or more; with the broker's window at 224 messages a small threshold no longer stops it.
     budget = min(_bounded(TAIL_TOKENS, message_threshold * 0.2), message_threshold // 2) if tail_tokens is None else tail_tokens
-    kept, used = 1, estimate_tokens(messages[-3:])
+    kept, used = 1, tokens(messages[-3:])
     while kept < turns:
-        size = estimate_tokens(messages[-3 - 2 * kept:-1 - 2 * kept])
+        size = tokens(messages[-3 - 2 * kept:-1 - 2 * kept])
         if used + size > budget or 2 * (kept + 1) + 1 > TAIL_MESSAGES:
             break
         kept, used = kept + 1, used + size
@@ -525,11 +530,14 @@ def plan(instructions, messages, *, context_tokens, percent, summary=False, forc
 
 
 def _cut(text, most):
-    """``text``, or its head and tail of ``most`` characters with a mark that says how many are missing."""
+    """``text``, or its head and tail of ``most`` characters with a mark that says how many are missing.
+
+    Returns ``text`` unchanged when inserting ``CUT_TURN_TEXT`` would not shorten it, so ``len(result)`` can exceed ``most`` for short strings."""
     if most is None or len(text) <= most:
         return text
     tail = most // 2
-    return text[:most - tail] + CUT_TURN_TEXT.format(cut=len(text) - most) + text[len(text) - tail:]
+    shortened = text[:most - tail] + CUT_TURN_TEXT.format(cut=len(text) - most) + text[len(text) - tail:]
+    return text if len(shortened) >= len(text) else shortened
 
 
 def turns_text(messages, most=None):
@@ -554,7 +562,8 @@ def summary_prompt(previous, messages, fits, *, shorten=False, **options):
 
     def cut(count, *, summary_too=False):
         low = MIN_TURN_CHARACTERS
-        high = max(len(text) for text in [item['content'] for item in messages[:2 * count]] + [previous or ''])
+        high = max([len(item['content']) for item in messages[:2 * count]]
+                   + ([len(previous)] if summary_too and previous else []), default=0)
 
         def tried(most):
             return made(count, most, _cut(previous, most) if summary_too and previous else previous)
@@ -572,7 +581,8 @@ def summary_prompt(previous, messages, fits, *, shorten=False, **options):
             middle = (whole + high + 1) // 2
             candidate = made(middle)
             whole, high, text = (middle, high, candidate) if candidate else (whole, middle - 1, text)
-    if whole < turns and shorten and (shortened := cut(turns)):
+    if whole < turns and shorten and (
+            shortened := cut(turns) or (previous and cut(turns, summary_too=True))):
         return turns, shortened
     if not whole and turns and (shortened := cut(1, summary_too=True)):
         return 1, shortened

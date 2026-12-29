@@ -3,9 +3,12 @@
 import json
 
 from . import _be
+from ..conversation_history_tools import RESULT_LIMIT
 from ..conversation_validators import job_reports_quiet
 from ..job_reports import JOB_LIMITS
+from ..search_words import BEST, SearchWords
 from ..work_log import work_text
+from .transcript_notes import READ_CHARACTERS, SNIPPET_BEFORE, SNIPPET_CHARACTERS, date_text, ranked, searched_texts
 
 
 class TurnContextMixin:
@@ -515,9 +518,11 @@ class TurnContextMixin:
         if (type(query) is not str or not query.strip() or len(query.encode('utf-8')) > 256
                 or type(limit) is not int or not 1 <= limit <= 10):
             raise be.ProviderDenied('Invalid conversation history search.')
-        needle = query.strip().casefold()
+        words = SearchWords(query.strip())
         kind = opts['search_kind']
-        matches = []
+        # The texts with all the words, and those with only some of them, newest first. The second are the
+        # answer only when no text has all the words, so they are not kept after the first text that does.
+        full, some = [], []
         # The bot's own conversations, chosen in SQL, and a bound on
         # the turns decrypted: a search that found nothing decrypted
         # the whole history of up to 100 conversations.
@@ -531,55 +536,107 @@ class TurnContextMixin:
 
         def answer(truncated):
             current()
-            found = matches
-            if matches:
+            found = full or some
+            if found:
                 # A conversation that a held read closed during the search
                 # is dropped too, so the read-then-search race cannot leak.
-                # The answer can then hold fewer than ``limit`` matches.
-                now_closed = self.content.bots.assistant_closed_among(
-                    owner, {match['conversation'] for match in matches})
-                found = [match for match in matches if match['conversation'] not in now_closed]
-            return {'query': query.strip(), 'matches': found, 'truncated': truncated, 'untrusted': True}
+                now_closed = self.content.bots.assistant_closed_among(owner, {item[0] for item in found})
+                found = [item for item in found if item[0] not in now_closed]
+            best = ranked(found, len(words.words))[:limit]
+            dates = {}
+            for conversation in {item[0] for item in best}:
+                dates.update(store.turn_dates(owner['subject'], conversation,
+                                              [item[1] for item in best if item[0] == conversation]))
+            matches = []
+            for conversation, message, role, before, match in best:
+                snippet, _, offset = match.snippet(SNIPPET_BEFORE, SNIPPET_CHARACTERS)
+                matches.append({'conversation': conversation, 'message': message, 'role': role,
+                                'at': date_text(dates.get(message)), 'snippet': snippet,
+                                **({} if role == 'work' else {'offset': before + offset})})
+            return {'query': query.strip(), 'matched': 'some words' if some and not full else 'all words',
+                    'matches': matches, 'truncated': truncated or len(found) > limit, 'untrusted': True}
 
-        def effect():
-            nonlocal budget
-            for row in store.subject_conversations(owner['subject'], limit=100, bot=bot['bot'],
-                                                   default_bot=self.content.default_bot(owner),
-                                                   exclude=closed):
-                current()
-                if budget <= 0:
-                    return be._EarlyEffectResult(answer(True))
-                turns = store.history(owner['subject'], row['conversation'], include_details=False,
-                                      include_work=kind != 'messages')
-                turns, budget = turns[-budget:], budget - len(turns)
-                for turn in reversed(turns):
-                    # Set-aside text, a failed or unverified answer,
-                    # and the draft of an unfinished turn stay with the host.
-                    # An application guard.
-                    texts = []
-                    if kind != 'work':
-                        texts += [('assistant', be.searchable_answer(turn)), ('user', turn['text'])]
-                    if kind != 'messages' and 'work' in turn:
-                        # dezk-ai/dezk#363: the turn's work log entry; it finds a silent run, which has no answer to search.
-                        texts.append(('work', work_text(turn['work'])))
-                    found_turn = False
-                    for role, text in texts:
-                        # With `all`, the entry of a turn whose message or answer matched adds no second match.
-                        snippet = None if role == 'work' and found_turn else be.search_snippet(text, needle)
-                        if snippet is None:
-                            continue
-                        found_turn = True
-                        matches.append({
-                            'conversation': row['conversation'],
-                            'message': turn['message'],
-                            'role': role,
-                            'snippet': snippet,
-                        })
-                        if len(matches) == limit:
-                            return be._EarlyEffectResult(answer(True))
-            return answer(False)
+        perfect = 0
+        for row in store.subject_conversations(owner['subject'], limit=100, bot=bot['bot'],
+                                               default_bot=self.content.default_bot(owner),
+                                               exclude=closed):
+            current()
+            # Newest first, no later text can come before ``limit`` texts with the most points.
+            if budget <= 0:
+                return answer(True)
+            if perfect >= limit:
+                now_closed = self.content.bots.assistant_closed_among(owner, {item[0] for item in full})
+                if now_closed:
+                    full = [item for item in full if item[0] not in now_closed]
+                    perfect = sum(item[-1].points == BEST for item in full)
+                if perfect >= limit:
+                    return answer(True)
+            turns = store.history(owner['subject'], row['conversation'], include_details=False,
+                                  include_work=kind != 'messages')
+            turns, budget = turns[-budget:], budget - len(turns)
+            for turn in reversed(turns):
+                taken = 0
+                for role, before, text in searched_texts(turn, kind):
+                    if role == 'user' and turn['message'] == grant['message']:
+                        # The request that the agent answers now has the words of its own search.
+                        continue
+                    match = words.match(text, every=bool(full))
+                    have = 0 if match is None else 2 if match.complete else 1
+                    # With `all`, the entry of a turn whose message or answer matched as well adds no second match.
+                    if not have or role == 'work' and have <= taken:
+                        continue
+                    taken = max(taken, have)
+                    if match.complete:
+                        some.clear()
+                        perfect += match.points == BEST
+                    (full if match.complete else some).append(
+                        (row['conversation'], turn['message'], role, before, match))
+        return answer(budget < 0)
 
-        return effect()
+    def _effect_conversation_read(self, action, request, grant, bot, opts, store, current):
+        """One turn that ``conversation.search`` can find, in parts (ADR 0204, proposed amendment of 2026-12-28).
+
+        The model names the conversation and the turn, so they only choose among what the search reads: the
+        conversations of the grant's owner with this agent that no held read closed. Any other is not found. An
+        application guard."""
+        be = _be()
+        owner, conversation, message = grant['owner'], request['conversation'], request['message']
+        subject, offset, absent = owner['subject'], request['offset'], {'found': False}
+        if type(offset) is not int or offset < 0:
+            raise be.ProviderDenied('Invalid conversation history read.')
+        if (not store.owned(subject, conversation)
+                or (store.bot_of(subject, conversation) or self.content.default_bot(owner)) != bot['bot']):
+            return absent
+        turn = store.history_turn(subject, conversation, message, include_details=False, required=False,
+                                  include_work=offset == 0)
+        # Checked after the read, so a held read that closes the conversation during it withholds the turn too.
+        if turn is None or self.content.bots.assistant_closed_among(owner, {conversation}):
+            return absent
+        earlier, later = store.turn_neighbours(subject, conversation, turn['cursor'])
+        parts, end, total = {}, offset + READ_CHARACTERS, 0
+        for role, before, text in searched_texts(turn, 'messages'):
+            total = max(total, before + len(text))
+            if piece := text[max(0, offset - before):max(0, end - before)]:
+                parts[role] = piece
+        result = {'found': True, 'conversation': conversation, 'message': message,
+                  'at': date_text(store.turn_dates(subject, conversation, [message]).get(message)),
+                  'outcome': turn['outcome'], **parts,
+                  'next_offset': end if end < total else None, 'previous': earlier, 'next': later, 'untrusted': True}
+        if offset == 0 and 'work' in turn:
+            work = work_text(turn['work'])
+            room = RESULT_LIMIT - len(json.dumps(
+                {**result, 'work': ''}, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8'))
+            if len(json.dumps(work, ensure_ascii=False).encode('utf-8')) - 2 > room:
+                low, high = 0, len(work)
+                while low < high:
+                    mid = (low + high + 1) // 2
+                    if len(json.dumps(work[:mid] + '…', ensure_ascii=False).encode('utf-8')) - 2 <= room:
+                        low = mid
+                    else:
+                        high = mid - 1
+                work = (work[:low] + '…') if room >= 3 else ''
+            result['work'] = work
+        return result
 
     def _effect_agent_sources(self, action, request, grant, bot, opts, store, current):
         owner, conversation, message = grant['owner'], grant['conversation'], grant['message']

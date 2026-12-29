@@ -1012,6 +1012,9 @@ export function mountBots(actions: BotActions) {
         onCancel={cancelDelete}/>}
     </>;
   }
-  return {update(state: State) {root.render(<RegionBoundary name="The agent list" into={rail} item>
-    <Bots key={state.disabled ? 'disabled' : 'active'} state={state}/></RegionBoundary>);}};
+  return {update(state: State) {
+    const resetKey = `${state.disabled ? '1' : '0'}:${state.current || ''}:${(state.bots || []).map(bot => bot.id).join(',')}`;
+    root.render(<RegionBoundary name="The agent list" into={rail} item resetKey={resetKey}>
+      <Bots key={state.disabled ? 'disabled' : 'active'} state={state}/></RegionBoundary>);
+  }};
 }

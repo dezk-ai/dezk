@@ -1,7 +1,9 @@
 import {Fragment, memo, useEffect, useMemo, useRef, useState} from 'react';
+import {ActionMenu, type ActionMenuItem} from './action-menu';
 import {ControlIcon} from './control-icons';
 import {useSimpleMode} from './interface-mode';
-import {ListenButton, isSilentIgnoreReply, replyText} from './read-aloud';
+import {CopyButton} from './copy-button';
+import {isSilentIgnoreReply, replyText, speak, stopReading, useReplyListen} from './read-aloud';
 import {withoutSilentMarker} from './silent-run';
 import {showToast} from './toast';
 import {CitationWarnings, SourceRecord, sourceId, sourceLabel, sourceNames, webHost, type CitationDetails} from './citation-evidence';
@@ -24,14 +26,14 @@ import type {Turn} from './history';
 import {saidHead, saidLabel, saidTime, YOU} from './speaker';
 import {ToolChipRow, ToolResultList, pairToolSteps, type PairedToolStep} from './tool-result';
 import {CheckIcon, SpinnerIcon} from './tool-result/icons';
-import {Answer} from './turn-answer';
+import {Answer, withoutWrittenCall} from './turn-answer';
 export {Answer, REVEAL_MS} from './turn-answer';
 import {actionName, livePhase, notesSaves, planProgress, platformLoaded, type PlanItem, type ReadService, type StepRecord} from './turn-steps';
 export {actionArgument, actionName, LIVE_NAMES, livePhase, liveStep, notesSaves, notesStep, planProgress, type PlanItem, type ReadService, type StepRecord} from './turn-steps';
 // docs/editions.md (amendment of 2026-11-26): an extension adds the cards of a turn (`turn.card`), the status of a turn paused at
 // its limit (`turn.notice`), and the names and the read notices of its connectors (`turn.source`, citation-evidence.tsx).
 import {extensionText, registeredEntries, useSlot} from './slots';
-import type {MouseEvent as ReactMouseEvent, ReactNode} from 'react';
+import type {MouseEvent as ReactMouseEvent, ReactNode, RefObject} from 'react';
 
 /** docs/editions.md (amendment of 2026-11-26): the props of a `turn.card` entry. The slot shows twice under the answer:
  * `request` cards answer requests of the turn's agent and come before the room routine cards; `record` cards show what
@@ -409,19 +411,35 @@ const BackgroundInfo = memo(function BackgroundInfo({
   sources,
   sourceCount,
   plugins,
+  defaultOpen = false,
+  focusOnMount = false,
+  onClose,
 }: {
   steps: PairedToolStep[];
   sources?: string[];
   sourceCount: string;
   plugins?: ChatTurn['plugins'];
+  defaultOpen?: boolean;
+  focusOnMount?: boolean;
+  onClose?: () => void;
 }) {
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState(defaultOpen);
+  const summaryRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!focusOnMount) return;
+    const frame = requestAnimationFrame(() => summaryRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [focusOnMount]);
   return (
     <details
       className="muted small chat-loaded-only"
-      onToggle={event => { if (event.currentTarget.open) setOpened(true); }}
+      open={defaultOpen || undefined}
+      onToggle={event => {
+        if (event.currentTarget.open) setOpened(true);
+        else onClose?.();
+      }}
     >
-      <summary>Background information loaded</summary>
+      <summary ref={summaryRef}>Background information loaded</summary>
       {opened && (
         <>
           {steps.length > 0 && (
@@ -557,6 +575,56 @@ function ShownFileCard({file, conversation, message, slides}: {file: ShownFile; 
     beside={() => openBeside(file.path ? {kind: 'file', path: file.path} : {kind: 'version', message, file: file.id})}/>;
 }
 
+const TurnListenStop = memo(function TurnListenStop({spoken, message, footerRef}: {spoken: string; message: string; footerRef: RefObject<HTMLDivElement | null>}) {
+  const listenState = useReplyListen(spoken, message);
+  if (!listenState || (!listenState.mine && !listenState.isLoading)) return null;
+  return (
+    <button type="button" className={'quiet small-button chat-listen' + (listenState.isLoading ? ' is-loading' : '')}
+      aria-pressed={listenState.mine} aria-busy={listenState.isLoading || undefined}
+      onClick={() => {
+        stopReading(true);
+        const footer = footerRef.current;
+        requestAnimationFrame(() => {
+          footer?.querySelector<HTMLButtonElement>('.chat-copy, .chat-more')?.focus();
+        });
+      }}>
+      {listenState.isLoading && <span className="chat-listen-spin" aria-hidden="true"/>}
+      {listenState.isLoading ? 'Loading…' : 'Stop reading'}
+    </button>
+  );
+});
+
+const TurnMoreMenu = memo(function TurnMoreMenu({
+  spoken,
+  message,
+  conversation,
+  items,
+}: {
+  spoken: string;
+  message: string;
+  conversation: string;
+  items: ActionMenuItem[];
+}) {
+  const listenState = useReplyListen(spoken, message);
+  const allItems = useMemo(() => {
+    if (!listenState) return items;
+    const online = listenState.online && !listenState.mine;
+    const listenItem: ActionMenuItem = {
+      key: 'listen',
+      label: listenState.isLoading ? 'Loading…' : listenState.mine ? 'Stop reading' : 'Listen',
+      hint: online ? 'online voice' : undefined,
+      ariaLabel: online ? 'Listen with an online voice' : undefined,
+      title: online ? 'Your browser sends the reply text to the company that makes the browser. Account › Read aloud offers other voices.' : undefined,
+      icon: listenState.isLoading ? 'spinner' : listenState.mine ? 'stop' : 'listen',
+      busy: listenState.isLoading,
+      onClick: () => listenState.mine ? stopReading(true) : speak(spoken, message, conversation),
+    };
+    return [listenItem, ...items];
+  }, [listenState, spoken, message, conversation, items]);
+  if (!allItems.length) return null;
+  return <ActionMenu ariaLabel="More actions for this answer" items={allItems} triggerClassName="quiet small-button chat-more" menuClassName="file-card-menu action-menu"/>;
+});
+
 export const TurnView = memo(function TurnView({turn, conversation, actions, offline = false, approvals, botName, isLast = false}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null; isLast?: boolean}) {
   const simple = useSimpleMode();
   const a = turn.alignment;
@@ -586,6 +654,8 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const shownAnswer = withoutSilentMarker(turn, answerText);
   // ADR 0305: the reply's text for Listen; the chat view follows completions for Auto-read (followTurns).
   const spoken = uuid(turn.message) && !ignoredChatter && !silentRun ? replyText(turn) : '';
+  // Copy gives a finished answer as the member sees it, in Markdown.
+  const copied = spoken ? withoutWrittenCall(shownAnswer, turn.text).trim() : '';
   const {botSteps, platformSteps, calls} = useMemo(() => {
     type ActionItem = NonNullable<ChatTurn['actions']>[number];
     const actionsList = turn.actions;
@@ -607,6 +677,17 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const proposalsList = useMemo(() => instructionProposals(turn.actions), [turn.actions]);
   const draftsList = useMemo(() => skillDrafts(turn.actions), [turn.actions]);
   const [openToolCalls, setOpenToolCalls] = useState(0);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareStatus, setShareStatus] = useState('');
+  const [backgroundOpen, setBackgroundOpen] = useState(false);
+  const [draftOpen, setDraftOpen] = useState(false);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const draftSummaryRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!draftOpen) return;
+    const frame = requestAnimationFrame(() => draftSummaryRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [draftOpen]);
   const plan = useMemo(() => active && turn.actions ? planProgress(turn.actions) : null, [active, turn.actions]);
   const phaseLabel = useMemo(() => active ? livePhase(turn.actions, turn.chunks, turn.state, plan) : '', [active, turn.actions, turn.chunks, turn.state, plan]);
   const pairedBotSteps = useMemo(() => active && botSteps.length ? pairToolSteps(botSteps, active, turn.outcome) : [], [active, botSteps, turn.outcome]);
@@ -630,8 +711,8 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
   const read = uuid(turn.message) && turn.sources?.length ? <ReadLinks sources={turn.sources} message={turn.message}/> : null;
   const asked = saidTime(turn.started_at), answered = saidTime(turn.finished_at);
   /* A turn that set up a routine posting to a room has its own card; Share there read as part of it. */
-  const share = ['completed', 'unverified'].includes(turn.outcome || '') && uuid(turn.message) && actions.room && turn.chunks.length > 0
-    && !createdRoutines.length && !ignoredChatter && !silentRun ? <ShareToRoom conversation={conversation} message={turn.message} request={actions.room} offline={offline}/> : null;
+  const canShare = ['completed', 'unverified'].includes(turn.outcome || '') && uuid(turn.message) && !!actions.room && turn.chunks.length > 0
+    && !createdRoutines.length && !ignoredChatter && !silentRun;
   // Web search results are not read from an account; name where the sources came from.
   const webCount = (turn.sources || []).filter(source => webHost(source)).length;
   const sourceOrigin = !webCount ? 'from your connected accounts' : webCount === turn.sources?.length ? 'from the web'
@@ -662,12 +743,42 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     [platformSteps, active, turn.outcome],
   );
   const activeSources = active && turn.sources?.length ? turn.sources : undefined;
+  const hasBackgroundInfo = pairedPlatformSteps.length > 0 || !!activeSources?.length || !!turn.plugins?.length;
   const backgroundInfo = useMemo(
-    () => (pairedPlatformSteps.length > 0 || !!activeSources?.length || !!turn.plugins?.length)
+    () => hasBackgroundInfo
       ? <BackgroundInfo steps={pairedPlatformSteps} sources={activeSources} sourceCount={sourceCount} plugins={turn.plugins} />
       : undefined,
-    [pairedPlatformSteps, activeSources, sourceCount, turn.plugins],
+    [hasBackgroundInfo, pairedPlatformSteps, activeSources, sourceCount, turn.plugins],
   );
+  const moreItems: ActionMenuItem[] = [];
+  if (!active) {
+    if (canShare) {
+      moreItems.push({
+        key: 'share',
+        label: 'Share to a room',
+        icon: 'share',
+        disabled: offline,
+        onClick: () => { setShareStatus(''); setShareOpen(true); },
+      });
+    }
+    if (showFooterMetadata && hasBackgroundInfo) {
+      moreItems.push({
+        key: 'background',
+        label: backgroundOpen ? 'Hide background information' : 'Background information',
+        icon: 'info',
+        onClick: () => setBackgroundOpen(open => !open),
+      });
+    }
+    if (setAside > 0) {
+      const draftLabel = turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft';
+      moreItems.push({
+        key: 'draft',
+        label: draftOpen ? `Hide ${draftLabel.toLowerCase()}` : draftLabel,
+        icon: 'preview',
+        onClick: () => setDraftOpen(open => !open),
+      });
+    }
+  }
   const steeringNotes = turn.steering && turn.steering.length > 0 && (
     <div className="chat-turn-steering" role="note" aria-label="Steering notes">
       {turn.steering.map(item => <p key={item.sequence} className="chat-turn-steering-item">
@@ -730,22 +841,21 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
       <InstructionProposalCard key={id} id={id} actions={actions as ProposalActions}/>)}
     {actions.skillDraft && actions.closeSkillDraft && draftsList.map(id =>
       <SkillDraftCard key={id} id={id} conversation={conversation} actions={actions as SkillDraftActions}/>)}
-    {/* A finished turn keeps its status, rating, sharing and recorded details on one wrapping row;
-      * each expands to its own full-width line only when opened. */}
-    {!active && <div className="chat-turn-footer">
+    {/* The owner (2026-10-21): the steps start collapsed, also on a failed run or one with an
+      * approval; the failure text and a waiting approval card stay outside them, and decided
+      * approval cards are inside them (owner, 2026-11-25). Simple mode hides the support code. */}
+    {/* The owner (2026-11-16, 2026-11-17): keep the line under an answer quiet — no rating or
+      * no-tools noise; Retry, Continue, sources and a warning status stay. */}
+    {/* The owner (2026-12-28): Listen, Share to a room, beside views, Background information, and
+      * Earlier/Interrupted draft moved into the ⋯ menu, while icon-only Copy and active Stop reading
+      * stay inline. */}
+    {!active && <div className="chat-turn-footer" ref={footerRef}>
       <p className={'muted chat-turn-status' + (turn.outcome === 'unverified' || turnState(turn) === 'check' ? ' warning' : '') + (turnStatus(turn) === 'Completed' ? ' plain' : '')} data-state={turnState(turn)}><span className={'state-mark ' + turnState(turn)} aria-hidden="true"></span>{pausedAtExtensionLimit(turn) ? turnCards({turn, running: running(turn), place: 'status'}) : turnStatus(turn)}</p>
       {failed(turn) && ['provider-authentication', 'model-credential-unavailable'].includes(turn.failure?.code || '') && actions.openModelKeys
         && <button type="button" className="secondary small-button" onClick={actions.openModelKeys}>Check model keys</button>}
-      {spoken && <ListenButton text={spoken} message={turn.message} conversation={conversation}/>}
       {paused(turn) ? <RetryButton turn={turn} offline={offline} run={() => actions.retry(CONTINUE_TEXT)}>Continue</RetryButton>
         : failed(turn) && turn.text && <RetryButton turn={turn} offline={offline} icon label={contextLimited(turn) || modelConfiguration(turn) ? 'Retry after changes' : 'Retry'} run={() => actions.retry(turn.text, (turn.attachments || []).flatMap(item => item.id || []))}/>}
-      {/* The owner (2026-11-16): the steps are the part of this line with value; the rating, the time and the
-        * no-tools note are gone. Retry, Continue, sharing, sources and a warning status stay. */}
-      {/* The owner (2026-10-21): the steps start collapsed, also on a failed run or one with an
-          approval; the failure text and a waiting approval card stay outside them, and decided
-          approval cards are inside them (owner, 2026-11-25). One
-          Details per turn; a failed turn's support code is inside it, and Simple mode hides the code. */}
-      {/* The owner (2026-11-17): the line under an answer is one arrow. The steps, what was read and Share open under it. */}
+      <TurnListenStop spoken={spoken} message={turn.message} footerRef={footerRef}/>
       {showFooterMetadata && !!turn.sources?.length && <details className="chat-sources">
         <summary>{sourceBadge}</summary>
         <div className="chat-sources-head">
@@ -756,18 +866,27 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
         {read && <p className="muted chat-no-actions">{read}</p>}
         {turn.sources.map((source, index) => <SourceRecord key={index} source={source} index={index} message={turn.message} cited={!!turn.citations?.includes(source)}/>)}
       </details>}
-      {share}
+      {copied && <CopyButton text={copied} className="quiet small-button chat-copy" iconOnly ariaLabel="Copy answer"/>}
+      <TurnMoreMenu spoken={spoken} message={turn.message} conversation={conversation} items={moreItems}/>
+      {shareStatus && <span className="muted small chat-share-status" role="status">{shareStatus}</span>}
       {!simple && (asked || took) && (
         <span className="chat-turn-meta muted num">
           {asked && <><time dateTime={asked.iso}>{asked.text}</time>{answered && <> – <time dateTime={answered.iso}>{answered.text}</time></>}</>}
           {took && <>{asked ? ' · ' : ''}{took}</>}
         </span>
       )}
-      {showFooterMetadata && backgroundInfo}
     </div>}
+    {!active && shareOpen && canShare && actions.room && <ShareToRoom conversation={conversation} message={turn.message} request={actions.room} offline={offline}
+      onClose={() => setShareOpen(false)}
+      onShared={roomName => { setShareOpen(false); setShareStatus(`Shared to ${roomName}.`); }}/>}
+    {!active && showFooterMetadata && backgroundOpen && hasBackgroundInfo && (
+      <BackgroundInfo steps={pairedPlatformSteps} sources={activeSources} sourceCount={sourceCount} plugins={turn.plugins} defaultOpen focusOnMount onClose={() => setBackgroundOpen(false)} />
+    )}
     {!active && !simple && supportCode && <p className="muted small chat-failure-code full-only">Code for support: <code>{supportCode}</code></p>}
     {!active && approvals?.done}
-    {!active && setAside > 0 && <details className="chat-set-aside-details"><summary className="muted small">{turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}</summary>
+    {!active && setAside > 0 && draftOpen && <details className="chat-set-aside-details" open
+      onToggle={event => { if (!event.currentTarget.open) setDraftOpen(false); }}>
+      <summary ref={draftSummaryRef} className="muted small">{turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}</summary>
       <section className="chat-set-aside" aria-label={turn.answer_restarted ? 'Interrupted draft' : 'Earlier draft'}>
         <p className="muted small chat-set-aside-label">{turn.answer_restarted
           ? 'Interrupted draft, before the connection to the model dropped · not checked against your data'

@@ -11,6 +11,7 @@ trusted live object supplied by the launcher; nothing here reads guest fields.
 from .image_features import image_features
 from dataclasses import dataclass
 import json
+import sys
 import threading
 import time
 from uuid import UUID
@@ -432,18 +433,22 @@ def native_mcp_tool_table(config, mode):
 # The connector service gives up first (`HostCalls.WAIT_SECONDS`), so its refusal reaches the turn.
 HOST_MCP_WAIT_SECONDS = 120
 APPROVAL_SECONDS, APPROVAL_POLL_SECONDS = 240, 2
+# A Cancel gives the turn 3 s to end before it stops the computer (CANCEL_IN_PLACE_SECONDS).
+WITHDRAW_SECONDS = 2
 
 
 def host_mcp_call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=time.sleep,
-                  sessions=None, sessions_lock=None):
+                  sessions=None, sessions_lock=None, unattended=False):
     """ADR 0263: one remote MCP call, by the connector service. The grant names the run.
 
     A write that waits for the member repeats the same call, as the guest's wrapper does. The
     service sends an approved write at most once. `check` ends the wait when the turn is stopped.
+    `unattended` says that no member started the turn, for the alert of a write that waits.
     """
     from .service_rpc import RPC_MAX_RESPONSE_LIMIT, rpc
     request = {'action': 'mcp.call', 'owner': dict(grant['owner']), 'dispatch': grant['run'],
-               'label': tool['label'], 'tool': tool['tool'], 'arguments': arguments}
+               'label': tool['label'], 'tool': tool['tool'], 'arguments': arguments,
+               **({'unattended': True} if unattended else {})}
     key = None
     cached = None
     if sessions is not None:
@@ -496,11 +501,34 @@ def host_mcp_call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=
 
 
 def _turn_host_mcp_call():
-    sessions, lock = {}, threading.Lock()
+    """The remote MCP calls of one turn. ``call.end()`` is for the end of the turn, whatever ended it: it withdraws
+    each write that can still wait for the member, so that nobody approves a request that no turn sends. A failed
+    call alone withdraws nothing, because the turn can repeat it. A later attempt has its own run and repeats no
+    call (ADR 0316), so it needs no request of this one."""
+    sessions, lock, unanswered = {}, threading.Lock(), {}
 
-    def call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=time.sleep):
-        return host_mcp_call(grant, tool, arguments, check=check, clock=clock, sleep=sleep,
-                             sessions=sessions, sessions_lock=lock)
+    def call(grant, tool, arguments, *, check, clock=time.monotonic, sleep=time.sleep, unattended=False):
+        key = None
+        if tool.get('read') is not True:
+            request = {'action': 'mcp.withdraw', 'owner': dict(grant['owner']), 'dispatch': grant['run'],
+                       'label': tool['label'], 'tool': tool['tool'], 'arguments': arguments}
+            key = json.dumps(request, sort_keys=True)
+            unanswered[key] = tool['socket'], request
+        result = host_mcp_call(grant, tool, arguments, check=check, clock=clock, sleep=sleep,
+                               sessions=sessions, sessions_lock=lock, unattended=unattended)
+        unanswered.pop(key, None)  # It has its answer, or its wait ran out and it expires.
+        return result
+
+    def end():
+        from .service_rpc import rpc
+        deadline = time.monotonic() + WITHDRAW_SECONDS
+        while unanswered:
+            _, (socket, request) = unanswered.popitem()
+            try:
+                rpc(socket, request, deadline=deadline)
+            except Exception as exc:  # The request then expires on its own.
+                print(f'approval-withdrawal: {type(exc).__name__}', file=sys.stderr, flush=True)
+    call.end = end
     return call
 
 

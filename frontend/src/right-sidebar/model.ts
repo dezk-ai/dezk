@@ -22,6 +22,9 @@ export type RightSidebarContext = {
   readonly roomOpen: boolean;
   readonly extensionAssistantOpen: boolean;
   readonly alertsAvailable: boolean;
+  readonly narrowPanel?: boolean;
+  readonly splitApp?: boolean;
+  readonly popout?: boolean;
 };
 
 export const INITIAL_RIGHT_SIDEBAR_CONTEXT: RightSidebarContext = {
@@ -31,6 +34,9 @@ export const INITIAL_RIGHT_SIDEBAR_CONTEXT: RightSidebarContext = {
   roomOpen: false,
   extensionAssistantOpen: false,
   alertsAvailable: false,
+  narrowPanel: false,
+  splitApp: false,
+  popout: false,
 };
 
 export type RightSidebarState = {
@@ -56,6 +62,7 @@ export type DerivedRightSidebar = {
   readonly activeSurface: RightSidebarSurface;
   readonly panelClass: PanelState;
   readonly dockVisible: boolean;
+  readonly sidePanelVisible: boolean;
 };
 
 export function createInitialRightSidebarState(overrides: Partial<RightSidebarState> = {}): RightSidebarState {
@@ -112,6 +119,10 @@ export function deriveRightSidebar(state: RightSidebarState): DerivedRightSideba
   }
 
   const activeSurface: RightSidebarSurface = activeOverlay ?? (dockVisible ? dockKind : null);
+  const sidePanelVisible = dockVisible
+    && !state.context.popout
+    && !(state.context.narrowPanel && panelClass !== 'panel-shown')
+    && !(state.context.splitApp && !state.context.roomOpen && panelClass !== 'panel-shown');
 
   return {
     assistantOpen,
@@ -123,6 +134,7 @@ export function deriveRightSidebar(state: RightSidebarState): DerivedRightSideba
     activeSurface,
     panelClass,
     dockVisible,
+    sidePanelVisible,
   };
 }
 
@@ -147,7 +159,10 @@ function sameContext(a: RightSidebarContext, b: RightSidebarContext): boolean {
     && a.desktopInPane === b.desktopInPane
     && a.roomOpen === b.roomOpen
     && a.extensionAssistantOpen === b.extensionAssistantOpen
-    && a.alertsAvailable === b.alertsAvailable;
+    && a.alertsAvailable === b.alertsAvailable
+    && Boolean(a.narrowPanel) === Boolean(b.narrowPanel)
+    && Boolean(a.splitApp) === Boolean(b.splitApp)
+    && Boolean(a.popout) === Boolean(b.popout);
 }
 
 function openOverlayState(state: RightSidebarState, overlay: RightSidebarOverlay): RightSidebarState {

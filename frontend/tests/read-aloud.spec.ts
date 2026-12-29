@@ -28,12 +28,17 @@ async function setupReadAloud(page: Page, {auto = false} = {}) {
 
 test('Listen speaks a reply with a local browser voice, silent code, voice ordering, and no request (ADR 0305)', async ({page}) => {
   const {requests} = await setupReadAloud(page);
-  const listen = page.locator('.chat-listen');
-  await expect(listen).toHaveText('Listen');
+  const more = page.locator('.chat-more').first();
+  const stopPill = page.locator('.chat-listen');
+  const openListen = async () => {
+    await more.click();
+    await page.getByRole('menuitem', {name: /Listen/}).click();
+  };
+  await expect(stopPill).toHaveCount(0);
   // A reply that was complete when it opened is not read by itself.
   expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
-  await listen.click();
-  await expect(listen).toHaveText('Stop reading');
+  await openListen();
+  await expect(stopPill).toHaveText('Stop reading');
   const parts: string[] = (await page.evaluate(() => (window as any).spoken)).filter((part: string) => part.includes(':'));
   expect(parts.length).toBeGreaterThan(2);
   for (const part of parts) {
@@ -44,9 +49,12 @@ test('Listen speaks a reply with a local browser voice, silent code, voice order
   }
   expect(parts[0].startsWith('local:Your Q3 invoice run finished. Region, Orders. Saved as, log at. The deploy hash was.')).toBe(true);
   expect(requests).toEqual([]);
-  await expect(page.locator('.chat-listen-online')).toHaveCount(0);
-  await listen.click();
-  await expect(listen).toHaveText('Listen');
+  await more.click();
+  await expect(page.locator('.action-menu-hint')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await stopPill.click();
+  await expect(stopPill).toHaveCount(0);
+  await expect(page.locator('.chat-turn').first().locator('.chat-copy, .chat-more').first()).toBeFocused();
   // 0x hex numbers, bare domain/path URLs, full UUIDs, and long numeric IDs stay silent while markdown link labels read aloud.
   await page.evaluate(turns => {
     const w = window as any;
@@ -59,8 +67,8 @@ test('Listen speaks a reply with a local browser voice, silent code, voice order
       + 'Address 0xdeadbeef12345678 on stack a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d account 123456789012 is ready.',
     ],
   }]);
-  await listen.click();
-  await expect(listen).toHaveText('Stop reading');
+  await openListen();
+  await expect(stopPill).toHaveText('Stop reading');
   const sanitizedSpoken = ((await page.evaluate(() => (window as any).spoken)) as string[])
     .filter((part: string) => part.startsWith('local:'))
     .join(' ');
@@ -68,13 +76,16 @@ test('Listen speaks a reply with a local browser voice, silent code, voice order
   for (const hidden of ['app.example.com', '0xdeadbeef12345678', 'a1b2c3d4', 'e5f6', '123456789012']) {
     expect(sanitizedSpoken).not.toContain(hidden);
   }
-  await listen.click();
-  await expect(listen).toHaveText('Listen');
+  await stopPill.click();
+  await expect(stopPill).toHaveCount(0);
+  await expect(page.locator('.chat-turn').first().locator('.chat-copy, .chat-more').first()).toBeFocused();
   // Online voice notice and Account voice picker ordering (browser language first, then other English, then rest).
   await page.evaluate(() => localStorage.setItem('dezk.read-aloud.member-1', JSON.stringify({auto: false, voice: 'cloud'})));
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-2'));
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('local_and_online', 'member-1'));
-  await expect(page.locator('.chat-listen-online').first()).toHaveText('online voice');
+  await more.click();
+  await expect(page.locator('.action-menu-hint').first()).toHaveText('online voice');
+  await page.keyboard.press('Escape');
   await page.evaluate(() => {
     const w = window as any;
     w.voices.splice(0, w.voices.length, ...[['Google Deutsch', 'de-DE'], ['Google US English', 'en-US'], ['Google UK English Male', 'en-GB'],
@@ -100,6 +111,7 @@ test('Listen speaks a reply with a local browser voice, silent code, voice order
   await expect(voiceList.locator('[role="option"]').nth(1)).not.toContainText('online');
   await page.evaluate(() => (window as any).PlatformChatView.setReadAloudCompany('off', 'member-1'));
   await expect(page.locator('.chat-listen')).toHaveCount(0);
+  await expect(page.locator('.chat-more')).toHaveCount(0);
   expect(requests).toEqual([]);
 });
 
@@ -127,7 +139,8 @@ test('Auto-read speaks completed replies in order, replays after backgrounding, 
   const done = [{...live, state: 'completed', outcome: 'completed', chunks: ['All done.']},
     {...second, state: 'completed', outcome: 'completed', chunks: ['Second reply.']}];
   await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done, third]);
-  await page.locator('.chat-listen').first().click();
+  await page.locator('.chat-more').first().click();
+  await page.getByRole('menuitem', {name: /Listen/}).click();
   const listened = (await said()).length;
   expect(listened).toBeGreaterThan(3);
   await page.evaluate(turns => (window as any).view.update('one', turns, false), [...older, history, ...done,
@@ -386,10 +399,12 @@ test('Company voice fetches stored parts, handles voice previews, and streams wi
     const root = document.createElement('div'); document.body.append(root);
     w.PlatformChatView.mountReadAloudSettings(root);
   });
+  const lastMore = page.locator('.chat-more').last();
   const company = page.locator('.chat-listen').last();
-  await expect(company).toHaveText('Listen');
-  await expect(page.locator('.chat-listen-online')).toHaveCount(0);
-  await company.click();
+  await expect(company).toHaveCount(0);
+  await lastMore.click();
+  await expect(page.locator('.action-menu-hint')).toHaveCount(0);
+  await page.getByRole('menuitem', {name: 'Listen'}).click();
   await expect(company).toHaveText('Stop reading');
   await expect.poll(() => page.evaluate(() => (window as any).reads.map((read: any) => [read.conversation, read.part, 'text' in read])))
     .toEqual([['one', 0, false], ['one', 1, false]]);
@@ -397,18 +412,20 @@ test('Company voice fetches stored parts, handles voice previews, and streams wi
   await page.evaluate(() => (window as any).player.onended());
   await expect.poll(() => page.evaluate(() => (window as any).played.filter((item: string) => item === 'audio').length)).toBe(2);
   await page.evaluate(() => (window as any).player.onended());
-  await expect(company).toHaveText('Listen');
+  await expect(company).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).spoken)).toEqual([]);
   // Stop reading stops the audio at once; a refusal of the edge shows a toast.
-  await company.click();
+  await lastMore.click();
+  await page.getByRole('menuitem', {name: 'Listen'}).click();
   await expect(company).toHaveText('Stop reading');
   await company.click();
-  await expect(company).toHaveText('Listen');
+  await expect(company).toHaveCount(0);
   await page.evaluate(() => { (window as any).speechFails = 'The company voice is busy. Try again in a moment.'; });
-  await company.click();
+  await lastMore.click();
+  await page.getByRole('menuitem', {name: 'Listen'}).click();
   await expect(page.locator('#app-toast-stack .app-toast-error')).toContainText('The company voice is busy. Try again in a moment.');
   await expect(page.locator('.chat-listen-problem')).toHaveCount(0);
-  await expect(company).toHaveText('Listen');
+  await expect(company).toHaveCount(0);
   // Member-selected provider voice style & Test voice button.
   await page.evaluate(() => {
     const w = window as any;
@@ -425,11 +442,12 @@ test('Company voice fetches stored parts, handles voice previews, and streams wi
   await expect.poll(() => page.evaluate(() => (window as any).reads)).toEqual([{preview: true, voice: 'shimmer'}]);
   await page.locator('#read-aloud-provider-test').click();
   await page.evaluate(() => { (window as any).reads = []; });
-  await company.click();
+  await lastMore.click();
+  await page.getByRole('menuitem', {name: 'Listen'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).reads.map((read: any) => [read.part, read.voice])))
     .toEqual([[0, 'shimmer'], [1, 'shimmer']]);
   await company.click();
-  await expect(company).toHaveText('Listen');
+  await expect(company).toHaveCount(0);
   // Streaming company voice with prefetch and mid-stream failure suppression.
   await page.evaluate(() => {
     const w = window as any;

@@ -27,7 +27,7 @@ import {
 } from './types';
 
 function clearChatOnSignOut(ctx: ChatContext): void {
-  const {state, composer} = ctx;
+  const {state, storage, composer} = ctx;
   state.dispatch({type: 'SHUTDOWN'});
   state.stream?.abort();
   clearSharedChatToken();
@@ -36,7 +36,7 @@ function clearChatOnSignOut(ctx: ChatContext): void {
   state.lastTurns = [];
   ctx.views.view.clear();
   composer.setDraft('');
-  state.drafts.clear();
+  storage.dropDrafts();
   ctx.views.routinesView?.update('', null);
   ctx.views.skillsView?.update('', null);
   ctx.ops.renderRail();
@@ -63,7 +63,8 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   if (state.conversation && state.conversation !== id) composer.clearFiles();
   const cached = ctx.cache.getConversation(id);
   state.conversation = id;
-  composer.showDraft(state.drafts.get(id)?.text || '', state.drafts.get(id)?.spoken);
+  const draft = storage.draft(id);
+  composer.showDraft(draft?.text || '', draft?.spoken);
   computerStart.reset();
   ctx.ops.showTitle();
   state.lastStreamByteAt = Date.now();

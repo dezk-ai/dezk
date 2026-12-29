@@ -375,7 +375,7 @@ class ConnectorChain:
         if self.alerts_uid is None:
             return []
         return [{'socket': self.sockets['service-mcp'], 'uid': self.connector_uid,
-                 'provider': 'mcp', 'sources': ['reconnects']}]
+                 'provider': 'mcp', 'sources': ['reconnects', 'write-approvals']}]
 
     def start_registry_domain(self, authority, database_descriptors):
         """ADR 0035, ADR 0075: the connector authority and the endpoint registry.

@@ -102,6 +102,10 @@ class SSEDecoderTests(TestCase):
         self.assertEqual(events[3]['response']['usage'], {'input_tokens': 15, 'output_tokens': 9})
         again = SSEDecoder('scope', {'connector.mail.search'}, text_batch_seconds=0)
         self.assertEqual(again.feed(raw)[2]['item']['call_id'], call['call_id'])
+        # A server that sends no [DONE], such as bedrock-mantle: the same events once the stream closes.
+        unmarked = SSEDecoder('scope', {'connector.mail.search'}, text_batch_seconds=0)
+        self.assertEqual(unmarked.feed(raw.removesuffix(b'data: [DONE]\n\n')) + unmarked.finish(), events)
+        self.assertEqual(unmarked.finish(), [])
         # With the batch window, text arriving faster than the window is one delta
         # released before the call, and the transcript's content is unchanged.
         batched = SSEDecoder('scope', {'connector.mail.search'})
@@ -134,6 +138,11 @@ class SSEDecoderTests(TestCase):
             'error': b'data: {"error": {"message": "nope"}}\n\n',
             'no terminal': sse(chunk({'content': 'hi'})),
         }
+        # Without [DONE], a stream cut off before its finish reason, its usage or the end of a frame is not complete.
+        whole = sse(chunk({'content': 'hi'}), chunk(finish='stop'), chunk(usage={'prompt_tokens': 1, 'completion_tokens': 1}))
+        frames = whole.split(b'\n\n')
+        cases.update({f'cut after {count}': b'\n\n'.join(frames[:count]) + b'\n\n' for count in (1, 2)},
+                     **{'cut in a frame': b'\n\n'.join(frames[:2]) + b'\n\n' + frames[2][:20]})
         for name, raw in cases.items():
             with self.subTest(name=name), self.assertRaises(ProviderDenied):
                 decoder = SSEDecoder('scope', {'connector.mail.search'})
@@ -477,24 +486,27 @@ class StreamShapeTests(TestCase):
         # an earlier round gave; a round that fits sends the same request with or without the scale.
         from .remote_llama import bound_scale
         self.assertEqual((bound_scale(14_000, 28_000), bound_scale(10_000, 28_000), bound_scale(27_000, 28_000)),
-                         (0.6, 0.5, None))
+                         (0.6, 0.5, 1.0))
         tight = {**context, 'messages': [{'role': 'user', 'content': 'x' * 2 * (32768 - MIN_ANSWER_TOKENS // 2)}]}
         self.assertGreater(small.request(tight, estimate_only=True), 32768 - MIN_ANSWER_TOKENS)
-        payload, bound, reserve = small.request(tight, bound_scale=0.6)
+        payload, bound, reserve = small.request(tight, measured=(14_000, 28_000))
         self.assertTrue(bound < 32768 - MIN_ANSWER_TOKENS and payload['max_tokens'] == 32768 - bound)
         _validate_transport_payload(payload, small)
         # Before any count, ASCII bytes count three to a token and other bytes two; text of other
         # scripts that the half-a-byte estimate refuses is still refused.
         first, ascii_bound, _ = small.request(tight)
+        # A count that is near the half-a-byte estimate is not replaced by the lower rate for text before any count.
+        with self.assertRaises(DiagnosticDenied):
+            small.request(tight, measured=(27_000, 28_000))
         self.assertEqual((ascii_bound, first['max_tokens']), (len(json.dumps(
             {'messages': [{'role': 'system', 'content': 'rules'}, tight['messages'][0]], 'tools': [TOOL]},
             sort_keys=True, separators=(',', ':'))) // 3 + 64 * 4, 32768 - ascii_bound))
         with self.assertRaises(DiagnosticDenied):
             small.request({**context, 'messages': [{'role': 'user', 'content': 'é' * (32768 - MIN_ANSWER_TOKENS // 2)}]})
-        self.assertEqual(small.request(medium, bound_scale=0.6), small.request(medium))
-        for invalid in (0.4, 1.0, 1):
+        self.assertEqual(small.request(medium, measured=(14_000, 28_000)), small.request(medium))
+        for invalid in (0.6, (0, 5), (5,), (5.0, 5)):
             with self.assertRaises(ProviderDenied):
-                small.request(medium, bound_scale=invalid)
+                small.request(medium, measured=invalid)
         # A family whose final round hides its tools stops that round at a call written as text.
         from .model_family import Presentation
         profile.presentation = Presentation('f', 1, final_tools=False)

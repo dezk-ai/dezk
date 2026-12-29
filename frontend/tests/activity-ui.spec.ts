@@ -135,13 +135,22 @@ test('clarification history shows the bounded question and guides older generic 
         created: 1000001, text: 'Which Alex should I invite?', markdown: null, severity: 'info', read: false},
       {event: '40000000-0000-4000-8000-000000000007', kind: 'clarification-required', conversation,
         created: 1000000, text: null, markdown: null, severity: 'info', read: false},
+      ...['write-approval', 'write-approval-expired'].map((kind, index) => ({event: '40000000-0000-4000-8000-00000000006' + index,
+        kind, conversation, created: 999999 - index, text: null, markdown: null, severity: 'warning', read: false})),
     ]}}));
   await start(page, {data});
   await page.locator('#alerts-button').click();
   const history = page.locator('#alert-history');
   await expect(history).toContainText('Which Alex should I invite?');
   await expect(history).toContainText('Open the conversation to read and answer the agent’s question.');
-  await expect(history.getByRole('link', {name: 'Assistant'})).toHaveCount(2);
+  await expect(history.getByRole('link', {name: 'Assistant'})).toHaveCount(4);
+  // A write approval names no tool and no argument; its link opens the chat, where the card is.
+  await expect(history).toContainText('A request expired before you approved it. Nothing was sent.');
+  await expect(history.getByRole('link', {name: 'Open chat'})).toHaveAttribute('href', '/#conversation=' + conversation);
+  const waiting = history.locator('.alert-history-item').filter({hasText: 'An agent is waiting for your approval.'});
+  await waiting.getByRole('link', {name: 'Review request'}).click();
+  await expect(page.locator('#alerts')).toBeHidden();
+  await expect.poll(() => new URL(page.url()).hash).toBe('#conversation=' + conversation);
 });
 
 test('alert history filters severity and unread state across older pages', async ({page}) => {
@@ -261,11 +270,11 @@ test('the alert badge updates without a reload: a short poll, and a check on ret
   await page.clock.install();
   const data = bootstrap();
   (data.shell as any).alerts = true;
-  let active = false, reads = 0;
+  let active = false, reads = 0, approvals: object[] = [], older: number | null = null;
   await page.route('https://app.test/api/alerts/history', route => { reads++; return route.fulfill({json: {
-    before: null, unread: active ? 1 : 0, events: active ? [{event: '40000000-0000-4000-8000-000000000051',
+    before: older, unread: active ? 1 : 0, events: active ? [{event: '40000000-0000-4000-8000-000000000051',
       kind: 'routine-paused', conversation: null, created: 1000000, text: 'Your routine is paused.',
-      markdown: null, severity: 'warning', read: false}] : []}}); });
+      markdown: null, severity: 'warning', read: false}] : approvals}}); });
   await start(page, {data, hash: '#drawer=alerts'});
   const history = page.locator('#alert-history');
   await expect(history).toContainText('No recent alerts.');
@@ -281,6 +290,26 @@ test('the alert badge updates without a reload: a short poll, and a check on ret
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => reads).toBeGreaterThan(before);
   await expect(history).toContainText('No recent alerts.');
+  // The open chat shows its own waiting card, so only a request of another conversation opens the popup. It closes
+  // when the request is decided, also on a page of a longer history.
+  await page.locator('#alerts [data-close]').click();
+  await page.evaluate(id => { location.hash = '#conversation=' + id; }, conversation);
+  const waits = (id: string, of: string) => ({event: id, kind: 'write-approval', conversation: of, created: 1000100,
+    text: null, markdown: null, severity: 'warning', read: false});
+  const kept = {...waits('40000000-0000-4000-8000-000000000071', conversation), kind: 'bot-requested', created: 1000000, read: true};
+  const popup = page.getByRole('dialog', {name: 'New alert'});
+  older = 99;
+  approvals = [waits('40000000-0000-4000-8000-000000000072', conversation), kept];
+  await fastForwardUntil(page, 20000, async () => (await history.getByText('No recent alerts.').count()) === 0);
+  await expect(history.getByText('No recent alerts.')).toHaveCount(0);
+  expect(await popup.count()).toBe(0);
+  approvals = [waits('40000000-0000-4000-8000-000000000073', '20000000-0000-4000-8000-0000000000aa'), ...approvals];
+  await fastForwardUntil(page, 20000, async () => (await popup.count()) > 0);
+  await expect(popup).toContainText('An agent is waiting for your approval.');
+  await expect(popup.getByRole('link', {name: 'Review request'})).toBeVisible();
+  approvals = [kept];
+  await fastForwardUntil(page, 20000, async () => (await popup.count()) === 0);
+  await expect(popup).toHaveCount(0);
 });
 
 test('a drawer opened over a conversation keeps the conversation in the link', async ({page}) => {

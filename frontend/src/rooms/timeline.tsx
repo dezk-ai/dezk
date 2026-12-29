@@ -1,5 +1,5 @@
 /* Room conversation timeline: day dividers, posts, answer cards, pending indicators, and action cards. */
-import {memo, useMemo, type ReactNode, type RefObject} from 'react';
+import {memo, useMemo, type ReactNode, type RefObject, type UIEventHandler} from 'react';
 import {assistantPanel} from '../assistant-about';
 import {useAccents} from '../bot-accents';
 import {BotIcon} from '../bot-icon';
@@ -26,6 +26,8 @@ export type RoomTimelineProps = {
   more: string | null;
   handoff: string | null;
   endRef: RefObject<HTMLDivElement | null>;
+  listRef: RefObject<HTMLElement | null>;
+  onScroll: UIEventHandler<HTMLElement>;
   onSetMore: (id: string | null) => void;
   onSetHandoff: (id: string | null) => void;
   onAskAgain: (bot: ThreadBot, question: Post) => void;
@@ -37,7 +39,7 @@ export type RoomTimelineProps = {
 
 export const RoomTimeline = memo(function RoomTimeline({
   room, data, csrf, token, chatToken, thread, state, bots, invitations, me, more, handoff,
-  endRef, onSetMore, onSetHandoff, onAskAgain, onHandoff, onSetStatus, onDone, onError,
+  endRef, listRef, onScroll, onSetMore, onSetHandoff, onAskAgain, onHandoff, onSetStatus, onDone, onError,
 }: RoomTimelineProps) {
   const accent = useAccents();
   const roomBotById = useMemo(() => new Map(room.bots.map(item => [item.id, item])), [room.bots]);
@@ -106,7 +108,7 @@ export const RoomTimeline = memo(function RoomTimeline({
     const answer = {turn: item.turn, asker: question.author_kind === 'member' ? (question.author === me ? 'you' : question.author_name) : null};
     const model = roomPart('model', state, answer);
     const others = bots.filter(other => other.id !== item.author);
-    return <article key={item.id} className={'chat-turn room-post bot room-card posted' + (item.created > Date.now() / 1000 - 8 ? ' fresh' : '')} data-accent={bot ? accent(bot.bot) : undefined}
+    return <article key={item.id} data-post-id={item.id} className={'chat-turn room-post bot room-card posted' + (item.created > Date.now() / 1000 - 8 ? ' fresh' : '')} data-accent={bot ? accent(bot.bot) : undefined}
       aria-label={saidLabel(item.author_name, item.created)}>
       <p className="room-author">{tile(bot, item.author_name)}<strong>{item.author_name}</strong>{whose(bot) && <span className="bot-tag">{whose(bot)}</span>}{stamped(item.created)}
         {!!item.sources?.length && sourced(`${sourceNames(item.sources)}, reviewed`)}
@@ -139,7 +141,7 @@ export const RoomTimeline = memo(function RoomTimeline({
     </article>;
   };
 
-  const article = (item: Post, column = false) => <article key={item.id} className={'chat-turn room-post ' + item.author_kind + (column ? ' columned' : '')
+  const article = (item: Post, column = false) => <article key={item.id} data-post-id={item.id} className={'chat-turn room-post ' + item.author_kind + (column ? ' columned' : '')
       + (item.author_kind === 'member' ? ' said-person' : '') + (item.created > Date.now() / 1000 - 8 ? ' fresh' : '')}
       aria-label={saidLabel(writer(item), item.created)}>
     {column && <p className="room-when">{stamped(item.created)}<span className="room-who said-who">{writer(item)}</span></p>}
@@ -170,7 +172,7 @@ export const RoomTimeline = memo(function RoomTimeline({
     day = next; return <p key={'day-' + created} className="room-day muted small" role="separator">{next}</p>; };
   const solo = room.members.length <= 1 && room.bots.length === 0;
 
-  return <section id="room-history" className="thread room-thread" aria-label={`Room ${room.name}`}>
+  return <section ref={listRef} id="room-history" className="thread room-thread" onScroll={onScroll} aria-label={`Room ${room.name}`}>
     {solo && !thread?.posts.length && !thread?.pending.length ? <div className="room-empty room-solo-empty">
       <h3>This room is empty</h3>
       <button type="button" className="secondary" onClick={event => window.dispatchEvent(new CustomEvent('platform:room-settings', {detail: {opener: event.currentTarget}}))}>Add agents or people</button>
@@ -182,7 +184,7 @@ export const RoomTimeline = memo(function RoomTimeline({
       // Another member who asked the question, and the extension's part of the line of its answers.
       const asker = item.author_kind === 'member' && item.author !== me ? item.author_name : null, line = roomPart('asked', state, {asker});
       return [divider(item.created), item.author_kind === 'notice'
-      ? <p key={item.id} className="room-notice muted small">{item.text}</p>
+      ? <p key={item.id} data-post-id={item.id} className="room-notice muted small">{item.text}</p>
       : <div key={item.id} className="room-exchange">{article(item, true)}
         {/* ADR 0178: each bot asked answers in a column of its own, beside the others. */}
         {asked > notices.length && <div className="room-answer-row">
@@ -193,7 +195,7 @@ export const RoomTimeline = memo(function RoomTimeline({
               * answers that are still arriving. */}
             {(asker && line || answered.length < asked && asked > 1) && <p className="room-answers-head muted small num">{line}
               {answered.length < asked && asked > 1 && <span>{answered.length} of {asked} answered</span>}</p>}</div></div>}
-        {notices.map(reply => <p key={reply.id} className="room-notice muted small">{reply.text}</p>)}</div>]; })}
+        {notices.map(reply => <p key={reply.id} data-post-id={reply.id} className="room-notice muted small">{reply.text}</p>)}</div>]; })}
     {orphanPending.map(pendingNote)}
     {/* Cards that need the member are at the end of the conversation, where they are seen. */}
     {thread?.routines?.filter(item => item.mine && (item.state === 'approval' || item.state === 'paused'))

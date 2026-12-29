@@ -51,8 +51,10 @@ CORRECTION_LIMIT_FINAL = 'correction-limit-final'
 # pinned Hermes retries an empty iteration-limit summary once (agent/chat_completion_helpers.py).
 FINAL_TOOL_CALL_RETRY = 'final-tool-call-retry'
 STEERING_CONTINUATION = 'member-steering'
+# A round with no text and no tool call, after which the model is asked once more. It counts as a correction.
+EMPTY_ANSWER_RETRY = 'empty-answer-retry'
 FINAL_CONTINUATION_CODES = frozenset({CORRECTION_LIMIT_FINAL, FINAL_TOOL_CALL_RETRY})
-CONTINUATION_CODES = OUTPUT_LIMIT_CODES | FINAL_CONTINUATION_CODES | frozenset({STEERING_CONTINUATION})
+CONTINUATION_CODES = OUTPUT_LIMIT_CODES | FINAL_CONTINUATION_CODES | frozenset({STEERING_CONTINUATION, EMPTY_ANSWER_RETRY})
 # ADR 0316: the closed result of a tool call whose result a restart lost before the turn recorded it.
 RESUME_UNKNOWN_NOTE = ('Outcome unknown after a restart. The service restarted before the result of this tool call '
                        'was recorded. Check the current state before you call it again.')
@@ -560,15 +562,19 @@ def _bot_tools(bot):
     """A bot's tool list (ADR 0052), or None for every admitted tool. A list made before
     ADR 0230 slice 10 names a renamed browser tool by its earlier name, so each renamed
     browser tool counts under both of its names. A list made before ADR 0266 names a connector
-    service by its old tool, so it holds the name of the source tool where the edition has it (docs/editions.md)."""
+    service by its old tool, so it holds the name of the source tool where the edition has it (docs/editions.md).
+    A list that names the history search also holds the read that opens its matches (ADR 0204): a list made before
+    that read, such as that of an existing assistant, does not name it, and the read opens nothing more."""
     tools = bot.get('tools') if isinstance(bot, dict) else None
     if tools is None:
         return None
     from .connector_manifest import source_tool
+    from .conversation_history_tools import READ_TOOL, TOOL_NAME
     tool = source_tool()
     renamed = tool is not None and any(isinstance(name, str) and name.startswith('connector.')
                                        and name.rsplit('.', 1)[1] in tool.SOURCE_FAMILIES.values() for name in tools)
-    return sorted(browser_tool_aliases([*tools, *([tool.NAME] if renamed else [])]))
+    opened = [READ_TOOL] if TOOL_NAME in tools and READ_TOOL not in tools else []
+    return sorted(browser_tool_aliases([*tools, *([tool.NAME] if renamed else []), *opened]))
 
 
 NON_REVIEWED_GUEST_TOOLS = frozenset({
@@ -2643,8 +2649,9 @@ class ModelLedger:
             if any(call['record_digest'] not in receipt_record_digests for call in observed):
                 raise ProviderDenied('Observed model call lacks a trusted content receipt.')
             # A reply that spent its whole length limit on reasoning stored no text to correct.
-            # The final round retry follows a round with no tools whose text was all removed.
-            retry = terminal_diagnostic == FINAL_TOOL_CALL_RETRY
+            # The final round retry follows a round with no tools whose text was all removed, and an empty answer
+            # has no text in a round with or without tools.
+            retry = terminal_diagnostic in (FINAL_TOOL_CALL_RETRY, EMPTY_ANSWER_RETRY)
             steering = terminal_diagnostic == STEERING_CONTINUATION
             if outcome == 'continuation_required' and not steering and (observed
                     or (not receipts and terminal_diagnostic != 'model-reasoning-limit' and not retry)
@@ -2702,7 +2709,7 @@ class ModelLedger:
                 and row['terminal_diagnostic'] in FINAL_CONTINUATION_CODES)
 
     def final_continuation_taken(self, grant, before_round, code=CORRECTION_LIMIT_FINAL):
-        """Whether an earlier round already took the one final continuation of this code."""
+        """Whether an earlier round already took the one continuation of this code."""
         subject, message = grant['owner']['subject'], grant['message']
         return any(self.records.round((subject, message, row[0]))['terminal_diagnostic'] == code
                    for row in self.records.earlier_corrections((subject, message, before_round)))

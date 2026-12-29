@@ -165,6 +165,13 @@ test('entering desktopInPane resets transient open dockPreference to auto', () =
   // OPEN_COMPUTER without pulse opens dock even when desktop is in pane.
   s = rightSidebarReducer(s, {type: 'OPEN_COMPUTER', pulse: false});
   expect(s.dockPreference).toBe('open');
+
+  // sidePanelVisible honors narrowPanel, splitApp (when not roomOpen), and popout.
+  expect(deriveRightSidebar(createInitialRightSidebarState({context: ctx({narrowPanel: true})})).sidePanelVisible).toBe(false);
+  expect(deriveRightSidebar(createInitialRightSidebarState({context: ctx({narrowPanel: true}), dockPreference: 'open'})).sidePanelVisible).toBe(true);
+  expect(deriveRightSidebar(createInitialRightSidebarState({context: ctx({splitApp: true})})).sidePanelVisible).toBe(false);
+  expect(deriveRightSidebar(createInitialRightSidebarState({context: ctx({splitApp: true, roomOpen: true})})).sidePanelVisible).toBe(true);
+  expect(deriveRightSidebar(createInitialRightSidebarState({context: ctx({popout: true})})).sidePanelVisible).toBe(false);
 });
 
 test('ASSISTANT_PANEL_EVENT manages openAssistants, assistantView reset, show XOR, and phone hide', () => {

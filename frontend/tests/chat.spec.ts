@@ -1007,8 +1007,9 @@ test('the workspace context the platform loaded is not shown as the bot\'s choic
   await chips.locator('.toolchips-row').first().click();
   await expect(chips.locator('.toolchips-detail-wrap').first()).toHaveAttribute('aria-hidden', 'false');
   // Background context loaded by the platform stays inspectable as styled tool cards in its own collapsed disclosure.
-  const loaded = page.locator('.chat-turn-footer details.chat-loaded-only');
-  await loaded.locator('summary').click();
+  const loaded = page.locator('details.chat-loaded-only');
+  await page.locator('.chat-turn').last().getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Background information'}).click();
   await loaded.locator('.toolchips-row').first().click();
   await expect(loaded.locator('.toolchips-detail-lines').first()).toContainText('"action": "inspect"');
   // Host-observed tool refusals (such as vision_analyze with outcome=refused) count as failed, not success.
@@ -1208,8 +1209,9 @@ test('a turn names the company plugin revisions the host offered it', async ({pa
     await route.fulfill({json: result});
   });
   await page.addScriptTag({content: harness('chat.js')});
-  // Company add-ons live inside the collapsed Background information loaded disclosure.
-  await page.locator('details.chat-loaded-only > summary').click();
+  // Company add-ons live inside the Background information drawer opened from the 3-dot menu.
+  await page.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Background information'}).click();
   // Names in the summary; version and load state one click away, in plain words.
   await expect(page.locator('.chat-plugins summary')).toHaveText('Company add-ons available to this reply: word-count, lint-report, hooks');
   await expect(page.locator('.chat-plugins')).not.toContainText('host');
@@ -1480,10 +1482,14 @@ test('an MCP tool write shows its connector, tool and exact arguments and sends 
     destination: {connector: 'tracker', origin: 'https://tracker.example.test', revision: 4}, effect_outcome: null};
   await shell(page);
   let decision: unknown;
-  let approvalState = 'waiting';
+  let approvalState = 'waiting', jobs: object[] = [];
   await page.route('https://chat.test/approvals', route => route.fulfill({json: {proposals: [], rules: []}}));
-  await page.route('https://chat.test/mcp-approvals', route => route.fulfill({json: {proposals: [{...proposal, state: approvalState}], rules: [], can_mark_read: true}}));
-  await page.route('https://chat.test/mcp-decide', route => { decision = route.request().postDataJSON(); approvalState = 'approved'; return route.fulfill({json: {}}); });
+  await page.route('https://chat.test/mcp-approvals', route => route.fulfill({json: {proposals: [...jobs, {...proposal, state: approvalState}], rules: [], can_mark_read: true}}));
+  await page.route('https://chat.test/mcp-decide', route => {
+    decision = route.request().postDataJSON();
+    approvalState = 'approved';
+    return route.fulfill({json: {}});
+  });
   let marked: unknown;
   await page.route('https://chat.test/mcp-mark-read', route => { marked = route.request().postDataJSON(); return route.fulfill({json: {}}); });
   await page.route('https://chat.test/decide', route => route.abort());
@@ -1495,25 +1501,83 @@ test('an MCP tool write shows its connector, tool and exact arguments and sends 
     w.view.update('one', [value], false);
   }, liveTurn(1));
   const card = page.locator('.approval-card[data-kind="mcp"]');
-  await expect(card.locator('h3')).toHaveText('Approval needed · tracker wants to run create_issue');
+  await expect(card.locator('h3')).toHaveText('Allow create_issue');
+  await expect(card.locator('.approval-status')).toContainText('min left');
+  await expect(card.locator('.approval-status')).not.toContainText('·');
+  await expect(card.locator('.approval-icon')).toHaveCount(0);
+  await expect(card.locator('.approval-badge')).toHaveCount(0);
+  await expect(card.locator('.approval-context-pill')).toHaveCount(0);
+  await expect(card.locator('.approval-connector')).toHaveText('tracker');
   await expect(card.locator('.approval-connector')).toHaveAttribute('title', 'https://tracker.example.test');
   await expect(card.locator('.approval-mcp-fields dt')).toHaveText(['title', 'body', 'labels']);
   await expect(card.locator('.approval-mcp-fields dd').first()).toHaveText('Printer jam');
   expect(await card.locator('.approval-mcp-fields dd').nth(1).evaluate(element => (element as HTMLElement).innerText)).toBe('Line one.\nLine two.');
-  await expect(card).toContainText('The platform cannot check what the server does.');
-  await expect(card).toContainText('Later requests can have different details, and they run without asking.');
+  await expect(card).toContainText('Always allow skips future prompts for this tool with any details.');
+  await expect(card).not.toContainText('Sends this exact request once with your connection.');
   await page.evaluate(() => window.addEventListener('platform:connector-changed', () => { (window as any).connectorChanged = true; }));
+  // Mark this tool Read requires an inline confirmation step before calling the endpoint.
   await card.getByRole('button', {name: 'Mark this tool Read'}).click();
+  await expect(card).toContainText('Lets everyone in your company run this tool without approval.');
+  await card.getByRole('button', {name: 'Cancel'}).click();
+  expect(marked).toBeUndefined();
+  await card.getByRole('button', {name: 'Mark this tool Read'}).click();
+  await card.getByRole('button', {name: 'Confirm'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).connectorChanged)).toBe(true);
   await expect.poll(() => marked).toEqual({connector: 'tracker', tool: 'create_issue', nonce: 'mcp-proposal', revision: 1});
   await expect(page.locator('#write-approvals-status')).toHaveText('create_issue is now Read: this request and later ones run without an approval.');
-  await card.getByText('Raw request').click();
+  await card.getByRole('button', {name: 'Raw JSON'}).click();
   await expect(card.locator('.approval-raw pre')).toContainText('"title": "Printer jam"');
-  await card.getByRole('checkbox', {name: 'Always allow create_issue on tracker for this agent'}).check();
-  await card.getByRole('button', {name: 'Approve', exact: true}).click();
+  expect(await card.locator('.approval-raw pre').evaluate(el => getComputedStyle(el).borderTopWidth)).toBe('0px');
+  await card.getByRole('button', {name: 'Always allow', exact: true}).click();
   await expect.poll(() => decision).toEqual({nonce: 'mcp-proposal', revision: 1, approved: true, remember: true});
   await expect(card).toContainText('Approved. Waiting for the agent to send this request.');
   await expect(card).not.toContainText('Waiting for the server to answer.');
+  await expect(card.locator('.approval-details-panel')).toHaveCount(0);
+  // A background job runs in a conversation that no chat opens. Its waiting card shows in the open chat of its agent,
+  // and in no chat of another agent; a member's other open chat and an ended job show nowhere.
+  const elsewhere = {...proposal, conversation: 'job', run: turn(9).run, unattended: true};
+  jobs = [{...elsewhere, nonce: 'job-waits', bot_version: 'v1'}, {...elsewhere, nonce: 'job-waits-2', bot_version: 'v1'},
+    {...elsewhere, nonce: 'other-agent', bot_version: 'v2'},
+    {...elsewhere, nonce: 'other-chat', bot_version: 'v1', unattended: false},
+    {...elsewhere, nonce: 'job-ended', bot_version: 'v1', state: 'expired'}];
+  await page.setViewportSize({width: 375, height: 667});
+  await page.evaluate(value => (window as any).view.update('one', [value], false, {v1: 'Helper', v2: 'Scout'}, 'Helper'), liveTurn(1));
+  const bar = page.locator('.approval-elsewhere-bar');
+  await expect(bar).toContainText('2 approvals waiting', {timeout: 7000});
+  await expect(page.locator('#write-approvals .approval-card')).toHaveCount(0);
+  await expect(page.locator('#chat-starters')).toBeHidden();
+  await bar.getByRole('button', {name: 'Review'}).click();
+  const jobCards = page.locator('#write-approvals .approval-card');
+  await expect(jobCards).toHaveCount(2);
+  await expect(jobCards.first()).toHaveAttribute('data-approval', 'job-waits');
+  await expect(jobCards.first().locator('.approval-context')).toHaveText('Background task');
+  await expect(page.locator('#chat-history')).toBeVisible();
+  const historyBox = await page.locator('#chat-history').boundingBox();
+  expect(historyBox!.height).toBeGreaterThan(80);
+  const firstAllow = await jobCards.first().getByRole('button', {name: 'Allow once'}).boundingBox();
+  expect(firstAllow!.x).toBeGreaterThanOrEqual(0);
+  expect(firstAllow!.x + firstAllow!.width).toBeLessThanOrEqual(375);
+  await expect(page.locator('#chat-history .approval-card')).toHaveCount(1);
+  // Per-card pending state: only the clicked card shows Declining… and disables its buttons.
+  let unblock!: () => void;
+  const gate = new Promise<void>(resolve => { unblock = resolve; });
+  await page.unroute('https://chat.test/mcp-decide');
+  await page.route('https://chat.test/mcp-decide', async route => {
+    decision = route.request().postDataJSON();
+    await gate;
+    await route.fulfill({json: {}});
+  });
+  await jobCards.first().getByRole('button', {name: 'Deny', exact: true}).click();
+  await expect(jobCards.first().locator('.approval-status')).toHaveText('Declining\u2026');
+  await expect(jobCards.first().getByRole('button', {name: 'Allow once'})).toBeDisabled();
+  await expect(jobCards.nth(1).locator('.approval-status')).toContainText('min left');
+  await expect(jobCards.nth(1).getByRole('button', {name: 'Allow once'})).toBeEnabled();
+  unblock();
+  await expect.poll(() => decision).toEqual({nonce: 'job-waits', revision: 1, approved: false});
+  // The jobs were stopped: their requests are withdrawn, and the bar goes.
+  jobs = [{...elsewhere, nonce: 'job-waits', bot_version: 'v1', state: 'refused'},
+    {...elsewhere, nonce: 'job-waits-2', bot_version: 'v1', state: 'refused'}];
+  await expect(bar).toHaveCount(0, {timeout: 7000});
 });
 
 test('a declined MCP card says Declined once, with no second status line', async ({page}) => {
@@ -1550,7 +1614,9 @@ test('a finished MCP write card says what the server reported, in words', async 
     {...base, nonce: 'e', state: 'waiting', expires_at: Date.now() / 1000 + 200, effect_outcome: null},
     {...base, nonce: 'f', state: 'approved', expires_at: Date.now() / 1000 + 200, effect_outcome: null},
     // A card whose tool was marked Read ran as a Read call, outside the card.
-    {...base, nonce: 'g', state: 'approved', expires_at: Date.now() / 1000 + 200, effect_outcome: null, marked_read: true}];
+    {...base, nonce: 'g', state: 'approved', expires_at: Date.now() / 1000 + 200, effect_outcome: null, marked_read: true},
+    // The end of the turn withdrew this request while it waited.
+    {...base, nonce: 'h', state: 'refused', expires_at: Date.now() / 1000 + 200, effect_outcome: null}];
   await shell(page);
   await page.route('https://chat.test/approvals', route => route.fulfill({json: {proposals: [], rules: []}}));
   await page.route('https://chat.test/mcp-approvals', route => route.fulfill({json: {proposals, rules: []}}));
@@ -1561,18 +1627,20 @@ test('a finished MCP write card says what the server reported, in words', async 
     w.view.update('one', [value], false);
   }, turn(1));
   const cards = page.locator('.approval-card[data-kind="mcp"]');
-  await expect(cards).toHaveCount(7);
+  await expect(cards).toHaveCount(8);
   // Decided MCP write cards render directly under the finished turn.
   await expect(cards.first()).toBeVisible();
   await expect(cards.nth(4)).toContainText('The turn ended, so nothing was sent.');
   await expect(cards.nth(5)).toContainText('The turn ended, so nothing was sent.');
+  await expect(cards.nth(7)).toContainText('The turn ended, so nothing was sent.');
   await expect(cards.nth(6)).toContainText('Marked Read, so it runs without an approval. The agent\u2019s answer shows its result.');
   await expect(page.getByRole('button', {name: 'Deny'})).toHaveCount(0);
   await expect(cards.nth(0)).toContainText('Result: confirmed. The server reported success.');
   await expect(cards.nth(1)).toContainText('Declined. No action was taken.');
   await expect(cards.nth(2)).toContainText('Expired without approval. No action was taken.');
   await expect(cards.nth(3)).toContainText('Result unknown.');
-  await expect(page.getByRole('button', {name: 'Approve'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Allow once'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Always allow'})).toHaveCount(0);
 });
 
 test('approval polling clears a temporary error after the service recovers', async ({page}) => {
@@ -1624,21 +1692,37 @@ test('a turn the member canceled says so, without an internal code', async ({pag
   // Non-canceled failures keep their compact sources disclosure so members can inspect what was read before retrying.
   const sourcesSummary = page.locator('.chat-turn-footer details.chat-sources > summary');
   await expect(sourcesSummary).toHaveText('1 source');
-  // Background information loaded starts on its own full-width line so expanding it does not shift it.
-  const loadedDetails = page.locator('.chat-turn-footer details.chat-loaded-only');
+  // Background information starts closed out of the footer and opens on its own full-width line below it without shifting the footer controls.
+  const footer = page.locator('.chat-turn-footer');
+  const moreButton = footer.getByRole('button', {name: 'More actions'});
+  await expect(page.locator('details.chat-loaded-only')).toHaveCount(0);
+  const footerBefore = await footer.boundingBox();
+  const sourcesBefore = await sourcesSummary.boundingBox();
+  const moreBefore = await moreButton.boundingBox();
+  expect(footerBefore).not.toBeNull();
+  expect(sourcesBefore).not.toBeNull();
+  expect(moreBefore).not.toBeNull();
+  await moreButton.click();
+  await page.getByRole('menuitem', {name: 'Background information'}).click();
+  const loadedDetails = page.locator('details.chat-loaded-only');
   const loadedSummary = loadedDetails.locator('summary');
-  await expect(loadedSummary).toHaveText('Background information loaded');
-  const sourcesBox = await sourcesSummary.boundingBox();
-  const before = await loadedSummary.boundingBox();
-  expect(sourcesBox).not.toBeNull();
-  expect(before).not.toBeNull();
-  expect(before!.y).toBeGreaterThanOrEqual(sourcesBox!.y + sourcesBox!.height);
-  await loadedSummary.click();
   await expect(loadedDetails).toHaveAttribute('open', '');
-  const after = await loadedSummary.boundingBox();
-  expect(after).not.toBeNull();
-  expect(after!.x).toBe(before!.x);
-  expect(after!.y).toBe(before!.y);
+  await expect(loadedSummary).toBeFocused();
+  await expect(loadedSummary).toHaveText('Background information loaded');
+  const footerAfter = await footer.boundingBox();
+  const sourcesAfter = await sourcesSummary.boundingBox();
+  const moreAfter = await moreButton.boundingBox();
+  const loadedBox = await loadedSummary.boundingBox();
+  expect(footerAfter).not.toBeNull();
+  expect(sourcesAfter).not.toBeNull();
+  expect(moreAfter).not.toBeNull();
+  expect(loadedBox).not.toBeNull();
+  expect(loadedBox!.y).toBeGreaterThanOrEqual(footerBefore!.y + footerBefore!.height);
+  expect(footerAfter!.height).toBe(footerBefore!.height);
+  expect(sourcesAfter!.x).toBe(sourcesBefore!.x);
+  expect(sourcesAfter!.y).toBe(sourcesBefore!.y);
+  expect(moreAfter!.x).toBe(moreBefore!.x);
+  expect(moreAfter!.y).toBe(moreBefore!.y);
 });
 
 
@@ -1659,7 +1743,8 @@ test('an unverified answer without a notice of its check code shows the generic 
 });
 
 // The recorded steps are the oracle for the label and the earlier draft.
-test('text written before the bot used its tools is kept apart from the answer', async ({page}) => {
+test('text written before the bot used its tools is kept apart from the answer, and Copy gives the answer alone', async ({page, context}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: 'https://chat.test'});
   await island(page, 1);
   await page.evaluate(() => {
     const w = window as any;
@@ -1671,13 +1756,38 @@ test('text written before the bot used its tools is kept apart from the answer',
   });
   // ADR 0290: a turn that summarized the earlier messages says so.
   await expect(page.locator('.chat-compacted')).toHaveText('Earlier messages were summarized to keep this conversation going.');
-  // The earlier draft is collapsed under the answer while the tool call sits above it.
+  // Copy gives the answer as the member sees it, in Markdown: no draft, no written tool call.
+  const footer = page.locator('.chat-turn-footer');
+  const copy = footer.getByRole('button', {name: 'Copy answer'});
+  const more = footer.getByRole('button', {name: 'More actions'});
+  await expect(footer.locator('.chat-listen')).toHaveCount(0);
+  await expect(page.locator('.room-share')).toHaveCount(0);
+  await expect(page.locator('details.chat-loaded-only')).toHaveCount(0);
+  await expect(page.locator('details.chat-set-aside-details')).toHaveCount(0);
+  await page.evaluate(() => { const w = window as any; w.kept = w.turns[0];
+    w.turns[0] = {...w.kept, chunks: [w.kept.chunks[0], '\n\n**GitLab** says you are alice.\n', w.kept.chunks[2]]}; w.view.update('one', [...w.turns], false); });
+  await copy.click();
+  await expect(copy).toHaveClass(/is-copied/);
+  await expect(copy).toHaveAttribute('title', 'Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('**GitLab** says you are alice.');
+  // Only a finished answer has it.
+  for (const change of [{state: 'admitted', outcome: 'incomplete'}, {outcome: 'failed'}, {silent: true}, {chunks: []}]) {
+    await page.evaluate(change => { const w = window as any; w.turns[0] = {...w.kept, ...change}; w.view.update('one', [...w.turns], false); }, change);
+    await expect(copy).toHaveCount(0);
+  }
+  await page.evaluate(() => { const w = window as any; w.turns[0] = w.kept; w.view.update('one', [...w.turns], false); });
+  await expect(copy).toHaveCount(1);
+  // The earlier draft is opened from the 3-dot menu while the tool call sits above the answer.
   await expect(page.locator('.toolchips-header')).toHaveText('1 tool call');
+  await expect(page.locator('.chat-turn details')).toHaveCount(0);
+  await more.click();
+  const menu = page.getByRole('menu', {name: 'More actions for this answer'});
+  await expect(menu.getByRole('menuitem')).toHaveText(['Earlier draft']);
+  await expect(menu).not.toContainText('beside');
+  await menu.getByRole('menuitem', {name: 'Earlier draft'}).click();
   const details = page.locator('details.chat-set-aside-details');
   await expect(details).toHaveCount(1);
-  await expect(page.locator('.chat-turn details')).toHaveCount(1);
-  await expect(page.locator('.chat-set-aside')).toBeHidden();
-  await details.locator('summary').click();
+  await expect(details.locator('summary')).toBeFocused();
   const draft = details.getByRole('region', {name: 'Earlier draft'});
   await expect(draft.locator('.chat-set-aside-label')).toHaveText('Earlier draft, before the agent used its tools · not checked against your data');
   await expect(page.locator('.chat-set-aside .chat-answer')).toHaveClass(/unverified/);
@@ -1722,6 +1832,40 @@ test('text written before the bot used its tools is kept apart from the answer',
     'Interrupted draft, before the connection to the model dropped · not checked against your data');
   await expect(interrupted.locator('.chat-answer')).toHaveText('The three largest invoices are');
   await expect(details.getByRole('region', {name: 'Earlier draft'})).toHaveCount(0);
+  // Short landscape viewports (667x375) keep the 3-dot menu scrollable inside the screen with 44px
+  // touch targets and omit redundant "beside" items even when sources and tool calls exist.
+  await page.addStyleTag({content: script('home.css')});
+  await page.addStyleTag({content: script('appearance.css')});
+  await page.setViewportSize({width: 667, height: 375});
+  await page.evaluate(() => {
+    const w = window as any;
+    w.turns[0] = {...w.turns[0], sources: ['wiki:page/1'], plugins: [{name: 'lint', revision: 1}]};
+    w.view.update('one', [...w.turns], false);
+  });
+  await more.click();
+  const landscapeMenu = page.getByRole('menu', {name: 'More actions for this answer'});
+  await expect(landscapeMenu.getByRole('menuitem')).toHaveText(['Background information', 'Hide interrupted draft']);
+  await expect(landscapeMenu).not.toContainText('beside');
+  const menuMetrics = await landscapeMenu.evaluate(el => {
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    const itemHeights = [...el.querySelectorAll('[role="menuitem"]')].map(item => item.getBoundingClientRect().height);
+    return {
+      overflowY: style.overflowY,
+      maxHeight: parseFloat(style.maxHeight),
+      top: rect.top,
+      bottom: rect.bottom,
+      itemHeights,
+    };
+  });
+  expect(menuMetrics.overflowY).toBe('auto');
+  expect(Number.isFinite(menuMetrics.maxHeight)).toBe(true);
+  expect(menuMetrics.top).toBeGreaterThanOrEqual(8);
+  expect(menuMetrics.bottom).toBeLessThanOrEqual(367);
+  for (const height of menuMetrics.itemHeights) expect(height).toBeGreaterThanOrEqual(44);
+  await page.keyboard.press('End');
+  await expect(landscapeMenu.getByRole('menuitem').last()).toBeInViewport();
+  await page.keyboard.press('Escape');
 });
 
 // The owner (2026-11-16): only the steps have value under an answer; no turn says that it used no tools.

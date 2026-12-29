@@ -42,7 +42,7 @@ from pathlib import Path
 from .assistant_contract import (ADMIN, HELD_ANSWER, HELD_RESULT, TIMEOUT_RESULT, UNAVAILABLE_RESULT, kinds,
                                  registered)
 from .attached_skill_tools import DECLARATIONS as ATTACHED_SKILL_DECLARATIONS
-from .conversation_history_tools import TOOL_NAME as CONVERSATION_HISTORY_TOOL
+from .conversation_history_tools import DECLARATIONS as CONVERSATION_HISTORY_DECLARATIONS
 from .edition import EditionRefused
 from .errors import ProviderDenied
 
@@ -62,9 +62,9 @@ READ_ONLY_GUEST_TOOLS = frozenset({'read_file', 'search_files', 'skills_list', '
 # The host tools an assistant shares with other bots: company-library skills and
 # its own conversations. Each is guest-called, so its arguments pass the guest.
 # The names come from the tool modules, so they are the names that the broker looks
-# up in its host tool table. The history search skips a conversation that a held
+# up in its host tool table. The history search and read skip a conversation that a held
 # read closed (``conversation.search`` in workspaces/bot_effects.py).
-SHARED_HOST_TOOLS = frozenset({*ATTACHED_SKILL_DECLARATIONS, CONVERSATION_HISTORY_TOOL})
+SHARED_HOST_TOOLS = frozenset({*ATTACHED_SKILL_DECLARATIONS, *CONVERSATION_HISTORY_DECLARATIONS})
 
 
 def local_tools():
@@ -107,7 +107,8 @@ OUTSIDE_BY_TOOL = {
     'read_file': 'file', 'search_files': 'file', 'project_context': 'file', 'write_file': 'file', 'patch': 'file',
     'file_undo': 'file', 'skills_list': 'skill', 'skill_view': 'skill', 'workspace_notes': 'note', 'memory': 'note',
     'todo_list': 'tool',
-    **{name: 'skill' for name in ATTACHED_SKILL_DECLARATIONS}, CONVERSATION_HISTORY_TOOL: 'conversation',
+    **{name: 'skill' for name in ATTACHED_SKILL_DECLARATIONS},
+    **{name: 'conversation' for name in CONVERSATION_HISTORY_DECLARATIONS},
     # A web search result.
     'web_search': 'web',
 }

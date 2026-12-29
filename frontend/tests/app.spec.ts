@@ -511,25 +511,144 @@ test('a signed-out bootstrap goes to sign-in, a failed one offers a retry, and a
   await start(other, {hash: `#conversation=${conversation}&pane=steps`, chat: action => action === 'history_page'
     ? {json: {turns: [{...turn, steering: [{sequence: 1, text: broken}], failure: {code: broken, message: 'x'}, outcome: 'failed'}], next_before: null}} : undefined});
   await expect(stopped('This conversation')).toBeVisible();
+  await expect(other.locator('#chat-history')).not.toHaveAttribute('data-loading', 'true');
+  await expect(other.locator('#chat-starters')).toBeHidden();
   await expect(stopped('This pane')).toBeVisible();
   await expect(other.locator('#bot-list .bot-item')).toHaveCount(1);
   await other.locator('#chat-text').fill('Not sent yet');
   await expect(other.getByRole('button', {name: 'Send', exact: true})).toBeEnabled();
-  await stopped('This conversation').getByRole('button', {name: 'Reload'}).click();
+  await expect(stopped('This conversation').getByRole('button', {name: 'Reload page'})).toBeVisible();
+  await stopped('This conversation').getByRole('button', {name: 'Try again'}).click();
   await expect(stopped('This conversation')).toBeVisible();
-  // The agent list stops; the conversation and the message box stay.
-  await start(other, {hash: '#conversation=' + conversation, chat: action => action === 'bots'
-    ? {json: [{id: bot, name: 'Assistant', default: true, icon: '', model: broken, owner: broken, shared: true, instructions: broken}, {id: bot.replace(/1$/, '2'), name: broken}]} : undefined});
+  // A transient render error recovers with Try again, and an unsafe identifier-shaped error.name is sanitized to Error.
+  const unsafeErrorName = 'sk_live_abc123';
+  const transient = await page.context().newPage();
+  const transientLines: string[] = [];
+  transient.on('console', message => transientLines.push(message.text()));
+  await transient.addInitScript(({errorMessage, errorName}) => {
+    (window as any).__failTransient = true;
+    const orig = String.prototype.trimEnd;
+    String.prototype.trimEnd = function () {
+      if ((window as any).__failTransient && String(this) === 'Transient question 1') {
+        const err = new Error(errorMessage);
+        err.name = errorName;
+        throw err;
+      }
+      return orig.call(this);
+    };
+  }, {errorMessage: secret, errorName: unsafeErrorName});
+  await start(transient, {hash: '#conversation=' + conversation, chat: action => action === 'history_page'
+    ? {json: {turns: [{...turn, text: 'Transient question 1', started_at: 1_700_000_000}], next_before: null}} : undefined});
+  await expect(transient.getByRole('alert').filter({hasText: 'This conversation stopped working.'})).toBeVisible();
+  await expect(transient.getByRole('alert').filter({hasText: 'This conversation stopped working.'})).not.toContainText('The rest of the page still works.');
+  await transient.evaluate(() => { (window as any).__failTransient = false; });
+  await transient.getByRole('alert').filter({hasText: 'This conversation stopped working.'}).getByRole('button', {name: 'Try again'}).click();
+  await expect(transient.getByText('Transient question 1', {exact: true})).toBeVisible();
+  expect(transientLines.some(line => line.includes('region stopped: This conversation Error'))).toBe(true);
+  expect(transientLines.join('\n')).not.toContain(secret);
+  expect(transientLines.join('\n')).not.toContain(unsafeErrorName);
+  await transient.close();
+  // A Composer crash keeps the standalone NewChatButton accessible outside the boundary.
+  const standaloneComposer = await page.context().newPage();
+  await standaloneComposer.route('https://composer.test/**', route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/static/tenancy/chat-assets/' + bundle) {
+      return route.fulfill({contentType: 'application/javascript; charset=utf-8', body: asset('chat-assets/' + bundle)});
+    }
+    return route.fulfill({contentType: 'text/html; charset=utf-8', body: `<!doctype html><html><head><script src="/static/tenancy/chat-assets/${bundle}" defer></script></head><body><div id="chat-form"></div></body></html>`});
+  });
+  await standaloneComposer.goto('https://composer.test/');
+  await standaloneComposer.waitForFunction(() => Boolean((window as any).PlatformChatView?.mountComposer));
+  await standaloneComposer.evaluate(() => {
+    const orig = DOMTokenList.prototype.contains;
+    DOMTokenList.prototype.contains = function (token: string) {
+      if (token === 'room-open') throw new Error('composer render crash');
+      return orig.call(this, token);
+    };
+    const w = window as any;
+    const composer = w.PlatformChatView.mountComposer(document.getElementById('chat-form'), {
+      submit: async () => false,
+      create: async () => {},
+      error: () => {},
+    });
+    composer.setAvailability({disabled: false, canCreate: true});
+  });
+  await expect(standaloneComposer.getByRole('alert').filter({hasText: 'The message box stopped working.'})).toBeVisible();
+  await expect(standaloneComposer.getByRole('button', {name: 'New conversation (reset context)'})).toBeEnabled();
+  await standaloneComposer.close();
+  // Multiple floating crashes stack below the top bar without overlapping, can be dismissed, and reset on resetKey change.
+  const stackedData = bootstrap() as any;
+  stackedData.member.timezone = broken;
+  stackedData.member.announcements_url = 'https://app.test/api/announcements/';
+  stackedData.announcements = {context: 'ctx', feed_url: 'https://app.test/api/announcements/feed/', dismiss_url: 'https://app.test/api/announcements/dismiss/'};
+  await other.route('https://app.test/api/announcements/feed/', route => route.fulfill({json: {
+    server_now: new Date().toISOString(),
+    poll_after_seconds: 60,
+    announcements: [{id: 'a1', revision: 1, scope: 'company', importance: 'Information', title: broken, message: 'Body', issuer: 'Ops', popup_due: false,
+      starts_at: new Date(Date.now() - 1000).toISOString(), ends_at: new Date(Date.now() + 60_000).toISOString()}],
+  }}));
+  await start(other, {data: stackedData, hash: '#conversation=' + conversation});
+  const stack = other.locator('#region-stopped-stack');
+  await expect(stack.getByRole('alert').filter({hasText: 'The settings stopped working.'})).toBeVisible();
+  await expect(stack.getByRole('alert').filter({hasText: 'The notices stopped working.'})).toBeVisible();
+  const topBarBox = await other.locator('.console-top').boundingBox();
+  const stackBox = await stack.boundingBox();
+  // On desktop .console-top is the vertical left strip; on phone it is the horizontal top bar.
+  const overlapsTopBar = stackBox!.x < topBarBox!.x + topBarBox!.width
+    && stackBox!.x + stackBox!.width > topBarBox!.x
+    && stackBox!.y < topBarBox!.y + topBarBox!.height
+    && stackBox!.y + stackBox!.height > topBarBox!.y;
+  expect(overlapsTopBar).toBe(false);
+  const alerts = await stack.getByRole('alert').all();
+  const boxes = await Promise.all(alerts.map(a => a.boundingBox()));
+  const sorted = boxes.filter(Boolean).sort((a, b) => a!.y - b!.y);
+  expect(sorted[0]!.y + sorted[0]!.height).toBeLessThanOrEqual(sorted[1]!.y + 1);
+  await stack.getByRole('button', {name: 'Dismiss The notices notice'}).click();
+  await expect(stack.getByRole('alert').filter({hasText: 'The notices stopped working.'})).toHaveCount(0);
+  await expect(stack.getByRole('alert').filter({hasText: 'The settings stopped working.'})).toBeVisible();
+  // Dismissing The settings hides it until resetKey (drawer/tab/accountPage) changes.
+  await stack.getByRole('button', {name: 'Dismiss The settings notice'}).click();
+  await expect(stack.getByRole('alert').filter({hasText: 'The settings stopped working.'})).toHaveCount(0);
+  await other.evaluate(() => { location.hash = '#drawer=account'; });
+  await expect(stack.getByRole('alert').filter({hasText: 'The settings stopped working.'})).toBeVisible();
+  await other.unroute('https://app.test/api/announcements/feed/');
+  // The agent list stops; the conversation and the message box stay, and a resetKey change recovers it.
+  const secondBot = bot.replace(/1$/, '2');
+  const secondChat = conversation.replace(/1$/, '2');
+  await other.addInitScript(() => {
+    (window as any).__failBotList = true;
+    const orig = String.prototype.charAt;
+    String.prototype.charAt = function (pos) {
+      if ((window as any).__failBotList && String(this) === 'Broken Agent') {
+        throw new RangeError('bot list crash');
+      }
+      return orig.call(this, pos);
+    };
+  });
+  await start(other, {hash: '#conversation=' + conversation, chat: (action, body) => {
+    if (action === 'bots') return {json: [{id: bot, name: 'Assistant', default: true, icon: ''}, {id: secondBot, name: 'Broken Agent', default: false, icon: ''}]};
+    if (action === 'conversations') return {json: [{bot, conversation, turns: 1, updated: null, title: ''}, {bot: secondBot, conversation: secondChat, turns: 0, updated: null, title: ''}]};
+    if (action === 'history_page') return {json: {turns: [turn], next_before: null}};
+    if (action === 'conversation_bot') return {json: body.conversation === secondChat
+      ? {bot: secondBot, name: 'Broken Agent'}
+      : {bot, name: 'Assistant'}};
+    return undefined;
+  }});
   await expect(stopped('The agent list')).toBeVisible();
   await expect(other.getByText('Question 1', {exact: true})).toBeVisible();
   await expect(other.locator('#chat-text')).toBeVisible();
+  await other.evaluate(() => { (window as any).__failBotList = false; });
+  await other.evaluate(hash => { location.hash = hash; }, '#conversation=' + secondChat);
+  await expect(stopped('The agent list')).toHaveCount(0);
+  await expect(other.locator('#bot-list .bot-item')).toHaveCount(2);
   // The page itself stops.
   const data = bootstrap() as any;
   data.account.email = broken;
   data.member.display_name = '';
   await start(other, {data});
   await expect(stopped('This page')).toContainText('Reload it to continue.');
-  await expect(stopped('This page').getByRole('button', {name: 'Reload'})).toBeVisible();
+  await expect(stopped('This page').getByRole('button', {name: 'Reload page'})).toBeVisible();
+  await expect(stopped('This page').getByRole('button', {name: 'Try again'})).toHaveCount(0);
   expect(lines.filter(line => line.includes('region stopped')).length).toBeGreaterThanOrEqual(4);
   expect(lines.join('\n')).not.toContain(secret);
 });
@@ -618,7 +737,7 @@ async function reenterLastBotApp(page: Page, refresh = false) {
 }
 
 function lastBotFixture(options: {scope?: () => string | undefined; beta?: () => string;
-    bots?: () => any[]; conversations?: (body: any) => ChatAnswer} = {}) {
+    bots?: () => any[]; conversations?: (body: any) => ChatAnswer; turns?: (body: any) => any[]} = {}) {
   return (action: string, body: any): ChatAnswer => {
     if (action === 'authorize') return {json: {csrf: 'chat-csrf', scope: options.scope ? options.scope() : scopeA}};
     if (action === 'bots') return {json: options.bots ? options.bots() : [
@@ -628,19 +747,100 @@ function lastBotFixture(options: {scope?: () => string | undefined; beta?: () =>
       : [{conversation, bot, turns: 1, updated: 1000, title: 'Newer activity'}]};
     if (action === 'conversation_bot') return {json: {bot: body.conversation === conversation ? bot : rememberedBotId,
       name: body.conversation === conversation ? 'Assistant' : 'Beta'}};
-    if (action === 'history_page') return {json: {turns: [], next_before: null}};
+    if (action === 'history_page') return {json: {turns: options.turns ? options.turns(body) : [], next_before: null}};
   };
 }
 
-test('last bot survives refresh and a sign-in return and opens its current server context', async ({page}) => {
+test('last bot and the unsent text of each conversation survive refresh, and a sign-in return opens the current server context', async ({page}) => {
   let beta = rememberedBotChat;
-  const calls = await start(page, {chat: lastBotFixture({beta: () => beta})});
+  let assistantTurns: any[] = [];
+  const calls = await start(page, {chat: lastBotFixture({beta: () => beta, turns: body => body.conversation === conversation ? assistantTurns : []})});
+  const text = page.locator('#chat-text');
+  const draftKey = `ap.${scopeA}.draft.${conversation}`;
+  const readDraft = () => page.evaluate(key => {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  }, draftKey);
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await text.fill('Unsent to Assistant');
   await page.getByRole('button', {name: 'Beta', exact: true}).click();
   await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
+  await expect(text).toHaveValue('');
+  await text.fill('Unsent to Beta');
   await expect.poll(() => page.evaluate(scope => localStorage.getItem(`ap.${scope}.bot`), scopeA)).toBe(rememberedBotId);
   await reenterLastBotApp(page, true);
   await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
+  await expect(text).toHaveValue('Unsent to Beta');
+  // Emptied text stays empty, and the other conversation keeps its own.
+  await text.fill('');
+  await reenterLastBotApp(page, true);
+  await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
+  await expect(text).toHaveValue('');
+  await page.getByRole('button', {name: 'Assistant', exact: true}).click();
+  await expect(text).toHaveValue('Unsent to Assistant');
+  // A message that is accepted after the member has left the conversation is not unsent any more.
+  let accept = () => {};
+  await page.route('https://app.test/chat/api/submit', async route => {
+    await new Promise<void>(resolve => { accept = resolve; });
+    await route.fulfill({json: {}}).catch(() => {});
+  });
+  const submitting = page.waitForRequest(/\/chat\/api\/submit$/), accepted = page.waitForResponse(/\/chat\/api\/submit$/);
+  await page.getByRole('button', {name: 'Send', exact: true}).click();
+  await submitting;
+  await page.getByRole('button', {name: 'Beta', exact: true}).click();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
+  accept(); await accepted;
+  await page.getByRole('button', {name: 'Assistant', exact: true}).click();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await expect(text).toHaveValue('');
+  await expect.poll(() => page.evaluate(scope => localStorage.getItem(`ap.${scope}.bot`), scopeA)).toBe(bot);
+  // Reload while a send is in flight, Case A: history already contains the turn with the saved request UUID.
+  let releaseInFlight = () => {};
+  const submittedRequests: string[] = [];
+  await page.unroute('https://app.test/chat/api/submit');
+  await page.route('https://app.test/chat/api/submit', async route => {
+    submittedRequests.push(route.request().postDataJSON().request);
+    await new Promise<void>(resolve => { releaseInFlight = resolve; });
+    await route.fulfill({json: {}}).catch(() => {});
+  });
+  await text.fill('In flight saved');
+  await page.getByRole('button', {name: 'Send', exact: true}).click();
+  await expect.poll(() => submittedRequests.length).toBe(1);
+  const reqA = submittedRequests[0];
+  await expect.poll(readDraft).toEqual({text: 'In flight saved', spoken: false, request: reqA});
+  assistantTurns = [{message: '10000000-0000-4000-8000-000000000001', run: '10000000-0000-4000-8000-000000000001',
+    request: reqA, cursor: 1, text: 'In flight saved', chunks: ['Saved answer'], actions: [],
+    state: 'completed', outcome: 'completed'}];
+  await reenterLastBotApp(page, true);
+  releaseInFlight();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await expect(page.locator('#chat-history').getByText('In flight saved', {exact: true})).toBeVisible();
+  await expect(text).toHaveValue('');
+  await expect.poll(readDraft).toBeNull();
+  // Reload while a send is in flight, Case B: history does not contain the turn yet, so retry reuses the same request UUID.
+  await text.fill('In flight unsaved');
+  await page.getByRole('button', {name: 'Send', exact: true}).click();
+  await expect.poll(() => submittedRequests.length).toBe(2);
+  const reqB = submittedRequests[1];
+  await expect.poll(readDraft).toEqual({text: 'In flight unsaved', spoken: false, request: reqB});
+  await reenterLastBotApp(page, true);
+  releaseInFlight();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await expect(text).toHaveValue('In flight unsaved');
+  await expect.poll(readDraft).toEqual({text: 'In flight unsaved', spoken: false, request: reqB});
+  await page.unroute('https://app.test/chat/api/submit');
+  await page.route('https://app.test/chat/api/submit', async route => {
+    submittedRequests.push(route.request().postDataJSON().request);
+    await route.fulfill({json: {}});
+  });
+  await page.getByRole('button', {name: 'Send', exact: true}).click();
+  await expect.poll(() => submittedRequests.length).toBe(3);
+  expect(submittedRequests[2]).toBe(reqB);
+  await expect(text).toHaveValue('');
+  await expect.poll(readDraft).toBeNull();
+  await page.getByRole('button', {name: 'Beta', exact: true}).click();
+  // The header names the bot before its conversation has opened, which is when the browser remembers it.
+  await expect.poll(() => page.evaluate(scope => localStorage.getItem(`ap.${scope}.bot`), scopeA)).toBe(rememberedBotId);
   beta = '20000000-0000-4000-8000-0000000000d2';
   await page.evaluate(() => sessionStorage.clear());
   await reenterLastBotApp(page);
@@ -650,17 +850,29 @@ test('last bot survives refresh and a sign-in return and opens its current serve
   expect(calls).not.toContain('ensure');
 });
 
-test('last bot preferences remain separate for each membership scope', async ({page}) => {
-  let scope = scopeA;
+test('last bot preferences remain separate for each membership scope, and unsent text ends with its scope and with the sign-in', async ({page}) => {
+  let scope = scopeA, ended = false;
+  const fixture = lastBotFixture({scope: () => scope});
+  // Unsent text is kept for the tab only, never in the storage that the browser keeps.
+  const stored = () => page.evaluate(() => [JSON.stringify({...sessionStorage}), JSON.stringify({...localStorage})].map(value => value.includes('Unsent')));
   await page.addInitScript(([s, id]) => localStorage.setItem(`ap.${s}.bot`, id), [scopeB, rememberedBotId]);
-  await start(page, {chat: lastBotFixture({scope: () => scope})});
+  await start(page, {chat: (action, body) => ended ? {status: 401, json: {error: 'Sign in.'}} : fixture(action, body)});
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await page.locator('#chat-text').fill('Unsent in A');
+  await expect.poll(stored).toEqual([true, false]);
   scope = scopeB;
   await reenterLastBotApp(page);
   await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
+  await expect.poll(stored).toEqual([false, false]);
   scope = scopeA;
   await reenterLastBotApp(page);
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  await expect(page.locator('#chat-text')).toHaveValue('');
+  await page.locator('#chat-text').fill('Unsent in A again');
+  await expect.poll(stored).toEqual([true, false]);
+  ended = true;
+  await page.getByRole('button', {name: 'Beta', exact: true}).click();
+  await expect.poll(stored).toEqual([false, false]);
 });
 
 for (const unavailable of ['removed', 'suspended']) test(`last agent falls back when it is ${unavailable}`, async ({page}) => {
@@ -793,6 +1005,8 @@ test('last bot preference is not stored without a membership scope', async ({pag
   await page.getByRole('button', {name: 'Beta', exact: true}).click();
   await expect(page.locator('#chat-bot-line')).toHaveText('Beta');
   expect(await page.evaluate(() => localStorage.getItem('ap.bot'))).toBeNull();
+  await page.locator('#chat-text').fill('Unsent');
+  expect(await page.evaluate(() => JSON.stringify({...sessionStorage}))).not.toContain('Unsent');
   await reenterLastBotApp(page);
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
 });
@@ -2791,7 +3005,8 @@ function searchResult(overrides: Record<string, unknown> = {}) {
     title: 'Offsite plan', renamed: true, at: 1_800_000_000, bot, bot_name: 'Assistant', ...overrides};
 }
 
-function searchChat(searches: any[], pages: Record<string, {results: unknown[]; cursor: string | null}> = {}) {
+const recentTurn = (n: number) => `00000000-0000-4000-8000-0000000001${n}`;
+function searchChat(searches: any[], pages: Record<string, {results: unknown[]; cursor: string | null}> = {}, recent = 1) {
   return (action: string, body: any): ChatAnswer => {
     if (action === 'conversation_search') {
       searches.push(body);
@@ -2801,7 +3016,9 @@ function searchChat(searches: any[], pages: Record<string, {results: unknown[]; 
     // Two pages of history: the match is on the older page, so the page loads it to show the turn.
     if (action === 'history_page') return {json: body.before === null
       ? {turns: [{message: '00000000-0000-4000-8000-000000000002', cursor: 2, run: '10000000-0000-4000-8000-000000000002',
-        text: 'Question 2', chunks: ['Answer 2'], state: 'completed', outcome: 'completed', actions: []}], next_before: 2}
+        text: 'Question 2', chunks: ['Answer 2'], state: 'completed', outcome: 'completed', actions: []},
+        ...Array.from({length: recent - 1}, (_, i) => i + 10).map(n => ({message: recentTurn(n), cursor: n, run: `10000000-0000-4000-8000-0000000001${n}`,
+          text: `Question ${n}`, chunks: [`Answer ${n}`], state: 'completed', outcome: 'completed', actions: []}))], next_before: 2}
       : {turns: [{message: olderTurn, cursor: 1, run: '10000000-0000-4000-8000-000000000009',
         text: 'Plan the offsite', chunks: ['The Lisbon venue holds forty people.'], state: 'completed', outcome: 'completed', actions: []}],
         next_before: null}};
@@ -2813,8 +3030,31 @@ const railSearch = (page: Page) => page.getByRole('searchbox', {name: 'Search ag
 test('conversation search: Enter in the list search shows only the server results and opens the match', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const searches: any[] = [];
-  await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches)});
-  await expect(page.getByText('Question 2', {exact: true})).toBeVisible();
+  const beta = '30000000-0000-4000-8000-000000000002';
+  const betaChat = '20000000-0000-4000-8000-000000000002';
+  const betaTurn = '00000000-0000-4000-8000-000000000201';
+  const bots = [{id: bot, name: 'Assistant', default: true}, {id: beta, name: 'Beta', default: false}];
+  const baseChat = searchChat(searches, {
+    budget: {results: [searchResult({message: recentTurn(50), turn: 50, snippet: 'Budget for March', match: [0, 6]})], cursor: null},
+    roadmap: {results: [searchResult({conversation: betaChat, message: betaTurn, turn: 1, bot: beta, bot_name: 'Beta', title: 'Beta notes',
+      snippet: 'Roadmap review on Friday', match: [0, 7]})], cursor: null},
+  }, 81);
+  await start(page, {hash: '#conversation=' + conversation, chat: async (action, body) => {
+    if (action === 'bots') return {json: bots};
+    if (action === 'conversations') return {json: bots.filter(b => !body.bot || body.bot === b.id).map(b => ({
+      bot: b.id, conversation: b.id === bot ? conversation : betaChat, turns: 0, updated: null, title: ''}))};
+    if (action === 'active') return {json: [{bot, conversation}, {bot: beta, conversation: betaChat}]};
+    if (action === 'conversation_bot') return {json: {bot: body.conversation === betaChat ? beta : bot,
+      name: body.conversation === betaChat ? 'Beta' : 'Assistant'}};
+    if (action === 'history_page' && body.conversation === betaChat) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return {json: {turns: [{message: betaTurn, cursor: 1, run: '10000000-0000-4000-8000-000000000201',
+        text: 'Share the roadmap', chunks: ['Roadmap review on Friday.'], state: 'completed', outcome: 'completed', actions: []}],
+        next_before: null}};
+    }
+    return baseChat(action, body);
+  }});
+  await expect(page.getByText('Question 89', {exact: true})).toBeVisible();
   const box = await openRailSearch(page);
   await expect(box).toHaveAccessibleDescription('Filters your agents. Press Enter to search your conversations.');
   // One character only filters the bots and sends nothing.
@@ -2834,13 +3074,23 @@ test('conversation search: Enter in the list search shows only the server result
   await expect(item.locator('mark')).toHaveText('Lisbon');
   await expect(results.getByRole('status')).toHaveText('1 match.');
   await expect(page.getByRole('button', {name: 'Search conversations for “Lisbon”'})).toHaveCount(0);
-  // The result opens the conversation at the matching turn, loading the older page it is on.
+  // The result opens the conversation at the matching turn, loading the older page it is on. The list draws only the
+  // turns near the reader, so it must bring that turn into view.
   await item.getByRole('button').click();
   const turn = page.locator(`article.chat-turn[data-message="${olderTurn}"]`);
   await expect(turn).toBeFocused();
   await expect(turn).toHaveClass(/search-hit/);
   await expect(turn).toBeInViewport();
   await expect(page.locator('#rail-search-modal')).toBeHidden();
+  // A match among the turns that are loaded already, but not drawn.
+  await openRailSearch(page);
+  await box.fill('budget');
+  await box.press('Enter');
+  const loaded = page.locator(`article.chat-turn[data-message="${recentTurn(50)}"]`);
+  await expect(loaded).toHaveCount(0);
+  await page.getByRole('region', {name: 'Conversations with “budget”'}).getByRole('listitem').getByRole('button').click();
+  await expect(loaded).toBeFocused();
+  await expect(loaded).toBeInViewport();
   // Reopen and verify Clear empties the box and the results.
   await openRailSearch(page);
   await box.fill('Lisbon');
@@ -2849,6 +3099,15 @@ test('conversation search: Enter in the list search shows only the server result
   await expect(results).toHaveCount(0);
   await expect(box).toHaveValue('');
   await expect(box).toBeFocused();
+  // A match in another conversation whose history loads asynchronously.
+  await box.fill('roadmap');
+  await box.press('Enter');
+  await page.getByRole('region', {name: 'Conversations with “roadmap”'}).getByRole('listitem').getByRole('button').click();
+  const other = page.locator(`article.chat-turn[data-message="${betaTurn}"]`);
+  await expect(other).toBeFocused();
+  await expect(other).toHaveClass(/search-hit/);
+  await expect(other).toBeInViewport();
+  await expect(page.locator('#rail-search-modal')).toBeHidden();
   expect(errors).toEqual([]);
 });
 
@@ -2856,8 +3115,11 @@ test('conversation search: an empty result says so, and more results load from t
   const searches: any[] = [];
   const next = conversation + ':5';
   await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches, {
-    'budget': {results: [searchResult({part: 'you', snippet: 'Budget for March', match: [0, 6], message: '00000000-0000-4000-8000-000000000002', turn: 2})], cursor: next},
-    ['budget@' + next]: {results: [searchResult({part: 'title', message: null, turn: null, snippet: 'Budget notes', match: [0, 6], title: 'Budget notes'})], cursor: null},
+    // Places count characters, so an emoji before a word counts once. A place out of order or outside the text marks nothing.
+    'march budget': {results: [searchResult({part: 'you', snippet: '🎉 Budget for März', match: [2, 6],
+      matches: [[2, 6], [4, 3], null, [13, 4], [17, 1]], message: '00000000-0000-4000-8000-000000000002', turn: 2})], cursor: next},
+    // An answer from before the matches of each word has only the first one.
+    ['march budget@' + next]: {results: [searchResult({part: 'title', message: null, turn: null, snippet: 'Budget notes', match: [0, 6], title: 'Budget notes'})], cursor: null},
     'walrus': {results: [], cursor: conversation + ':0'},
   })});
   const box = await openRailSearch(page);
@@ -2871,16 +3133,19 @@ test('conversation search: an empty result says so, and more results load from t
   await box.fill('walrus');
   await box.press('Enter');
   await expect(page.getByRole('region', {name: 'Conversations with “walrus”'}).getByRole('button', {name: 'Search older messages'})).toBeVisible();
-  await box.fill('budget');
+  await box.fill('march budget');
   await box.press('Enter');
-  const results = page.getByRole('region', {name: 'Conversations with “budget”'});
+  const results = page.getByRole('region', {name: 'Conversations with “march budget”'});
   await expect(results.getByRole('listitem')).toHaveCount(1);
+  await expect(results.locator('.conversation-search-snippet')).toHaveText('🎉 Budget for März');
+  await expect(results.locator('mark')).toHaveText(['Budget', 'März']);
   await expect(results.getByRole('status')).toHaveText('1 match. More can be loaded.');
   await results.getByRole('button', {name: 'Show more results'}).click();
   await expect(results.getByRole('listitem')).toHaveCount(2);
+  await expect(results.locator('mark')).toHaveText(['Budget', 'März', 'Budget']);
   await expect(results.getByRole('status')).toHaveText('2 matches so far.');
   await expect(results.getByRole('button', {name: 'Show more results'})).toHaveCount(0);
-  expect(searches.slice(-2)).toEqual([{query: 'budget'}, {query: 'budget', cursor: next}]);
+  expect(searches.slice(-2)).toEqual([{query: 'march budget'}, {query: 'march budget', cursor: next}]);
   // Escape in the box clears the search.
   await box.press('Escape');
   await expect(results).toHaveCount(0);
@@ -2935,7 +3200,7 @@ test('conversation search: Retry of a turn whose text is /search sends the text 
   expect(searches).toEqual([]);
 });
 
-test('conversation search works on a phone with 44 px targets, and a result closes the sheet', async ({page}) => {
+test('conversation search works on a phone with 44 px targets, and a result closes the sheet', async ({page, browser}) => {
   await page.setViewportSize({width: 375, height: 700});
   const searches: any[] = [];
   await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches)});
@@ -2957,6 +3222,35 @@ test('conversation search works on a phone with 44 px targets, and a result clos
   await expect(modal).toBeHidden();
   await expect(page.locator(`article.chat-turn[data-message="${olderTurn}"]`)).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  // Touch phones (including iOS WebKit's deferred resize adjustments) must keep the hit centered after settling.
+  const touch = await browser.newContext({viewport: {width: 375, height: 667}, isMobile: true, hasTouch: true});
+  try {
+    const tp = await touch.newPage();
+    const target = recentTurn(50);
+    await start(tp, {hash: '#conversation=' + conversation, chat: searchChat([], {
+      budget: {results: [searchResult({message: target, turn: 50, snippet: 'Budget for March', match: [0, 6]})], cursor: null},
+    }, 81)});
+    await expect(tp.getByText('Question 89', {exact: true})).toBeVisible();
+    await expect(tp.locator(`article.chat-turn[data-message="${target}"]`)).toHaveCount(0);
+    await typeAndSend(tp, '/search budget');
+    await tp.locator('#rail-search-modal').getByRole('region', {name: 'Conversations with “budget”'}).getByRole('listitem').getByRole('button').click();
+    const hit = tp.locator(`article.chat-turn[data-message="${target}"]`);
+    await expect(hit).toBeFocused();
+    await expect(hit).toHaveClass(/search-hit/);
+    await tp.waitForTimeout(500);
+    const pos = await tp.evaluate(id => {
+      const box = document.querySelector('.history-scroll')?.getBoundingClientRect();
+      const rect = document.querySelector(`article.chat-turn[data-message="${id}"]`)?.getBoundingClientRect();
+      if (!box || !rect) return null;
+      return {top: box.top, bottom: box.bottom, center: rect.top + rect.height / 2, mid: box.top + box.height / 2};
+    }, target);
+    expect(pos).not.toBeNull();
+    expect(pos!.center).toBeGreaterThan(pos!.top);
+    expect(pos!.center).toBeLessThan(pos!.bottom);
+    expect(Math.abs(pos!.center - pos!.mid)).toBeLessThan(60);
+  } finally {
+    await touch.close();
+  }
 });
 
 test('conversation search works with the keyboard and keeps contrast in each colour scheme', async ({page}) => {

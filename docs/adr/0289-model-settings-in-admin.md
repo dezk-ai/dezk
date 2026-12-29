@@ -269,6 +269,13 @@ The next round is again the final answer round, and its instruction says that to
 Pinned Hermes retries an empty iteration-limit summary once in the same way.
 A second empty reply fails with `model-answer-empty`, as before.
 
+Proposed amendment of 2026-12-28. The product owner has not accepted it.
+A model can end an ordinary round with no text and no tool call, and one such reply failed the whole turn.
+The round now ends as a corrective continuation with the code `empty-answer-retry`, and the next round tells the model that its reply was empty.
+The tools stay open in that round.
+This is a correction: it counts toward the correction limit of the turn, a turn takes it once, and it needs a later round and run time.
+When no round or correction remains, or the second reply is also empty, the turn fails with `model-answer-empty`, as before.
+
 ## Consequences
 
 - At the upgrade that adds the field, every Anthropic model has caching on. A cached round charges the cache write rate once and the cache read rate after it, so a turn of several rounds costs less and a single round costs a little more.

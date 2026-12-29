@@ -52,6 +52,11 @@ class PostgreSQLAlertRecords:
             AND kind='routine-paused' AND routine=%s AND resolved_at IS NULL''',
             (source, tenant, subject, routine)).fetchall()]
 
+    def open_approvals(self, source, limit):
+        """The open write approval alerts of a source, {source row: event}, oldest first."""
+        return dict(self.db.execute('''SELECT source_row,id FROM events WHERE source=%s AND kind='write-approval'
+            AND resolved_at IS NULL ORDER BY position LIMIT %s''', (source, limit)).fetchall())
+
     def history(self, tenant, subject, before, since, limit):
         return self.db.execute('''SELECT position,id,kind,created,text,markdown,severity,read_at,conversation,
             source,source_row,grant_handle,routine FROM events WHERE tenant=%s AND subject=%s AND position<%s
@@ -126,7 +131,7 @@ class PostgreSQLAlertRecords:
 
     def due(self, now):
         return self.db.execute('''SELECT d.event,d.tenant,d.subject,d.device,d.attempts,e.kind,
-            s.endpoint,s.p256dh,s.auth FROM deliveries d JOIN events e ON e.id=d.event
+            s.endpoint,s.p256dh,s.auth,e.created FROM deliveries d JOIN events e ON e.id=d.event
             LEFT JOIN subscriptions s ON s.tenant=d.tenant AND s.subject=d.subject AND s.device=d.device
             WHERE d.state='pending' AND d.next_at<=%s ORDER BY d.next_at LIMIT 100''', (now,)).fetchall()
 

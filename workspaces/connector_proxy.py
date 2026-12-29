@@ -59,6 +59,8 @@ class ProxyRequest:
     target: str
     headers: tuple
     body: bytes = b""
+    # The host's own call for a turn that no member started. No byte of a guest's request sets it.
+    unattended: bool = False
 
 
 @dataclass
@@ -181,6 +183,7 @@ class RouteProxy:
             if not isinstance(request, ProxyRequest):
                 raise RouteRefused("malformed")
             headers = _headers(request.headers)
+            unattended = request.unattended is True
             named = self.bound or _turn(request.headers)
             request, fields, answer = self._before_route(request, named)
             if answer is not None:
@@ -226,7 +229,7 @@ class RouteProxy:
         if finish is not None:
             return finish(headers, granted)
         if admitted is not None and admitted.write is not None:
-            return self._mcp_write(match, headers, granted, call, admitted.write, request.body)
+            return self._mcp_write(match, headers, granted, call, admitted.write, request.body, unattended)
         return self._forward(match, headers, granted, self._bound(call, granted))
 
     # The hooks of a subclass that a connector kind gives (its ``route_proxy``). This proxy answers each one as below.
@@ -282,13 +285,14 @@ class RouteProxy:
         """Whether the upstream of ``call`` sent nothing."""
         return False
 
-    def _mcp_write(self, match, headers, granted, call, write, body):
+    def _mcp_write(self, match, headers, granted, call, write, body, unattended=False):
         """ADR 0230: propose an MCP write tool call, or send it once when approved."""
         try:
             if self.mcp_writes is None:
                 raise ProviderDenied("MCP route writes unavailable.")
             row = self.mcp_writes.propose(dict(self.owner), granted["dispatch"], granted["grant"], write,
-                                          look_up=self._names(write["label"], granted["dispatch"]))
+                                          look_up=self._names(write["label"], granted["dispatch"]),
+                                          unattended=unattended)
         except ProviderDenied as exc:
             self.detail = str(exc)[:80]  # A fixed host string, as every ProviderDenied text.
             return self._guest_mcp_refusal(match, body, REFUSED[0]) or _refusal(REFUSED[1], REFUSED[0])
