@@ -793,9 +793,9 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
     return turn.attachments.filter(item => !hidden.has(item.name));
   }, [turn.attachments, turn.text]);
   const steeringNotes = turn.steering && turn.steering.length > 0 && (
-    <div className="chat-turn-steering" role="note" aria-label="Steering notes">
+    <div className="chat-turn-steering" role="note" aria-label="Follow-up messages">
       {turn.steering.map(item => <p key={item.sequence} className="chat-turn-steering-item">
-        <span className="chat-turn-steering-label">Steered</span>{messageText(item.text)}
+        {messageText(item.text)}
       </p>)}
     </div>
   );
