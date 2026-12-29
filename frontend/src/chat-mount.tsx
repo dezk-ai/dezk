@@ -151,13 +151,13 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
   const notices = useLocalNotices(state.conversation);
   const stoppable = runningOf(state.turns);
   // ADR 0316 amendment of 2026-12-28: the questions that this agent's jobs ask now stand after the last message.
-  const asked = useJobQuestions(state.conversation);
+  const jobQuestions = useJobQuestions(state.conversation);
   const rows = useMemo<Row[]>(() => [...withNotices(state.turns, notices, moment),
-    ...(moment === null ? asked : []).map(item => ({kind: 'question' as const, item}))], [state.turns, notices, moment, asked]);
+    ...(moment === null ? jobQuestions : []).map(item => ({kind: 'question' as const, item}))], [state.turns, notices, moment, jobQuestions]);
   useEffect(() => {
-    publishChatQuestions(state.conversation, moment === null ? asked.map(item => questionKey(item.question)) : []);
+    publishChatQuestions(state.conversation, moment === null ? jobQuestions.map(item => questionKey(item.question)) : []);
     return () => publishChatQuestions('', []);
-  }, [state.conversation, moment, asked]);
+  }, [state.conversation, moment, jobQuestions]);
   const key = useCallback((index: number) => { const row = rows[index]; return row.kind === 'turn' ? row.turn.message
     : row.kind === 'notice' ? 'notice-' + row.notice.id : 'question-' + questionKey(row.item.question); }, [rows]);
   // The owner (2026-10-19, phone): the start marker scrolls with the messages, so it takes no row once
