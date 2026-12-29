@@ -1467,27 +1467,139 @@ test('pasting a screenshot attaches it under its own name, pasted text still pas
   await expect(page.locator('.composer-attachments .chip')).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Send'})).toBeDisabled();
   // The limit is in bytes: 9,000 of these letters are 18,000 bytes.
-  const long = 'ż'.repeat(9000) + '\nline two\nthe end';
+  const long = 'ż'.repeat(9000) + '\nline two\nAAAA';
+  const long2 = 'ż'.repeat(9000) + '\nline two\nBBBB';
+  // Pasting inserts via execCommand so Undo (Ctrl/Cmd+Z) removes the marker cleanly.
   await pasteText(long);
   await expect(input).toHaveValue('[pasted 3 lines]');
   await expect(page.locator('.composer-attachments .chip')).toHaveCount(0);
   await expect(page.locator('#chat-command-status')).toHaveText('');
   await expect(page.getByRole('button', {name: 'Send'})).toBeEnabled();
+  await page.keyboard.press('ControlOrMeta+Z');
+  await expect(input).toHaveValue('');
+  // Two same-line-count pastes get distinct markers and distinct filenames.
   await pasteText(long);
+  await expect(input).toHaveValue('[pasted 3 lines]');
+  await pasteText(long2);
   await expect(input).toHaveValue('[pasted 3 lines]\n[pasted 3 lines #2]');
   await expect(page.locator('.composer-attachments .chip')).toHaveCount(0);
-  // Deleting the second marker drops its hidden attachment.
+  // Single Backspace at the end of a marker deletes the entire marker atomically.
+  await page.keyboard.press('Backspace');
+  await expect(input).toHaveValue('[pasted 3 lines]\n');
+  // Single Backspace inside the remaining marker deletes it atomically too.
+  await input.evaluate((el: HTMLTextAreaElement) => { el.setSelectionRange(5, 5); });
+  await page.keyboard.press('Backspace');
+  await expect(input).toHaveValue('\n');
+  await input.fill('');
+  // Send two same-line-count pastes and verify distinct filenames and contents.
+  await pasteText(long);
+  await pasteText(long2);
+  await expect(input).toHaveValue('[pasted 3 lines]\n[pasted 3 lines #2]');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).sent)).toEqual([['[pasted 3 lines]\n[pasted 3 lines #2]', ['pasted-3-lines.txt', 'pasted-3-lines-2.txt']]]);
+  await expect.poll(() => page.evaluate(() => Promise.all((window as any).files.map((f: File) => f.text())))).toEqual([long, long2]);
+  await expect(page.locator('.composer-attachments .chip')).toHaveCount(0);
+  // Up-arrow recall + Send preserves the backing paste files.
+  await input.press('ArrowUp');
+  await expect(input).toHaveValue('[pasted 3 lines]\n[pasted 3 lines #2]');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(2);
+  expect(await page.evaluate(() => (window as any).sent[1])).toEqual(['[pasted 3 lines]\n[pasted 3 lines #2]', ['pasted-3-lines.txt', 'pasted-3-lines-2.txt']]);
+  expect(await page.evaluate(() => Promise.all((window as any).files.map((f: File) => f.text())))).toEqual([long, long2]);
+  // Orphan marker refuses submit with an inline error.
   await input.fill('[pasted 3 lines]');
   await page.keyboard.press('Enter');
-  await expect.poll(() => page.evaluate(() => (window as any).sent)).toEqual([['[pasted 3 lines]', ['pasted-3-lines.txt']]]);
-  await expect.poll(() => page.evaluate(() => (window as any).files?.[0].text())).toBe(long);
-  await expect(page.locator('.composer-attachments .chip')).toHaveCount(0);
+  await expect(page.locator('#chat-command-status')).toHaveText('The pasted text is missing. Paste it again or remove the marker.');
+  expect(await page.evaluate(() => (window as any).sent.length)).toBe(2);
+  await input.fill('');
+  // Switching conversations and back keeps each conversation's backing paste contents.
+  await page.evaluate(() => (window as any).composer.setConversation('conv-a'));
+  await pasteText(long);
+  await expect(input).toHaveValue('[pasted 3 lines]');
+  await page.evaluate(() => {
+    const c = (window as any).composer;
+    c.clearFiles();
+    c.setConversation('conv-b');
+    c.showDraft('');
+  });
+  await pasteText(long2);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(3);
+  expect(await page.evaluate(() => (window as any).files[0].text())).toBe(long2);
+  await page.evaluate(() => {
+    const c = (window as any).composer;
+    c.clearFiles();
+    c.setConversation('conv-a');
+    c.showDraft('[pasted 3 lines]');
+  });
+  await input.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(4);
+  expect(await page.evaluate(() => (window as any).files[0].text())).toBe(long);
   // Without room for another file the text is refused, not cut.
   await page.locator('#chat-attach').setInputFiles([1, 2, 3, 4, 5, 6, 7, 8].map(n => ({name: `${n}.txt`, mimeType: 'text/plain', buffer: Buffer.from('x')})));
   await pasteText(long);
   await expect(page.locator('#chat-command-status')).toHaveText('At most 8 files per message. Nothing was pasted.');
   await expect(page.locator('.composer-attachments .chip')).toHaveCount(8);
   await expect(input).toHaveValue('');
+  // Sent message bubble hides paste file chips matching inline markers while keeping other attachments.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.view = w.PlatformChatView.mount(document.querySelector('#chat-history'), {
+      actions: {retry: async () => true, queue: async () => {}, cancel: async () => {}, feedback: async () => {}},
+      loadOlder: async () => {},
+    });
+    w.view.update('one', [{
+      message: '10000000-0000-4000-8000-000000000001', cursor: 1, run: 'r1',
+      text: 'Review this:\n[pasted 3 lines]', chunks: ['Done.'], outcome: 'completed',
+      attachments: [
+        {id: '20000000-0000-4000-8000-000000000001', name: 'pasted-3-lines.txt', size: 18014},
+        {id: '20000000-0000-4000-8000-000000000002', name: 'notes.pdf', size: 400},
+      ],
+    }], false);
+  });
+  await expect(page.locator('.chat-user')).toContainText('[pasted 3 lines]');
+  await expect(page.locator('.chat-attachments .chip')).toHaveCount(1);
+  await expect(page.locator('.chat-attachments .chip')).toContainText('notes.pdf');
+  // After a failed send, replacing a paste with a different text of the exact same line count and byte size uploads the new text.
+  await shell(page);
+  const uploads: string[] = [];
+  const submits: any[] = [];
+  await page.route('https://chat.test/chat/attachments', async route => {
+    uploads.push(route.request().postData() || '');
+    await route.fulfill({json: {id: `att-${uploads.length}`}});
+  });
+  await page.route('https://chat.test/chat/api/**', async route => {
+    const action = route.request().url().split('/').at(-1);
+    if (action === 'ensure' || action === 'create') return route.fulfill({json: '20000000-0000-4000-8000-000000000001'});
+    if (action === 'conversation_bot') return route.fulfill({json: {bot: null, bot_version: null, name: null, computer_on_demand: true}});
+    if (action === 'history_page') return route.fulfill({json: {turns: [], next_before: null}});
+    if (action === 'stream_page') return route.fulfill({contentType: 'text/event-stream', body: 'data: {"turns":[],"next_before":null}\n\n'});
+    if (action === 'submit') {
+      submits.push(route.request().postDataJSON());
+      if (submits.length === 1) return route.fulfill({status: 500, json: {}});
+      return route.fulfill({json: {run: '10000000-0000-4000-8000-000000000001'}});
+    }
+    await route.fulfill({json: []});
+  });
+  await page.route('https://chat.test/chat/authorize', route => route.fulfill({json: {csrf: 'csrf'}}));
+  await page.addScriptTag({content: harness('chat.js')});
+  await expect(input).toBeEnabled();
+  await pasteText(long);
+  await expect(input).toHaveValue('[pasted 3 lines]');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => submits.length).toBe(1);
+  expect(submits[0].attachments).toEqual(['att-1']);
+  expect(uploads[0]).toContain('AAAA');
+  await page.keyboard.press('Backspace');
+  await expect(input).toHaveValue('');
+  await pasteText(long2);
+  await expect(input).toHaveValue('[pasted 3 lines]');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => submits.length).toBe(2);
+  expect(uploads.length).toBe(2);
+  expect(uploads[1]).toContain('BBBB');
+  expect(submits[1].attachments).toEqual(['att-2']);
 });
 
 test('files dropped over the chat attach to the message, with a visible drop target', async ({page}) => {

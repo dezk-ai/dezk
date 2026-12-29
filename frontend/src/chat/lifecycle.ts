@@ -35,6 +35,7 @@ function clearChatOnSignOut(ctx: ChatContext): void {
   state.pages = null;
   state.lastTurns = [];
   ctx.views.view.clear();
+  composer.setConversation(null);
   composer.setDraft('');
   storage.dropDrafts();
   ctx.views.routinesView?.update('', null);
@@ -64,6 +65,7 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   const cached = ctx.cache.getConversation(id);
   state.conversation = id;
   const draft = storage.draft(id);
+  composer.setConversation(id);
   composer.showDraft(draft?.text || '', draft?.spoken);
   computerStart.reset();
   ctx.ops.showTitle();

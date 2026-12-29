@@ -298,7 +298,13 @@ export function registerChatCommands(ctx: ChatContext): void {
     // The same text the turn's Continue or Retry control sends, through the same unparsed path.
     const text = paused(last) ? CONTINUE_TEXT : failed(last) && last.text ? last.text : '';
     if (!text) throw new CommandRefused('Retry works after a reply fails or stops.');
-    if (!await composer.submit(text)) throw new CommandRefused('The message was not sent again. Try again in a moment.');
+    const attachments = paused(last) ? undefined : (last.attachments || []).flatMap(item => item.id || []);
+    if (attachments?.length) state.retried = attachments;
+    const sent = await composer.submit(text, attachments?.length ? {hasServerAttachments: true} : undefined);
+    if (!sent) {
+      state.retried = undefined;
+      throw new CommandRefused('The message was not sent again. Try again in a moment.');
+    }
     return paused(last) ? 'Continuing the reply.' : 'The last message was sent again.';
   });
 

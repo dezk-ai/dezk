@@ -13,7 +13,7 @@ import {MicButton, clearDictationNotice, focusAfterDictation, playVoiceSendCue, 
 import {hasModelLogo} from './model-logo';
 import {Badge, badgeText, CostTier, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, useCurrentModelPicker} from './model-pill';
 import {extensionText} from './slots';
-import {pasteFits, textBytes} from './text';
+import {findPasteMarkers, pasteFilename, pasteFits, pasteMarker, textBytes} from './text';
 import {showToast} from './toast';
 import {commands, CommandRefused, type CommandAction, type CommandAnswer, attachSkill, done, parseCommand, runCommand, setCommandHandler, skillCommands, skillMark, skillMessage,
   subscribeSkillCommands, suggestions, type CommandSpec} from './chat-commands';
@@ -44,7 +44,9 @@ function replaced(before: string, after: string) {
     && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
   return start + end < Math.min(3, before.length);
 }
-type Handle = {draft: (text: string) => void; show: (text: string, spoken?: boolean) => void; clearFiles: () => void; focus: () => void; submit: (text?: string) => Promise<boolean>; start: (note: StartNote) => void; notice: (text: string) => void};
+type PastedEntry = {id: string; marker: string; file: File};
+type SubmitOptions = {hasServerAttachments?: boolean};
+type Handle = {draft: (text: string) => void; show: (text: string, spoken?: boolean) => void; clearFiles: () => void; setConversation: (id: string | null) => void; focus: () => void; submit: (text?: string, options?: SubmitOptions) => Promise<boolean>; start: (note: StartNote) => void; notice: (text: string) => void};
 /* Owner request 2026-10-23: a command's outcome is plain to see. A finished change
  * shows a check in the success colour, a refusal a cross in the danger colour; a neutral answer
  * stays muted. The marks are decoration; the role=status line says the same words. */
@@ -61,9 +63,13 @@ export function NoticeMark({tone}: {tone: NoticeTone}) {
 /* The owner (2026-11-17): Up and Down in the message field go through the messages typed here before, as in a
  * terminal. The list holds what the member sent from this field in this page, newest last; it is not stored. */
 const SENT_LIMIT = 100;
-const sentTexts: string[] = [];
-function rememberSent(value: string) {
-  if (sentTexts[sentTexts.length - 1] !== value) sentTexts.push(value);
+type SentEntry = {text: string; pastes: PastedEntry[]};
+const sentTexts: SentEntry[] = [];
+function rememberSent(value: string, pastes: PastedEntry[] = []) {
+  const prev = sentTexts[sentTexts.length - 1];
+  const samePastes = prev && prev.pastes.length === pastes.length
+    && prev.pastes.every((item, index) => item.id === pastes[index].id);
+  if (!prev || prev.text !== value || !samePastes) sentTexts.push({text: value, pastes});
   if (sentTexts.length > SENT_LIMIT) sentTexts.shift();
 }
 type NewChatState = {canCreate: boolean; creating: boolean; create: (() => Promise<void>) | null};
@@ -129,7 +135,25 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   const current = useRef<File[]>([]);
   current.current = files;
   // Oversized pastes stay out of `files` so they show as inline `[pasted N lines]` markers instead of file chips.
-  const pastedTexts = useRef<{marker: string; file: File}[]>([]);
+  // Keyed by conversation so switching conversations keeps each draft's backing files intact.
+  const activeConversation = useRef('__default__');
+  const pastedByConversation = useRef(new Map<string, PastedEntry[]>());
+  const getActivePastes = () => pastedByConversation.current.get(activeConversation.current) ?? [];
+  const setActivePastes = (entries: PastedEntry[]) => {
+    if (entries.length) pastedByConversation.current.set(activeConversation.current, entries);
+    else pastedByConversation.current.delete(activeConversation.current);
+  };
+  const pruneActivePastes = (value: string) => {
+    const entries = getActivePastes();
+    if (!entries.length) return;
+    const kept = entries.filter(entry => value.includes(entry.marker));
+    if (kept.length !== entries.length) setActivePastes(kept);
+  };
+  useEffect(() => {
+    const clear = () => { pastedByConversation.current.clear(); sentTexts.length = 0; };
+    window.addEventListener('platform-signed-out', clear);
+    return () => window.removeEventListener('platform-signed-out', clear);
+  }, []);
   // ADR 0305: whether dictation wrote any of the draft; the host tells the model that the message was spoken.
   const dictated = useRef(false);
   // Whether the input that follows replaces the whole field: a selection of all of it, read before the input.
@@ -148,14 +172,23 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     return () => { draftListeners.current.delete(listener); };
   }, []);
   // The sent message shown by Up, and the draft that Down past the newest one gives back.
-  const recall = useRef<{at: number; draft: string} | null>(null);
+  const recall = useRef<{at: number; draft: string; pastes: PastedEntry[]} | null>(null);
   function recallSent(step: -1 | 1) {
     const at = (recall.current?.at ?? sentTexts.length) + step;
     if (at < 0 || !recall.current && step > 0) return;
     const saved = recall.current?.draft ?? draft.current;
-    recall.current = at < sentTexts.length ? {at, draft: saved} : null;
+    const savedPastes = recall.current?.pastes ?? getActivePastes();
+    recall.current = at < sentTexts.length ? {at, draft: saved, pastes: savedPastes} : null;
     caretToEnd.current = true;
-    change(recall.current ? sentTexts[at] : saved); setDismissed(true);
+    if (recall.current) {
+      const entry = sentTexts[at];
+      setActivePastes(entry.pastes);
+      change(entry.text);
+    } else {
+      setActivePastes(savedPastes);
+      change(saved);
+    }
+    setDismissed(true);
   }
   // A recalled message puts the caret at its end, in the same render, so the next Up or Down sees it there.
   const caretToEnd = useRef(false);
@@ -195,7 +228,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   function attach(list: FileList | File[] | null) {
     if (!list) return;
     const chosen = [...current.current];
-    const activePastedCount = pastedTexts.current.filter(entry => draft.current.includes(entry.marker)).length;
+    const activePastedCount = getActivePastes().filter(entry => draft.current.includes(entry.marker)).length;
     for (const file of Array.from(list)) {
       if (file.size > FILE_LIMIT) { actions.error(`${file.name} is larger than 64 MiB.`); continue; }
       if (file.size === 0) { actions.error(`${file.name} is empty.`); continue; }
@@ -222,28 +255,35 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     }
     if (others.length) attach(others);
     const {value, selectionStart, selectionEnd} = field;
-    const activePasted = pastedTexts.current.filter(entry => value.includes(entry.marker));
+    const activePasted = getActivePastes().filter(entry => value.includes(entry.marker));
     if (current.current.length + activePasted.length >= FILES_PER_MESSAGE) {
       setNotice({text: 'At most 8 files per message. Nothing was pasted.', tone: 'refused'});
       return;
     }
     const lines = pastedText.replace(/\r\n?/g, '\n').split('\n').length;
-    const base = `[pasted ${lines} ${lines === 1 ? 'line' : 'lines'}]`;
-    let marker = base;
-    for (let n = 2; value.includes(marker); n++) marker = `${base.slice(0, -1)} #${n}]`;
+    let n = 1;
+    while (value.includes(pasteMarker(lines, n)) || activePasted.some(entry => entry.marker === pasteMarker(lines, n))) n++;
+    const marker = pasteMarker(lines, n);
     const before = value.slice(0, selectionStart), after = value.slice(selectionEnd);
     const lead = before && !before.endsWith('\n') ? '\n' : '';
     const trail = after && !after.startsWith('\n') ? '\n' : '';
-    const next = before + lead + marker + trail + after;
+    const insertion = lead + marker + trail;
+    const next = before + insertion + after;
     if (textBytes(next) > TEXT_LIMIT) {
       setNotice({text: 'The message has no room for the pasted text marker. Nothing was pasted.', tone: 'refused'});
       return;
     }
-    const file = new File([pastedText], `pasted-${lines}-lines.txt`, {type: 'text/plain'});
-    pastedTexts.current = [...activePasted, {marker, file}];
+    const file = new File([pastedText], pasteFilename(lines, n), {type: 'text/plain'});
+    const entry: PastedEntry = {id: crypto.randomUUID(), marker, file};
+    setActivePastes([...activePasted, entry]);
     pendingCaret.current = before.length + lead.length + marker.length;
     recall.current = null; setDismissed(false); setActive(0); setNotice(null);
-    change(next);
+    let inserted = false;
+    if (typeof document.execCommand === 'function') {
+      try { inserted = document.execCommand('insertText', false, insertion) && field.value === next; }
+      catch { inserted = false; }
+    }
+    change(inserted ? field.value : next);
     actions.warmup?.();
   }
   // Files dropped anywhere over the chat column attach to this message.
@@ -376,21 +416,30 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   }
   // Whether the text was sent, so a Retry that could not send comes back.
   // `typed` is the field text that the sent text came from: a // escape sends one slash less.
-  async function submit(value = draft.current, typed = value, spoken = false, overrideFiles?: File[]): Promise<boolean> {
+  async function submit(value = draft.current, typed = value, spoken = false, overrideFiles?: File[], remember = false): Promise<boolean> {
     if (disabled || offline || pending.current || !value.trim()) return false;
     if (textBytes(value) > TEXT_LIMIT) { actions.error('Use at most 16 KiB of text.'); return false; }
-    pending.current = true; setBusy(true);
     const attached = overrideFiles ?? files;
-    const activePastes = overrideFiles ? [] : pastedTexts.current.filter(entry => value.includes(entry.marker));
+    const currentPastes = overrideFiles ? [] : getActivePastes();
+    if (!overrideFiles) {
+      const markers = findPasteMarkers(value);
+      if (markers.some(m => !currentPastes.some(entry => entry.marker === m.marker))) {
+        setNotice({text: 'The pasted text is missing. Paste it again or remove the marker.', tone: 'refused'});
+        return false;
+      }
+    }
+    const activePastes = overrideFiles ? [] : currentPastes.filter(entry => value.includes(entry.marker));
     const combined = activePastes.length ? [...attached, ...activePastes.map(entry => entry.file)] : attached;
+    pending.current = true; setBusy(true);
     try {
       const sent = await actions.submit(value, combined, spoken);
       if (sent && voiceMode()) playVoiceSendCue();
+      if (sent && remember) rememberSent(typed, activePastes);
       // A file attached while the message was on its way was not sent with it.
       if (sent && !overrideFiles && draft.current === typed) {
         change('');
         setFiles(kept => kept.filter(file => !attached.includes(file)));
-        pastedTexts.current = pastedTexts.current.filter(entry => !activePastes.includes(entry) && draft.current.includes(entry.marker));
+        setActivePastes(getActivePastes().filter(entry => !activePastes.includes(entry) && draft.current.includes(entry.marker)));
       }
       // ADR 0178: a message typed while viewing the past went to now; the page returns to live.
       if (sent && getMoment() !== null) setMoment(null);
@@ -416,7 +465,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     if (commandRunning.current || !value.trim()) return;
     if (document.activeElement === input.current) input.current?.blur();
     primeSpeech(); setNotice(null); recall.current = null;
-    void micHandlersRef.current.submit(value, value, dictated.current).then(sent => { if (sent) micHandlersRef.current.rememberSent(value); });
+    void micHandlersRef.current.submit(value, value, dictated.current, undefined, true);
   }, []);
   const onMicStatus = useCallback((status: string) => {
     if (status && /^Voice mode is off\b/.test(status)) {
@@ -461,7 +510,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     if (parsed.kind === 'text') {
       setNotice(null);
       if (voiceMode() && document.activeElement === input.current) input.current?.blur();
-      void submit(parsed.text, value, dictated.current).then(sent => { if (sent) rememberSent(value); });
+      void submit(parsed.text, value, dictated.current, undefined, true);
       return;
     }
     // A skill command sends one ordinary message with fixed wording; the turn shows that wording.
@@ -478,8 +527,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
           return;
         } finally { commandRunning.current = false; setBusy(false); }
       }
-      if (await submit(skillMessage(parsed.spec.name, parsed.argument), value)) {
-        rememberSent(value);
+      if (await submit(skillMessage(parsed.spec.name, parsed.argument), value, false, undefined, true)) {
         setNotice(done(parsed.spec.attaches
           ? `Attached your skill ${parsed.spec.name} to this conversation and asked the agent to use it.`
           : `Asked the agent to use the skill ${parsed.spec.name}.`));
@@ -512,7 +560,8 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     input.current?.focus();
   }
   // Attached files belong to the draft, so an emptied draft does not carry them to the next conversation.
-  useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) { setFiles([]); pastedTexts.current = []; }}, show: (value, spoken = false) => { setNotice(null); dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => { setFiles([]); pastedTexts.current = []; }, focus: () => { if (!voiceMode()) input.current?.focus(); }, submit: value => {if (value !== undefined) change(value); return submit(value);},
+  // Pasted text entries are keyed by conversation, so switching conversations leaves them intact.
+  useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) { setFiles([]); setActivePastes([]); }}, show: (value, spoken = false) => { setNotice(null); dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => { setFiles([]); }, setConversation: id => { activeConversation.current = id || '__default__'; recall.current = null; }, focus: () => { if (!voiceMode()) input.current?.focus(); }, submit: (value, options) => {if (value !== undefined) change(value); return submit(value, value, false, options?.hasServerAttachments ? [] : undefined);},
     start: setStartNote, notice: (text: string) => setNotice({text, tone: 'info'})}));
   const canSend = !disabled && !busy && !offline && !!text.trim();
   const currentModelName = modelPicker?.current ? (modelPicker.current_label || modelLabel(modelPicker, modelPicker.current)) : '';
@@ -619,7 +668,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
             // ADR 0202: a multi-line field keeps the textbox role; the list is announced through these and the status.
             aria-autocomplete="list" aria-controls={listOpen ? 'chat-commands' : undefined}
             aria-activedescendant={highlighted ? 'chat-command-' + highlighted.name : undefined} aria-describedby="chat-command-status"
-            onChange={e => {stopReading(); clearDictationNotice(); if (whole.current || replaced(draft.current, e.target.value)) dictated.current = false; whole.current = false; change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
+            onChange={e => {stopReading(); clearDictationNotice(); if (whole.current || replaced(draft.current, e.target.value)) dictated.current = false; whole.current = false; pruneActivePastes(e.target.value); change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
               if (accepting && e.target.value.trim()) actions.warmup?.();}}
             onPaste={e => {
               // Files on the clipboard attach; any text on it still pastes as text, while it fits.
@@ -636,6 +685,28 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
             }}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing) return;
+              if ((e.key === 'Backspace' || e.key === 'Delete') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                const field = e.currentTarget, caret = field.selectionStart;
+                if (caret === field.selectionEnd) {
+                  const hit = findPasteMarkers(field.value).find(m =>
+                    e.key === 'Backspace' ? caret > m.start && caret <= m.end : caret >= m.start && caret < m.end);
+                  if (hit) {
+                    e.preventDefault();
+                    field.setSelectionRange(hit.start, hit.end);
+                    let deleted = false;
+                    if (typeof document.execCommand === 'function') {
+                      try { deleted = document.execCommand('delete', false); } catch { deleted = false; }
+                    }
+                    const next = deleted ? field.value : field.value.slice(0, hit.start) + field.value.slice(hit.end);
+                    pendingCaret.current = hit.start;
+                    setActivePastes(getActivePastes().filter(entry => entry.marker !== hit.marker || next.includes(entry.marker)));
+                    recall.current = null; setDismissed(false); setActive(0);
+                    if (notice && notice.tone !== 'success') setNotice(null);
+                    change(next);
+                    return;
+                  }
+                }
+              }
               if (listOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
                 e.preventDefault();
                 const at = matches.indexOf(highlighted!), step = e.key === 'ArrowDown' ? 1 : -1;
@@ -742,8 +813,9 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
     getDraft() {return host.querySelector('textarea')?.value ?? '';},
     hasDraft() {return !!host.querySelector('textarea')?.value.trim();},
     clearFiles() {ref.current?.clearFiles();},
+    setConversation(id: string | null) {ref.current?.setConversation(id);},
     focus() {ref.current?.focus();},
-    submit(text?: string): Promise<boolean> {return ref.current?.submit(text) ?? Promise.resolve(false);},
+    submit(text?: string, options?: SubmitOptions): Promise<boolean> {return ref.current?.submit(text, options) ?? Promise.resolve(false);},
     showStart(note: StartNote) {ref.current?.start(note);},
     showNotice(text: string) {ref.current?.notice(text);},
   };
