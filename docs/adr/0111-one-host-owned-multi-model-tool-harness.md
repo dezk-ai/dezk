@@ -6,7 +6,7 @@
 
 ## Amendment — 2026-12-28, dezk-ai/dezk#720: the GPT-6 Luna family on the Responses API
 
-The product owner has not accepted this amendment.
+The product owner accepted this amendment on 2026-12-29.
 The `gpt-luna` family, for GPT-5.6 Luna, GPT-6 Luna and GPT-6 Sol, now uses the Responses API.
 This changes the amendment of 2026-11-23, which kept this family on Chat Completions.
 `gpt`, for GPT-5.5, stays on Chat Completions.
