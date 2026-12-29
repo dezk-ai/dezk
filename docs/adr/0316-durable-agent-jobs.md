@@ -866,7 +866,7 @@ Decision 4: the bounds.
 - The wait does not count in the job's 30 minutes or in the times of a crash resume. The resume record adds `paused` for this.
 - A turn waits for an answer only while fewer than 4 turns of the workspace wait: routine turns of either wait, and jobs that wait for an answer. Otherwise the turn ends with `question-limit`.
 - A routine that runs once waits for about 25 minutes, because its authority stands for 30 minutes.
-- A job keeps its normal authority end until it actually asks a question; once it asks, the content service reports an end 24 hours later and the publisher extends its standing authority.
+- The authority of a job has a fixed end, so this end is 24 hours later. The content service still ends a job that asked nothing at the earlier time, and its authority ends with it.
 - The model ledger keeps a run namespace open for 24 hours more, because a later attempt writes to it.
 
 Decision 5: the end of the wait without an answer.

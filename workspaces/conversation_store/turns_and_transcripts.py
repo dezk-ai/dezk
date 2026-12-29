@@ -782,12 +782,23 @@ class TurnsTranscriptsMixin:
             self.record_activity(subject, 'turn.question', 'asked', conversation if shown is None else shown, message)
         return until
 
-    def question_answer(self, subject, conversation, message, number, text, *, shown=None):
+    def question_answer(self, subject, conversation, message, number, text, *, shown=None, check_only=False):
         """Keep the member's answer to question ``number`` of a turn that waits for it. The first answer stands: the
         same answer again changes nothing. A question that is answered, expired or not the latest one takes no other
-        answer, and a turn that ended takes none."""
+        answer, and a turn that ended takes none. With ``check_only=True``, only verify that the stored answer matches
+        ``text`` identically without writing."""
         answer_checked(message, number, text)
         cipher = self.key(subject, 'submit', conversation)
+        if check_only:
+            with self.read_snapshot():
+                asked = self.turn_questions(subject, conversation, message, cipher=cipher)
+                item = asked[number] if number == len(asked) - 1 else None
+                if item is not None and item['answered'] is not None and item['answer'] == text:
+                    return
+            from ..denials import diagnostic
+            closed = ProviderDenied('Background question closed.')
+            closed.diagnostic = diagnostic('turn-ended')
+            raise closed
         with self.transaction(conversation):
             asked = self.turn_questions(subject, conversation, message, cipher=cipher)
             now, item = _conv().time.time(), asked[number] if number == len(asked) - 1 else None

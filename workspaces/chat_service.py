@@ -511,19 +511,23 @@ class ChatCoordinator:
         """ADR 0316 amendment of 2026-12-28: the member answers the question that a background turn waits for. The
         content service checks the login, the owner and the question, and keeps the first answer. Then the queue ends
         the wait. ``answered`` is False when the turn does not wait for this answer: it was answered, stopped or its
-        time passed. The answer is text for the agent. It decides no approval."""
+        time passed. Repeating the identical stored answer returns True. The answer is text for the agent. It decides
+        no approval."""
         source = self.identity(cookie)
         with closing(self.queue(source)) as queue:
-            if not queue.answer_awaited(source['owner'], turn):
-                return {'answered': False}
+            awaited = queue.answer_awaited(source['owner'], turn)
+        request = {'action': 'question_answer', 'cookie': cookie, 'conversation': conversation, 'turn': turn,
+                   'question': question, 'text': text}
+        if not awaited:
+            request['check_only'] = True
         try:
-            self.content({'action': 'question_answer', 'cookie': cookie, 'conversation': conversation, 'turn': turn,
-                          'question': question, 'text': text})
+            self.content(request)
         except ProviderDenied as exc:
             if (getattr(exc, 'diagnostic', None) or {}).get('code') == 'turn-ended':
                 return {'answered': False}
             raise
-        self.end_answer_wait(source, turn)
+        if awaited:
+            self.end_answer_wait(source, turn)
         return {'answered': True}
 
     def identity(self, cookie):
