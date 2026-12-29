@@ -343,6 +343,77 @@ class ModelEndpointTests(TestCase):
         self.assertEqual(selectable(revised), (False, 'Test required'))
         self.assertEqual(current_model_selection(self.company).endpoint, tested)
 
+        # Editing a tested Ollama endpoint records its digest before carrying selections.
+        from .group_model_policy import current_group_model_policy, save_group_model_policy
+        from .model_endpoint_tuning import apply_tuned_settings
+        from .model_endpoints import set_enabled
+        from .models import BotModelChoice, Team
+        edit_label = 'lab-ollama-edit'
+        edited_base = register_model_endpoint(self.admin, **{**OLLAMA, 'label': edit_label})
+        self.record_test(edited_base, digest=DIGEST)
+        select_model(self.admin, transport='endpoint', endpoint=edited_base.pk)
+        team = Team.objects.create(organization=self.company, name='Eng', revision=1)
+        save_group_model_policy(
+            self.admin, team=team, allowed_models=[f'endpoint:{edited_base.pk}'], default_model=f'endpoint:{edited_base.pk}')
+        pick = BotModelChoice.objects.create(
+            organization=self.company, membership=self.admin, bot=uuid4(),
+            model_key=f'endpoint:{edited_base.pk}', job_model_key=f'endpoint:{edited_base.pk}', revision=1)
+        self.client.force_login(self.admin_user)
+        probed_result = {**REACHABLE, 'model_digest': DIGEST}
+        with patch('tenancy.model_endpoints.registry_probe', return_value=probed_result):
+            response = self.post(reverse('model-endpoint-update'), {
+                'endpoint': str(edited_base.pk), 'label': edited_base.name, 'kind': 'ollama',
+                'base_url': OLLAMA['base_url'], 'model': OLLAMA['model'],
+                'context_tokens': str(OLLAMA['context_tokens']), 'max_output_tokens': '2048', 'enabled': 'on'})
+        self.assertContains(response, 'Agents that used it now use these settings.')
+        revised_ok = ModelEndpoint.objects.filter(organization=self.company, label=edit_label).order_by('-revision').first()
+        self.assertNotEqual(revised_ok.pk, edited_base.pk)
+        self.assertEqual(recorded_digest(revised_ok), DIGEST)
+        self.assertEqual(selectable(revised_ok), (True, ''))
+        self.assertEqual(ModelEndpointTest.objects.filter(endpoint=revised_ok).count(), 1)
+        self.assertEqual(current_model_selection(self.company).endpoint_id, revised_ok.pk)
+        policy = current_group_model_policy(team)
+        self.assertEqual(policy.allowed_models, [f'endpoint:{revised_ok.pk}'])
+        self.assertEqual(policy.default_model, f'endpoint:{revised_ok.pk}')
+        pick.refresh_from_db()
+        self.assertEqual(pick.model_key, f'endpoint:{revised_ok.pk}')
+        self.assertEqual(pick.job_model_key, f'endpoint:{revised_ok.pk}')
+
+        # Ergonomic-only edit (needs_test=False) also carries digest and selections without re-probing.
+        with patch('tenancy.model_endpoints.registry_probe', side_effect=AssertionError('should not probe')):
+            response = self.post(reverse('model-endpoint-update'), {
+                'endpoint': str(revised_ok.pk), 'label': revised_ok.name, 'kind': 'ollama',
+                'base_url': OLLAMA['base_url'], 'model': OLLAMA['model'],
+                'context_tokens': str(OLLAMA['context_tokens']), 'max_output_tokens': '2048',
+                'enabled': 'on', 'round_limit': '12'})
+        self.assertContains(response, 'Agents that used it now use these settings.')
+        ergonomic = ModelEndpoint.objects.filter(organization=self.company, label=edit_label).order_by('-revision').first()
+        self.assertNotEqual(ergonomic.pk, revised_ok.pk)
+        self.assertEqual(recorded_digest(ergonomic), DIGEST)
+        self.assertEqual(current_model_selection(self.company).endpoint_id, ergonomic.pk)
+
+        # apply_tuned_settings preserves Ollama digest and carries selections.
+        with patch('tenancy.model_access.allowed', return_value=True):
+            tuned = apply_tuned_settings(
+                self.admin, ergonomic, revision=ergonomic.revision, changes={'strict_tool_rules': False})
+        self.assertEqual(recorded_digest(tuned), DIGEST)
+        self.assertEqual(current_model_selection(self.company).endpoint_id, tuned.pk)
+
+        # Re-enabling an Ollama endpoint records its digest before carrying selections.
+        enable_label = 'lab-ollama-enable'
+        disabled = register_model_endpoint(self.admin, **{**OLLAMA, 'label': enable_label, 'enabled': False})
+        with patch('tenancy.model_endpoints.registry_probe', return_value=probed_result):
+            response = self.post(reverse('model-endpoint-enable', args=(disabled.pk,)), {'enabled': 'on'})
+        self.assertContains(response, 'enabled.')
+        enabled = ModelEndpoint.objects.filter(organization=self.company, label=enable_label).order_by('-revision').first()
+        self.assertEqual(recorded_digest(enabled), DIGEST)
+        self.assertEqual(selectable(enabled), (True, ''))
+        self.assertEqual(ModelEndpointTest.objects.filter(endpoint=enabled).count(), 1)
+        select_model(self.admin, transport='endpoint', endpoint=enabled.pk)
+        reenabled = set_enabled(self.admin, enabled, True, test_result=probed_result)
+        self.assertEqual(recorded_digest(reenabled), DIGEST)
+        self.assertEqual(current_model_selection(self.company).endpoint_id, reenabled.pk)
+
     def test_validation_refuses_each_out_of_bound_field_with_a_message_and_stores_nothing(self):
         cases = (
             ({'label': ''}, 'The label is one line'),

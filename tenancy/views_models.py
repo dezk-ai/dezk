@@ -9,7 +9,7 @@ from django.views.decorators.http import require_POST
 from workspaces.errors import ProviderDenied
 from workspaces.model_family import SAMPLING_FIELDS
 from .models import ModelEndpoint, ModelProviderKey
-from .model_endpoints import describe_test, endpoint_summaries, register_model_endpoint, revise_model_endpoint, remove_model_endpoint, set_enabled, test_model_endpoint, needs_test, proposed_target, record_test, validated_probe
+from .model_endpoints import carried_reachable_test, describe_test, endpoint_summaries, register_model_endpoint, revise_model_endpoint, remove_model_endpoint, set_enabled, test_model_endpoint, needs_test, proposed_target, record_test, validated_probe
 from .model_provider_keys import bedrock_key_hint, disable_key, make_default, register_key, rename_key
 from .model_selection import select_model, selection_available
 from .capability_contract import Capability as C
@@ -321,14 +321,21 @@ def model_endpoint_update(request):
                                              use_key=values['use_key'], model_key=values['model_key'])
             result = validated_probe(member, target, replacing=previous is not None)
         if previous is not None:
+            edit_test_result = (
+                result if result is not None
+                else carried_reachable_test(previous)
+                if values['enabled'] and previous.kind == ModelEndpoint.Kind.OLLAMA and values['kind'] == ModelEndpoint.Kind.OLLAMA
+                else None
+            )
             record = revise_model_endpoint(member, previous,
-                display_name=request.POST.get('label', previous.name), probed=probed, **values)
+                display_name=request.POST.get('label', previous.name), probed=probed,
+                test_result=edit_test_result, **values)
         else:
             record = register_model_endpoint(
                 member, label=request.POST.get('label', ''), probed=probed,
                 probed_thinking=result.get('thinking') if isinstance(result, dict) else None, **values)
-        if result is not None and record != previous:
-            record_test(member, record, result)
+            if result is not None:
+                record_test(member, record, result)
     except ValidationError as exc:
         task = 'add'
         request.session['settings_notice'] = '; '.join(exc.messages)
@@ -402,16 +409,14 @@ def model_endpoint_enable(request, endpoint):
     if record is None:
         raise Http404
     try:
-        enabled, probed = request.POST.get('enabled') == 'on', False
+        enabled, probed, result = request.POST.get('enabled') == 'on', False, None
         if enabled:
             # Enabling is tested with the key the new revision binds.
             target, probed = proposed_target(
                 member, previous=record, kind=record.kind, base_url=record.base_url, model=record.model,
                 use_key=record.key is not None, model_key=record.key.named_key_id if record.key is not None else None)
             result = validated_probe(member, target, replacing=True)
-        record = set_enabled(member, record, enabled, probed=probed)
-        if enabled:
-            record_test(member, record, result)
+        record = set_enabled(member, record, enabled, probed=probed, test_result=result)
     except ValidationError as exc:
         request.session['settings_notice'] = '; '.join(exc.messages)
     else:

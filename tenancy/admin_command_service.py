@@ -1485,7 +1485,7 @@ def _apply(member, proposal, now, login=None):
         return {'saved_revision': revised.revision, 'endpoint': str(revised.pk), 'publication': 'next_turn'}, []
     if action is Action.SET_MODEL_LIMITS:
         from .model_access import allowed
-        from .model_endpoints import carry_selections, is_current, record_test, revise_model_endpoint
+        from .model_endpoints import carried_reachable_test, is_current, revise_model_endpoint
         from .models import ModelEndpoint
         updated = []
         for item in changes['models']:
@@ -1502,26 +1502,19 @@ def _apply(member, proposal, now, login=None):
                 raise ValidationError('This model changed before confirmation.')
             if not allowed(member.organization, f'endpoint:{record.pk}', endpoint=record):
                 raise ValidationError('Company security restrictions do not permit editing this model.')
+            test_result = carried_reachable_test(record) if record.kind in ('ollama', 'llama-server') else None
             revised = revise_model_endpoint(
                 member, record, kind=record.kind, base_url=record.base_url, model=record.model,
                 context_tokens=new_context, max_output_tokens=new_output,
-                use_key=record.key is not None, enabled=record.enabled, probed=False)
-            if record.kind in ('ollama', 'llama-server') and record.enabled:
-                prev_test = record.tests.filter(outcome='reachable').order_by('-tested_at', '-pk').first()
-                if prev_test is not None:
-                    record_test(member, revised, {
-                        'outcome': prev_test.outcome, 'server_version': prev_test.server_version,
-                        'model_digest': prev_test.model_digest, 'model_path': prev_test.model_path,
-                        'thinking': prev_test.thinking, 'efforts': prev_test.efforts,
-                    })
-                carry_selections(member, record, revised)
+                use_key=record.key is not None, enabled=record.enabled, probed=False,
+                test_result=test_result)
             updated.append({'endpoint': str(revised.pk), 'saved_revision': revised.revision})
         if not updated:
             raise ValidationError('Nothing would change.')
         return {'endpoints': updated, 'saved_revision': updated[0]['saved_revision'],
                 'endpoint': updated[0]['endpoint'], 'publication': 'next_turn'}, []
     if action is Action.SET_MODEL_STATUS:
-        from .model_endpoints import record_test, set_enabled
+        from .model_endpoints import set_enabled
         from .models import ModelEndpoint
         extra = getattr(_CONFIRM_STATE, 'pending', None) or {}
         probe_state = extra.get('probe_state') or {}
@@ -1533,9 +1526,8 @@ def _apply(member, proposal, now, login=None):
         if record is None:
             raise ValidationError('This model is no longer available.')
         probed = probe_state.get('probed', False)
-        revised = set_enabled(member, record, changes['enabled'], probed=probed)
-        if changes['enabled'] and probe_state.get('result') is not None:
-            record_test(member, revised, probe_state['result'])
+        test_result = probe_state.get('result') if changes['enabled'] else None
+        revised = set_enabled(member, record, changes['enabled'], probed=probed, test_result=test_result)
         return {'saved_revision': revised.revision, 'endpoint': str(revised.pk), 'enabled': revised.enabled,
                 'publication': 'next_turn'}, []
     raise AdminCommandError(Failure.UNKNOWN_OPERATION)
