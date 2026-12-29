@@ -97,10 +97,10 @@ const labelOf = (goal: Goal) => {
   return first.length > 80 ? first.slice(0, 79) + '…' : first;
 };
 
-/** Whether the open agent's background jobs, and so its goal's runs, use a model with no price. False while the page does
- * not know the model. */
-function useNoPrice() {
-  const picker = useModelPicker(), key = picker?.job_choice || picker?.current;
+/** Whether the open agent's background jobs, and so its goal's runs, use a model with no price; with ``chat``, whether
+ * its chat does. False while the page does not know the model. */
+export function useNoPrice(chat = false) {
+  const picker = useModelPicker(), key = (!chat && picker?.job_choice) || picker?.current;
   const model = picker?.choices.find(choice => choice.key === key);
   return !!model && !hasRates(model.rates);
 }

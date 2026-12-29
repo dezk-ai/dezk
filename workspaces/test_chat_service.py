@@ -417,12 +417,85 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual(await response.json(), {'state': 'skipped'})
         self.assertEqual(len(self.warmup.calls), 1)
 
-    async def test_typing_warmup_reserves_audit_before_host_effect(self):
-        audit = Mock()
-        audit.reserve.side_effect = ProviderDenied('Audit unavailable.')
+    async def test_a_signed_event_needs_no_login_and_every_refusal_is_the_same(self):
+        """ADR 0316 section 5: the edge bounds an event and passes its exact bytes on; the member's page makes the
+        trigger, and the audit record never holds its text or its secret."""
+        import base64
+        import gzip
+        seen, answer = [], {'status': 'accepted'}
+
+        def content(request):
+            seen.append(request)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        self.coordinator.gateway.content = content
+        trigger, body = str(uuid4()), b'{ "type":"a", "x":"\xc3\xa9" }'
+        signed = {'webhook-id': 'msg_1', 'webhook-timestamp': '1700000000', 'webhook-signature': 'v1,AAAA'}
+
+        async def hook(data=body, to=trigger, headers=signed):
+            response = await self.client.post(f'/chat/hooks/{to}', data=data, headers=headers)
+            return response.status, await response.text()
+        self.assertEqual(await hook(), (202, '{"accepted": true}'))
+        self.assertEqual(seen, [{'action': 'event.receive', 'trigger': trigger, 'delivery': 'msg_1',
+                                 'timestamp': '1700000000', 'signature': 'v1,AAAA',
+                                 'body': base64.b64encode(body).decode()}])
+        # A repeat has the same answer as the first. The unknown trigger, the bad signature and a missing or
+        # overlong header have one answer.
+        answer = {'status': 'duplicate'}
+        self.assertEqual((await hook())[0], 202)
+        answer = ProviderDenied('Event refused.')
+        refused = await hook()
+        self.assertEqual(refused[0], 404)
+        self.assertEqual({await hook(to='unknown'), await hook(headers={}),
+                          await hook(headers={**signed, 'webhook-signature': 'v' * 1025})}, {refused})
+        for reply, status in (({'status': 'invalid'}, 400), ({'status': 'busy'}, 429), (OSError('down'), 503)):
+            answer = reply
+            self.assertEqual((await hook())[0], status)
+        # A body over the bound, and a compressed one, never reach the content service.
+        seen.clear()
+        self.assertEqual((await hook(b'x' * (32 * 1024 + 1)))[0], 413)
+        self.assertEqual((await hook(gzip.compress(body), headers={**signed, 'Content-Encoding': 'gzip'}))[0], 415)
+        self.assertEqual((await self.client.get(f'/chat/hooks/{trigger}')).status, 405)
+        self.assertEqual(seen, [])
+        # Slow clients reading their bodies do not hold the 8 shared slots.
+        answer = {'status': 'accepted'}
+        gate = asyncio.Event()
+
+        async def slow_body():
+            await gate.wait()
+            yield body
+
+        slow_tasks = [asyncio.create_task(self.client.post(f'/chat/hooks/{trigger}', data=slow_body(), headers=signed))
+                      for _ in range(8)]
+        await asyncio.sleep(0.05)
+        try:
+            self.assertEqual((await hook())[0], 202)
+        finally:
+            gate.set()
+            slow_responses = await asyncio.gather(*slow_tasks)
+        self.assertEqual([response.status for response in slow_responses], [202] * 8)
+        for response in slow_responses:
+            response.close()
+        # One address has a bounded rate.
+        answer = {'status': 'accepted'}
+        self.assertIn(429, [(await hook())[0] for _ in range(62)])
+        # The member's own actions need the login, and the record names only identifiers.
+        audit, seen[:] = Mock(), []
         self.coordinator.audit_sink = audit
-        self.assertEqual((await self.post('warmup', {})).status, 404)
-        self.assertEqual(self.warmup.calls, [])
+        spec, answer = {'name': 'Builds', 'instruction': 'private text'}, {'id': trigger, 'secret': 'whsec_private'}
+        response = await self.post('event_trigger_create', {'conversation': self.conversation, 'trigger': spec})
+        self.assertEqual((response.status, await response.json()), (200, answer))
+        for action, values in (('event_trigger_pause', {'paused': True}), ('event_trigger_delete', {})):
+            answer = {'changed': True}
+            values = {'conversation': self.conversation, 'event_trigger': trigger, **values}
+            self.assertEqual((await self.post(action, values)).status, 200)
+            self.assertEqual((await self.post(action, {**values, 'event_trigger': 'free text'})).status, 404)
+            self.assertEqual((await self.post(action, values, Origin='https://foreign.test')).status, 403)
+        self.assertEqual([(item['action'], item['trigger']) for item in seen], [
+            ('event_trigger_create', spec), ('event_trigger_pause', trigger), ('event_trigger_delete', trigger)])
+        self.assertNotIn('private', str(audit.mock_calls))
+        self.assertEqual(audit.reserve.call_count, 3)
 
     async def test_a_room_file_uploads_in_parts_and_downloads_as_an_opaque_file(self):
         """ADR 0133, 2026-10-10: an owner's file reaches the content service in
@@ -1124,6 +1197,11 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             def outcome(inner, value, request, outcome):
                 audit.append((value, outcome))
 
+        # Without the audit reservation no action runs, and no typing warm-up reaches the host.
+        self.coordinator.audit_sink = Mock(**{'reserve.side_effect': ProviderDenied('Audit unavailable.')})
+        for action, values in (('warmup', {}), ('rename', {'conversation': self.conversation, 'title': 'Plan'})):
+            self.assertEqual((await self.post(action, values)).status, 404)
+        self.assertEqual((self.warmup.calls, getattr(self, 'renames', [])), ([], []))
         self.coordinator.guard = guard
         self.coordinator.audit_sink = Audit()
         response = await self.post('rename', {'conversation': self.conversation, 'title': '  Budget review '})
@@ -2684,7 +2762,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         await client.start_server()
         self.addAsyncCleanup(client.close)
         # ADR 0305 slice 2 + streaming dictation: a browser never reaches edge-only speech routes.
-        for route in ('/chat/api', '/chat/api/submit', '/chat/api/stream', '/chat/api/unknown', '/api/speech/speak',
+        for route in ('/chat/api', '/chat/api/submit', '/chat/api/stream', '/chat/api/unknown', '/chat/hooks/x', '/api/speech/speak',
                       '/api/speech/stream-session', '/api/speech/stream-finish'):
             response = await client.post(route, json={'text': 'synthetic-private-sentinel'},
                                          headers={'X-Dezk-Speech-Edge': '1'})

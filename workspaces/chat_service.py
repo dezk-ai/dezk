@@ -72,6 +72,11 @@ ADMISSION_CAPABILITIES = {
     # ADR 0316 section 8: the agent's goal, and the member's decision on it.
     'goal': 'private_chat',
     'goal_decide': 'private_chat',
+    # ADR 0316 section 5: the event triggers, only where the profile has routines.
+    'event_triggers': 'schedules',
+    'event_trigger_create': 'schedules',
+    'event_trigger_pause': 'schedules',
+    'event_trigger_delete': 'schedules',
     'schedules': 'schedules',
     'schedule_cancel': 'schedules',
     'schedule_pause': 'schedules',
@@ -155,6 +160,7 @@ ADMISSION_CAPABILITIES = {
 # fields; the sink of the tree composes any record (:func:`member_record`).
 RECORDED_ACTIONS = frozenset({
     'warmup', 'rename', 'reopen_conversation', 'job_stop', 'question_answer', 'goal_decide',
+    'event_trigger_create', 'event_trigger_pause', 'event_trigger_delete',
     'schedule_cancel', 'schedule_pause', 'schedule_edit', 'schedule_room',
     'bot_skill_catalog_select', 'bot_skill_catalog_remove', 'bot_personal_select', 'bot_personal_remove',
     'personal_skill_forget', 'skill_personal_attach', 'skill_personal_detach',
@@ -174,7 +180,8 @@ READ_ACTIONS = frozenset({'room_file', 'own_attachment', 'shown_file'})
 # The identifier fields of a member action that an open tree passes to its sink; every other
 # field, such as a title, a post's text or a skill's name and description, stays out of the open record fields.
 RECORD_IDENTIFIERS = frozenset({'conversation', 'message', 'file', 'attachment', 'schedule', 'bot', 'room', 'room_bot',
-                                'turn', 'routine', 'subject', 'member', 'run', 'ask', 'asks', 'goal'})
+                                'turn', 'routine', 'subject', 'member', 'run', 'ask', 'asks', 'goal',
+                                'event_trigger'})
 
 
 def member_record(owner, action, fields):
@@ -229,8 +236,11 @@ def audited_call(client, source, action, values, call):
         from .background_questions import answer_checked
         identifier(values['conversation'])
         answer_checked(values['turn'], values['question'], values['text'])
-    if action in ('skill_personal_attach', 'skill_personal_detach'):
+    if action in ('skill_personal_attach', 'skill_personal_detach', 'event_trigger_create'):
         identifier(values['conversation'])
+    if action in ('event_trigger_pause', 'event_trigger_delete'):
+        identifier(values['conversation'])
+        identifier(values['event_trigger'])
     # ADR 0295: a delivery record names only identifiers, checked before the record.
     if action == 'own_attachment':
         identifier(values['attachment'])
@@ -262,7 +272,7 @@ def audited_call(client, source, action, values, call):
         or (action == 'schedule_room' and result.get('approved') is False)
         or (action == 'question_answer' and result.get('answered') is False)
         # ADR 0202 note 2026-10-21: an attach refused by a bound changed nothing.
-        or (action == 'skill_personal_attach' and 'refused' in result))
+        or (action in ('skill_personal_attach', 'event_trigger_create') and 'refused' in result))
     return reserved_call(client, member_record(source['owner'], action, values), call, read=action in READ_ACTIONS,
                          refused=refused)
 
@@ -1184,6 +1194,10 @@ _ACTION_SCHEMAS = {
     'goal': (frozenset({'conversation'}),),
     'goal_decide': (frozenset({'conversation', 'goal', 'decision'}),
                     frozenset({'conversation', 'goal', 'decision', 'runs', 'budget_micros'})),
+    'event_triggers': (frozenset({'conversation'}),),
+    'event_trigger_create': (frozenset({'conversation', 'trigger'}),),
+    'event_trigger_pause': (frozenset({'conversation', 'event_trigger', 'paused'}),),
+    'event_trigger_delete': (frozenset({'conversation', 'event_trigger'}),),
     'schedules': (frozenset({'conversation'}),),
     'schedule_cancel': (frozenset({'conversation', 'schedule'}),),
     'schedule_pause': (frozenset({'conversation', 'schedule', 'paused'}),),
@@ -2373,5 +2387,7 @@ def mount_chat(app, coordinator, origin, cookie_name='sessionid', max_streams=8,
     app.router.add_post('/chat/speech', speech_handlers.speech_part)
     app.router.add_get('/chat/speech/stream', speech_handlers.speech_stream_ws)
     app.router.add_post('/chat/api/{action}', api.handle)
+    from .event_hook import mount_event_hook
+    mount_event_hook(app, lambda request: coordinator.gateway.content(request))
     # The coordinator follows owner notices through this same listener.
     return hub

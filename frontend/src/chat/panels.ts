@@ -3,6 +3,7 @@ import type {Proposal} from '../bot-proposals';
 import {mount} from '../chat-mount';
 import type {Page} from '../history';
 import {publishJobQuestions} from '../background-question';
+import {mountEventTriggers, type EventTrigger} from '../event-triggers';
 import {isGoal, publishGoal, type Goal} from '../goals';
 import {jobLabel, mountJobs, unended, type Job} from '../jobs';
 import {setRecapFacts} from '../recap';
@@ -191,13 +192,28 @@ export function mountChatPanels(ctx: ChatContext) {
     // ADR 0316 amendment of 2026-12-28: the member answers the question that a job waits for.
     answer: answerQuestion,
   });
-
   /** An answer, also one that came too late, changes the job or the routine's turn that asked. */
   async function answered(owner: string | null, attempt: number) {
     void refreshJobs(attempt);
     const turns = await readHistory(owner).catch(() => null);
     if (turns && isEpochActive(state.machine, attempt) && owner === state.conversation) ctx.ops.render(turns);
   }
+  // ADR 0316 section 5: the agent's event triggers, read with its jobs. The section shows after the first read, so a
+  // deployment without routines shows none.
+  const eventsView = page.events && mountEventTriggers(page.events, {
+    act: async (owner, action, values) => {
+      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.machine.epoch;
+      const result = await ctx.transport.request<Record<string, unknown>>(action, {conversation: owner, ...values});
+      if (isEpochActive(state.machine, attempt)) await refreshJobs(attempt);
+      return result;
+    },
+  });
+  let eventsShown: EventTrigger[] | null = null;
+  const isAssistant = () => {
+    const bot = currentBotId(state.machine);
+    return !!bot && state.knownBots.some(item => item.id === bot && !!item.kind);
+  };
   let jobRead = 0;
   let jobsVisible = false;
   let jobTimer: number | undefined;
@@ -215,12 +231,20 @@ export function mountChatPanels(ctx: ChatContext) {
       lastJobsReadAt = 0;
       jobsView.update(owner || '', []);
       publishJobQuestions(owner || '', []);
+      eventsShown = null;
+      eventsView?.update(owner || '', null);
     }
     if (!owner) return;
+    const assistant = isAssistant();
+    if (assistant) {
+      eventsShown = null;
+      eventsView?.update(owner, null);
+    }
     // A read that failed keeps what the last read of that part showed, and is tried again below.
-    const [items, goal] = await Promise.all([
+    const [items, goal, triggers] = await Promise.all([
       ctx.transport.request('jobs', {conversation: owner}).catch(() => jobsShown.items),
-      ctx.transport.request('goal', {conversation: owner}).catch(() => jobsShown.goal)]);
+      ctx.transport.request('goal', {conversation: owner}).catch(() => jobsShown.goal),
+      eventsView && !assistant ? ctx.transport.request('event_triggers', {conversation: owner}).catch(() => null) : null]);
     if (!isEpochActive(state.machine, attempt) || serial !== jobRead) return;
     lastJobsReadAt = Date.now();
     jobsShown = {owner, items: Array.isArray(items) ? items as Job[] : jobsShown.items, goal: isGoal(goal) ? goal : null};
@@ -231,8 +255,12 @@ export function mountChatPanels(ctx: ChatContext) {
       ? [{question: job.question, until: job.waits_until, task: jobLabel(job)}] : []));
     // The chat shows the question also when the section is hidden, so a job that has just asked is read again until it waits.
     const asks = jobsShown.items.some(job => job.asks);
+    if (assistant || isAssistant()) eventsShown = null;
+    else if (Array.isArray(triggers)) eventsShown = triggers as EventTrigger[];
+    eventsView?.update(owner, eventsShown);
     const jobsShownEl = () => Boolean(jobsRoot && !jobsRoot.hidden && jobsRoot.style.display !== 'none');
-    const wait = jobsShown.items.some(unended) ? JOBS_READ_MS : JOBS_IDLE_READ_MS;
+    const wait = jobsShown.items.some(unended) || eventsShown?.some(t => t.state === 'active' && !t.ready)
+      ? JOBS_READ_MS : JOBS_IDLE_READ_MS;
     const again = () => {
       // A hidden section is read again when it comes into view.
       jobTimer = undefined;
@@ -349,5 +377,13 @@ export function mountChatPanels(ctx: ChatContext) {
     return acceptPage(data, active, attempt);
   }
 
-  return {view, routinesView, jobsView, refreshSchedules, refreshJobs, followJobs, acceptPage, readHistory};
+  const eventsHandle = eventsView ? {
+    changed() {
+      if (isAssistant()) {
+        eventsShown = null;
+        eventsView.update(state.conversation || '', null);
+      }
+    },
+  } : null;
+  return {view, routinesView, jobsView, eventsView: eventsHandle, refreshSchedules, refreshJobs, followJobs, acceptPage, readHistory};
 }

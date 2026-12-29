@@ -579,6 +579,60 @@ These are application guards.
 This record defines only the job seam.
 Each source adapter has its own record, its own credentials and its own egress rules.
 
+#### Amendment of 2026-12-28 (Proposed): the signed webhook
+
+Status of this amendment: Proposed. The product owner has not accepted it.
+It builds the first slice of this section: one general source, a signed webhook, and the subscription. The page names a subscription an event trigger.
+It has no adapter for a connector, a mailbox or a chat platform.
+
+Decision 1: only the member makes a subscription, in the agent's Routines panel, through the chat edge with the member's session.
+To make it is to approve its instruction, its event types and its limits. No model reaches these actions, so an agent cannot propose one yet.
+The subscription gives the owner, the agent, the instruction and the authority. The event gives only its text.
+
+- The approval stands for 30 days, as its standing authority (ADR 0053) does. Then the subscription pauses, and the member resumes it. A resume has a new authority.
+- An agent has at most 8 subscriptions and a member at most 32. An assistant takes none.
+- The target conversation is the agent's current conversation, as for an agent message. A new one is made when there is none.
+- A pause and a deletion drop the event that waits and stop the runs that the subscription started.
+- Each receipt and each start checks the subscription, the agent and the authority again.
+  So a pause, a deletion and a suspended agent stop it at once, and the end of the membership stops it when its authority goes, which is the next publisher cycle.
+
+Decision 2: the content service checks the signature, over the raw body, before anything reads the body.
+
+- The form is that of Standard Webhooks: `webhook-id`, `webhook-timestamp` and `webhook-signature` with HMAC-SHA256. The time may differ from the host's by 300 seconds.
+  GitHub signs no time, so its own form is not accepted.
+- The host makes the secret and shows it once. It is kept with the instruction in the content service, encrypted under the member's conversation key.
+  This is the proposal for the open decision on where a source keeps its secret. The control plane and the audit records never have it.
+- An unknown, a paused and a badly signed subscription give the same 404 and the same text. Such a request leaves no row.
+  The time of the answer can show that a subscription is active, because only then does the host open its secret. Its identifier is random (122 bits), so nobody can find one by trying.
+- The route is `POST /chat/hooks/<id>` on the chat edge that exists. There is no new listener.
+  It needs no sign-in: the signature is its only credential. The edge bounds the body (32 KiB), the time to read it, the rate of a client address and the requests at one time.
+
+Decision 3: the bounds of this section, in the content database, so a restart changes none of them.
+
+- A delivery identifier is kept for 7 days as a digest. A repeat gets the same 202 and starts nothing.
+- All events of one subscription have one coalescing key. The quiet window is 30 seconds and the longest wait is 300 seconds; the member cannot change them.
+- The member sets the runs in an hour, at most 60, and the spend of a run, at most the agent's own limit for a job. An event over the hour's limit is dropped, and the panel says so.
+- One subscription takes at most 600 deliveries in an hour. More get 429.
+- An event that could not start within one hour is dropped, and the panel says so.
+
+Decision 4: the event text is data.
+
+- The turn's text is the member's instruction. The event is a field of its own, cut at 16 KiB, and the model reads it in the untrusted-content frame of a connector result.
+  The frame comes from the stored turn, so a replayed round builds the same request.
+- The turn runs in the member's conversation with the job's time and spend limits. It makes no report, and it stays when the job record goes.
+- The turn cannot start a background job, message an agent, propose or cancel a routine, set a goal, install a skill from a public hub, or change the saved notes.
+  A later turn reads the notes, so a hostile event could otherwise act long after it.
+- Every tool that asks the member still asks. An approval that the member gave earlier for an agent and a tool also applies in an event's turn, as it does in a routine's.
+
+All of these are application guards in the edge and the content service, not a security boundary.
+
+Open items of this amendment:
+
+- Whether an event's turn must ask again where the member approved a tool before.
+- Whether an agent may propose a subscription that the member confirms.
+- Whether the webhook needs a record of its own, as this section says of each source adapter.
+- Whether the member gets a sign that deliveries with a bad signature arrive. Now only the sender sees the 404.
+
 ### 6. Quick member messages join into one turn
 
 When a turn of a conversation is admitted, the host takes each member message of that conversation that waits in the queue into the one turn, in order.
@@ -980,4 +1034,4 @@ Implementation choices of the retention (slice 2b, 2026-12-21):
 These items stay open:
 
 - Whether joined member messages need a short timer, or whether the queue at admission is enough.
-- Where each event source keeps its signature secret.
+- Where each event source keeps its signature secret. The amendment of 2026-12-28 in section 5 proposes it for the webhook.

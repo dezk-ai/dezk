@@ -53,7 +53,9 @@ class ScheduleOperation(Enum):
         "SELECT * FROM agent_jobs WHERE state IN ('pending','queued','running','resume_pending') ORDER BY created")
     AGENT_JOB_ROW_SELECT = 'SELECT * FROM agent_jobs WHERE id=%s'
     AGENT_JOB_TURN_SELECT = 'SELECT * FROM agent_jobs WHERE job_turn=%s'
-    AGENT_JOB_CONVERSATION_SELECT = 'SELECT tenant,subject FROM agent_jobs WHERE job_conversation=%s'
+    # An event's job (section 5) runs in the member's own conversation, which is not a job's hidden one.
+    AGENT_JOB_CONVERSATION_SELECT = (
+        'SELECT tenant,subject FROM agent_jobs WHERE job_conversation=%s AND subscription IS NULL')
     AGENT_JOB_BIND_UPDATE = (
         "UPDATE agent_jobs SET authority_digest=%s WHERE id=%s AND (state IN ('pending','queued','running',"
         "'resume_pending') OR report='pending')")
@@ -61,10 +63,10 @@ class ScheduleOperation(Enum):
     AGENT_JOB_PROGRESS_UPDATE = (
         "UPDATE agent_jobs SET state=%s WHERE id=%s AND state IN ('pending','queued','running','resume_pending')")
     # ADR 0316 section 4: the end of a job makes its report pending. A goal's run reports only when its goal needs
-    # the member (section 8).
+    # the member (section 8). An event's job answers in the conversation itself, so it has no report (section 5).
     AGENT_JOB_STATE_UPDATE = (
-        "UPDATE agent_jobs SET state=%s,ended=%s,outcome=%s,report=CASE WHEN goal IS NULL THEN 'pending' END WHERE id=%s AND state IN ('pending',"
-        "'queued','running','resume_pending')")
+        "UPDATE agent_jobs SET state=%s,ended=%s,outcome=%s,report=CASE WHEN goal IS NULL AND subscription IS NULL "
+        "THEN 'pending' END WHERE id=%s AND state IN ('pending','queued','running','resume_pending')")
     # The reports to send; a job keeps its authority until its report goes, within its standing time.
     AGENT_JOB_REPORT_STANDING_SELECT = "SELECT * FROM agent_jobs WHERE report='pending' ORDER BY ended, id"
     AGENT_JOB_REPORTS_SELECT = (
@@ -142,6 +144,52 @@ class ScheduleOperation(Enum):
     AGENT_JOB_BOT_UPDATE = (
         "UPDATE agent_jobs SET outcome='agent-unavailable' WHERE tenant=%s AND subject=%s AND agent=%s "
         "AND state IN ('pending','queued','running','resume_pending') AND outcome IS NULL")
+    # ADR 0316 section 5: the event triggers. An active trigger has its own standing authority.
+    EVENT_TRIGGER_STANDING_SELECT = "SELECT * FROM event_subscriptions WHERE state='active' ORDER BY created, id"
+    EVENT_TRIGGER_ROW_SELECT = 'SELECT * FROM event_subscriptions WHERE id=%s'
+    EVENT_TRIGGER_AUTHORITY_SELECT = "SELECT id FROM event_subscriptions WHERE authority=%s AND state='active'"
+    EVENT_TRIGGER_BIND_UPDATE = (
+        "UPDATE event_subscriptions SET authority_digest=%s WHERE authority=%s AND state='active'")
+    EVENT_TRIGGERS_OF_SELECT = (
+        'SELECT s.*,l.received AS last_received,l.state AS last_state,l.joined AS last_joined,'
+        'l.job_state AS last_job_state,l.outcome AS last_outcome '
+        'FROM event_subscriptions s LEFT JOIN LATERAL ('
+        'SELECT d.received,d.state,d.joined,j.state AS job_state,j.outcome '
+        'FROM event_deliveries d LEFT JOIN agent_jobs j ON j.tenant=d.tenant AND j.id=d.job '
+        "WHERE d.tenant=s.tenant AND d.subscription=s.id AND d.state<>'joined' "
+        'ORDER BY d.received DESC, d.delivery LIMIT 1) l ON true '
+        'WHERE s.tenant=%s AND s.subject=%s AND s.agent=%s ORDER BY s.created, s.id')
+    # A resume is a new approval by the member, under a new authority.
+    EVENT_TRIGGER_RESUME_UPDATE = (
+        "UPDATE event_subscriptions SET state='active',reason=NULL,approved=%s,authority=%s,authority_digest=NULL,"
+        'conversation=%s,session_digest=%s,permission_revision=%s WHERE id=%s AND tenant=%s AND subject=%s '
+        "AND state='paused'")
+    EVENT_TRIGGER_PAUSE_UPDATE = (
+        "UPDATE event_subscriptions SET state='paused',reason=%s WHERE id=%s AND state='active'")
+    EVENT_TRIGGER_DELETE = 'DELETE FROM event_subscriptions WHERE id=%s AND tenant=%s AND subject=%s'
+    EVENT_TRIGGERS_APPROVED_SELECT = (
+        "SELECT id FROM event_subscriptions WHERE state='active' AND approved<%s ORDER BY approved")
+    EVENT_TRIGGERS_AGENT_SELECT = (
+        "SELECT id FROM event_subscriptions WHERE tenant=%s AND subject=%s AND agent=%s AND state='active'")
+    EVENT_TRIGGERS_DELETED_AGENT_SELECT = (
+        'SELECT s.id,s.tenant,s.subject FROM event_subscriptions s JOIN bots b ON b.tenant=s.tenant AND b.id=s.agent '
+        'WHERE b.deleted IS NOT NULL')
+    # The stop request of a paused or a deleted trigger's jobs; the owner's host ends each one.
+    EVENT_JOBS_STOP_UPDATE = (
+        'UPDATE agent_jobs SET outcome=%s WHERE subscription=%s AND ended IS NULL AND outcome IS NULL')
+    EVENT_WAITING_DROP_UPDATE = (
+        "UPDATE event_deliveries SET state='dropped',nonce=NULL,ciphertext=NULL WHERE subscription=%s "
+        "AND state='waiting'")
+    # A burst is due after its quiet time, or at the latest a fixed time after its first event.
+    EVENT_DUE_SELECT = (
+        "SELECT * FROM event_deliveries WHERE state='waiting' AND (received<=%s OR first<=%s) ORDER BY first")
+    EVENT_END_UPDATE = (
+        'UPDATE event_deliveries SET state=%s,nonce=NULL,ciphertext=NULL WHERE subscription=%s AND delivery=%s '
+        "AND state='waiting'")
+    EVENT_KEPT_DELETE = "DELETE FROM event_deliveries WHERE received<%s AND state<>'waiting'"
+    EVENT_DELIVERIES_DELETE = 'DELETE FROM event_deliveries WHERE subscription=%s'
+    EVENT_DELIVERIES_ERASE_DELETE = 'DELETE FROM event_deliveries WHERE tenant=%s AND subject=%s'
+    EVENT_TRIGGERS_ERASE_DELETE = 'DELETE FROM event_subscriptions WHERE tenant=%s AND subject=%s'
     AGENT_MESSAGE_TURN_SELECT = 'SELECT * FROM agent_messages WHERE target_turn=%s OR reply_turn=%s'
     AGENT_MESSAGE_BIND_UPDATE = (
         'UPDATE agent_messages SET authority_digest=%s WHERE id=%s AND state IN '

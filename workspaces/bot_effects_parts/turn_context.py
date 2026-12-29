@@ -220,6 +220,9 @@ class TurnContextMixin:
             return refused('not-found')
         if row['ended'] is not None or operation == 'steer' and row['outcome'] is not None:
             return refused('ended')
+        if operation == 'steer' and row['subscription'] is not None:
+            # Section 5: that turn is in the member's conversation, where a note is the member's word.
+            return refused('unavailable')
         delivery = str(be.uuid5(be.UUID(grant['run']), f"job-{operation}\0{request['call']}"))
         if operation == 'stop':
             effect = lambda: store.agent_job_stop(owner['subject'], bot['bot'], job, 'stopped-by-agent')
@@ -323,7 +326,7 @@ class TurnContextMixin:
                if not read_only and (plugins := self.company_plugins_for(owner)) else {}),
             # Guest public hub search and install, only where the company allows them.
             **({'guest_hub_skills': True}
-               if turn.get('origin') != 'room' and not read_only
+               if turn.get('origin') not in ('room', 'event') and not read_only
                and hub_install_offered(self.consumer, owner) else {}),
             # ADR 0260: the agents this turn can message, in the runtime block.
             **(self._roster_context(owner, bot) if _be().may_message(turn) else {}),
@@ -341,7 +344,9 @@ class TurnContextMixin:
             **({'job_turn': True, **self._job_bounds(owner, message, waited(
                 store.turn_questions(owner['subject'], conversation, message) if questions is None else questions,
                 _be().time.time()))}
-               if turn.get('origin') == 'job' else {}),
+               if turn.get('origin') in ('job', 'event') else {}),
+            # Section 5: an outside event started it, so the broker keeps the turn from the saved notes.
+            **({'event_turn': True} if turn.get('origin') == 'event' else {}),
             # The turn context fields of the answers of a connector kind; none in the open edition.
             **self._answer_context(answers, turn, bot),
             # Every skill this turn may read, as metadata for the broker.
@@ -819,6 +824,9 @@ class TurnContextMixin:
             elif turn.get('origin') == 'job-report':
                 from ..job_reports import report_prompt
                 text = report_prompt(turn)  # ADR 0316 section 4: the jobs' own output, framed as data.
+            elif turn.get('origin') == 'event':
+                from ..event_triggers import event_prompt
+                text = event_prompt(turn)  # Section 5: the outside event, in the untrusted-content frame.
             if turn.get('attachments'):
                 # ADR 0141: the files are named, never quoted; the bot fetches them.
                 from ..chat_attachments import attachment_note

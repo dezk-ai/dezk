@@ -29,6 +29,7 @@ from .timezones import zone, zone_name
 from .synchronized import LeafLock, synchronized
 from .schedule_records import ScheduleOperation
 from .content_store_operation import stored_operation
+from .event_trigger_rows import EventTriggerRows
 
 
 def schedule_stops():
@@ -347,7 +348,7 @@ def checked_spec(spec, now, zone_id=None):
 AGENT_MESSAGE_SECONDS = 86400  # ADR 0260 section 4: a pending message expires after 24 hours.
 
 
-class ScheduleStore:
+class ScheduleStore(EventTriggerRows):
     """Schedules in the content database, opened only through `from_records`."""
 
     @classmethod
@@ -1081,6 +1082,7 @@ class ScheduleStore:
                                  (owner['tenant'], owner['subject'], _uuid(bot, 'bot')))
             self.records.execute(ScheduleOperation.AGENT_GOAL_BOT_UPDATE,
                                  (owner['tenant'], owner['subject'], _uuid(bot, 'bot')))
+            self._event_triggers_pause_agent(owner, bot)
             return self.records.execute(ScheduleOperation.EXPIRE_BOT_UPDATE, (reason, now, owner['tenant'], owner['subject'],
                                                     _uuid(bot, 'bot'))).rowcount
 
@@ -1144,6 +1146,8 @@ class ScheduleStore:
             target = (_uuid(tenant, 'tenant'), _uuid(subject, 'subject'))
             self.records.execute(ScheduleOperation.AGENT_JOB_ERASE_DELETE, target)
             self.records.execute(ScheduleOperation.AGENT_GOAL_ERASE_DELETE, target)
+            self.records.execute(ScheduleOperation.EVENT_DELIVERIES_ERASE_DELETE, target)
+            self.records.execute(ScheduleOperation.EVENT_TRIGGERS_ERASE_DELETE, target)
             self.records.execute(ScheduleOperation.ERASE_MEMBER_TURNS_DELETE, target)
             return self.records.execute(ScheduleOperation.ERASE_MEMBER_DELETE, target).rowcount
 
