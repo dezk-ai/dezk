@@ -427,16 +427,23 @@ class NetworkPolicyObservation(models.Model):
             raise ValidationError("Only an enforced observation names its revision.")
         if type(self.report) is not dict or len(canonical(self.report)) > self.MAX_REPORT_BYTES:
             raise ValidationError("Observation report is invalid.")
-        for member, label in ((self.started_by if self.started_by_id else None, "actor"),
-                              (self.ended_by if self.ended_by_id else None, "ending actor")):
-            if (member is not None and self.organization_id
-                    and (str(member.organization_id) != str(self.organization_id)
-                         or member.status != Membership.Status.ACTIVE
+        is_new = self._state.adding and (not self.pk or not type(self).objects.filter(pk=self.pk).exists())
+        for member, label, require_active_admin in (
+            (self.started_by if self.started_by_id else None, "actor", is_new),
+            (self.ended_by if self.ended_by_id else None, "ending actor", True),
+        ):
+            if member is not None and self.organization_id:
+                wrong_tenant = str(member.organization_id) != str(self.organization_id)
+                not_admin = (
+                    require_active_admin
+                    and (member.status != Membership.Status.ACTIVE
                          or not member.has_any_role({
                              Membership.Role.NETWORK_ADMIN,
                              Membership.Role.SECURITY_ADMIN,
-                         }))):
-                raise ValidationError(f"Network observation {label} must be an active tenant administrator.")
+                         }))
+                )
+                if wrong_tenant or not_admin:
+                    raise ValidationError(f"Network observation {label} must be an active tenant administrator.")
         if (self.enforced_revision_id and self.organization_id
                 and str(self.enforced_revision.organization_id) != str(self.organization_id)):
             raise ValidationError("Network observation revision crosses tenants.")
