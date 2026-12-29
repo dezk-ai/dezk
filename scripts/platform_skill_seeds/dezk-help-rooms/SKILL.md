@@ -3,7 +3,7 @@ name: dezk-help-rooms
 description: "Use rooms in Dezk: create or join a room, add people, invite agents, ask agents, choose sources, review answers, room files, room routines, share an answer. Use for any question about rooms."
 license: MIT
 metadata:
-  version: "1.10.7"
+  version: "1.10.8"
   author: Dezk
   dezk:
     edition: open
@@ -107,8 +107,9 @@ A routine that reads sources pauses for the owner's approval if the members or t
 
 ## Share an answer to a room
 
-Choose the arrow under an answer in your private chat, choose Share, choose the room, then confirm.
-The answer shows where it came from.
+Under an answer in your private chat, open ⋯ (More actions) and choose Share to a room.
+Choose the room, read the text and who will see it, then choose Share to and the room's name.
+The post is yours and shows the agent that it came from.
 
 ## Leave or delete a room
 
