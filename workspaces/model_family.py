@@ -295,8 +295,9 @@ FAMILIES = {
         'have not read in full, even one you wrote earlier in this turn.')),
     ('openai-api', 'gpt'): Presentation('gpt', 1, direct_host_tools=True, guidance=VERIFY_IN_OUTPUT,
                                         chat_completions=True),
-    ('openai-api', 'gpt-luna'): Presentation('gpt-luna', 9, reasoning_effort='none', max_rounds=100,
-        chat_completions=True,
+    # Revision 10: the Responses API, as pinned Hermes uses it. The same requests with tools gave their first output
+    # after 0.40 s, and after 0.69 s on Chat Completions.
+    ('openai-api', 'gpt-luna'): Presentation('gpt-luna', 10, reasoning_effort='none', max_rounds=100,
         # ADR 0119 candidate under evaluation (2026-10-03): up to five hinted
         # host tools are declared directly so a skill skips tool discovery.
         host_preload_count=5,

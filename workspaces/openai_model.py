@@ -262,7 +262,7 @@ class OpenAITransport(RemoteLlamaTransport):
         # The server listed the model to this turn. Later rounds send no list request: the chat request
         # itself has the key and the model checked.
         self._listed = False
-        # The tenant, member and conversation of the turn, which the broker sets from the turn's grant.
+        # The tenant and member of the turn, which the broker sets from the turn's grant.
         self.cache_scope = None
 
     def for_child(self):
