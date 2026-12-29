@@ -46,7 +46,7 @@ function replaced(before: string, after: string) {
 }
 type PastedEntry = {id: string; marker: string; file: File};
 type SubmitOptions = {hasServerAttachments?: boolean};
-type Handle = {draft: (text: string) => void; show: (text: string, spoken?: boolean) => void; clearFiles: () => void; setConversation: (id: string | null) => void; focus: () => void; submit: (text?: string, options?: SubmitOptions) => Promise<boolean>; start: (note: StartNote) => void; notice: (text: string) => void};
+type Handle = {draft: (text: string) => void; show: (text: string, spoken?: boolean) => void; clearFiles: () => void; setConversation: (id: string | null, adoptUnsaved?: boolean) => void; focus: () => void; submit: (text?: string, options?: SubmitOptions) => Promise<boolean>; start: (note: StartNote) => void; notice: (text: string) => void};
 /* Owner request 2026-10-23: a command's outcome is plain to see. A finished change
  * shows a check in the success colour, a refusal a cross in the danger colour; a neutral answer
  * stays muted. The marks are decoration; the role=status line says the same words. */
@@ -253,10 +253,9 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       setNotice({text: 'The pasted text is too long and cannot be attached right now.', tone: 'refused'});
       return;
     }
-    if (others.length) attach(others);
     const {value, selectionStart, selectionEnd} = field;
     const activePasted = getActivePastes().filter(entry => value.includes(entry.marker));
-    if (current.current.length + activePasted.length >= FILES_PER_MESSAGE) {
+    if (current.current.length + activePasted.length + others.length >= FILES_PER_MESSAGE) {
       setNotice({text: 'At most 8 files per message. Nothing was pasted.', tone: 'refused'});
       return;
     }
@@ -273,6 +272,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       setNotice({text: 'The message has no room for the pasted text marker. Nothing was pasted.', tone: 'refused'});
       return;
     }
+    if (others.length) attach(others);
     const file = new File([pastedText], pasteFilename(lines, n), {type: 'text/plain'});
     const entry: PastedEntry = {id: crypto.randomUUID(), marker, file};
     setActivePastes([...activePasted, entry]);
@@ -416,19 +416,12 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   }
   // Whether the text was sent, so a Retry that could not send comes back.
   // `typed` is the field text that the sent text came from: a // escape sends one slash less.
-  async function submit(value = draft.current, typed = value, spoken = false, overrideFiles?: File[], remember = false): Promise<boolean> {
+  async function submit(value = draft.current, typed = value, spoken = false, overrideFiles?: File[], remember = false, skipLocalFiles = false): Promise<boolean> {
     if (disabled || offline || pending.current || !value.trim()) return false;
     if (textBytes(value) > TEXT_LIMIT) { actions.error('Use at most 16 KiB of text.'); return false; }
-    const attached = overrideFiles ?? files;
-    const currentPastes = overrideFiles ? [] : getActivePastes();
-    if (!overrideFiles) {
-      const markers = findPasteMarkers(value);
-      if (markers.some(m => !currentPastes.some(entry => entry.marker === m.marker))) {
-        setNotice({text: 'The pasted text is missing. Paste it again or remove the marker.', tone: 'refused'});
-        return false;
-      }
-    }
-    const activePastes = overrideFiles ? [] : currentPastes.filter(entry => value.includes(entry.marker));
+    const noLocalFiles = skipLocalFiles || overrideFiles !== undefined;
+    const attached = skipLocalFiles ? [] : (overrideFiles ?? files);
+    const activePastes = noLocalFiles ? [] : getActivePastes().filter(entry => value.includes(entry.marker));
     const combined = activePastes.length ? [...attached, ...activePastes.map(entry => entry.file)] : attached;
     pending.current = true; setBusy(true);
     try {
@@ -438,7 +431,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       // A file attached while the message was on its way was not sent with it.
       if (sent && !overrideFiles && draft.current === typed) {
         change('');
-        setFiles(kept => kept.filter(file => !attached.includes(file)));
+        if (!skipLocalFiles) setFiles(kept => kept.filter(file => !attached.includes(file)));
         setActivePastes(getActivePastes().filter(entry => !activePastes.includes(entry) && draft.current.includes(entry.marker)));
       }
       // ADR 0178: a message typed while viewing the past went to now; the page returns to live.
@@ -561,7 +554,22 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
   }
   // Attached files belong to the draft, so an emptied draft does not carry them to the next conversation.
   // Pasted text entries are keyed by conversation, so switching conversations leaves them intact.
-  useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) { setFiles([]); setActivePastes([]); }}, show: (value, spoken = false) => { setNotice(null); dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => { setFiles([]); }, setConversation: id => { activeConversation.current = id || '__default__'; recall.current = null; }, focus: () => { if (!voiceMode()) input.current?.focus(); }, submit: (value, options) => {if (value !== undefined) change(value); return submit(value, value, false, options?.hasServerAttachments ? [] : undefined);},
+  useImperativeHandle(ref, () => ({draft: value => {dictated.current = false; change(value); if (!value) { setFiles([]); setActivePastes([]); }}, show: (value, spoken = false) => { setNotice(null); dictated.current = spoken && !!value; change(value, true); setShown(count => count + 1); }, clearFiles: () => { setFiles([]); },
+    setConversation: (id, adoptUnsaved = false) => {
+      const next = id || '__default__';
+      if (adoptUnsaved && activeConversation.current === '__default__' && next !== '__default__') {
+        const unsaved = pastedByConversation.current.get('__default__');
+        if (unsaved?.length) {
+          const existing = pastedByConversation.current.get(next) ?? [];
+          pastedByConversation.current.set(next, [...existing, ...unsaved]);
+          pastedByConversation.current.delete('__default__');
+        }
+      }
+      activeConversation.current = next;
+      recall.current = null;
+    },
+    focus: () => { if (!voiceMode()) input.current?.focus(); },
+    submit: (value, options) => {if (value !== undefined) change(value); return submit(value, value, false, undefined, false, !!options?.hasServerAttachments);},
     start: setStartNote, notice: (text: string) => setNotice({text, tone: 'info'})}));
   const canSend = !disabled && !busy && !offline && !!text.trim();
   const currentModelName = modelPicker?.current ? (modelPicker.current_label || modelLabel(modelPicker, modelPicker.current)) : '';
@@ -688,8 +696,10 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
               if ((e.key === 'Backspace' || e.key === 'Delete') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
                 const field = e.currentTarget, caret = field.selectionStart;
                 if (caret === field.selectionEnd) {
-                  const hit = findPasteMarkers(field.value).find(m =>
-                    e.key === 'Backspace' ? caret > m.start && caret <= m.end : caret >= m.start && caret < m.end);
+                  const livePastes = getActivePastes();
+                  const hit = livePastes.length ? findPasteMarkers(field.value).find(m =>
+                    livePastes.some(entry => entry.marker === m.marker)
+                    && (e.key === 'Backspace' ? caret > m.start && caret <= m.end : caret >= m.start && caret < m.end)) : undefined;
                   if (hit) {
                     e.preventDefault();
                     field.setSelectionRange(hit.start, hit.end);
@@ -813,7 +823,7 @@ export function mountComposer(container: HTMLElement, actions: Actions) {
     getDraft() {return host.querySelector('textarea')?.value ?? '';},
     hasDraft() {return !!host.querySelector('textarea')?.value.trim();},
     clearFiles() {ref.current?.clearFiles();},
-    setConversation(id: string | null) {ref.current?.setConversation(id);},
+    setConversation(id: string | null, adoptUnsaved = false) {ref.current?.setConversation(id, adoptUnsaved);},
     focus() {ref.current?.focus();},
     submit(text?: string, options?: SubmitOptions): Promise<boolean> {return ref.current?.submit(text, options) ?? Promise.resolve(false);},
     showStart(note: StartNote) {ref.current?.start(note);},

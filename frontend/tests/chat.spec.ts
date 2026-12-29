@@ -1506,12 +1506,25 @@ test('pasting a screenshot attaches it under its own name, pasted text still pas
   await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(2);
   expect(await page.evaluate(() => (window as any).sent[1])).toEqual(['[pasted 3 lines]\n[pasted 3 lines #2]', ['pasted-3-lines.txt', 'pasted-3-lines-2.txt']]);
   expect(await page.evaluate(() => Promise.all((window as any).files.map((f: File) => f.text())))).toEqual([long, long2]);
-  // Orphan marker refuses submit with an inline error.
-  await input.fill('[pasted 3 lines]');
+  // Literal marker-shaped text with no live paste entry deletes normally and submits normally.
+  await input.fill('[pasted 5 lines]');
+  await page.keyboard.press('Backspace');
+  await expect(input).toHaveValue('[pasted 5 lines');
+  await input.pressSequentially(']');
+  await expect(input).toHaveValue('[pasted 5 lines]');
   await page.keyboard.press('Enter');
-  await expect(page.locator('#chat-command-status')).toHaveText('The pasted text is missing. Paste it again or remove the marker.');
-  expect(await page.evaluate(() => (window as any).sent.length)).toBe(2);
-  await input.fill('');
+  await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(3);
+  expect(await page.evaluate(() => (window as any).sent[2])).toEqual(['[pasted 5 lines]', []]);
+  await expect(page.locator('#chat-command-status')).toHaveText('');
+  // Retrying a turn with server attachments skips local files and clears the composer text.
+  await page.locator('#chat-attach').setInputFiles([{name: 'keep.txt', mimeType: 'text/plain', buffer: Buffer.from('k')}]);
+  await expect(page.locator('.composer-attachments .chip')).toHaveCount(1);
+  await page.evaluate(() => (window as any).composer.submit('retry [pasted 3 lines]', {hasServerAttachments: true}));
+  await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(4);
+  expect(await page.evaluate(() => (window as any).sent[3])).toEqual(['retry [pasted 3 lines]', []]);
+  await expect(input).toHaveValue('');
+  await expect(page.locator('.composer-attachments .chip')).toHaveCount(1);
+  await page.evaluate(() => (window as any).composer.clearFiles());
   // Switching conversations and back keeps each conversation's backing paste contents.
   await page.evaluate(() => (window as any).composer.setConversation('conv-a'));
   await pasteText(long);
@@ -1524,7 +1537,7 @@ test('pasting a screenshot attaches it under its own name, pasted text still pas
   });
   await pasteText(long2);
   await page.keyboard.press('Enter');
-  await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(3);
+  await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(5);
   expect(await page.evaluate(() => (window as any).files[0].text())).toBe(long2);
   await page.evaluate(() => {
     const c = (window as any).composer;
@@ -1534,9 +1547,54 @@ test('pasting a screenshot attaches it under its own name, pasted text still pas
   });
   await input.focus();
   await page.keyboard.press('Enter');
-  await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(4);
+  await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(6);
   expect(await page.evaluate(() => (window as any).files[0].text())).toBe(long);
-  // Without room for another file the text is refused, not cut.
+  // Switching to a new unsaved chat (null) keeps the previous conversation's paste separate and moves unsaved entries when saved.
+  await page.evaluate(() => {
+    const c = (window as any).composer;
+    c.clearFiles();
+    c.setConversation('conv-a');
+    c.showDraft('');
+  });
+  await pasteText(long);
+  await expect(input).toHaveValue('[pasted 3 lines]');
+  await page.evaluate(() => {
+    const c = (window as any).composer;
+    c.setConversation(null);
+    c.showDraft('');
+  });
+  await pasteText(long2);
+  await expect(input).toHaveValue('[pasted 3 lines]');
+  await page.evaluate(() => {
+    const c = (window as any).composer;
+    c.setConversation('conv-new', true);
+    c.showDraft('[pasted 3 lines]');
+  });
+  await input.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(7);
+  expect(await page.evaluate(() => (window as any).files[0].text())).toBe(long2);
+  await page.evaluate(() => {
+    const c = (window as any).composer;
+    c.clearFiles();
+    c.setConversation('conv-a');
+    c.showDraft('[pasted 3 lines]');
+  });
+  await input.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).sent.length)).toBe(8);
+  expect(await page.evaluate(() => (window as any).files[0].text())).toBe(long);
+  // Without room for another file (including extra clipboard files), nothing is attached or pasted.
+  await page.locator('#chat-attach').setInputFiles([1, 2, 3, 4, 5, 6, 7].map(n => ({name: `${n}.txt`, mimeType: 'text/plain', buffer: Buffer.from('x')})));
+  await page.evaluate(value => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'extra.png', {type: 'image/png'}));
+    data.setData('text/plain', value);
+    document.querySelector('#chat-text')!.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
+  }, long);
+  await expect(page.locator('#chat-command-status')).toHaveText('At most 8 files per message. Nothing was pasted.');
+  await expect(page.locator('.composer-attachments .chip')).toHaveCount(7);
+  await expect(input).toHaveValue('');
   await page.locator('#chat-attach').setInputFiles([1, 2, 3, 4, 5, 6, 7, 8].map(n => ({name: `${n}.txt`, mimeType: 'text/plain', buffer: Buffer.from('x')})));
   await pasteText(long);
   await expect(page.locator('#chat-command-status')).toHaveText('At most 8 files per message. Nothing was pasted.');

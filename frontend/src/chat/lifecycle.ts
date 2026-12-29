@@ -53,7 +53,7 @@ function signedOut(ctx: ChatContext): void {
   failure('Your sign-in has ended. Reload this page and sign in again.');
 }
 
-async function openConversation(ctx: ChatContext, id: string): Promise<void> {
+async function openConversation(ctx: ChatContext, id: string, adoptUnsaved = false): Promise<void> {
   const {page, state, storage, composer, computerStart} = ctx;
   const attempt = state.dispatch({type: 'CONVERSATION_OPEN_START'}).epoch;
   state.stream?.abort();
@@ -65,7 +65,7 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
   const cached = ctx.cache.getConversation(id);
   state.conversation = id;
   const draft = storage.draft(id);
-  composer.setConversation(id);
+  composer.setConversation(id, adoptUnsaved);
   composer.showDraft(draft?.text || '', draft?.spoken);
   computerStart.reset();
   ctx.ops.showTitle();
@@ -178,6 +178,7 @@ async function openConversation(ctx: ChatContext, id: string): Promise<void> {
     // Nothing is open: a later check for "something else opened" must not
     // mistake this unread conversation for one.
     state.conversation = null;
+    composer.setConversation(null);
     state.dispatch({type: 'CONVERSATION_OPEN_FAILED'});
     state.pages = null;
     state.lastTurns = [];
@@ -224,6 +225,7 @@ async function resetBotContext(ctx: ChatContext, botId: string): Promise<void> {
   composer.setAvailability({canCreate: false, disabled: true});
   page.clearFailure();
   state.dispatch({type: 'STARTUP_SUPERSEDE'});
+  composer.setConversation(null);
   try {
     state.pending = null;
     // A reset names the conversation it replaces so its attached skills carry
@@ -236,12 +238,13 @@ async function resetBotContext(ctx: ChatContext, botId: string): Promise<void> {
     const body = {...(botId ? {bot: botId} : {}), ...(previous && uuid(previous) ? {previous} : {})};
     const created = await ctx.transport.request<string>('create', body);
     if (botId && uuid(created)) ctx.cache.setBotConversation(botId, created);
-    await openConversation(ctx, created);
+    await openConversation(ctx, created, true);
     if (!document.querySelector('#agent-settings:not([hidden])')) composer.focus();
     const openedBot = currentBotId(state.machine);
     if (openedBot) storage.remember('preview.' + openedBot, '');
     ctx.ops.renderRail();
   } catch (exc) {
+    composer.setConversation(state.conversation);
     failure((exc as Error).message);
     composer.setAvailability({disabled: !isBotAvailable(state.machine)});
   } finally {
