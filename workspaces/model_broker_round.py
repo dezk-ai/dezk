@@ -6,6 +6,7 @@ through ``workspaces.model_broker`` so test patches on that module take effect.
 """
 import importlib
 import math
+import re
 import sys
 
 STREAM_IDLE_TIMEOUT_SECONDS = 180
@@ -582,11 +583,28 @@ class _RespondV2Round:
         # unanswered (dev, 2026-11-06), so the block now says so at its end.
         runtime = '\n\n'.join(part for part in (
             self.host_clock, budget, self.window_note, notice, mb.RUNTIME_NOT_A_REQUEST) if part)
+        if self._runtime_already_said(runtime):
+            return
         runtime_message = {'role': 'user', 'content': '<platform_runtime>\n' + runtime + '\n</platform_runtime>'}
         if self.keep_runtime and len(self.raw_context['messages']) == self.built:
             # No correction was appended, so the next round can send this block where it is now.
             broker._kept_runtime[1].append((len(self.turn_messages), mb.deepcopy(runtime_message)))
         self.raw_context['messages'].append(runtime_message)
+
+    def _runtime_already_said(self, runtime):
+        """Whether the newest block kept above says the same as this round's block would.
+
+        The same block again after each step made GPT-6 Luna take more steps for the same task. A notice that no
+        longer applies, or a clock in another ten minutes, makes a new block."""
+        kept = self.broker._kept_runtime[1] if self.keep_runtime else []
+        if not kept or len(self.raw_context['messages']) != self.built:
+            return False
+
+        def said(text):
+            # Only the first round has the note on the host's own reads, and it stays true.
+            text = text.replace(_mb().HOST_PRELOAD_NOTICE + '\n\n', '').strip()
+            return re.sub(r'\A(Current date and time: .*?\d\d:\d).*', r'\1', text) if self.host_clock else text
+        return said(runtime) == said(kept[-1][1]['content'].removeprefix('<platform_runtime>').removesuffix('</platform_runtime>'))
 
     def _probe_context_with_images(self, raw_context):
         mb, broker = _mb(), self.broker

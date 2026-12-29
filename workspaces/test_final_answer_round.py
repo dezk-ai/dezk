@@ -1,6 +1,7 @@
 """The final admitted round can answer from reads but cannot execute more work."""
 from copy import deepcopy
 import json
+from types import SimpleNamespace
 from unittest import TestCase
 from uuid import uuid4
 
@@ -61,8 +62,16 @@ class FinalAnswerRoundTests(ModelBrokerV2Fixture):
         self.assertIn('reached its round limit', json.dumps(contexts[-1]['messages'][-1]))
         self.assertNotIn('model round 3 of', contexts[2]['instructions'])
         # The count of rounds and seconds comes only after half of the rounds, because it made a model take more steps.
-        self.assertEqual(contexts[2]['messages'][-1], {
+        self.assertEqual(contexts[0]['messages'][-1], {
             'role': 'user', 'content': f'<platform_runtime>\n{RUNTIME_NOT_A_REQUEST}\n</platform_runtime>'})
+        # The same block again after each step made a model take more steps, so it comes only with something new.
+        self.assertEqual([context['messages'][-1]['role'] for context in contexts[1:3]], ['tool', 'tool'])
+        from .model_broker_round import _RespondV2Round
+        clock, body = '\n\nCurrent date and time: Monday, December 28, 2026 18:{} in UTC.', '\n\nStop soon.\n\n' + RUNTIME_NOT_A_REQUEST
+        kept = SimpleNamespace(_kept_runtime=('turn', [(1, {'content': f'<platform_runtime>\n{clock.format(20)}{body}\n</platform_runtime>'})]))
+        for minute, text, same in ((29, body, True), (30, body, False), (21, '\n\n' + RUNTIME_NOT_A_REQUEST, False)):
+            fake = SimpleNamespace(broker=kept, keep_runtime=True, raw_context={'messages': []}, built=0, host_clock=clock)
+            self.assertIs(_RespondV2Round._runtime_already_said(fake, clock.format(minute) + text), same)
         late = DEFAULT_ROUNDS // 2 + 1
         self.assertTrue(contexts[late - 1]['messages'][-1]['content'].startswith(
             f'<platform_runtime>\nModel round {late} of {DEFAULT_ROUNDS}. Turn time: 0s elapsed of 120s (120s remaining).\n\n'
@@ -72,9 +81,10 @@ class FinalAnswerRoundTests(ModelBrokerV2Fixture):
         # it. Replacing the block made every round of a live run read 13,800 tokens again.
         for earlier, later in zip(contexts, contexts[1:], strict=False):
             self.assertEqual(later['messages'][:len(earlier['messages'])], earlier['messages'])
-        blocks = [message['content'] for message in contexts[2]['messages'] if '<platform_runtime>' in message.get('content', '')]
-        self.assertEqual((len(blocks), blocks[-1]), (3, contexts[2]['messages'][-1]['content']))
-        self.assertIn('Blocks of earlier rounds of this turn may stay above it', contexts[2]['instructions'])
+        blocks = [message['content'] for message in contexts[late - 1]['messages']
+                  if '<platform_runtime>' in message.get('content', '')]
+        self.assertEqual(blocks[::len(blocks) - 1], [contexts[0]['messages'][-1]['content'], contexts[late - 1]['messages'][-1]['content']])
+        self.assertIn('only the newest one is current', contexts[2]['instructions'])
         # The kept blocks count against the message window, so a long turn stays within the transport's
         # message count (128 then, 256 since an internal issue); a 42-round live turn failed with "Invalid v2 remote model
         # message count".

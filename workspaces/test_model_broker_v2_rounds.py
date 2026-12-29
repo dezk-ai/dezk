@@ -182,10 +182,13 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
             contexts = [call[0]['context'] for call in transport.calls]
             self.assertEqual(len({context['instructions'] for context in contexts}), 1)
             self.assertIn('# Finish the requested action', json.dumps(contexts[1]['messages'][-2]))
-            for context in contexts:
+            for number, context in enumerate(contexts):
                 self.assertNotIn('earlier messages of this conversation are not shown', context['instructions'])
-                self.assertIn('earlier messages of this conversation are not shown',
-                              context['messages'][-1]['content'])
+                # The third round has nothing new to say, so a profile that keeps the earlier blocks sends no new one.
+                self.assertIn('earlier messages of this conversation are not shown', '\n'.join(
+                    message['content'] for message in context['messages']
+                    if message.get('content', '').startswith('<platform_runtime>')))
+                self.assertEqual(context['messages'][-1]['role'], 'tool' if number == 2 and not preserves_thinking else 'user')
 
     async def test_anthropic_non_stream_status_is_retained_without_provider_content(self):
         class RefusedTransport(BatchTransport):
