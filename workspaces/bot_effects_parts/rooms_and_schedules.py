@@ -48,8 +48,13 @@ class RoomsAndSchedulesMixin:
         turned the capture on for this agent, the agent has its memory tool, and no room reads the agent's own note:
         such a room would show what the member said in a private chat."""
         be = _be()
-        if (origin is not None or bot.get('kind') or (bot['tools'] is not None and 'memory' not in bot['tools'])
-                or not store.memory_capture(owner['subject'], bot['bot'])):
+        if origin is not None or bot.get('kind') or (bot['tools'] is not None and 'memory' not in bot['tools']):
+            return False
+        try:
+            enabled = store.memory_capture(owner['subject'], bot['bot'])
+        except be.ProviderDenied:
+            return False
+        if not enabled:
             return False
         rooms = getattr(self.content, 'rooms', None)
         return rooms is None or not any(
