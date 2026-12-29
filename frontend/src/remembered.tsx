@@ -8,16 +8,16 @@ export type RememberedActions = {undoRemembered: (conversation: string, message:
 export function Remembered({facts = [], undo, disabled}: {facts?: string[]; undo: () => Promise<Undone>; disabled: boolean}) {
   const [state, setState] = useState<'' | 'busy' | 'undone' | 'failed'>(''), [changed, setChanged] = useState(0);
   // The next read of the conversation has no facts, and the member still sees what the Undo did.
-  if (state === 'undone') return <p className="muted chat-remembered" role="status">{!changed ? "Removed from this agent's memory."
-    : "Removed, except entries that the agent changed or removed itself since then."}</p>;
+  if (state === 'undone') return <p className="muted chat-remembered" role="status">{!changed ? "Removed from memory."
+    : "Removed, except entries the agent changed since then."}</p>;
   if (!facts.length) return null;
-  return <section className="chat-remembered" aria-label="Saved to this agent's memory">
-    <p className="muted"><span aria-hidden="true">✎ </span>Saved to this agent's memory from your messages</p>
+  return <section className="chat-remembered" aria-label="Saved to memory">
+    <p className="muted">Saved to memory</p>
     <ul>{facts.map(fact => <li key={fact}>{fact}</li>)}</ul>
     <button type="button" className="secondary small-button" disabled={disabled || state === 'busy'} onClick={() => {
       setState('busy');
       undo().then(result => {setChanged(result?.changed || 0); setState('undone');}, () => setState('failed'));
     }}>{state === 'busy' ? 'Removing…' : 'Undo'}</button>
-    {state === 'failed' && <span className="small" role="alert">The undo could not be confirmed. Try again.</span>}
+    {state === 'failed' && <span className="small" role="alert">Undo failed. Try again.</span>}
   </section>;
 }

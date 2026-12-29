@@ -795,6 +795,7 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
         """ADR 0317: a due batch gets one host-only call after the answer. The call reads only the member's
         words, a fact counts only with the member's exact words, and no failure changes the completed turn."""
         from .memory_capture import CAPTURE
+        from .model_ledger import STEERING_CONTINUATION
         batch = {'known': ['Kept by hand.'], 'messages': [
             {'date': '2027-01-15', 'text': 'The launch moved to  October 14.'},
             {'date': '2027-01-16', 'text': 'Please call me Kris.'}]}
@@ -816,6 +817,7 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
                 ('a refused call', True, batch, None, [True], []),
                 ('an unknown fault', True, batch, None, [True], []),
                 ('a routed turn', True, batch, None, [], []),
+                ('steering', True, batch, None, [], []),
                 ('little time', True, batch, None, [False], [])):
             with self.subTest(name=name):
                 self.setUp()
@@ -827,7 +829,23 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
                     del self.memory_capture
                 transport = BatchTransport([answer] + ([second] if second is not None else []))
                 broker = self.broker(transport)
+                events = []
                 broker.note_session = notes = CaptureNotes(given)
+                base_finish, base_take = broker.finish_content, notes.memory_take
+
+                def finish_content(grant, outcome, base_finish=base_finish, events=events, name=name, **flags):
+                    events.append('finish')
+                    if name == 'steering':
+                        exc = ProviderDenied('Pending steering note.')
+                        exc.diagnostic = {'code': STEERING_CONTINUATION}
+                        raise exc
+                    return base_finish(grant, outcome, **flags)
+
+                def memory_take(grant, *, ready, base_take=base_take, events=events):
+                    events.append('take')
+                    return base_take(grant, ready=ready)
+
+                broker.finish_content, notes.memory_take = finish_content, memory_take
                 if name == 'little time':
                     self.grant['run_deadline'] = 1030
                 if name in ('a refused call', 'an unknown fault'):
@@ -841,8 +859,11 @@ class CompactionBrokerTests(ModelBrokerV2Fixture):
                         check_payload=lambda *args: None, round_state=lambda context: 'known',
                         check_call=lambda state: None, check_unstated=lambda: None, reservation_fields=dict)
                 terminal = await broker.respond_v2('trusted', self.request(), deliver=self.deliver)
-                self.assertEqual((terminal['outcome'], self.content_outcomes), ('completed', ['completed']))
+                expected = ('continuation_required', []) if name == 'steering' else ('completed', ['completed'])
+                self.assertEqual((terminal['outcome'], self.content_outcomes), expected)
                 self.assertEqual((notes.taken, notes.saved), (taken, saved))
+                if taken:
+                    self.assertEqual(events[:2], ['finish', 'take'])
                 self.assertEqual(len(transport.calls), 1 if second is None else 2)
                 # The call has the turn's own policy decision and credential, as each other call of the turn.
                 self.assertEqual(len({call[1]['request'] for call in self.policy_calls}), len(transport.calls))

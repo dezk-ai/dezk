@@ -365,9 +365,16 @@ class NotesAndFilesMixin:
             if (self._capture_pending(cipher, subject, bot) is not None) is not on:
                 self._capture_put(cipher, subject, bot, on, [], _conv().time.time())
 
+    def delete_memory_capture(self, subject, bot):
+        """Remove the member's memory-capture choice and waiting names for a deleted agent; needs no key."""
+        identifier(subject)
+        with self.transaction():
+            self.records.execute(Op.NOTE_DELETE, (subject, 'bot', self._capture_bot(bot)))
+
     def take_memory_batch(self, subject, bot, conversation, message, *, ready):
-        """Add this turn's message to the waiting ones, and take the batch when it is due and the caller is ``ready``.
-        A taken batch is gone, so a failed call is never repeated. Returns ``[[conversation, message, time]]``."""
+        """Add this turn's message to the waiting ones, and take this conversation's batch when it is due and the
+        caller is ``ready``. Other conversations' waiting messages stay queued. A taken batch is gone, so a failed
+        call is never repeated. Returns ``[[conversation, message, time]]``."""
         from ..memory_capture import BATCH_MESSAGES, BATCH_SECONDS, PENDING_MESSAGES
         identifier(conversation), identifier(message)
         cipher, moment = self._note_cipher(subject, 'note-write'), int(_conv().time.time())
@@ -377,9 +384,15 @@ class NotesAndFilesMixin:
                 return []
             if message not in [item[1] for item in pending]:
                 pending = [*pending, [conversation, message, moment]][-PENDING_MESSAGES:]
-            due = ready and (len(pending) >= BATCH_MESSAGES or moment - pending[0][2] >= BATCH_SECONDS)
-            taken = pending[:BATCH_MESSAGES] if due else []
-            self._capture_put(cipher, subject, bot, True, pending[len(taken):], moment)
+            here = [item for item in pending if item[0] == conversation]
+            due = ready and here and (len(here) >= BATCH_MESSAGES or moment - here[0][2] >= BATCH_SECONDS)
+            taken = here[:BATCH_MESSAGES] if due else []
+            if taken:
+                taken_ids = {item[1] for item in taken}
+                remaining = [item for item in pending if item[1] not in taken_ids]
+            else:
+                remaining = pending
+            self._capture_put(cipher, subject, bot, True, remaining, moment)
         return taken
 
     def remembered(self, cipher, subject, conversation, message):

@@ -485,13 +485,12 @@ class TurnEffectsMixin:
                             and item is None)
                 return (tenant == owner['tenant'] and subject == owner['subject'] and target == subject
                         and operation == ('note-read' if action == 'agent.note.read' else 'note-write'))
-            # ADR 0317: a batch reads the member's own messages in each conversation that the host kept in the
-            # batch; the request names none. A save adds to the member's note and marks this turn.
+            # ADR 0317: a batch reads the member's own messages in this conversation only. A save adds to the
+            # member's note and marks this turn.
             if action in ('agent.memory.take', 'agent.memory.save'):
                 return (tenant == owner['tenant'] and subject == owner['subject']
                         and ((item is None and target == subject and operation in ('note-read', 'note-write'))
-                             or (item is None and operation == 'history'
-                                 and (target == conversation or action == 'agent.memory.take'))
+                             or (item is None and operation == 'history' and target == conversation)
                              or (action == 'agent.memory.save' and operation == 'append'
                                  and (target, item) == (conversation, message))))
             # ADR 0290: the run stores a summary for its own conversation only.
@@ -911,8 +910,9 @@ class TurnEffectsMixin:
             tool=be.tool_name(request.get('record')) if action == 'agent.append' else None,
             finished=action == 'finish')
         # The owner (2026-11-17): a step shows as it happens, so a recorded step moves the open page too.
-        if action in ('append', 'agent.append', 'agent.answer', 'finish', 'citations', 'source', 'plugins',
-                      'plugin_loads'):
+        if (action in ('append', 'agent.append', 'agent.answer', 'finish', 'citations', 'source', 'plugins',
+                       'plugin_loads')
+                or (action == 'agent.memory.save' and isinstance(result, dict) and result.get('saved'))):
             self.content.changed(owner, conversation)
         if action == 'finish':
             # A room turn is submitted with origin 'room' and a schedule run with 'schedule'

@@ -1847,8 +1847,6 @@ class _RespondV2Round:
             broker._assistant_host_check(self.grant, self.answered + ''.join(self.round_text))
         if recorded == 'completed' and self.clarification is None:
             await broker._compact_after_answer(self.channel, self.grant, canceled=self.canceled)
-        if recorded == 'completed':
-            await broker._capture_memory(self.channel, self.grant, canceled=self.canceled)
         try:
             self._finish_content(recorded)
         except mb.ProviderDenied as exc:
@@ -1859,6 +1857,8 @@ class _RespondV2Round:
                 self.terminal_diagnostic = mb.STEERING_CONTINUATION
             else:
                 raise
+        if recorded == 'completed':
+            await broker._capture_memory(self.channel, self.grant, canceled=self.canceled)
         return mb.build_terminal_event(self.request['request'], self.round_number, recorded, self.usage)
 
     def handle_not_attempted(self, exc):

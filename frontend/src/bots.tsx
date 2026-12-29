@@ -528,14 +528,10 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
     </section>}
     {remembers && <section className="bot-edit-section bot-switch-field bot-memory-field" aria-labelledby={'bot-memory-' + bot.id}>
       <h4 id={'bot-memory-' + bot.id}>Memory</h4>
-      <label className="check"><input type="checkbox" aria-describedby={'bot-memory-about-' + bot.id} checked={draftMemory} disabled={busy || memory === null}
-        onChange={event => {const on = event.currentTarget.checked; edit(() => setDraftMemory(on));}}/> Save lasting facts from what I write</label>
-      {memoryUnread && <p className="small" role="alert">This choice could not be read. Close and open this agent to try again.</p>}
-      <details className="small"><summary className="muted" id={'bot-memory-about-' + bot.id}>Preferences, decisions, names and dates; you can undo each save.</summary>
-        <p className="muted small">After some answers, the agent's model reads your latest messages to this agent and saves lasting facts to the agent's notes.
-          It reads only your own messages, not answers, files or web pages. You see each saved fact under the answer, with Undo.
-          It uses about one short model call for each 8 messages.
-          Nothing is saved while the notes are full, or while a room can read this agent's notes.</p></details>
+      <label className="check" title="Reads your messages every 4 turns and saves lasting facts to this agent's notes. Off while notes are shared with a room.">
+        <input type="checkbox" checked={draftMemory} disabled={busy || memory === null}
+          onChange={event => {const on = event.currentTarget.checked; edit(() => setDraftMemory(on));}}/> Save lasting facts from my messages</label>
+      {memoryUnread && <p className="small" role="alert">Could not read this setting. Reopen the agent to try again.</p>}
     </section>}
     {editable && <section className="bot-edit-section" aria-labelledby={'bot-sharing-' + bot.id}>
       <h4 id={'bot-sharing-' + bot.id}>Sharing</h4>

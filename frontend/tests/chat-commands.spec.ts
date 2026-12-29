@@ -708,12 +708,12 @@ test('a turn that edited notes entries or the profile says so plainly', async ({
     return action === 'history_page' ? {json: {turns: undone.length > 1 ? turns : shown, next_before: null}} : undefined;
   }});
   const turn = page.locator('article.chat-turn').last();
-  const saved = turn.getByRole('region', {name: "Saved to this agent's memory"});
+  const saved = turn.getByRole('region', {name: 'Saved to memory'});
   await expect(saved.getByRole('listitem')).toHaveText(['The launch is on October 14.', 'Is called Kris.']);
   await saved.getByRole('button', {name: 'Undo'}).click();
-  await expect(saved.getByRole('alert')).toHaveText('The undo could not be confirmed. Try again.');
+  await expect(saved.getByRole('alert')).toHaveText('Undo failed. Try again.');
   await saved.getByRole('button', {name: 'Undo'}).click();
-  await expect(turn.locator('.chat-remembered')).toHaveText("Removed from this agent's memory.");
+  await expect(turn.locator('.chat-remembered')).toHaveText('Removed from memory.');
   await expect(saved).toHaveCount(0);
   expect(undone).toEqual(Array(2).fill({conversation, message: (turns.at(-1) as {message: string}).message}));
   await expect(turn.locator('.chat-notes-saved')).toHaveText(['✎ Updated your profile. Type /memory to see it.',

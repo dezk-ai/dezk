@@ -33,7 +33,7 @@ So a text that reaches a note from a web page, a tool result or a connector can 
 
 ### 1. The member turns it on for one agent
 
-Edit agent has the choice "Save lasting facts from what I write".
+Edit agent has the choice "Save lasting facts from my messages", with a short tooltip explaining it.
 It is off by default.
 The choice belongs to the member who uses the agent, because the notes are that member's.
 So a person who gets a shared agent makes their own choice, and the owner of the agent cannot make it for them.
@@ -54,23 +54,25 @@ The host cannot always see that, so the member's view and the undo of section 5 
 ### 3. One call for a batch, after an answer
 
 A call after each turn costs too much, and most messages hold no lasting fact.
-So the host keeps the names of the waiting messages, over all conversations of the member with that agent.
-A batch is due when 8 messages wait, or when the oldest one waited 12 hours.
-The next turn that the member starts then makes one call, after its answer and before its finish.
-An agent makes at most one call for each 8 messages, and at most two more in a day.
+So the host keeps the names of the waiting messages per conversation, up to 32 total across the member's conversations with that agent.
+A batch is due when 4 messages wait in the current conversation, or when the oldest one in that conversation waited 12 hours.
+The next turn that the member starts in that conversation then makes one call, after its finish is recorded as `completed`.
+If a steering note turns that finish into `continuation_required`, the call is skipped.
+An agent makes at most one call for each 4 messages in a conversation, and at most two more in a day per active conversation.
+Other conversations' waiting messages stay queued.
 With the setting off there is no call.
 
 ADR 0290 (amendment of 2026-11-18) refused a run that no member message admits.
 So the call is not a run of its own: it uses the grant, the model, the policy decision, the spend limits and the audit reservation of the turn that makes it, as the summary call does.
-Its input is at most 8 messages of 2,000 characters and the note, and its output is at most 1,024 tokens.
+Its input is at most 4 messages of 2,000 characters and the note, and its output is at most 1,024 tokens.
 It has no tools.
 It ends after 45 seconds, and a turn with less than one minute left makes no call.
 
 A batch is taken once.
 A refused, failed or unclear call saves nothing and is not repeated, and the turn stays completed.
-The turn shows as working for the time of the call.
+When `agent.memory.save` writes facts, the content service emits a conversation change notice so open pages refresh to show the saved facts.
 
-An edition whose model route is decided for the content of one turn makes no call, because a batch has messages of other conversations.
+An edition whose model route is decided for the content of one turn makes no call.
 
 ### 4. The facts go to the agent's own note
 
@@ -88,6 +90,7 @@ The turn that saved facts lists them under its answer, with one Undo.
 Undo removes exactly these entries.
 Undo leaves an entry that the agent changed or removed itself since then as it is, and the page says so.
 The model has no action for the undo.
+Member `/memory` and `/remember` reading host notes is handled in a companion PR on `main`.
 
 ### 6. Storage, deletion and replay
 
@@ -96,6 +99,8 @@ It is a `bot` note of a fixed identifier that names no agent, as the dates of a 
 It holds no message text.
 A message that was deleted or expired while it waited is not read.
 The list under the answer is a content row of kind `remembered` of its turn, so it expires with that turn.
+Deletion of the agent removes the owner's choice and waiting-names record without needing the member's key.
+On a shared agent, other recipients' choice and waiting-names records remain unused because the deleted agent takes no turns, and are deleted with their workspace notes.
 Deletion of the member's notes deletes the choice, the waiting names and the entries.
 Deletion or expiry of a conversation does not delete an entry that came from it, as for an entry of the `memory` tool.
 
@@ -106,7 +111,7 @@ It changes no request of the turn, so a replayed round builds the same request.
 
 - An agent remembers preferences, corrections, decisions, names, dates and commitments that the agent itself did not save.
 - A saved fact can be wrong, because a model writes it. The member sees it and can undo it.
-- Each agent with the setting on costs up to one short call for each 8 messages, on the agent's model.
+- Each agent with the setting on costs up to one short call for each 4 messages in a conversation, on the agent's model.
 - A failed call loses its batch.
 
 ## Alternatives

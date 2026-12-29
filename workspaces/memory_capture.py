@@ -7,9 +7,9 @@ accepts. The content service then adds each fact under the rules of the ``memory
 import json
 import re
 
-# A batch is due at this many waiting messages, or when the oldest one waited this long. So an agent makes at most
-# one call for each 8 messages, and at most two more in a day.
-BATCH_MESSAGES = 8
+# A batch is due at this many waiting messages in a conversation, or when the oldest one waited this long. So an
+# agent makes at most one call for each 4 messages, and at most two more in a day.
+BATCH_MESSAGES = 4
 BATCH_SECONDS = 12 * 3600
 PENDING_MESSAGES = 32
 # A longer message is most likely pasted text, so it is left out.

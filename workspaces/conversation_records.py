@@ -612,6 +612,9 @@ class ConversationOperation(Enum):
         '%(p0)s,%(p1)s,%(p2)s,%(p3)s,%(p4)s,%(p5)s) ON CONFLICT (tenant,subject,scope,bot) DO UPDATE SET '
         'nonce=excluded.nonce,ciphertext=excluded.ciphertext,updated=excluded.updated')
     NOTE_DELETE_ALL = 'DELETE FROM workspace_notes WHERE tenant=%(tenant)s AND subject=%(p0)s'
+    NOTE_DELETE = (
+        'DELETE FROM workspace_notes WHERE tenant=%(tenant)s AND subject=%(p0)s AND '
+        'scope=%(p1)s AND bot=%(p2)s')
     NOTE_IMPORT_SELECT = (
         'SELECT imported FROM workspace_note_imports WHERE tenant=%(tenant)s AND subject=%(p0)s')
     NOTE_IMPORT_INSERT = (
