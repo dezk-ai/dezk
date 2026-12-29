@@ -452,18 +452,20 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
             return self.agent_round(grant, start)
 
         call_id, again = str(uuid4()), str(uuid4())
-        transport = BatchTransport([completed(tool_event(call_id)), completed(tool_event(again, arguments={'command': 'ls'})),
-                                    completed(text_event('done'))])
+        transport = BatchTransport([
+            completed(tool_event(call_id)),
+            completed(tool_event(again, arguments={'command': 'ls'}), input_tokens=9),
+            completed(text_event('done'), input_tokens=10)])
         broker = self.broker(transport, agent_context=context, agent_round=round_context)
-        # A profile that takes a measured prompt scale gets, from round 2 on, the scale that the provider's
-        # count of the round before gave (8 counted tokens of a 1,024-token estimate: the 0.5 floor).
-        scales, original = [], broker.profile.request
+        # A profile that takes a measured prompt size gets, from round 2 on, the provider's count of the round
+        # before and the estimate of the same request.
+        counts, original = [], broker.profile.request
         broker.profile.scales_bound = True
 
         def scaled(context, *, allow_tools=True, estimate_only=False, **options):
             if estimate_only:
                 return 1024
-            scales.append(options.get('bound_scale'))
+            counts.append(options.get('measured'))
             return original(context, allow_tools=allow_tools)
         broker.profile.request = scaled
         broker.turn('trusted')
@@ -483,7 +485,61 @@ class ModelBrokerV2RoundsTests(ModelBrokerV2Fixture):
             'name': 'terminal', 'content': "/second {'HERMES_RPC_TOKEN': 'x9_-Q'}",
         }]), deliver=self.deliver)
         self.assertEqual(third['outcome'], 'completed')
-        self.assertEqual((scales[0], scales.count(0.5)), (None, 2))
+        self.assertEqual(counts, [None, (8, 1024), (9, 1024)])
+        # A round that is built again in this process keeps the measurement that it first used, and a measurement
+        # is of one turn and one model.
+        grant = broker.check('trusted')
+        self.assertEqual([broker._bound_options(grant, number) for number in (1, 2, 3, 4)],
+                         [{}, {'measured': (8, 1024)}, {'measured': (9, 1024)}, {'measured': (10, 1024)}])
+        self.assertEqual(broker._bound_options({**grant, 'message': str(uuid4())}, 4), {})
+        # Clearing keeps the monotonic max ratio so cleared outputs stay cleared, while planning uses the latest ratio.
+        raw = {'instructions': 'x' * 2000, 'messages': [{'role': 'user', 'content': 'hi'}], 'tools': []}
+        broker._observe_bound_scale(grant, 700, raw, raw, {})
+        high_plan = broker._plan_scale(grant)
+        # Round 5 freezes the plan ratio it first reads so a replay in this process builds the same decision.
+        frozen_plan = broker._plan_scale(grant, 5)
+        broker._observe_bound_scale(grant, 10, raw, raw, {})
+        self.assertTrue(broker._clear_scale(grant, 2) < broker._clear_scale(grant, 5) < 1)
+        self.assertEqual(broker._plan_scale(grant, 5), frozen_plan)
+        self.assertEqual(frozen_plan, high_plan)
+        self.assertLess(broker._plan_scale(grant), high_plan)
+        self.assertEqual(broker._bound_options(grant, 5), {'measured': (700, 1024)})
+        self.assertEqual(broker._bound_options(grant, 6), {'measured': (10, 1024)})
+        # Measured plan ratio carries across turns of the same conversation & model; prefix measurement stays per-turn.
+        next_turn = {**grant, 'message': str(uuid4())}
+        self.assertEqual(broker._bound_options(next_turn, 4), {})
+        self.assertEqual(broker._plan_scale(next_turn), broker._plan_scale(grant))
+        self.assertEqual(broker._plan_scale({**grant, 'conversation': str(uuid4())}), 1)
+        # Replayed thinking text bytes (absent from raw_context) do not inflate plan or clear density ratios;
+        # signatures, visible text, and tool_use blocks are excluded from thinking_size.
+        from .anthropic_model import OPUS_THINKING_MODEL
+        thinking_profile = AnthropicProfileV2(model=OPUS_THINKING_MODEL, context_tokens=400_000)
+        t_call = str(uuid4())
+        thinking_profile.remember_tool_response([
+            {'type': 'thinking', 'thinking': 't' * 140_000, 'signature': 'sig' * 5_000},
+            {'type': 'text', 'text': 'visible'},
+            {'type': 'tool_use', 'id': 'toolu_1', 'name': 'terminal', 'input': {'command': 'ls'}},
+        ], {t_call: {'name': 'terminal', 'arguments': {'command': 'ls'}, 'alias': 'terminal', 'provider_id': 'toolu_1'}})
+        think_raw = {'instructions': 'rules', 'messages': [
+            *[{'role': 'user', 'content': 'u' * 55_600} for _ in range(5)],
+            {'role': 'assistant', 'content': 'visible'},
+            {'role': 'assistant', 'tool_calls': [{'id': t_call, 'type': 'function',
+                                                  'function': {'name': 'terminal', 'arguments': {'command': 'ls'}}}]},
+            {'role': 'tool', 'tool_call_id': t_call, 'name': 'terminal', 'content': 'ok'},
+        ], 'tools': [self.declaration()]}
+        self.assertEqual(thinking_profile.replayed_thinking_bytes(think_raw), 140_000)
+        saved_profile = broker.profile
+        broker.profile = thinking_profile
+        try:
+            think_grant = {**grant, 'message': str(uuid4())}
+            broker._observe_bound_scale(think_grant, 105_000, think_raw, think_raw, {})
+            self.assertAlmostEqual(broker._plan_scale(think_grant), 1.0, delta=0.05)
+            self.assertAlmostEqual(broker._clear_scale(think_grant, 2), 0.6, delta=0.05)
+        finally:
+            broker.profile = saved_profile
+        broker.profile.model = 'another-model'
+        self.assertEqual([broker._bound_options(grant, number) for number in (2, 4)], [{}, {}])
+        self.assertEqual(broker._plan_scale(grant), 1)
         # Each round read asks only for the records after those the turn's reads gave.
         self.assertEqual(whole, [0])
         self.assertEqual([start for _, start in narrow], [0, narrow[0][0]])
@@ -1501,6 +1557,20 @@ class ContextLimitDiagnosticsTests(TestCase):
             self.assertEqual(seen, [(False, 2)])
             self.assertNotIn('images', rnd.raw_context['messages'][0])
 
+        with self.subTest('overflow_probe_reads_a_call_to_the_reserved_tool'):
+            # The check gets the names that the request gets, or it could not read this history and saw no overflow.
+            from .anthropic_model import AnthropicProfileV2
+            profile = AnthropicProfileV2(context_tokens=65_536)
+            profile.endpoint, call = {'context_tokens': 65_536}, str(uuid4())
+            broker = _ProbeBroker(profile)
+            broker.assistant = None
+            rnd = _round(broker, [
+                {'role': 'user', 'content': 'x' * 60_000}, {'role': 'user', 'content': 'x' * 60_000},
+                {'role': 'assistant', 'tool_calls': [{'id': call, 'type': 'function', 'function': {
+                    'name': model_broker.UNAVAILABLE_TOOL, 'arguments': {}}}]},
+                {'role': 'tool', 'tool_call_id': call, 'name': model_broker.UNAVAILABLE_TOOL, 'content': 'No.'}], 2, 8)
+            self.assertIs(rnd.check_overflow_and_fit_context(), model_broker._REBUILD)
+
         with self.subTest('overflow_probe_defers_each_image_error_independently'):
             for label, kw, want in (
                 ('turn', {'turn_err': ProviderDenied('no'), 'workspace': img('b')}, 1),
@@ -1543,9 +1613,9 @@ class ContextLimitDiagnosticsTests(TestCase):
         with self.subTest('overflows_forwards_allow_tools_without_clobbering_options'):
             calls = []
             broker = _ProbeBroker(SimpleNamespace(request=lambda c, *, allow_tools=True, **o: (calls.append((allow_tools, o)), ({}, 10, 10))[1]))
-            self.assertFalse(broker._overflows({'messages': []}, {'bound_scale': 1.1}, allow_tools=False))
+            self.assertFalse(broker._overflows({'messages': []}, {'measured': (8, 9)}, allow_tools=False))
             self.assertFalse(broker._overflows({'messages': []}, {'allow_tools': False}, allow_tools=True))
-            self.assertEqual(calls, [(False, {'bound_scale': 1.1}), (False, {})])
+            self.assertEqual(calls, [(False, {'measured': (8, 9)}), (False, {})])
 
 
 # --- Merged from workspaces/test_model_rpc_diagnostics.py ---

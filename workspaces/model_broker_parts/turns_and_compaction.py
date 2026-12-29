@@ -263,7 +263,7 @@ class TurnsAndCompactionMixin:
             if canceled is not None and canceled.is_set():
                 raise
 
-    def _fill_percent(self, prefix, endpoint):
+    def _fill_percent(self, prefix, endpoint, scale=1):
         """The history estimate that ``plan`` reads, in percent of its compaction threshold, and the
         tokens that the context pill shows: the window, the threshold, the estimate, and whether the company turned
         prompt caching off for this model (ADR 0289)."""
@@ -273,7 +273,7 @@ class TurnsAndCompactionMixin:
                                      endpoint.get('compact_at') or default_percent(endpoint['context_tokens']))
         if threshold < 1:
             return None, None
-        size = estimate_tokens({'instructions': prefix['instructions'], 'messages': prefix['messages']})
+        size = int(estimate_tokens({'instructions': prefix['instructions'], 'messages': prefix['messages']}) * scale)
         tokens = {'window': endpoint['context_tokens'], 'threshold': threshold, 'used': size}
         if hasattr(self.profile, 'prompt_cache') and not self.profile.prompt_cache:
             tokens['caching_off'] = True
@@ -286,7 +286,7 @@ class TurnsAndCompactionMixin:
             return {}
         return {'context': fill[1], **({'context_tokens': fill[2]} if fill[2] else {})}
 
-    async def _compacted_prefix(self, channel, grant, context, *, canceled, tools=None):
+    async def _compacted_prefix(self, channel, grant, context, *, canceled, tools=None, round_number=None):
         """ADR 0290: the turn's history, compacted when it passes its model's threshold. The first round decides
         and later rounds of the turn with the same base prefix reuse its result, so the prompt cache holds within
         the turn; a changed base prefix is decided again."""
@@ -294,11 +294,12 @@ class TurnsAndCompactionMixin:
         key = (self._turn_key(grant), mb.json.dumps(context['prefix'], sort_keys=True))
         if self._compacted is not None and self._compacted[0] == key:
             return mb.deepcopy(self._compacted[1])
-        prefix = await self._compact(channel, grant, context, canceled=canceled, tools=tools)
+        prefix = await self._compact(channel, grant, context, canceled=canceled, tools=tools, round_number=round_number)
         self._compacted = (key, mb.deepcopy(prefix))
         if context.get('compaction') is not None and self._may_compact():
             # The chat shows how full the history that this turn sends is.
-            self._context_fill = (self._turn_key(grant), *self._fill_percent(prefix, self.profile.endpoint))
+            self._context_fill = (self._turn_key(grant), *self._fill_percent(
+                prefix, self.profile.endpoint, self._plan_scale(grant, round_number)))
             # The turn's compaction facts, for a compaction after its answer; the prefix is kept above.
             self._compaction_context = (self._turn_key(grant), mb.deepcopy(context['compaction']))
         return prefix
@@ -310,6 +311,11 @@ class TurnsAndCompactionMixin:
         /compact turn has made its own. A failed or refused summary leaves the turn completed as it is."""
         mb = _mb()
         key = self._turn_key(grant)
+        if (self._latest_measured(grant) is not None and self._turn_fill(grant)
+                and self._compacted is not None and self._compacted[0][0] == key):
+            # The turn began before any count of its text; the provider's counts now say how full the history is.
+            self._context_fill = (key, *self._fill_percent(
+                self._compacted[1], self.profile.endpoint, self._plan_scale(grant)))
         fill, facts = getattr(self, '_context_fill', None), getattr(self, '_compaction_context', None)
         if (not fill or fill[0] != key or fill[1] is None or fill[1] < mb.AFTER_ANSWER_PERCENT
                 or facts is None or facts[0] != key or self._compacted is None or self._compacted[0][0] != key
@@ -326,12 +332,12 @@ class TurnsAndCompactionMixin:
             self._forced_compaction = kept[2]
         if self.compaction_outcome == 'compacted':
             # The pill shows the history that the next turn sends.
-            self._context_fill = (key, *self._fill_percent(prefix, self.profile.endpoint))
+            self._context_fill = (key, *self._fill_percent(prefix, self.profile.endpoint, self._plan_scale(grant)))
         else:
             # A summary refused at a cost limit does not label the completed turn.
             self.last_diagnostic, self.last_failure = kept[0], kept[1]
 
-    async def _compact(self, channel, grant, context, *, canceled, tools=None):
+    async def _compact(self, channel, grant, context, *, canceled, tools=None, round_number=None):
         """ADR 0290 section 3: fold the turns before the recent tail, and the stored summary, into a new summary;
         store it with the conversation; send the summary and the tail. A failed, canceled or refused summary
         call leaves the stored summary and the history as they were; a cancellation still ends the turn.
@@ -374,7 +380,7 @@ class TurnsAndCompactionMixin:
             else:
                 fold = plan(prefix['instructions'], prefix['messages'], context_tokens=window, percent=percent,
                             summary=compaction['summary'], force=forced, tail_tokens=0 if overflow else None,
-                            tools=tools)
+                            tools=tools, scale=self._plan_scale(grant, round_number))
                 if omitted is not None:
                     fold = min(fold, omitted['at'])
             if not fold:
@@ -478,30 +484,101 @@ class TurnsAndCompactionMixin:
             return False
         return False
 
-    def _bound_options(self, grant, round_number):
-        """The measured prompt scale that this round of the turn uses, as a request option. A round keeps
-        the scale it first used, so a replay in this process builds the same request."""
-        if getattr(self.profile, 'scales_bound', False) is not True:
-            return {}
-        turn = self._turn_key(grant)
-        scales = self.__dict__.setdefault('_bound_scales', {})
-        if (turn, round_number) not in scales:
-            latest = getattr(self, '_latest_bound_scale', None)
-            scales[(turn, round_number)] = latest[1] if latest and latest[0] == turn else None
-            while len(scales) > 256:
-                scales.pop(next(iter(scales)))
-        scale = scales[(turn, round_number)]
-        return {} if scale is None else {'bound_scale': scale}
+    def _measurement_key(self, grant):
+        """A prefix measurement is of one turn and one model."""
+        return (*self._turn_key(grant), getattr(self.profile, 'model', None), getattr(self.profile, 'version', None))
 
-    def _observe_bound_scale(self, grant, input_tokens, context, final):
-        """Keep the scale that the provider's count of this round gives for the turn's later rounds."""
+    def _ratio_key(self, grant):
+        """A measured density ratio carries across turns of one conversation and one model in this process."""
+        conversation = grant.get('conversation')
+        if conversation is None:
+            return self._measurement_key(grant)
+        return (conversation, getattr(self.profile, 'model', None), getattr(self.profile, 'version', None))
+
+    def _latest_measured(self, grant):
+        """The newest finished round's ``(input_tokens, request_estimate)`` for this turn and model,
+        or None before the first count."""
+        latest = getattr(self, '_latest_measurement', None)
+        return latest[1] if latest and latest[0] == self._measurement_key(grant) else None
+
+    def _measured(self, grant, round_number):
+        """Freeze ``(latest_tuple, max_clear_ratio, plan_ratio)`` for this round so a replay in this process
+        builds the same request and compaction decision."""
+        if getattr(self.profile, 'scales_bound', False) is not True:
+            return None
+        kept = self.__dict__.setdefault('_round_measurements', {})
+        turn_key = self._measurement_key(grant)
+        key = (turn_key, round_number)
+        if key not in kept:
+            latest = self._latest_measured(grant)
+            peak = getattr(self, '_max_clear_ratio', None)
+            clear_ratio = peak[1] if peak and peak[0] == turn_key else None
+            plan_latest = getattr(self, '_latest_plan_ratio', None)
+            plan_ratio = plan_latest[1] if plan_latest and plan_latest[0] == self._ratio_key(grant) else None
+            kept[key] = None if latest is None and clear_ratio is None and plan_ratio is None else (
+                latest, clear_ratio, plan_ratio)
+            while len(kept) > 256:
+                kept.pop(next(iter(kept)))
+        return kept[key]
+
+    def _bound_options(self, grant, round_number):
+        """This round's measurement as a request option."""
+        entry = self._measured(grant, round_number)
+        return {} if entry is None or entry[0] is None else {'measured': entry[0]}
+
+    def _clear_scale(self, grant, round_number):
+        """Monotonic max ratio for clearing tool results (so cleared outputs do not reappear and bust prompt cache),
+        with the bound margin capped at 1 unless the measured ratio itself exceeds 1."""
+        from ..remote_llama import BOUND_SCALE_MARGIN
+        entry = self._measured(grant, round_number)
+        if entry is None or entry[1] is None:
+            return 1
+        ratio = entry[1]
+        return min(ratio * BOUND_SCALE_MARGIN, max(1, ratio))
+
+    def _plan_scale(self, grant, round_number=None):
+        """Measured-to-estimated ratio for compaction planning and the context meter pill, frozen per round
+        when ``round_number`` is given and falling back to the profile's unmeasured scale before any count."""
+        if round_number is not None:
+            entry = self._measured(grant, round_number)
+            if entry is not None and entry[2] is not None:
+                return entry[2]
+        else:
+            latest = getattr(self, '_latest_plan_ratio', None)
+            if latest and latest[0] == self._ratio_key(grant):
+                return latest[1]
+        return getattr(self.profile, 'unmeasured_plan_scale', 1)
+
+    def _observe_bound_scale(self, grant, input_tokens, raw_context, context, options):
+        """Record the provider's count of this round for later rounds. ``raw_context`` is the round's context
+        without statement/images; ``context`` is the full request with both."""
         mb = _mb()
-        from ..remote_llama import bound_scale
+        from ..conversation_compaction import estimate_tokens, request_tokens
+        from ..model_protocol import image_count
+        from ..remote_llama import IMAGE_TOKENS, MIN_BOUND_SCALE
         try:
-            estimate = self.profile.request(mb.deepcopy(context), allow_tools=not final, estimate_only=True)
+            request_estimate = self.profile.request(mb.deepcopy(context), estimate_only=True, **options)
         except (mb.ProviderDenied, ValueError, TypeError):
             return
-        self._latest_bound_scale = (self._turn_key(grant), bound_scale(input_tokens, estimate))
+        if type(input_tokens) is not int or type(request_estimate) is not int or input_tokens < 1 or request_estimate < 1:
+            return
+        images = IMAGE_TOKENS * image_count(context)
+        thinking_fn = getattr(self.profile, 'replayed_thinking_bytes', None)
+        thinking_bytes = thinking_fn(context) if callable(thinking_fn) else 0
+        if type(thinking_bytes) is not int or thinking_bytes < 0:
+            thinking_bytes = 0
+        # Include replayed thinking text bytes in both denominators (same units as each estimator) so thinking
+        # blocks absent from raw_context do not inflate the history density ratio.
+        raw_tokens = max(1, request_tokens(raw_context) + images + thinking_bytes // 2)
+        plan_tokens = max(1, estimate_tokens(raw_context) + images + thinking_bytes // 4)
+        turn_key = self._measurement_key(grant)
+        clear_ratio = max(MIN_BOUND_SCALE, input_tokens / raw_tokens)
+        earlier_peak = getattr(self, '_max_clear_ratio', None)
+        if earlier_peak and earlier_peak[0] == turn_key:
+            clear_ratio = max(clear_ratio, earlier_peak[1])
+        self._latest_measurement = (turn_key, (input_tokens, request_estimate))
+        self._latest_plan_ratio = (self._ratio_key(grant), max(MIN_BOUND_SCALE, input_tokens / plan_tokens))
+        self._max_clear_ratio = (turn_key, clear_ratio)
 
     def _compact_command_notice(self):
         """ADR 0290 section 6: what the model says after a member's /compact message."""

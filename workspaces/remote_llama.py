@@ -106,16 +106,15 @@ class RemoteLlamaProfileV2:
     def charge(self, usage):
         return usage['input_tokens'] + usage['output_tokens']
 
-    # The broker may pass a measured bound_scale.
+    # The broker may pass a measurement of an earlier round (``measured``).
     scales_bound = True
 
-    def request(self, context, *, allow_tools=True, lean=False, bound_scale=None, estimate_only=False):
+    def request(self, context, *, allow_tools=True, lean=False, measured=None, estimate_only=False):
         """The provider payload, the prompt bound and the reserve. ``estimate_only`` returns the half-a-byte
-        prompt estimate alone, which the broker compares with the provider's count."""
+        prompt estimate alone, which the broker keeps with the provider's count as ``measured``."""
         if type(allow_tools) is not bool or type(lean) is not bool or type(estimate_only) is not bool:
             raise ProviderDenied('Invalid host tool choice.')
-        if bound_scale is not None and (type(bound_scale) is not float or not MIN_BOUND_SCALE <= bound_scale < 1):
-            raise ProviderDenied('Invalid prompt bound scale.')
+        measured_checked(measured)
         if not isinstance(context, dict) or set(context) != {'instructions', 'messages', 'tools'}:
             raise ProviderDenied('Invalid v2 remote model context.')
         encode_context(context)
@@ -238,7 +237,7 @@ class RemoteLlamaProfileV2:
             # bytes count three to a token and other bytes two (owner, 2026-11-22: a 32,768-token window refused
             # the first model round of a GitLab turn at 32,752 estimated tokens).
             ascii_bytes = len(rendered.decode('utf-8').encode('ascii', 'ignore'))
-            scaled = (-(-bound * int(bound_scale * 1000) // 1000) if bound_scale is not None
+            scaled = (-(-bound * int(bound_scale(*measured) * 1000) // 1000) if measured is not None
                       else ascii_bytes // ASCII_BYTES_PER_TOKEN + (len(rendered) - ascii_bytes) // 2 + overhead)
             allowance = output_tokens(self.max_output_tokens, not allow_tools, room=self.context_tokens - scaled)
             if allowance is not None:
@@ -352,11 +351,15 @@ BOUND_SCALE_MARGIN = 1.2
 
 def bound_scale(input_tokens, estimate):
     """The scale for later rounds of a turn from a round's provider-counted input tokens and the half-a-byte
-    ``estimate`` of the same context, or None when the estimate is already near the count."""
-    if type(input_tokens) is not int or type(estimate) is not int or input_tokens < 1 or estimate < 1:
-        return None
-    scale = round(max(MIN_BOUND_SCALE, input_tokens * BOUND_SCALE_MARGIN / estimate), 3)
-    return scale if scale < 1 else None
+    ``estimate`` of the same context, at most 1: the estimate itself."""
+    return min(1.0, round(max(MIN_BOUND_SCALE, input_tokens * BOUND_SCALE_MARGIN / estimate), 3))
+
+
+def measured_checked(measured):
+    """Refuse a measurement that is not the provider's count of a request and the estimate of the same request."""
+    if measured is not None and (type(measured) is not tuple or len(measured) != 2
+                                 or any(type(value) is not int or value < 1 for value in measured)):
+        raise ProviderDenied('Invalid prompt measurement.')
 
 
 # The least answer room that a round keeps when the window cannot hold the registered maximum.

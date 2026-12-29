@@ -57,7 +57,7 @@ class _RespondV2Round:
         self.prefix = self.raw_context = self.reviewed = self.assembled = self.alignment = None
         self.window_note = ''
         self.preserves_thinking = self.keep_runtime = self.legacy_time_round = self.correction_used = False
-        self.thinking_calls, self.thinking_texts, self.scale_options = {}, {}, {}
+        self.thinking_calls, self.thinking_texts, self.request_options, self.closed_options = {}, {}, {}, {}
         self.turn_messages, self.unkept = [], []
         self.steering = []
         self.built = 0
@@ -333,7 +333,8 @@ class _RespondV2Round:
         mb = _mb()
         broker = self.broker
         self.prefix = await broker._compacted_prefix(
-            self.channel, self.grant, self.context, canceled=self.canceled, tools=self.declared)
+            self.channel, self.grant, self.context, canceled=self.canceled, tools=self.declared,
+            round_number=self.round_number)
         self.preserves_thinking = getattr(broker.profile, 'preserves_thinking', False)
         self.thinking_calls, self.thinking_texts = (
             mb.thinking_preload_messages(self.provider_records)
@@ -355,7 +356,7 @@ class _RespondV2Round:
         if endpoint.get('context_tokens'):
             turn_messages, _ = cleared_tool_results(
                 self.prefix, turn_messages, context_tokens=endpoint['context_tokens'],
-                percent=endpoint.get('compact_at'))
+                percent=endpoint.get('compact_at'), scale=broker._clear_scale(self.grant, self.round_number))
             broker._track_cleared(self.grant, turn_messages)
         self.turn_messages = turn_messages
         messages, omitted = mb.window_messages(
@@ -627,14 +628,18 @@ class _RespondV2Round:
     def check_overflow_and_fit_context(self):
         mb = _mb()
         broker = self.broker
-        self.scale_options = broker._bound_options(self.grant, self.round_number)
+        closed_tools = ((tuple(broker._assistant_closed_tools) if broker.assistant is not None else ())
+                        + (mb.UNAVAILABLE_TOOL,)
+                        if getattr(broker.profile, 'accepts_closed_tools', False) else ())
+        self.closed_options = {'closed_tools': closed_tools} if closed_tools else {}
+        self.request_options = {**self.closed_options, **broker._bound_options(self.grant, self.round_number)}
         allow_tools = self.round_number != self.last_round
         probed = self._probe_context_with_images(self.raw_context)
         # A turn that already compacted has made its one summary call; it keeps that history and shortens tool results.
         if (getattr(broker, '_forced_compaction', None) != broker._turn_key(self.grant) and broker._may_compact()
                 and self.context.get('compaction') is not None
                 and getattr(broker, 'compaction_outcome', None) not in ('compacted', 'failed')
-                and broker._overflows(probed, self.scale_options, allow_tools=allow_tools)):
+                and broker._overflows(probed, self.request_options, allow_tools=allow_tools)):
             broker._forced_compaction = broker._overflow_compaction = broker._turn_key(self.grant)
             return mb._REBUILD
         window = (getattr(broker.profile, 'endpoint', None) or {}).get('context_tokens')
@@ -642,7 +647,7 @@ class _RespondV2Round:
         # Follow-up: still too large after compaction; the turn's tool results shorten until it fits. The
         # profile's own check runs only for a context of half its window or more.
         if (type(window) is int and request_tokens(probed) >= window // 2
-                and broker._overflows(probed, self.scale_options, allow_tools=allow_tools)):
+                and broker._overflows(probed, self.request_options, allow_tools=allow_tools)):
             if len(self.unkept) < self.built:
                 # The runtime blocks of earlier rounds go first: they only keep the server's prompt cache.
                 # On dev a LOCALLLM turn at a 32,768-token window was refused at round 10 with 23 KB of them
@@ -664,7 +669,7 @@ class _RespondV2Round:
 
             messages, fitted = fitted_tool_results(
                 orig,
-                lambda each: not broker._overflows(_candidate(each), self.scale_options, allow_tools=allow_tools))
+                lambda each: not broker._overflows(_candidate(each), self.request_options, allow_tools=allow_tools))
             if fitted:
                 self.raw_context['messages'] = messages
                 broker._track_cleared(self.grant, messages)
@@ -699,11 +704,7 @@ class _RespondV2Round:
                 self.channel, self.grant, {**self.reviewed, 'context': self.assembled},
                 self.prefix['messages'][-1]['content'], canceled=self.canceled)
         broker._mark('round_warmed')
-        closed_tools = ((tuple(broker._assistant_closed_tools) if broker.assistant is not None else ())
-                        + (mb.UNAVAILABLE_TOOL,)
-                        if getattr(broker.profile, 'accepts_closed_tools', False) else ())
-        request_options = {'closed_tools': closed_tools} if closed_tools else {}
-        request_options.update(self.scale_options)
+        request_options = dict(self.request_options)
         if (getattr(broker.profile, 'leans_reasoning', False) is True
                 and broker.ledger.continuation_diagnostic(self.grant, self.round_number) == 'model-reasoning-limit'):
             # As pinned Hermes retries a thinking-only length stop, this round turns reasoning down.
@@ -1592,7 +1593,8 @@ class _RespondV2Round:
             raise mb.ProviderDenied('Provider exceeded reserved token profile.')
         if getattr(broker.profile, 'scales_bound', False) is True:
             broker._observe_bound_scale(
-                self.grant, self.usage['input_tokens'], self.assembled, self.round_number == self.last_round)
+                self.grant, self.usage['input_tokens'], self.raw_context, self.assembled,
+                {**self.closed_options, 'allow_tools': self.round_number != self.last_round})
         self.outcome = ('tool_results_required' if self.observed else
                         'completed' if kind == 'response.completed' else 'failed')
         if (self.outcome == 'failed' and kind == 'response.incomplete'

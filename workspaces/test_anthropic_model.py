@@ -197,8 +197,37 @@ class AnthropicProfileTests(TestCase):
         _payload, bound, _reserve = AnthropicProfileV2(context_tokens=131_072).request(page)
         self.assertLess(bound, 131_072 - 16384)
         from .denials import DiagnosticDenied
-        with self.assertRaises(DiagnosticDenied):
-            AnthropicProfileV2(context_tokens=65_536).request(page)
+        # The provider's count of an earlier round of the turn admits what half the bytes refuse: the counted part at
+        # its count and a margin, and what came since at half the bytes. Such a round reserves the whole room, so the
+        # real count cannot pass the reserve while the provider takes the request.
+        from .bedrock_model import BedrockProfileV2
+        from .errors import ProviderDenied
+        bedrock = BedrockProfileV2({
+            "revision": 3, "label": "Bedrock", "kind": "bedrock", "digest": None,
+            "key": {"handle": str(uuid4()), "provider_workspace": "test-server", "key_id": "test", "key_version": 1},
+            "base_url": "https://bedrock-runtime.us-east-1.amazonaws.com", "context_tokens": 65_536,
+            "model": "anthropic.claude-sonnet-4-5-20250929-v1:0", "max_output_tokens": 16_384, "prompt_cache": True})
+        for profile in (AnthropicProfileV2(context_tokens=65_536, max_output_tokens=16_384), bedrock):
+            with self.subTest(profile=type(profile).__name__):
+                with self.assertRaises(DiagnosticDenied):
+                    profile.request(page)
+                estimate = profile.request(page, estimate_only=True)
+                room = 65_536 - profile.max_output_tokens
+                self.assertGreater(estimate, room)
+                self.assertEqual(profile.request(page, measured=(30_000, estimate))[1:], (room, 65_536))
+                # Append path uses exact provider count + 5% cushion + unmeasured delta without double-taxing.
+                self.assertEqual(profile.request(page, measured=(10_000, estimate - 20_000))[1:], (room, 65_536))
+                # Shrunk path scales by count/before with a 10% density-shift margin clamped to [0.5, 1.0].
+                self.assertEqual(profile.request(page, measured=(40_000, estimate + 20_000))[1:], (room, 65_536))
+                for measured in ((room, estimate), (30_000, estimate - 20_000), (estimate, estimate),
+                                 (estimate + 10_000, estimate + 20_000)):
+                    with self.subTest(measured=measured), self.assertRaises(DiagnosticDenied):
+                        profile.request(page, measured=measured)
+                # A request that half the bytes admit is the same with a measurement.
+                self.assertEqual(profile.request(context, measured=(30_000, estimate)), profile.request(context))
+                for invalid in ((0, 5), (5, 0), (5,), [5, 5], (5.0, 5), (True, 5), 0.6):
+                    with self.assertRaises(ProviderDenied):
+                        profile.request(context, measured=invalid)
         blank, _, _ = AnthropicProfileV2().request({
             "instructions": "Host-owned instructions.",
             "tools": [],

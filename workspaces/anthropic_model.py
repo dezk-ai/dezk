@@ -339,13 +339,17 @@ class AnthropicProfileV2(BaseClaudeProfile):
         self.version = self.presentation.versioned(self.version)
         self._init_profile_state()
 
-    def request(self, context, *, allow_tools=True, closed_tools=()):
+    def request(self, context, *, allow_tools=True, closed_tools=(), measured=None, estimate_only=False):
         encoded, tools, aliases, closed = self._prepare_request_common(context, allow_tools, closed_tools)
         messages, replay_bytes = self._messages(
             context["messages"], context["tools"],
             {**aliases, **{name: name for name in closed}}, closed,
         )
-        bound = self._check_context_bound(encoded, replay_bytes, len(messages), len(tools), context)
+        bound = self._resolve_bound(
+            encoded, replay_bytes, len(messages), len(tools), context, measured, estimate_only
+        )
+        if estimate_only:
+            return bound
         payload = {
             "model": self.model,
             "max_tokens": self.max_output_tokens,
