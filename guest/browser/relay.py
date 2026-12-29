@@ -842,17 +842,46 @@ def read_parts(text, limit=READ_PART_BYTES):
     return parts[:READ_PART_LIMIT] or ['']
 
 
-def chrome_running():
-    """Report whether any guest process is the pinned browser binary."""
+def _cmdline_profile(args):
+    """Return the last --user-data-dir value from a NUL-split /proc cmdline, or None."""
+    found = None
+    index = 1
+    while index < len(args):
+        arg = args[index]
+        if arg == b'--':
+            break
+        if arg.startswith(b'--user-data-dir='):
+            found = os.fsdecode(arg[len(b'--user-data-dir='):])
+        elif arg == b'--user-data-dir' and index + 1 < len(args):
+            found = os.fsdecode(args[index + 1])
+            index += 1
+        index += 1
+    return found
+
+
+def chrome_running(profile=None):
+    """Report whether any guest process is the pinned browser binary.
+
+    When ``profile`` is given, match only processes launched with that exact
+    normalized ``--user-data-dir``.
+    """
+    chrome = os.fsencode(CHROME)
+    wanted = os.path.normpath(profile) if profile is not None else None
     for entry in os.listdir('/proc'):
         if not entry.isdigit():
             continue
         try:
             with open(f'/proc/{entry}/cmdline', 'rb') as source:
-                command = source.read(len(CHROME) + 1)
+                command = source.read(65536)
         except OSError:
             continue
-        if command.split(b'\0', 1)[0] == CHROME.encode():
+        args = command.rstrip(b'\0').split(b'\0') if command else []
+        if not args or args[0] != chrome:
+            continue
+        if wanted is None:
+            return True
+        used = _cmdline_profile(args)
+        if used and os.path.normpath(used) == wanted:
             return True
     return False
 
@@ -863,7 +892,7 @@ def clear_stale_profile_lock():
                if os.path.lexists(os.path.join(PROFILE, name))]
     if not present:
         return
-    if chrome_running():
+    if chrome_running(PROFILE):
         raise RuntimeError('Browser profile is held by a live process.')
     for name in present:
         try:
