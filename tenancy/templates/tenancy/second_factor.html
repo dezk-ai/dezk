@@ -5,7 +5,12 @@
     <p class="muted small second-factor-account">Signing in as <strong>{{ email }}</strong></p>
     {% if mode == 'enroll' %}
     <h1>Set up your authenticator.</h1>
-    <p class="muted">Your company needs a code from an authenticator app when you sign in. Scan this code in the app, then enter the code it shows.</p>
+    {% if administrator %}
+    <p class="muted">You are an administrator, so Dezk asks for a code from an authenticator app each time you sign in{% if provider %}, even with another account{% endif %}. The code protects your company's settings and data if someone gets {% if provider %}into that account{% else %}your password{% endif %}.</p>
+    {% else %}
+    <p class="muted">Your company asks everyone for a code from an authenticator app at sign-in. The code protects your company's data if someone gets your password.</p>
+    {% endif %}
+    <p class="muted">Scan this code in the app, then enter the code it shows.</p>
     <img class="second-factor-qr" src="{{ qr }}" alt="Authenticator setup code" width="220" height="220">
     <p class="muted small">If you cannot scan it, enter this key in the app: <code>{{ setup_key }}</code></p>
     {% elif mode == 'retry' %}

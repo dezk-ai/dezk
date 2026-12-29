@@ -98,7 +98,7 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
         from workspaces.errors import ProviderDenied
         from workspaces.sign_in_seed_contract import matched_step, totp
         from .first_administrator import reset_authenticator
-        from .models import SignInFactor, SignInFailure
+        from .models import MembershipRole, SignInFactor, SignInFailure
         from .sign_in import AUTH_METHOD, CODE_FAILURES
         from .sign_in_step import NEXT, SETUP
 
@@ -155,6 +155,7 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             # Setup (enroll) mode names the account, offers sign-out, and keeps no seed in the session.
             setup_page = self.client.get(reverse('second-factor'))
             self.assertEqual(setup_page.context['mode'], 'enroll')
+            self.assertContains(setup_page, 'You are an administrator, so Dezk asks for a code')
             check_account_and_signout(setup_page)
             first_token = setup_page.context['setup_token']
             first_key = setup_page.context['setup_key']
@@ -203,7 +204,16 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
 
             # Signing in again starts a fresh session, so GET /accounts/second-factor/ shows a fresh QR code.
             self.assertRedirects(self.login(self.user.email), reverse('second-factor'), fetch_redirect_response=False)
+            # A member with no administrator role reads the other reason: the policy of the company.
+            self.company.refresh_from_db()
+            role = MembershipRole.objects.get(membership=self.member)
+            MembershipRole.objects.filter(pk=role.pk).update(role='member')
+            Organization.objects.filter(pk=self.company.pk).update(sign_in_policy='password_totp')
             fresh_setup = self.client.get(reverse('second-factor'))
+            self.assertContains(fresh_setup, 'Your company asks everyone for a code')
+            self.assertNotContains(fresh_setup, 'You are an administrator')
+            MembershipRole.objects.filter(pk=role.pk).update(role=role.role)
+            Organization.objects.filter(pk=self.company.pk).update(sign_in_policy=self.company.sign_in_policy)
             self.assertEqual(fresh_setup.context['mode'], 'enroll')
             self.assertEqual(len(creates), 3)
             # Opening a second tab preserves the unconfirmed key so Tab 1's code confirms enrollment.
