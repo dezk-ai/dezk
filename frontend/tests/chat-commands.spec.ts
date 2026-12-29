@@ -794,10 +794,12 @@ test('typing does not start a computer that is on', async ({page}) => {
 test('/remember while the computer is off saves immediately without starting it', async ({page}) => {
   await start(page, {hash: '#conversation=' + conversation});
   const calls = await routeNotes(page, {status: offStatus()});
-  await expect(page.locator('#chat-text')).toBeEnabled();
-  await typeAndSend(page, '/remember Prefers metric units.');
+  const field = page.locator('#chat-text');
+  await expect(field).toBeEnabled();
+  await field.pressSequentially('/remember Prefers metric units.');
+  await field.press('Enter');
   await expect(page.locator('.chat-command-notice')).toHaveText("Saved to this agent's notes.");
-  await expect(page.locator('#chat-text')).toHaveValue('');
+  await expect(field).toHaveValue('');
   await expect(page.locator('#chat-computer-start')).toHaveCount(0);
   expect(calls.map(call => call.route)).toEqual(['append']);
 });

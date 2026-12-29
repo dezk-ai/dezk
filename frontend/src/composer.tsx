@@ -685,8 +685,8 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
             aria-autocomplete="list" aria-controls={listOpen ? 'chat-commands' : undefined}
             aria-activedescendant={highlighted ? 'chat-command-' + highlighted.name : undefined} aria-describedby="chat-command-status"
             onChange={e => {stopReading(); clearDictationNotice(); if (whole.current || replaced(draft.current, e.target.value)) dictated.current = false; whole.current = false; pruneActivePastes(e.target.value); change(e.target.value); recall.current = null; setDismissed(false); setActive(0); if (notice && notice.tone !== 'success') setNotice(null);
-              const typed = e.target.value.trim();
-              if (accepting && typed && !/^\/(?:memory|remember)(?:\s|$)/.test(typed)) actions.warmup?.();}}
+              const typed = e.target.value.trimStart();
+              if (accepting && typed && !typed.startsWith('/')) actions.warmup?.();}}
             onPaste={e => {
               // Files on the clipboard attach; any text on it still pastes as text, while it fits.
               const pastedFiles = Array.from(e.clipboardData?.files ?? []);
