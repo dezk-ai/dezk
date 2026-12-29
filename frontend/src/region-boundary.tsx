@@ -6,10 +6,16 @@ import {Component, type ErrorInfo, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import type {RootOptions} from 'react-dom/client';
 
-const SAFE_ERROR_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+const ALLOWED_ERROR_NAMES = new Set([
+  'Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'URIError', 'EvalError',
+  'DOMException', 'AbortError', 'QuotaExceededError', 'SecurityError', 'NotAllowedError',
+  'NotFoundError', 'NetworkError', 'InvalidStateError', 'DataCloneError', 'TimeoutError',
+  'EncodingError', 'OperationError', 'UnknownError', 'ConstraintError', 'TransactionInactiveError',
+  'VersionError', 'NotSupportedError', 'HierarchyRequestError', 'IndexSizeError', 'WrongDocumentError',
+]);
 const kindOf = (error: unknown) => {
   if (error instanceof Error) {
-    return typeof error.name === 'string' && SAFE_ERROR_NAME.test(error.name) ? error.name : 'Error';
+    return typeof error.name === 'string' && ALLOWED_ERROR_NAMES.has(error.name) ? error.name : 'Error';
   }
   return typeof error;
 };
@@ -76,7 +82,7 @@ export class RegionBoundary extends Component<Props, {failed: boolean; dismissed
     const Tag = item ? 'li' : 'div';
     const message = <Tag className={'region-stopped' + (className ? ' ' + className : '')} role="alert">
       <div className="region-stopped-head">
-        <p>{name} stopped working. {whole ? 'Reload it to continue.' : 'The rest of the page still works.'}</p>
+        <p>{name} stopped working.{whole ? ' Reload it to continue.' : ''}</p>
         {floating && <button type="button" className="icon region-stopped-dismiss" aria-label={`Dismiss ${name} notice`}
           onClick={() => this.setState({dismissed: true})}>
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">

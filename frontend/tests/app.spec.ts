@@ -520,31 +520,62 @@ test('a signed-out bootstrap goes to sign-in, a failed one offers a retry, and a
   await expect(stopped('This conversation').getByRole('button', {name: 'Reload page'})).toBeVisible();
   await stopped('This conversation').getByRole('button', {name: 'Try again'}).click();
   await expect(stopped('This conversation')).toBeVisible();
-  // A transient render error recovers with Try again, and an unsafe error.name is sanitized to Error.
+  // A transient render error recovers with Try again, and an unsafe identifier-shaped error.name is sanitized to Error.
+  const unsafeErrorName = 'sk_live_abc123';
   const transient = await page.context().newPage();
   const transientLines: string[] = [];
   transient.on('console', message => transientLines.push(message.text()));
-  await transient.addInitScript(unsafeName => {
+  await transient.addInitScript(({errorMessage, errorName}) => {
     (window as any).__failTransient = true;
     const orig = String.prototype.trimEnd;
     String.prototype.trimEnd = function () {
       if ((window as any).__failTransient && String(this) === 'Transient question 1') {
-        const err = new Error(unsafeName);
-        err.name = unsafeName;
+        const err = new Error(errorMessage);
+        err.name = errorName;
         throw err;
       }
       return orig.call(this);
     };
-  }, secret);
+  }, {errorMessage: secret, errorName: unsafeErrorName});
   await start(transient, {hash: '#conversation=' + conversation, chat: action => action === 'history_page'
     ? {json: {turns: [{...turn, text: 'Transient question 1', started_at: 1_700_000_000}], next_before: null}} : undefined});
   await expect(transient.getByRole('alert').filter({hasText: 'This conversation stopped working.'})).toBeVisible();
+  await expect(transient.getByRole('alert').filter({hasText: 'This conversation stopped working.'})).not.toContainText('The rest of the page still works.');
   await transient.evaluate(() => { (window as any).__failTransient = false; });
   await transient.getByRole('alert').filter({hasText: 'This conversation stopped working.'}).getByRole('button', {name: 'Try again'}).click();
   await expect(transient.getByText('Transient question 1', {exact: true})).toBeVisible();
   expect(transientLines.some(line => line.includes('region stopped: This conversation Error'))).toBe(true);
   expect(transientLines.join('\n')).not.toContain(secret);
+  expect(transientLines.join('\n')).not.toContain(unsafeErrorName);
   await transient.close();
+  // A Composer crash keeps the standalone NewChatButton accessible outside the boundary.
+  const standaloneComposer = await page.context().newPage();
+  await standaloneComposer.route('https://composer.test/**', route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/static/tenancy/chat-assets/' + bundle) {
+      return route.fulfill({contentType: 'application/javascript; charset=utf-8', body: asset('chat-assets/' + bundle)});
+    }
+    return route.fulfill({contentType: 'text/html; charset=utf-8', body: `<!doctype html><html><head><script src="/static/tenancy/chat-assets/${bundle}" defer></script></head><body><div id="chat-form"></div></body></html>`});
+  });
+  await standaloneComposer.goto('https://composer.test/');
+  await standaloneComposer.waitForFunction(() => Boolean((window as any).PlatformChatView?.mountComposer));
+  await standaloneComposer.evaluate(() => {
+    const orig = DOMTokenList.prototype.contains;
+    DOMTokenList.prototype.contains = function (token: string) {
+      if (token === 'room-open') throw new Error('composer render crash');
+      return orig.call(this, token);
+    };
+    const w = window as any;
+    const composer = w.PlatformChatView.mountComposer(document.getElementById('chat-form'), {
+      submit: async () => false,
+      create: async () => {},
+      error: () => {},
+    });
+    composer.setAvailability({disabled: false, canCreate: true});
+  });
+  await expect(standaloneComposer.getByRole('alert').filter({hasText: 'The message box stopped working.'})).toBeVisible();
+  await expect(standaloneComposer.getByRole('button', {name: 'New conversation (reset context)'})).toBeEnabled();
+  await standaloneComposer.close();
   // Multiple floating crashes stack below the top bar without overlapping, can be dismissed, and reset on resetKey change.
   const stackedData = bootstrap() as any;
   stackedData.member.timezone = broken;

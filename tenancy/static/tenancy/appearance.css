@@ -6732,7 +6732,7 @@ html[data-theme="contrast"] #room-settings-modal :is(.room-settings-close, selec
 .region-stopped.pane-columns { background: var(--panel); }
 .region-stopped-stack {
   position: fixed;
-  top: calc(var(--chrome-top, 52px) + env(safe-area-inset-top) + 8px);
+  top: calc(max(var(--chrome-top, 52px), 48px) + env(safe-area-inset-top) + 8px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 120;
