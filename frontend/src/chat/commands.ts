@@ -95,7 +95,70 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
   });
 
   // ADR 0204: a result opens its conversation as the bot list does, then shows the matching turn.
+  let cancelSearchSettle: (() => void) | null = null;
+  const settleSearchHit = (message: string, owner: string | null, initial: HTMLElement) => {
+    cancelSearchSettle?.();
+    let marked: HTMLElement | null = initial;
+    let clearTimer = setTimeout(() => initial.classList.remove('search-hit'), 6000);
+    // Re-apply highlight and focus if a large ResizeObserver jump briefly unmounts and remounts the turn.
+    const mark = () => {
+      const el = page.history.querySelector<HTMLElement>(`article.chat-turn[data-message="${message}"]`);
+      if (!el || el === marked) return;
+      clearTimeout(clearTimer);
+      marked = el;
+      el.tabIndex = -1;
+      el.classList.add('search-hit');
+      if (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected) {
+        el.focus({preventScroll: true});
+      }
+      clearTimer = setTimeout(() => el.classList.remove('search-hit'), 6000);
+    };
+    // On iOS/touch WebKit, @tanstack/react-virtual defers ResizeObserver scroll adjustments until
+    // scrolling goes idle (~150ms), which can push the hit off-screen after unmeasured rows resize.
+    const scroller = page.history.querySelector<HTMLElement>('.history-scroll') ?? page.history;
+    const controller = new AbortController();
+    let stopped = false;
+    const stop = () => { stopped = true; controller.abort(); };
+    cancelSearchSettle = stop;
+    const opts = {passive: true, signal: controller.signal};
+    for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) scroller.addEventListener(event, stop, opts);
+    const active = () => !stopped && !state.machine.stopped && owner === state.conversation;
+    void (async () => {
+      try {
+        let lastHeight = scroller.scrollHeight;
+        let lastTop = scroller.scrollTop;
+        let quiet = 0;
+        const deadline = Date.now() + 1200;
+        while (active() && Date.now() < deadline) {
+          await nextFrame();
+          if (!active()) return;
+          mark();
+          if (scroller.scrollHeight !== lastHeight || scroller.scrollTop !== lastTop) {
+            ctx.views.view.reveal(message);
+            lastHeight = scroller.scrollHeight;
+            lastTop = scroller.scrollTop;
+            quiet = 0;
+          } else if (++quiet >= 2) {
+            await sleep(200);
+            if (!active()) return;
+            mark();
+            if (scroller.scrollHeight === lastHeight && scroller.scrollTop === lastTop) return;
+            ctx.views.view.reveal(message);
+            lastHeight = scroller.scrollHeight;
+            lastTop = scroller.scrollTop;
+            quiet = 0;
+          }
+        }
+      } finally {
+        controller.abort();
+        if (cancelSearchSettle === stop) cancelSearchSettle = null;
+      }
+    })();
+  };
+
   setResultOpener(async result => {
+    cancelSearchSettle?.();
+    cancelSearchSettle = null;
     if (state.machine.stopped) return;
     if (result.conversation !== state.conversation || roomOpen()) {
       const button = result.bot ? document.querySelector<HTMLButtonElement>(`#bot-list .bot-item[data-bot="${result.bot}"]`) : null;
@@ -117,9 +180,9 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
       if (turn) {
         turn.tabIndex = -1;
         turn.classList.add('search-hit');
-        turn.scrollIntoView({block: 'center'});
+        ctx.views.view.reveal(result.message);
         turn.focus({preventScroll: true});
-        setTimeout(() => turn.classList.remove('search-hit'), 6000);
+        settleSearchHit(result.message, owner, turn);
         return;
       }
       const active = state.pages;

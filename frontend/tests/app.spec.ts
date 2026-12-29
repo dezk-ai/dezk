@@ -3200,7 +3200,7 @@ test('conversation search: Retry of a turn whose text is /search sends the text 
   expect(searches).toEqual([]);
 });
 
-test('conversation search works on a phone with 44 px targets, and a result closes the sheet', async ({page}) => {
+test('conversation search works on a phone with 44 px targets, and a result closes the sheet', async ({page, browser}) => {
   await page.setViewportSize({width: 375, height: 700});
   const searches: any[] = [];
   await start(page, {hash: '#conversation=' + conversation, chat: searchChat(searches)});
@@ -3222,6 +3222,35 @@ test('conversation search works on a phone with 44 px targets, and a result clos
   await expect(modal).toBeHidden();
   await expect(page.locator(`article.chat-turn[data-message="${olderTurn}"]`)).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  // Touch phones (including iOS WebKit's deferred resize adjustments) must keep the hit centered after settling.
+  const touch = await browser.newContext({viewport: {width: 375, height: 667}, isMobile: true, hasTouch: true});
+  try {
+    const tp = await touch.newPage();
+    const target = recentTurn(50);
+    await start(tp, {hash: '#conversation=' + conversation, chat: searchChat([], {
+      budget: {results: [searchResult({message: target, turn: 50, snippet: 'Budget for March', match: [0, 6]})], cursor: null},
+    }, 81)});
+    await expect(tp.getByText('Question 89', {exact: true})).toBeVisible();
+    await expect(tp.locator(`article.chat-turn[data-message="${target}"]`)).toHaveCount(0);
+    await typeAndSend(tp, '/search budget');
+    await tp.locator('#rail-search-modal').getByRole('region', {name: 'Conversations with “budget”'}).getByRole('listitem').getByRole('button').click();
+    const hit = tp.locator(`article.chat-turn[data-message="${target}"]`);
+    await expect(hit).toBeFocused();
+    await expect(hit).toHaveClass(/search-hit/);
+    await tp.waitForTimeout(500);
+    const pos = await tp.evaluate(id => {
+      const box = document.querySelector('.history-scroll')?.getBoundingClientRect();
+      const rect = document.querySelector(`article.chat-turn[data-message="${id}"]`)?.getBoundingClientRect();
+      if (!box || !rect) return null;
+      return {top: box.top, bottom: box.bottom, center: rect.top + rect.height / 2, mid: box.top + box.height / 2};
+    }, target);
+    expect(pos).not.toBeNull();
+    expect(pos!.center).toBeGreaterThan(pos!.top);
+    expect(pos!.center).toBeLessThan(pos!.bottom);
+    expect(Math.abs(pos!.center - pos!.mid)).toBeLessThan(60);
+  } finally {
+    await touch.close();
+  }
 });
 
 test('conversation search works with the keyboard and keeps contrast in each colour scheme', async ({page}) => {
