@@ -2730,7 +2730,6 @@ html[data-interface-mode="simple"] .composer-line-model .model-pill-class { disp
   margin-top: 6px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, currentColor 22%, transparent);
   display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; color: var(--on-accent); }
 .chat-turn-steering-item { margin: 0; }
-.chat-turn-steering-label { font-weight: 600; opacity: .82; margin-right: 6px; }
 /* While a turn is running, render steering notes near the bottom above the progress bar so long turns stay visible. */
 #chat-history .chat-turn > .log-row.bot.said > .said-body > .chat-turn-steering {
   justify-self: end; width: fit-content; max-width: min(78%, 680px); margin-top: 6px;

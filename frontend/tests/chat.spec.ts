@@ -392,11 +392,12 @@ test('controller uses bounded APIs and submits once', async ({page}) => {
   // Sending while a turn is admitted steers that turn and renders the note optimistically near the bottom; when finished, moves to the top bubble; if it just finished, falls back to submit.
   await expect(page.locator('#stop-chat')).toBeVisible();
   await page.locator('#chat-text').fill('Focus on staging');
-  await expect(page.locator('#send-chat')).toHaveAttribute('title', 'Steer the running turn');
+  await expect(page.locator('#send-chat')).toHaveAttribute('title', 'Send follow-up');
   await page.locator('#chat-text').press('Enter');
   await expect.poll(() => steers.length).toBe(1);
   expect(steers[0].text).toBe('Focus on staging');
-  await expect(page.locator('.log-row.bot.said .chat-turn-steering')).toContainText('Focus on staging');
+  await expect(page.locator('.log-row.bot.said .chat-turn-steering')).toHaveText('Focus on staging');
+  await expect(page.locator('.chat-turn-steering-label')).toHaveCount(0);
   await expect(page.locator('.log-row.you.said .chat-turn-steering')).toHaveCount(0);
   failNextHistory = false;
   steerResult = {steered: false, message: '', sequence: 0};
@@ -405,7 +406,8 @@ test('controller uses bounded APIs and submits once', async ({page}) => {
   await page.locator('#chat-text').press('Enter');
   await expect.poll(() => steers.length).toBe(2);
   await expect.poll(() => submissions).toBe(2);
-  await expect(page.locator('.log-row.you.said .chat-turn-steering')).toContainText('Focus on staging');
+  await expect(page.locator('.log-row.you.said .chat-turn-steering')).toHaveText('Focus on staging');
+  await expect(page.locator('.chat-turn-steering-label')).toHaveCount(0);
   await expect(page.locator('.log-row.bot.said .chat-turn-steering')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
