@@ -287,7 +287,7 @@ class MCPWriteApprovals:
         owner = owner_checked(owner)
         now = self.wall()
         with self.records.transaction(readonly=True):
-            rows = self.records.listing(_json(owner),LIST_LIMIT)
+            rows = self.records.listing(_json(owner),LIST_LIMIT,now)
             rules = self.records.rule_rows(_json(owner))
         return {'proposals': [self.display(row, now) for row in rows], 'rules': [self.rule_display(row) for row in rules]}
 

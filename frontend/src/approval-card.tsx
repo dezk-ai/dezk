@@ -27,8 +27,9 @@ export function Expiry({at, now}: {at: number; now: number}) {
   return <span className="approval-expiry" title={'Expires at ' + new Date(at * 1000).toLocaleTimeString()}>
     expires in {left < 60 ? `${left} s` : `${Math.round(left / 60)} min`}</span>;
 }
+export type PendingAction = 'approve' | 'deny' | 'read';
 export type CardProps = {proposal: Proposal; now: number; waiting: boolean; ended: boolean; busy: boolean; choices: Map<string, boolean>;
-  decide: (approved: boolean, remember?: boolean) => Promise<void>; markRead?: () => Promise<void>; note?: string};
+  decide: (approved: boolean, remember?: boolean) => Promise<void>; markRead?: () => Promise<void>; note?: string; pendingAction?: PendingAction | null};
 export const Actions = ({busy, decide}: Pick<CardProps, 'busy' | 'decide'>) => <div className="approval-actions">
   <button type="button" disabled={busy} onClick={() => void decide(true)}>Approve</button>
   <button type="button" className="secondary" disabled={busy} onClick={() => void decide(false)}>Deny</button></div>;

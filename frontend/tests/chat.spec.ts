@@ -1483,7 +1483,11 @@ test('an MCP tool write shows its connector, tool and exact arguments and sends 
   let approvalState = 'waiting', jobs: object[] = [];
   await page.route('https://chat.test/approvals', route => route.fulfill({json: {proposals: [], rules: []}}));
   await page.route('https://chat.test/mcp-approvals', route => route.fulfill({json: {proposals: [...jobs, {...proposal, state: approvalState}], rules: [], can_mark_read: true}}));
-  await page.route('https://chat.test/mcp-decide', route => { decision = route.request().postDataJSON(); approvalState = 'approved'; return route.fulfill({json: {}}); });
+  await page.route('https://chat.test/mcp-decide', route => {
+    decision = route.request().postDataJSON();
+    approvalState = 'approved';
+    return route.fulfill({json: {}});
+  });
   let marked: unknown;
   await page.route('https://chat.test/mcp-mark-read', route => { marked = route.request().postDataJSON(); return route.fulfill({json: {}}); });
   await page.route('https://chat.test/decide', route => route.abort());
@@ -1495,22 +1499,33 @@ test('an MCP tool write shows its connector, tool and exact arguments and sends 
     w.view.update('one', [value], false);
   }, liveTurn(1));
   const card = page.locator('.approval-card[data-kind="mcp"]');
-  await expect(card.locator('h3')).toHaveText('Allow create_issue?');
-  await expect(card.locator('.approval-badge')).toContainText('Approval needed ·');
-  await expect(card.locator('.approval-connector')).toHaveText('tracker.create_issue');
+  await expect(card.locator('h3')).toHaveText('Allow create_issue');
+  await expect(card.locator('.approval-status')).toContainText('min left');
+  await expect(card.locator('.approval-status')).not.toContainText('·');
+  await expect(card.locator('.approval-icon')).toHaveCount(0);
+  await expect(card.locator('.approval-badge')).toHaveCount(0);
+  await expect(card.locator('.approval-context-pill')).toHaveCount(0);
+  await expect(card.locator('.approval-connector')).toHaveText('tracker');
   await expect(card.locator('.approval-connector')).toHaveAttribute('title', 'https://tracker.example.test');
   await expect(card.locator('.approval-mcp-fields dt')).toHaveText(['title', 'body', 'labels']);
   await expect(card.locator('.approval-mcp-fields dd').first()).toHaveText('Printer jam');
   expect(await card.locator('.approval-mcp-fields dd').nth(1).evaluate(element => (element as HTMLElement).innerText)).toBe('Line one.\nLine two.');
-  await expect(card.locator('.approval-desc')).toHaveAttribute('title', 'The platform cannot check what the server does.');
-  await expect(card.getByRole('button', {name: 'Always allow'})).toHaveAttribute('title', /Later requests to create_issue on tracker for this agent/);
+  await expect(card).toContainText('Always allow skips future prompts for this tool with any details.');
+  await expect(card).not.toContainText('Sends this exact request once with your connection.');
   await page.evaluate(() => window.addEventListener('platform:connector-changed', () => { (window as any).connectorChanged = true; }));
-  await card.getByRole('button', {name: 'Mark as Read'}).click();
+  // Mark this tool Read requires an inline confirmation step before calling the endpoint.
+  await card.getByRole('button', {name: 'Mark this tool Read'}).click();
+  await expect(card).toContainText('Lets everyone in your company run this tool without approval.');
+  await card.getByRole('button', {name: 'Cancel'}).click();
+  expect(marked).toBeUndefined();
+  await card.getByRole('button', {name: 'Mark this tool Read'}).click();
+  await card.getByRole('button', {name: 'Confirm'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).connectorChanged)).toBe(true);
   await expect.poll(() => marked).toEqual({connector: 'tracker', tool: 'create_issue', nonce: 'mcp-proposal', revision: 1});
   await expect(page.locator('#write-approvals-status')).toHaveText('create_issue is now Read: this request and later ones run without an approval.');
   await card.getByRole('button', {name: 'Raw JSON'}).click();
   await expect(card.locator('.approval-raw pre')).toContainText('"title": "Printer jam"');
+  expect(await card.locator('.approval-raw pre').evaluate(el => getComputedStyle(el).borderTopWidth)).toBe('0px');
   await card.getByRole('button', {name: 'Always allow', exact: true}).click();
   await expect.poll(() => decision).toEqual({nonce: 'mcp-proposal', revision: 1, approved: true, remember: true});
   await expect(card).toContainText('Approved. Waiting for the agent to send this request.');
@@ -1519,21 +1534,48 @@ test('an MCP tool write shows its connector, tool and exact arguments and sends 
   // A background job runs in a conversation that no chat opens. Its waiting card shows in the open chat of its agent,
   // and in no chat of another agent; a member's other open chat and an ended job show nowhere.
   const elsewhere = {...proposal, conversation: 'job', run: turn(9).run, unattended: true};
-  jobs = [{...elsewhere, nonce: 'job-waits', bot_version: 'v1'}, {...elsewhere, nonce: 'other-agent', bot_version: 'v2'},
+  jobs = [{...elsewhere, nonce: 'job-waits', bot_version: 'v1'}, {...elsewhere, nonce: 'job-waits-2', bot_version: 'v1'},
+    {...elsewhere, nonce: 'other-agent', bot_version: 'v2'},
     {...elsewhere, nonce: 'other-chat', bot_version: 'v1', unattended: false},
     {...elsewhere, nonce: 'job-ended', bot_version: 'v1', state: 'expired'}];
+  await page.setViewportSize({width: 375, height: 667});
   await page.evaluate(value => (window as any).view.update('one', [value], false, {v1: 'Helper', v2: 'Scout'}, 'Helper'), liveTurn(1));
-  const job = page.locator('#write-approvals .approval-card');
-  await expect(job).toHaveCount(1, {timeout: 7000});
-  await expect(job).toHaveAttribute('data-approval', 'job-waits');
-  await expect(job.locator('.approval-context-pill')).toHaveText('Background task');
+  const bar = page.locator('.approval-elsewhere-bar');
+  await expect(bar).toContainText('2 approvals waiting', {timeout: 7000});
+  await expect(page.locator('#write-approvals .approval-card')).toHaveCount(0);
+  await expect(page.locator('#chat-starters')).toBeHidden();
+  await bar.getByRole('button', {name: 'Review'}).click();
+  const jobCards = page.locator('#write-approvals .approval-card');
+  await expect(jobCards).toHaveCount(2);
+  await expect(jobCards.first()).toHaveAttribute('data-approval', 'job-waits');
+  await expect(jobCards.first().locator('.approval-context')).toHaveText('Background task');
+  await expect(page.locator('#chat-history')).toBeVisible();
+  const historyBox = await page.locator('#chat-history').boundingBox();
+  expect(historyBox!.height).toBeGreaterThan(80);
+  const firstAllow = await jobCards.first().getByRole('button', {name: 'Allow once'}).boundingBox();
+  expect(firstAllow!.x).toBeGreaterThanOrEqual(0);
+  expect(firstAllow!.x + firstAllow!.width).toBeLessThanOrEqual(375);
   await expect(page.locator('#chat-history .approval-card')).toHaveCount(1);
-  await job.getByRole('button', {name: 'Deny', exact: true}).click();
+  // Per-card pending state: only the clicked card shows Declining… and disables its buttons.
+  let unblock!: () => void;
+  const gate = new Promise<void>(resolve => { unblock = resolve; });
+  await page.unroute('https://chat.test/mcp-decide');
+  await page.route('https://chat.test/mcp-decide', async route => {
+    decision = route.request().postDataJSON();
+    await gate;
+    await route.fulfill({json: {}});
+  });
+  await jobCards.first().getByRole('button', {name: 'Deny', exact: true}).click();
+  await expect(jobCards.first().locator('.approval-status')).toHaveText('Declining\u2026');
+  await expect(jobCards.first().getByRole('button', {name: 'Allow once'})).toBeDisabled();
+  await expect(jobCards.nth(1).locator('.approval-status')).toContainText('min left');
+  await expect(jobCards.nth(1).getByRole('button', {name: 'Allow once'})).toBeEnabled();
+  unblock();
   await expect.poll(() => decision).toEqual({nonce: 'job-waits', revision: 1, approved: false});
-  // The job was stopped: its request is withdrawn, and the card goes.
-  await expect(job).toHaveCount(1);
-  jobs = [{...elsewhere, nonce: 'job-waits', bot_version: 'v1', state: 'refused'}];
-  await expect(job).toHaveCount(0, {timeout: 7000});
+  // The jobs were stopped: their requests are withdrawn, and the bar goes.
+  jobs = [{...elsewhere, nonce: 'job-waits', bot_version: 'v1', state: 'refused'},
+    {...elsewhere, nonce: 'job-waits-2', bot_version: 'v1', state: 'refused'}];
+  await expect(bar).toHaveCount(0, {timeout: 7000});
 });
 
 test('a declined MCP card says Declined once, with no second status line', async ({page}) => {

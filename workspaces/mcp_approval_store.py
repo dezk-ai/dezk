@@ -37,9 +37,16 @@ class MCPQueries(ProviderOperationQueries):
             values += (owner,)
         return self._one(query,values)
 
-    def listing(self, owner, limit):
-        return self._rows(self._execute('SELECT '+self.columns+' FROM '+self.table+' WHERE owner='+self.marker+
-            self.condition+' ORDER BY '+self.order+' DESC LIMIT '+self.marker,(owner,limit)))
+    def listing(self, owner, limit, now=None):
+        if now is None:
+            return self._rows(self._execute('SELECT '+self.columns+' FROM '+self.table+' WHERE owner='+self.marker+
+                self.condition+' ORDER BY '+self.order+' DESC LIMIT '+self.marker,(owner,limit)))
+        waiting = self._rows(self._execute('SELECT '+self.columns+' FROM '+self.table+' WHERE owner='+self.marker+
+            self.condition+" AND state='waiting' AND expires_at>"+self.marker+' ORDER BY '+self.order+' DESC',(owner,now)))
+        recent = self._rows(self._execute('SELECT '+self.columns+' FROM '+self.table+' WHERE owner='+self.marker+
+            self.condition+" AND (state<>'waiting' OR expires_at<="+self.marker+') ORDER BY '+self.order+' DESC LIMIT '+self.marker,
+            (owner,now,limit)))
+        return sorted([*waiting, *recent], key=lambda row: row['id'], reverse=True)
 
     # The company of a row, as the index ``provider_operation_activity`` spells it.
     tenant = "((owner)::jsonb->>'tenant')"

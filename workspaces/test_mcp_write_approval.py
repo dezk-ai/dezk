@@ -133,6 +133,14 @@ class MCPWriteApprovalContract:
         self.assertEqual(ran, [{'unattended': False}, {'unattended': True}])
         with self.assertRaisesRegex(ProviderDenied, 'Invalid connector host call'):
             self.service.handle({**call, 'unattended': False}, 100)
+        # More than LIST_LIMIT proposals: the oldest unexpired waiting one stays listed beside recent decided ones.
+        oldest = self.propose(request=str(uuid4()))
+        newer = [self.propose(request=str(uuid4())) for _ in range(11)]
+        for row in newer:
+            self.approvals.withdraw(self.owner, self.dispatch, row['request'])
+        listed = self.listing()['proposals']
+        self.assertIn(oldest['nonce'], [item['nonce'] for item in listed])
+        self.assertEqual(len([item for item in listed if item['state'] != 'waiting']), 10)
 
     def test_an_approved_write_is_decided_once(self):
         self.propose()
