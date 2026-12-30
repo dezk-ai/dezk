@@ -260,10 +260,28 @@ class ModelLedgerPostgreSQLTests(ModelBrokerV2Fixture):
         self.assertNotEqual(first_pid, second_pid)
         first.close()
         second.close()
+        with self.assertRaises(psycopg.OperationalError):
+            pool.connect(**(parameters | dict(password="Wrong synthetic fixture password")))
+        overflow = pool.connect(**(parameters | dict(application_name="fixture-overflow")))
+        overflow.close()
+        self.assertTrue(overflow.closed)
+        def another_thread():
+            with pool.connect(**parameters) as db:
+                return db.execute('SELECT pg_backend_pid()').fetchone()[0]
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            thread_pid = workers.submit(another_thread).result(timeout=5)
+        self.assertNotIn(thread_pid, (first_pid, second_pid))
         # A separate login in the same helper cannot receive a cached runtime session.
         with pool.connect(**(self.params | dict(dbname=self.database, autocommit=True))) as admin:
             self.assertNotEqual(admin.info.user, self.role)
         borrowed = pool.connect(**parameters)
+        with patch('testing.postgresql_test_support.os.getpid', return_value=pool.pid + 1):
+            with self.assertRaises(RuntimeError):
+                pool.connect(**parameters)
+            borrowed.close()
+            pool.close()
+        self.assertFalse(borrowed.closed)
+        borrowed.close()
         # A closed backend and a live transaction cannot return to the idle list.
         psycopg.Connection.close(borrowed)
         replacement = pool.connect(**parameters)
@@ -279,6 +297,35 @@ class ModelLedgerPostgreSQLTests(ModelBrokerV2Fixture):
         pool.close()
         with self.assertRaises(RuntimeError):
             pool.connect(**parameters)
+
+        # Ended workers must not occupy both idle slots for the rest of the class.
+        workers_pool = FixtureConnections()
+        self.addCleanup(workers_pool.close)
+        barrier = Barrier(2)
+        def worker_session():
+            db = workers_pool.connect(**parameters)
+            try:
+                barrier.wait(timeout=5)
+            finally:
+                db.close()
+            return db
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            ended = [workers.submit(worker_session) for _ in range(2)]
+            ended = [future.result(timeout=5) for future in ended]
+        with workers_pool.connect(**(self.params | dict(dbname=self.database, autocommit=True))):
+            self.assertTrue(all(db.closed for db in ended))
+        # A server thread per request reuses the session of the finished thread.
+        def request_session():
+            db = workers_pool.connect(**parameters)
+            db.close()
+            return db
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            finished = workers.submit(request_session).result(timeout=5)
+        later = workers_pool.connect(**parameters)
+        self.assertIs(later, finished)
+        later.close()
+        self.assertFalse(later.closed)
+        self.assertIs(workers_pool.connect(**parameters), later)
 
     def test_shared_schema_policy_refuses_row_security_and_rewrite_rules(self):
         cases = (

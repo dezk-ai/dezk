@@ -3111,7 +3111,8 @@ test('answer links are absolute http or https, and code, bare domains and other 
     'Unclosed: https://httpbin.org` here.',
     'Bare: httpbin.org and www.example.com/path.',
     'Relative: [site](httpbin.org) and [root](/admin).',
-    'Other: [mail](mailto:a@example.com) [run](javascript:alert(1)) [file](file:///etc/passwd).',
+    'Other: [mail](mailto:a@example.com) [run](javascript:alert(1)) [data](data:text/html,bad) [file](file:///etc/passwd) https://user:secret@evil.example.test/.',
+    'Markup: <img src=x onerror="window.injected=true">.',
     'Fine: [docs](https://example.com/docs) and https://example.org/a.',
     'Shown: [bank.example.com/login](https://evil.test/login) and [www.example.org](https://example.org/).',
     '```',
@@ -3131,10 +3132,14 @@ test('answer links are absolute http or https, and code, bare domains and other 
   await expect(links).toHaveText(['httpbin.org', 'docs', 'example.org', 'bank.example.com/login (evil.test)', 'www.example.org']);
   expect(await links.evaluateAll(all => all.map(a => a.getAttribute('href')))).toEqual(
     ['https://httpbin.org/', 'https://example.com/docs', 'https://example.org/a', 'https://evil.test/login', 'https://example.org/']);
+  expect(await links.evaluateAll(all => all.map(a => [a.getAttribute('target'), a.getAttribute('rel')]))).toEqual(
+    Array(5).fill(['_blank', 'noopener noreferrer']));
+  await expect(answer.locator('img, script')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).injected)).toBeUndefined();
   await expect(answer).toContainText('Unclosed: httpbin.org` here.');
   await expect(answer).toContainText('Bare: httpbin.org and www.example.com/path.');
   await expect(answer).toContainText('Relative: [site](httpbin.org) and [root](/admin).');
-  await expect(answer).toContainText('Other: mail [run](javascript:alert(1)) file.');
+  await expect(answer).toContainText('Other: mail [run](javascript:alert(1)) data file https://user:secret@evil.example.test/.');
   await expect(answer.locator('code a, pre a')).toHaveCount(0);
 });
 
