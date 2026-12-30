@@ -391,6 +391,62 @@ class HostnamePassthroughDialerTests(SelectedHostnameStores, TestCase):
         self.assertEqual(closed["status"], "closed")
         self.assertEqual(
             self.dialer.close(self.request, result["receipt"]), closed)
+        with self.subTest(store="memory"):
+            from .hostname_passthrough import HostnamePassthroughDialerError
+            from .hostname_state import memory_records
+            should_fail = [False]
+            opened = []
+
+            def factory(endpoint, timeout):
+                if should_fail[0]:
+                    raise OSError("refused")
+                left, right = socket.socketpair()
+                opened.extend((left, right))
+                return left
+
+            self.addCleanup(lambda: [s.close() for s in opened])
+
+            def req(number):
+                return _dial_request({
+                    "attempt_id": f"20000000-0000-4000-8000-{number:012d}",
+                    "hostname": "example.com",
+                    "upstream_address": "93.184.216.34",
+                    "protocol": "https",
+                    "port": 443,
+                    "expires_at": 2_000_000_030,
+                })
+
+            mem_path = self.root / "mem-dialer.sqlite3"
+            mem_dialer = HostnamePassthroughDialer(
+                mem_path,
+                connection_factory=factory,
+                capacity=2,
+                records=memory_records(
+                    self.selected_records(mem_path, "passthrough-dialer", {"capacity": 2}),
+                    "passthrough-dialer",
+                ),
+            )
+            self.addCleanup(mem_dialer.close_store)
+            r1 = mem_dialer.dial(req(1))
+            self.assertEqual(r1["status"], "connected")
+            self.assertEqual(mem_dialer.close(req(1), r1["receipt"])["status"], "closed")
+            should_fail[0] = True
+            r2 = mem_dialer.dial(req(2))
+            self.assertEqual(r2["status"], "failed")
+            should_fail[0] = False
+            r3 = mem_dialer.dial(req(3))
+            self.assertEqual(r3["status"], "connected")
+            self.assertEqual(mem_dialer.reconcile(req(1))["status"], "absent")
+            self.assertEqual(mem_dialer.reconcile(req(2))["status"], "failed")
+            r4 = mem_dialer.dial(req(4))
+            self.assertEqual(r4["status"], "connected")
+            self.assertEqual(mem_dialer.reconcile(req(2))["status"], "absent")
+            with self.assertRaisesRegex(HostnamePassthroughDialerError, "capacity unavailable"):
+                mem_dialer.dial(req(5))
+            self.assertEqual(mem_dialer.close(req(3), r3["receipt"])["status"], "closed")
+            r5 = mem_dialer.dial(req(5))
+            self.assertEqual(r5["status"], "connected")
+            self.assertEqual(len(mem_dialer.db.records._tables["rows"]), 2)
 
     def test_restart_reports_connected_socket_as_unknown(self):
         result = self.dialer.dial(self.request)

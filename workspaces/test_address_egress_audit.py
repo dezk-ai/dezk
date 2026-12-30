@@ -102,6 +102,34 @@ class AddressEgressAuditStoreTests(SelectedHostnameStores, TestCase):
         self.assertNotIn("payload", record)
         self.assertNotIn("credential", record)
         self.assertEqual(self.store.fence_pending(), {"fenced": True, "attempts": 0})
+        with self.subTest(memory_capacity="evicts_oldest_terminal_and_enforces_active"):
+            from .hostname_state import HostnameOperation as Op
+            third = memory.reserve(self.context, self.decision(port=8080), now=12)
+            self.assertEqual([(r["attempt"], r["outcome"]) for r in memory.records()],
+                             [(attempt, "denied"), (third, None)])
+            fourth = memory.reserve(self.context, self.decision(port=8443), now=12)
+            self.assertEqual([(r["attempt"], r["outcome"]) for r in memory.records()],
+                             [(third, None), (fourth, None)])
+            with self.assertRaisesRegex(AddressEgressAuditDenied, "capacity unavailable"):
+                memory.reserve(self.context, self.decision(port=9000), now=12)
+            memory.finish(third, outcome="closed", bytes_relayed=5)
+            fifth = memory.reserve(self.context, self.decision(port=9000), now=12)
+            self.assertEqual([(r["attempt"], r["outcome"]) for r in memory.records()],
+                             [(fourth, None), (fifth, None)])
+            memory.finish(fourth, outcome="closed", bytes_relayed=6)
+            before_rollback = [(r["attempt"], r["outcome"]) for r in memory.records()]
+            sample_insert = memory.db.records._tables["rows"][fifth]["insert"]
+            rollback_attempt = str(uuid4())
+            with self.assertRaisesRegex(RuntimeError, "abort"), memory.db.records.transaction():
+                memory.db.records.command(
+                    Op.ADDRESS_AUDIT_RESERVE_ATTEMPTS_INSERT,
+                    (rollback_attempt,) + sample_insert[1:],
+                )
+                raise RuntimeError("abort")
+            self.assertEqual([(r["attempt"], r["outcome"]) for r in memory.records()],
+                             before_rollback)
+            self.assertEqual([(r["attempt"], r["outcome"]) for r in self.store.records()],
+                             [(attempt, "denied")])
 
     def test_process_fence_finalizes_every_pending_attempt(self):
         first = self.store.reserve(self.context, self.decision(port=80), now=12)
