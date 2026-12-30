@@ -124,16 +124,24 @@ def model_setup_snapshot(context):
     endpoints = []
     from .model_endpoint_tuning import endpoint_tuning_state, last_tuning_tests, reconcile_tuning_report
     from .model_endpoints import effort_choices
-    from .group_model_policy import current_group_model_policy
-    from .models import AssistantRoutine, BotModelChoice, Team
+    from .models import AssistantRoutine, BotModelChoice, GroupModelPolicy
     from django.db.models import Q
     tuning_tests = last_tuning_tests([row['record'] for row in context['model_endpoints']])
     organization = context['selected'].organization
     group_defaults_by_key = {}
-    for team in Team.objects.filter(organization=organization, active=True).order_by('name'):
-        policy = current_group_model_policy(team)
-        if policy is not None and policy.default_model:
-            group_defaults_by_key.setdefault(policy.default_model, []).append(team.name)
+    seen_teams = set()
+    for policy in (
+        GroupModelPolicy.objects.filter(organization=organization, team__active=True)
+        .select_related('team')
+        .order_by('team_id', '-revision')
+    ):
+        if policy.team_id in seen_teams:
+            continue
+        seen_teams.add(policy.team_id)
+        if policy.default_model:
+            group_defaults_by_key.setdefault(policy.default_model, []).append(policy.team.name)
+    for names in group_defaults_by_key.values():
+        names.sort()
     agent_picks_by_key = {}
     endpoint_keys = [f"endpoint:{row['record'].pk}" for row in context['model_endpoints']]
     if endpoint_keys:

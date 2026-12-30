@@ -199,7 +199,27 @@ class BotModelChoiceTests(TestCase):
         self.assertFalse(BotModelChoice.objects.exists())
 
         # Lifecycle guards: reject retired and reject switching onto legacy/retiring (#1971).
+        from types import SimpleNamespace
         from unittest.mock import patch
+        from .managed_ai_connect import is_managed_endpoint
+        from .model_endpoints import endpoint_lifecycles
+        from .model_selection import select_model
+        from .models import ModelEndpoint, ModelSelection
+        self.assertTrue(is_managed_endpoint(SimpleNamespace(kind=ModelEndpoint.Kind.OPENAI, base_url='https://models.dezk.ai')))
+        self.assertTrue(is_managed_endpoint(SimpleNamespace(kind=ModelEndpoint.Kind.OPENAI, base_url='https://models.dezk.ai/v1')))
+        self.assertFalse(is_managed_endpoint(SimpleNamespace(kind=ModelEndpoint.Kind.OPENAI, base_url='https://models.dezk.ai/v2')))
+        self.assertFalse(is_managed_endpoint(SimpleNamespace(kind=ModelEndpoint.Kind.OPENAI, base_url='https://other.example.test/v1')))
+        bad_raw = {
+            str(self.spark_endpoint.pk): {
+                'lifecycle': 'retiring', 'retires_on': 'next Tuesday',
+                'replacement': 'bad id with spaces', 'replacement_label': 'Line1\nLine2',
+            }
+        }
+        with patch('workspaces.extensions.around', side_effect=lambda _ev, _fn: (lambda *_a, **_k: bad_raw)):
+            sanitized = endpoint_lifecycles(self.org, [self.spark_endpoint])[str(self.spark_endpoint.pk)]
+        self.assertEqual(sanitized, {
+            'lifecycle': 'legacy', 'retires_on': '', 'replacement': '', 'replacement_label': '',
+        })
         lc_retiring = {self.spark.removeprefix('endpoint:'): {
             'lifecycle': 'retiring', 'retires_on': '2027-01-30',
             'replacement': self.qwen, 'replacement_label': 'Qwen'}}
@@ -209,23 +229,38 @@ class BotModelChoiceTests(TestCase):
             snap = snapshot(self.person, self.bot)
             spark_choice = next(c for c in snap['choices'] if c['key'] == self.spark)
             self.assertEqual((spark_choice['lifecycle'], spark_choice['retires_on']), ('retiring', '2027-01-30'))
+            # Re-selecting the already-selected company default (spark) is allowed (carry-over).
+            select_model(self.admin, transport=ModelSelection.Transport.ENDPOINT,
+                         endpoint=self.spark.removeprefix('endpoint:'))
         lc_retired = {self.spark.removeprefix('endpoint:'): {
             'lifecycle': 'retired', 'retires_on': '2026-12-01',
             'replacement': self.qwen, 'replacement_label': 'Qwen'}}
         with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retired):
             with self.assertRaisesRegex(ValidationError, 'retired|Model choice is unavailable'):
                 choose(self.person, self.bot, self.spark)
-        # Company default selection also rejects retired/retiring endpoints for new selection.
-        from .model_selection import select_model
-        from .models import ModelSelection
-        with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retiring):
+        # Company default and group policy reject switching onto retiring/retired qwen.
+        lc_qwen_retiring = {self.qwen.removeprefix('endpoint:'): {
+            'lifecycle': 'retiring', 'retires_on': '2027-01-30',
+            'replacement': self.spark, 'replacement_label': 'Spark'}}
+        with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_qwen_retiring):
             with self.assertRaisesRegex(ValidationError, 'retiring on 2027-01-30'):
                 select_model(self.admin, transport=ModelSelection.Transport.ENDPOINT,
-                             endpoint=self.spark.removeprefix('endpoint:'))
-        with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retired):
+                             endpoint=self.qwen.removeprefix('endpoint:'))
+            with self.assertRaises(ValidationError):
+                self.allow([self.qwen, self.spark])
+            with self.assertRaises(ValidationError):
+                self.allow([self.spark], default=self.qwen)
+        # Carried retiring key in an existing group policy remains savable.
+        self.allow([self.qwen, self.spark], default=self.qwen)
+        with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_qwen_retiring):
+            self.allow([self.qwen, self.spark], default=self.qwen)
+        lc_qwen_retired = {self.qwen.removeprefix('endpoint:'): {
+            'lifecycle': 'retired', 'retires_on': '2026-12-01',
+            'replacement': self.spark, 'replacement_label': 'Spark'}}
+        with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_qwen_retired):
             with self.assertRaisesRegex(ValidationError, 'retired'):
                 select_model(self.admin, transport=ModelSelection.Transport.ENDPOINT,
-                             endpoint=self.spark.removeprefix('endpoint:'))
+                             endpoint=self.qwen.removeprefix('endpoint:'))
 
 
     def test_the_number_of_bots_with_their_own_model_is_bounded(self):

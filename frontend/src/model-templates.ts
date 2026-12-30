@@ -11,7 +11,7 @@
  * A model whose context window Hermes does not list is left out, except GPT-6.1 (owner, 2026-11-12), marked below. Each value is capped at the
  * platform's bounds when the form uses it. A template only fills the form; the server checks
  * every value again, and Test connection proves the model answers. */
-export type ModelTemplate = {id: string; label: string; context: number; output?: number};
+export type ModelTemplate = {id: string; label: string; context?: number; output?: number};
 export type ModelProvider = {id: string; label: string; kind: string; url: string; help: string;
   models: ModelTemplate[]; servers?: {kind: string; label: string; url: string; model: string}[]};
 

@@ -255,7 +255,7 @@ def endpoint_lifecycles(organization, records):
     raw = around('model.lifecycle', _default_endpoint_lifecycles)(organization, records)
     if not isinstance(raw, dict):
         return {}
-    from workspaces.model_endpoint import LIFECYCLE_STATES
+    from workspaces.model_endpoint import LIFECYCLE_STATES, _valid_iso_date
     clean = {}
     for record in records:
         key = str(record.pk)
@@ -265,9 +265,30 @@ def endpoint_lifecycles(organization, records):
         state = item.get('lifecycle')
         if state not in LIFECYCLE_STATES:
             continue
-        retires_on = item.get('retires_on') if isinstance(item.get('retires_on'), str) else ''
-        replacement = item.get('replacement') if isinstance(item.get('replacement'), str) else ''
-        replacement_label = item.get('replacement_label') if isinstance(item.get('replacement_label'), str) else ''
+        raw_retires = item.get('retires_on')
+        retires_on = _valid_iso_date(raw_retires) if isinstance(raw_retires, str) else ''
+        if state == 'retiring' and not retires_on:
+            state = 'legacy'
+        raw_rep = item.get('replacement')
+        if isinstance(raw_rep, str):
+            stripped_rep = raw_rep.strip()
+            replacement = (
+                stripped_rep
+                if 0 < len(stripped_rep) <= 128 and all(33 <= ord(c) <= 126 for c in stripped_rep)
+                else ''
+            )
+        else:
+            replacement = ''
+        raw_label = item.get('replacement_label')
+        if isinstance(raw_label, str):
+            stripped_label = raw_label.strip()
+            replacement_label = (
+                stripped_label
+                if 0 < len(stripped_label) <= 80 and all(c.isprintable() and (not c.isspace() or c == ' ') for c in stripped_label)
+                else ''
+            )
+        else:
+            replacement_label = ''
         if state == 'active' and not retires_on and not replacement:
             continue
         clean[key] = {
@@ -286,8 +307,7 @@ def selectable(record, *, ignore_security=False, policy=UNRESOLVED, digests=None
         return False, 'removed'
     if not record.enabled:
         return False, 'disabled'
-    resolved_lifecycles = endpoint_lifecycles(record.organization, [record]) if lifecycles is None else lifecycles
-    if (resolved_lifecycles.get(str(record.pk)) or {}).get('lifecycle') == 'retired':
+    if lifecycles is not None and (lifecycles.get(str(record.pk)) or {}).get('lifecycle') == 'retired':
         return False, 'retired'
     if not ignore_security:
         from .model_access import allowed
@@ -302,6 +322,10 @@ def selectable(record, *, ignore_security=False, policy=UNRESOLVED, digests=None
     if record.key is not None and record.key.provider != endpoint_key_provider(record.kind, record.base_url):
         # Registration never binds another provider's key; a row that does fails closed.
         return False, 'unavailable: its key belongs to another provider'
+    if lifecycles is None:
+        resolved_lifecycles = endpoint_lifecycles(record.organization, [record])
+        if (resolved_lifecycles.get(str(record.pk)) or {}).get('lifecycle') == 'retired':
+            return False, 'retired'
     return True, ''
 
 

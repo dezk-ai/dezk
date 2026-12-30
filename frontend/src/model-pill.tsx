@@ -8,6 +8,7 @@ import {pageCsrf as csrf} from './client';
 import {hasModelLogo, ModelLogo} from './model-logo';
 import {pollVisible} from './polling';
 import {accountInterval, onAccountChange} from './feed';
+import {formatLifecycleDate} from './model-setup/types';
 import {EFFORT_NAMES} from './run-usage';
 import {useSlot, extensionText} from './slots';
 import {showToast} from './toast';
@@ -31,25 +32,23 @@ export type ModelPicker = {bot: string; choices: ModelChoice[]; current: string;
   job_choice?: string; job_choice_dropped?: boolean};
 /** Effort level names, shared by Admin › Models and each agent's settings. */
 export {EFFORT_NAMES};
-
-export function formatRetiringDate(iso?: string): string {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '';
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'});
-}
+export {formatLifecycleDate as formatRetiringDate} from './model-setup/types';
 
 export function isNewPickAllowed(choice?: {lifecycle?: ModelLifecycle}): boolean {
   return !choice?.lifecycle || choice.lifecycle === 'active';
 }
 
-export function visiblePickerChoices(choices: ModelChoice[], currentKey = ''): ModelChoice[] {
-  return choices.filter(choice => isNewPickAllowed(choice) || (Boolean(currentKey) && choice.key === currentKey));
+export function visiblePickerChoices(choices: ModelChoice[], currentKey = '', savedKey = ''): ModelChoice[] {
+  return choices.filter(choice =>
+    isNewPickAllowed(choice)
+    || (Boolean(currentKey) && choice.key === currentKey)
+    || (Boolean(savedKey) && choice.key === savedKey));
 }
 
 export function modelOptionLabel(choice: {name?: string; label: string; lifecycle?: ModelLifecycle; retires_on?: string}): string {
   const base = choice.name || choice.label;
   if (choice.lifecycle === 'retiring') {
-    return choice.retires_on ? `${base} (retiring ${formatRetiringDate(choice.retires_on)})` : `${base} (retiring)`;
+    return choice.retires_on ? `${base} (retiring ${formatLifecycleDate(choice.retires_on)})` : `${base} (retiring)`;
   }
   if (choice.lifecycle === 'legacy') return `${base} (legacy)`;
   if (choice.lifecycle === 'retired') return `${base} (retired)`;
@@ -59,15 +58,21 @@ export function modelOptionLabel(choice: {name?: string; label: string; lifecycl
 export function retiringNotice(picker: ModelPicker): string {
   if (picker.current_lifecycle !== 'retiring' && picker.current_lifecycle !== 'retired') return '';
   const name = picker.current_label || label(picker, picker.current);
-  const when = picker.current_retires_on ? ` on ${formatRetiringDate(picker.current_retires_on)}` : '';
+  const when = picker.current_retires_on ? ` on ${formatLifecycleDate(picker.current_retires_on)}` : '';
   const activeChoices = picker.choices.filter(choice => choice.key !== picker.current && isNewPickAllowed(choice));
+  const repChoice = picker.current_replacement
+    ? activeChoices.find(choice => choice.key === picker.current_replacement || choice.model === picker.current_replacement)
+    : undefined;
+  const target = repChoice
+    ? (picker.current_replacement_label || repChoice.name || repChoice.label)
+    : 'another model';
   if (picker.current_lifecycle === 'retired') {
     return activeChoices.length
-      ? `${name} is retired. Switch this agent to ${picker.current_replacement_label || picker.current_replacement || 'another model'}.`
+      ? `${name} is retired. Switch this agent to ${target}.`
       : `${name} is retired. Ask a company admin to allow another model.`;
   }
   return activeChoices.length
-    ? `${name} stops${when}. Switch this agent to ${picker.current_replacement_label || picker.current_replacement || 'another model'}.`
+    ? `${name} stops${when}. Switch this agent to ${target}.`
     : `${name} stops${when}. Ask a company admin to allow another model.`;
 }
 
@@ -522,7 +527,7 @@ export function ModelSelect({
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const choices = visiblePickerChoices(picker.choices, value);
+  const choices = visiblePickerChoices(picker.choices, value, picker.current);
   const anyLogo = choices.some(c => hasModelLogo({model: c.model}));
   const q = query.trim().toLowerCase();
   const ranked = rankModelChoices(choices, query);

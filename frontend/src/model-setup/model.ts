@@ -23,7 +23,7 @@ export function managedCatalogTemplates(catalog?: ManagedAiCatalogEntry[]): Mode
     .map(item => ({
       id: item.id,
       label: item.label || item.id,
-      context: item.context_tokens || 200_000,
+      ...(typeof item.context_tokens === 'number' && item.context_tokens > 0 ? {context: item.context_tokens} : {}),
       ...(item.max_output_tokens ? {output: item.max_output_tokens} : {}),
     }));
 }
@@ -115,6 +115,19 @@ function applyTemplateModel(
       outputTokens: '',
       outputTouched: false,
       suggested: 0,
+      details: true,
+    };
+  }
+  if (!picked.context) {
+    const output = picked.output ? clamp(picked.output, bounds.output) : 0;
+    return {
+      ...state,
+      model: modelId,
+      label: state.labelTouched ? state.label : picked.label,
+      contextTokens: '',
+      outputTokens: output ? String(output) : '',
+      outputTouched: false,
+      suggested: output,
       details: true,
     };
   }

@@ -358,7 +358,7 @@ def _live_catalog_models(org, member=None, *, ttl_seconds=_CATALOG_CACHE_TTL_SEC
             base_url=origin,
             model_key_id=str(named_key.pk),
         )
-    except (ValidationError, ProviderDenied, OSError):
+    except Exception:
         _cache_put((), min(ttl_seconds, _CATALOG_NEGATIVE_TTL_SECONDS))
         return []
     if result.get('outcome') != 'ok':
@@ -416,14 +416,14 @@ def cached_lifecycles(organization):
 
 def is_managed_endpoint(record):
     """Whether *record* points at the configured Dezk Managed AI gateway origin."""
+    if record.kind != ModelEndpoint.Kind.OPENAI:
+        return False
     try:
         origin = managed_ai_origin()
+        record_origin = managed_ai_origin(record.base_url)
     except ValueError:
         return False
-    return (
-        record.kind == ModelEndpoint.Kind.OPENAI
-        and record.base_url.rstrip('/') == origin.rstrip('/')
-    )
+    return record_origin == origin
 
 
 def snapshot(member):
