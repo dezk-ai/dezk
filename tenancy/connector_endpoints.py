@@ -749,10 +749,14 @@ def _record_discovery(member, record, tools, revision, info, *, enable_defaults=
     # with its default class, when it is new, or when nothing is enabled yet. A tool
     # the earlier discovery listed keeps its state, so an administrator's choice is
     # never reversed; at most the per-connector limit is enabled.
+    # Owner, 2026-12-30 (amends 2026-10-31): drop the "or when nothing is enabled yet"
+    # fallback so rediscovery never turns back on tools an administrator explicitly
+    # disabled (or that an assistant discovery recorded with enable_defaults=False).
+    # A tool whose prior record explicitly had offerable=False turns on once offerable.
     defaults = [t['name'] for t in tools
                 if enable_defaults and t['offerable'] and tool_name(current.label, t['name'])
                 and t['name'] not in kept and t['name'] not in suspended
-                and (t['name'] not in before or not current.operations)]
+                and (t['name'] not in before or before[t['name']].get('offerable') is False)]
     enabled = list(kept) + defaults[:max(0, MCP_CATALOG_TOOLS - len(kept))]
     default_effects = {t['name']: default_effect(t) for t in tools}
     record = _revision_of(member, organization, current, tools=tools, operations=enabled,
