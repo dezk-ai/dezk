@@ -1206,9 +1206,10 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         calls.clear()
         audit.clear()
         self.assertEqual(await (await self.post('question_answer', answer)).json(), {'answered': False})
-        self.assertEqual((calls, [outcome for _, outcome in audit]), (
-            [('private_chat', self.owner['subject'])], ['reserved', 'refused']))
-        self.assertEqual(audit[0][0]['fields'], {'conversation': self.conversation, 'turn': answer['turn']})
+        self.assertEqual((calls, audit), ([('private_chat', self.owner['subject'])], [
+            (member_record(self.owner, 'question_answer', answer), outcome) for outcome in ('reserved', 'refused')]))
+        self.assertIn(answer['turn'], str(audit))
+        self.assertNotIn('Private words', str(audit))
 
     async def test_conversation_search_is_private_chat_unaudited_and_closed(self):
         """ADR 0204: the owner's search is a private_chat read with a closed body. Like the
