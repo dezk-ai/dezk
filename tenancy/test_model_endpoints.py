@@ -857,7 +857,7 @@ class ModelEndpointTests(TestCase):
                                                                     'key': {'handle': str(key.handle), 'provider_workspace': 'Fixture WS',
                                                                             'key_id': 'k-2026', 'key_version': 1}}})
         self.assertNotIn('sk-ant', str(registry.call_args))
-        for outcome, text in (('model-missing', 'Model missing: the server answered but does not serve that model.'),
+        for outcome, text in (('model-missing', 'Model missing: the server answered but does not serve that model, or not to this account.'),
                               ('key-refused', 'Key refused: the API did not accept the registered key, or the key is no longer current.')):
             registry.return_value = reachable(outcome=outcome)
             self.assertContains(self.post(reverse('model-endpoint-test'), {'endpoint': str(record.pk)}), text)

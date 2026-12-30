@@ -51,7 +51,7 @@ OUTCOME_TEXT = {
     'reachable': 'Reachable, model present.',
     'unreachable': 'Unreachable: the server did not answer at that address.',
     'tls-refused': 'TLS refused: the certificate did not verify against the system trust store.',
-    'model-missing': 'Model missing: the server answered but does not serve that model.',
+    'model-missing': 'Model missing: the server answered but does not serve that model, or not to this account.',
     'digest-changed': 'The model on that server changed since it was tested. Save the model again, then choose Test, to accept the new version.',
     'version-mismatch': "That server's version isn't supported. Ask whoever runs Dezk for your company which version to run.",
     'key-refused': 'Key refused: the API did not accept the registered key, or the key is no longer current.',

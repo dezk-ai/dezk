@@ -631,11 +631,15 @@ def _bedrock_control_host(base_url):
     return control_host
 
 
-def _bedrock_catalog_rows(control_host, timeout, headers_for):
+def _bedrock_catalog_rows(control_host, timeout, headers_for, *, chat_completions=False):
     """Read streaming inference profiles and on-demand foundation models from
-    an AWS Bedrock control host, returning ``(rows, statuses, complete)``."""
+    an AWS Bedrock control host, returning ``(rows, statuses, complete)``.
+
+    With ``chat_completions``, leave out each model that the catalog says the
+    OpenAI-compatible route does not serve, and the profiles of such a model."""
     control = _Probe(f'https://{control_host}', timeout)
     rows = []
+    not_served = set()
     statuses = []
     complete = True
     for path, key in (('/inference-profiles', 'inferenceProfileSummaries'),
@@ -656,6 +660,10 @@ def _bedrock_catalog_rows(control_host, timeout, headers_for):
                 for item in items:
                     if not isinstance(item, dict):
                         continue
+                    apis = item.get('inferenceAPIsSupported')
+                    if chat_completions and isinstance(apis, dict) and apis.get('openAiChatCompletions') is False:
+                        not_served.add(str(item.get('modelId')))
+                        continue
                     if item.get('responseStreamingSupported') is False:
                         continue
                     if path == '/foundation-models' and 'inferenceTypesSupported' in item:
@@ -673,7 +681,14 @@ def _bedrock_catalog_rows(control_host, timeout, headers_for):
             next_token = token
         if not endpoint_complete:
             complete = False
-    return rows, statuses, complete
+    return [row for row in rows if not not_served & _bedrock_profile_models(row)], statuses, complete
+
+
+def _bedrock_profile_models(row):
+    """The IDs of the foundation models behind an inference profile."""
+    models = row.get('models')
+    arns = [model.get('modelArn') for model in models if isinstance(model, dict)] if isinstance(models, list) else []
+    return {arn.rsplit('/', 1)[-1] for arn in arns if isinstance(arn, str)}
 
 
 def _bedrock_catalog_ids(rows):
@@ -704,7 +719,7 @@ def _probe_bedrock_openai(target, client, control_host, timeout, credential):
     auth_header = {'Authorization': 'Bearer ' + credential}
     try:
         rows, statuses, complete = _bedrock_catalog_rows(
-            control_host, timeout, headers_for=lambda _path, _query: auth_header)
+            control_host, timeout, headers_for=lambda _path, _query: auth_header, chat_completions=True)
     except ssl.SSLError:
         raise
     except (OSError, http.client.HTTPException, ValueError, TimeoutError, socket.timeout):
@@ -724,6 +739,9 @@ def _probe_bedrock_openai(target, client, control_host, timeout, credential):
     body = json.dumps({'model': target['model'], 'messages': []}).encode()
     status, _ = client.send('POST', openai_api_path(target['base_url'], 'chat/completions'),
                             body, {'Content-Type': 'application/json', **auth_header})
+    if status == 403 and catalog_verified:
+        # The key read the catalog, so the refusal is about this model: AWS has not opened it to the account.
+        return _result('model-missing')
     if status in (401, 403):
         return _result('key-refused')
     if status in (200, 400, 422):
@@ -1137,7 +1155,7 @@ def _discover_bedrock(target, timeout, credential):
 def _discover_bedrock_openai(control_host, timeout, credential):
     auth_header = {'Authorization': 'Bearer ' + credential}
     rows, statuses, _ = _bedrock_catalog_rows(
-        control_host, timeout, headers_for=lambda _path, _query: auth_header)
+        control_host, timeout, headers_for=lambda _path, _query: auth_header, chat_completions=True)
     if 200 in statuses:
         return {'outcome': 'ok', 'models': _discover_entries('bedrock', rows)}
     if any(status == 401 for status in statuses):

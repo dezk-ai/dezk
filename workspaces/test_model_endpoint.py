@@ -823,12 +823,19 @@ class ProbeTests(TestCase):
                 ], 'nextToken': 'page2'}),
                 (ctrl, 'GET', '/inference-profiles?nextToken=page2'): (200, {'inferenceProfileSummaries': [
                     {'inferenceProfileId': 'us.moonshotai.kimi-k3.1', 'inferenceProfileName': 'US Kimi K3.1'},
+                    {'inferenceProfileId': 'us.anthropic.claude-haiku-5-5', 'inferenceProfileName': 'US Claude Haiku 5.5',
+                     'models': [{'modelArn': 'arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-5-5'}]},
                 ]}),
                 (ctrl, 'GET', '/foundation-models'): (200, {'modelSummaries': [
                     {'modelId': 'amazon.ergo-1.0', 'modelName': 'Amazon Ergo 1.0',
                      'responseStreamingSupported': True, 'inferenceTypesSupported': ['ON_DEMAND']},
-                    {'modelId': 'xai.grok-4.7', 'modelName': 'Grok 4.7',
+                    {'modelId': 'xai.grok-4.7', 'modelName': 'Grok 4.7', 'inferenceAPIsSupported': {'openAiChatCompletions': True},
                      'responseStreamingSupported': True, 'inferenceTypesSupported': ['INFERENCE_PROFILE']},
+                    # The OpenAI-compatible route does not serve these two, so no list and no test accepts them.
+                    {'modelId': 'anthropic.claude-haiku-5-5', 'inferenceAPIsSupported': {'openAiChatCompletions': False},
+                     'responseStreamingSupported': True, 'inferenceTypesSupported': ['INFERENCE_PROFILE']},
+                    {'modelId': 'amazon.nova-micro-v1:0', 'inferenceAPIsSupported': {'openAiChatCompletions': False},
+                     'responseStreamingSupported': True, 'inferenceTypesSupported': ['ON_DEMAND']},
                     {'modelId': 'amazon.titan-embed-text-v1', 'modelName': 'Titan Embed',
                      'responseStreamingSupported': False},
                 ]}),
@@ -902,15 +909,16 @@ class ProbeTests(TestCase):
             self.assertEqual((res['outcome'], res.get('model_unverified')), ('reachable', None))
             self.assertNotIn(api_key, json.dumps(res))
 
-            self.assertEqual(probe({**openai_bedrock_target, 'model': 'xai.grok-4.7'}, credential=api_key)['outcome'],
-                             'model-missing')
+            for name in ('xai.grok-4.7', 'us.anthropic.claude-haiku-5-5', 'amazon.nova-micro-v1:0'):
+                self.assertEqual(probe({**openai_bedrock_target, 'model': name}, credential=api_key)['outcome'], 'model-missing')
 
             app_profile_arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123'
             res = probe({**openai_bedrock_target, 'model': app_profile_arn}, credential=api_key)
             self.assertEqual((res['outcome'], res.get('model_unverified')), ('reachable', True))
 
+            # The key reads the catalog, so a refusal is about the model that AWS has not opened to the account.
             FakeBedrockProbe.responses[(rt_openai, 'POST', '/openai/v1/chat/completions')] = (403, {})
-            self.assertEqual(probe(openai_bedrock_target, credential=api_key)['outcome'], 'key-refused')
+            self.assertEqual(probe(openai_bedrock_target, credential=api_key)['outcome'], 'model-missing')
 
             FakeBedrockProbe.responses = {
                 (ctrl, 'GET', '/inference-profiles'): (403, {}),
