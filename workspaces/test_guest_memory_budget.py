@@ -136,6 +136,7 @@ class StoreBudgetTests(SimpleTestCase):
 
 class ProviderBudgetTests(SimpleTestCase):
     def setUp(self):
+        from .computer_density import DeclaredDensity
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -144,6 +145,8 @@ class ProviderBudgetTests(SimpleTestCase):
         for target in (
                 patch('workspaces.desktop_provider._profile_fstat', side_effect=self.root_owned),
                 patch('workspaces.desktop_provider.host_memory_gib', return_value=61),
+                patch('workspaces.computer_density.host_density',
+                      side_effect=lambda backend, reader=None: DeclaredDensity(backend)),
                 patch.object(BrowserBackend, '__init__', autospec=True,
                              side_effect=lambda backend, root, *args, **kwargs: setattr(backend, 'root', Path(root)))):
             target.start()
