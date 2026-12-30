@@ -295,6 +295,7 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
     session_token:'bedrockSessionExample',role_arn:'arn:aws:iam::123456789012:role/BedrockRole',external_id:'ext-123',
   });
   await page.getByLabel('Provider').selectOption('bedrock');
+  await expect(page.locator('#model-endpoint-form')).toContainText('bedrock-mantle.<region>.api.aws/v1 address lists fewer models and may lack newer partner models.');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1');
   await expect(page.getByLabel('Name shown to members')).toHaveValue('Amazon Ergo 1.0 (Global)');
   await expect(page.getByLabel('Model ID')).toHaveValue('global.amazon.ergo-1.0');

@@ -813,6 +813,126 @@ class ProbeTests(TestCase):
                 ],
             })
 
+            # Bedrock OpenAI-compatible runtime host with a bearer API key reads the derived control-host catalog.
+            api_key = 'bedrock-api-key-secret'
+            rt_openai = f'{rt}/openai/v1'
+            auth_bearer = {'Authorization': f'Bearer {api_key}'}
+            catalog_responses = {
+                (ctrl, 'GET', '/inference-profiles'): (200, {'inferenceProfileSummaries': [
+                    {'inferenceProfileId': 'us.xai.grok-4.7', 'inferenceProfileName': 'US Grok 4.7', 'extra': 'drop'},
+                ], 'nextToken': 'page2'}),
+                (ctrl, 'GET', '/inference-profiles?nextToken=page2'): (200, {'inferenceProfileSummaries': [
+                    {'inferenceProfileId': 'us.moonshotai.kimi-k3.1', 'inferenceProfileName': 'US Kimi K3.1'},
+                ]}),
+                (ctrl, 'GET', '/foundation-models'): (200, {'modelSummaries': [
+                    {'modelId': 'amazon.ergo-1.0', 'modelName': 'Amazon Ergo 1.0',
+                     'responseStreamingSupported': True, 'inferenceTypesSupported': ['ON_DEMAND']},
+                    {'modelId': 'xai.grok-4.7', 'modelName': 'Grok 4.7',
+                     'responseStreamingSupported': True, 'inferenceTypesSupported': ['INFERENCE_PROFILE']},
+                    {'modelId': 'amazon.titan-embed-text-v1', 'modelName': 'Titan Embed',
+                     'responseStreamingSupported': False},
+                ]}),
+            }
+            FakeBedrockProbe.responses = dict(catalog_responses)
+            probe_calls.clear()
+            listed_api = discover_models({'kind': 'openai', 'base_url': rt_openai}, credential=api_key)
+            self.assertEqual(listed_api, {
+                'outcome': 'ok',
+                'models': [
+                    {'id': 'us.xai.grok-4.7', 'label': 'US Grok 4.7',
+                     'context_tokens': None, 'max_output_tokens': None},
+                    {'id': 'us.moonshotai.kimi-k3.1', 'label': 'US Kimi K3.1',
+                     'context_tokens': None, 'max_output_tokens': None},
+                    {'id': 'amazon.ergo-1.0', 'label': 'Amazon Ergo 1.0',
+                     'context_tokens': None, 'max_output_tokens': None},
+                ],
+            })
+            self.assertTrue(all(call[0] == ctrl and call[3] == auth_bearer for call in probe_calls))
+
+            FakeBedrockProbe.responses = {
+                (ctrl, 'GET', '/inference-profiles'): (403, {}),
+                (ctrl, 'GET', '/foundation-models'): (403, {}),
+            }
+            self.assertEqual(discover_models({'kind': 'openai', 'base_url': rt_openai}, credential=api_key),
+                             {'outcome': 'unsupported', 'models': []})
+
+            FakeBedrockProbe.responses = {
+                (ctrl, 'GET', '/inference-profiles'): (401, {}),
+                (ctrl, 'GET', '/foundation-models'): (401, {}),
+            }
+            self.assertEqual(discover_models({'kind': 'openai', 'base_url': rt_openai}, credential=api_key),
+                             {'outcome': 'key-refused', 'models': []})
+
+            fips_rt = 'https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com/openai/v1'
+            fips_ctrl = 'https://bedrock-fips.us-gov-west-1.amazonaws.com'
+            FakeBedrockProbe.responses = {
+                (fips_ctrl, 'GET', '/inference-profiles'): (200, {'inferenceProfileSummaries': [
+                    {'inferenceProfileId': 'us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0',
+                     'inferenceProfileName': 'Gov Claude Sonnet 4.5'},
+                ]}),
+                (fips_ctrl, 'GET', '/foundation-models'): (200, {'modelSummaries': []}),
+            }
+            probe_calls.clear()
+            self.assertEqual(discover_models({'kind': 'openai', 'base_url': fips_rt}, credential=api_key)['outcome'], 'ok')
+            self.assertTrue(all(call[0] == fips_ctrl and call[3] == auth_bearer for call in probe_calls))
+
+            for other_base, expected_path in (
+                ('https://bedrock-mantle.us-east-1.api.aws/v1', '/v1/models'),
+                ('https://bedrock-runtime.us-east-1.amazonaws.com:8443/openai/v1', '/openai/v1/models'),
+                ('https://bedrock-runtime.us-east-1.amazonaws.com.evil.test/openai/v1', '/openai/v1/models'),
+            ):
+                normalized_other = normalized_base_url(other_base, allow_path=True)
+                FakeBedrockProbe.responses = {(normalized_other, 'GET', expected_path): (200, {'data': [{'id': 'm1'}]})}
+                probe_calls.clear()
+                self.assertEqual(discover_models({'kind': 'openai', 'base_url': other_base}, credential=api_key),
+                                 {'outcome': 'ok', 'models': [{'id': 'm1', 'label': '', 'context_tokens': None,
+                                                               'max_output_tokens': None}]})
+                self.assertEqual([(call[0], call[2]) for call in probe_calls], [(normalized_other, expected_path)])
+                self.assertNotIn(ctrl, [call[0] for call in probe_calls])
+
+            openai_bedrock_target = {
+                'kind': 'openai', 'base_url': rt_openai, 'model': 'us.xai.grok-4.7',
+                'digest': None, 'build': None, 'key': KEY,
+            }
+            FakeBedrockProbe.responses = {
+                **catalog_responses,
+                (rt_openai, 'POST', '/openai/v1/chat/completions'): (400, {'error': {'message': 'messages empty'}}),
+            }
+            res = probe(openai_bedrock_target, credential=api_key)
+            self.assertEqual((res['outcome'], res.get('model_unverified')), ('reachable', None))
+            self.assertNotIn(api_key, json.dumps(res))
+
+            self.assertEqual(probe({**openai_bedrock_target, 'model': 'xai.grok-4.7'}, credential=api_key)['outcome'],
+                             'model-missing')
+
+            FakeBedrockProbe.responses[(rt_openai, 'POST', '/openai/v1/chat/completions')] = (403, {})
+            self.assertEqual(probe(openai_bedrock_target, credential=api_key)['outcome'], 'key-refused')
+
+            FakeBedrockProbe.responses = {
+                (ctrl, 'GET', '/inference-profiles'): (403, {}),
+                (ctrl, 'GET', '/foundation-models'): (403, {}),
+                (rt_openai, 'POST', '/openai/v1/chat/completions'): (400, {'error': {'message': 'messages empty'}}),
+            }
+            res = probe(openai_bedrock_target, credential=api_key)
+            self.assertEqual((res['outcome'], res.get('model_unverified')), ('reachable', True))
+
+            FakeBedrockProbe.responses[(rt_openai, 'POST', '/openai/v1/chat/completions')] = (401, {})
+            self.assertEqual(probe(openai_bedrock_target, credential=api_key)['outcome'], 'key-refused')
+
+            FakeBedrockProbe.responses = {
+                (ctrl, 'GET', '/inference-profiles'): (401, {}),
+                (ctrl, 'GET', '/foundation-models'): (401, {}),
+            }
+            self.assertEqual(probe(openai_bedrock_target, credential=api_key)['outcome'], 'key-refused')
+
+            FakeBedrockProbe.responses = {
+                (ctrl, 'GET', '/inference-profiles'): (200, {'inferenceProfileSummaries': []}),
+                (ctrl, 'GET', '/foundation-models'): (403, {}),
+                (rt_openai, 'POST', '/openai/v1/chat/completions'): (400, {'error': {'message': 'messages empty'}}),
+            }
+            res = probe({**openai_bedrock_target, 'model': 'amazon.ergo-1.0'}, credential=api_key)
+            self.assertEqual((res['outcome'], res.get('model_unverified')), ('reachable', True))
+
     def test_an_unreachable_or_silent_endpoint_ends_within_the_bounded_timeout(self):
         started = time.monotonic()
         self.assertEqual(probe({'kind': 'ollama', 'base_url': 'http://127.0.0.1:9', 'model': 'm', 'digest': None, 'build': None},

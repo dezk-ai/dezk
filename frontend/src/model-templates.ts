@@ -73,7 +73,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       {id: 'us.amazon.ergo-1.0', label: 'Amazon Ergo 1.0 (US)', context: 1_000_000, output: 131_072},
     ]},
   {id: 'bedrock', label: 'AWS Bedrock (API key)', kind: 'openai', url: 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1',
-    help: 'Amazon Bedrock OpenAI-compatible endpoint. Change the AWS region if needed (or use bedrock-mantle.<region>.api.aws/v1 for Mantle partner models) and use a Bedrock API key.',
+    help: 'Amazon Bedrock OpenAI-compatible endpoint. Change the AWS region if needed and use a Bedrock API key. The alternative bedrock-mantle.<region>.api.aws/v1 address lists fewer models and may lack newer partner models.',
     models: [
       {id: 'global.amazon.ergo-1.0', label: 'Amazon Ergo 1.0 (Global)', context: 1_000_000, output: 131_072},
       {id: 'us.amazon.ergo-1.0', label: 'Amazon Ergo 1.0 (US)', context: 1_000_000, output: 131_072},
