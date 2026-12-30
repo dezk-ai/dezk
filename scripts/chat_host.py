@@ -2401,24 +2401,27 @@ class ChatHost:
 
         def renew():
             while not stop.wait(interval):
-                with self.lock:
+                with turn.launch_lock:
                     run = turn.run
-                    if run is None or run.retired or run.grant is None:
+                    if run is None or run.retired:
                         return
-                    if time.time() + margin < run.grant['expires_at']:
+                    grant = run.grant
+                    if grant is None:
+                        return
+                    if time.time() + margin < grant['expires_at']:
                         continue
-                    try:
-                        run.publish()
-                    except ProviderDenied as exc:
-                        if getattr(exc, 'retryable', False) is True:
-                            # The dispatcher's published freshness lapsed; the
-                            # grant stands until its own expiry and renewal is
-                            # tried again next interval. The run's deadline and
-                            # the grant's lifetime bound this, not this loop.
-                            logging.getLogger(__name__).warning('Bot grant renewal waiting: %s', exc)
-                            continue
-                        logging.getLogger(__name__).warning('Bot grant renewal stopped: %s', exc)
-                        return
+                try:
+                    run.publish()
+                except ProviderDenied as exc:
+                    if getattr(exc, 'retryable', False) is True:
+                        # The dispatcher's published freshness lapsed; the
+                        # grant stands until its own expiry and renewal is
+                        # tried again next interval. The run's deadline and
+                        # the grant's lifetime bound this, not this loop.
+                        logging.getLogger(__name__).warning('Bot grant renewal waiting: %s', exc)
+                        continue
+                    logging.getLogger(__name__).warning('Bot grant renewal stopped: %s', exc)
+                    return
 
         thread = threading.Thread(target=renew, name='bot-grant-renewal', daemon=True)
         thread.start()
