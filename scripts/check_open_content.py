@@ -626,23 +626,6 @@ def _tree_environment(node, top=True):
         and _tree_edition(value) for key, value in zip(node.keys, node.values, strict=True)))
 
 
-def _part_lookup_names(tree):
-    """``(names, modules)``: the local names of the part lookups that one module imports from an ``extensions``
-    module, and the local names of such a module."""
-    names, modules = {}, set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            source = (node.module or '').rsplit('.', 1)[-1]
-            for alias in node.names:
-                if source == 'extensions' and alias.name in PART_LOOKUPS:
-                    names[alias.asname or alias.name] = alias.name
-                elif alias.name == 'extensions':
-                    modules.add(alias.asname or alias.name)
-        elif isinstance(node, ast.Import):
-            modules |= {alias.asname or alias.name for alias in node.names if alias.name.endswith('.extensions')}
-    return names, modules
-
-
 def environment_lookup(node, names, modules):
     """Whether the call ``node`` is a part lookup that passes an environment other than the tree's."""
     func = node.func
@@ -658,26 +641,6 @@ def environment_lookup(node, names, modules):
     given += node.args[position:position + 1]
     return any(isinstance(item, ast.Starred) or not _tree_environment(item) for item in given) or any(
         item.arg is None for item in node.keywords)
-
-
-def _lookup_names(tree, path):
-    """The local names that call the plugin lookups in one module, and the names of the plugin module itself."""
-    names, modules = set(), set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            source = (node.module or '').rsplit('.', 1)[-1]
-            for alias in node.names:
-                if alias.name == 'provider_hooks' or (source == 'plugins' and alias.name in LOOKUPS):
-                    names.add(alias.asname or alias.name)
-                elif alias.name == 'plugins' and source != 'plugins':
-                    modules.add(alias.asname or alias.name)
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name.endswith('.plugins'):
-                    modules.add(alias.asname or alias.name)
-    if path.endswith('/plugins.py'):
-        names |= {'plugins', 'require'}
-    return names, modules
 
 
 def python_facts(path, text, composition, lookups):
