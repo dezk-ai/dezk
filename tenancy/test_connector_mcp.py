@@ -225,14 +225,28 @@ class MCPConnectorTests(ConnectorCatalogFixture):
         self.assertEqual((moved.operations, moved.suspended, summary['suspended']), ([], ['search'], ['search']))
         self.assertEqual(moved.tools[0]['fingerprint'], prior_record['fingerprint'])
         self.assertEqual(endpoints.offered(tenant, member, 'docs'), [])
-        # Turning every tool off is kept on re-discovery; only genuinely new tools turn on.
+        # Turning every tool off is kept on re-discovery; only genuinely new or newly offerable tools turn on.
         moved = set_connector_operations(self.admin, moved, [])
         self.assertEqual((moved.operations, moved.suspended), ([], []))
         moved, summary = discover_connector(self.admin, moved)
         self.assertEqual((moved.operations, summary['enabled_by_default']), ([], []))
-        self.state.tools = [dict(moved_tool) for moved_tool in self.state.tools] + [dict(READ_PAGE)]
+        self.state.tools = [dict(moved_tool) for moved_tool in self.state.tools] + [
+            dict(READ_PAGE),
+            {'name': 'later', 'description': 'Non-offerable first.', 'inputSchema': {'type': 'string'}},
+        ]
         moved, summary = discover_connector(self.admin, moved)
         self.assertEqual((moved.operations, summary['enabled_by_default']), (['read_page'], ['read_page']))
+        # A tool that was previously non-offerable turns on once it becomes offerable.
+        moved = set_connector_operations(self.admin, moved, [])
+        self.state.tools[-1] = {**self.state.tools[-1], 'inputSchema': {'type': 'object', 'properties': {}}}
+        moved, summary = discover_connector(self.admin, moved)
+        self.assertEqual((moved.operations, summary['enabled_by_default']), (['later'], ['later']))
+        # An assistant discovery with enable_defaults=False keeps those tools off on a later discovery.
+        self.state.tools.append({'name': 'quiet', 'description': 'Discovered off.', 'inputSchema': {'type': 'object', 'properties': {}}})
+        moved, summary = discover_connector(self.admin, moved, enable_defaults=False)
+        self.assertEqual((moved.operations, summary['enabled_by_default']), (['later'], []))
+        moved, summary = discover_connector(self.admin, moved)
+        self.assertEqual((moved.operations, summary['enabled_by_default']), (['later'], []))
 
 
     def test_removing_a_server_revokes_tokens_hides_it_and_frees_the_label(self):
