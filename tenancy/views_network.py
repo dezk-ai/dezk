@@ -72,7 +72,7 @@ def _check_base_revision(organization, post):
     if post.get('base_revision', '') != expected:
         raise ValidationError(
             'The network policy changed since you opened this form. '
-            'Reload or discard changes to start from the latest revision.')
+            'Reload the page to start from the latest revision.')
 
 
 def _network_preview(member, post):
