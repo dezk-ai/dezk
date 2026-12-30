@@ -1298,6 +1298,52 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             run_class.return_value.publish.side_effect = [final]
             self.host.launch(self.claim)
         self.assertEqual(run_class.return_value.publish.call_count, 1)
+        # Renewal must not starve while another turn's dispatch holds self.host.lock.
+        turn_a = HostTurn(self.claim['slot'])
+        renewed, calls = threading.Event(), []
+        def publish():
+            calls.append(1)
+            turn_a.run.grant['expires_at'] += 30
+            renewed.set()
+        turn_a.run = SimpleNamespace(grant={'expires_at': time.time() + 5}, retired=False, publish=publish)
+        in_dispatch, release_dispatch, errors = threading.Event(), threading.Event(), []
+        def dispatch(owner, digest):
+            in_dispatch.set()
+            release_dispatch.wait(5)
+            return None
+        dispatcher = SimpleNamespace(dispatch=dispatch)
+        def run_turn_b():
+            try:
+                self.host.admit_turn({'id': str(uuid4())}, {'session_digest': 'a' * 64},
+                                     desktop_held=False, beside=True, lease=None, warmup_deadline=None)
+            except Exception as exc:
+                errors.append(exc)
+        with patch.multiple(self.host, create=True, dispatch_broker=Mock(return_value=dispatcher),
+                            close_dispatcher=Mock(), dispatcher_holds_session=Mock(return_value=True),
+                            turn_admitted=Mock(return_value=True)):
+            turn_b = threading.Thread(target=run_turn_b, daemon=True)
+            turn_b.start()
+            try:
+                self.assertTrue(in_dispatch.wait(5))
+                with self.host.renewing(turn_a, interval=0.01, margin=15):
+                    ok = renewed.wait(1)
+                    if not ok:
+                        release_dispatch.set()
+                    self.assertTrue(ok)
+                self.assertFalse(release_dispatch.is_set())
+                self.assertEqual(len(calls), 1)
+                # A retired run stops renewing even when its grant is near expiry.
+                turn_a.run.retired = True
+                turn_a.run.grant['expires_at'] = time.time() + 5
+                renewed.clear()
+                with self.host.renewing(turn_a, interval=0.01, margin=15):
+                    self.assertFalse(renewed.wait(0.05))
+                self.assertEqual(len(calls), 1)
+            finally:
+                release_dispatch.set()
+                turn_b.join(timeout=5)
+        self.assertFalse(turn_b.is_alive())
+        self.assertEqual(errors, [])
 
     def test_idle_and_absolute_bounds_end_the_session_from_the_tick(self):
         from scripts.chat_host import BOT_IDLE_SECONDS, BOT_SESSION_SECONDS
