@@ -7,7 +7,7 @@ from pathlib import Path
 
 # Browser checks named test_*.py: they drive Chrome when imported and hold no unit tests.
 # Run each one directly with Python; discovery must not import them.
-BROWSER_CHECKS = frozenset({'test_chat_client', 'test_desktop_client'})
+BROWSER_CHECKS = frozenset({'test_desktop_client'})
 
 
 def load_tests(loader, tests, pattern):
