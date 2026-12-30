@@ -56,7 +56,7 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
             self.entered.set()
             if self.pause:
                 await self.release.wait()
-            if any(self.refused_field in message for message in body.get('messages', ())):
+            if self.refused_field and self.refused_field in json.dumps(body.get('messages', ())):
                 return web.json_response({'error': {'message': 'Extra inputs are not permitted'}}, status=400)
             if self.chat_error is not None:
                 return web.json_response(self.chat_error, status=self.chat_status)
@@ -206,7 +206,14 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         marked = [{'type': 'text', 'text': '42', 'cache_control': {'type': 'ephemeral'}}]
         self.assertEqual([messages[-1]['content'] for messages in bodies], [marked, '42', '42'])
         self.assertEqual([json.dumps(messages).count('cache_control') for messages in bodies], [2, 0, 0])
-        del self.connections[-4:]
+        # A server can refuse the marks alone. A refused request that had no marks is not sent again.
+        self.refused_field, again = 'cache_control', len(self.seen)
+        self.assertEqual((await self.events(self.turn()))[-1]['type'], 'response.completed')
+        self.assertEqual([json.dumps(body).count('cache_control') for _, _, body in self.seen[again:] if body], [2, 0])
+        turn._marks_cache, unmarked = True, [{'role': 'user', 'content': []}, {'role': 'user', 'content': 'x'}]
+        turn._mark_cache(unmarked[:1])
+        self.assertEqual((turn._without_extras({'messages': unmarked}), turn._marks_cache), (False, True))
+        del self.models['data'][1]['pricing'], self.connections[-7:]
         del self.seen[sent:]
         # Non-openai-api endpoints (e.g. OpenRouter) also alias dotted tool names on the wire
         # and map returned calls back to the host's dotted names.
