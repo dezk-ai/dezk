@@ -217,7 +217,7 @@ class EndpointShapeTests(TestCase):
         self.assertEqual(OUTCOMES, ('reachable', 'unreachable', 'tls-refused', 'model-missing', 'digest-changed',
                                     'version-mismatch', 'key-refused', 'unsupported'))
 
-        # Discovery lifecycle extraction and closed validation (#1971).
+        # Discovery lifecycle extraction and closed validation.
         from workspaces.model_endpoint import _discover_entries, discover_result_checked, listed_model
         entries = _discover_entries('openai', [
             {'id': 'moonshotai/kimi-k3', 'name': 'Kimi K3', 'lifecycle': 'retiring',

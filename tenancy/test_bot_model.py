@@ -198,7 +198,7 @@ class BotModelChoiceTests(TestCase):
                 choose(self.person, bot, self.spark)
         self.assertFalse(BotModelChoice.objects.exists())
 
-        # Lifecycle guards: reject retired and reject switching onto legacy/retiring (#1971).
+        # Lifecycle guards: reject retired and reject switching onto legacy/retiring.
         from types import SimpleNamespace
         from unittest.mock import patch
         from .managed_ai_connect import is_managed_endpoint
