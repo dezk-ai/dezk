@@ -95,13 +95,23 @@ class BotToolTests(TestCase):
                             '# Daily Digest\n\n1. Fetch https://status.example.net/feed\n')
                 zf.writestr('grok-workspace-backup/bots/other/skills/daily-digest.md',
                             '# Other Digest\n\n1. Check https://other.example.net/feed\n')
+                long_stem = 'a' * 48
+                zf.writestr(f'grok-workspace-backup/bots/news/skills/{long_stem}-first.md',
+                            '# Long First\n\n1. Run first.\n')
+                zf.writestr(f'grok-workspace-backup/bots/news/skills/{long_stem}-second.md',
+                            '# Long Second\n\n1. Run second.\n')
+                zf.writestr(f'grok-workspace-backup/bots/news/skills/{long_stem}-third.md',
+                            '# Long Third\n\n1. Run third.\n')
                 zf.writestr('grok-workspace-backup/bots/news/routines.md',
                             '# Routines\n\n'
                             '## Old reminder\n- **Status:** retired (stale `enabled: true`)\n'
                             '- **Trigger type:** schedule (cron)\n- **Cron:** `0 9 * * 1-5`\n\n'
                             '## PR watcher\n- **Status:** unverified\n'
                             '- **Trigger type:** GitHub webhook\n'
-                            'Passcode: demo9999\nhttps://api.service.example.org/hooks\n')
+                            'Passcode: demo9999\n'
+                            'api_key=synthetic_demo_value_12345\n'
+                            'ya29.synthetic_oauth_token_1234567890\n'
+                            'https://api.service.example.org/hooks\n')
                 zf.writestr('grok-workspace-backup/bots/news/apps.md',
                             'Uses postgres://user:pass@db/app and localStorage and fetch("/api/items")')
                 zf.writestr('grok-workspace-backup/files/scan.pdf', b'%PDF-1.4 fake')
@@ -111,6 +121,11 @@ class BotToolTests(TestCase):
             self.assertIn('.env', report['quarantined_files'])
             self.assertEqual(report['skipped_binary_or_scratch'], 1)
             self.assertTrue(any(r['kind'] == 'meeting_passcode' for r in report['redactions']))
+            self.assertTrue(any(r['kind'] == 'kv_secret' for r in report['redactions']))
+            self.assertTrue(any(r['kind'] == 'oauth_access_token' for r in report['redactions']))
+            redacted_routines = (staged / 'raw/bots/news/routines.md').read_text()
+            self.assertNotIn('synthetic_demo_value_12345', redacted_routines)
+            self.assertNotIn('synthetic_oauth_token_1234567890', redacted_routines)
             bot = report['bots'][0]
             self.assertEqual((bot['name'], bot['completeness'], bot['memory_over_16kib'], bot['memory_indexed_to_context']),
                              ('Morning Newspaper', 'partial', True, True))
@@ -131,10 +146,13 @@ class BotToolTests(TestCase):
                              {'local_storage', 'absolute_api_path', 'postgres_url'})
             self.assertEqual(report['todos'], [{'bot': 'shared', 'text': 'Check DNS'}])
             skills = mod.convert_skills(staged, root / 'skills-out')
-            self.assertEqual(len(skills), 2)
-            self.assertEqual(len({s['name'] for s in skills}), 2)
-            self.assertEqual(len({s['path'] for s in skills}), 2)
-            self.assertIn('name: daily-digest', Path(skills[0]['path']).read_text())
+            self.assertEqual(len(skills), 5)
+            self.assertEqual(len({s['name'] for s in skills}), 5)
+            self.assertEqual(len({s['path'] for s in skills}), 5)
+            self.assertTrue(all(len(s['name']) <= 48 for s in skills))
+            by_name = {s['name']: s for s in skills}
+            self.assertIn('daily-digest', by_name)
+            self.assertIn('name: daily-digest', Path(by_name['daily-digest']['path']).read_text())
             bomb = root / 'bomb.zip'
             with zipfile.ZipFile(bomb, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr('big.md', 'a' * (mod.MAX_ENTRY_BYTES + 10))

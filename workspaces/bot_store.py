@@ -671,6 +671,9 @@ class BotStore:
             applied = None
             with self.records.transaction():
                 if approve:
+                    proposer = self._not_assistant(self._bot(owner, row['bot']))
+                    if proposer['suspended'] is not None:
+                        raise ProviderDenied('Agent is suspended.')
                     created = self._insert_new(
                         owner, name=_name(create['name']), instructions=_instructions(create['instructions']),
                         tools=None, model=None, icon=_icon(create['icon']), now=now)

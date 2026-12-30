@@ -504,7 +504,15 @@ class BotStoreTests(BotDatabaseFixture, SimpleTestCase):
         fresh = self.store.propose_create(self.owner, bot['id'], version, name='Fresh',
                                           instructions='Fresh.', reason='r', conversation=str(uuid4()),
                                           now=old_time + PROPOSAL_SECONDS + 10)
+        self.store.suspend(self.owner, bot['id'], now=old_time + PROPOSAL_SECONDS + 10)
+        with self.assertRaisesRegex(ProviderDenied, 'suspended'):
+            self.store.decide_instruction_proposal(
+                self.owner, fresh['id'], True, now=old_time + PROPOSAL_SECONDS + 11)
+        self.store.resume(self.owner, bot['id'])
         self.store.delete(self.owner, bot['id'])
+        with self.assertRaises(ProviderDenied):
+            self.store.decide_instruction_proposal(
+                self.owner, fresh['id'], True, now=old_time + PROPOSAL_SECONDS + 11)
         self.assertEqual(self.store.decide_instruction_proposal(
             self.owner, fresh['id'], False, now=old_time + PROPOSAL_SECONDS + 11)['state'], 'declined')
 

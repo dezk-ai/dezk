@@ -49,10 +49,12 @@ SECRET_PATTERNS = (
     ('xai_api_key', re.compile(r'\bxai-[A-Za-z0-9_-]{20,}\b')),
     ('github_token', re.compile(r'\bgh[pousr]_[A-Za-z0-9]{20,}\b')),
     ('gitlab_token', re.compile(r'\bglpat-[A-Za-z0-9_-]{15,}\b')),
+    ('oauth_access_token', re.compile(r'\bya29\.[A-Za-z0-9_-]{20,}\b')),
     ('slack_token', re.compile(r'\bxox[baprs]-[A-Za-z0-9-]{10,}\b')),
     ('bearer_token', re.compile(r'\bBearer\s+[A-Za-z0-9._-]{20,}\b')),
     ('private_key', re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)')),
     ('meeting_passcode', re.compile(r'(?i)(passcode|access\s+code|meeting\s+pwd|pwd)\s*[:=]\s*([A-Za-z0-9_-]{4,32})')),
+    ('kv_secret', re.compile(r'(?i)(api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd)(\s*[:=]\s*)(["\']?[A-Za-z0-9._/@+=-]{12,128}["\']?)')),
     ('unsub_token_url', re.compile(r'https?://[^\s"\'<>]*(?:unsubscribe|optout|opt-out)[^\s"\'<>]*[?&][^\s"\'<>]+', re.I)),
     ('tax_id_ein', re.compile(r'\b\d{2}-\d{7}\b')),
     ('ssn', re.compile(r'\b\d{3}-\d{2}-\d{4}\b')),
@@ -120,6 +122,8 @@ def sanitize_text(filename: str, text: str) -> tuple[str, list[dict]]:
         findings.append({'file': filename, 'kind': label, 'count': len(matches)})
         if label == 'meeting_passcode':
             cleaned = pattern.sub(lambda m, lbl=label: f'{m.group(1)}: [REDACTED: {lbl}]', cleaned)
+        elif label == 'kv_secret':
+            cleaned = pattern.sub(lambda m, lbl=label: f'{m.group(1)}{m.group(2)}[REDACTED: {lbl}]', cleaned)
         else:
             cleaned = pattern.sub(f'[REDACTED: {label}]', cleaned)
     return cleaned, findings
@@ -510,7 +514,9 @@ def convert_skills(staged_dir: Path, dest_dir: Path) -> list[dict]:
             candidate = slugify(f'{prefix}-{base_name}') if prefix else base_name
             n = 2
             while candidate in used_names:
-                candidate = slugify(f'{base_name}-{n}')
+                suffix = f'-{n}'
+                stem = base_name[:max(1, 48 - len(suffix))].rstrip('-') or 'item'
+                candidate = f'{stem}{suffix}'
                 n += 1
             skill_name = candidate
         used_names.add(skill_name)
