@@ -18,7 +18,9 @@ import {
 } from './machine';
 import {
   botNamesOf,
+  extensionAssistantOpen,
   noteMove,
+  roomOpen,
   SENT_HOLD_MS,
   UNAVAILABLE_BOT_MESSAGE,
   uuid,
@@ -35,6 +37,7 @@ type BotsLocal = {
   activeRead: boolean;
   gettingStartedRun: boolean;
   gettingStartedPromise: Promise<void> | null;
+  pendingFirstLoginGettingStarted: boolean;
   botRetry: ReturnType<typeof setTimeout> | undefined;
   botListInFlight: Map<string, {rev: number; promise: Promise<string | null>}>;
   botListFreshAt: Map<string, number>;
@@ -195,6 +198,20 @@ const openingContext = (ctx: ChatContext) => {
   return bot ? newestWith(ctx, bot.id) : newestLive(ctx);
 };
 
+function startGettingStarted(ctx: ChatContext, local: BotsLocal): Promise<void> | null {
+  if (local.gettingStartedPromise) return local.gettingStartedPromise;
+  const {page, state} = ctx;
+  const url = page.gettingStarted?.due ? page.gettingStarted.url : '';
+  if (!url || local.gettingStartedRun || state.machine.stopped) return null;
+  const promise = makeGettingStarted(ctx, local).finally(() => {
+    if (!local.gettingStartedRun && local.gettingStartedPromise === promise) {
+      local.gettingStartedPromise = null;
+    }
+  });
+  local.gettingStartedPromise = promise;
+  return promise;
+}
+
 async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | undefined> {
   const {page, state, storage} = ctx;
   if (page.gettingStarted?.due !== true) return undefined;
@@ -202,12 +219,16 @@ async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | 
   if (state.scope && uuid(storage.recall('bot'))) return undefined;
   const admin = state.knownBots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended);
   if (admin) return admin;
-  if (!local.gettingStartedPromise && state.botsLoaded) {
-    local.gettingStartedPromise = makeGettingStarted(ctx, local);
-  }
-  if (local.gettingStartedPromise) {
-    await Promise.race([local.gettingStartedPromise, sleep(3000)]);
+  const pending = startGettingStarted(ctx, local);
+  if (pending) {
+    let settled = false;
+    const tracked = pending.then(() => { settled = true; });
+    await Promise.race([tracked, sleep(3000)]);
     if (state.machine.stopped) return undefined;
+    if (!settled) {
+      local.pendingFirstLoginGettingStarted = true;
+      return undefined;
+    }
   }
   return state.knownBots.find(bot => isGettingStarted(bot) && !bot.suspended);
 }
@@ -219,10 +240,7 @@ async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | 
 async function makeGettingStarted(ctx: ChatContext, local: BotsLocal): Promise<void> {
   const {page, state} = ctx;
   const url = page.gettingStarted?.due ? page.gettingStarted.url : '';
-  if (!url || local.gettingStartedRun || state.machine.stopped) {
-    if (!local.gettingStartedRun) local.gettingStartedPromise = null;
-    return;
-  }
+  if (!url || local.gettingStartedRun || state.machine.stopped) return;
   local.gettingStartedRun = true;
   try {
     const response = await fetch(url, {
@@ -239,8 +257,19 @@ async function makeGettingStarted(ctx: ChatContext, local: BotsLocal): Promise<v
       icon: GETTING_STARTED.icon,
     });
     await refreshBots(ctx, local);
+    if (local.pendingFirstLoginGettingStarted && !state.machine.stopped && state.lastTurns.length === 0
+        && !roomOpen() && !extensionAssistantOpen()
+        && !(state.conversation && ctx.storage.draft(state.conversation)?.text.trim())) {
+      const active = currentBotId(state.machine);
+      const defaultId = state.knownBots.find(bot => bot.default)?.id;
+      const gs = state.knownBots.find(bot => isGettingStarted(bot) && !bot.suspended);
+      local.pendingFirstLoginGettingStarted = false;
+      if (gs && (!active || active === defaultId)) void selectBot(ctx, local, gs.id);
+    }
   } catch {
     // Not made: New agent still offers the template.
+  } finally {
+    local.pendingFirstLoginGettingStarted = false;
   }
 }
 
@@ -271,9 +300,7 @@ async function refreshBots(ctx: ChatContext, local: BotsLocal): Promise<void> {
   }
   ctx.views.skillsView?.changed();
   void ctx.ops.applyTemplateSkills();
-  if (!local.gettingStartedPromise && !local.gettingStartedRun) {
-    local.gettingStartedPromise = makeGettingStarted(ctx, local);
-  }
+  void startGettingStarted(ctx, local);
 }
 
 // Open a conversation, asking again while the host is still publishing this
@@ -301,6 +328,7 @@ async function openWithRetry(ctx: ChatContext, target: string, current: () => bo
 
 async function chooseBot(ctx: ChatContext, local: BotsLocal, id: string): Promise<void> {
   const {page, state, storage, composer, failure} = ctx;
+  local.pendingFirstLoginGettingStarted = false;
   if (id === currentBotId(state.machine) && state.conversation) return;
   const attempt = state.dispatch({type: 'BOT_CHOICE_START', botId: id}).choice;
   page.clearFailure();
@@ -580,6 +608,7 @@ export function createBotsController(ctx: ChatContext) {
     activeRead: false,
     gettingStartedRun: false,
     gettingStartedPromise: null,
+    pendingFirstLoginGettingStarted: false,
     botRetry: undefined,
     botListInFlight: new Map(),
     botListFreshAt: new Map(),
