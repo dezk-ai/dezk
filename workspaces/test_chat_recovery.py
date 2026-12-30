@@ -2314,20 +2314,18 @@ class CapacityWaitTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.assertEqual(failure, {'code': 'computer-recovery-required', 'stage': 'host'})
             self.assertIn('Manage computer', public(failure)['message'])
             self.assertNotIn('workspace', public(failure)['message'].lower())
-        # #1952: interactive turn hitting StartupCapacityUnavailable asks make_room to evict
-        # background-idle first, then longest-idle >= 60 s on the same host; background turns do not.
-        from scripts.chat_host import STOP_AFTER, GREEN
+        # #1952: interactive turn hitting StartupCapacityUnavailable at Green asks make_room to evict
+        # background-idle first, then longest-idle >= 60 s on the same host; Red, background turns, and
+        # held candidate locks do not evict.
+        from scripts.chat_host import STOP_AFTER, GREEN, RED
         from scripts.chat_runtime import HostRouter
         self.assertEqual(STOP_AFTER[GREEN], 3600)
 
-        def idle_candidate(host_name, *, idle_since, background=False, busy=False, idle_ok=True, locked=False):
+        def idle_candidate(host_name, *, idle_since, background=False, busy=False, idle_ok=True):
             ws = str(uuid4())
             cand = ChatHost.__new__(ChatHost)
             cand.owner = SimpleNamespace(workspace=ws, fields=lambda w=ws: {'workspace': w})
-            cand.lock = threading.RLock()
-            if locked:
-                cand._held_lock = cand.lock
-                cand.lock.acquire()
+            cand.lock = threading.Lock()
             cand.session = {'generation': 1, 'started': 0.0, 'idle_since': idle_since, 'background': background}
             cand.admitting = 'slot' if busy else None
             cand.dispatched_slots = set()
@@ -2341,34 +2339,62 @@ class CapacityWaitTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         too_fresh = idle_candidate('host-0', idle_since=now - 10)
         busy_cand = idle_candidate('host-0', idle_since=now - 600, busy=True)
         not_idle_q = idle_candidate('host-0', idle_since=now - 500, idle_ok=False)
+        locked_cand = idle_candidate('host-0', idle_since=now - 700)
+        locked_ready, locked_release = threading.Event(), threading.Event()
+        def hold_lock():
+            with locked_cand.lock:
+                locked_ready.set()
+                locked_release.wait(5)
+        lock_thread = threading.Thread(target=hold_lock, daemon=True)
+        lock_thread.start()
+        self.assertTrue(locked_ready.wait(2))
         other_host = idle_candidate('cap-1', idle_since=now - 900)
+        bad_session = idle_candidate('host-0', idle_since=now - 800)
+        bad_session.session = {'generation': 1}
         short_idle = idle_candidate('host-0', idle_since=now - 120)
         long_idle = idle_candidate('host-0', idle_since=now - 400)
         bg_idle = idle_candidate('host-0', idle_since=now - 5, background=True)
-        router = HostRouter([too_fresh, busy_cand, not_idle_q, other_host, short_idle, long_idle, bg_idle])
-        self.assertTrue(router.make_room('host-0', exclude=owner['workspace']))
-        bg_idle.end_session.assert_called_once_with('make-room')
-        long_idle.end_session.assert_not_called()
-        bg_idle.session = None
-        self.assertTrue(router.make_room('host-0', exclude=owner['workspace']))
-        long_idle.end_session.assert_called_once_with('make-room')
-        long_idle.session = None
-        too_fresh.end_session.assert_not_called()
-        busy_cand.end_session.assert_not_called()
-        not_idle_q.end_session.assert_not_called()
-        other_host.end_session.assert_not_called()
-        self.assertTrue(router.make_room('cap-1', exclude=owner['workspace']))
-        other_host.end_session.assert_called_once_with('make-room')
-        # Interactive turn retries after make_room; background turn never calls make_room.
+        router = HostRouter([too_fresh, busy_cand, not_idle_q, locked_cand, bad_session,
+                             other_host, short_idle, long_idle, bg_idle])
+        try:
+            self.assertTrue(router.make_room('host-0', exclude=owner['workspace']))
+            bg_idle.end_session.assert_called_once_with('make-room')
+            long_idle.end_session.assert_not_called()
+            bg_idle.session = None
+            self.assertTrue(router.make_room('host-0', exclude=owner['workspace']))
+            long_idle.end_session.assert_called_once_with('make-room')
+            long_idle.session = None
+            locked_cand.end_session.assert_not_called()
+            bad_session.end_session.assert_not_called()
+            too_fresh.end_session.assert_not_called()
+            busy_cand.end_session.assert_not_called()
+            not_idle_q.end_session.assert_not_called()
+            other_host.end_session.assert_not_called()
+            self.assertTrue(router.make_room('cap-1', exclude=owner['workspace']))
+            other_host.end_session.assert_called_once_with('make-room')
+        finally:
+            locked_release.set()
+            lock_thread.join(timeout=2)
+        # Interactive turn retries at Green after make_room; Red and background turns never call make_room.
         host, dispatcher, owner, context = self.host()
         host.room_turn = False
+        host.pressure = lambda: GREEN
         host.first_boot.side_effect = [StartupCapacityUnavailable('busy'), None]
         host.make_room = Mock(return_value=True)
         host.tick()
         self.assertEqual(host.first_boot.call_count, 2)
         host.make_room.assert_called_once_with('host-0', exclude=owner['workspace'])
+        red_host, red_disp, _red_owner, _red_ctx = self.host()
+        red_host.room_turn = False
+        red_host.pressure = lambda: RED
+        red_host.first_boot.side_effect = StartupCapacityUnavailable('busy')
+        red_host.make_room = Mock(return_value=True)
+        red_host.tick()
+        red_host.make_room.assert_not_called()
+        red_disp.dispatch.assert_not_called()
         bg_host, bg_disp, _bg_owner, bg_ctx = self.host()
         bg_host.room_turn = False
+        bg_host.pressure = lambda: GREEN
         bg_host.first_boot.side_effect = StartupCapacityUnavailable('busy')
         bg_host.make_room = Mock(return_value=True)
         bg_host.turn_admitted = lambda _tid, _ctx: True
@@ -2376,9 +2402,20 @@ class CapacityWaitTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                            desktop_held=False, beside=False, lease=None, warmup_deadline=None)
         bg_host.make_room.assert_not_called()
         bg_disp.dispatch.assert_not_called()
+        # Evictions are capped per turn across ticks so one waiting turn cannot drain the host.
+        cap_host, _cap_disp, _cap_owner, cap_ctx = self.host()
+        cap_host.room_turn = False
+        cap_host.pressure = lambda: GREEN
+        cap_host.first_boot.side_effect = StartupCapacityUnavailable('busy')
+        cap_host.make_room = Mock(return_value=True)
+        cap_host.tick()
+        cap_host.tick()
+        self.assertEqual(cap_host.make_room.call_count, 4)
+        self.assertEqual(cap_host.make_room_evictions[cap_ctx['message']], 4)
         # boot_prepared_waiting clears capacity_until and retries immediately on interactive eviction.
         bp_host, _bp_disp, bp_owner, _bp_ctx = self.host()
         bp_host.room_turn = False
+        bp_host.pressure = lambda: GREEN
         bp_host.make_room = Mock(return_value=True)
         bp_host._computer = SimpleNamespace(
             capacity_until=time.monotonic() + 60,

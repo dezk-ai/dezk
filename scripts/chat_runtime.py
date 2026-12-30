@@ -588,15 +588,21 @@ class HostRouter:
             for workspace, candidate in list(self.hosts.items()):
                 if workspace == exclude:
                     continue
-                if candidate.placement_host() != host_name:
+                try:
+                    if candidate.placement_host() != host_name:
+                        continue
+                    rank = candidate.idle_eviction_candidate(now, min_idle_seconds=min_idle)
+                except Exception:  # noqa: BLE001 - one racy candidate must not break another turn's wake
                     continue
-                rank = candidate.idle_eviction_candidate(now, min_idle_seconds=min_idle)
                 if rank is not None:
                     candidates.append((rank, workspace, candidate))
             candidates.sort(key=lambda item: (item[0], item[1]))
             for _rank, _workspace, candidate in candidates:
-                if candidate.evict_if_idle(min_idle_seconds=min_idle):
-                    return True
+                try:
+                    if candidate.evict_if_idle(min_idle_seconds=min_idle):
+                        return True
+                except Exception:  # noqa: BLE001 - try the next candidate
+                    continue
             return False
 
     def _host(self, owner, denial):

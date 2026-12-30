@@ -595,15 +595,18 @@ class ChatHost:
         session = getattr(self, 'session', None)
         if not isinstance(session, dict):
             return None
+        idle_since = session.get('idle_since')
+        if type(idle_since) not in (int, float):
+            return None
         if getattr(self, 'admitting', None) is not None or getattr(self, 'dispatched_slots', None):
             return None
         if self.wake_holds_start():
             return None
         is_bg = session.get('background') is True
-        idle = now - session['idle_since']
+        idle = now - idle_since
         if idle < (0 if is_bg else min_idle_seconds):
             return None
-        return (0 if is_bg else 1, session['idle_since'])
+        return (0 if is_bg else 1, idle_since)
 
     def evict_if_idle(self, *, min_idle_seconds=MAKE_ROOM_MIN_IDLE_SECONDS):
         """Stop this host's held session if it is still idle and no turn is active.
@@ -636,15 +639,30 @@ class ChatHost:
         finally:
             self.lock.release()
 
-    def try_make_room(self, *, interactive):
-        """Ask the router to stop one idle computer on the same host when an interactive turn waits."""
+    def try_make_room(self, *, interactive, turn_id=None):
+        """Ask the router to stop one idle computer on the same host when an interactive turn waits at Green.
+
+        Refuses for background turns (ADR 0287 rule 6) and above Green (where pressure rules already rest
+        and stop idle computers, and Red refuses regardless of charges). Caps evictions per turn across retries
+        so a single waiting turn cannot drain the host.
+        """
         if not interactive:
             return False
         hook = getattr(self, 'make_room', None)
         if not callable(hook):
             return False
+        if self.pressure() != GREEN:
+            return False
+        evictions = self.__dict__.setdefault('make_room_evictions', {})
+        if turn_id is not None:
+            if len(evictions) > 256:
+                evictions.clear()
+            if evictions.get(turn_id, 0) >= MAKE_ROOM_MAX_EVICTIONS:
+                return False
         freed = bool(hook(self.placement_host(), exclude=str(self.owner.fields()['workspace'])))
         if freed:
+            if turn_id is not None:
+                evictions[turn_id] = evictions.get(turn_id, 0) + 1
             computer = self.__dict__.get('_computer')
             if computer is None:
                 resolver = self.__dict__.get('computer_resolver')
@@ -660,12 +678,14 @@ class ChatHost:
         deadline = time.monotonic() + STARTUP_CAPACITY_WAIT_SECONDS
         context = claim.get('context') if isinstance(claim, dict) else None
         interactive = not (isinstance(context, dict) and context.get('background') is True)
+        turn_id = context.get('message') if isinstance(context, dict) else None
         evictions = 0
         while True:
             try:
                 return self.boot_prepared(claim, state)
             except StartupCapacityUnavailable:
-                if evictions < MAKE_ROOM_MAX_EVICTIONS and self.try_make_room(interactive=interactive):
+                if evictions < MAKE_ROOM_MAX_EVICTIONS and self.try_make_room(
+                        interactive=interactive, turn_id=turn_id):
                     evictions += 1
                     continue
                 if time.monotonic() >= deadline:
@@ -2588,6 +2608,7 @@ class ChatHost:
                 # ADR 0300: a turn beside running turns joins their running generation; it boots nothing.
                 if not beside:
                     interactive = not (isinstance(context, dict) and context.get('background') is True)
+                    turn_id = turn['id']
                     evictions = 0
                     while True:
                         try:
@@ -2595,18 +2616,23 @@ class ChatHost:
                                             **self.start_options(turn, context))
                             break
                         except StartupCapacityUnavailable:
-                            if evictions < MAKE_ROOM_MAX_EVICTIONS and self.try_make_room(interactive=interactive):
+                            if evictions < MAKE_ROOM_MAX_EVICTIONS and self.try_make_room(
+                                    interactive=interactive, turn_id=turn_id):
                                 evictions += 1
                                 continue
                             # Retry before channel admission, with current authority.
                             self.__dict__.pop('admitted_turn', None)
                             phases.mark('startup_capacity_wait')
-                            self.count_startup_wait(turn['id'])
+                            self.count_startup_wait(turn_id)
                             return
                     phases.mark('boot_ready')
                     check = self.computer.check_startup_capacity
                     if callable(check) and not self.external_lifecycle(for_start=True) and (
                             getattr(self, 'room_turn', False) or self.computer.inspect(self.owner)['state'] == 'stopped'):
+                        provisional = {'owner': self.owner.fields(), 'generation': 0, 'slot': turn_id,
+                                       'kind': 'bot', 'context': {
+                                           key: context[key] for key in BOT_CONTEXT_FIELDS if key in context},
+                                       **({'channel_class': 'coexisting'} if desktop_held else {})}
                         evictions = 0
                         while True:
                             try:
@@ -2615,21 +2641,21 @@ class ChatHost:
                                 check(self.owner)
                                 break
                             except StartupCapacityUnavailable:
-                                # A turn that defer() starts with no computer boots at attach,
-                                # which waits for capacity there (ADR 0243); it does not wait here.
-                                provisional = {'owner': self.owner.fields(), 'generation': 0, 'slot': turn['id'],
-                                               'kind': 'bot', 'context': {
-                                                   key: context[key] for key in BOT_CONTEXT_FIELDS if key in context},
-                                               **({'channel_class': 'coexisting'} if desktop_held else {})}
-                                if self.deferral(provisional) is not None:
-                                    break
-                                if evictions < MAKE_ROOM_MAX_EVICTIONS and self.try_make_room(interactive=interactive):
+                                if evictions < MAKE_ROOM_MAX_EVICTIONS and self.try_make_room(
+                                        interactive=interactive, turn_id=turn_id):
                                     evictions += 1
                                     continue
+                                # A turn that defer() starts with no computer boots at attach,
+                                # which waits for capacity there (ADR 0243); it does not wait here.
+                                if self.deferral(provisional) is not None:
+                                    break
                                 self.__dict__.pop('admitted_turn', None)
                                 phases.mark('startup_capacity_wait')
-                                self.count_startup_wait(turn['id'])
+                                self.count_startup_wait(turn_id)
                                 return
+                    evictions_map = self.__dict__.get('make_room_evictions')
+                    if isinstance(evictions_map, dict):
+                        evictions_map.pop(turn_id, None)
                 with self.lock:
                     try:
                         phases.mark('dispatch_started')
