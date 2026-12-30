@@ -59,9 +59,13 @@ test('adding a bot confirms it, opens its chat and sets the model chosen for it'
   // A new member's page claims the "Getting Started" agent once, then makes it from its template.
   const gettingStarted: {name: string; icon: string; instructions: string}[] = [];
   let claims = 0;
-  await page.route('https://app.test/account/getting-started', route => {
+  let releaseGettingStarted = () => {};
+  const gettingStartedReady = new Promise<void>(resolve => { releaseGettingStarted = resolve; });
+  await page.route('https://app.test/account/getting-started', async route => {
     expect(route.request().method()).toBe('POST');
-    return route.fulfill({json: {claimed: ++claims === 1}});
+    const claimed = ++claims === 1;
+    await gettingStartedReady;
+    return route.fulfill({json: {claimed}});
   });
   // The new agent's chat is still being named when a focus event asks for the current chats.
   let adding = false, releaseWriter = () => {}, ensureBusy = 0;
@@ -77,6 +81,7 @@ test('adding a bot confirms it, opens its chat and sets the model chosen for it'
     if (action === 'active' && replaced) return {json: [{bot: writer, conversation: elsewhere}]};
     if (action === 'conversation_bot' && linking && body.conversation === conversation && ++linkReads > 1) await linkNamed;
     if (action === 'conversation_bot' && body.conversation === writerConversation) await writerNamed;
+    if (action === 'history_page' && body.conversation === conversation) return {json: {turns: [], next_before: null}};
     if (action === 'ensure' && body.bot === '30000000-0000-4000-8000-000000000915') return {json: '20000000-0000-4000-8000-000000000915'};
     if (action === 'history_page' && body.conversation === '20000000-0000-4000-8000-000000000915') return {json: {turns: [], next_before: null}};
     if (action === 'history' && body.conversation === '20000000-0000-4000-8000-000000000915') return {json: []};
@@ -105,7 +110,11 @@ test('adding a bot confirms it, opens its chat and sets the model chosen for it'
     if (action === 'history_page' && body.conversation === science) return {json: {turns: [], next_before: null}};
     return undefined;
   }});
-  // First login for a new non-admin member opens Getting Started by default.
+  // If Getting Started takes longer than 3s to create, startup opens Assistant and switches once creation completes.
+  await expect.poll(() => claims).toBe(1);
+  await page.clock.fastForward(3500);
+  await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
+  releaseGettingStarted();
   await expect(page.locator('#chat-bot-line')).toHaveText('Getting Started');
   await expect(page.locator('#chat-starters')).toContainText('Hi! I am here to help you learn Dezk.');
   await page.locator('#bot-list').getByRole('button', {name: 'Assistant', exact: true}).click();
