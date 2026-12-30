@@ -179,17 +179,17 @@ export const RoomComposer = memo(forwardRef<RoomComposerHandle, RoomComposerProp
     ? `Ask ${firstTarget!.name || firstTarget!.owner_name}…`
     : selectedBots.length > 1 ? `Ask ${selectedBots.length} agents…` : `Message ${room.name}`;
 
-  const stateRef = useRef({busy, token, quote: Boolean(quote), targetsLength: targets.length, onSend, change});
-  stateRef.current = {busy, token, quote: Boolean(quote), targetsLength: targets.length, onSend, change};
+  const stateRef = useRef({roomId: room.id, busy, token, quote: Boolean(quote), targetsLength: targets.length, onSend, change});
+  stateRef.current = {roomId: room.id, busy, token, quote: Boolean(quote), targetsLength: targets.length, onSend, change};
 
   const submitDraft = useCallback(() => {
     const sentText = draftRef.current;
-    const {busy: curBusy, token: curToken, quote: hasQuote, targetsLength, onSend: sendFn, change: setDraft} = stateRef.current;
+    const {roomId: sentRoomId, busy: curBusy, token: curToken, quote: hasQuote, targetsLength, onSend: sendFn, change: setDraft} = stateRef.current;
     if (!sentText.trim() || curBusy || !curToken || (hasQuote && !targetsLength)) return;
     if (voiceMode() && document.activeElement === inputRef.current) inputRef.current?.blur();
     setPasteError('');  // It would hide why this post was not sent.
     void sendFn(sentText).then(ok => {
-      if (ok) setDraft(current => current === sentText ? '' : current);
+      if (ok && stateRef.current.roomId === sentRoomId) setDraft(current => current === sentText ? '' : current);
     });
   }, []);
 

@@ -779,13 +779,45 @@ test('the room panel has titled panes: reviews, instructions, bots, people, fold
 
 test('a plain question in a room is flagged before it is posted, and the chosen bot is remembered for the room', async ({page}) => {
   const {data, thread} = roomsFixture();
+  const roomA = thread([]).room.id;
+  const roomB = '50000000-0000-4000-8000-000000000002';
+  data.snapshots.rooms.rooms.push({
+    ...structuredClone(data.snapshots.rooms.rooms[0]),
+    id: roomB, name: 'Ops', bots: [],
+  });
   const posts: any[] = [];
-  await start(page, {data, chat: (action, body) => {
-    if (action === 'room_post') { posts.push(body); return {json: {id: 'p' + posts.length, sequence: posts.length, author_kind: 'member',
-      author: 'alice', author_name: 'Alice Admin', text: body.text, created: 1_800_000_100}}; }
-  }});
-  await page.route('https://app.test/chat/api/room_stream', route => route.fulfill({contentType: 'text/event-stream',
-    body: `data: ${JSON.stringify(thread([]))}\n\n`}));
+  let roomAStreams = 0;
+  let releaseRoomAStream: (() => void) | null = null;
+  let rejectDeferredPost: (() => void) | null = null;
+  let deferNextPost = false;
+  await start(page, {data});
+  await page.route('https://app.test/chat/api/room_post', async route => {
+    const body = route.request().postDataJSON();
+    if (deferNextPost) {
+      deferNextPost = false;
+      await new Promise<void>(resolve => { rejectDeferredPost = resolve; });
+      await route.fulfill({status: 500, body: 'oops'}).catch(() => {});
+      return;
+    }
+    posts.push(body);
+    await route.fulfill({json: {id: 'p' + posts.length, sequence: posts.length, author_kind: 'member',
+      author: 'alice', author_name: 'Alice Admin', text: body.text, created: 1_800_000_100}});
+  });
+  await page.route('https://app.test/chat/api/room_stream', async route => {
+    const body = route.request().postDataJSON();
+    if (body?.room === roomB) {
+      await route.fulfill({contentType: 'text/event-stream',
+        body: `data: ${JSON.stringify({room: {id: roomB, name: 'Ops', members: [], bots: []}, posts: [], pending: [], routines: []})}\n\n`});
+      return;
+    }
+    roomAStreams++;
+    if (roomAStreams === 1) {
+      await route.fulfill({contentType: 'text/event-stream', body: `data: ${JSON.stringify(thread([]))}\n\n`});
+      return;
+    }
+    await new Promise<void>(resolve => { releaseRoomAStream = resolve; });
+    await route.fulfill({contentType: 'text/event-stream', body: `data: ${JSON.stringify(thread([]))}\n\n`}).catch(() => {});
+  });
   await openRoom(page);
   const composer = page.locator('#room-composer');
   await expect(composer.getByRole('button', {name: 'Ask agents (0)'})).toContainText('Room only');
@@ -812,11 +844,39 @@ test('a plain question in a room is flagged before it is posted, and the chosen 
   await expect(composer.getByRole('alert')).toHaveCount(0);
   await expect.poll(() => posts[0]).toMatchObject({text: 'What is open in GitLab?', asks: ['rb1']});
   // The choice is kept in this browser for the room; turning every agent off forgets it.
-  const room = thread([]).room.id;
-  expect(await page.evaluate(key => localStorage.getItem(key), 'room-ask:' + room)).toBe('["rb1"]');
+  expect(await page.evaluate(key => localStorage.getItem(key), 'room-ask:' + roomA)).toBe('["rb1"]');
   await composer.getByRole('button', {name: 'Ask agents (1)'}).click();
   await page.locator('#room-ask-list').getByRole('checkbox', {name: 'Assistant (yours)'}).click();
-  expect(await page.evaluate(key => localStorage.getItem(key), 'room-ask:' + room)).toBeNull();
+  expect(await page.evaluate(key => localStorage.getItem(key), 'room-ask:' + roomA)).toBeNull();
+
+  // Bug 031.1:b1: switching rooms before a room_post fails must keep the other room's draft untouched,
+  // alert which room failed, evict the optimistic post from the cached thread, and restore the draft and error on return.
+  deferNextPost = true;
+  await page.locator('#room-text').fill('Send this to Room A');
+  await page.locator('#room-text').press('Enter');
+  await expect(page.locator('#room-history')).toContainText('Send this to Room A');
+  await expect.poll(() => rejectDeferredPost !== null).toBe(true);
+  await page.locator(`[data-room="${roomB}"]`).click();
+  await expect(page.locator('#chat-bot-line')).toHaveText('Ops');
+  await page.locator('#room-text').fill('Draft for Room B');
+  rejectDeferredPost!();
+  const problem = page.locator('.room-problem[role="alert"]');
+  await expect(problem).toContainText('In TEST: The post was not accepted. Try again.');
+  await expect(page.locator('#room-text')).toHaveValue('Draft for Room B');
+  await expect(page.locator('.room-composer-error')).toHaveCount(0);
+  await page.locator(`[data-room="${roomA}"]`).click();
+  await expect(page.locator('#chat-bot-line')).toHaveText('TEST');
+  await expect.poll(() => releaseRoomAStream !== null).toBe(true);
+  await expect(page.locator('#room-history')).not.toContainText('Send this to Room A');
+  await expect(page.locator('#room-text')).toHaveValue('Send this to Room A');
+  await expect(page.locator('.room-composer-error')).toHaveText('The post was not accepted. Try again.');
+  await expect(problem).toHaveCount(0);
+  // Retrying in Room A succeeds cleanly.
+  await page.locator('#room-text').press('Enter');
+  await expect(page.locator('#room-history')).toContainText('Send this to Room A');
+  await expect(page.locator('.room-composer-error')).toHaveCount(0);
+  await expect.poll(() => posts.at(-1)).toMatchObject({room: roomA, text: 'Send this to Room A'});
+  releaseRoomAStream!();
 });
 
 test('a room opens on the bot the member last asked there, unless that bot has left', async ({page}) => {

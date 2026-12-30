@@ -5,6 +5,7 @@ import {JumpToLatestButton} from '../jump-to-latest';
 import {RegionBoundary} from '../region-boundary';
 import {reportRoomFolder} from '../room-file-pane';
 import {useChatToken, useRoomStream} from './api';
+import {deleteFailedRoomDraft, setFailedRoomDraft, takeFailedRoomDraft, updateCachedRoomThread} from './cache';
 import {RoomComposer, type RoomComposerHandle} from './composer';
 import {RoomTimeline} from './timeline';
 import {ASKED_PER_POST, rememberAsks, rememberedAsks, roomHeader, type Done, type OnError, type Post, type Room, type RoomsSnapshot, type Thread, type ThreadBot} from './types';
@@ -27,6 +28,17 @@ function findPostElement(list: HTMLElement, id: string): HTMLElement | null {
     if (el.dataset.postId === id) return el;
   }
   return null;
+}
+
+function postErrorMessage(exc: unknown, targetCount: number): string {
+  const err = exc as ClientError;
+  if (err.signedOut) return (exc as Error).message;
+  if (err.status === 404 && targetCount) {
+    return targetCount > 1
+      ? 'Those agents cannot be asked right now; one may have reached its limit for today.'
+      : 'That agent cannot be asked right now; it may have reached its limit for today.';
+  }
+  return 'The post was not accepted. Try again.';
 }
 
 export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, onThread}: {room: Room; data: RoomsSnapshot; csrf: string;
@@ -55,11 +67,25 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   const composerRef = useRef<RoomComposerHandle>(null);
   const activeRoomRef = useRef(room.id);
   activeRoomRef.current = room.id;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
 
   useEffect(() => {
     const last = rememberedAsks(room.id);
     setAsks(last); setRemembered(last.length > 0);
-    setQuote(null); setHandoff(null); setMore(null); setBusy(false); setError('');
+    setHandoff(null); setMore(null); setBusy(false);
+    const failed = takeFailedRoomDraft(room.id);
+    if (failed) {
+      setQuote(failed.quote); setError(failed.error);
+      composerRef.current?.setDraft(failed.text);
+    } else {
+      setQuote(null); setError('');
+    }
   }, [room.id]);
 
   // As in the chat, the view follows new posts only while the reader is within 64 px of the end.
@@ -158,9 +184,12 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
     const body = rawText.trim();
     if (!body || busy || !token) return false;
     const sentRoomId = room.id;
+    const sentRoomName = room.name;
     const prevQuote = quote;
     const requestId = crypto.randomUUID();
     const optimisticId = `optimistic:${requestId}`;
+    const stillHere = () => mountedRef.current && activeRoomRef.current === sentRoomId;
+    deleteFailedRoomDraft(sentRoomId);
     setBusy(true); setError('');
     composerRef.current?.setDraft('');
     setQuote(null);
@@ -184,29 +213,41 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
     try {
       const result = await post<Post>('/chat/api/room_post', token, {body: {room: sentRoomId, request: requestId, text: body,
         ...(targets.length ? {asks: targets} : {}), ...(prevQuote && targets.length ? {quote: prevQuote.id} : {})}});
-      if (activeRoomRef.current !== sentRoomId) return true;
-      setThread(current => {
-        if (!current || current.room.id !== sentRoomId) return current;
+      const replacePost = (current: Thread): Thread => {
         const withoutOptimistic = current.posts.filter(item => item.id !== optimisticId);
         return withoutOptimistic.some(item => item.id === result.id)
           ? {...current, posts: withoutOptimistic}
           : {...current, posts: [...withoutOptimistic, result]};
-      });
+      };
+      if (!stillHere()) {
+        updateCachedRoomThread(sentRoomId, replacePost);
+        return true;
+      }
+      setThread(current => current && current.room.id === sentRoomId ? replacePost(current) : current);
       return true;
     } catch (exc) {
-      if (activeRoomRef.current !== sentRoomId) return false;
-      setThread(current => current && current.room.id === sentRoomId
-        ? {...current, posts: current.posts.filter(item => item.id !== optimisticId)} : current);
+      const removeOptimistic = (current: Thread): Thread => ({
+        ...current,
+        posts: current.posts.filter(item => item.id !== optimisticId),
+      });
+      const message = postErrorMessage(exc, targets.length);
+      if (!stillHere()) {
+        updateCachedRoomThread(sentRoomId, removeOptimistic);
+        if (!(exc as ClientError).signedOut) {
+          setFailedRoomDraft(sentRoomId, {text: rawText, quote: prevQuote, error: message});
+        }
+        onErrorRef.current(`In ${sentRoomName}: ${message}`);
+        return false;
+      }
+      setThread(current => current && current.room.id === sentRoomId ? removeOptimistic(current) : current);
       composerRef.current?.restoreDraft?.(rawText);
       setQuote(current => current ?? prevQuote);
-      setError((exc as ClientError).signedOut ? (exc as Error).message : (exc as ClientError).status === 404 && targets.length
-        ? (targets.length > 1 ? 'Those agents cannot be asked right now; one may have reached its limit for today.'
-          : 'That agent cannot be asked right now; it may have reached its limit for today.') : 'The post was not accepted. Try again.');
+      setError(message);
       return false;
     } finally {
-      if (activeRoomRef.current === sentRoomId) setBusy(false);
+      if (stillHere()) setBusy(false);
     }
-  }, [busy, token, room.id, targets, quote, me, data.viewer, viewerName, setThread]);
+  }, [busy, token, room.id, room.name, targets, quote, me, data.viewer, viewerName, setThread]);
 
   return <>
     <RegionBoundary name="This conversation" className="thread" resetKey={room.id}><RoomTimeline room={room} data={data} csrf={csrf} token={token} chatToken={chat.token} thread={thread} state={state}
