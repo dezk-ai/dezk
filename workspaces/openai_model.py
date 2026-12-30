@@ -333,7 +333,7 @@ class OpenAITransport(RemoteLlamaTransport):
             content = message.get('content')
             if isinstance(content, str) and content:
                 message['content'] = [{'type': 'text', 'text': content, 'cache_control': {'type': 'ephemeral'}}]
-            elif isinstance(content, list) and content[-1].get('type') == 'text':
+            elif isinstance(content, list) and content and content[-1].get('type') == 'text' and content[-1]['text']:
                 message['content'] = [*content[:-1], {**content[-1], 'cache_control': {'type': 'ephemeral'}}]
 
     def _without_extras(self, wire):
@@ -341,12 +341,13 @@ class OpenAITransport(RemoteLlamaTransport):
         of the turn."""
         found = [message.pop(field) for message in wire.get('messages', ()) for field in THINKING_FIELDS if field in message]
         self.profile.thinking_refused = self.profile.thinking_refused or bool(found)
-        marked, self._marks_cache = self._marks_cache, False
-        for message in wire.get('messages', ()) if marked else ():
-            if isinstance(message.get('content'), list):
-                parts = [{key: value for key, value in part.items() if key != 'cache_control'} for part in message['content']]
-                message['content'] = parts[0]['text'] if len(parts) == 1 and parts[0].get('type') == 'text' else parts
-        return bool(found) or marked
+        marked = [message for message in wire.get('messages', ()) if isinstance(message.get('content'), list)
+                  and any('cache_control' in part for part in message['content'])]
+        for message in marked:
+            parts = [{key: value for key, value in part.items() if key != 'cache_control'} for part in message['content']]
+            message['content'] = parts[0]['text'] if len(parts) == 1 else parts
+        self._marks_cache = self._marks_cache and not marked
+        return bool(found or marked)
 
     def _path(self, payload):
         suffix = 'responses' if getattr(self.profile, 'responses', False) else 'chat/completions'
