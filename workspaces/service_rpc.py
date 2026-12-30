@@ -620,6 +620,8 @@ class Handler(socketserver.StreamRequestHandler):
                 request = decode_envelope(line)
             started = time.monotonic()
             # Plain sockets only; MuxCore runs under _MuxPooledServer._serve_mux_connection.
+            if isinstance(target_core, MuxCore):
+                raise ProviderDenied('Multiplexed service requires _MuxPooledServer.')
             _label_queries(target_core, request)
             result = target_core.handle(request, uid)
             elapsed = time.monotonic() - started

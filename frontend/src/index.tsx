@@ -44,7 +44,6 @@ export {setDictation, setWakeWordPolicy, mountDictationSettings} from './dictati
 export {setStreamingDictation} from './speech-stream';
 export {mountVoiceSettings} from './voice-settings';
 export {mountSharedFile} from './shared-file';
-export {resolveAlert} from './alerts';
 export {mountVmRecovery} from './vm-recovery';
 export {wireMobileNavigation} from './navigation';
 
