@@ -8,6 +8,7 @@ from unittest.mock import patch
 from workspaces.edition import EditionRefused
 
 from django.core.exceptions import ValidationError
+from django.db import OperationalError
 from django.test import Client, TestCase, override_settings
 from testing.edition_test_support import open_edition, security_records
 from django.urls import reverse
@@ -663,6 +664,46 @@ class InboundAppTests(TestCase):
             self.assertEqual(sorted(os.listdir(folder)), sorted(str(row.pk) for row in PublishedPage.objects.filter(
                 kind='file', state='active')))
             self.assertEqual(sorted(os.listdir(os.path.join(folder, str(live.pk)))), sorted([live.digest, live.previous_digest]))
+            # A delayed tidy from an earlier update reads the row under its lock, so it keeps the
+            # version that a later update already wrote.
+            from django.db import connection
+            from tenancy import share_store
+            send(reverse('published-page-action', args=[followed['id'], 'follow']))
+            with self.captureOnCommitCallbacks(execute=False) as first_tidy:
+                self.assertEqual(update(tenant, subject, conversation, 'out/plan.md', 'plan.md', b'# Plan v3'),
+                                 {'updated': 1, 'kept': 0})
+            with self.captureOnCommitCallbacks(execute=False) as second_tidy:
+                self.assertEqual(update(tenant, subject, conversation, 'out/plan.md', 'plan.md', b'# Plan v4'),
+                                 {'updated': 1, 'kept': 0})
+            events = []
+            real_select_for_update = PublishedPage.objects.select_for_update
+            real_keep = share_store.keep
+            def record_lock(*args, **kwargs):
+                events.append(('lock', len(connection.atomic_blocks)))
+                return real_select_for_update(*args, **kwargs)
+            def record_keep(*args, **kwargs):
+                events.append(('keep', len(connection.atomic_blocks)))
+                return real_keep(*args, **kwargs)
+            base_blocks = len(connection.atomic_blocks)
+            with patch.object(PublishedPage.objects, 'select_for_update', side_effect=record_lock), \
+                    patch.object(share_store, 'keep', side_effect=record_keep):
+                for callback in first_tidy:
+                    callback()
+            live.refresh_from_db()
+            self.assertEqual(published_pages.stored_file(live), b'# Plan v4')
+            self.assertEqual(got(self.browser.get(reverse('published-file-company', args=[live.pk]))), b'# Plan v4')
+            self.assertEqual(sorted(os.listdir(os.path.join(folder, str(live.pk)))),
+                             sorted([live.digest, live.previous_digest]))
+            self.assertEqual(events, [('lock', base_blocks + 1), ('keep', base_blocks + 1)])
+            for callback in second_tidy:
+                callback()
+            self.assertEqual(published_pages.stored_file(live), b'# Plan v4')
+            # The tidy runs after the commit, so a database error in it is logged and fails no request.
+            with patch.object(PublishedPage.objects, 'select_for_update', side_effect=OperationalError('db')), \
+                    self.assertLogs('tenancy.published_pages', level='WARNING') as logs:
+                for callback in second_tidy:
+                    callback()
+            self.assertEqual(logs.output, ['WARNING:tenancy.published_pages:Share store tidy failed: OperationalError'])
         # A shared page follows its package the same way: the host's new package is checked and compiled again.
         with patch('tenancy.company_control_guards.interactive_pages', return_value=True), \
                 patch('tenancy.published_pages.prepare', return_value=(kept, None)):

@@ -129,6 +129,7 @@ def read(tenant, share, digest, size):
 
 def keep(tenant, share, digests):
     """Delete the files of the share that are not in `digests`; with none, the whole share.
+    Callers must serialize this with concurrent `put` calls for the same share.
     Returns the number of files deleted."""
     kept = {_checked_digest(value) for value in digests if value}
     try:

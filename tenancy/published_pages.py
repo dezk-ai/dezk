@@ -38,7 +38,7 @@ import uuid
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
 from django.template import TemplateDoesNotExist
@@ -176,14 +176,19 @@ def _stored(page):
 
 
 def _tidy(page):
-    organization, share, kept = page.membership.organization_id, page.pk, _stored(page)
+    organization, share = page.membership.organization_id, page.pk
     if page.kind != 'file':
         return
 
     def tidy():
         try:
-            share_store.keep(organization, share, kept)
-        except (share_store.StoreUnavailable, OSError) as exc:
+            with transaction.atomic():
+                current = PublishedPage.objects.select_for_update().only(
+                    'kind', 'state', 'digest', 'previous_digest', 'slides_digest', 'pending_digest'
+                ).filter(pk=share).first()
+                kept = [] if current is None else _stored(current)
+                share_store.keep(organization, share, kept)
+        except (share_store.StoreUnavailable, OSError, DatabaseError) as exc:
             # The reconcile deletes what this leaves.
             log.warning('Share store tidy failed: %s', type(exc).__name__)
     transaction.on_commit(tidy)
