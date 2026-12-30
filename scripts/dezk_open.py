@@ -374,6 +374,11 @@ def _expire_content(state_root, periods, now, members):
             stores.callback(_AsService(rooms, uid).close)
         schedules, bots = _AsService(schedules, uid), _AsService(bots, uid)
         skills, rooms = _AsService(skills, uid), _AsService(rooms, uid)
+        try:
+            bots.assistant_purge(now=now)
+        except (ProviderDenied, OSError) as exc:
+            failed += 1
+            print(f'Open expiry assistant purge stopped: reason={type(exc).__name__}', flush=True)
         for tenant, days in periods:
             try:
                 with service_uid(uid):
