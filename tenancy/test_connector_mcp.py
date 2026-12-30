@@ -233,10 +233,23 @@ class MCPConnectorTests(ConnectorCatalogFixture):
         record = set_connector_operations(self.admin, record, ['search'])
         grant = ConnectorGrant.objects.create(organization=self.company, subject=self.inside, provider='docs')
         retired = []
-        removed, revoked = remove_connector(self.admin, record, retired.append)
-        self.assertEqual((revoked, [g.pk for g in retired]), (1, [grant.pk]))
+        late = []
+
+        def retire_and_race(target):
+            retired.append(target)
+            # Simulate a grant published after remove_connector read the active grants, before its final transaction.
+            late.append(ConnectorGrant.objects.create(
+                organization=self.company, subject=self.inside, provider='docs', grant_version=2))
+
+        with patch('tenancy.connector_grants.custody') as custody, self.captureOnCommitCallbacks(execute=True):
+            removed, revoked = remove_connector(self.admin, record, retire_and_race)
+        self.assertEqual((revoked, [g.pk for g in retired]), (2, [grant.pk]))
         grant.refresh_from_db()
+        late[0].refresh_from_db()
         self.assertEqual(grant.status, ConnectorGrant.Status.REVOKED)
+        self.assertEqual(late[0].status, ConnectorGrant.Status.REVOKED)
+        self.assertIn((str(late[0].handle), 'retire'),
+                      [(c.args[0]['handle'], c.args[0]['action']) for c in custody.call_args_list])
         self.assertEqual((removed.removed, removed.enabled, removed.operations, removed.tools),
                          (True, False, [], []))
         self.assertNotIn('docs', [row['label'] for row in connector_summaries(self.company)])
@@ -466,6 +479,59 @@ class MCPConnectorTests(ConnectorCatalogFixture):
         self.assertContains(unsaved, "We couldn't save your connection just now.")
         self.assertIn('The MCP key for docs was not stored: ConnectionRefusedError', '\n'.join(logged.output))
         self.assertNotIn(TOKEN, '\n'.join(logged.output))
+        # (1) An origin move during custody create prevents publication and retires the new handle.
+        def move_during_create(socket, request, **options):
+            result = served(socket, request, **options)
+            if request['action'] == 'create':
+                self.register(origin='https://moved.example.test', credential_mode='per-user',
+                              audience=[str(self.engineering.pk)])
+            return result
+        before_calls = rpc.call_count
+        rpc.side_effect = move_during_create
+        moved_mid_create = self.after(reverse('mcp-grant-connect', args=['docs']), {'token': TOKEN})
+        rpc.side_effect = served
+        self.assertContains(moved_mid_create, 'This connector changed while your token was being checked. Nothing was stored.')
+        self.assertFalse(ConnectorGrant.objects.filter(status=ConnectorGrant.Status.ACTIVE).exists())
+        race_calls = [c.args[1] for c in rpc.call_args_list[before_calls:]]
+        created = [op['handle'] for op in race_calls if op['action'] == 'create']
+        retired = [op['handle'] for op in race_calls if op['action'] == 'retire']
+        self.assertEqual(len(created), 1)
+        self.assertIn(created[0], retired)
+        # (2) An origin move between verify_mcp_token and store_grant refuses before calling custody.
+        self.register(credential_mode='per-user', audience=[str(self.engineering.pk)])
+        from tenancy.connector_endpoints import verify_mcp_token as real_verify
+        def verify_then_move(organization, label, token):
+            verified = real_verify(organization, label, token)
+            self.register(origin='https://moved-before-store.example.test', credential_mode='per-user',
+                          audience=[str(self.engineering.pk)])
+            return verified
+        before_calls, before_grants = rpc.call_count, ConnectorGrant.objects.count()
+        with patch('tenancy.views.verify_mcp_token', side_effect=verify_then_move):
+            moved_before_store = self.after(reverse('mcp-grant-connect', args=['docs']), {'token': TOKEN})
+        self.assertContains(moved_before_store, 'This connector changed while your token was being checked. Nothing was stored.')
+        self.assertEqual(rpc.call_count, before_calls)
+        self.assertEqual(ConnectorGrant.objects.count(), before_grants)
+        self.assertFalse(ConnectorGrant.objects.filter(status=ConnectorGrant.Status.ACTIVE).exists())
+        # (3) Removing the connector during custody create prevents publication and retires the new handle.
+        current = self.register(credential_mode='per-user', audience=[str(self.engineering.pk)])
+        def remove_during_create(socket, request, **options):
+            result = served(socket, request, **options)
+            if request['action'] == 'create':
+                remove_connector(self.admin, current)
+            return result
+        before_calls = rpc.call_count
+        rpc.side_effect = remove_during_create
+        removed_mid_create = self.after(reverse('mcp-grant-connect', args=['docs']), {'token': TOKEN})
+        rpc.side_effect = served
+        self.assertContains(removed_mid_create, 'This connector changed while your token was being checked. Nothing was stored.')
+        self.assertFalse(ConnectorGrant.objects.filter(status=ConnectorGrant.Status.ACTIVE).exists())
+        race_calls = [c.args[1] for c in rpc.call_args_list[before_calls:]]
+        created = [op['handle'] for op in race_calls if op['action'] == 'create']
+        retired = [op['handle'] for op in race_calls if op['action'] == 'retire']
+        self.assertEqual(len(created), 1)
+        self.assertIn(created[0], retired)
+        # Re-register so the membership-ending check below tests the same audience.
+        self.register(credential_mode='per-user', audience=[str(self.engineering.pk)])
         # A membership ending removes the section and the offer.
         PolicyTeamMembership.objects.filter(subject=self.inside).delete()
         self.assertEqual(member_mcp_connectors(self.inside), [])

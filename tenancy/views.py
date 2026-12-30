@@ -34,6 +34,7 @@ from .computer_credential_preflight import credential_route
 from .models import SIGN_IN_PASSWORD_TOTP, Connector, ConnectorGrant, Membership, ModelEndpoint, Organization, SignInFactor
 from .connector_endpoints import (
     ENDPOINT_ROLES as ENDPOINT_ROLES,
+    check_verified_mcp_connector,
     member_mcp_budget,
     member_mcp_connectors,
     verify_mcp_token,
@@ -1308,11 +1309,12 @@ def mcp_token_connect(member, label, token, *, name='', replaces=None):
         raise ValidationError(str(exc) + ' Nothing was stored.') from None
     try:
         try:
-            verify_mcp_token(member.organization, label, token)
+            verified = verify_mcp_token(member.organization, label, token)
         except ProviderDenied as exc:
             raise ValidationError(str(exc) + ' Nothing was stored.') from None
         try:
-            store_grant(member, token.encode(), ['mcp'], '', provider=label, replaces=replaces, label=name)
+            store_grant(member, token.encode(), ['mcp'], '', provider=label, replaces=replaces, label=name,
+                        before_publish=lambda locked: check_verified_mcp_connector(locked, verified))
         except (ProviderDenied, OSError) as exc:
             logging.getLogger(__name__).warning('The MCP key for %s was not stored: %s', label, store_refusal(exc))
             raise ValidationError("We couldn't save your connection just now. "
