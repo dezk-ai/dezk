@@ -874,6 +874,18 @@ def listed_model(value, model):
     return isinstance(data, list) and any(isinstance(row, dict) and row.get('id') == model for row in data)
 
 
+def cache_write_priced(value, model):
+    """Whether a list that ``listed_model`` accepts has a price for a cache write of ``model``, as OpenRouter's list has.
+
+    It only decides whether requests carry cache marks. It sets no price."""
+    row = next(row for row in value['data'] if isinstance(row, dict) and row.get('id') == model)
+    pricing = row.get('pricing')
+    try:
+        return isinstance(pricing, dict) and float(pricing.get('input_cache_write') or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def discover_target_checked(value):
     """Closed target for listing a provider's models: kind, base URL, and optional key reference."""
     if type(value) is not dict or set(value) - {'key'} != DISCOVER_TARGET_FIELDS:

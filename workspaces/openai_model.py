@@ -24,7 +24,7 @@ from dataclasses import replace
 from .anthropic_model import AnthropicCredentialResolver, _credential, tool_aliases
 from .denials import DiagnosticDenied
 from .errors import ProviderDenied
-from .model_endpoint import OPENAI_API_BASE, PROBE_LIMIT, endpoint_checked, endpoint_key_provider, listed_model, openai_relative_path
+from .model_endpoint import OPENAI_API_BASE, PROBE_LIMIT, cache_write_priced, endpoint_checked, endpoint_key_provider, listed_model, openai_relative_path
 from .model_family import admin_efforts, with_sampling, with_turn_limits
 from .model_performance_timing import decoded_output, unobserved_output
 from .model_protocol import MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_TOOL_CALLS
@@ -265,6 +265,8 @@ class OpenAITransport(RemoteLlamaTransport):
         # The server listed the model to this turn. Later rounds send no list request: the chat request
         # itself has the key and the model checked.
         self._listed = False
+        # The server's list has a price for a cache write, so it keeps only what a request marks.
+        self._marks_cache = False
         # The tenant and member of the turn, which the broker sets from the turn's grant.
         self.cache_scope = None
         # The further headers of the turn, which only an extension gives (workspaces.provider_headers).
@@ -299,6 +301,8 @@ class OpenAITransport(RemoteLlamaTransport):
                 # chat_template_kwargs; the same level goes in both places.
                 wire['reasoning_effort'] = wire['chat_template_kwargs']['reasoning_effort']
             self._add_thinking(wire, payload)
+            if self._marks_cache and not getattr(self.profile, 'responses', False):
+                self._mark_cache(wire['messages'])
         if getattr(self.profile, 'responses', False):
             wire = self._responses_wire(wire, allow_x_search=allow_x_search)
             if self.cache_scope is not None and openai_api(self.endpoint):
@@ -322,11 +326,27 @@ class OpenAITransport(RemoteLlamaTransport):
                     message.update(deepcopy(group['items']))
                     added.add(id(group))
 
-    def _without_thinking(self, wire):
-        """A server that refuses the thinking, by its field or its size, gets none for the rest of the turn."""
+    @staticmethod
+    def _mark_cache(messages):
+        """Mark the end of the instructions, which other turns share, and of the newest message for the next request."""
+        for message in {id(item): item for item in (messages[0], messages[-1])}.values():
+            content = message.get('content')
+            if isinstance(content, str) and content:
+                message['content'] = [{'type': 'text', 'text': content, 'cache_control': {'type': 'ephemeral'}}]
+            elif isinstance(content, list) and content[-1].get('type') == 'text':
+                message['content'] = [*content[:-1], {**content[-1], 'cache_control': {'type': 'ephemeral'}}]
+
+    def _without_extras(self, wire):
+        """A server that refuses the thinking, by its field or its size, or the cache marks gets neither for the rest
+        of the turn."""
         found = [message.pop(field) for message in wire.get('messages', ()) for field in THINKING_FIELDS if field in message]
         self.profile.thinking_refused = self.profile.thinking_refused or bool(found)
-        return bool(found)
+        marked, self._marks_cache = self._marks_cache, False
+        for message in wire.get('messages', ()) if marked else ():
+            if isinstance(message.get('content'), list):
+                parts = [{key: value for key, value in part.items() if key != 'cache_control'} for part in message['content']]
+                message['content'] = parts[0]['text'] if len(parts) == 1 and parts[0].get('type') == 'text' else parts
+        return bool(found) or marked
 
     def _path(self, payload):
         suffix = 'responses' if getattr(self.profile, 'responses', False) else 'chat/completions'
@@ -463,8 +483,10 @@ class OpenAITransport(RemoteLlamaTransport):
                     raise ProviderDenied('Remote model metadata oversized.')
                 chunks.append(chunk)
             body = b''.join(chunks)
-        if not listed_model(json.loads(body), self.profile.model):
+        models = json.loads(body)
+        if not listed_model(models, self.profile.model):
             raise DiagnosticDenied('model-not-served')
+        self._marks_cache = cache_write_priced(models, self.profile.model)
         self._listed = True
 
     async def events(self, payload, credential):
