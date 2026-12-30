@@ -4,7 +4,7 @@
  * edition has none. */
 import {Fragment, type ReactNode} from 'react';
 import {useSlot} from './slots';
-import {Badge, useModelPicker} from './model-pill';
+import {Badge, retiringNotice, useModelPicker} from './model-pill';
 
 /** The part of the line that the hook of a `composer.line` entry gives: its text, and a tone that is added to the
  * line's class (empty, or a space and a class name). */
@@ -15,9 +15,11 @@ export function ComposerLine() {
   const entries = useSlot('composer.line');
   const parts = entries.map(entry => entry.hook?.(undefined) as LinePart | undefined);
   const picker = useModelPicker();
+  const retirementNote = picker?.current ? retiringNotice(picker) : '';
   return <p className={'composer-line muted small' + parts.map(part => part?.tone ?? '').join('')} aria-label="Model and run details">
     {/* ADR 0200: no built-in model remains; without a company model the line says so in plain words. */}
     {picker && !picker.current && picker.no_model && <span className="composer-line-model composer-line-no-model" role="status">· {picker.no_model}</span>}
+    {retirementNote && <span className="composer-line-model" role="status">{retirementNote}</span>}
     {parts.map((part, index) => <Fragment key={entries[index].id}>{part?.line}</Fragment>)}
     {picker?.current && <Badge model={picker} place="note"/>}
   </p>;

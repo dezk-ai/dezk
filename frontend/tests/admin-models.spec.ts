@@ -277,7 +277,7 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
     'Other OpenAI-compatible or self-hosted server']);
   await page.getByLabel('Provider').selectOption('bedrock-converse');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-runtime.us-east-1.amazonaws.com');
-  await expect(page.getByLabel('Model ID')).toHaveValue('us.anthropic.claude-sonnet-4-5-20250929-v1:0');
+  await expect(page.getByLabel('Model ID')).toHaveValue('us.anthropic.claude-opus-4-6-v1');
   await expect(page.getByLabel('Prompt caching')).toHaveValue('on');
   await expect(page.getByLabel('Reads images')).toHaveValue('off');
   await expect(page.getByLabel('AWS Bedrock (IAM / Access Key) key')).toHaveValue('key-bedrock');
@@ -321,23 +321,20 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('');
   await page.getByLabel('Provider').selectOption('dezk-managed-ai');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://models.dezk.ai/v1');
-  await expect(page.locator('#model-endpoint-template')).toHaveValue('anthropic/claude-sonnet-5.5');
-  await expect(page.getByLabel('Name shown to members')).toHaveValue('Claude Sonnet 5.5');
-  await expect(page.getByLabel('Model ID')).toHaveValue('anthropic/claude-sonnet-5.5');
-  await page.locator('#model-endpoint-template').selectOption('xai/grok-4.7');
-  await expect(page.getByLabel('Model ID')).toHaveValue('xai/grok-4.7');
-  await expect(page.getByLabel('Name shown to members')).toHaveValue('Grok 4.7');
+  // Static 85-model Managed AI preset list is removed; catalog comes from the live server.
+  await expect(page.locator('#model-endpoint-template')).toHaveCount(0);
   await page.getByLabel('Provider').selectOption('openrouter');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://openrouter.ai/api/v1');
-  // Loading models from the provider lists searchable options, surfaces new ones in Model, and fills Model ID, name, and bounds.
+  // Loading models from the provider lists searchable options, hides legacy/retiring, surfaces new ones in Model, and fills Model ID, name, and bounds.
   await page.evaluate(()=>{
     (window as any).postReply={outcome:'ok',message:'',models:[
-      {id:'anthropic/claude-sonnet-4.5',label:'Anthropic: Claude Sonnet 4.5',context_tokens:1000000,max_output_tokens:64000},
+      {id:'anthropic/claude-sonnet-4.5',label:'Anthropic: Claude Sonnet 4.5',context_tokens:1000000,max_output_tokens:64000,lifecycle:'legacy'},
+      {id:'moonshotai/kimi-k3',label:'Kimi K3',context_tokens:256000,max_output_tokens:32768,lifecycle:'retiring',retires_on:'2027-01-30',replacement:'moonshotai/kimi-k3.1'},
       {id:'deepseek/deepseek-v4-pro',label:'DeepSeek V4 Pro',context_tokens:1048576,max_output_tokens:32768},
       {id:'qwen/qwen3.8-max',label:'Qwen 3.8 Max',context_tokens:1000000,max_output_tokens:65536}]};
   });
   await page.getByRole('button',{name:'Load models from server'}).click();
-  await expect(page.getByText('Loaded 3 models from the server.')).toBeVisible();
+  await expect(page.getByText('Loaded 2 models from the server (2 legacy or retiring hidden).')).toBeVisible();
   await expect(page.locator('#model-endpoint-template optgroup[label="Loaded from server"] option')).toHaveText(['Qwen 3.8 Max (qwen/qwen3.8-max)']);
   await page.locator('#model-endpoint-template').selectOption('qwen/qwen3.8-max');
   await expect(page.locator('#model-endpoint-template')).toHaveValue('qwen/qwen3.8-max');
@@ -395,6 +392,10 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
     raw.provider_urls={'dezk-managed-ai':'https://managed-ai.example.test/v1'};
     raw.managed_ai={action:'/company/managed-ai/connect',origin:'https://managed-ai.example.test',portal_url:'/managed-ai/portal/',
       portal_tab:'overview',portal_tab_label:'Manage in Overview',key_managed:true,has_key:true,
+      catalog:[
+        {id:'anthropic/claude-sonnet-5.5',label:'Claude Sonnet 5.5',context_tokens:200000,max_output_tokens:64000,lifecycle:'active'},
+        {id:'moonshotai/kimi-k3',label:'Kimi K3',context_tokens:256000,max_output_tokens:32768,lifecycle:'retiring',retires_on:'2027-01-30',replacement:'moonshotai/kimi-k3.1',replacement_label:'Kimi K3.1'},
+        {id:'moonshotai/kimi-k3.1',label:'Kimi K3.1',context_tokens:256000,max_output_tokens:32768,lifecycle:'active'}],
       rates:{'anthropic/claude-sonnet-5.5':{input:3450000,output:17250000,cache_read:345000}},
       models:{enabled:true,model:'anthropic/claude-sonnet-5.5'},voice:{mode:'off',dictation:false,read_aloud:false},
       web_search:{available:true,mode:'off',has_key:false,provider_label:''}};
@@ -408,8 +409,16 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
       {id:'endpoint-managed-retired',label:'Legacy Managed Model',kind:'openai',
         kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://managed-ai.example.test/v1',model:'anthropic/claude-sonnet-5',
         context_tokens:131072,max_output_tokens:2048,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,
+        lifecycle:'legacy',
         digest:'',test_text:'',tested:'',key:{id:'key-managed-retired',version:1,state:'Retired',named_key:'key-managed-retired',name:'Dezk Managed AI'},
         registered:'yesterday by Admin',actions:{select:'/models/select',test:'/models/test',enable:'/models/mr/enable',remove:'/models/mr/remove'}},
+      {id:'endpoint-retiring',label:'Kimi K3',kind:'openai',
+        kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://managed-ai.example.test/v1',model:'moonshotai/kimi-k3',
+        context_tokens:256000,max_output_tokens:32768,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,
+        lifecycle:'retiring',retires_on:'2027-01-30',replacement:'moonshotai/kimi-k3.1',replacement_label:'Kimi K3.1',
+        usage:{company_default:false,group_defaults:['Research'],agent_picks:2,routine_count:1},
+        digest:'',test_text:'',tested:'',key:{id:'key-managed',version:1,state:'Active',named_key:'key-managed',name:'Dezk Managed AI'},
+        registered:'today by Admin',actions:{select:'/models/select',test:'/models/test',enable:'/models/rk/enable',remove:'/models/rk/remove'}},
       {id:'endpoint-openrouter',label:'Company OpenRouter',kind:'openai',
       kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://openrouter.ai/api',model:'openai/gpt-5',
       context_tokens:131072,max_output_tokens:2048,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,
@@ -431,6 +440,7 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   });
   await page.getByLabel('Provider').selectOption('dezk-managed-ai');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://managed-ai.example.test/v1');
+  await expect(page.locator('#model-endpoint-template option[value="moonshotai/kimi-k3"]')).toHaveCount(0);
   await expect(page.locator('#model-endpoint-form')).not.toContainText('console.dezk.ai/managed-ai/portal');
   await expect(page.locator('#model-endpoint-form')).toContainText('Uses your company’s Dezk Managed AI credit balance automatically.');
   await expect(page.locator('#model-endpoint-template option[value="anthropic/claude-sonnet-5.5"]')).toContainText('$3.45 in / $17.25 out per M');
@@ -467,6 +477,10 @@ test('Managed AI connection panel handles 1-click connect, model setup, and fail
     raw.provider_urls={'dezk-managed-ai':'https://managed-ai.example.test/v1'};
     raw.managed_ai={action:'/company/managed-ai/connect',origin:'https://managed-ai.example.test',portal_url:'/managed-ai/portal/',
       portal_tab:'overview',portal_tab_label:'Manage in Overview',key_managed:true,has_key:true,
+      catalog:[
+        {id:'anthropic/claude-sonnet-5.5',label:'Claude Sonnet 5.5',context_tokens:200000,max_output_tokens:64000,lifecycle:'active'},
+        {id:'moonshotai/kimi-k3',label:'Kimi K3',context_tokens:256000,max_output_tokens:32768,lifecycle:'retiring',retires_on:'2027-01-30',replacement:'moonshotai/kimi-k3.1',replacement_label:'Kimi K3.1'},
+        {id:'moonshotai/kimi-k3.1',label:'Kimi K3.1',context_tokens:256000,max_output_tokens:32768,lifecycle:'active'}],
       rates:{'anthropic/claude-sonnet-5.5':{input:3450000,output:17250000,cache_read:345000}},
       models:{enabled:true,model:'anthropic/claude-sonnet-5.5'},voice:{mode:'off',dictation:false,read_aloud:false},
       web_search:{available:true,mode:'off',has_key:false,provider_label:''}};
@@ -479,8 +493,16 @@ test('Managed AI connection panel handles 1-click connect, model setup, and fail
       {id:'endpoint-managed-retired',label:'Legacy Managed Model',kind:'openai',
         kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://managed-ai.example.test/v1',model:'anthropic/claude-sonnet-5',
         context_tokens:131072,max_output_tokens:2048,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,
+        lifecycle:'legacy',
         digest:'',test_text:'',tested:'',key:{id:'key-managed-retired',version:1,state:'Retired',named_key:'key-managed-retired',name:'Dezk Managed AI'},
         registered:'yesterday by Admin',actions:{select:'/models/select',test:'/models/test',enable:'/models/mr/enable',remove:'/models/mr/remove'}},
+      {id:'endpoint-retiring',label:'Kimi K3',kind:'openai',
+        kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://managed-ai.example.test/v1',model:'moonshotai/kimi-k3',
+        context_tokens:256000,max_output_tokens:32768,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,
+        lifecycle:'retiring',retires_on:'2027-01-30',replacement:'moonshotai/kimi-k3.1',replacement_label:'Kimi K3.1',
+        usage:{company_default:false,group_defaults:['Research'],agent_picks:2,routine_count:1},
+        digest:'',test_text:'',tested:'',key:{id:'key-managed',version:1,state:'Active',named_key:'key-managed',name:'Dezk Managed AI'},
+        registered:'today by Admin',actions:{select:'/models/select',test:'/models/test',enable:'/models/rk/enable',remove:'/models/rk/remove'}},
       {id:'endpoint-openrouter',label:'Company OpenRouter',kind:'openai',
         kind_label:'OpenAI API or compatible server (vLLM)',base_url:'https://openrouter.ai/api',model:'openai/gpt-5',
         context_tokens:131072,max_output_tokens:2048,use_key:true,enabled:true,revision:1,selectable:true,reason:'',selected:false,
@@ -501,6 +523,16 @@ test('Managed AI connection panel handles 1-click connect, model setup, and fail
   await expect(page.locator('#model-box-managed-ai #managed-ai-api-key')).toHaveCount(0);
   await expect(page.locator('#model-box-managed-ai')).toContainText('No API key is needed here.');
   await expect(page.locator('#model-keys-section')).not.toContainText('Dezk Managed AI');
+  await expect(page.locator('#model-lifecycle-summary')).toContainText('Kimi K3');
+  await expect(page.locator('#model-lifecycle-summary')).toContainText('Jan 30, 2027');
+  await expect(page.locator('#model-lifecycle-summary')).toContainText('Kimi K3.1');
+  await expect(page.locator('#model-lifecycle-summary')).toContainText('Group default: Research');
+  await expect(page.locator('#model-lifecycle-summary')).toContainText('2 agent picks');
+  await expect(page.locator('#model-box-endpoint-endpoint-managed-retired .connector-status')).toContainText('Legacy');
+  await expect(page.locator('#model-box-endpoint-endpoint-retiring .connector-status')).toContainText('Retiring Jan 30, 2027');
+  await page.locator('#model-box-endpoint-endpoint-retiring > details > summary').click();
+  await expect(page.locator('#model-endpoint-endpoint-retiring')).toContainText('Dezk will not switch models automatically.');
+  await expect(page.locator('#model-endpoint-endpoint-retiring').getByRole('button',{name:'Add Kimi K3.1'})).toBeVisible();
   await page.locator('#model-box-endpoint-endpoint-openrouter > details > summary').click();
   await page.locator('#model-box-endpoint-endpoint-openrouter').getByRole('button',{name:'Edit'}).click();
   await page.locator('#model-box-endpoint-endpoint-openrouter').getByLabel('Provider').selectOption('dezk-managed-ai');

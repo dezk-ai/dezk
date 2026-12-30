@@ -51,13 +51,26 @@ def model_choices(organization, *, ignore_security=False):
     newest = {}
     for endpoint in ModelEndpoint.objects.filter(organization=organization).select_related("key").order_by("label", "-revision"):
         newest.setdefault(endpoint.label, endpoint)
-    from .model_endpoints import recorded_digests, selectable
-    digests = {} if ignore_security else recorded_digests(list(newest.values()))
+    from .model_endpoints import endpoint_lifecycles, recorded_digests, selectable
+    newest_records = list(newest.values())
+    digests = {} if ignore_security else recorded_digests(newest_records)
+    lifecycles = endpoint_lifecycles(organization, newest_records)
     # `name` is the admin's display name alone, for places that show one model (the composer line).
-    choices.extend({"key": _endpoint_key(endpoint), "label": f"{endpoint.name} · {endpoint.model}",
-                    "name": endpoint.name, "registration_label": endpoint.label}
-                   for endpoint in newest.values()
-                   if not endpoint.removed and (ignore_security or selectable(endpoint, policy=policy, digests=digests)[0]))
+    for endpoint in newest_records:
+        if endpoint.removed or not (ignore_security or selectable(endpoint, policy=policy, digests=digests, lifecycles=lifecycles)[0]):
+            continue
+        lc = lifecycles.get(str(endpoint.pk)) or {}
+        entry = {"key": _endpoint_key(endpoint), "label": f"{endpoint.name} · {endpoint.model}",
+                 "name": endpoint.name, "registration_label": endpoint.label}
+        if lc:
+            entry["lifecycle"] = lc["lifecycle"]
+            if lc["retires_on"]:
+                entry["retires_on"] = lc["retires_on"]
+            if lc["replacement"]:
+                entry["replacement"] = lc["replacement"]
+            if lc["replacement_label"]:
+                entry["replacement_label"] = lc["replacement_label"]
+        choices.append(entry)
     endpoints = {_endpoint_key(record): record for record in newest.values()}
     filtered = choices if ignore_security else [
         row for row in choices

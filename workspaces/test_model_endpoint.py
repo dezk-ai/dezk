@@ -217,6 +217,43 @@ class EndpointShapeTests(TestCase):
         self.assertEqual(OUTCOMES, ('reachable', 'unreachable', 'tls-refused', 'model-missing', 'digest-changed',
                                     'version-mismatch', 'key-refused', 'unsupported'))
 
+        # Discovery lifecycle extraction and closed validation (#1971).
+        from workspaces.model_endpoint import _discover_entries, discover_result_checked, listed_model
+        entries = _discover_entries('openai', [
+            {'id': 'moonshotai/kimi-k3', 'name': 'Kimi K3', 'lifecycle': 'retiring',
+             'retires_on': '2027-01-30', 'replacement': 'moonshotai/kimi-k3.1', 'prose': 'ignored'},
+            {'id': 'bad/retiring', 'name': 'Bad', 'lifecycle': 'retiring', 'retires_on': 'not-a-date'},
+            {'id': 'active/ok', 'name': 'Active', 'lifecycle': 'active'},
+            {'id': 'old/gone', 'name': 'Gone', 'lifecycle': 'retired'},
+        ])
+        by_id = {item['id']: item for item in entries}
+        self.assertEqual(by_id['moonshotai/kimi-k3']['lifecycle'], 'retiring')
+        self.assertEqual(by_id['moonshotai/kimi-k3']['retires_on'], '2027-01-30')
+        self.assertEqual(by_id['moonshotai/kimi-k3']['replacement'], 'moonshotai/kimi-k3.1')
+        self.assertNotIn('prose', by_id['moonshotai/kimi-k3'])
+        self.assertEqual(by_id['bad/retiring']['lifecycle'], 'legacy')
+        self.assertNotIn('retires_on', by_id['bad/retiring'])
+        self.assertNotIn('lifecycle', by_id['active/ok'])
+        bedrock_entries = _discover_entries('bedrock', [
+            {'modelId': 'anthropic.claude-sonnet-4-5', 'modelName': 'Sonnet 4.5', 'modelLifecycle': {'status': 'LEGACY'}},
+            {'modelId': 'anthropic.claude-sonnet-5-5', 'modelName': 'Sonnet 5.5', 'modelLifecycle': {'status': 'ACTIVE'}},
+        ])
+        b_map = {item['id']: item for item in bedrock_entries}
+        self.assertEqual(b_map['anthropic.claude-sonnet-4-5']['lifecycle'], 'legacy')
+        self.assertNotIn('lifecycle', b_map['anthropic.claude-sonnet-5-5'])
+        self.assertEqual(discover_result_checked({'outcome': 'ok', 'models': entries})['models'], entries)
+        for bad_entry in (
+            {'id': 'a', 'label': '', 'context_tokens': None, 'max_output_tokens': None, 'lifecycle': 'deprecated'},
+            {'id': 'a', 'label': '', 'context_tokens': None, 'max_output_tokens': None, 'lifecycle': 'retiring'},
+            {'id': 'a', 'label': '', 'context_tokens': None, 'max_output_tokens': None, 'lifecycle': 'legacy', 'retires_on': '2027-02-30'},
+            {'id': 'a', 'label': '', 'context_tokens': None, 'max_output_tokens': None, 'lifecycle': 'legacy', 'replacement': 'a'},
+            {'id': 'a', 'label': '', 'context_tokens': None, 'max_output_tokens': None, 'extra': 'prose'},
+        ):
+            with self.subTest(bad_entry=bad_entry), self.assertRaises(ProviderDenied):
+                discover_result_checked({'outcome': 'ok', 'models': [bad_entry]})
+        self.assertFalse(listed_model({'data': [{'id': 'old/gone', 'lifecycle': 'retired'}]}, 'old/gone'))
+        self.assertTrue(listed_model({'data': [{'id': 'warn/m', 'lifecycle': 'retiring'}]}, 'warn/m'))
+
 
 class EndpointWorkerTests(TestCase):
     """The worker builds its profile and transport from the turn's endpoint; the profile version names it."""

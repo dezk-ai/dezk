@@ -20,9 +20,11 @@ key is a request header and nothing else, never a result field.
 import http.client
 import ipaddress
 import json
+import re
 import socket
 import ssl
 import time
+from datetime import date
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
@@ -85,6 +87,9 @@ DISCOVER_MODEL_LIMIT = 1000
 DISCOVER_BYTES_LIMIT = 200 * 1024
 DISCOVER_TARGET_FIELDS = frozenset({'kind', 'base_url'})
 DISCOVER_ENTRY_FIELDS = frozenset({'id', 'label', 'context_tokens', 'max_output_tokens'})
+DISCOVER_OPTIONAL_FIELDS = frozenset({'lifecycle', 'retires_on', 'replacement'})
+LIFECYCLE_STATES = ('active', 'legacy', 'retiring', 'retired')
+_ISO_DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 PROBE_TIMEOUT = 10
 PROBE_LIMIT = 2 * 1024 * 1024
 ANSWER_FIELDS = frozenset({'revision', 'label', 'kind', 'base_url', 'model', 'context_tokens',
@@ -1005,9 +1010,12 @@ def _efforts(answer):
 
 
 def listed_model(value, model):
-    """Read only IDs from provider metadata; additive fields have no authority."""
+    """Read only IDs (and closed retired lifecycle) from provider metadata."""
     data = value.get('data') if isinstance(value, dict) else None
-    return isinstance(data, list) and any(isinstance(row, dict) and row.get('id') == model for row in data)
+    return isinstance(data, list) and any(
+        isinstance(row, dict) and row.get('id') == model and row.get('lifecycle') != 'retired'
+        for row in data
+    )
 
 
 def cache_write_priced(value, model):
@@ -1056,6 +1064,59 @@ def _clean_label(value):
     return text[:LABEL_LIMIT].strip()
 
 
+def _valid_iso_date(value):
+    if not isinstance(value, str) or not _ISO_DATE_RE.fullmatch(value):
+        return ''
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return ''
+    return value
+
+
+def _lifecycle_fields(row, kind, model_id):
+    """Extract only closed, validated lifecycle fields from a provider model row.
+
+    Raw provider prose never crosses this boundary."""
+    lifecycle = ''
+    retires_on = ''
+    replacement = ''
+    if kind == 'bedrock':
+        meta = row.get('modelLifecycle')
+        raw_status = meta.get('status') if isinstance(meta, dict) else None
+        if raw_status == 'LEGACY':
+            lifecycle = 'legacy'
+        elif raw_status == 'ACTIVE':
+            lifecycle = 'active'
+    elif kind == 'openai':
+        raw_lifecycle = row.get('lifecycle')
+        if raw_lifecycle in LIFECYCLE_STATES:
+            lifecycle = raw_lifecycle
+        retires_on = _valid_iso_date(row.get('retires_on'))
+        raw_rep = row.get('replacement')
+        if isinstance(raw_rep, str) and raw_rep:
+            try:
+                checked_rep = normalized_model(kind, raw_rep)
+            except EndpointInvalid:
+                checked_rep = ''
+            if checked_rep and checked_rep != model_id:
+                replacement = checked_rep
+    if lifecycle == 'retiring' and not retires_on:
+        lifecycle = 'legacy'
+    if not lifecycle and (retires_on or replacement):
+        lifecycle = 'legacy'
+    if lifecycle == 'active' and not retires_on and not replacement:
+        return {}
+    out = {}
+    if lifecycle:
+        out['lifecycle'] = lifecycle
+    if retires_on:
+        out['retires_on'] = retires_on
+    if replacement:
+        out['replacement'] = replacement
+    return out
+
+
 def discover_result_checked(value):
     """Closed answer for listing a provider's models: fixed outcome and bounded closed entries."""
     if (type(value) is not dict or set(value) != {'outcome', 'models'}
@@ -1065,16 +1126,38 @@ def discover_result_checked(value):
         raise ProviderDenied('Invalid model discovery result.')
     models = []
     for entry in value['models']:
-        if (type(entry) is not dict or set(entry) != DISCOVER_ENTRY_FIELDS
-                or not isinstance(entry['id'], str) or not 1 <= len(entry['id']) <= MODEL_PATH_LIMIT
+        if type(entry) is not dict:
+            raise ProviderDenied('Invalid model discovery result.')
+        keys = set(entry)
+        if not DISCOVER_ENTRY_FIELDS <= keys or keys - DISCOVER_ENTRY_FIELDS - DISCOVER_OPTIONAL_FIELDS:
+            raise ProviderDenied('Invalid model discovery result.')
+        if (not isinstance(entry['id'], str) or not 1 <= len(entry['id']) <= MODEL_PATH_LIMIT
                 or any(ord(c) < 33 or ord(c) > 126 for c in entry['id'])
                 or not isinstance(entry['label'], str) or len(entry['label']) > LABEL_LIMIT
                 or (entry['context_tokens'] is not None and (type(entry['context_tokens']) is not int or entry['context_tokens'] <= 0))
                 or (entry['max_output_tokens'] is not None and (type(entry['max_output_tokens']) is not int or entry['max_output_tokens'] <= 0))):
             raise ProviderDenied('Invalid model discovery result.')
-        models.append({'id': entry['id'], 'label': entry['label'],
-                       'context_tokens': entry['context_tokens'],
-                       'max_output_tokens': entry['max_output_tokens']})
+        checked = {'id': entry['id'], 'label': entry['label'],
+                   'context_tokens': entry['context_tokens'],
+                   'max_output_tokens': entry['max_output_tokens']}
+        if 'lifecycle' in entry:
+            if entry['lifecycle'] not in LIFECYCLE_STATES:
+                raise ProviderDenied('Invalid model discovery result.')
+            checked['lifecycle'] = entry['lifecycle']
+        if 'retires_on' in entry:
+            if not _valid_iso_date(entry['retires_on']):
+                raise ProviderDenied('Invalid model discovery result.')
+            checked['retires_on'] = entry['retires_on']
+        if 'replacement' in entry:
+            rep = entry['replacement']
+            if (not isinstance(rep, str) or not 1 <= len(rep) <= MODEL_PATH_LIMIT
+                    or any(ord(c) < 33 or ord(c) > 126 for c in rep)
+                    or rep == entry['id']):
+                raise ProviderDenied('Invalid model discovery result.')
+            checked['replacement'] = rep
+        if checked.get('lifecycle') == 'retiring' and not checked.get('retires_on'):
+            raise ProviderDenied('Invalid model discovery result.')
+        models.append(checked)
     return {'outcome': value['outcome'], 'models': models}
 
 
@@ -1107,7 +1190,8 @@ def _discover_entries(kind, rows):
             output = _positive_int(row.get('max_output_tokens'))
         else:
             label, context, output = '', None, None
-        entry = {'id': model_id, 'label': label, 'context_tokens': context, 'max_output_tokens': output}
+        entry = {'id': model_id, 'label': label, 'context_tokens': context, 'max_output_tokens': output,
+                 **_lifecycle_fields(row, kind, model_id)}
         size = len(json.dumps(entry)) + 2
         if len(models) >= DISCOVER_MODEL_LIMIT or used_bytes + size > DISCOVER_BYTES_LIMIT:
             break

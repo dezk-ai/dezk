@@ -19,21 +19,54 @@ def models_snapshot(context, member):
     from .company_prices import prices
     tiers = company_tiers(member.organization, prices(member.organization))
     # ADR 0200: only the company's registered models; no built-in choice.
+    selected = f'endpoint:{record.endpoint_id}' if (record and record.transport == 'endpoint') else ''
     for row in context['model_endpoints']:
         endpoint = row['record']
-        choices.append(dict(id=f'endpoint:{endpoint.pk}', label=f'{endpoint.name} — {endpoint.model}',
-                            source='Registered models', transport='endpoint', endpoint=str(endpoint.pk), local_model='',
-                            kind=endpoint.kind, model=endpoint.model, base_url=endpoint.base_url,
-                            warning=row['reason'] if not row['selectable'] else '', disabled=not row['selectable'],
-                            tier=tiers.get(endpoint.model, '')))
+        key = f'endpoint:{endpoint.pk}'
+        lifecycle = row.get('lifecycle') or 'active'
+        retires_on = row.get('retires_on') or ''
+        replacement = row.get('replacement') or ''
+        replacement_label = row.get('replacement_label') or ''
+        is_current_selected = key == selected
+        warning = row['reason'] if not row['selectable'] else ''
+        disabled = not row['selectable']
+        if lifecycle == 'retired':
+            disabled = True
+            warning = (f'This model retired{" on " + retires_on if retires_on else ""}. '
+                       f'Choose {replacement_label or replacement or "another model"} below.')
+        elif lifecycle == 'retiring' and not is_current_selected:
+            disabled = True
+            warning = (f'Retiring on {retires_on}. Not offered for new company default selection. '
+                       f'Choose {replacement_label or replacement or "another model"}.')
+        elif lifecycle == 'retiring' and is_current_selected:
+            warning = (f'Retiring on {retires_on}. Existing agents keep working until that date. '
+                       f'Choose {replacement_label or replacement or "another model"} to switch.')
+        elif lifecycle == 'legacy' and not is_current_selected:
+            disabled = True
+            warning = 'Legacy model. Not offered for new company default selection.'
+        elif lifecycle == 'legacy' and is_current_selected:
+            warning = (f'Legacy model. Consider switching to {replacement_label or replacement}.'
+                       if (replacement_label or replacement) else 'Legacy model.')
+        entry = dict(id=key, label=f'{endpoint.name} — {endpoint.model}',
+                     source='Registered models', transport='endpoint', endpoint=str(endpoint.pk), local_model='',
+                     kind=endpoint.kind, model=endpoint.model, base_url=endpoint.base_url,
+                     warning=warning, disabled=disabled,
+                     tier=tiers.get(endpoint.model, ''))
+        if lifecycle != 'active' or retires_on or replacement:
+            entry['lifecycle'] = lifecycle
+            if retires_on:
+                entry['retires_on'] = retires_on
+            if replacement:
+                entry['replacement'] = replacement
+            if replacement_label:
+                entry['replacement_label'] = replacement_label
+        choices.append(entry)
     # docs/editions.md: an extension adds the entries of its own model features to each choice
     # (tenancy.bootstrap_view.extended); the open edition has none.
     from .bootstrap_view import extended
     choices = extended('model_choices', {'choices': choices},
                        {'records': [row['record'] for row in context['model_endpoints']], 'choices': choices})['choices']
-    selected = ''
     if record and record.transport == 'endpoint':
-        selected = f'endpoint:{record.endpoint_id}'
         # Keep a retired/replaced saved selection visible without offering it for a new save.
         if not any(choice['id'] == selected for choice in choices):
             choices.append(dict(id=selected, label='Previously selected model (unavailable)', source='Unavailable',
@@ -91,7 +124,26 @@ def model_setup_snapshot(context):
     endpoints = []
     from .model_endpoint_tuning import endpoint_tuning_state, last_tuning_tests, reconcile_tuning_report
     from .model_endpoints import effort_choices
+    from .group_model_policy import current_group_model_policy
+    from .models import AssistantRoutine, BotModelChoice, Team
+    from django.db.models import Q
     tuning_tests = last_tuning_tests([row['record'] for row in context['model_endpoints']])
+    organization = context['selected'].organization
+    group_defaults_by_key = {}
+    for team in Team.objects.filter(organization=organization, active=True).order_by('name'):
+        policy = current_group_model_policy(team)
+        if policy is not None and policy.default_model:
+            group_defaults_by_key.setdefault(policy.default_model, []).append(team.name)
+    agent_picks_by_key = {}
+    endpoint_keys = [f"endpoint:{row['record'].pk}" for row in context['model_endpoints']]
+    if endpoint_keys:
+        for model_key, job_key in BotModelChoice.objects.filter(organization=organization).filter(
+                Q(model_key__in=endpoint_keys) | Q(job_model_key__in=endpoint_keys)).values_list('model_key', 'job_model_key'):
+            if model_key in endpoint_keys:
+                agent_picks_by_key[model_key] = agent_picks_by_key.get(model_key, 0) + 1
+            if job_key in endpoint_keys and job_key != model_key:
+                agent_picks_by_key[job_key] = agent_picks_by_key.get(job_key, 0) + 1
+    active_routine_count = AssistantRoutine.objects.filter(organization=organization, paused=False).count()
     for row in context['model_endpoints']:
         record = row['record']
         test = row['last_test']
@@ -104,6 +156,26 @@ def model_setup_snapshot(context):
             if isinstance(raw_tuning, dict) else None
         )
         tuning_state = endpoint_tuning_state(record, raw_tuning, digest=row['digest'])
+        ep_key = f'endpoint:{record.pk}'
+        is_selected = bool(selection and selection.transport == 'endpoint' and selection.endpoint_id == record.pk)
+        lifecycle = row.get('lifecycle') or 'active'
+        retires_on = row.get('retires_on') or ''
+        replacement = row.get('replacement') or ''
+        replacement_label = row.get('replacement_label') or ''
+        lifecycle_fields = {}
+        if lifecycle != 'active' or retires_on or replacement:
+            lifecycle_fields = {
+                'lifecycle': lifecycle,
+                **({'retires_on': retires_on} if retires_on else {}),
+                **({'replacement': replacement} if replacement else {}),
+                **({'replacement_label': replacement_label} if replacement_label else {}),
+            }
+        usage = {
+            'company_default': is_selected,
+            'group_defaults': group_defaults_by_key.get(ep_key, []),
+            'agent_picks': agent_picks_by_key.get(ep_key, 0),
+            'routine_count': active_routine_count if is_selected else 0,
+        }
         endpoints.append(dict(
             id=str(record.pk), label=record.name, registration_label=record.label, kind=record.kind,
             kind_label=record.get_kind_display(), base_url=record.base_url,
@@ -126,7 +198,9 @@ def model_setup_snapshot(context):
             x_search=record.x_search, x_search_offered=x_search_capable(record.kind, record.base_url, record.model),
             correction_limit=record.correction_limit,
             revision=record.revision, selectable=row['selectable'], reason=row['reason'],
-            selected=bool(selection and selection.transport == 'endpoint' and selection.endpoint_id == record.pk),
+            selected=is_selected,
+            usage=usage,
+            **lifecycle_fields,
             digest=row['digest'][:12], test_text=row['test_text'],
             test_ok=None if test is None else test.outcome == 'reachable',
             generation=None if test is None or not test.generation else test.generation,

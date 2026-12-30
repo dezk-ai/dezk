@@ -1,15 +1,37 @@
 /* Pure useReducer state machines for model setup.
  * Imports only ./types and ../model-templates so the module graph stays a strict DAG. */
-import {MODEL_PROVIDERS, providerOf} from '../model-templates';
+import {MODEL_PROVIDERS, providerOf, type ModelTemplate} from '../model-templates';
 import {
   apiAddress,
   type BoxNoticeValue,
   type DiscoveredModel,
   type Endpoint,
+  type ManagedAiCatalogEntry,
   type ManagedAiSetup,
   type Provider,
   type SetupSnapshot,
 } from './types';
+
+export function isSelectableNewModel(entry?: {lifecycle?: string}): boolean {
+  return !entry?.lifecycle || entry.lifecycle === 'active';
+}
+
+export function managedCatalogTemplates(catalog?: ManagedAiCatalogEntry[]): ModelTemplate[] {
+  if (!catalog?.length) return [];
+  return catalog
+    .filter(isSelectableNewModel)
+    .map(item => ({
+      id: item.id,
+      label: item.label || item.id,
+      context: item.context_tokens || 200_000,
+      ...(item.max_output_tokens ? {output: item.max_output_tokens} : {}),
+    }));
+}
+
+export function providerTemplates(provider: (typeof MODEL_PROVIDERS)[number], data: Pick<SetupSnapshot, 'managed_ai'>): ModelTemplate[] {
+  if (provider.id === 'dezk-managed-ai') return managedCatalogTemplates(data.managed_ai?.catalog);
+  return provider.models;
+}
 
 // ── 1. Registration form reducer ────────────────────────────────────────────
 
@@ -41,12 +63,12 @@ export type RegistrationState = {
 };
 
 export type RegistrationAction =
-  | {type: 'CHOOSE_PROVIDER'; id: string; providerUrls?: Record<string, string>; bounds: SetupSnapshot['bounds']}
+  | {type: 'CHOOSE_PROVIDER'; id: string; providerUrls?: Record<string, string>; bounds: SetupSnapshot['bounds']; managedCatalog?: ManagedAiCatalogEntry[]}
   | {type: 'SET_SERVER_KIND'; kind: string}
   | {type: 'SET_URL'; url: string}
   | {type: 'SET_MODEL'; model: string; bounds: SetupSnapshot['bounds']}
-  | {type: 'CHOOSE_MODEL'; id: string; bounds: SetupSnapshot['bounds']}
-  | {type: 'PICK_DISCOVERED'; id: string; bounds: SetupSnapshot['bounds']}
+  | {type: 'CHOOSE_MODEL'; id: string; bounds: SetupSnapshot['bounds']; managedCatalog?: ManagedAiCatalogEntry[]}
+  | {type: 'PICK_DISCOVERED'; id: string; bounds: SetupSnapshot['bounds']; managedCatalog?: ManagedAiCatalogEntry[]}
   | {type: 'SET_LABEL'; label: string}
   | {type: 'SET_CONTEXT'; contextTokens: string; bounds: SetupSnapshot['bounds']}
   | {type: 'SET_OUTPUT'; outputTokens: string}
@@ -80,10 +102,10 @@ function computeSuggestion(
 function applyTemplateModel(
   state: RegistrationState,
   modelId: string,
-  provider: (typeof MODEL_PROVIDERS)[number],
+  models: ModelTemplate[],
   bounds: SetupSnapshot['bounds'],
 ): RegistrationState {
-  const picked = provider.models.find(item => item.id === modelId);
+  const picked = models.find(item => item.id === modelId);
   if (!picked) {
     return {
       ...state,
@@ -116,8 +138,9 @@ export function createInitialRegistrationState(opts: {
   editing?: Endpoint;
   draft?: SetupSnapshot['draft'];
   initialProviderId?: string;
+  initialModelId?: string;
 }): RegistrationState {
-  const {data, editing, draft, initialProviderId} = opts;
+  const {data, editing, draft, initialProviderId, initialModelId} = opts;
   const values = draft?.values;
   const offered = new Set(data.kinds.map(item => item.value));
   const savedKind = values?.kind || editing?.kind || '';
@@ -129,6 +152,7 @@ export function createInitialRegistrationState(opts: {
   const presetProviderId = initialProviderId && providers.some(item => item.id === initialProviderId) ? initialProviderId : undefined;
   const providerId = savedProvider || presetProviderId || providers[0]?.id || 'own';
   const provider = MODEL_PROVIDERS.find(item => item.id === providerId) || MODEL_PROVIDERS[MODEL_PROVIDERS.length - 1];
+  const models = providerTemplates(provider, data);
   const base: RegistrationState = {
     providerId,
     kind: savedKind || provider.kind,
@@ -140,13 +164,16 @@ export function createInitialRegistrationState(opts: {
     outputTokens: values?.max_output_tokens ?? String(editing?.max_output_tokens ?? ''),
     outputTouched: Boolean(values?.max_output_tokens || editing),
     suggested: 0,
-    details: Boolean(editing || draft?.error || (savedKind && !provider.models.length)),
+    details: Boolean(editing || draft?.error || (savedKind && !models.length)),
     keyChoice: '',
     discovery: {kind: 'idle', seq: 0},
     replaceConfirm: {kind: 'idle'},
   };
   if (!savedKind) {
-    return applyTemplateModel(base, provider.models[0]?.id ?? '', provider, data.bounds);
+    const startId = initialModelId && models.some(item => item.id === initialModelId)
+      ? initialModelId
+      : (initialModelId || models[0]?.id || '');
+    return applyTemplateModel(base, startId, models, data.bounds);
   }
   return base;
 }
@@ -156,15 +183,16 @@ export function registrationReducer(state: RegistrationState, action: Registrati
     case 'CHOOSE_PROVIDER': {
       const next = MODEL_PROVIDERS.find(item => item.id === action.id);
       if (!next) return state;
+      const models = providerTemplates(next, {managed_ai: action.managedCatalog ? {catalog: action.managedCatalog} as ManagedAiSetup : null});
       const base: RegistrationState = {
         ...state,
         providerId: action.id,
         kind: next.servers?.[0]?.kind ?? next.kind,
         url: providerUrl(next.id, next.url, action.providerUrls),
         discovery: {kind: 'idle', seq: state.discovery.seq + 1},
-        details: !next.models.length ? true : state.details,
+        details: !models.length ? true : state.details,
       };
-      return applyTemplateModel(base, next.models[0]?.id ?? '', next, action.bounds);
+      return applyTemplateModel(base, models[0]?.id ?? '', models, action.bounds);
     }
     case 'SET_SERVER_KIND':
       if (state.kind === action.kind && state.url === '') return state;
@@ -191,14 +219,16 @@ export function registrationReducer(state: RegistrationState, action: Registrati
     }
     case 'CHOOSE_MODEL': {
       const provider = MODEL_PROVIDERS.find(item => item.id === state.providerId) || MODEL_PROVIDERS[MODEL_PROVIDERS.length - 1];
-      return applyTemplateModel(state, action.id, provider, action.bounds);
+      const models = providerTemplates(provider, {managed_ai: action.managedCatalog ? {catalog: action.managedCatalog} as ManagedAiSetup : null});
+      return applyTemplateModel(state, action.id, models, action.bounds);
     }
     case 'PICK_DISCOVERED': {
       if (state.discovery.kind !== 'loaded') return state;
       const picked = state.discovery.models.find(item => item.id === action.id);
-      if (!picked) return state;
+      if (!picked || !isSelectableNewModel(picked)) return state;
       const provider = MODEL_PROVIDERS.find(item => item.id === state.providerId) || MODEL_PROVIDERS[MODEL_PROVIDERS.length - 1];
-      const preset = provider.models.find(item => item.id === action.id);
+      const models = providerTemplates(provider, {managed_ai: action.managedCatalog ? {catalog: action.managedCatalog} as ManagedAiSetup : null});
+      const preset = models.find(item => item.id === action.id);
       let contextTokens = state.contextTokens;
       const rawContext = picked.context_tokens ?? preset?.context;
       if (rawContext) {
@@ -315,7 +345,7 @@ export function endpointCardReducer(state: EndpointCardState, action: EndpointCa
 
 export type EndpointFormState =
   | {kind: 'closed'; seq: number}
-  | {kind: 'add'; seq: number; providerId?: string; draft: SetupSnapshot['draft'] | null}
+  | {kind: 'add'; seq: number; providerId?: string; modelId?: string; draft: SetupSnapshot['draft'] | null}
   | {kind: 'edit'; seq: number; id: string; draft: SetupSnapshot['draft'] | null};
 
 export type InlineKeyFormState =
@@ -339,7 +369,7 @@ export type ModelsPageState = {
 };
 
 export type ModelsPageAction =
-  | {type: 'OPEN_ADD'; providerId?: string}
+  | {type: 'OPEN_ADD'; providerId?: string; modelId?: string}
   | {type: 'OPEN_ADD_DRAFT'; draft: SetupSnapshot['draft'] | null}
   | {type: 'RESET_ADD_DRAFT'}
   | {type: 'OPEN_EDIT'; id: string; draft?: SetupSnapshot['draft'] | null}
@@ -382,7 +412,7 @@ export function modelsPageReducer(state: ModelsPageState, action: ModelsPageActi
     case 'OPEN_ADD':
       return {
         ...state,
-        endpointForm: {kind: 'add', seq: state.endpointForm.seq + 1, providerId: action.providerId, draft: null},
+        endpointForm: {kind: 'add', seq: state.endpointForm.seq + 1, providerId: action.providerId, modelId: action.modelId, draft: null},
       };
     case 'OPEN_ADD_DRAFT':
       return {

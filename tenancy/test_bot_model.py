@@ -198,6 +198,24 @@ class BotModelChoiceTests(TestCase):
                 choose(self.person, bot, self.spark)
         self.assertFalse(BotModelChoice.objects.exists())
 
+        # Lifecycle guards: reject retired and reject switching onto legacy/retiring (#1971).
+        from unittest.mock import patch
+        lc_retiring = {self.spark.removeprefix('endpoint:'): {
+            'lifecycle': 'retiring', 'retires_on': '2027-01-30',
+            'replacement': self.qwen, 'replacement_label': 'Qwen'}}
+        with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retiring):
+            with self.assertRaises(ValidationError):
+                choose(self.person, self.bot, self.spark)
+            snap = snapshot(self.person, self.bot)
+            spark_choice = next(c for c in snap['choices'] if c['key'] == self.spark)
+            self.assertEqual((spark_choice['lifecycle'], spark_choice['retires_on']), ('retiring', '2027-01-30'))
+        lc_retired = {self.spark.removeprefix('endpoint:'): {
+            'lifecycle': 'retired', 'retires_on': '2026-12-01',
+            'replacement': self.qwen, 'replacement_label': 'Qwen'}}
+        with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retired):
+            with self.assertRaises(ValidationError):
+                choose(self.person, self.bot, self.spark)
+
 
     def test_the_number_of_bots_with_their_own_model_is_bounded(self):
         self.allow([self.qwen, self.spark], default=self.qwen)

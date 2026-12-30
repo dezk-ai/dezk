@@ -14,13 +14,16 @@ import {showToast} from './toast';
 
 /** The server may send more entries for a model and for a picker; only an extension reads them, through the
  * `model.badge` entries below. */
+export type ModelLifecycle = 'active' | 'legacy' | 'retiring' | 'retired';
 export type ModelChoice = {key: string; label: string; name?: string; model?: string; registration_label?: string; rates: {input: number; output: number} | null;
+  lifecycle?: ModelLifecycle; retires_on?: string; replacement?: string; replacement_label?: string;
   // Whether a member can choose an effort on this model.
   effort?: boolean;
   // The cost tier, "$" to "$$$$", from the rate the company pays; '' when not metered.
   tier?: string};
 export type ModelPicker = {bot: string; choices: ModelChoice[]; current: string; current_label?: string; current_model?: string;
   current_registration_label?: string; current_tier?: string;
+  current_lifecycle?: ModelLifecycle; current_retires_on?: string; current_replacement?: string; current_replacement_label?: string;
   default: string; choice: string; choice_dropped: boolean; no_model?: string;
   // The bot's own effort, the levels its current model accepts, and the model's own setting.
   effort?: string; efforts?: string[]; effort_default?: string; effort_dropped?: boolean;
@@ -28,6 +31,45 @@ export type ModelPicker = {bot: string; choices: ModelChoice[]; current: string;
   job_choice?: string; job_choice_dropped?: boolean};
 /** Effort level names, shared by Admin › Models and each agent's settings. */
 export {EFFORT_NAMES};
+
+export function formatRetiringDate(iso?: string): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'});
+}
+
+export function isNewPickAllowed(choice?: {lifecycle?: ModelLifecycle}): boolean {
+  return !choice?.lifecycle || choice.lifecycle === 'active';
+}
+
+export function visiblePickerChoices(choices: ModelChoice[], currentKey = ''): ModelChoice[] {
+  return choices.filter(choice => isNewPickAllowed(choice) || (Boolean(currentKey) && choice.key === currentKey));
+}
+
+export function modelOptionLabel(choice: {name?: string; label: string; lifecycle?: ModelLifecycle; retires_on?: string}): string {
+  const base = choice.name || choice.label;
+  if (choice.lifecycle === 'retiring') {
+    return choice.retires_on ? `${base} (retiring ${formatRetiringDate(choice.retires_on)})` : `${base} (retiring)`;
+  }
+  if (choice.lifecycle === 'legacy') return `${base} (legacy)`;
+  if (choice.lifecycle === 'retired') return `${base} (retired)`;
+  return base;
+}
+
+export function retiringNotice(picker: ModelPicker): string {
+  if (picker.current_lifecycle !== 'retiring' && picker.current_lifecycle !== 'retired') return '';
+  const name = picker.current_label || label(picker, picker.current);
+  const when = picker.current_retires_on ? ` on ${formatRetiringDate(picker.current_retires_on)}` : '';
+  const activeChoices = picker.choices.filter(choice => choice.key !== picker.current && isNewPickAllowed(choice));
+  if (picker.current_lifecycle === 'retired') {
+    return activeChoices.length
+      ? `${name} is retired. Switch this agent to ${picker.current_replacement_label || picker.current_replacement || 'another model'}.`
+      : `${name} is retired. Ask a company admin to allow another model.`;
+  }
+  return activeChoices.length
+    ? `${name} stops${when}. Switch this agent to ${picker.current_replacement_label || picker.current_replacement || 'another model'}.`
+    : `${name} stops${when}. Ask a company admin to allow another model.`;
+}
 
 const API = '/account/model/api/';
 const REFRESH_MS = 60_000;
@@ -47,7 +89,7 @@ export function rateText(rates: ModelChoice['rates'], tier?: string) {
  * and the rates show under the list for the chosen model, so each line stays short (owner, 2026-11-21).
  * The owner (2026-11-25): the tier comes first. */
 export function optionText(choice: ModelChoice, fallback: string) {
-  return [(choice.name || choice.label) + (choice.key === fallback ? ' (default)' : ''), choice.tier, badgeText(choice, 'option')]
+  return [modelOptionLabel(choice) + (choice.key === fallback ? ' (default)' : ''), choice.tier, badgeText(choice, 'option')]
     .filter(Boolean).join(' · ');
 }
 
@@ -238,12 +280,13 @@ function EffortField({value, draft, change, disabled}: {value: ModelPicker; draf
 
 /** ADR 0316: the model of the agent's background jobs, as part of the Edit agent draft. */
 function JobModelField({value, draft, change, disabled}: {value: ModelPicker; draft: ModelDraft; change: (draft: ModelDraft) => void; disabled: boolean}) {
+  const jobChoices = visiblePickerChoices(value.choices, draft.job_model ?? value.job_choice ?? '');
   return <>
     <label>Background jobs<select aria-label="Model for background jobs" value={draft.job_model ?? value.job_choice ?? ''} disabled={disabled}
       title="The model that this agent's background jobs use. It applies from the next job; a long job that runs now can end early."
       onChange={event => change({...draft, job_model: event.target.value})}>
       <option value="">Same model as this agent</option>
-      {value.choices.map(choice => <option key={choice.key} value={choice.key}>{optionText(choice, '')}</option>)}
+      {jobChoices.map(choice => <option key={choice.key} value={choice.key}>{optionText(choice, '')}</option>)}
     </select></label>
     {value.job_choice_dropped && <p className="muted small" role="status">The model you chose for background jobs is no longer allowed, so they use this agent's model.</p>}
   </>;
@@ -353,20 +396,26 @@ export function ModelPill() {
     return () => window.removeEventListener(OPEN_MODEL_PICKER, opened);
   }, [value]);
   if (!value || value.choices.length < 2) return null;
+  const shownChoices = visiblePickerChoices(value.choices, value.current);
+  if (shownChoices.length < 2) return null;
+  const currentNotice = retiringNotice(value);
+  const pillBase = value.current_label || label(value, value.current);
+  const pillText = modelOptionLabel({name: pillBase, label: pillBase, lifecycle: value.current_lifecycle, retires_on: value.current_retires_on});
   // The owner (2026-10-22): the pill shows the model's display name, as the composer line does;
   // the model id is only in the tooltip.
   const id = value.current_model || value.choices.find(choice => choice.key === value.current)?.model;
   return <span className="pill-holder" ref={holder}>
     <button type="button" className="status-pill model" aria-expanded={open} aria-controls="model-picker"
       title={open ? undefined : 'The model this agent uses' + (id ? ` (${id})` : '') + '. Click to choose another.'} onClick={() => setOpen(!open)}>
-      <PickerModelLogo picker={value}/><span aria-hidden="true">◆</span> {value.current_label || label(value, value.current)}{value.choice_dropped ? ' · default' : ''}<span className="model-pill-class"><TierTag tier={currentTier(value)}/><Badge model={value} place="pill"/></span>
+      <PickerModelLogo picker={value}/><span aria-hidden="true">◆</span> {pillText}{value.choice_dropped ? ' · default' : ''}<span className="model-pill-class"><TierTag tier={currentTier(value)}/><Badge model={value} place="pill"/></span>
     </button>
     {open && <div id="model-picker" className="pill-details model-picker" role="dialog" aria-label="Choose a model">
       <p><strong>Model for this agent</strong></p>
       <p className="muted">Your groups allow these models. The change applies from this agent's next turn, in chats, routines and rooms. Each of your agents has its own.</p>
+      {currentNotice && <p role="status">{currentNotice}</p>}
       {value.choice_dropped && <p role="status">{DROPPED}</p>}
-      <div role="radiogroup" aria-label="Models">{rankModelChoices(value.choices, '').map(({item: choice}) => {
-        const displayName = choice.name || choice.label;
+      <div role="radiogroup" aria-label="Models">{rankModelChoices(shownChoices, '').map(({item: choice}) => {
+        const displayName = modelOptionLabel(choice);
         const labelWithDefault = displayName + (choice.key === value.default ? ' (default)' : '');
         return <label key={choice.key} className="check">
           <input type="radio" name="bot-model" value={choice.key} checked={(pending ?? value.current) === choice.key} disabled={busy}
@@ -473,7 +522,7 @@ export function ModelSelect({
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const choices = picker.choices;
+  const choices = visiblePickerChoices(picker.choices, value);
   const anyLogo = choices.some(c => hasModelLogo({model: c.model}));
   const q = query.trim().toLowerCase();
   const ranked = rankModelChoices(choices, query);
@@ -601,7 +650,7 @@ export function ModelSelect({
               {anyLogo && <span className="model-option-logo"><PickerModelLogo picker={picker} modelKey={item.key}/></span>}
               <span className="model-select-option-body">
                 <span className="model-select-option-top">
-                  <span className="model-select-option-name" title={item.name || item.label}>{item.name || item.label}</span>
+                  <span className="model-select-option-name" title={modelOptionLabel(item)}>{modelOptionLabel(item)}</span>
                   {item.key === picker.default && <span className="model-select-default">default</span>}
                 </span>
                 <span className="model-select-option-meta">{item.tier && <CostTier tier={item.tier} rates={item.rates}/>}<Badge model={item} place="meta"/></span>
@@ -629,14 +678,24 @@ export function BotModelField({bot, draft, change, disabled}: {bot: string; draf
   </div>;
   const chosen = draft.model ?? value.current;
   const choice = value.choices.find(item => item.key === chosen);
+  const currentNotice = retiringNotice(value);
+  const visibleChoices = visiblePickerChoices(value.choices, value.current);
+  const currentDisplay = modelOptionLabel({
+    name: value.current_label || label(value, value.current),
+    label: value.current_label || label(value, value.current),
+    lifecycle: value.current_lifecycle,
+    retires_on: value.current_retires_on,
+  });
   // The owner (2026-11-21): the chosen model's id and rates show under the list, after an extension's badge.
   const facts = choice && <p className="muted small model-details">{choice.model ? choice.model + ' · ' : ''}
     <Badge model={choice} place="detail"/>{rateText(choice.rates)}</p>;
   // The owner (2026-10-19): without a choice, Edit agent still names the model and who can change it.
-  if (value.current && value.choices.length < 2) return <div className="bot-model-field">
-    <p className="small model-picker-line"><PickerModelLogo picker={value}/>{value.current_label || label(value, value.current)}</p>
+  if (value.current && visibleChoices.length < 2) return <div className="bot-model-field">
+    <p className="small model-picker-line"><PickerModelLogo picker={value}/>{currentDisplay}</p>
     {facts}
-    <p className="muted small">Your groups allow only this model. A company admin can allow more in People › Groups.</p>
+    {currentNotice
+      ? <p className="muted small" role="status">{currentNotice}</p>
+      : <p className="muted small">Your groups allow only this model. A company admin can allow more in People › Groups.</p>}
     <EffortField value={value} draft={draft} change={change} disabled={disabled}/>
   </div>;
   return <div className="bot-model-field">
@@ -646,6 +705,7 @@ export function BotModelField({bot, draft, change, disabled}: {bot: string; draf
       placeholder="No working model: choose one"
       onChange={key => change({model: key, ...(draft.job_model === undefined ? {} : {job_model: draft.job_model})})}/>
     {facts}
+    {currentNotice && <p className="muted small" role="status">{currentNotice}</p>}
     {!value.current && !draft.model && <p className="muted small" role="status">This agent has no working model. Choose one here.</p>}
     {value.choice_dropped && <p className="muted small" role="status">{DROPPED}</p>}
     {value.current && <EffortField value={value} draft={draft} change={change} disabled={disabled}/>}

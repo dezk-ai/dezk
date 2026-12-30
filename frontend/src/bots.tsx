@@ -15,7 +15,7 @@ import {ICONS, TEMPLATES, templateBlurb, templateInstructions, templateSkills} f
 const SHOWN_TEMPLATES = [...TEMPLATES].sort((a, b) => Number(b.name === 'Getting Started') - Number(a.name === 'Getting Started')
   || a.name.localeCompare(b.name, 'en'));
 import {BotIcon as Icon} from './bot-icon';
-import {BotModelField, ModelDetails, type ModelDraft, modelDraftChanged, ModelSelect, saveModelDraft, setBotModel, setCurrentBot, useCurrentBot, useModelPicker} from './model-pill';
+import {BotModelField, isNewPickAllowed, ModelDetails, type ModelDraft, modelDraftChanged, ModelSelect, saveModelDraft, setBotModel, setCurrentBot, useCurrentBot, useModelPicker} from './model-pill';
 import {PAST_EVENT} from './past-conversations';
 import {stopApp, useRunningApps, useSharedApps} from './app-pane';
 import {openBeside} from './panes';
@@ -582,7 +582,8 @@ function BotEditor({actions, disabled}: {actions: BotActions; disabled: boolean}
   // GUI sweep: a new bot is confirmed and opened, and may get its model
   // here when the member's groups allow more than one.
   const picker = useModelPicker(), [model, setModel] = useState(''), [added, setAdded] = useState('');
-  const choices = picker && picker.choices.length > 1 ? picker : null;
+  const newPicker = picker ? {...picker, choices: picker.choices.filter(isNewPickAllowed)} : null;
+  const choices = newPicker && newPicker.choices.length > 1 ? newPicker : null;
   async function create() {
     let id = null as string | null;
     let label = name.trim();

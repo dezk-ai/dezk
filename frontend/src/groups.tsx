@@ -7,7 +7,8 @@ import {Slot, slotText, useSlot} from './slots';
 import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
 
 type Person = {id: string; name: string; email: string};
-type ModelChoice = {key: string; label: string; unavailable?: string};
+type ModelChoice = {key: string; label: string; unavailable?: string;
+  lifecycle?: 'active' | 'legacy' | 'retiring' | 'retired'; retires_on?: string; replacement?: string; replacement_label?: string};
 type Group = {id: string; name: string; revision: number; subjects: string[]; hostnames: string[]; address_grants?: number; removal_blocked?: string;
   model_revision: number | null; inherit_models: boolean; allowed_models: string[]; default_model: string;
   review_revision: number | null; review: Record<string, string>;
@@ -190,8 +191,18 @@ function GroupEditor({group,data,csrf,creating=false,onCancel}: {group: Group; d
       <fieldset className="group-section" disabled={!canModels}><legend>Models</legend><label className="check"><input type="checkbox" name="inherit_models" checked={inherit} onChange={event=>{const next=event.target.checked;setInherit(next);if(!next&&defaultModel&&!allowed.has(defaultModel))setDefaultModel('');}}/> Inherit the company model catalog</label>
         <p className="muted small">With inheritance, members can choose any company model for each agent. To limit the choice, turn off inheritance and select the allowed models. Other groups can restrict this list further. Selecting none disables model use.</p>
         {/* GUI sweep: a model this deployment does not serve is marked, and can only be removed. */}
-        <div className="group-choices">{data.model_choices.map(choice=><label className={'check'+(choice.unavailable?' unavailable':'')} key={choice.key} title={choice.unavailable||undefined}><input type="checkbox" name="allowed_models" value={choice.key} disabled={inherit||(!!choice.unavailable&&!allowed.has(choice.key))} checked={!inherit&&allowed.has(choice.key)} onChange={event=>{setAllowed(toggle(allowed,choice.key,event.target.checked));if(!event.target.checked&&defaultModel===choice.key)setDefaultModel('');}}/> {choice.label}{choice.unavailable&&<span className="muted small"> · {choice.unavailable.toLowerCase()}</span>}</label>)}</div>
-        <label htmlFor={`group-default-${id}`}>Default model</label><select id={`group-default-${id}`} name="default_model" value={defaultModel} onChange={event=>setDefaultModel(event.target.value)}><option value="">Inherit company default</option>{data.model_choices.filter(choice=>inherit||allowed.has(choice.key)).map(choice=><option key={choice.key} value={choice.key} disabled={!!choice.unavailable&&choice.key!==defaultModel}>{choice.label}{choice.unavailable?' — not served here':''}</option>)}</select>
+        <div className="group-choices">{data.model_choices.filter(choice => allowed.has(choice.key) || (!choice.lifecycle || choice.lifecycle === 'active')).map(choice=>{
+          const nonActive = choice.lifecycle === 'legacy' || choice.lifecycle === 'retiring' || choice.lifecycle === 'retired';
+          const tag = choice.lifecycle === 'retiring' ? (choice.retires_on ? `retiring ${choice.retires_on}` : 'retiring') : choice.lifecycle === 'legacy' ? 'legacy' : choice.lifecycle === 'retired' ? 'retired' : '';
+          const note = choice.unavailable || tag;
+          const lockedOut = (!!choice.unavailable || nonActive) && !allowed.has(choice.key);
+          return <label className={'check'+(note?' unavailable':'')} key={choice.key} title={note||undefined}><input type="checkbox" name="allowed_models" value={choice.key} disabled={inherit||lockedOut} checked={!inherit&&allowed.has(choice.key)} onChange={event=>{setAllowed(toggle(allowed,choice.key,event.target.checked));if(!event.target.checked&&defaultModel===choice.key)setDefaultModel('');}}/> {choice.label}{note&&<span className="muted small"> · {note.toLowerCase()}</span>}</label>;
+        })}</div>
+        <label htmlFor={`group-default-${id}`}>Default model</label><select id={`group-default-${id}`} name="default_model" value={defaultModel} onChange={event=>setDefaultModel(event.target.value)}><option value="">Inherit company default</option>{data.model_choices.filter(choice=>(inherit||allowed.has(choice.key))&&(choice.key===defaultModel||!choice.lifecycle||choice.lifecycle==='active')).map(choice=>{
+          const nonActive = choice.lifecycle === 'legacy' || choice.lifecycle === 'retiring' || choice.lifecycle === 'retired';
+          const tag = choice.lifecycle === 'retiring' ? (choice.retires_on ? ` (retiring ${choice.retires_on})` : ' (retiring)') : choice.lifecycle === 'legacy' ? ' (legacy)' : choice.lifecycle === 'retired' ? ' (retired)' : '';
+          return <option key={choice.key} value={choice.key} disabled={(!!choice.unavailable||nonActive)&&choice.key!==defaultModel}>{choice.label}{tag}{choice.unavailable?' — not served here':''}</option>;
+        })}</select>
       </fieldset>
       <fieldset className="group-section" disabled={!canSecurity}><legend>Automated review</legend>{!data.review_model?.selected ? <p className="muted small">Automated review is not active because no review model is selected. Choose one in the company’s <a href="#company-review-title" onClick={event=>{event.preventDefault();document.getElementById('company-review-title')?.scrollIntoView({block:'start'});}}>Automated review</a> section after the groups, then set group review here.</p> : <><p className="muted small">A group can only make review stricter than the company baseline. A member in several groups gets the strictest setting.</p>
         {data.review_classes.map(key=><div className="review-row" key={key}><label htmlFor={`group-review-${key}-${id}`}>{reviewTitle(key)}</label>

@@ -129,22 +129,28 @@ test('the model picker, Edit bot and the composer line name each model', async (
   await page.route('https://app.test/account/model/api/**', route => {
     const forBot = new URL(route.request().url()).searchParams.get('bot')!;
     const base = modelPicker(forBot, 'endpoint:qwen', 'endpoint:qwen');
-    return route.fulfill({json: {...base, choices: [...base.choices,
+    return route.fulfill({json: {...base,
+      current_lifecycle: 'retiring', current_retires_on: '2027-01-30',
+      current_replacement: 'endpoint:sonnet', current_replacement_label: 'Sonnet',
+      choices: [...base.choices.map(c => c.key === 'endpoint:qwen' ? {...c, lifecycle: 'retiring', retires_on: '2027-01-30', replacement_label: 'Sonnet'} : c),
+      {key: 'endpoint:legacy', label: 'Old · old-local', name: 'Old', model: 'old-local', rates: null, lifecycle: 'legacy'},
       {key: 'endpoint:custom', label: 'Custom · custom-local', name: 'Custom', model: 'custom-local', rates: {input: 500000, output: 1500000}, tier: '$'}]}});
   });
   await start(page);
   const picker = page.getByRole('listbox', {name: 'Choose a model'});
   const pill = page.locator('.promptbar-model-btn');
-  await expect(pill).toHaveText('Qwen');
+  await expect(pill).toHaveText('Qwen (retiring Jan 30, 2027)');
+  await expect(page.locator('.composer-line')).toContainText('Qwen stops on Jan 30, 2027. Switch this agent to Sonnet.');
   await pill.click();
-  await expect(picker.getByRole('option', {name: 'Qwen', exact: true})).toBeVisible();
+  await expect(picker.getByRole('option', {name: 'Qwen (retiring Jan 30, 2027)', exact: true})).toBeVisible();
   await expect(picker.getByRole('option', {name: /Sonnet \(default\)/}).locator('.promptbar-model-row-name')).toHaveAttribute('title', / \(default\)$/);
   await expect(picker.locator('.promptbar-model-row-name')).toHaveText([
-    'Custom', 'Haiku', 'Qwen', 'Sonnet (default)',
+    'Custom', 'Haiku', 'Qwen (retiring Jan 30, 2027)', 'Sonnet (default)',
   ]);
+  await expect(picker.getByRole('option', {name: /Old/})).toHaveCount(0);
   await expect(picker.getByRole('option', {name: /Custom/}).locator('.cost-slots.cost-tier-1')).toHaveAttribute('title', /\$0\.50 in · \$1\.50 out per M tokens/);
   await expect(picker).not.toContainText('per M tokens');
-  await expect(picker.getByRole('option', {name: 'Qwen', exact: true}).locator('.promptbar-model-row-meta')).toBeHidden();
+  await expect(picker.getByRole('option', {name: 'Qwen (retiring Jan 30, 2027)', exact: true}).locator('.promptbar-model-row-meta')).toBeHidden();
   const promptBodies = picker.locator('.promptbar-model-row-body');
   const promptBodyBoxes = await promptBodies.evaluateAll(nodes => nodes.map(node => {
     const r = node.getBoundingClientRect();
@@ -160,10 +166,10 @@ test('the model picker, Edit bot and the composer line name each model', async (
   await field.click();
   const listbox = page.getByRole('listbox', {name: 'Model for this agent'});
   await expect(listbox.getByRole('option', {name: /Haiku/})).toContainText('Haiku');
-  await expect(listbox.locator('.model-select-option-name')).toHaveText(['Custom', 'Haiku', 'Qwen', 'Sonnet']);
+  await expect(listbox.locator('.model-select-option-name')).toHaveText(['Custom', 'Haiku', 'Qwen (retiring Jan 30, 2027)', 'Sonnet']);
   await expect(listbox.getByRole('option', {name: /Custom/}).locator('.cost-slots.cost-tier-1')).toHaveAttribute('title', /\$0\.50 in · \$1\.50 out per M tokens/);
   await expect(listbox).not.toContainText('per M tokens');
-  await expect(listbox.getByRole('option', {name: 'Qwen', exact: true}).locator('.model-select-option-meta')).toBeHidden();
+  await expect(listbox.getByRole('option', {name: 'Qwen (retiring Jan 30, 2027)', exact: true}).locator('.model-select-option-meta')).toBeHidden();
   const menuBox = await listbox.boundingBox();
   expect(menuBox!.width).toBeGreaterThanOrEqual(340);
   const options = listbox.getByRole('option');
