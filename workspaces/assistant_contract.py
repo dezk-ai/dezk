@@ -24,8 +24,7 @@ providers may add further kinds (:func:`registered`); any unregistered kind
 fails closed as invalid.
 
 This module is the seam both sides build against: the wire shapes, their size
-bounds, the signature, the published summary entry, the fixed texts, and a
-`Protocol` for each side (their fakes are in its test). It has no Django import, so the data
+bounds, the signature, the published summary entry, and the fixed texts. It has no Django import, so the data
 plane and the control plane both use it.
 
 Signature. The control plane derives one key for each company from its own
@@ -66,7 +65,6 @@ import hashlib
 import hmac
 import json
 import re
-from typing import Protocol, TypedDict
 from uuid import UUID
 
 SCHEMA = 1
@@ -97,8 +95,6 @@ TIMEOUT_RESULT = json.dumps({'error': 'unavailable', 'message': TIMEOUT_MESSAGE}
                             separators=(',', ':'))
 UNAVAILABLE_RESULT = json.dumps({'error': 'unavailable', 'message': UNAVAILABLE_MESSAGE}, sort_keys=True,
                                 separators=(',', ':'))
-# The states of an outstanding call.
-STATES = ('pending', 'answered', 'expired', 'failed')
 # Refusal codes of the answer path, as the chat edge and the content service return them.
 REFUSALS = ('not_found', 'answered', 'expired', 'invalid', 'signature', 'unavailable')
 
@@ -155,36 +151,6 @@ class AssistantContractError(ValueError):
             code = 'invalid'
         super().__init__(message or code)
         self.code = code
-
-
-class CallEvent(TypedDict):
-    schema: int
-    call: str
-    kind: str
-    bot: str
-    conversation: str
-    name: str
-    arguments: dict
-    outside: list[str]
-    issued_at_ms: int
-    deadline_at_ms: int
-    signature: str
-
-
-class Answer(TypedDict):
-    schema: int
-    call: str
-    name: str
-    status: str
-    content: str
-    signature: str
-
-
-class KindSummary(TypedDict, total=False):
-    """Base summary fields; registered kinds may add fields validated by their ``summary_check``."""
-    section: str
-    tools: list[str]
-    read_kinds: list[str]
 
 
 EVENT_KEYS = frozenset(('schema', 'call', 'kind', 'bot', 'conversation', 'name', 'arguments', 'outside',
@@ -351,7 +317,7 @@ MAX_TOOLS = 64
 
 
 def summary_checked(value):
-    """The published assistant summary of one subject: {kind: KindSummary}.
+    """The published assistant summary of one subject: {kind: entry}.
 
     The control plane builds it from the member's current authority and any
     kind-specific fields. The host builds the "Your access" section
@@ -378,43 +344,3 @@ def summary_checked(value):
             raise AssistantContractError('invalid', 'Invalid assistant summary.')
         checked[kind] = dict(entry)
     return checked
-
-
-class Outstanding(TypedDict):
-    event: CallEvent
-    state: str  # one of STATES
-    answer: Answer | None
-
-
-class OutstandingCalls(Protocol):
-    """The data-plane side: the content service's store of answered calls.
-
-    The broker records a call when the model makes it, and polls it until the
-    deadline. The chat edge lists the run owner's pending calls and posts
-    answers. Nothing else lists or answers a call."""
-
-    def record(self, owner: dict, *, call: str, kind: str, bot: str, conversation: str,
-               name: str, arguments: dict, outside: list[str], now_ms: int) -> CallEvent:
-        """Record one outstanding call and return its signed event; a repeat of
-        the same call identifier returns the recorded event."""
-
-    def poll(self, owner: dict, call: str, *, now_ms: int) -> Outstanding:
-        """The call's state; a pending call past its deadline becomes expired."""
-
-    def pending(self, owner: dict, *, now_ms: int) -> list[CallEvent]:
-        """The owner's pending calls, oldest first."""
-
-    def accept(self, owner: dict, answer: Answer, *, now_ms: int) -> Answer:
-        """Accept one signed answer for the owner's pending call, or return the
-        recorded answer for an exact repeat; refuse anything else."""
-
-    def fail(self, owner: dict, call: str, *, now_ms: int) -> Outstanding:
-        """End the owner's pending call as failed, because the control plane did
-        not answer; a call that is no longer pending is returned unchanged."""
-
-
-class CallAnswerer(Protocol):
-    """The control-plane side: one call answered under a principal built for it."""
-
-    def answer(self, member, event: CallEvent) -> Answer:
-        """Verify the event for `member`, run the closed contract, and sign the answer."""
