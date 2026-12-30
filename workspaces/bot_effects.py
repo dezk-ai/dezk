@@ -429,7 +429,7 @@ class BotEffectsService(
                     'alignment', 'source', 'citations', 'plugins', 'plugin_loads', 'schedule.propose', 'schedule.list', 'schedule.cancel',
                     'room.files.list', 'room.files.read', 'room.files.write', 'room.files.stage', 'room.skill.helper',
                     'desktop.alert', 'routine.problem', 'egress.propose', 'egress.list', 'app.propose', 'app.run', 'app.list',
-                    'bot.propose_instructions', 'personal_skill.draft',
+                    'bot.propose_instructions', 'bot.propose_create', 'personal_skill.draft',
                     'conversation.search', 'conversation.read', 'skill.list', 'skill.view', 'skill.catalog.search', 'skill.catalog.view', 'skill.catalog.read', 'agent.plugin', 'attachment.list', 'attachment.key',
                     'file.begin', 'file.chunk', 'file.finish',
                     'assistant.call', 'assistant.poll', 'assistant.mark', 'turn.usage') or (

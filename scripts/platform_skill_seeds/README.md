@@ -99,6 +99,12 @@ The host keeps the date and the conversation of each entry in a record beside th
 The host refuses a `memory` removal in a routine run or an agent message turn.
 That refusal is an application guard, not a boundary: a patch can still change an entry.
 
+## Migrate from Grok
+
+`migrate-from-grok` guides a member from a Grok Bot export archive (config-first workspace-wide zip, single-bot zip, or account JSON) into Dezk agents, bounded memory indexes, `SKILL.md` skills, `.page.json` pages, simple web apps, and scheduled routines.
+It bundles the stdlib-only helper `migrate_grok.py` to scan and redact secrets, split oversized memories into `~/context/`, flag stale routines, and extract an egress domain checklist.
+It needs no extra authority and proposes new agents only through `bot.propose_create` approval cards.
+
 ## Project plans
 
 `project-plan` keeps project plans as markdown files on the computer (ADR 0272).

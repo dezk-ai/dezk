@@ -50,6 +50,7 @@ EFFECT_FIELDS = {
     'app.run': {'action', 'run', 'name', 'port', 'command', 'cwd', 'owner_only'},
     'app.list': {'action', 'run'},
     'bot.propose_instructions': {'action', 'run', 'mode', 'text', 'reason'},
+    'bot.propose_create': {'action', 'run', 'name', 'instructions', 'icon', 'reason'},
     'personal_skill.draft': {'action', 'run', 'name', 'description', 'text'},
     'conversation.search': {'action', 'run', 'query', 'limit'},
     'conversation.read': {'action', 'run', 'conversation', 'message', 'offset'},
@@ -301,6 +302,7 @@ class TurnEffectsMixin:
         'egress.propose': '_effect_egress',
         'egress.list': '_effect_egress',
         'bot.propose_instructions': '_effect_bot_propose_instructions',
+        'bot.propose_create': '_effect_bot_propose_create',
         'app.propose': '_effect_app',
         'app.run': '_effect_app',
         'app.list': '_effect_app',
@@ -592,6 +594,23 @@ class TurnEffectsMixin:
             return {'refused': 'not-your-bot' if reason == 'Agent not found.'
                     else 'changed' if 'changed since' in reason
                     else 'unchanged' if 'unchanged' in reason
+                    else 'invalid'}
+
+    def _effect_bot_propose_create(self, action, request, grant, bot, opts):
+        # A proposal to create a new agent for this owner; nothing changes until approved.
+        be = _be()
+        if self.content.bots is None:
+            return be._EarlyEffectResult({'refused': 'unavailable'})
+        try:
+            return self.content.bots.propose_create(
+                grant['owner'], bot['bot'], bot['bot_version'],
+                name=request['name'], instructions=request['instructions'],
+                icon=request['icon'], reason=request['reason'],
+                conversation=grant['conversation'])
+        except be.ProviderDenied as exc:
+            reason = str(exc)
+            return {'refused': 'not-your-bot' if reason == 'Agent not found.'
+                    else 'changed' if 'changed since' in reason
                     else 'invalid'}
 
     def _effect_app(self, action, request, grant, bot, opts):

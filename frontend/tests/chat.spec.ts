@@ -939,24 +939,34 @@ test('real turns retain expanded details across snapshots and show the newest an
 test('a bot\'s proposed instructions are applied only from the card', async ({page}) => {
   await shell(page);
   const id = '30000000-0000-4000-8000-000000000003';
+  const createId = '30000000-0000-4000-8000-000000000004';
   const turns = [{...turn(1), actions: [
     {type: 'tool_call', round: 1, name: 'bot.propose_instructions', origin: 'host-observed', text: '{}'},
     {type: 'tool_result', round: 2, name: 'bot.propose_instructions', origin: 'guest-declared',
-     text: JSON.stringify({id, state: 'pending'})}]}] as Turn[];
+     text: JSON.stringify({id, state: 'pending'})},
+    {type: 'tool_call', round: 3, name: 'bot.propose_create', origin: 'host-observed', text: '{}'},
+    {type: 'tool_result', round: 4, name: 'bot.propose_create', origin: 'guest-declared',
+     text: JSON.stringify({id: createId, state: 'pending'})}]}] as Turn[];
   const proposal = {id, bot: 'b', name: 'Clerk', state: 'pending', current: 'Be thorough.',
     proposed: 'Answer in one line.', reason: 'You asked for brevity.', applied_version: null};
+  const createProposal = {id: createId, kind: 'create', bot: 'b', name: 'Clerk', proposed_name: 'News Desk',
+    icon: 'chart', state: 'pending', current: '', proposed: 'Summarize morning news.',
+    reason: 'Migrated from export.', applied_version: null, created_bot: null, created_name: null};
   const decided: string[] = [];
   await page.route('https://chat.test/chat/**', async route => {
     const action = route.request().url().split('/').at(-1);
+    const body = route.request().postDataJSON() || {};
     let result: unknown = [];
     if (action === 'authorize') result = {csrf: 'csrf'};
     if (action === 'create') result = '20000000-0000-4000-8000-000000000001';
     if (action === 'conversation_bot') result = {bot: null, bot_version: null, name: null};
     if (action === 'history_page') result = {turns, next_before: null};
-    if (action === 'bot_proposal') result = proposal;
+    if (action === 'bot_proposal') result = body.proposal === createId ? createProposal : proposal;
     if (action === 'bot_proposal_decide') {
-      decided.push(route.request().postDataJSON().decision);
-      result = {...proposal, state: 'approved', applied_version: 'v2'};
+      decided.push(`${body.proposal}:${body.decision}`);
+      result = body.proposal === createId
+        ? {...createProposal, state: 'approved', applied_version: 'v3', created_bot: 'b-new', created_name: 'News Desk'}
+        : {...proposal, state: 'approved', applied_version: 'v2'};
     }
     if (action === 'stream_page') return route.fulfill({contentType: 'text/event-stream', body: 'data: ' + JSON.stringify({turns, next_before: null}) + '\n\n'});
     await route.fulfill({json: result});
@@ -967,7 +977,14 @@ test('a bot\'s proposed instructions are applied only from the card', async ({pa
   await expect(card).toContainText('Answer in one line.');
   await card.getByRole('button', {name: 'Apply'}).click();
   await expect(card).toContainText('Applied. The agent uses these instructions from its next turn.');
-  expect(decided).toEqual(['approve']);
+  const createCard = page.getByRole('region', {name: 'New agent proposal'});
+  await expect(createCard).toContainText('CREATE NEW AGENT');
+  await expect(createCard).toContainText('News Desk: Migrated from export.');
+  await expect(createCard).toContainText('Summarize morning news.');
+  await createCard.getByRole('button', {name: 'Create agent'}).click();
+  await expect(createCard).toContainText('Created News Desk.');
+  await expect(createCard.getByRole('button', {name: 'Open agent'})).toBeVisible();
+  expect(decided).toEqual([`${id}:approve`, `${createId}:approve`]);
 });
 
 test('the workspace context the platform loaded is not shown as the bot\'s choice', async ({page}) => {

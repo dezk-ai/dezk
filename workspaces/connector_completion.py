@@ -84,6 +84,10 @@ PROPOSAL_OUTCOME_NOTES = {
                  'instructions. Your instructions above already include it; it is no longer pending.]'),
     'declined': ('[Host note: since your last reply, the user declined your proposed change to your '
                  'instructions. Your instructions are unchanged; do not propose it again unless the user asks.]'),
+    'create-approved': ('[Host note: since your last reply, the user approved your proposal and created '
+                        'the new agent. It is no longer pending.]'),
+    'create-declined': ('[Host note: since your last reply, the user declined your proposal to create '
+                        'a new agent. Do not propose it again unless the user asks.]'),
 }
 
 
