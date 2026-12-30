@@ -95,7 +95,7 @@ export function useMountControllers({
       const chat = startChat({
         history: byId('chat-history')!, composer: byId('chat-composer')!, schedules: byId('chat-schedule-root'), jobs: byId('chat-job-root'),
         skills: byId('chat-skills-root'),
-        openSkills: () => window.dispatchEvent(new CustomEvent('platform:bot-skills')), openComputers: member ? () => window.dispatchEvent(new CustomEvent('platform:manage-computer')) : undefined, botsSection: byId('chat-bots'), csrf, assistantBots: Boolean(shell.assistant_bots),
+        openSkills: () => window.dispatchEvent(new CustomEvent('platform:bot-skills')), openComputers: member ? () => window.dispatchEvent(new CustomEvent('platform:manage-computer')) : undefined, botsSection: byId('chat-bots'), csrf, assistantBots: Boolean(shell.assistant_bots), adminAssistant: Boolean(shell.admin_assistant && shell.assistant_bots),
         computerSetup: member?.computer_setup,
         templateSkills: member?.appearance?.template_skills_url ? {done: member.appearance.template_skills_done ?? [], url: member.appearance.template_skills_url} : undefined,
         gettingStarted: member?.appearance?.getting_started_url ? {due: member.appearance.getting_started_due === true, url: member.appearance.getting_started_url} : undefined,

@@ -142,15 +142,20 @@ test('the admin assistant opens from the rail in the chat view and a bot click r
 test('the admin assistant offers starter prompts only for its areas, and a chip fills the composer without sending', async ({page}) => {
   const data = bootstrap();
   data.member!.appearance = {...data.member!.appearance, getting_started_due: true, getting_started_url: '/account/getting-started'} as typeof data.member.appearance;
-  let submitted = 0;
+  let submitted = 0, botsCalls = 0;
   await page.route('https://app.test/account/getting-started', route => route.fulfill({json: {claimed: false}}));
   await startAdminBot(page, {
     data,
     areas: ['people', 'network', 'access', 'security', 'made_up'],
-    extraChat: action => { if (action === 'submit') { submitted++; return {json: {}}; } },
+    extraChat: action => {
+      if (action === 'submit') { submitted++; return {json: {}}; }
+      // Simulate delayed outbox publication: first bots read lacks admin_assistant, second includes it.
+      if (action === 'bots' && botsCalls++ === 0) return {json: [{id: bot, name: 'Assistant', default: true}]};
+    },
   });
-  // First login for a new company admin opens Admin assistant with static greeting and zero auto-turn.
+  // First login for a new company admin waits briefly for Admin assistant instead of falling back to Getting Started.
   await expect(page.locator('#admin-assistant-entry')).toHaveClass(/active/);
+  expect(botsCalls).toBeGreaterThanOrEqual(2);
   await expect(page.locator('#chat-bot-line')).toHaveText('Admin assistant');
   const banner = page.locator('#admin-assistant-info');
   await expect(banner).toContainText('Ask about people and invitations, network access, who has access, and security settings.');
