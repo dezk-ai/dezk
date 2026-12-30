@@ -235,6 +235,7 @@ class BootstrapTests(TestCase):
     def test_model_selection_detail_follows_the_models_tab(self):
         from .models import ModelSelection
         self.assertIsNone(self.bootstrap()[1]['shell']['model_selection_detail'])
+        self.assertIsNone(self.bootstrap()[1]['shell']['model_selection_available'])
         cutover_roles(assign_roles(self.member, Membership.Role.SECURITY_ADMIN))
         no_model = 'Your company has no model yet. An administrator can add one in Admin \u203a Models.'
         self.assertEqual(self.bootstrap()[1]['shell']['model_selection_detail'],
@@ -254,6 +255,19 @@ class BootstrapTests(TestCase):
         detail = self.bootstrap()[1]['shell']['model_selection_detail']
         self.assertFalse(detail['default'])
         self.assertEqual((detail['revision'], detail['selected_by']), (4, 'Alice Admin'))
+        self.assertTrue(self.bootstrap()[1]['shell']['model_selection_available'])
+        # Non-admin members still see model availability so ChatStage shows starters instead of a no-model notice.
+        plain_user = User.objects.create_user(username='plain-member', email='plain@example.test')
+        plain_member = cutover_roles(Membership.objects.create(
+            organization=self.company, user=plain_user, status=Membership.Status.ACTIVE,
+        ))
+        self.client.force_login(plain_user)
+        session = self.client.session
+        session['company_membership'] = str(plain_member.pk)
+        session.save()
+        plain_shell = self.bootstrap()[1]['shell']
+        self.assertIsNone(plain_shell['model_selection_detail'])
+        self.assertTrue(plain_shell['model_selection_available'])
 
     def test_the_shell_follows_the_deployment_and_company_settings(self):
         self.assertFalse(self.bootstrap()[1]['shell']['alerts'])

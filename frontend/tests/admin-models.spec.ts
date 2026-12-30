@@ -42,8 +42,11 @@ test('Models use one picker and post only the chosen model fields with CSRF', as
   }
   await expect(select.locator('option[value="endpoint:old"]')).toBeDisabled();
   await expect(page.getByRole('status')).toHaveCount(0);
-  // External platform:models-changed reloads ModelsPage from /api/bootstrap without a page reload.
+  // External platform:models-changed reloads ModelsPage from /api/bootstrap without a page reload;
+  // self-dispatched events from model-setup do not trigger a redundant bootstrap fetch.
+  let bootstrapCalls = 0;
   await page.route('https://chat.test/api/bootstrap', async route => {
+    bootstrapCalls++;
     await route.fulfill({json: {
       shell: {models_current_label: 'Team server — Gemma', model_selection_available: true},
       snapshots: {models: {
@@ -57,8 +60,12 @@ test('Models use one picker and post only the chosen model fields with CSRF', as
       }},
     }});
   });
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('platform:models-changed', {detail: {source: 'model-setup'}})));
+  await page.waitForTimeout(100);
+  expect(bootstrapCalls).toBe(0);
   await page.evaluate(() => window.dispatchEvent(new Event('platform:models-changed')));
   await expect(page.locator('#model-box-default .connector-status')).toHaveText('Team server — Gemma');
+  expect(bootstrapCalls).toBe(1);
   await page.locator('#model-box-default > details > summary').click();
   await expect(select).toHaveValue('endpoint:def');
   await expect(select.locator('option[value="endpoint:new"]')).toBeAttached();
@@ -140,9 +147,14 @@ test('Models shows one list of boxes, keeps one open, and reopens the box a form
   await page.getByRole('button',{name:'+ Add a model'}).click();
   await expect(page.getByLabel('Name shown to members')).toHaveValue('Kept draft');
   await summary('model-box-endpoint-endpoint-1').click();
-  // A test posts in place; its card stays open with its result.
+  // A test posts in place; its card stays open with its result and notifies other views without a self-reload.
+  await page.evaluate(()=>{
+    (window as any).modelsChangedSources=[];
+    window.addEventListener('platform:models-changed',event=>{(window as any).modelsChangedSources.push((event as CustomEvent)?.detail?.source ?? null);});
+  });
   await box('model-box-endpoint-endpoint-1').getByRole('button',{name:'Test connection'}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).submitted?.action)).toBe('/models/test');
+  await expect.poll(()=>page.evaluate(()=>(window as any).modelsChangedSources)).toEqual(['model-setup']);
   await expect(box('model-box-endpoint-endpoint-1').locator('> details')).toHaveAttribute('open','');
   // The test result shows in the card from the fresh page data, with no reload.
   await page.evaluate(()=>{
@@ -152,6 +164,7 @@ test('Models shows one list of boxes, keeps one open, and reopens the box a form
   });
   await box('model-box-endpoint-endpoint-1').getByRole('button',{name:'Test connection'}).click();
   await expect(box('model-box-endpoint-endpoint-1').getByRole('alert').filter({hasText:'Connectivity failed'})).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>(window as any).modelsChangedSources)).toEqual(['model-setup','model-setup']);
   await expect(box('model-box-endpoint-endpoint-1')).toContainText('Unreachable: connection refused.');
   await expect(box('model-box-endpoint-endpoint-1').locator('> details')).toHaveAttribute('open','');
   expect(await page.evaluate(()=>sessionStorage.getItem('platform:model-box'))).toBeNull();
