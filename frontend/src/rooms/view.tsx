@@ -65,9 +65,13 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   // As in the chat, the view follows new posts only while the reader is within 64 px of the end.
   const followingRef = useRef(true), [following, setFollowing] = useState(true);
   const jumpToBottom = useCallback(() => { followingRef.current = true; setFollowing(true); anchorRef.current = null; end.current?.scrollIntoView({block: 'end'}); }, []);
+  // The list's height that the resize observer below last handled.
+  const heightRef = useRef(0);
   const onScroll = useCallback((event: UIEvent<HTMLElement>) => {
     const list = event.currentTarget;
-    const atEnd = list.scrollHeight - list.clientHeight - list.scrollTop <= 64;
+    // A scroll event can arrive after the list became shorter and before the observer moves it back to the end. The new
+    // height alone would then read as a reader who scrolled up, and the view would stop following.
+    const atEnd = list.scrollHeight - Math.max(list.clientHeight, heightRef.current) - list.scrollTop <= 64;
     followingRef.current = atEnd; setFollowing(atEnd);
     anchorRef.current = atEnd ? null : captureAnchor(list);
   }, []);
@@ -75,11 +79,11 @@ export function RoomView({room, data, csrf, onDone, onError, setStatus, onBots, 
   useEffect(() => {
     const list = listRef.current;
     if (!list || typeof ResizeObserver !== 'function') return;
-    let lastHeight = list.clientHeight;
+    heightRef.current = list.clientHeight;
     const observer = new ResizeObserver(() => {
       const nextHeight = list.clientHeight;
-      if (nextHeight !== lastHeight) {
-        lastHeight = nextHeight;
+      if (nextHeight !== heightRef.current) {
+        heightRef.current = nextHeight;
         if (followingRef.current) list.scrollTop = list.scrollHeight;
       }
     });
