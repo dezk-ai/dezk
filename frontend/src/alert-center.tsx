@@ -1,5 +1,4 @@
 import {createPortal} from 'react-dom';
-import {createRoot} from 'react-dom/client';
 import {memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {authorizeChatToken, getSharedChatToken, rejectSharedChatToken} from './chat-token';
 import {post, type ClientError} from './client';
@@ -378,9 +377,3 @@ export const AlertCenter = memo(function AlertCenter({csrf, open = true, onUnrea
     </aside>,document.body)}
   </section>;
 });
-
-export function mountAlertCenter(container:HTMLElement, csrf:string, onUnreadChange:(count:number)=>void) {
-  const root=createRoot(container);
-  root.render(<AlertCenter csrf={csrf} onUnreadChange={onUnreadChange}/>);
-  return {unmount:()=>root.unmount()};
-}

@@ -889,11 +889,6 @@ details.chat-activity[open] ~ :is(.run-status-text, .run-trail) { display: none;
 .chat-conversation-title { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; font-size: 0.875rem; }
 .chat-conversation-title .crumb-sep { color: var(--muted); }
 .chat-conversation-name { min-width: 3rem; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.chat-rename { flex: none; min-width: 28px; min-height: 28px; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
-.chat-rename:hover, .chat-rename:focus-visible { color: var(--text); }
-.chat-rename-form { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; margin: 0; }
-.chat-rename-form input { width: min(320px, 40vw); min-width: 0; min-height: 28px; padding: 2px 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; }
-.chat-rename-form button { min-height: 28px; padding: 2px 8px; }
 .chat-rename-problem { flex-basis: 100%; color: var(--fail); font-size: 0.75rem; }
 body:is(.room-open, .assistant-open) .chat-conversation-title { display: none; }
 /* ADR 0204: the results of a search of the member's own conversations, under the rail's search box. */
@@ -1903,9 +1898,6 @@ body.room-open button.chat-bot-name:hover { text-decoration: underline; }
   .app > .chat .chat-head .chat-conversation-title { flex: 1 0 100%; display: flex; justify-content: center; min-width: 0; max-width: 100%; }
   .chat-conversation-title .crumb-sep { display: none; }
   .chat-conversation-name { max-width: 100%; }
-  .chat-rename, .chat-rename-form button { min-width: 44px; min-height: 44px; }
-  .chat-rename-form { justify-content: center; }
-  .chat-rename-form input { flex: 1 1 100%; min-height: 44px; font-size: 1rem; }
 }
 
 /* Console v2: the phone Activity page shows the live hour as cards, as in the design. */

@@ -43,8 +43,6 @@ export {setReadAloudCompany, mountReadAloudSettings, resumeSteeredReply} from '.
 export {setDictation, setWakeWordPolicy, mountDictationSettings} from './dictation';
 export {setStreamingDictation} from './speech-stream';
 export {mountVoiceSettings} from './voice-settings';
-export {mountAlertCenter} from './alert-center';
-export {mountAlertSettings} from './alert-settings';
 export {mountSharedFile} from './shared-file';
 export {resolveAlert} from './alerts';
 export {mountVmRecovery} from './vm-recovery';
