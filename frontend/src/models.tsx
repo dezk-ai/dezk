@@ -1,9 +1,10 @@
 import {ModelLogo} from './model-logo';
-import {badgeText} from './model-pill';
+import {badgeText, formatRetiringDate} from './model-pill';
 import {useEffect, useRef, useState} from 'react';
 
 type Choice = {id: string; label: string; source: string; transport: string; local_model: string;
   kind?: string; model?: string; base_url?: string; endpoint: string; warning: string; disabled: boolean;
+  lifecycle?: 'active' | 'legacy' | 'retiring' | 'retired'; retires_on?: string; replacement?: string; replacement_label?: string;
   // The cost tier, "$" to "$$$$", at the rate the company pays; '' when not metered.
   tier?: string};
 export type Snapshot = {selected: string; choices: Choice[]; action: string; no_model?: string; notices?: {setting: string; text: string}[]};
@@ -34,8 +35,10 @@ export function ModelPicker({snapshot, csrf}: {snapshot: Snapshot; csrf: string}
     <div className="model-picker-line"><ModelLogo kind={choice?.kind} model={choice?.model || choice?.local_model} baseUrl={choice?.base_url}/><select id="model-choice" value={selected} onChange={event => setSelected(event.target.value)} aria-describedby="model-choice-help">
       {!selected && <option value="" disabled>No model selected</option>}
       {[...new Set(snapshot.choices.map(item => item.source))].map(source => <optgroup key={source} label={source}>
-        {snapshot.choices.filter(item => item.source === source).map(item => <option key={item.id} value={item.id} disabled={item.disabled}>
-          {item.label}{badgeText(item, 'label') ? ` · ${badgeText(item, 'label')}` : ''}{item.tier ? ` · ${item.tier}` : ''}{item.disabled ? ' — unavailable' : item.warning ? ' — not served here' : ''}
+        {snapshot.choices.filter(item => item.source === source && (
+          item.id === snapshot.selected || !item.lifecycle || item.lifecycle === 'active'
+        )).map(item => <option key={item.id} value={item.id} disabled={item.disabled}>
+          {item.label}{item.lifecycle === 'retiring' && item.retires_on ? ` (retiring ${formatRetiringDate(item.retires_on)})` : item.lifecycle === 'legacy' ? ' (legacy)' : item.lifecycle === 'retired' ? ' (retired)' : ''}{badgeText(item, 'label') ? ` · ${badgeText(item, 'label')}` : ''}{item.tier ? ` · ${item.tier}` : ''}{item.disabled ? ' — unavailable' : item.warning ? ' — not served here' : ''}
         </option>)}
       </optgroup>)}
     </select></div>

@@ -398,7 +398,7 @@ class GuestOverlay(TypedDict):
 
 # The events that the core announces to the ``hooks`` registry, and the four ways that a hook takes part in one.
 EVENTS = ('member.adding', 'member.erasing', 'connector.removed', 'grant.revoked',
-          'authority.write', 'round.admit', 'model.restrict', 'publication.building',
+          'authority.write', 'round.admit', 'model.restrict', 'model.lifecycle', 'publication.building',
           'policy.reading', 'observe',
           # The reading of the company activity view, and the further fields of its content snapshot
           # which the hook of the reading takes off again.

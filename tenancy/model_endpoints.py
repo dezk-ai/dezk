@@ -224,13 +224,91 @@ def last_tests(records):
     return {pk: tests.get(test) for pk, test in chosen.items()}
 
 
-def selectable(record, *, ignore_security=False, policy=UNRESOLVED, digests=None):
+def _default_endpoint_lifecycles(organization, records):
+    """Resolve closed lifecycle metadata for endpoints from cached Managed AI discovery.
+
+    In the open edition this lookup is best-effort from the 60s cache populated
+    when Admin > Models runs discovery; Enterprise registers an
+    ``around('model.lifecycle', ...)`` hook backed by the authoritative catalog."""
+    from .managed_ai_connect import cached_lifecycles, is_managed_endpoint
+    if not records:
+        return {}
+    by_model = cached_lifecycles(organization)
+    if not by_model:
+        return {}
+    out = {}
+    for record in records:
+        if is_managed_endpoint(record) and record.model in by_model:
+            out[str(record.pk)] = dict(by_model[record.model])
+    return out
+
+
+def endpoint_lifecycles(organization, records):
+    """Closed lifecycle metadata per endpoint id: {pk_str: {lifecycle, retires_on, replacement, replacement_label}}.
+
+    Enterprise registers an ``around('model.lifecycle', ...)`` hook to supply
+    live Managed AI catalog lifecycle metadata without Community importing Enterprise."""
+    from workspaces.extensions import around
+    records = list(records)
+    if not records:
+        return {}
+    raw = around('model.lifecycle', _default_endpoint_lifecycles)(organization, records)
+    if not isinstance(raw, dict):
+        return {}
+    from workspaces.model_endpoint import LIFECYCLE_STATES, _valid_iso_date
+    clean = {}
+    for record in records:
+        key = str(record.pk)
+        item = raw.get(key)
+        if not isinstance(item, dict):
+            continue
+        state = item.get('lifecycle')
+        if state not in LIFECYCLE_STATES:
+            continue
+        raw_retires = item.get('retires_on')
+        retires_on = _valid_iso_date(raw_retires) if isinstance(raw_retires, str) else ''
+        if state == 'retiring' and not retires_on:
+            state = 'legacy'
+        raw_rep = item.get('replacement')
+        if isinstance(raw_rep, str):
+            stripped_rep = raw_rep.strip()
+            replacement = (
+                stripped_rep
+                if 0 < len(stripped_rep) <= 128 and all(33 <= ord(c) <= 126 for c in stripped_rep)
+                else ''
+            )
+        else:
+            replacement = ''
+        raw_label = item.get('replacement_label')
+        if isinstance(raw_label, str):
+            stripped_label = raw_label.strip()
+            replacement_label = (
+                stripped_label
+                if 0 < len(stripped_label) <= 80 and all(c.isprintable() and (not c.isspace() or c == ' ') for c in stripped_label)
+                else ''
+            )
+        else:
+            replacement_label = ''
+        if state == 'active' and not retires_on and not replacement:
+            continue
+        clean[key] = {
+            'lifecycle': state,
+            'retires_on': retires_on,
+            'replacement': replacement,
+            'replacement_label': replacement_label,
+        }
+    return clean
+
+
+def selectable(record, *, ignore_security=False, policy=UNRESOLVED, digests=None, lifecycles=None):
     """Whether the selection may name this revision, and why not otherwise.
     `digests` is a `recorded_digests` answer that covers this record."""
     if record.removed:
         return False, 'removed'
     if not record.enabled:
         return False, 'disabled'
+    if lifecycles is not None and (lifecycles.get(str(record.pk)) or {}).get('lifecycle') == 'retired':
+        return False, 'retired'
     if not ignore_security:
         from .model_access import allowed
         if not allowed(record.organization_id, f'endpoint:{record.pk}', policy=policy, endpoint=record):
@@ -244,6 +322,10 @@ def selectable(record, *, ignore_security=False, policy=UNRESOLVED, digests=None
     if record.key is not None and record.key.provider != endpoint_key_provider(record.kind, record.base_url):
         # Registration never binds another provider's key; a row that does fails closed.
         return False, 'unavailable: its key belongs to another provider'
+    if lifecycles is None:
+        resolved_lifecycles = endpoint_lifecycles(record.organization, [record])
+        if (resolved_lifecycles.get(str(record.pk)) or {}).get('lifecycle') == 'retired':
+            return False, 'retired'
     return True, ''
 
 
@@ -263,10 +345,16 @@ def endpoint_summaries(organization):
     rows = []
     records = current_model_endpoints(organization)
     digests, tests = recorded_digests(records), last_tests(records)
+    lifecycles = endpoint_lifecycles(organization, records)
     for record in records:
-        ok, reason = selectable(record, policy=policy, digests=digests)
+        lc = lifecycles.get(str(record.pk)) or {}
+        ok, reason = selectable(record, policy=policy, digests=digests, lifecycles=lifecycles)
         rows.append({'record': record, 'selectable': ok, 'reason': reason, 'digest': digests.get(record.pk, ''),
-                     'last_test': tests.get(record.pk), 'kind_description': KIND_DESCRIPTIONS.get(record.kind, '')})
+                     'last_test': tests.get(record.pk), 'kind_description': KIND_DESCRIPTIONS.get(record.kind, ''),
+                     'lifecycle': lc.get('lifecycle', 'active'),
+                     'retires_on': lc.get('retires_on', ''),
+                     'replacement': lc.get('replacement', ''),
+                     'replacement_label': lc.get('replacement_label', '')})
     return rows
 
 

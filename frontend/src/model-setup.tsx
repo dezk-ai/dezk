@@ -11,6 +11,7 @@ import {loadSetup} from './setup-todos';
 import {
   apiAddress,
   endpointState,
+  formatLifecycleDate,
   isOpenAIAPI,
   keyProvider,
   type BoxNoticeValue,
@@ -31,9 +32,12 @@ import {
   endpointCardReducer,
   initialEndpointCardState,
   initialNamedKeyState,
+  isSelectableNewModel,
   managedAiReducer,
+  managedCatalogTemplates,
   modelsPageReducer,
   namedKeyReducer,
+  providerTemplates,
   registrationReducer,
 } from './model-setup/model';
 
@@ -71,7 +75,7 @@ function formatRateOption(rates: ModelRates): string {
 }
 // Menus name the provider, not the wire protocol.
 const providerTypes:Record<Provider,string>={anthropic:'Anthropic (Claude)',openai:'Other service or your own server','openai-api':'OpenAI (GPT)','aws-bedrock':'AWS Bedrock (IAM / Access Key)'};
-function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data: SetupSnapshot; csrf: string; editing?: Endpoint;draft?:SetupSnapshot["draft"];initialProviderId?:string;cancel:()=>void}) {
+function Registration({data,csrf,editing,draft,initialProviderId,initialModelId,cancel}: {data: SetupSnapshot; csrf: string; editing?: Endpoint;draft?:SetupSnapshot["draft"];initialProviderId?:string;initialModelId?:string;cancel:()=>void}) {
   // A confirmation covers one submission of the name it confirmed.
   const confirmed=useRef('');
   const values=draft?.values;
@@ -84,10 +88,11 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
   // The preset sends a person to get a Dezk Managed AI key, so a deployment that does not offer the service hides it.
   const presetOffered=(id:string)=>id!=='dezk-managed-ai'||data.managed_ai!==null||savedProvider===id;
   const providers=MODEL_PROVIDERS.filter(item=>presetOffered(item.id)&&(offered.has(item.kind)||item.servers?.some(server=>offered.has(server.kind))));
-  const [reg,dispatchReg]=useReducer(registrationReducer,{data,editing,draft,initialProviderId},createInitialRegistrationState);
+  const [reg,dispatchReg]=useReducer(registrationReducer,{data,editing,draft,initialProviderId,initialModelId},createInitialRegistrationState);
   const {providerId,kind,url,model,label,contextTokens,outputTokens,details,suggested,keyChoice,discovery,replaceConfirm}=reg;
   const provider=MODEL_PROVIDERS.find(item=>item.id===providerId) || MODEL_PROVIDERS[MODEL_PROVIDERS.length-1];
-  const template=provider.models.find(item=>item.id===model);
+  const providerModels=providerTemplates(provider,data);
+  const template=providerModels.find(item=>item.id===model);
   const replacing=replaceConfirm.kind==='confirming'?replaceConfirm.name:'';
   const discoverSeq=useRef(0);
   if(discovery.seq>discoverSeq.current)discoverSeq.current=discovery.seq;
@@ -102,7 +107,8 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
   const keyed=keyProvider(kind,url);
   const requiredKey=kind==='anthropic' || kind==='bedrock';
   const query=discoverFilter.trim().toLowerCase();
-  const filteredModels=(discovered||[]).filter(item=>!query||item.id.toLowerCase().includes(query)||item.label.toLowerCase().includes(query));
+  const selectableDiscovered=(discovered||[]).filter(isSelectableNewModel);
+  const filteredModels=selectableDiscovered.filter(item=>!query||item.id.toLowerCase().includes(query)||item.label.toLowerCase().includes(query));
   async function loadModels(){
     if(!data.discover_action||discovering)return;
     const seq=++discoverSeq.current;
@@ -114,13 +120,16 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
       const response=await fetch(data.discover_action,{method:'POST',body,credentials:'same-origin',headers:{Accept:'application/json'}});
       const reply=await response.json();
       if(reply?.outcome==='ok'&&Array.isArray(reply.models)){
+        const availableCount=reply.models.filter(isSelectableNewModel).length;
+        const hiddenCount=reply.models.length-availableCount;
+        const hiddenNote=hiddenCount?` (${hiddenCount} legacy or retiring hidden)`:'';
         dispatchReg({
           type:'DISCOVERY_LOADED',
           seq,
           models:reply.models,
-          note:{text:reply.models.length
-            ? `Loaded ${reply.models.length} ${reply.models.length===1?'model':'models'} from the server.`
-            : 'The server returned no models.',error:false},
+          note:{text:availableCount
+            ? `Loaded ${availableCount} ${availableCount===1?'model':'models'} from the server${hiddenNote}.`
+            : hiddenCount ? `All ${hiddenCount} returned models are legacy or retiring.` : 'The server returned no models.',error:false},
         });
       }else{
         dispatchReg({
@@ -134,7 +143,7 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
     }
   }
   const server=provider.servers;
-  const extraDiscovered=(discovered||[]).filter(item=>!provider.models.some(preset=>preset.id===item.id));
+  const extraDiscovered=selectableDiscovered.filter(item=>!providerModels.some(preset=>preset.id===item.id));
   const modelSelectValue=template || extraDiscovered.some(item=>item.id===model) ? model : '';
   const isManagedProvider=providerId==='dezk-managed-ai';
   const managedAuto=isManagedProvider && Boolean(data.managed_ai?.key_managed);
@@ -153,7 +162,7 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
       {(values?.endpoint || editing) && <input type="hidden" name="endpoint" value={values?.endpoint || editing!.id}/>}
       <input type="hidden" name="kind" value={kind}/>
       <label htmlFor="model-endpoint-provider">Provider</label>
-      <select id="model-endpoint-provider" value={providerId} onChange={event=>dispatchReg({type:'CHOOSE_PROVIDER',id:event.target.value,providerUrls:data.provider_urls,bounds:data.bounds})}>
+      <select id="model-endpoint-provider" value={providerId} onChange={event=>dispatchReg({type:'CHOOSE_PROVIDER',id:event.target.value,providerUrls:data.provider_urls,bounds:data.bounds,managedCatalog:data.managed_ai?.catalog})}>
         {providers.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
       </select><p className="muted small">{managedAuto
         ? 'Uses your company’s Dezk Managed AI credit balance automatically. Pick a model from the list or load models from the server.'
@@ -162,9 +171,9 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
         <select id="model-endpoint-server" value={kind} onChange={event=>dispatchReg({type:'SET_SERVER_KIND',kind:event.target.value})}>
           {server.filter(item=>offered.has(item.kind)).map(item=><option key={item.kind} value={item.kind}>{item.label}</option>)}
         </select></>
-      : provider.models.length>0 && <><label htmlFor="model-endpoint-template">Model</label>
-        <select id="model-endpoint-template" value={modelSelectValue} onChange={event=>{const id=event.target.value;if(!id || provider.models.some(item=>item.id===id))dispatchReg({type:'CHOOSE_MODEL',id,bounds:data.bounds});else dispatchReg({type:'PICK_DISCOVERED',id,bounds:data.bounds});}}>
-          {provider.models.map(item=><option key={item.id} value={item.id}>{item.label}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
+      : providerModels.length>0 && <><label htmlFor="model-endpoint-template">Model</label>
+        <select id="model-endpoint-template" value={modelSelectValue} onChange={event=>{const id=event.target.value;if(!id || providerModels.some(item=>item.id===id))dispatchReg({type:'CHOOSE_MODEL',id,bounds:data.bounds,managedCatalog:data.managed_ai?.catalog});else dispatchReg({type:'PICK_DISCOVERED',id,bounds:data.bounds,managedCatalog:data.managed_ai?.catalog});}}>
+          {providerModels.map(item=><option key={item.id} value={item.id}>{item.label}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
           {extraDiscovered.length>0 && <optgroup label="Loaded from server">
             {extraDiscovered.map(item=><option key={item.id} value={item.id}>{item.label && item.label!==item.id ? `${item.label} (${item.id})` : item.id}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
           </optgroup>}
@@ -175,13 +184,13 @@ function Registration({data,csrf,editing,draft,initialProviderId,cancel}: {data:
         <button type="button" className="secondary small" disabled={discovering || (kind!=='anthropic' && !url.trim())}
           onClick={()=>void loadModels()}>{discovering ? 'Loading models…' : 'Load models from server'}</button>
         {discoverNote && <p role={discoverNote.error ? 'alert' : 'status'} className={discoverNote.error ? 'model-choice-warning is-failed' : 'muted small'}>{discoverNote.text}</p>}
-        {discovered && discovered.length>0 && <>
+        {selectableDiscovered.length>0 && <>
           <label htmlFor="model-endpoint-discover-filter">Filter loaded models</label>
           <input id="model-endpoint-discover-filter" type="search" value={discoverFilter} onChange={event=>dispatchReg({type:'DISCOVERY_FILTER',filter:event.target.value})}
-            placeholder={`Search ${discovered.length} models by name or ID…`}/>
+            placeholder={`Search ${selectableDiscovered.length} models by name or ID…`}/>
           <label htmlFor="model-endpoint-discover-pick">Loaded models ({filteredModels.length})</label>
           <select id="model-endpoint-discover-pick" value={filteredModels.some(item=>item.id===model) ? model : ''}
-            onChange={event=>dispatchReg({type:'PICK_DISCOVERED',id:event.target.value,bounds:data.bounds})}>
+            onChange={event=>dispatchReg({type:'PICK_DISCOVERED',id:event.target.value,bounds:data.bounds,managedCatalog:data.managed_ai?.catalog})}>
             <option value="">Choose a loaded model…</option>
             {filteredModels.map(item=><option key={item.id} value={item.id}>{item.label && item.label!==item.id ? `${item.label} (${item.id})` : item.id}{rateTable?.[item.id] ? ` — ${formatRateOption(rateTable[item.id])}` : ''}</option>)}
           </select>
@@ -609,10 +618,21 @@ function tuningStatusLabel(endpoint: Endpoint): string {
 }
 const endpointStatus=(endpoint:Endpoint):Status=>{
   const state=endpointState(endpoint),failed=endpoint.enabled&&endpoint.test_ok===false;
+  const legacyTag=endpoint.lifecycle==='legacy'?'Legacy':'';
   const tuneLabel=tuningStatusLabel(endpoint);
-  return {text:[state,badgeText(endpoint, 'label'),tuneLabel,...failed?['last test failed']:[]].filter(Boolean).join(' · '),
-    tone:failed||state==='Unavailable'?'warn':state==='Disabled'?'off':'ok'};
+  return {text:[state,legacyTag,badgeText(endpoint, 'label'),tuneLabel,...failed?['last test failed']:[]].filter(Boolean).join(' · '),
+    tone:failed||state==='Unavailable'||endpoint.lifecycle==='retired'||(endpoint.lifecycle==='retiring'&&endpoint.enabled)?'warn':state==='Disabled'?'off':'ok'};
 };
+function formatUsageSummary(endpoint: Endpoint): string[] {
+  const usage = endpoint.usage;
+  if (!usage) return [];
+  const items: string[] = [];
+  if (usage.company_default) items.push('Company default');
+  if (usage.group_defaults.length) items.push(`Group default: ${usage.group_defaults.join(', ')}`);
+  if (usage.agent_picks > 0) items.push(`${usage.agent_picks} ${usage.agent_picks === 1 ? 'agent pick' : 'agent picks'}`);
+  if (usage.routine_count > 0) items.push(`${usage.routine_count} ${usage.routine_count === 1 ? 'scheduled assistant routine' : 'scheduled assistant routines'}`);
+  return items;
+}
 function formatTunedValue(field: string, value: string | boolean | number): string {
   if (typeof value === 'boolean') return value ? 'On' : 'Off';
   if (field === 'max_output_tokens' && typeof value === 'number') return `${value.toLocaleString('en-US')} tokens`;
@@ -677,10 +697,10 @@ function TuningPanel({endpoint, report, tested, csrf, applying, onApplyStart}: {
     </form>}
   </div>;
 }
-function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDraft=null,cancelEdit,refreshed,busy=false}: {
+function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDraft=null,cancelEdit,refreshed,busy=false,onAddReplacement}: {
   endpoint:Endpoint; data:SetupSnapshot; csrf:string; onEdit:(id:string)=>void;
   editing?:boolean; editSeq?:number; editDraft?:SetupSnapshot['draft']|null; cancelEdit:()=>void;
-  refreshed:number; busy?:boolean;
+  refreshed:number; busy?:boolean; onAddReplacement:(providerId:string,modelId:string)=>void;
 }) {
   const [card,dispatchCard]=useReducer(endpointCardReducer,initialEndpointCardState);
   useEffect(()=>dispatchCard({type:'CLEAR_TESTING'}),[refreshed]);
@@ -702,7 +722,15 @@ function EndpointCard({endpoint,data,csrf,onEdit,editing=false,editSeq=0,editDra
     <p className="small model-card-limits">Context window: {endpoint.context_tokens.toLocaleString('en-US')} tokens · Maximum response: {endpoint.max_output_tokens.toLocaleString('en-US')} tokens{endpoint.effort ? ` · Effort: ${effortNames[endpoint.effort] ?? endpoint.effort}` : ''}{` · Prompt caching: ${cacheText(endpoint)}`}{endpoint.reads_images && endpoint.kind!=='anthropic' ? ' · Reads images' : ''}{endpoint.round_limit ? ` · Step limit: ${endpoint.round_limit}` : ''}{endpoint.run_seconds ? ` · Run time: ${endpoint.run_seconds} s` : ''}{Object.keys(endpoint.sampling ?? {}).length ? ' · Custom sampling' : ''}{endpoint.strict_tool_rules===false ? ' · Strict tool rules: off' : ''}{endpoint.skill_list==='matches' ? ' · Skill list: names plus matches' : ''}{endpoint.compact_at ? ` · Compact at ${endpoint.compact_at}%` : ''}{endpoint.cache_warmup ? ' · Cache warm-up' : ''}{endpoint.check_ending ? ' · Check before ending' : ''}{endpoint.x_search ? ' · Built-in X search' : ''}{endpoint.correction_limit ? ` · Corrections: at most ${endpoint.correction_limit}` : ''}{endpoint.family ? ` · Behaves like ${endpoint.families?.find(([key])=>key===endpoint.family)?.[1] ?? endpoint.family}` : ''}</p>
     {endpoint.rates && <p className="small model-card-pricing"><strong>Pricing:</strong> {formatRateSummary(endpoint.rates)}</p>}
     <p className="muted small">{endpoint.key && provider ? `Uses company key ${endpoint.key.name ?? providerNames[provider]} · version ${endpoint.key.version} · ${endpoint.key.state}.` : 'No company API key is attached to this model.'}</p>
-    <Badge model={endpoint} place="line"/>{endpoint.reason&&<p className="model-choice-warning">{endpoint.reason}</p>}
+    <Badge model={endpoint} place="line"/>
+    {(endpoint.lifecycle==='retiring'||endpoint.lifecycle==='retired')&&<div className="model-choice-warning is-failed" role="alert">
+      <p><strong>{endpoint.lifecycle==='retired'?'Model retired':'Model retiring'}{endpoint.retires_on?` (${formatLifecycleDate(endpoint.retires_on)})`:''}</strong>{endpoint.replacement?` — Suggested replacement: ${endpoint.replacement_label||endpoint.replacement} (${endpoint.replacement}).`:'.'}</p>
+      {formatUsageSummary(endpoint).length>0&&<p className="small">Used by: {formatUsageSummary(endpoint).join(', ')}.</p>}
+      <p className="small">{endpoint.lifecycle==='retired'?'This model is no longer available.':'Existing agents keep working until the shutdown date. Dezk will not switch models automatically.'}</p>
+      {endpoint.replacement&&<button type="button" className="secondary small" onClick={()=>onAddReplacement(endpoint.key?.name==='Dezk Managed AI'?'dezk-managed-ai':providerOf(endpoint.kind,apiAddress(endpoint.kind,endpoint.base_url),data.provider_urls),endpoint.replacement!)}>Add {endpoint.replacement_label||endpoint.replacement}</button>}
+    </div>}
+    {endpoint.lifecycle==='legacy'&&<p className="muted small">Legacy model — hidden from new picks.{endpoint.replacement?` Suggested replacement: ${endpoint.replacement_label||endpoint.replacement}.`:''}</p>}
+    {endpoint.reason&&endpoint.reason!=='retired'&&<p className="model-choice-warning">{endpoint.reason}</p>}
     <div className="model-card-actions"><button type="button" className="secondary" aria-label={`Edit ${endpoint.label}`} onClick={()=>onEdit(endpoint.id)}>Edit</button>
       {endpoint.selected ? <span className="muted small model-in-use">Default for agents that inherit it</span>
         : endpoint.selectable && <form method="post" action={endpoint.actions.select}><input type="hidden" name="csrfmiddlewaretoken" value={csrf}/><input type="hidden" name="transport" value="endpoint"/><input type="hidden" name="local_model" value=""/><input type="hidden" name="endpoint" value={endpoint.id}/><button type="submit">Set as company default</button></form>}
@@ -793,8 +821,8 @@ function openManagedAiTab(tab: string) {
 }
 
 function ManagedAiBox({managedAi, csrf, refreshed}: {managedAi: ManagedAiSetup; csrf: string; refreshed: number}) {
-  const modelPreset = MODEL_PROVIDERS.find(item => item.id === 'dezk-managed-ai');
-  const presetModels = modelPreset?.models ?? [{id: managedAi.models.model, label: managedAi.models.model}];
+  const catalogModels = managedCatalogTemplates(managedAi.catalog);
+  const presetModels = catalogModels.length ? catalogModels : [{id: managedAi.models.model, label: managedAi.models.model}];
   const dictationManaged = Boolean(managedAi.voice.dictation_managed ?? (managedAi.voice.mode === 'managed'));
   const readAloudManaged = Boolean(managedAi.voice.read_aloud_managed ?? (managedAi.voice.mode === 'managed'));
   const [managed, dispatchManaged] = useReducer(managedAiReducer, managedAi, createInitialManagedAiState);
@@ -1013,13 +1041,13 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
   // find no box, and leave the new model closed with its notice hidden.
   const openAfterRender=useRef('');
   useLayoutEffect(()=>{if(openAfterRender.current){openBox(openAfterRender.current);openAfterRender.current='';}});
-  const openAdd=(providerId?:string)=>{
-    if(endpointForm.kind==='add'&&!providerId&&!endpointForm.providerId){
+  const openAdd=(providerId?:string,modelId?:string)=>{
+    if(endpointForm.kind==='add'&&!providerId&&!modelId&&!endpointForm.providerId){
       openBox('model-box-add');
       return;
     }
     openAfterRender.current='model-box-add';
-    dispatchPage({type:'OPEN_ADD',providerId});
+    dispatchPage({type:'OPEN_ADD',providerId,modelId});
   };
   const openAddKey=(groupId='',provider:Provider='openai')=>{
     if(keyForm.kind==='open'&&keyForm.groupId===groupId&&keyForm.provider===provider){
@@ -1279,6 +1307,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
   })();
   const managedGroups=providerGroups.filter(group=>group.id==='dezk-managed-ai');
   const otherGroups=providerGroups.filter(group=>group.id!=='dezk-managed-ai');
+  const lifecycleAlerts=(setup?.endpoints||[]).filter(ep=>ep.enabled&&(ep.lifecycle==='retiring'||ep.lifecycle==='retired'));
   const renderProviderCard=(group:typeof providerGroups[number])=>{
     const isManaged=group.id==='dezk-managed-ai';
     const enabledCount=group.endpoints.filter(ep=>ep.enabled).length;
@@ -1327,7 +1356,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
             <EndpointCard endpoint={endpoint} data={setup!} csrf={csrf} onEdit={edit}
               editing={editState?.id===endpoint.id} editSeq={editState?.id===endpoint.id?editState.seq:0}
               editDraft={editState?.id===endpoint.id?editState.draft:null} cancelEdit={cancelEdit}
-              refreshed={refreshed} busy={!!bulkProgress||autoTuningId===endpoint.id}/></ConnectorRow>)}
+              refreshed={refreshed} busy={!!bulkProgress||autoTuningId===endpoint.id} onAddReplacement={(pid,mid)=>openAdd(pid,mid)}/></ConnectorRow>)}
         </div>
       </>}
       {!isManaged&&<div className="model-provider-keys-section">
@@ -1343,6 +1372,17 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
   }
   return <BoxNoticeContext.Provider value={notice}><div className="connector-list model-boxes" onSubmitCapture={remember} onSubmit={event=>void inPlace(event)}>
     {GROUP('Company default')}
+    {lifecycleAlerts.length>0&&<div className="model-choice-warning is-failed" role="alert" id="model-lifecycle-summary">
+      <p><strong>{lifecycleAlerts.length===1?'1 model needs attention':`${lifecycleAlerts.length} models need attention`}</strong></p>
+      <ul>{lifecycleAlerts.map(ep=>{
+        const usage=formatUsageSummary(ep);
+        return <li key={ep.id}>
+          <strong>{ep.label}</strong> ({ep.lifecycle==='retired'?'retired':`retiring${ep.retires_on?' '+formatLifecycleDate(ep.retires_on):''}`})
+          {ep.replacement?` — replacement: ${ep.replacement_label||ep.replacement}`:''}
+          {usage.length?` — ${usage.join(', ')}`:''}
+        </li>;
+      })}</ul>
+    </div>}
     <ConnectorRow id="model-box-default" list={list} name="Company default" glyph="★" label="Company default" status={currentStatus} open={currentStatus.tone!=='ok'}>
       {saved}<ModelPicker key={externalRefresh} snapshot={models} csrf={csrf}/></ConnectorRow>
     {setup&&<>{GROUP('Models')}
@@ -1374,7 +1414,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
       {endpointForm.kind==='add'&&<ConnectorRow id="model-box-add" list={list} name="Add a model" glyph="+" open
         status={{text:setup.endpoints.length?'Connect a provider or a model server':'No models added yet',tone:'off'}}>
         <BoxNotice box="model-box-add"/>
-        <Registration key={`new-${endpointForm.seq}-${endpointForm.providerId||''}`} data={setup} csrf={csrf} draft={endpointForm.draft} initialProviderId={endpointForm.providerId} cancel={cancelAdd}/>
+        <Registration key={`new-${endpointForm.seq}-${endpointForm.providerId||''}-${endpointForm.modelId||''}`} data={setup} csrf={csrf} draft={endpointForm.draft} initialProviderId={endpointForm.providerId} initialModelId={endpointForm.modelId} cancel={cancelAdd}/>
       </ConnectorRow>}
       {managedGroups.map(renderProviderCard)}
       <div id="model-keys-section" className="model-provider-groups">

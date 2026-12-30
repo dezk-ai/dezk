@@ -85,6 +85,17 @@ def select_model(member, *, transport, local_model='', endpoint=None):
     if not allowed(organization, f'endpoint:{chosen.pk}'):
         raise ValidationError('Company security restrictions do not permit this model.')
     current = current_model_selection(organization)
+    if current is None or current.endpoint is None or current.endpoint.label != chosen.label:
+        from .model_endpoints import endpoint_lifecycles
+        lc = (endpoint_lifecycles(organization, [chosen]).get(str(chosen.pk)) or {})
+        state = lc.get('lifecycle', 'active')
+        if state == 'retired':
+            raise ValidationError(f'The endpoint {chosen.name} is retired and cannot be selected.')
+        if state == 'retiring':
+            date_note = f" on {lc['retires_on']}" if lc.get('retires_on') else ''
+            raise ValidationError(f'The endpoint {chosen.name} is retiring{date_note} and cannot be selected as a new company default.')
+        if state == 'legacy':
+            raise ValidationError(f'The endpoint {chosen.name} is legacy and cannot be selected as a new company default.')
     record = ModelSelection(
         organization=organization,
         revision=1 if current is None else current.revision + 1,

@@ -7,6 +7,7 @@ import re
 import secrets
 import ssl
 import time
+import threading
 import urllib.error
 import urllib.request
 from urllib.parse import urlencode, urlsplit
@@ -48,6 +49,11 @@ DEFAULT_MAX_OUTPUT_TOKENS = 8_192
 DEFAULT_STT_MODEL = 'whisper-1'
 DEFAULT_TTS_MODEL = 'gpt-4o-mini-tts'
 DEFAULT_VOICE = 'alloy'
+_CATALOG_CACHE_LOCK = threading.Lock()
+_CATALOG_CACHE = {}
+_CATALOG_CACHE_TTL_SECONDS = 60.0
+_CATALOG_NEGATIVE_TTL_SECONDS = 30.0
+_CATALOG_CACHE_MAX_ENTRIES = 128
 _DEFAULT_MODEL_DISPLAY_NAMES = {
     'anthropic/claude-sonnet-5.5': 'Claude Sonnet 5.5',
     'anthropic/claude-opus-5.5': 'Claude Opus 5.5',
@@ -309,6 +315,118 @@ def _managed_endpoint(organization):
     )
 
 
+def _live_catalog_models(org, member=None, *, ttl_seconds=_CATALOG_CACHE_TTL_SECONDS):
+    """Best-effort 60s-cached live catalog from the configured Managed AI gateway."""
+    try:
+        origin = managed_ai_origin()
+    except ValueError:
+        return []
+    raw_key = _managed_key(org)
+    named_key = None if _is_non_dezk_named_key(raw_key) else raw_key
+    active_version = model_provider_keys.current_version(named_key) if named_key is not None else None
+    if not _is_dezk_key_version(active_version):
+        return []
+    cache_key = (str(org.pk), origin, int(active_version.key_version))
+    now = time.monotonic()
+    if ttl_seconds > 0:
+        with _CATALOG_CACHE_LOCK:
+            cached = _CATALOG_CACHE.get(cache_key)
+            if cached is not None:
+                if cached[0] > now:
+                    return list(cached[1])
+                _CATALOG_CACHE.pop(cache_key, None)
+    if (member is None or not member.has_capability(C.MODELS)
+            or not getattr(settings, 'MODEL_SELECTION_REGISTRY_SOCKET', '')):
+        return []
+    def _cache_put(entries_tuple, ttl):
+        if ttl <= 0:
+            return
+        put_now = time.monotonic()
+        org_str = str(org.pk)
+        with _CATALOG_CACHE_LOCK:
+            for stale in [k for k, (exp, _) in _CATALOG_CACHE.items()
+                          if exp <= put_now or (k[0] == org_str and k[1] == origin)]:
+                _CATALOG_CACHE.pop(stale, None)
+            _CATALOG_CACHE[cache_key] = (put_now + ttl, entries_tuple)
+            while len(_CATALOG_CACHE) > _CATALOG_CACHE_MAX_ENTRIES:
+                oldest = min(_CATALOG_CACHE, key=lambda k: _CATALOG_CACHE[k][0])
+                _CATALOG_CACHE.pop(oldest, None)
+
+    try:
+        result = model_endpoints.discover_provider_models(
+            member,
+            kind=ModelEndpoint.Kind.OPENAI,
+            base_url=origin,
+            model_key_id=str(named_key.pk),
+        )
+    except Exception:
+        _cache_put((), min(ttl_seconds, _CATALOG_NEGATIVE_TTL_SECONDS))
+        return []
+    if result.get('outcome') != 'ok':
+        _cache_put((), min(ttl_seconds, _CATALOG_NEGATIVE_TTL_SECONDS))
+        return []
+    raw_models = result.get('models') or []
+    entries = []
+    for item in raw_models:
+        if not isinstance(item, dict):
+            continue
+        mid = str(item.get('id') or '').strip()
+        if not mid:
+            continue
+        entry = {
+            'id': mid,
+            'label': str(item.get('label') or '').strip() or _default_model_display_name(mid),
+            'context_tokens': item.get('context_tokens'),
+            'max_output_tokens': item.get('max_output_tokens'),
+            'lifecycle': str(item.get('lifecycle') or 'active'),
+            'retires_on': str(item.get('retires_on') or ''),
+            'replacement': str(item.get('replacement') or ''),
+        }
+        entries.append(entry)
+    label_by_id = {entry['id']: entry['label'] for entry in entries}
+    for entry in entries:
+        rep = entry['replacement']
+        entry['replacement_label'] = label_by_id.get(rep, _default_model_display_name(rep)) if rep else ''
+    _cache_put(tuple(entries), ttl_seconds if entries else min(ttl_seconds, _CATALOG_NEGATIVE_TTL_SECONDS))
+    return entries
+
+
+def cached_lifecycles(organization):
+    """Return cached Managed AI lifecycle metadata by model id without triggering network calls."""
+    try:
+        origin = managed_ai_origin()
+    except ValueError:
+        return {}
+    org_str = str(getattr(organization, 'pk', organization))
+    now = time.monotonic()
+    with _CATALOG_CACHE_LOCK:
+        for (k_org, k_origin, _ver), (exp, entries) in _CATALOG_CACHE.items():
+            if k_org == org_str and k_origin == origin and exp > now:
+                return {
+                    entry['id']: {
+                        'lifecycle': entry['lifecycle'],
+                        'retires_on': entry['retires_on'],
+                        'replacement': entry['replacement'],
+                        'replacement_label': entry['replacement_label'],
+                    }
+                    for entry in entries
+                    if entry['lifecycle'] != 'active' or entry['retires_on'] or entry['replacement']
+                }
+    return {}
+
+
+def is_managed_endpoint(record):
+    """Whether *record* points at the configured Dezk Managed AI gateway origin."""
+    if record.kind != ModelEndpoint.Kind.OPENAI:
+        return False
+    try:
+        origin = managed_ai_origin()
+        record_origin = managed_ai_origin(record.base_url)
+    except ValueError:
+        return False
+    return record_origin == origin
+
+
 def snapshot(member):
     """Snapshot of the Dezk Managed AI setup card for Admin > Models."""
     org = member.organization
@@ -362,6 +480,7 @@ def snapshot(member):
         'portal_tab': '',
         'portal_tab_label': '',
         'has_key': active_version is not None,
+        'catalog': _live_catalog_models(org, member=member) if active_version is not None else [],
         'models': {
             'enabled': models_on,
             'exists': ep is not None and not ep.removed,

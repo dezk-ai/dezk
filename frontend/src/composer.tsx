@@ -11,7 +11,7 @@ import {getMoment, setMoment} from './moment';
 import {primeSpeech, stopReading} from './read-aloud';
 import {MicButton, clearDictationNotice, focusAfterDictation, playVoiceSendCue, useVoiceListening, voiceMode} from './dictation';
 import {hasModelLogo} from './model-logo';
-import {Badge, badgeText, CostTier, modelLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, useCurrentModelPicker} from './model-pill';
+import {Badge, badgeText, CostTier, modelLabel, modelOptionLabel, OPEN_MODEL_PICKER, PickerModelLogo, rankModelChoices, retiringNotice, useCurrentModelPicker, visiblePickerChoices} from './model-pill';
 import {extensionText} from './slots';
 import {findPasteMarkers, pasteFilename, pasteFits, pasteMarker, textBytes} from './text';
 import {showToast} from './toast';
@@ -367,7 +367,8 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     field.style.height = Math.min(Math.max(contentHeight, 28), 140) + 'px';
     field.style.overflowY = contentHeight > 140 ? 'auto' : 'hidden';
   }, [text, expanded, modelPicker?.current]);
-  const modelChoices = modelPicker?.choices ?? [];
+  const modelChoices = useMemo(() => modelPicker ? visiblePickerChoices(modelPicker.choices, modelPicker.current) : [], [modelPicker]);
+  const modelNotice = modelPicker ? retiringNotice(modelPicker) : '';
   const anyModelLogo = useMemo(() => modelOpen && modelChoices.some(c => hasModelLogo({model: c.model})), [modelOpen, modelChoices]);
   const mq = modelQuery.trim().toLowerCase();
   const rankedModels = useMemo(() => modelOpen ? rankModelChoices(modelChoices, modelQuery) : [], [modelOpen, modelChoices, modelQuery]);
@@ -580,7 +581,13 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
     submit: (value, options) => {if (value !== undefined) change(value); return submit(value, value, false, undefined, false, !!options?.hasServerAttachments);},
     start: setStartNote, notice: (text: string) => setNotice({text, tone: 'info'})}));
   const canSend = !disabled && !busy && !offline && !!text.trim();
-  const currentModelName = modelPicker?.current ? (modelPicker.current_label || modelLabel(modelPicker, modelPicker.current)) : '';
+  const currentModelBase = modelPicker?.current ? (modelPicker.current_label || modelLabel(modelPicker, modelPicker.current)) : '';
+  const currentModelName = modelPicker?.current ? modelOptionLabel({
+    name: currentModelBase,
+    label: currentModelBase,
+    lifecycle: modelPicker.current_lifecycle,
+    retires_on: modelPicker.current_retires_on,
+  }) : '';
   const currentModelId = modelPicker?.current ? (modelPicker.choices.find(c => c.key === modelPicker.current)?.model || modelPicker.current_model || '') : '';
   const currentModelTitle = currentModelName
     ? `Model: ${currentModelName}${currentModelId && currentModelId !== currentModelName ? ` (${currentModelId})` : ''}${modelChoices.length >= 2 ? '. Click to switch.' : ''}`
@@ -624,7 +631,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
         <span aria-hidden="true" className="promptbar-glide"
           style={{top: modelBox?.top ?? 0, height: modelBox?.height ?? 0, opacity: modelBox && modelHovered !== null ? 1 : 0}}/>
         {rankedModels.map(({item: choice, matched}, index) => {
-          const displayName = choice.name || choice.label;
+          const displayName = modelOptionLabel(choice);
           const labelWithDefault = displayName + (choice.key === modelPicker.default ? ' (default)' : '');
           return <button key={choice.key} type="button" role="option" aria-selected={(modelPending ?? modelPicker.current) === choice.key}
             aria-label={labelWithDefault + (badgeText(choice, 'word') ? ', ' + badgeText(choice, 'word') : '')}
@@ -649,6 +656,7 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
           </button>;
         })}
       </div>
+      {modelNotice && <p className="promptbar-model-note" role="status">{modelNotice}</p>}
       {modelPicker.choice_dropped && <p className="promptbar-model-note" role="status">The model you chose for this agent is no longer allowed, so it uses the default.</p>}
       {extensionText('model.picker-note') && <p className="promptbar-model-note">{extensionText('model.picker-note')}</p>}
       {modelPending && <p className="promptbar-model-note" role="status">Saving model choice…</p>}

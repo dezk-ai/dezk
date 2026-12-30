@@ -51,13 +51,26 @@ def model_choices(organization, *, ignore_security=False):
     newest = {}
     for endpoint in ModelEndpoint.objects.filter(organization=organization).select_related("key").order_by("label", "-revision"):
         newest.setdefault(endpoint.label, endpoint)
-    from .model_endpoints import recorded_digests, selectable
-    digests = {} if ignore_security else recorded_digests(list(newest.values()))
+    from .model_endpoints import endpoint_lifecycles, recorded_digests, selectable
+    newest_records = list(newest.values())
+    digests = {} if ignore_security else recorded_digests(newest_records)
+    lifecycles = endpoint_lifecycles(organization, newest_records)
     # `name` is the admin's display name alone, for places that show one model (the composer line).
-    choices.extend({"key": _endpoint_key(endpoint), "label": f"{endpoint.name} · {endpoint.model}",
-                    "name": endpoint.name, "registration_label": endpoint.label}
-                   for endpoint in newest.values()
-                   if not endpoint.removed and (ignore_security or selectable(endpoint, policy=policy, digests=digests)[0]))
+    for endpoint in newest_records:
+        if endpoint.removed or not (ignore_security or selectable(endpoint, policy=policy, digests=digests, lifecycles=lifecycles)[0]):
+            continue
+        lc = lifecycles.get(str(endpoint.pk)) or {}
+        entry = {"key": _endpoint_key(endpoint), "label": f"{endpoint.name} · {endpoint.model}",
+                 "name": endpoint.name, "registration_label": endpoint.label}
+        if lc:
+            entry["lifecycle"] = lc["lifecycle"]
+            if lc["retires_on"]:
+                entry["retires_on"] = lc["retires_on"]
+            if lc["replacement"]:
+                entry["replacement"] = lc["replacement"]
+            if lc["replacement_label"]:
+                entry["replacement_label"] = lc["replacement_label"]
+        choices.append(entry)
     endpoints = {_endpoint_key(record): record for record in newest.values()}
     filtered = choices if ignore_security else [
         row for row in choices
@@ -95,9 +108,9 @@ def describe_group_model_keys(organization, keys):
                 uuids.append(UUID(key.removeprefix("endpoint:")))
             except ValueError:
                 pass
-    by_id, newest = {}, {}
+    by_id, newest, lifecycles = {}, {}, {}
     if uuids:
-        from .model_endpoints import recorded_digests, selectable
+        from .model_endpoints import endpoint_lifecycles, recorded_digests, selectable
         from .model_access import current as current_access
         policy = current_access(organization)
         for record in ModelEndpoint.objects.filter(organization=organization, pk__in=uuids).select_related("key"):
@@ -108,6 +121,7 @@ def describe_group_model_keys(organization, keys):
                          .order_by("label", "-revision")):
                 newest.setdefault(head.label, head)
         digests = recorded_digests(list(by_id.values()))
+        lifecycles = endpoint_lifecycles(organization, list(by_id.values()))
     from .removed_models import removed_label
     described = {}
     for key in ordered:
@@ -119,7 +133,7 @@ def describe_group_model_keys(organization, keys):
             elif head is not None and head.pk != record.pk:
                 reason = "earlier revision"
             else:
-                ok, why = selectable(record, policy=policy, digests=digests)
+                ok, why = selectable(record, policy=policy, digests=digests, lifecycles=lifecycles)
                 reason = why or "unavailable"
             described[key] = {"key": key, "label": f"{record.name} · {record.model}",
                               "name": record.name, "unavailable": reason}
@@ -150,7 +164,11 @@ def save_group_model_policy(member, team, *, allowed_models, default_model="", e
         raise ValidationError("The group model settings changed. Reload before saving.")
     if allowed_models is not None and type(allowed_models) is not list:
         raise ValidationError("Choose current company models.")
-    available = {choice["key"] for choice in model_choices(member.organization)}
+    available = {
+        choice["key"]
+        for choice in model_choices(member.organization)
+        if choice.get("lifecycle", "active") == "active"
+    }
     carried = carried_group_model_keys(current)
     carried_default = {current.default_model} if current is not None and current.default_model else ()
     allowed = None if allowed_models is None else sorted(

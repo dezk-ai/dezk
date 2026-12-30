@@ -114,15 +114,28 @@ def snapshot(member, bot):
         return models.get(key, '')
 
     # Whether a member can choose an effort on each model, so the list shows it before a trial.
+    from .model_endpoints import endpoint_lifecycles
+    lifecycles = endpoint_lifecycles(member.organization, list(by_key.values()))
     efforts = _effort_counts(member.organization, effective['choosable'], by_key)
     choices = []
     for key in effective['choosable']:
         rates = estimated_rates(own, models.get(key, ''))
-        choices.append({'key': key, 'label': labels.get(key, key), 'name': names.get(key, labels.get(key, key)), 'model': model_id(key),
-                        'registration_label': registration_labels.get(key, ''),
-                        'rates': None if rates is None else {'input': rates['input'], 'output': rates['output']},
-                        'tier': tiers.get(models.get(key, ''), ''),
-                        'effort': efforts.get(key, 0) > 1})
+        record = by_key.get(key)
+        lc = (lifecycles.get(str(record.pk)) if record is not None else None) or {}
+        entry = {'key': key, 'label': labels.get(key, key), 'name': names.get(key, labels.get(key, key)), 'model': model_id(key),
+                 'registration_label': registration_labels.get(key, ''),
+                 'rates': None if rates is None else {'input': rates['input'], 'output': rates['output']},
+                 'tier': tiers.get(models.get(key, ''), ''),
+                 'effort': efforts.get(key, 0) > 1}
+        if lc:
+            entry['lifecycle'] = lc['lifecycle']
+            if lc['retires_on']:
+                entry['retires_on'] = lc['retires_on']
+            if lc['replacement']:
+                entry['replacement'] = lc['replacement']
+            if lc['replacement_label']:
+                entry['replacement_label'] = lc['replacement_label']
+        choices.append(entry)
     choices.sort(key=lambda item: (item['name'].casefold(), item['label'].casefold(), item['key']))
     # The owner (2026-10-19): the composer line names the model even without a choice.
     # The owner (2026-10-20): it shows the model's display name, not its model id.
@@ -130,6 +143,7 @@ def snapshot(member, bot):
     # ADR 0200: with no company model, the composer says so in plain words.
     from .model_selection import no_model_text
     current_record = by_key.get(current)
+    current_lc = (lifecycles.get(str(current_record.pk)) if current_record is not None else None) or {}
     current_registration_label = (
         registration_labels.get(current)
         or (current_record.label if current_record is not None else '')
@@ -140,6 +154,10 @@ def snapshot(member, bot):
         'bot': bot, 'choices': choices, 'current': picked['key'] or '', 'current_label': label,
         'current_registration_label': current_registration_label,
         'current_model': model_id(current), 'current_tier': tiers.get(models.get(current, ''), ''),
+        **({'current_lifecycle': current_lc['lifecycle']} if current_lc else {}),
+        **({'current_retires_on': current_lc['retires_on']} if current_lc.get('retires_on') else {}),
+        **({'current_replacement': current_lc['replacement']} if current_lc.get('replacement') else {}),
+        **({'current_replacement_label': current_lc['replacement_label']} if current_lc.get('replacement_label') else {}),
         'default': effective['key'] or '', 'no_model': '' if current else no_model_text(),
         'choice': picked['choice'], 'choice_dropped': picked['choice_dropped'],
         # ADR 0316: the model of the agent's background jobs, or '' for the agent's own model.
@@ -210,6 +228,19 @@ def choose(member, bot, key, *, field='model_key'):
             raise ValidationError('Choose one of the listed models.')
     row = BotModelChoice.objects.filter(membership=member, bot=bot).first()
     if key:
+        target = _record(member.organization, key)
+        if target is not None:
+            from .model_endpoints import endpoint_lifecycles
+            lc = (endpoint_lifecycles(member.organization, [target]).get(str(target.pk)) or {})
+            state = lc.get('lifecycle', 'active')
+            current_saved = getattr(row, field) if row is not None else ''
+            if state == 'retired':
+                raise ValidationError('This model is retired. Choose another model.')
+            if state in ('legacy', 'retiring') and key != current_saved:
+                if state == 'retiring':
+                    date_note = f" on {lc['retires_on']}" if lc.get('retires_on') else ''
+                    raise ValidationError(f'This model is retiring{date_note} and cannot be selected for new use.')
+                raise ValidationError('This model is legacy and cannot be selected for new use.')
         _make_room(member, row)
     if row is None:
         if not key:
