@@ -573,6 +573,7 @@ def register_connector(member, *, label, kind=MCP, origin, addresses='', ca='sys
         tools=tools, suspended=suspended, protocol_revision=protocol_revision, audience=audience,
         credential_mode=credential_mode if kind == MCP else KINDS_KNOWN[kind]['credential_mode'],
         changed_to_write=carried_marks(current, operations, effects) if kind == MCP else {},
+        name_rules=rules_published(current.name_rules, effects) if kind == MCP and current is not None else {},
         enabled=enabled is True, created_by=member)
     # Carry extension sign-in settings only when the connector destination is unchanged.
     if current is not None and not current.removed and kind == MCP and _destination(record) == _destination(current):
