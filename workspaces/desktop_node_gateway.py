@@ -123,12 +123,16 @@ class NodeDesktopGateway(Gateway):
             return await super().retirement_scope(attachment)
         if attachment.end_reason is not None and attachment.admission_claim is not None:
             from .node_authority import unsupported_destinations
-            from .node_authority_runtime import read_node_owner
+            from .node_authority_runtime import current_company_binding, read_node_owner
             try:
                 reader = self.registry
+                owner = attachment.binding['owner']
+                binding = await asyncio.to_thread(
+                    current_company_binding, reader.path, launch=reader.binding,
+                    server_uid=reader.server_uid, tenant=owner['tenant'],
+                    refusal='Node desktop owner unavailable.')
                 value = await asyncio.to_thread(read_node_owner, reader.path,
-                    binding=reader.binding, server_uid=reader.server_uid,
-                    owner=attachment.binding['owner'])
+                    binding=binding, server_uid=reader.server_uid, owner=owner)
                 policy = value['policy']
                 if (not unsupported_destinations(policy['destinations']) and not policy['obligations'] and not policy['resource_ceilings']
                         and {'bot:dispatch', 'desktop:window'}.intersection(policy['operations'])):

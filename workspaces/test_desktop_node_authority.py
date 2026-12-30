@@ -507,19 +507,36 @@ class NodeGatewayRaceTests(IsolatedAsyncioTestCase):
         from .desktop_node_gateway import NodeDesktopGateway
         admission = Mock()
         admission.retirement_scope.return_value = 'generation'
-        gateway = NodeDesktopGateway(Mock(), Mock(), 'https://localhost', 'sessionid', admission=admission)
-        item = gateway.new_attachment({'owner': {'tenant': 'tenant'}})
+        node_id, launch_tenant, launch_epoch = str(uuid4()), str(uuid4()), str(uuid4())
+        launch_binding = NodeAuthorityBinding(node_id, launch_tenant, launch_epoch)
+        registry = Mock(binding=launch_binding, path='/node.sock', server_uid=0)
+        gateway = NodeDesktopGateway(registry, Mock(), 'https://localhost', 'sessionid', admission=admission)
+        item = gateway.new_attachment({'owner': {'tenant': launch_tenant}})
         item.admission_claim = {'slot': 'slot'}
         policy = {'operations': ['bot:dispatch'], 'destinations': ['connector:example'], 'obligations': [], 'resource_ceilings': {}}
         from .test_node_authority import supported_destinations
-        with patch('workspaces.node_authority_runtime.read_node_owner', return_value={'policy': policy}):
+        with patch('workspaces.node_authority_runtime.read_node_owner', return_value={'policy': policy}) as read_owner:
             self.assertEqual(await gateway.retirement_scope(item), 'generation')
             item.end_reason = 'idle'
             with supported_destinations('connector:example'):
                 self.assertEqual(await gateway.retirement_scope(item), 'channel')
+                read_owner.assert_called_with('/node.sock', binding=launch_binding, server_uid=0,
+                                              owner={'tenant': launch_tenant})
             # docs/editions.md: an open tree supports no destination, so the generation retires.
             with supported_destinations('connector:example', open_tree=True):
                 self.assertEqual(await gateway.retirement_scope(item), 'generation')
+            # Multi-tenant node: a viewer from another company reads its own company binding, not the launch binding.
+            foreign_owner = {'tenant': str(uuid4()), 'subject': str(uuid4()), 'workspace': str(uuid4())}
+            foreign_binding = NodeAuthorityBinding(node_id, foreign_owner['tenant'], str(uuid4()))
+            foreign_item = gateway.new_attachment({'owner': foreign_owner})
+            foreign_item.admission_claim = {'slot': 'slot'}
+            foreign_item.end_reason = 'idle'
+            with patch('workspaces.node_authority_runtime.read_node_binding',
+                       return_value=foreign_binding) as read_binding, \
+                    supported_destinations('connector:example'):
+                self.assertEqual(await gateway.retirement_scope(foreign_item), 'channel')
+            read_binding.assert_called_once_with('/node.sock', server_uid=0, tenant=foreign_owner['tenant'])
+            read_owner.assert_called_with('/node.sock', binding=foreign_binding, server_uid=0, owner=foreign_owner)
         with patch('workspaces.node_authority_runtime.read_node_owner', side_effect=ProviderDenied('revoked')):
             self.assertEqual(await gateway.retirement_scope(item), 'generation')
         temporary = ProviderDenied('installing')
@@ -528,7 +545,7 @@ class NodeGatewayRaceTests(IsolatedAsyncioTestCase):
             self.assertEqual(await gateway.retirement_scope(item), 'channel')
         # A ticket that never reaches its first viewer renewal has no
         # guardian channel receipt. Retire its generation, with sibling protection.
-        owner = {key: str(uuid4()) for key in ('tenant', 'subject', 'workspace')}
+        owner = {'tenant': launch_tenant, 'subject': str(uuid4()), 'workspace': str(uuid4())}
         unopened = gateway.new_attachment({'owner': owner, 'session_digest': 'a' * 64})
         unopened.admission_claim = {'owner': owner, 'generation': 1, 'slot': str(uuid4()), 'kind': 'desktop'}
         unopened.placement = {'owner': owner, 'generation': 1, 'window': str(uuid4())}
