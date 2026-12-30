@@ -245,7 +245,9 @@ class DesktopBackend(BrowserBackend):
         if reserve is not None:
             from .guest_memory_budget import fixed_guest_memory_budget
             available = host_memory_gib() - reserve
-            budget = fixed_guest_memory_budget(available) * 1024 if available > 0 else 0
+            budget_fn = getattr(self.computer_density(), 'budget_mib', None)
+            budget = (budget_fn(available) if callable(budget_fn)
+                      else (fixed_guest_memory_budget(available) * 1024 if available > 0 else 0))
             if budget < min(size['guest_mib'] for size in MEMBER_SIZES.values()):
                 raise ProviderDenied('The host memory reserve leaves no guest memory.')
             self.guest_memory_budget_mib = budget
@@ -309,6 +311,14 @@ class DesktopBackend(BrowserBackend):
         """The admission charge of a starting, running or stopping computer, in MiB, from this backend's
         ``ComputerDensity``: the declared memory in the open edition."""
         return self.computer_density().charge_mib(state)
+
+    def boot_charge_mib(self, state):
+        """The admission charge of a booting computer's image, in MiB, from this backend's
+        ``ComputerDensity``: the declared guest memory when the density gives none."""
+        boot_charge = getattr(self.computer_density(), 'boot_charge_mib', None)
+        if callable(boot_charge):
+            return boot_charge(state)
+        return self.guest_mib_of(state, strict=True)
 
     def computer_density(self):
         """This backend's ``ComputerDensity``: the one a launch set, or else the density of the density extension

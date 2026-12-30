@@ -37,6 +37,13 @@ class DeclaredDensity:
     def charge_mib(self, state):
         return self.backend.guest_mib_of(state)
 
+    def boot_charge_mib(self, state):
+        return self.backend.guest_mib_of(state, strict=True)
+
+    def budget_mib(self, available_gib):
+        from .guest_memory_budget import fixed_guest_memory_budget
+        return fixed_guest_memory_budget(available_gib) * 1024 if available_gib > 0 else 0
+
     def level(self):
         """Green while one more small computer fits in the guest memory budget, Red when none fits.
         The declared demand is read at most every 5 s; a demand that cannot be read keeps the last level."""

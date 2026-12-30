@@ -570,6 +570,51 @@ class HostRouter:
 
     def __init__(self, hosts):
         self.hosts = {str(host.owner.workspace): host for host in hosts}
+        self._make_room_lock = threading.Lock()
+        self._evicting = set()
+        for host in hosts:
+            if getattr(host, 'make_room', None) is None:
+                host.make_room = self.make_room
+
+    def make_room(self, host_name, *, exclude=None, min_idle_seconds=None):
+        """Stop one idle computer on ``host_name`` to free memory for a waiting interactive turn.
+
+        Orders background-idle computers ahead of interactive-idle computers, then longest idle first.
+        Releases ``_make_room_lock`` while stopping a reserved candidate so concurrent wakes do not stall.
+        """
+        from scripts.chat_host import MAKE_ROOM_MIN_IDLE_SECONDS
+        min_idle = MAKE_ROOM_MIN_IDLE_SECONDS if min_idle_seconds is None else min_idle_seconds
+        tried = set()
+        while True:
+            chosen = None
+            with self._make_room_lock:
+                now = time.monotonic()
+                candidates = []
+                for workspace, candidate in list(self.hosts.items()):
+                    if workspace == exclude or workspace in tried or workspace in self._evicting:
+                        continue
+                    try:
+                        if candidate.placement_host() != host_name:
+                            continue
+                        rank = candidate.idle_eviction_candidate(now, min_idle_seconds=min_idle)
+                    except Exception:  # noqa: BLE001 - one racy candidate must not break another turn's wake
+                        continue
+                    if rank is not None:
+                        candidates.append((rank, workspace, candidate))
+                if not candidates:
+                    return False
+                candidates.sort(key=lambda item: (item[0], item[1]))
+                _rank, chosen_ws, chosen = candidates[0]
+                self._evicting.add(chosen_ws)
+                tried.add(chosen_ws)
+            try:
+                if chosen.evict_if_idle(min_idle_seconds=min_idle):
+                    return True
+            except Exception:  # noqa: BLE001 - try the next candidate
+                continue
+            finally:
+                with self._make_room_lock:
+                    self._evicting.discard(chosen_ws)
 
     def _host(self, owner, denial):
         host = self.hosts.get(owner.get('workspace')) if isinstance(owner, dict) else None
@@ -909,7 +954,7 @@ def owner_admission(*, experiment, backend, store, adapter, model, source, targe
                     policy_store=open_dispatch_policy_store(policy_path, controller=getattr(experiment, 'controller_source', None)),
                     policy_context=lambda claim, source: policy_context(source, time.time()),
                     qualify_network=not getattr(experiment.args, 'demo_start_only', False),
-                    drain=drain_holding(experiment))
+                    drain=drain_holding(experiment), make_room=router.make_room)
                 if ended:
                     # Its turn ended before a restart; the dispatch loop deletes the workspace.
                     new_host.room_turn = new_host.room_turn_ended = True
