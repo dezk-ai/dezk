@@ -38,7 +38,7 @@ import uuid
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
 from django.template import TemplateDoesNotExist
@@ -188,7 +188,7 @@ def _tidy(page):
                 ).filter(pk=share).first()
                 kept = [] if current is None else _stored(current)
                 share_store.keep(organization, share, kept)
-        except (share_store.StoreUnavailable, OSError) as exc:
+        except (share_store.StoreUnavailable, OSError, DatabaseError) as exc:
             # The reconcile deletes what this leaves.
             log.warning('Share store tidy failed: %s', type(exc).__name__)
     transaction.on_commit(tidy)

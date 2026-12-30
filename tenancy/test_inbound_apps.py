@@ -8,6 +8,7 @@ from unittest.mock import patch
 from workspaces.edition import EditionRefused
 
 from django.core.exceptions import ValidationError
+from django.db import OperationalError
 from django.test import Client, TestCase, override_settings
 from testing.edition_test_support import open_edition, security_records
 from django.urls import reverse
@@ -697,6 +698,12 @@ class InboundAppTests(TestCase):
             for callback in second_tidy:
                 callback()
             self.assertEqual(published_pages.stored_file(live), b'# Plan v4')
+            # The tidy runs after the commit, so a database error in it is logged and fails no request.
+            with patch.object(PublishedPage.objects, 'select_for_update', side_effect=OperationalError('db')), \
+                    self.assertLogs('tenancy.published_pages', level='WARNING') as logs:
+                for callback in second_tidy:
+                    callback()
+            self.assertEqual(logs.output, ['WARNING:tenancy.published_pages:Share store tidy failed: OperationalError'])
         # A shared page follows its package the same way: the host's new package is checked and compiled again.
         with patch('tenancy.company_control_guards.interactive_pages', return_value=True), \
                 patch('tenancy.published_pages.prepare', return_value=(kept, None)):
