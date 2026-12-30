@@ -389,7 +389,8 @@ function skillDrafts(actions: ChatTurn['actions']): string[] {
 function instructionProposals(actions: ChatTurn['actions']): string[] {
   const found: string[] = [];
   for (const action of actions || []) {
-    if (action.name !== 'bot.propose_instructions' || action.type === 'tool_call' || action.truncated) continue;
+    if ((action.name !== 'bot.propose_instructions' && action.name !== 'bot.propose_create')
+        || action.type === 'tool_call' || action.truncated) continue;
     try {
       const value = JSON.parse(action.text);
       if (value && value.state === 'pending' && uuid(value.id) && !found.includes(value.id)) found.push(value.id);

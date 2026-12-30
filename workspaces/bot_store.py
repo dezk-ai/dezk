@@ -43,6 +43,11 @@ INSTRUCTIONS_LIMIT = 8192  # bytes of UTF-8
 # this long for its owner, and its reason is short.
 PROPOSAL_SECONDS = 7 * 24 * 3600
 REASON_LIMIT = 500
+# A control-character prefix impossible in owner-authored instructions
+# (rejected by _instructions) lets create proposals share
+# bot_instruction_proposals with zero schema migration.
+CREATE_PREFIX = '\x1f'
+MAX_PENDING_CREATE_PROPOSALS = 16
 TOOLS_LIMIT = 64
 DEFAULT_NAME = 'Assistant'
 
@@ -80,6 +85,30 @@ def _instructions(value):
     if any(ord(c) < 32 and c not in '\n\t' for c in value) or '\x7f' in value:
         raise ProviderDenied('Agent instructions contain control characters.')
     return value
+
+
+def _parse_create_payload(raw):
+    if not isinstance(raw, str) or not raw.startswith(CREATE_PREFIX):
+        return None
+    value = json.loads(raw[1:])
+    if not isinstance(value, dict) or set(value) != {'name', 'instructions', 'icon'}:
+        raise ProviderDenied('Invalid agent proposal payload.')
+    return {'name': value['name'], 'instructions': value['instructions'], 'icon': value['icon']}
+
+
+def _dedup_name(name, taken):
+    if name.casefold() not in taken:
+        return name
+    number = next(n for n in range(2, len(taken) + 3)
+                  if f'{name[:NAME_LIMIT - 1 - len(str(n))]} {n}'.casefold() not in taken)
+    return f'{name[:NAME_LIMIT - 1 - len(str(number))]} {number}'
+
+
+def _reason(value):
+    if (not isinstance(value, str) or len(value) > REASON_LIMIT
+            or any(ord(c) < 32 and c not in '\n\t' for c in value)):
+        raise ProviderDenied('Invalid proposal reason.')
+    return value.strip()
 
 
 def _tools(value):
@@ -465,6 +494,17 @@ class BotStore:
                                     (owner['tenant'], owner['subject'], owner['subject'], owner['tenant'])).fetchall()
         return {r['name'].strip().casefold() for r in rows if not r['shared'] and r['id'] != other_than}
 
+    def _insert_new(self, owner, *, name, instructions, tools, model, icon, now):
+        """Insert a new non-deleted agent row inside the caller's transaction."""
+        identifier, version = str(uuid4()), str(uuid4())
+        name = _dedup_name(name, self._own_names(owner))
+        self.records.execute(BotOperation.CREATE_INSERT,
+            (version, identifier, name, instructions, json.dumps(tools) if tools is not None else None, model, now,
+             False))
+        self.records.execute(BotOperation.CREATE_INSERT_2,
+            (identifier, owner['tenant'], owner['subject'], owner['workspace'], version, now, icon))
+        return {'id': identifier, 'bot_version': version, 'name': name, 'icon': icon}
+
     @stored()
     def create(self, owner, *, name, instructions='', tools=None, model=None, icon=None, now=None):
         """A new agent. A name that another of the owner's agents has gets the first free number,
@@ -472,19 +512,9 @@ class BotStore:
         owner = _owner(owner)
         now = time.time() if now is None else now
         name, instructions, tools, icon = _name(name), _instructions(instructions), _tools(tools), _icon(icon)
-        identifier, version = str(uuid4()), str(uuid4())
         with self.records.transaction():
-            taken = self._own_names(owner)
-            if name.casefold() in taken:
-                number = next(n for n in range(2, len(taken) + 3)
-                              if f'{name[:NAME_LIMIT - 1 - len(str(n))]} {n}'.casefold() not in taken)
-                name = f'{name[:NAME_LIMIT - 1 - len(str(number))]} {number}'
-            self.records.execute(BotOperation.CREATE_INSERT,
-                            (version, identifier, name, instructions, json.dumps(tools) if tools is not None else None, model, now,
-                             False))
-            self.records.execute(BotOperation.CREATE_INSERT_2,
-                            (identifier, owner['tenant'], owner['subject'], owner['workspace'], version, now, icon))
-        return {'id': identifier, 'bot_version': version, 'name': name, 'icon': icon}
+            return self._insert_new(owner, name=name, instructions=instructions, tools=tools, model=model,
+                                    icon=icon, now=now)
 
     @stored()
     def update(self, owner, bot, *, name=None, instructions=None, tools=..., model=..., icon=..., catalog_skills=...,
@@ -543,16 +573,47 @@ class BotStore:
             raise ProviderDenied('Agent instructions are empty.')
         if instructions == current:
             raise ProviderDenied('Agent instructions are unchanged.')
-        if (not isinstance(reason, str) or len(reason) > REASON_LIMIT
-                or any(ord(c) < 32 and c not in '\n\t' for c in reason)):
-            raise ProviderDenied('Invalid proposal reason.')
+        reason = _reason(reason)
         owner = _owner(owner)
         identifier = str(uuid4())
         with self.records.transaction():
-            self.records.execute(BotOperation.PROPOSE_INSTRUCTIONS_UPDATE, (now, row['id']))
+            self.records.execute(BotOperation.PROPOSE_INSTRUCTIONS_UPDATE, (now, row['id'], CREATE_PREFIX))
             self.records.execute(BotOperation.PROPOSE_INSTRUCTIONS_INSERT,
                 (identifier, row['id'], owner['tenant'], owner['subject'], row['current_version'],
-                 instructions, reason.strip(), _uuid(conversation, 'conversation'), now))
+                 instructions, reason, _uuid(conversation, 'conversation'), now))
+        return {'id': identifier, 'state': 'pending'}
+
+    @stored()
+    def propose_create(self, owner, bot, base_version, *, name, instructions='', icon=None, reason='',
+                       conversation, now=None):
+        """A bot's proposal to create a new agent for its owner; nothing changes until approved.
+
+        Reuses ``bot_instruction_proposals`` with ``CREATE_PREFIX`` so no schema
+        migration is required. Multiple create proposals may stay pending at once
+        so a multi-agent import can present one card per agent.
+        """
+        now = time.time() if now is None else now
+        row = self._not_assistant(self._bot(owner, bot))
+        if row['suspended'] is not None:
+            raise ProviderDenied('Agent not found.')
+        if _uuid(base_version, 'version') != row['current_version']:
+            raise ProviderDenied('Agent instructions changed since this turn began.')
+        name, instructions, icon, reason = _name(name), _instructions(instructions), _icon(icon), _reason(reason)
+        conversation = _uuid(conversation, 'conversation')
+        owner = _owner(owner)
+        payload = CREATE_PREFIX + json.dumps(
+            {'name': name, 'instructions': instructions, 'icon': icon},
+            sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+        identifier = str(uuid4())
+        with self.records.transaction():
+            waiting = self.records.execute(
+                BotOperation.PROPOSE_CREATE_COUNT_SELECT,
+                (owner['tenant'], owner['subject'], CREATE_PREFIX, now - PROPOSAL_SECONDS)).fetchone()['count']
+            if waiting >= MAX_PENDING_CREATE_PROPOSALS:
+                raise ProviderDenied('Too many pending agent proposals.')
+            self.records.execute(BotOperation.PROPOSE_INSTRUCTIONS_INSERT,
+                (identifier, row['id'], owner['tenant'], owner['subject'], row['current_version'],
+                 payload, reason, conversation, now))
         return {'id': identifier, 'state': 'pending'}
 
     def _proposal(self, owner, proposal, now):
@@ -568,23 +629,34 @@ class BotStore:
 
     @stored(readonly=True)
     def instruction_proposal(self, owner, proposal, now=None):
-        """The owner's view of one proposal: the current and proposed text."""
+        """The owner's view of one proposal: instruction edit or new-agent creation."""
         now = time.time() if now is None else now
         row, state = self._proposal(owner, proposal, now)
+        create = _parse_create_payload(row['instructions'])
+        base = self.version(row['base_version'])
+        if create is not None:
+            created_bot = created_name = None
+            if row['applied_version']:
+                created = self.version(row['applied_version'])
+                created_bot, created_name = created['bot'], created['name']
+            return {'id': row['id'], 'kind': 'create', 'bot': row['bot'], 'name': base['name'],
+                    'proposed_name': create['name'], 'icon': create['icon'],
+                    'state': state, 'current': '', 'proposed': create['instructions'],
+                    'reason': row['reason'], 'applied_version': row['applied_version'],
+                    'created_bot': created_bot, 'created_name': created_name}
         bot = self.records.execute(BotOperation.INSTRUCTION_PROPOSAL_SELECT, (row['bot'],)).fetchone()
         if state == 'pending' and (bot is None or bot['deleted'] is not None
                                    or bot['current_version'] != row['base_version']):
             state = 'stale'
-        base = self.version(row['base_version'])
         return {'id': row['id'], 'bot': row['bot'], 'name': base['name'], 'state': state,
                 'current': base['instructions'], 'proposed': row['instructions'], 'reason': row['reason'],
                 'applied_version': row['applied_version']}
 
     @stored()
     def decide_instruction_proposal(self, owner, proposal, approve, now=None):
-        """Apply a pending proposal as a new version, or decline it.
+        """Apply a pending proposal (instruction edit or new agent), or decline it.
 
-        The bot must still be on the version the proposal was made against, so an
+        Instruction edits require the bot to still sit on ``base_version`` so an
         approval never overwrites an edit the owner made in between.
         """
         now = time.time() if now is None else now
@@ -593,6 +665,19 @@ class BotStore:
         row, state = self._proposal(owner, proposal, now)
         if state != 'pending':
             raise ProviderDenied('This proposal is no longer waiting.')
+        create = _parse_create_payload(row['instructions'])
+        if create is not None:
+            owner = _owner(owner)
+            applied = None
+            with self.records.transaction():
+                if approve:
+                    created = self._insert_new(
+                        owner, name=_name(create['name']), instructions=_instructions(create['instructions']),
+                        tools=None, model=None, icon=_icon(create['icon']), now=now)
+                    applied = created['bot_version']
+                self.records.execute(BotOperation.DECIDE_INSTRUCTION_PROPOSAL_UPDATE,
+                    ('approved' if approve else 'declined', now, applied, row['id']))
+            return self.instruction_proposal(owner, proposal, now=now)
         bot = self._bot(owner, row['bot'])
         if approve and bot['current_version'] != row['base_version']:
             raise ProviderDenied('The agent changed since this proposal; ask the agent again.')
@@ -627,7 +712,10 @@ class BotStore:
     def _outcomes(self, key):
         outcomes = {}
         for row in self.records.execute(BotOperation.PROPOSAL_OUTCOMES_SELECT, key):
-            outcomes.setdefault(row['announced_message'], []).append(row['state'])
+            state = row['state']
+            if isinstance(row['instructions'], str) and row['instructions'].startswith(CREATE_PREFIX):
+                state = f'create-{state}'
+            outcomes.setdefault(row['announced_message'], []).append(state)
         return outcomes
 
     @stored(readonly=True)

@@ -71,7 +71,10 @@ class BotOperation(Enum):
     JOB_SPEND_UPDATE = 'UPDATE bots SET job_spend_micros=%s WHERE id=%s'
     PROPOSE_INSTRUCTIONS_UPDATE = (
         "UPDATE bot_instruction_proposals SET state='superseded', decided=%s\n                WHERE bot=%s "
-        "AND state='pending' ")
+        "AND state='pending' AND LEFT(instructions, 1) != %s ")
+    PROPOSE_CREATE_COUNT_SELECT = (
+        "SELECT COUNT(*) AS count FROM bot_instruction_proposals\n                WHERE tenant=%s AND "
+        "subject=%s AND state='pending' AND LEFT(instructions, 1) = %s AND created > %s")
     PROPOSE_INSTRUCTIONS_INSERT = (
         'INSERT INTO bot_instruction_proposals (id, bot, tenant, subject, base_version,\n                '
         "instructions, reason, conversation, state, created) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s)")
@@ -85,7 +88,7 @@ class BotOperation(Enum):
         '               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)')
     DECIDE_INSTRUCTION_PROPOSAL_SELECT = 'SELECT current_version FROM bots WHERE id=%s'
     PROPOSAL_OUTCOMES_SELECT = (
-        'SELECT announced_message, state FROM bot_instruction_proposals\n                WHERE tenant=%s AND '
+        'SELECT announced_message, state, instructions FROM bot_instruction_proposals\n                WHERE tenant=%s AND '
         'subject=%s AND conversation=%s AND announced_message IS NOT NULL\n                ORDER BY decided, '
         'id')
     PROPOSAL_OUTCOMES_UPDATE = (

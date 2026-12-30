@@ -388,8 +388,9 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
     def test_bot_instruction_proposals_are_offered_only_when_enabled(self):
         """ADR 0052 amendment 2026-10-08."""
         self.assertEqual(set(self.assemble(host_bot_instruction_tools=False).broker.host_tools), {'message_agent'})
-        tool = self.assemble(host_bot_instruction_tools=True).broker.host_tools['bot.propose_instructions']
-        self.assertEqual((tool['action_class'], tool['execution']), ('automation', 'guest-called'))
+        tools = self.assemble(host_bot_instruction_tools=True).broker.host_tools
+        for key in ('bot.propose_instructions', 'bot.propose_create'):
+            self.assertEqual((tools[key]['action_class'], tools[key]['execution']), ('automation', 'guest-called'))
         for invalid in ('yes', 1, {}):
             with self.subTest(invalid=invalid), self.assertRaises(ProviderDenied):
                 self.assemble(host_bot_instruction_tools=invalid)

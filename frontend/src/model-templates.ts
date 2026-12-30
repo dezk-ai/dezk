@@ -93,7 +93,12 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     models: []},
   {id: 'xai', label: 'xAI (Grok)', kind: 'openai', url: 'https://api.x.ai/v1',
     help: 'xAI API platform. Use an xAI API key and model ID.',
-    models: []},
+    models: [
+      {id: 'grok-4.7', label: 'Grok 4.7', context: 256_000, output: 32_768},
+      {id: 'grok-4.6', label: 'Grok 4.6', context: 256_000, output: 32_768},
+      {id: 'grok-4.3', label: 'Grok 4.3', context: 1_000_000},
+      {id: 'grok-code-fast-1', label: 'Grok Code Fast 1', context: 256_000},
+    ]},
   {id: 'mistral', label: 'Mistral', kind: 'openai', url: 'https://api.mistral.ai/v1',
     help: 'Mistral AI platform. Use a Mistral API key and model ID.',
     models: []},

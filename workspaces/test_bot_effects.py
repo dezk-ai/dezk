@@ -2401,6 +2401,12 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         proposed = self.model.content(grant, 'bot.propose_instructions', mode='replace',
                                       text='Answer in one short paragraph.', reason='The user asked.')
         self.assertEqual(proposed['state'], 'pending')
+        create = self.model.content(grant, 'bot.propose_create', name='Analyst',
+                                    instructions='Summarize filings.', icon='chart', reason='Imported.')
+        self.assertEqual(create['state'], 'pending')
+        seen_create = self.user('bot_proposal', proposal=create['id'])
+        self.assertEqual((seen_create['kind'], seen_create['proposed_name'], seen_create['icon']),
+                         ('create', 'Analyst', 'chart'))
         seen = self.user('bot_proposal', proposal=proposed['id'])
         self.assertEqual((seen['state'], seen['proposed']), ('pending', 'Answer in one short paragraph.'))
         bot = seen['bot']
@@ -2411,6 +2417,10 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         after = [row for row in self.user('bots') if row['id'] == bot][0]
         self.assertEqual((after['instructions'], after['bot_version']),
                          ('Answer in one short paragraph.', decided['applied_version']))
+        decided_create = self.user('bot_proposal_decide', proposal=create['id'], decision='approve')
+        self.assertEqual(decided_create['state'], 'approved')
+        self.assertTrue(any(row['id'] == decided_create['created_bot'] and row['name'] == 'Analyst'
+                            for row in self.user('bots')))
         again = self.model.content(grant, 'bot.propose_instructions', mode='append', text='Other.', reason='x')
         self.assertEqual(again, {'refused': 'changed'})
 
@@ -2425,6 +2435,12 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         expected = PROPOSAL_OUTCOME_NOTES['declined'] + '\n\nFirst question'
         self.assertEqual(self.model.context(grant)['messages'][-1], {'role': 'user', 'content': expected})
         self.assertEqual(self.model.context(grant)['messages'][-1]['content'], expected)
+        created = self.model.content(grant, 'bot.propose_create', name='Scout',
+                                     instructions='Watch feeds.', icon='globe', reason='Imported.')
+        self.user('bot_proposal_decide', proposal=created['id'], decision='decline')
+        expected_create = (PROPOSAL_OUTCOME_NOTES['declined'] + '\n'
+                           + PROPOSAL_OUTCOME_NOTES['create-declined'] + '\n\nFirst question')
+        self.assertEqual(self.model.context(grant)['messages'][-1], {'role': 'user', 'content': expected_create})
 
     def test_calendar_proposal_is_bound_to_the_grant_and_visible_to_its_owner(self):
         from datetime import datetime

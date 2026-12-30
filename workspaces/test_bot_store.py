@@ -355,6 +355,21 @@ class BotStoreTests(BotDatabaseFixture, SimpleTestCase):
         self.assertIs(current['catalog_skills'], True)  # Kept by the new version
         with self.assertRaisesRegex(ProviderDenied, 'no longer waiting'):
             self.store.decide_instruction_proposal(self.owner, proposal['id'], False)
+        # Create proposals share the table via CREATE_PREFIX, survive instruction edits, and create on approve.
+        c1 = self.store.propose_create(self.owner, bot['id'], current['bot_version'], name='Clerk',
+                                       instructions='Track news.', icon='chart', reason='Import 1.',
+                                       conversation=str(uuid4()))
+        c2 = self.store.propose_create(self.owner, bot['id'], current['bot_version'], name='Digest',
+                                       instructions='Daily summary.', icon=None, reason='Import 2.',
+                                       conversation=str(uuid4()))
+        self.assertEqual(self.store.instruction_proposal(self.owner, c1['id'])['state'], 'pending')
+        self.assertEqual(self.store.instruction_proposal(self.owner, c2['id'])['state'], 'pending')
+        c1_decided = self.store.decide_instruction_proposal(self.owner, c1['id'], True)
+        self.assertEqual((c1_decided['kind'], c1_decided['state'], c1_decided['created_name'], c1_decided['icon']),
+                         ('create', 'approved', 'Clerk 2', 'chart'))
+        created_bot = self.store.current(self.owner, c1_decided['created_bot'])
+        self.assertEqual((created_bot['name'], created_bot['instructions']), ('Clerk 2', 'Track news.'))
+        self.assertEqual(self.store.decide_instruction_proposal(self.owner, c2['id'], False)['state'], 'declined')
 
     def test_a_declined_superseded_or_stale_proposal_changes_nothing(self):
         bot = self.store.create(self.owner, name='Clerk', instructions='Be thorough.')
@@ -369,6 +384,14 @@ class BotStoreTests(BotDatabaseFixture, SimpleTestCase):
         with self.assertRaisesRegex(ProviderDenied, 'changed since this proposal'):
             self.store.decide_instruction_proposal(self.owner, third['id'], True)
         self.assertEqual(self.store.current(self.owner, bot['id'])['instructions'], 'Edited by hand.')
+        # Instruction edits on the proposing bot neither supersede nor stale pending create proposals.
+        create_p = self.store.propose_create(self.owner, bot['id'], self.store.current(self.owner, bot['id'])['bot_version'],
+                                             name='Sidekick', instructions='Help.', icon='inbox', reason='Import.',
+                                             conversation=str(uuid4()))
+        self.propose(bot, 'Fourth idea.')
+        self.assertEqual(self.store.instruction_proposal(self.owner, create_p['id'])['state'], 'pending')
+        self.store.update(self.owner, bot['id'], instructions='Edited again.')
+        self.assertEqual(self.store.instruction_proposal(self.owner, create_p['id'])['state'], 'pending')
 
     def test_only_the_bots_creator_receives_or_decides_proposals(self):
         bot = self.store.create(self.other, name='Shared', instructions='Theirs.')
@@ -382,6 +405,13 @@ class BotStoreTests(BotDatabaseFixture, SimpleTestCase):
             self.store.instruction_proposal(self.other, proposal['id'])
         with self.assertRaisesRegex(ProviderDenied, 'Proposal not found'):
             self.store.decide_instruction_proposal(self.other, proposal['id'], True)
+        with self.assertRaisesRegex(ProviderDenied, 'Agent not found'):
+            self.store.propose_create(self.owner, bot['id'], version, name='Hijack', instructions='x',
+                                      reason='x', conversation=str(uuid4()))
+        own_create = self.store.propose_create(self.owner, own['id'], self.store.current(self.owner, own['id'])['bot_version'],
+                                               name='Private', instructions='x', reason='x', conversation=str(uuid4()))
+        with self.assertRaisesRegex(ProviderDenied, 'Proposal not found'):
+            self.store.decide_instruction_proposal(self.other, own_create['id'], True)
 
     def test_an_appended_rule_follows_the_current_instructions(self):
         """Iteration 669: the bot copied platform guidance into a replacement."""
@@ -442,6 +472,13 @@ class BotStoreTests(BotDatabaseFixture, SimpleTestCase):
                                                                                     announce=True))
         with self.assertRaisesRegex(ProviderDenied, 'tenant of its operation'):
             nested(self.store, self.owner, lambda owner: self.store.create(owner, name='Nested'))
+        create_p = self.store.propose_create(
+            self.owner, bot['id'], self.store.current(self.owner, bot['id'])['bot_version'],
+            name='Created', instructions='Hello.', reason='r', conversation=conversation)
+        self.store.decide_instruction_proposal(self.owner, create_p['id'], True)
+        third = str(uuid4())
+        self.assertEqual(self.store.proposal_outcomes(self.owner, conversation, third, announce=True)[third],
+                         ['create-approved'])
 
     def test_a_proposal_must_change_the_text_within_its_bounds(self):
         bot = self.store.create(self.owner, name='Clerk', instructions='Same.')
@@ -454,6 +491,22 @@ class BotStoreTests(BotDatabaseFixture, SimpleTestCase):
             self.store.propose_instructions(self.owner, bot['id'], str(uuid4()), 'New.', 'r', str(uuid4()))
         with self.assertRaisesRegex(ProviderDenied, 'reason'):
             self.store.propose_instructions(self.owner, bot['id'], version, 'New.', 'r' * 600, str(uuid4()))
+        with self.assertRaisesRegex(ProviderDenied, 'control characters'):
+            self.store.propose_create(self.owner, bot['id'], version, name='Bad', instructions='\x1f{"name":"x"}',
+                                      reason='r', conversation=str(uuid4()))
+        # Expired create proposals do not lock the owner out of the 16-pending cap,
+        # and a create proposal can still be declined after its proposing bot is deleted.
+        from .bot_store import MAX_PENDING_CREATE_PROPOSALS, PROPOSAL_SECONDS
+        old_time = 1000.0
+        for idx in range(MAX_PENDING_CREATE_PROPOSALS):
+            self.store.propose_create(self.owner, bot['id'], version, name=f'Old {idx}',
+                                      instructions='Old.', reason='r', conversation=str(uuid4()), now=old_time)
+        fresh = self.store.propose_create(self.owner, bot['id'], version, name='Fresh',
+                                          instructions='Fresh.', reason='r', conversation=str(uuid4()),
+                                          now=old_time + PROPOSAL_SECONDS + 10)
+        self.store.delete(self.owner, bot['id'])
+        self.assertEqual(self.store.decide_instruction_proposal(
+            self.owner, fresh['id'], False, now=old_time + PROPOSAL_SECONDS + 11)['state'], 'declined')
 
     def test_migration_inventory_includes_invokable_shared_bots_without_content(self):
         own = self.store.create(self.owner, name='Owned', instructions='private instructions')

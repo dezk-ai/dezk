@@ -57,9 +57,11 @@ export function mountChatPanels(ctx: ChatContext) {
       proposal: (id: string) => ctx.transport.request<Proposal>('bot_proposal', {proposal: id}),
       decideProposal: async (id: string, decision: 'approve' | 'decline') => {
         const result = await ctx.transport.request<Proposal>('bot_proposal_decide', {proposal: id, decision});
-        void ctx.ops.refreshBots();
+        if (decision === 'approve') await ctx.ops.refreshBots();
+        else void ctx.ops.refreshBots();
         return result;
       },
+      openBot: (id: string) => { void ctx.ops.selectBot(id); },
       // ADR 0202 /learn: the member's own inactive drafts; Save writes through the Files edge.
       skillDraft: (owner: string, id: string) =>
         ctx.transport.request<SkillDraft>('learn_draft', {conversation: owner, draft: id}),

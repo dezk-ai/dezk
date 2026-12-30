@@ -333,7 +333,7 @@ CHILD_BLOCKED_HOST_TOOLS = DELEGATE_BLOCKED_TOOLS | frozenset({
     # ADR 0313: unattended routine problem reporting belongs to the main scheduled turn only.
     "routine.report_problem",
     # They change the bot's persistent configuration, as memory does.
-    "bot.propose_instructions", "personal_skills.draft",
+    "bot.propose_instructions", "bot.propose_create", "personal_skills.draft",
 }) | getattr(_overlay, "CHILD_BLOCKED_HOST_TOOLS", frozenset())
 CHILD_BLOCKED_HOST_PREFIXES = ("schedule.", "room.")
 

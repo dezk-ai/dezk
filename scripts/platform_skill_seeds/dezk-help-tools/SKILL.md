@@ -3,7 +3,7 @@ name: dezk-help-tools
 description: "Agent tools in Dezk: what each tool does, which tools run and which ask for approval, Approve and Deny, saved approvals, connecting accounts and tool servers (MCP), and the Steps of a reply. Use for any question about what an agent can use or do."
 license: MIT
 metadata:
-  version: "1.32.6"
+  version: "1.32.7"
   author: Dezk
   dezk:
     edition: open
@@ -39,7 +39,7 @@ A built-in assistant has no computer, browser, terminal or web access.
 ## What runs and what asks
 
 Work on the agent's computer runs without asking.
-To share a page or an app, the agent asks you first.
+To share a page or an app, or to create a new agent, the agent asks you first.
 A file or page shared with company members shows each new version at once, without asking.
 A public link shows a new version only after you publish it in Shared.
 To pause updates, open Manage in Shared and clear Keep up to date.
