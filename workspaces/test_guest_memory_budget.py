@@ -167,7 +167,7 @@ class ProviderBudgetTests(SimpleTestCase):
         self.assertEqual(self.backend().guest_memory_budget_mib, 28 * 1024)
         self.assertEqual(self.backend(13).guest_memory_budget_mib, 42 * 1024)
         self.assertEqual(desktop_host_memory_reserve(self.root), 13)
-        # #1952: a density that measures cgroup use can override budget_mib (no /1.125 double count).
+        # A density that measures cgroup use can override budget_mib (no /1.125 double count).
         measured = SimpleNamespace(
             charge_mib=lambda state: SMALL // 2,
             boot_charge_mib=lambda state: MEMBER_SIZES['small']['host_mib'],

@@ -2314,7 +2314,7 @@ class CapacityWaitTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.assertEqual(failure, {'code': 'computer-recovery-required', 'stage': 'host'})
             self.assertIn('Manage computer', public(failure)['message'])
             self.assertNotIn('workspace', public(failure)['message'].lower())
-        # #1952: interactive turn hitting StartupCapacityUnavailable at Green asks make_room to evict
+        # Interactive turn hitting StartupCapacityUnavailable at Green asks make_room to evict
         # background-idle first, then longest-idle >= 60 s on the same host; Red, background turns, and
         # held candidate locks do not evict.
         from scripts.chat_host import STOP_AFTER, GREEN, RED
