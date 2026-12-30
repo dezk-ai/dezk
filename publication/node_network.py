@@ -10,7 +10,7 @@ from tenancy.models import Membership, Organization
 from workspaces.service_rpc import canonical
 from workspaces.hostname_policy import MAX_TIMESTAMP, HostnamePolicyError
 from workspaces.hostname_egress_generation_policy import compile_hostname_policy
-from workspaces.network_platform_ranges import platform_address_rules, platform_ranges
+from workspaces.network_platform_ranges import platform_address_rules, platform_hostname_rules, platform_ranges
 from workspaces.node_authority import MAX_SESSIONS, SubjectAuthority
 from workspaces.errors import ProviderDenied
 from .desktop import source_is_current
@@ -185,11 +185,15 @@ class NodeNetworkPublisher:
             'grant_inputs': grant_inputs,
         }
 
-    def _compile_policy(self, key, source_document, member, at, platform_denials, retained, fresh_compilations, bounds):
+    def _compile_policy(self, key, source_document, member, at, platform_rules, retained, fresh_compilations, bounds):
+        platform_denials, mandatory_mediation, platform_address_denials, mandatory_address_mediation = platform_rules
         source = generation_policy_source(
             source_document, member, evaluated_at=at,
             expires_at=MAX_TIMESTAMP, platform_revision=1,
-            platform_address_denials=platform_denials)
+            platform_denials=platform_denials,
+            mandatory_mediation=mandatory_mediation,
+            platform_address_denials=platform_address_denials,
+            mandatory_address_mediation=mandatory_address_mediation)
         semantic = {name: value for name, value in source.items() if name not in ('evaluated_at', 'expires_at')}
         prior = self.compiled.get(key)
         if prior is not None and prior[0] == semantic and at < prior[1]['expires_at']:
@@ -256,9 +260,14 @@ class NodeNetworkPublisher:
     def _compile_subject_authorities(self, inputs, now, at):
         policies, retained, fresh_compilations, bounds = [], {}, {}, []
         try:
-            platform_denials = platform_address_rules(platform_ranges(settings.NETWORK_PLATFORM_RANGES))
+            platform_rules = (
+                platform_hostname_rules(settings.PLATFORM_DENIALS),
+                platform_hostname_rules(settings.MANDATORY_MEDIATION),
+                platform_address_rules(platform_ranges(settings.NETWORK_PLATFORM_RANGES)),
+                platform_address_rules(settings.MANDATORY_ADDRESS_MEDIATION),
+            )
         except HostnamePolicyError as exc:
-            raise ProviderDenied('Platform address range configuration is invalid.') from exc
+            raise ProviderDenied('Platform network policy configuration is invalid.') from exc
         # docs/editions.md: the operations of an extension's capabilities (the named part ``node_role_operations``).
         # The launch ceiling never gives them; the open edition has none.
         from workspaces.extensions import provided
@@ -268,10 +277,10 @@ class NodeNetworkPublisher:
         for subject in sorted(inputs['subjects']):
             member = inputs['members'][subject]
             raw = self._compile_policy(
-                subject, document, member, at, platform_denials, retained, fresh_compilations, bounds
+                subject, document, member, at, platform_rules, retained, fresh_compilations, bounds
             ) if document is not None else None
             observed_raw = self._compile_policy(
-                (subject, 'observed'), observed, member, at, platform_denials, retained, fresh_compilations, bounds
+                (subject, 'observed'), observed, member, at, platform_rules, retained, fresh_compilations, bounds
             ) if document is not None and observed is not None else None
             operations, destinations, allowed_grants = self._subject_operations(
                 member, inputs['permissions_by_subject'], subject, inputs['has_profile'], extension, now, bounds)

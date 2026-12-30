@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import ipaddress
 
-from .hostname_policy import HostnamePolicyError
+from .hostname_policy import HostnamePolicyError, normalize_hostname
 
 
 INTRINSIC_PLATFORM_RANGES = ("169.254.0.0/16", "127.0.0.0/8", "::1/128", "fe80::/10")
@@ -72,6 +72,36 @@ def platform_address_rules(ranges):
                 "protocol": protocol,
                 "port_start": 1,
                 "port_end": 65535,
+                "starts_at": None,
+                "expires_at": None,
+            })
+    return rules
+
+
+def platform_hostname_rules(patterns=()):
+    """Return compiler hostname rules for every pattern on https/443 and http/80.
+
+    The rules are in the `platform_denials` / `mandatory_mediation` source shape
+    of `workspaces.hostname_policy.compile_policy`, with no validity window.
+    Raises `HostnamePolicyError` on an invalid pattern list, oversized list, or
+    invalid hostname pattern.
+    """
+    if isinstance(patterns, str) or not isinstance(patterns, (list, tuple)):
+        raise HostnamePolicyError("Invalid platform hostname pattern list.")
+    if len(patterns) > MAX_PLATFORM_RANGES:
+        raise HostnamePolicyError("Too many platform hostname patterns.")
+    rules = []
+    seen = set()
+    for value in patterns:
+        hostname = normalize_hostname(value)
+        if hostname in seen:
+            continue
+        seen.add(hostname)
+        for protocol, port in (("https", 443), ("http", 80)):
+            rules.append({
+                "hostname": hostname,
+                "protocol": protocol,
+                "ports": [port],
                 "starts_at": None,
                 "expires_at": None,
             })

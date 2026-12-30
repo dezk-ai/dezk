@@ -48,9 +48,15 @@ class NodeNetworkPublisherTests(_NodeNetworkPublisherFixture, TestCase):
     def test_published_policy_denies_platform_ranges_including_configured_ones(self):
         import json
         from django.test import override_settings
-        from workspaces.hostname_policy import decide_address
+        from workspaces.hostname_passthrough import unrestricted_passthrough
+        from workspaces.hostname_policy import decide, decide_address
         at = int(timezone.now().timestamp()) + 1
-        with override_settings(NETWORK_PLATFORM_RANGES=('10.9.0.0/16',)):
+        with override_settings(
+            NETWORK_PLATFORM_RANGES=('10.9.0.0/16',),
+            PLATFORM_DENIALS=('*.corp.example.com',),
+            MANDATORY_MEDIATION=('mail.example.com',),
+            MANDATORY_ADDRESS_MEDIATION=('192.0.2.0/24',),
+        ):
             policy = json.loads(self.publisher.publish().policies[0].hostname_policy)
         self.assertEqual({rule['cidr'] for rule in policy['address_platform_denials']},
                          {'169.254.0.0/16', '127.0.0.0/8', '::1/128', 'fe80::/10', '10.9.0.0/16'})
@@ -58,7 +64,20 @@ class NodeNetworkPublisherTests(_NodeNetworkPublisherFixture, TestCase):
             with self.subTest(address=address):
                 decision = decide_address(policy, address=address, protocol=protocol, port=80, at=at)
                 self.assertEqual((decision['decision'], decision['reason']), ('deny', 'platform-denied'))
+        for hostname, protocol, port, reason in (
+            ('a.corp.example.com', 'https', 443, 'platform-denied'),
+            ('a.corp.example.com', 'http', 80, 'platform-denied'),
+            ('mail.example.com', 'https', 443, 'mandatory-mediated'),
+        ):
+            with self.subTest(hostname=hostname, protocol=protocol, port=port):
+                decision = decide(policy, hostname=hostname, protocol=protocol, port=port, at=at)
+                self.assertEqual((decision['decision'], decision['reason']), ('deny', reason))
+        self.assertFalse(unrestricted_passthrough(policy))
+        decision = decide_address(policy, address='192.0.2.10', protocol='tcp', port=443, at=at)
+        self.assertEqual((decision['decision'], decision['reason']), ('deny', 'mandatory-mediated'))
         with self.assertRaises(ProviderDenied), override_settings(NETWORK_PLATFORM_RANGES=('10.9.1.1/16',)):
+            NodeNetworkPublisher(self.binding, lambda _: str(uuid4())).publish()
+        with self.assertRaises(ProviderDenied), override_settings(PLATFORM_DENIALS=('bad host',)):
             NodeNetworkPublisher(self.binding, lambda _: str(uuid4())).publish()
 
     def test_policy_change_recompiles_and_ineligible_subject_is_removed(self):
