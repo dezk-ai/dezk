@@ -187,11 +187,27 @@ test('the admin assistant offers starter prompts only for its areas, and a chip 
 test('the admin assistant offers announcement starters and titles an announcement proposal card', async ({page}) => {
   const data = bootstrap();
   data.shell = {...data.shell, company_tabs: ['overview', 'models'], model_selection_available: null} as unknown as typeof data.shell;
+  data.member!.appearance = {...data.member!.appearance, getting_started_due: true, getting_started_url: '/account/getting-started'} as typeof data.member.appearance;
+  let gettingStartedClaims = 0, gettingStartedCreated = 0;
+  await page.route('https://app.test/account/getting-started', route => {
+    gettingStartedClaims++;
+    return route.fulfill({json: {claimed: true}});
+  });
   await startAdminBot(page, {
     data,
     areas: ['announcements'],
     proposals: [{title: 'create_announcement', url: '/company/assistant/proposals/ann/', expires_at: '2026-10-23T18:03:26+00:00', state: 'pending'}],
+    extraChat: (action, body) => {
+      if (action === 'conversations' && !body.bot) return {json: [{conversation, bot}]};
+      if (action === 'bot_create' && body?.name === 'Getting Started') {
+        gettingStartedCreated++;
+        return {json: {id: '30000000-0000-4000-8000-000000000915', name: body.name, bot_version: '30000000-0000-4000-8000-000000000915'}};
+      }
+    },
   });
+  // An eligible admin with an existing conversation still claims and creates Getting Started.
+  await expect.poll(() => gettingStartedClaims).toBe(1);
+  await expect.poll(() => gettingStartedCreated).toBe(1);
   await page.locator('#admin-assistant-entry').click();
   await expect(page.locator('#admin-assistant-info')).toContainText('Ask about announcements.');
   // Without an active model, show the fallback card linking directly to Admin -> Models.

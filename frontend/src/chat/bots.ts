@@ -39,6 +39,7 @@ type BotsLocal = {
   gettingStartedPromise: Promise<void> | null;
   pendingFirstLoginGettingStarted: boolean;
   adminWaitExpired: boolean;
+  adminFirstLoginHandled: boolean;
   botRetry: ReturnType<typeof setTimeout> | undefined;
   botListInFlight: Map<string, {rev: number; promise: Promise<string | null>}>;
   botListFreshAt: Map<string, number>;
@@ -121,6 +122,7 @@ async function refreshConversations(ctx: ChatContext, local: BotsLocal): Promise
     }
   }
   showTitle(ctx);
+  if (state.botsLoaded && !deferGettingStarted(ctx, local)) void startGettingStarted(ctx, local);
 }
 
 function refreshBotConversations(ctx: ChatContext, local: BotsLocal, bot: string): Promise<string | null> {
@@ -139,7 +141,6 @@ function refreshBotConversations(ctx: ChatContext, local: BotsLocal, bot: string
     local.botListFreshAt.set(bot, Date.now());
     showTitle(ctx);
     renderRail(ctx, local);
-  maybeApplyDelayedFirstLogin(ctx, local);
     return latest;
   })().finally(() => {
     if (local.botListInFlight.get(bot) === entry) local.botListInFlight.delete(bot);
@@ -218,6 +219,16 @@ const firstLoginTarget = (bots: Bot[]): Bot | undefined =>
   bots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended)
   || bots.find(bot => isGettingStarted(bot) && !bot.suspended);
 
+const deferGettingStarted = (ctx: ChatContext, local: BotsLocal): boolean => {
+  const {page, state, storage} = ctx;
+  if (!page.adminAssistant || !page.assistantBots || local.adminWaitExpired) return false;
+  if (local.adminFirstLoginHandled || local.pendingFirstLoginGettingStarted) return true;
+  if (state.conversation) return false;
+  if (state.recent !== null && state.recent.length > 0) return false;
+  if (state.scope && uuid(storage.recall('bot'))) return false;
+  return true;
+};
+
 function maybeApplyDelayedFirstLogin(ctx: ChatContext, local: BotsLocal, allowFallback = false): void {
   const {page, state} = ctx;
   if (!local.pendingFirstLoginGettingStarted || state.machine.stopped || state.lastTurns.length !== 0
@@ -229,6 +240,7 @@ function maybeApplyDelayedFirstLogin(ctx: ChatContext, local: BotsLocal, allowFa
     ? state.knownBots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended)
     : firstLoginTarget(state.knownBots);
   if (!target) return;
+  if (target.kind === 'admin_assistant') local.adminFirstLoginHandled = true;
   const active = currentBotId(state.machine);
   const defaultId = state.knownBots.find(bot => bot.default)?.id;
   local.pendingFirstLoginGettingStarted = false;
@@ -241,7 +253,10 @@ async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | 
   if (state.recent === null || state.recent.length > 0) return undefined;
   if (state.scope && uuid(storage.recall('bot'))) return undefined;
   const admin = state.knownBots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended);
-  if (admin) return admin;
+  if (admin) {
+    local.adminFirstLoginHandled = true;
+    return admin;
+  }
   if (page.adminAssistant && page.assistantBots) {
     // Outbox publication may add admin_assistant shortly after the first bots read; wait briefly before falling back.
     const deadline = Date.now() + 3000;
@@ -251,7 +266,10 @@ async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | 
       try { await refreshBots(ctx, local); } catch { continue; }
       if (state.machine.stopped) return undefined;
       const published = state.knownBots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended);
-      if (published) return published;
+      if (published) {
+        local.adminFirstLoginHandled = true;
+        return published;
+      }
     }
     if (state.machine.stopped) return undefined;
     local.pendingFirstLoginGettingStarted = true;
@@ -347,9 +365,7 @@ async function refreshBots(ctx: ChatContext, local: BotsLocal): Promise<void> {
   }
   ctx.views.skillsView?.changed();
   void ctx.ops.applyTemplateSkills();
-  if (!(page.adminAssistant && page.assistantBots && !local.adminWaitExpired)) {
-    void startGettingStarted(ctx, local);
-  }
+  if (!deferGettingStarted(ctx, local)) void startGettingStarted(ctx, local);
 }
 
 // Open a conversation, asking again while the host is still publishing this
@@ -626,7 +642,7 @@ async function showBot(
       }
     }
     renderRail(ctx, local);
-  maybeApplyDelayedFirstLogin(ctx, local);
+    if (state.botsLoaded && !deferGettingStarted(ctx, local)) void startGettingStarted(ctx, local);
   } catch (exc) {
     if (!isEpochActive(state.machine, attempt)) return;
     if ((exc as ClientError).status === 404) {
@@ -660,6 +676,7 @@ export function createBotsController(ctx: ChatContext) {
     gettingStartedPromise: null,
     pendingFirstLoginGettingStarted: false,
     adminWaitExpired: false,
+    adminFirstLoginHandled: false,
     botRetry: undefined,
     botListInFlight: new Map(),
     botListFreshAt: new Map(),
