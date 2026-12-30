@@ -215,6 +215,17 @@ class BotModelChoiceTests(TestCase):
         with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retired):
             with self.assertRaises(ValidationError):
                 choose(self.person, self.bot, self.spark)
+        # Company default selection also rejects retired/retiring endpoints for new selection.
+        from .model_selection import select_model
+        from .models import ModelSelection
+        with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retiring):
+            with self.assertRaises(ValidationError):
+                select_model(self.admin, transport=ModelSelection.Transport.ENDPOINT,
+                             endpoint=self.spark.removeprefix('endpoint:'))
+        with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retired):
+            with self.assertRaises(ValidationError):
+                select_model(self.admin, transport=ModelSelection.Transport.ENDPOINT,
+                             endpoint=self.spark.removeprefix('endpoint:'))
 
 
     def test_the_number_of_bots_with_their_own_model_is_bounded(self):

@@ -225,7 +225,11 @@ def last_tests(records):
 
 
 def _default_endpoint_lifecycles(organization, records):
-    """Resolve closed lifecycle metadata for endpoints from cached Managed AI discovery."""
+    """Resolve closed lifecycle metadata for endpoints from cached Managed AI discovery.
+
+    In the open edition this lookup is best-effort from the 60s cache populated
+    when Admin > Models runs discovery; Enterprise registers an
+    ``around('model.lifecycle', ...)`` hook backed by the authoritative catalog."""
     from .managed_ai_connect import cached_lifecycles, is_managed_endpoint
     if not records:
         return {}
@@ -282,7 +286,8 @@ def selectable(record, *, ignore_security=False, policy=UNRESOLVED, digests=None
         return False, 'removed'
     if not record.enabled:
         return False, 'disabled'
-    if lifecycles is not None and (lifecycles.get(str(record.pk)) or {}).get('lifecycle') == 'retired':
+    resolved_lifecycles = endpoint_lifecycles(record.organization, [record]) if lifecycles is None else lifecycles
+    if (resolved_lifecycles.get(str(record.pk)) or {}).get('lifecycle') == 'retired':
         return False, 'retired'
     if not ignore_security:
         from .model_access import allowed

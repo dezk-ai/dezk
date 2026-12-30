@@ -143,6 +143,7 @@ def model_setup_snapshot(context):
                 agent_picks_by_key[model_key] = agent_picks_by_key.get(model_key, 0) + 1
             if job_key in endpoint_keys and job_key != model_key:
                 agent_picks_by_key[job_key] = agent_picks_by_key.get(job_key, 0) + 1
+    # AssistantRoutine always uses the company default model (assistant_routines.py:681).
     active_routine_count = AssistantRoutine.objects.filter(organization=organization, paused=False).count()
     for row in context['model_endpoints']:
         record = row['record']

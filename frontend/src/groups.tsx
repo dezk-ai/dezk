@@ -4,6 +4,7 @@ import {DeltaPanel, fetchPreview, type Preview} from './network_delta';
 // docs/editions.md (amendment of 2026-11-26): an extension adds settings to the group editor and lines to the Groups tab
 // (`groups.section`), and the text of the review and removal notes (`text`).
 import {Slot, slotText, useSlot} from './slots';
+import {formatRetiringDate} from './model-pill';
 import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
 
 type Person = {id: string; name: string; email: string};
@@ -193,14 +194,14 @@ function GroupEditor({group,data,csrf,creating=false,onCancel}: {group: Group; d
         {/* GUI sweep: a model this deployment does not serve is marked, and can only be removed. */}
         <div className="group-choices">{data.model_choices.filter(choice => allowed.has(choice.key) || (!choice.lifecycle || choice.lifecycle === 'active')).map(choice=>{
           const nonActive = choice.lifecycle === 'legacy' || choice.lifecycle === 'retiring' || choice.lifecycle === 'retired';
-          const tag = choice.lifecycle === 'retiring' ? (choice.retires_on ? `retiring ${choice.retires_on}` : 'retiring') : choice.lifecycle === 'legacy' ? 'legacy' : choice.lifecycle === 'retired' ? 'retired' : '';
+          const tag = choice.lifecycle === 'retiring' ? (choice.retires_on ? `retiring ${formatRetiringDate(choice.retires_on)}` : 'retiring') : choice.lifecycle === 'legacy' ? 'legacy' : choice.lifecycle === 'retired' ? 'retired' : '';
           const note = choice.unavailable || tag;
           const lockedOut = (!!choice.unavailable || nonActive) && !allowed.has(choice.key);
           return <label className={'check'+(note?' unavailable':'')} key={choice.key} title={note||undefined}><input type="checkbox" name="allowed_models" value={choice.key} disabled={inherit||lockedOut} checked={!inherit&&allowed.has(choice.key)} onChange={event=>{setAllowed(toggle(allowed,choice.key,event.target.checked));if(!event.target.checked&&defaultModel===choice.key)setDefaultModel('');}}/> {choice.label}{note&&<span className="muted small"> · {note.toLowerCase()}</span>}</label>;
         })}</div>
         <label htmlFor={`group-default-${id}`}>Default model</label><select id={`group-default-${id}`} name="default_model" value={defaultModel} onChange={event=>setDefaultModel(event.target.value)}><option value="">Inherit company default</option>{data.model_choices.filter(choice=>(inherit||allowed.has(choice.key))&&(choice.key===defaultModel||!choice.lifecycle||choice.lifecycle==='active')).map(choice=>{
           const nonActive = choice.lifecycle === 'legacy' || choice.lifecycle === 'retiring' || choice.lifecycle === 'retired';
-          const tag = choice.lifecycle === 'retiring' ? (choice.retires_on ? ` (retiring ${choice.retires_on})` : ' (retiring)') : choice.lifecycle === 'legacy' ? ' (legacy)' : choice.lifecycle === 'retired' ? ' (retired)' : '';
+          const tag = choice.lifecycle === 'retiring' ? (choice.retires_on ? ` (retiring ${formatRetiringDate(choice.retires_on)})` : ' (retiring)') : choice.lifecycle === 'legacy' ? ' (legacy)' : choice.lifecycle === 'retired' ? ' (retired)' : '';
           return <option key={choice.key} value={choice.key} disabled={(!!choice.unavailable||nonActive)&&choice.key!==defaultModel}>{choice.label}{tag}{choice.unavailable?' — not served here':''}</option>;
         })}</select>
       </fieldset>

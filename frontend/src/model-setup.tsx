@@ -630,7 +630,7 @@ function formatUsageSummary(endpoint: Endpoint): string[] {
   if (usage.company_default) items.push('Company default');
   if (usage.group_defaults.length) items.push(`Group default: ${usage.group_defaults.join(', ')}`);
   if (usage.agent_picks > 0) items.push(`${usage.agent_picks} ${usage.agent_picks === 1 ? 'agent pick' : 'agent picks'}`);
-  if (usage.routine_count > 0) items.push(`${usage.routine_count} ${usage.routine_count === 1 ? 'scheduled routine' : 'scheduled routines'}`);
+  if (usage.routine_count > 0) items.push(`${usage.routine_count} ${usage.routine_count === 1 ? 'scheduled assistant routine' : 'scheduled assistant routines'}`);
   return items;
 }
 function formatTunedValue(field: string, value: string | boolean | number): string {

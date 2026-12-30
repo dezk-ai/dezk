@@ -52,6 +52,7 @@ DEFAULT_VOICE = 'alloy'
 _CATALOG_CACHE_LOCK = threading.Lock()
 _CATALOG_CACHE = {}
 _CATALOG_CACHE_TTL_SECONDS = 60.0
+_CATALOG_NEGATIVE_TTL_SECONDS = 30.0
 _CATALOG_CACHE_MAX_ENTRIES = 128
 _DEFAULT_MODEL_DISPLAY_NAMES = {
     'anthropic/claude-sonnet-5.5': 'Claude Sonnet 5.5',
@@ -337,6 +338,19 @@ def _live_catalog_models(org, member=None, *, ttl_seconds=_CATALOG_CACHE_TTL_SEC
     if (member is None or not member.has_capability(C.MODELS)
             or not getattr(settings, 'MODEL_SELECTION_REGISTRY_SOCKET', '')):
         return []
+    def _cache_put(entries_tuple, ttl):
+        if ttl <= 0:
+            return
+        org_str = str(org.pk)
+        with _CATALOG_CACHE_LOCK:
+            for stale in [k for k, (exp, _) in _CATALOG_CACHE.items()
+                          if exp <= now or (k[0] == org_str and k[1] == origin)]:
+                _CATALOG_CACHE.pop(stale, None)
+            _CATALOG_CACHE[cache_key] = (now + ttl, entries_tuple)
+            while len(_CATALOG_CACHE) > _CATALOG_CACHE_MAX_ENTRIES:
+                oldest = min(_CATALOG_CACHE, key=lambda k: _CATALOG_CACHE[k][0])
+                _CATALOG_CACHE.pop(oldest, None)
+
     try:
         result = model_endpoints.discover_provider_models(
             member,
@@ -345,8 +359,10 @@ def _live_catalog_models(org, member=None, *, ttl_seconds=_CATALOG_CACHE_TTL_SEC
             model_key_id=str(named_key.pk),
         )
     except (ValidationError, ProviderDenied, OSError):
+        _cache_put((), min(ttl_seconds, _CATALOG_NEGATIVE_TTL_SECONDS))
         return []
     if result.get('outcome') != 'ok':
+        _cache_put((), min(ttl_seconds, _CATALOG_NEGATIVE_TTL_SECONDS))
         return []
     raw_models = result.get('models') or []
     entries = []
@@ -370,16 +386,7 @@ def _live_catalog_models(org, member=None, *, ttl_seconds=_CATALOG_CACHE_TTL_SEC
     for entry in entries:
         rep = entry['replacement']
         entry['replacement_label'] = label_by_id.get(rep, _default_model_display_name(rep)) if rep else ''
-    if ttl_seconds > 0 and entries:
-        org_str = str(org.pk)
-        with _CATALOG_CACHE_LOCK:
-            for stale in [k for k, (exp, _) in _CATALOG_CACHE.items()
-                          if exp <= now or (k[0] == org_str and k[1] == origin)]:
-                _CATALOG_CACHE.pop(stale, None)
-            _CATALOG_CACHE[cache_key] = (now + ttl_seconds, tuple(entries))
-            while len(_CATALOG_CACHE) > _CATALOG_CACHE_MAX_ENTRIES:
-                oldest = min(_CATALOG_CACHE, key=lambda k: _CATALOG_CACHE[k][0])
-                _CATALOG_CACHE.pop(oldest, None)
+    _cache_put(tuple(entries), ttl_seconds if entries else min(ttl_seconds, _CATALOG_NEGATIVE_TTL_SECONDS))
     return entries
 
 
