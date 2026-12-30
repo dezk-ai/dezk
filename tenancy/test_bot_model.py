@@ -204,7 +204,7 @@ class BotModelChoiceTests(TestCase):
             'lifecycle': 'retiring', 'retires_on': '2027-01-30',
             'replacement': self.qwen, 'replacement_label': 'Qwen'}}
         with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retiring):
-            with self.assertRaises(ValidationError):
+            with self.assertRaisesRegex(ValidationError, 'retiring on 2027-01-30'):
                 choose(self.person, self.bot, self.spark)
             snap = snapshot(self.person, self.bot)
             spark_choice = next(c for c in snap['choices'] if c['key'] == self.spark)
@@ -213,17 +213,17 @@ class BotModelChoiceTests(TestCase):
             'lifecycle': 'retired', 'retires_on': '2026-12-01',
             'replacement': self.qwen, 'replacement_label': 'Qwen'}}
         with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retired):
-            with self.assertRaises(ValidationError):
+            with self.assertRaisesRegex(ValidationError, 'retired'):
                 choose(self.person, self.bot, self.spark)
         # Company default selection also rejects retired/retiring endpoints for new selection.
         from .model_selection import select_model
         from .models import ModelSelection
         with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retiring):
-            with self.assertRaises(ValidationError):
+            with self.assertRaisesRegex(ValidationError, 'retiring on 2027-01-30'):
                 select_model(self.admin, transport=ModelSelection.Transport.ENDPOINT,
                              endpoint=self.spark.removeprefix('endpoint:'))
         with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retired):
-            with self.assertRaises(ValidationError):
+            with self.assertRaisesRegex(ValidationError, 'retired'):
                 select_model(self.admin, transport=ModelSelection.Transport.ENDPOINT,
                              endpoint=self.spark.removeprefix('endpoint:'))
 

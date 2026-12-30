@@ -89,6 +89,8 @@ def select_model(member, *, transport, local_model='', endpoint=None):
         from .model_endpoints import endpoint_lifecycles
         lc = (endpoint_lifecycles(organization, [chosen]).get(str(chosen.pk)) or {})
         state = lc.get('lifecycle', 'active')
+        if state == 'retired':
+            raise ValidationError(f'The endpoint {chosen.name} is retired and cannot be selected.')
         if state == 'retiring':
             date_note = f" on {lc['retires_on']}" if lc.get('retires_on') else ''
             raise ValidationError(f'The endpoint {chosen.name} is retiring{date_note} and cannot be selected as a new company default.')
