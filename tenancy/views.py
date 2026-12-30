@@ -429,7 +429,8 @@ def home_context(request):
     # The drawer opens on the tab the last action concerned; otherwise Overview.
     if settings_tab not in company_tabs:
         settings_tab = 'network' if network_notice and 'network' in company_tabs else 'overview'
-    model_selection = current_model_selection(member.organization) if company_tabs else None
+    org_model_selection = current_model_selection(member.organization) if member else None
+    model_selection = org_model_selection if company_tabs else None
     context = {
         'memberships': memberships(request), 'selected': member,
         'company_capabilities': permissions, 'workspace': workspace,
@@ -469,7 +470,7 @@ def home_context(request):
         **extended('connector_context', {}, {}, request),
         'can_select_model': can_select_model,
         'model_selection': model_selection,
-        'model_selection_available': selection_available(model_selection),
+        'model_selection_available': selection_available(org_model_selection),
         # ADR 0076: the tenant's registered endpoints, each with its last test;
         # the Test button posts to the registry.
         'model_endpoints': _model_endpoint_rows(member) if can_select_model else [],

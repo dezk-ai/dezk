@@ -1070,7 +1070,9 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
     markDeferredListenerReady('platform:managed-ai-setup');
     const managedAiDeferred=consumeDeferredEvent('platform:managed-ai-setup');
     if(managedAiDeferred.fired)followManagedAi(undefined,managedAiDeferred.detail);
-    const reloadModels=()=>void fetch('/api/bootstrap',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}})
+    const reloadModels=(event?:Event)=>{
+      if((event as CustomEvent<{source?:string}>|undefined)?.detail?.source==='model-setup')return;
+      void fetch('/api/bootstrap',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}})
       .then(response=>response.ok?response.json():null)
       .then(fresh=>{
         if(cancelled||!fresh?.snapshots)return;
@@ -1078,6 +1080,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
         dispatchPage({type:'REFRESHED',external:true});
       })
       .catch(()=>{});
+    };
     window.addEventListener('platform:models-changed',reloadModels);
     markDeferredListenerReady('platform:models-changed');
     if(consumeDeferredEvent('platform:models-changed').fired)reloadModels();
@@ -1127,6 +1130,7 @@ export function ModelsPage({models:initialModels,setup:initialSetup,saved,savedS
       const fresh=await (await fetch('/api/bootstrap',{credentials:'same-origin',headers:{Accept:'application/json'}})).json();
       const next:SetupSnapshot|undefined=fresh?.snapshots?.model_setup;
       applyBootstrapSnapshots(fresh);
+      window.dispatchEvent(new CustomEvent('platform:models-changed',{detail:{source:'model-setup'}}));
       if(isManagedAi)void loadSetup();
       const text=String((answer?answer.notice:fresh?.notices?.settings)||'');
       // Only the model form takes a draft: another form's answer (such as a refused key) keeps its own message.

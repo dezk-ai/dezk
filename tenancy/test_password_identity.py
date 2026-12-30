@@ -228,7 +228,7 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             self.assertEqual((confirmed.status_code, confirmed['Location']), (302, reverse('home')))
             self.assertEqual(self.client.session[AUTH_METHOD], 'password_totp')
             self.assertNotIn(SETUP, self.client.session)
-            # The first administrator of a new company goes on to the setup to-do list, once.
+            # The first administrator of a new company lands on home (Admin assistant) instead of Admin Overview.
             operator = User.objects.create_user(username='install-operator', is_staff=True)
             _, _, secret = provision(Organization.objects.create(name='New', slug='new'),
                                      email='first@new.example', operator=operator)
@@ -236,7 +236,7 @@ class PasswordIdentifierTests(_PasswordIdentifierFixture, TestCase):
             first.post(reverse('password-invitation'), {'invitation': secret, 'password': PASSWORD, 'confirm': PASSWORD})
             token = first.get(reverse('second-factor')).context['setup_token']
             enrolled = first.post(reverse('second-factor'), {'code': current_code(), 'setup': token})
-            self.assertEqual(enrolled['Location'], '/#drawer=settings&tab=overview')
+            self.assertEqual(enrolled['Location'], reverse('home'))
             self.assertNotIn(NEXT, first.session)
             creates.pop()
 

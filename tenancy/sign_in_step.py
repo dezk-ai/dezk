@@ -32,8 +32,6 @@ from .sign_in import (AUTH_AT, AUTH_SEEN, _now, address_throttled, client_addres
 METHOD = 'password_totp'
 # The page to return to after the code step: a local path that the sign-in page validated.
 NEXT = 'second_factor_next'
-# The first administrator of a company starts at the setup to-do list of the Admin Overview.
-SETUP_LIST = '#drawer=settings&tab=overview'
 # Opaque HMAC marker of the unconfirmed setup handle shown in this session; holds neither the seed nor the raw handle.
 SETUP = 'second_factor_setup'
 
@@ -235,8 +233,6 @@ def password_invitation(request):
                 login(request, enrollment.user, backend='django.contrib.auth.backends.ModelBackend')
                 set_method(request, 'password')
                 request.session['company_membership'] = str(enrollment.membership.pk)
-                if CohortInvitation.objects.filter(accepted_by=enrollment.user, owner_setup=True).exists():
-                    keep_next(request, reverse('home') + SETUP_LIST)
                 return redirect('second-factor')
     # same-origin: the form posts here, and the secret never leaves the origin.
     response = render(request, 'tenancy/password_invitation.html', {'invitation': secret, 'error': error},
