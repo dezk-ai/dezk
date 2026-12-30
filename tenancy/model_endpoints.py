@@ -228,7 +228,7 @@ def _default_endpoint_lifecycles(organization, records):
     """Resolve closed lifecycle metadata for endpoints from cached Managed AI discovery.
 
     In the open edition this lookup is best-effort from the 60s cache populated
-    when Admin > Models runs discovery; Enterprise registers an
+    when Admin > Models runs discovery; an extension registers an
     ``around('model.lifecycle', ...)`` hook backed by the authoritative catalog."""
     from .managed_ai_connect import cached_lifecycles, is_managed_endpoint
     if not records:
@@ -246,8 +246,8 @@ def _default_endpoint_lifecycles(organization, records):
 def endpoint_lifecycles(organization, records):
     """Closed lifecycle metadata per endpoint id: {pk_str: {lifecycle, retires_on, replacement, replacement_label}}.
 
-    Enterprise registers an ``around('model.lifecycle', ...)`` hook to supply
-    live Managed AI catalog lifecycle metadata without Community importing Enterprise."""
+    An extension registers an ``around('model.lifecycle', ...)`` hook to supply
+    live Managed AI catalog lifecycle metadata without the open edition importing it."""
     from workspaces.extensions import around
     records = list(records)
     if not records:
