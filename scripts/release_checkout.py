@@ -106,6 +106,10 @@ CATALOG_SKILLS = ('agent-todo', 'project-plan', 'dashboard', 'build-and-share-ap
 SEEDS = Path(__file__).resolve().parent / 'platform_skill_seeds'
 
 
+# The button that approves a waiting call: Allow once on a connector tool's card, Approve on an extension's write.
+ALLOW = re.compile(r'^(Allow once|Approve)$')
+
+
 class CheckFailed(RuntimeError):
     """One check found another result. The text names what it saw."""
 
@@ -373,7 +377,7 @@ class Checkout:
         approved = False
         while time.monotonic() < deadline:
             if (approve or deny) and not approved:
-                button = self.page.get_by_role('button', name='Approve' if approve else 'Deny', exact=True)
+                button = self.page.get_by_role('button', name=ALLOW if approve else 'Deny', exact=True)
                 if button.count():
                     button.first.click()
                     approved = True
