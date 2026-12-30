@@ -29,7 +29,7 @@ from workspaces.connector_endpoint_registry import MCPEndpoints, django_connecto
 from workspaces.mcp_tools import tool_fingerprint
 from workspaces.mcp_transport import discover
 from testing.mcp_server_test_support import local_pki
-from testing.mcp_server_test_support import SEARCH, TOKEN, FakeMCPServer
+from testing.mcp_server_test_support import READ_PAGE, SEARCH, TOKEN, FakeMCPServer
 from tenancy.connector_endpoints import connector_summaries, discover_connector, member_mcp_connectors, register_connector, registration_answer, remove_connector, set_connector_operations, team_connectors
 from tenancy.models import Connector, ConnectorEndpointTest, ConnectorGrant, PolicyTeamMembership
 from tenancy.test_connector_catalog import ConnectorCatalogFixture
@@ -225,6 +225,14 @@ class MCPConnectorTests(ConnectorCatalogFixture):
         self.assertEqual((moved.operations, moved.suspended, summary['suspended']), ([], ['search'], ['search']))
         self.assertEqual(moved.tools[0]['fingerprint'], prior_record['fingerprint'])
         self.assertEqual(endpoints.offered(tenant, member, 'docs'), [])
+        # Turning every tool off is kept on re-discovery; only genuinely new tools turn on.
+        moved = set_connector_operations(self.admin, moved, [])
+        self.assertEqual((moved.operations, moved.suspended), ([], []))
+        moved, summary = discover_connector(self.admin, moved)
+        self.assertEqual((moved.operations, summary['enabled_by_default']), ([], []))
+        self.state.tools = [dict(moved_tool) for moved_tool in self.state.tools] + [dict(READ_PAGE)]
+        moved, summary = discover_connector(self.admin, moved)
+        self.assertEqual((moved.operations, summary['enabled_by_default']), (['read_page'], ['read_page']))
 
 
     def test_removing_a_server_revokes_tokens_hides_it_and_frees_the_label(self):

@@ -746,13 +746,14 @@ def _record_discovery(member, record, tools, revision, info, *, enable_defaults=
         elif tool_name(current.label, op) and discovered[op]['offerable']:
             kept.append(op)
     # Owner, 2026-10-31: every offerable tool is turned on by default,
-    # with its default class, when it is new, or when nothing is enabled yet. A tool
-    # the earlier discovery listed keeps its state, so an administrator's choice is
-    # never reversed; at most the per-connector limit is enabled.
+    # with its default class, when it is new (not listed by the earlier discovery).
+    # A tool the earlier discovery listed keeps its state, so an administrator's
+    # choice—including turning all tools off—is never reversed; at most the
+    # per-connector limit is enabled.
     defaults = [t['name'] for t in tools
                 if enable_defaults and t['offerable'] and tool_name(current.label, t['name'])
                 and t['name'] not in kept and t['name'] not in suspended
-                and (t['name'] not in before or not current.operations)]
+                and t['name'] not in before]
     enabled = list(kept) + defaults[:max(0, MCP_CATALOG_TOOLS - len(kept))]
     default_effects = {t['name']: default_effect(t) for t in tools}
     record = _revision_of(member, organization, current, tools=tools, operations=enabled,
