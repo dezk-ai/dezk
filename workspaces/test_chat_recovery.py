@@ -875,6 +875,120 @@ class IdleHostPauseTests(TestCase):
             with chat_runtime.host_wake(host, None) as legacy:
                 host.nudge()
                 await asyncio.wait_for(legacy.wait(), .1)
+            import inspect
+            from django.db import OperationalError
+            self.assertIn('dispatch_host(', inspect.getsource(chat_runtime))
+
+            def make_host(recover_fn, tick_fn, join_fn=None, *, idle=False):
+                h = ChatHost.__new__(ChatHost)
+                h_owner = {key: str(uuid4()) for key in ('tenant', 'subject', 'workspace')}
+                h.owner = SimpleNamespace(fields=lambda: h_owner)
+                h.tick_idle = idle
+                h.retired = False
+                h.recover = recover_fn
+                h.tick = tick_fn
+                h.join_turns = join_fn or (lambda: None)
+                return h, h_owner
+
+            stopped = asyncio.Event()
+            wakes, router = [], SimpleNamespace(hosts={})
+            owners, principal_owners, admission_lock = [], [], threading.Lock()
+            state = {'flaky_recovers': 0, 'flaky_recovered': False, 'flaky_ticks': 0,
+                     'flaky_ticks_before_recover': 0, 'flaky_joined': 0,
+                     'healthy_ticks_while_failing': 0}
+
+            def flaky_recover():
+                state['flaky_recovers'] += 1
+                if state['flaky_recovers'] == 1:
+                    raise OperationalError('db down')
+                if state['flaky_recovers'] == 2:
+                    raise ProviderDenied('Capacity host unavailable.')
+                state['flaky_recovered'] = True
+
+            def flaky_tick():
+                if not state['flaky_recovered']:
+                    state['flaky_ticks_before_recover'] += 1
+                state['flaky_ticks'] += 1
+                loop.call_soon_threadsafe(stopped.set)
+
+            def flaky_join():
+                state['flaky_joined'] += 1
+
+            def healthy_tick():
+                if not state['flaky_recovered']:
+                    state['healthy_ticks_while_failing'] += 1
+
+            flaky, _ = make_host(flaky_recover, flaky_tick, flaky_join)
+            healthy, _ = make_host(lambda: None, healthy_tick)
+            dispatch_opts = dict(stopped=stopped, wake_hub=hub, wakes=wakes, router=router,
+                                 owners=owners, principal_owners=principal_owners,
+                                 admission_lock=admission_lock)
+            with patch.object(chat_runtime, 'BUSY_TICK_SECONDS', .005), \
+                    self.assertLogs('scripts.chat_runtime', 'WARNING') as logged:
+                await asyncio.wait_for(asyncio.gather(
+                    chat_runtime.dispatch_host(flaky, retry_seconds=.01, **dispatch_opts),
+                    chat_runtime.dispatch_host(healthy, retry_seconds=.01, **dispatch_opts),
+                ), 2)
+            self.assertEqual(state['flaky_recovers'], 3)
+            self.assertEqual(state['flaky_ticks_before_recover'], 0)
+            self.assertGreaterEqual(state['flaky_ticks'], 1)
+            self.assertEqual(state['flaky_joined'], 1)
+            self.assertGreaterEqual(state['healthy_ticks_while_failing'], 1)
+            self.assertEqual(wakes, [])
+            self.assertEqual(hub.streams, {})
+            self.assertTrue(any('OperationalError' in r.getMessage() for r in logged.records))
+            self.assertTrue(any('ProviderDenied' in r.getMessage() for r in logged.records))
+
+            # Retirement during a failing recover() breaks immediately and cleans up registry state.
+            retiring_state = {'recovers': 0, 'ticks': 0, 'joined': 0}
+
+            def retiring_recover():
+                retiring_state['recovers'] += 1
+                retiring.retired = True
+                raise OperationalError('retired during recover')
+
+            retiring, retiring_owner = make_host(
+                retiring_recover,
+                lambda: retiring_state.__setitem__('ticks', retiring_state['ticks'] + 1),
+                lambda: retiring_state.__setitem__('joined', retiring_state['joined'] + 1),
+            )
+            router.hosts[retiring_owner['workspace']] = retiring
+            owners.append(retiring.owner)
+            principal_owners.append(retiring.owner)
+            with self.assertLogs('scripts.chat_runtime', 'WARNING'):
+                await asyncio.wait_for(chat_runtime.dispatch_host(
+                    retiring, stopped=asyncio.Event(), wake_hub=hub, wakes=wakes, router=router,
+                    owners=owners, principal_owners=principal_owners,
+                    admission_lock=admission_lock, retry_seconds=5.0,
+                ), 1)
+            self.assertEqual(retiring_state, {'recovers': 1, 'ticks': 0, 'joined': 1})
+            self.assertNotIn(retiring_owner['workspace'], router.hosts)
+            self.assertNotIn(retiring.owner, owners)
+            self.assertNotIn(retiring.owner, principal_owners)
+            self.assertEqual(wakes, [])
+            self.assertEqual(hub.streams, {})
+
+            # Cancellation propagates and cleans up wakes and hub subscriptions.
+            failed_once = asyncio.Event()
+
+            def cancel_recover():
+                loop.call_soon_threadsafe(failed_once.set)
+                raise OperationalError('transient')
+
+            canceling, _ = make_host(cancel_recover, lambda: None)
+            with self.assertLogs('scripts.chat_runtime', 'WARNING'):
+                task = asyncio.create_task(chat_runtime.dispatch_host(
+                    canceling, stopped=asyncio.Event(), wake_hub=hub, wakes=wakes, router=router,
+                    owners=owners, principal_owners=principal_owners,
+                    admission_lock=admission_lock, retry_seconds=5.0,
+                ))
+                await asyncio.wait_for(failed_once.wait(), 1)
+                await asyncio.sleep(.01)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, 1)
+            self.assertEqual(wakes, [])
+            self.assertEqual(hub.streams, {})
             return nudged
         nudged = asyncio.run(run())
         self.assertLess(nudged, .5)

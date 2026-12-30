@@ -399,6 +399,7 @@ DUE_SECONDS = 5.0
 # How often a finished room turn's remaining workspace is looked for; the first look is at start.
 FINISHED_ROOM_SECONDS = 300.0
 BUSY_TICK_SECONDS = .2
+RETRY_TICK_SECONDS = 2.0
 
 
 async def host_pause(chat_host, wake):
@@ -462,6 +463,49 @@ class TickFailures:
         logging.getLogger(__name__).warning('Chat host ticks succeed again after %d failed ticks in %.0f s.',
                                             self.failures, self.clock() - self.since)
         self.since, self.failures, self.kinds = None, 0, set()
+
+
+async def dispatch_host(chat_host, *, stopped, wake_hub, wakes, router, owners, principal_owners, admission_lock,
+                        retry_seconds=RETRY_TICK_SECONDS):
+    with host_wake(chat_host, wake_hub) as wake:
+        wakes.append(wake)
+        try:
+            failures = TickFailures()
+            recovered = False
+            while not stopped.is_set() and not getattr(chat_host, 'retired', False):
+                wake.clear()
+                try:
+                    if not recovered:
+                        await database_task(chat_host.recover)
+                        recovered = True
+                    await database_task(chat_host.tick)
+                except Exception as exc:
+                    # A failure in recovery or one tick (a slow or unavailable host service) is
+                    # not the end of the service; the next attempt retries from the durable
+                    # queue. The cause goes to the journal, never to the page.
+                    failures.failed(exc)
+                    if stopped.is_set() or getattr(chat_host, 'retired', False):
+                        break
+                    await asyncio.sleep(retry_seconds)
+                    continue
+                failures.succeeded()
+                if stopped.is_set() or getattr(chat_host, 'retired', False):
+                    break
+                await host_pause(chat_host, wake)
+            # ADR 0300: turns run on their own threads; the loop ends after them, as it did after a tick.
+            await database_task(chat_host.join_turns)
+        finally:
+            if wake in wakes:
+                wakes.remove(wake)
+    if getattr(chat_host, 'retired', False):
+        # ADR 0133: a room turn's workspace is gone with its turn; so is its host.
+        workspace = chat_host.owner.fields()['workspace']
+        with admission_lock:
+            if router.hosts.get(workspace) is chat_host:
+                del router.hosts[workspace]
+        for group in (owners, principal_owners):
+            if chat_host.owner in group:
+                group.remove(chat_host.owner)
 
 
 def scan_hosts(router, hub=None, *, now=None):
@@ -1426,34 +1470,16 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
             context.load_cert_chain(experiment.state / 'kms/tls.pem', experiment.state / 'kms/tls.key')
         wakes = []
         async def dispatch(chat_host=host):
-            with host_wake(chat_host, wake_hub) as wake:
-                await database_task(chat_host.recover)
-                wakes.append(wake)
-                failures = TickFailures()
-                while not stopped.is_set() and not getattr(chat_host, 'retired', False):
-                    wake.clear()
-                    try:
-                        await database_task(chat_host.tick)
-                    except Exception as exc:
-                        # One tick's failure (a slow or unavailable host service) is
-                        # not the end of the service; the next tick retries from the durable
-                        # queue. The cause goes to the journal, never to the page.
-                        failures.failed(exc)
-                        await asyncio.sleep(2)
-                        continue
-                    failures.succeeded()
-                    await host_pause(chat_host, wake)
-                # ADR 0300: turns run on their own threads; the loop ends after them, as it did after a tick.
-                await database_task(chat_host.join_turns)
-            if getattr(chat_host, 'retired', False):
-                # ADR 0133: a room turn's workspace is gone with its turn; so is its host.
-                workspace = chat_host.owner.fields()['workspace']
-                with admission_lock:
-                    if router.hosts.get(workspace) is chat_host:
-                        del router.hosts[workspace]
-                for group in (owners, principal_owners):
-                    if chat_host.owner in group:
-                        group.remove(chat_host.owner)
+            await dispatch_host(
+                chat_host,
+                stopped=stopped,
+                wake_hub=wake_hub,
+                wakes=wakes,
+                router=router,
+                owners=owners,
+                principal_owners=principal_owners,
+                admission_lock=admission_lock,
+            )
         # One dispatch loop per owner: a turn is synchronous inside its tick,
         # and one owner's model round must not hold up another's preparation.
         tasks = [asyncio.create_task(dispatch(chat_host)) for chat_host in hosts]
@@ -1479,9 +1505,13 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
             while not stopped.is_set():
                 if edge_check is not None:
                     await database_task(edge_check)
+                alive = []
                 for each_task in tasks:
                     if each_task.done():
                         each_task.result()
+                    else:
+                        alive.append(each_task)
+                tasks[:] = alive
                 with admission_lock:
                     newcomers, admitted_hosts[:] = list(admitted_hosts), []
                 for new_host in newcomers:
