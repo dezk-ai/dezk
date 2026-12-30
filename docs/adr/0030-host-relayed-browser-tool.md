@@ -833,7 +833,7 @@ No tool call, service start, or new authority repairs an invalid selection.
 | v3 without v2 | Refuse before binding, service start, or tool declaration. |
 | An unknown explicit feature | Keep the existing refusal. |
 
-Its dependency regression precedes the production caller changes.
+The v3-only dependency regression precedes the production caller changes.
 The regression checks refusal for a v3-only image and the exact retained tool sets for valid selections.
 These checks are application guards at the existing browser broker boundary.
 They do not establish guest behavior, a security boundary, or deployment qualification.
