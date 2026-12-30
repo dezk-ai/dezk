@@ -138,6 +138,7 @@ function refreshBotConversations(ctx: ChatContext, local: BotsLocal, bot: string
     local.botListFreshAt.set(bot, Date.now());
     showTitle(ctx);
     renderRail(ctx, local);
+  maybeApplyDelayedFirstLogin(ctx, local);
     return latest;
   })().finally(() => {
     if (local.botListInFlight.get(bot) === entry) local.botListInFlight.delete(bot);
@@ -212,6 +213,27 @@ function startGettingStarted(ctx: ChatContext, local: BotsLocal): Promise<void> 
   return promise;
 }
 
+const firstLoginTarget = (bots: Bot[]): Bot | undefined =>
+  bots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended)
+  || bots.find(bot => isGettingStarted(bot) && !bot.suspended);
+
+function maybeApplyDelayedFirstLogin(ctx: ChatContext, local: BotsLocal): void {
+  const {page, state} = ctx;
+  if (!local.pendingFirstLoginGettingStarted || state.machine.stopped || state.lastTurns.length !== 0
+      || roomOpen() || extensionAssistantOpen()
+      || (state.conversation && ctx.storage.draft(state.conversation)?.text.trim())) {
+    return;
+  }
+  const target = page.adminAssistant && page.assistantBots
+    ? state.knownBots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended)
+    : firstLoginTarget(state.knownBots);
+  if (!target) return;
+  const active = currentBotId(state.machine);
+  const defaultId = state.knownBots.find(bot => bot.default)?.id;
+  local.pendingFirstLoginGettingStarted = false;
+  if (!active || active === defaultId) void selectBot(ctx, local, target.id);
+}
+
 async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | undefined> {
   const {page, state, storage} = ctx;
   if (page.gettingStarted?.due !== true) return undefined;
@@ -219,6 +241,29 @@ async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | 
   if (state.scope && uuid(storage.recall('bot'))) return undefined;
   const admin = state.knownBots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended);
   if (admin) return admin;
+  if (page.adminAssistant && page.assistantBots) {
+    // Outbox publication may add admin_assistant shortly after the first bots read; wait briefly before falling back.
+    const deadline = Date.now() + 3000;
+    while (!state.machine.stopped && Date.now() < deadline) {
+      await sleep(400);
+      if (state.machine.stopped) return undefined;
+      await refreshBots(ctx, local);
+      if (state.machine.stopped) return undefined;
+      const published = state.knownBots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended);
+      if (published) return published;
+    }
+    if (state.machine.stopped) return undefined;
+    local.pendingFirstLoginGettingStarted = true;
+    void (async () => {
+      for (let i = 0; i < 5 && local.pendingFirstLoginGettingStarted && !state.machine.stopped; i++) {
+        await sleep(1500);
+        if (!local.pendingFirstLoginGettingStarted || state.machine.stopped) return;
+        await refreshBots(ctx, local);
+      }
+      local.pendingFirstLoginGettingStarted = false;
+    })();
+    return undefined;
+  }
   const pending = startGettingStarted(ctx, local);
   if (pending) {
     let settled = false;
@@ -230,7 +275,7 @@ async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | 
       return undefined;
     }
   }
-  return state.knownBots.find(bot => isGettingStarted(bot) && !bot.suspended);
+  return firstLoginTarget(state.knownBots);
 }
 
 /* Owner, 2026-11-07: a new member gets a "Getting Started" agent beside Assistant, once. The page
@@ -257,19 +302,10 @@ async function makeGettingStarted(ctx: ChatContext, local: BotsLocal): Promise<v
       icon: GETTING_STARTED.icon,
     });
     await refreshBots(ctx, local);
-    if (local.pendingFirstLoginGettingStarted && !state.machine.stopped && state.lastTurns.length === 0
-        && !roomOpen() && !extensionAssistantOpen()
-        && !(state.conversation && ctx.storage.draft(state.conversation)?.text.trim())) {
-      const active = currentBotId(state.machine);
-      const defaultId = state.knownBots.find(bot => bot.default)?.id;
-      const gs = state.knownBots.find(bot => isGettingStarted(bot) && !bot.suspended);
-      local.pendingFirstLoginGettingStarted = false;
-      if (gs && (!active || active === defaultId)) void selectBot(ctx, local, gs.id);
-    }
   } catch {
     // Not made: New agent still offers the template.
   } finally {
-    local.pendingFirstLoginGettingStarted = false;
+    if (!(page.adminAssistant && page.assistantBots)) local.pendingFirstLoginGettingStarted = false;
   }
 }
 
@@ -288,6 +324,7 @@ async function refreshBots(ctx: ChatContext, local: BotsLocal): Promise<void> {
   const section = page.botsSection;
   if (section && !section.classList.contains('drawer')) section.hidden = false;
   renderRail(ctx, local);
+  maybeApplyDelayedFirstLogin(ctx, local);
   // A rename shows in the header at once, not only once the bot is reopened (GUI sweep).
   const activeBot = currentBotId(state.machine);
   const shown = isBotAvailable(state.machine) ? state.knownBots.find(bot => bot.id === activeBot) : undefined;
@@ -577,6 +614,7 @@ async function showBot(
       }
     }
     renderRail(ctx, local);
+  maybeApplyDelayedFirstLogin(ctx, local);
   } catch (exc) {
     if (!isEpochActive(state.machine, attempt)) return;
     if ((exc as ClientError).status === 404) {

@@ -52,6 +52,8 @@ export type ChatPage = {
   /** ADR 0209 phase 2: the shell offers the assistant bots (ASSISTANT_BOTS_ENABLED and a qualifying member).
    * Without it the page lists no assistant bot and relays no call. */
   assistantBots?: boolean;
+  /** Whether this member is offered the built-in Admin assistant bot (for first-login routing). */
+  adminAssistant?: boolean;
   /** The member's own bots whose template skills were already selected, and where to add more. */
   computerSetup?: {size: string; setup_url: string | null};
   templateSkills?: {done: readonly string[]; url: string};
