@@ -333,25 +333,37 @@ class NotesAndFilesMixin:
 
     def _capture_pending(self, cipher, subject, bot):
         """The waiting messages, ``[[conversation, message, time]]``, or None when the member did not turn it on."""
+        value = self._capture_record(cipher, subject, bot)
+        return value['pending'] if value and value['on'] else None
+
+    def _capture_record(self, cipher, subject, bot):
         text = self._note_text(cipher, subject, 'bot', self._capture_bot(bot))
         if text is None:
             return None
         try:
             value = json.loads(text)
-            if (type(value) is not dict or set(value) != {'schema', 'on', 'pending'} or value['schema'] != 1
-                    or type(value['on']) is not bool or type(value['pending']) is not list):
+            if type(value) is not dict:
                 raise ValueError
+            value.setdefault('taken', [])  # A record from before this field.
+            if (set(value) != {'schema', 'on', 'pending', 'taken'} or value['schema'] != 1
+                    or type(value['on']) is not bool or type(value['pending']) is not list
+                    or type(value['taken']) is not list):
+                raise ValueError
+            for message in value['taken']:
+                identifier(message)
             for conversation, message, moment in value['pending']:
                 identifier(conversation), identifier(message)
                 if type(moment) is not int:
                     raise ValueError
         except (ValueError, TypeError):
             raise ProviderDenied('Invalid memory capture record.') from None
-        return value['pending'] if value['on'] else None
+        return value
 
-    def _capture_put(self, cipher, subject, bot, on, pending, moment):
+    def _capture_put(self, cipher, subject, bot, on, pending, taken, moment):
+        """``taken`` names the turns that took a batch and did not save yet. A new choice of the member empties it, so
+        a call that runs during the change saves nothing."""
         self._note_put(cipher, subject, 'bot', self._capture_bot(bot), json.dumps(
-            {'schema': 1, 'on': on, 'pending': pending}, separators=(',', ':')), moment)
+            {'schema': 1, 'on': on, 'pending': pending, 'taken': taken}, separators=(',', ':')), moment)
 
     def memory_capture(self, subject, bot):
         """Whether the member turned memory capture on for this agent. It is off by default."""
@@ -365,7 +377,7 @@ class NotesAndFilesMixin:
         cipher = self._note_cipher(subject, 'note-write')
         with self.transaction():
             if (self._capture_pending(cipher, subject, bot) is not None) is not on:
-                self._capture_put(cipher, subject, bot, on, [], _conv().time.time())
+                self._capture_put(cipher, subject, bot, on, [], [], _conv().time.time())
 
     def delete_memory_capture(self, subject, bot):
         """Remove the member's memory-capture choice and waiting names for a deleted agent; needs no key."""
@@ -381,9 +393,10 @@ class NotesAndFilesMixin:
         identifier(conversation), identifier(message)
         cipher, moment = self._note_cipher(subject, 'note-write'), int(_conv().time.time())
         with self.transaction():
-            pending = self._capture_pending(cipher, subject, bot)
-            if pending is None:
+            record = self._capture_record(cipher, subject, bot)
+            if record is None or not record['on']:
                 return []
+            pending, turns = record['pending'], record['taken']
             if message not in [item[1] for item in pending]:
                 pending = [*pending, [conversation, message, moment]][-PENDING_MESSAGES:]
             here = [item for item in pending if item[0] == conversation]
@@ -392,9 +405,10 @@ class NotesAndFilesMixin:
             if taken:
                 taken_ids = {item[1] for item in taken}
                 remaining = [item for item in pending if item[1] not in taken_ids]
+                turns = [*(turn for turn in turns if turn != message), message][-PENDING_MESSAGES:]
             else:
                 remaining = pending
-            self._capture_put(cipher, subject, bot, True, remaining, moment)
+            self._capture_put(cipher, subject, bot, True, remaining, turns, moment)
         return taken
 
     def remembered(self, cipher, subject, conversation, message):
@@ -423,10 +437,15 @@ class NotesAndFilesMixin:
         cipher, marks = self._note_cipher(subject, 'note-write'), self.key(subject, 'append', conversation, message)
         moment, saved = _conv().time.time(), []
         with self.transaction():
-            if self._capture_pending(cipher, subject, bot) is None:
+            record = self._capture_record(cipher, subject, bot)
+            if record is None or not record['on']:
                 raise ProviderDenied('Memory capture is off.')
+            if message not in record['taken']:
+                raise ProviderDenied('This turn took no batch since the member turned memory capture on.')
             if self._remembers(subject, conversation, message):
                 raise ProviderDenied('This turn already saved its facts.')
+            self._capture_put(cipher, subject, bot, True, record['pending'],
+                              [turn for turn in record['taken'] if turn != message], moment)
             note = [self._note_text(cipher, subject, 'bot', bot)]
             tool = NoteTool(lambda target: note[0], lambda target, text: note.__setitem__(0, text))
             for fact in facts:
