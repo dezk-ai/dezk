@@ -905,6 +905,10 @@ class ProbeTests(TestCase):
             self.assertEqual(probe({**openai_bedrock_target, 'model': 'xai.grok-4.7'}, credential=api_key)['outcome'],
                              'model-missing')
 
+            app_profile_arn = 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123'
+            res = probe({**openai_bedrock_target, 'model': app_profile_arn}, credential=api_key)
+            self.assertEqual((res['outcome'], res.get('model_unverified')), ('reachable', True))
+
             FakeBedrockProbe.responses[(rt_openai, 'POST', '/openai/v1/chat/completions')] = (403, {})
             self.assertEqual(probe(openai_bedrock_target, credential=api_key)['outcome'], 'key-refused')
 

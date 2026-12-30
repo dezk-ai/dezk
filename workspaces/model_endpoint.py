@@ -713,9 +713,13 @@ def _probe_bedrock_openai(target, client, control_host, timeout, credential):
         return _result('key-refused')
     catalog_verified = False
     if 200 in statuses:
-        if target['model'] in _bedrock_catalog_ids(rows):
+        try:
+            lookup_model = normalized_model('bedrock', target['model'])
+        except EndpointInvalid:
+            lookup_model = None
+        if lookup_model is not None and lookup_model in _bedrock_catalog_ids(rows):
             catalog_verified = True
-        elif complete:
+        elif complete and lookup_model is not None and not lookup_model.startswith('arn:'):
             return _result('model-missing')
     body = json.dumps({'model': target['model'], 'messages': []}).encode()
     status, _ = client.send('POST', openai_api_path(target['base_url'], 'chat/completions'),
@@ -904,7 +908,7 @@ def probe(target, *, timeout=PROBE_TIMEOUT, credential=None):
             return _result('reachable', server_version=build, model_path=path)
         if kind == 'openai':
             control_host = _bedrock_control_host(target['base_url'])
-            if control_host is not None and credential is not None:
+            if control_host is not None and credential:
                 return _probe_bedrock_openai(target, client, control_host, timeout, credential)
             headers = {'Authorization': 'Bearer ' + credential} if credential else {}
             status, data = client.get(openai_api_path(target['base_url'], 'models'), headers)
@@ -1185,7 +1189,7 @@ def discover_models(target, *, timeout=PROBE_TIMEOUT, credential=None):
             return {'outcome': 'ok', 'models': _discover_entries(kind, rows)}
         if kind == 'openai':
             control_host = _bedrock_control_host(target['base_url'])
-            if control_host is not None and credential is not None:
+            if control_host is not None and credential:
                 return _discover_bedrock_openai(control_host, timeout, credential)
             headers = {'Authorization': 'Bearer ' + credential} if credential else {}
             status, data = client.get(openai_api_path(target['base_url'], 'models'), headers)
