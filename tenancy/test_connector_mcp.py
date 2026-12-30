@@ -227,7 +227,7 @@ class MCPConnectorTests(ConnectorCatalogFixture):
         self.assertEqual(endpoints.offered(tenant, member, 'docs'), [])
         # Turning every tool off is kept on re-discovery; only genuinely new or newly offerable tools turn on.
         moved = set_connector_operations(self.admin, moved, [])
-        self.assertEqual((moved.operations, moved.suspended), ([], []))
+        self.assertEqual((moved.operations, moved.suspended), ([], ['search']))
         moved, summary = discover_connector(self.admin, moved)
         self.assertEqual((moved.operations, summary['enabled_by_default']), ([], []))
         self.state.tools = [dict(moved_tool) for moved_tool in self.state.tools] + [

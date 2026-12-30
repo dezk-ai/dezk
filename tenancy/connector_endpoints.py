@@ -745,12 +745,14 @@ def _record_discovery(member, record, tools, revision, info, *, enable_defaults=
             suspended.append(op)  # its schema or description changed: not offered until re-enabled
         elif tool_name(current.label, op) and discovered[op]['offerable']:
             kept.append(op)
-    # Owner, 2026-10-31: every offerable tool is turned on by default, with its default class,
-    # when it is new; at most the per-connector limit is enabled.
-    # Owner, 2026-12-30 (amends 2026-10-31): drop the "or when nothing is enabled yet" fallback
-    # so rediscovery never turns back on tools an administrator explicitly disabled (or that
-    # an assistant discovery recorded with enable_defaults=False). A tool previously listed as
-    # non-offerable that becomes offerable still turns on as newly offerable.
+    # Owner, 2026-10-31: every offerable tool is turned on by default,
+    # with its default class, when it is new, or when nothing is enabled yet. A tool
+    # the earlier discovery listed keeps its state, so an administrator's choice is
+    # never reversed; at most the per-connector limit is enabled.
+    # Owner, 2026-12-30 (amends 2026-10-31): drop the "or when nothing is enabled yet"
+    # fallback so rediscovery never turns back on tools an administrator explicitly
+    # disabled (or that an assistant discovery recorded with enable_defaults=False).
+    # A tool whose prior record explicitly had offerable=False turns on once offerable.
     defaults = [t['name'] for t in tools
                 if enable_defaults and t['offerable'] and tool_name(current.label, t['name'])
                 and t['name'] not in kept and t['name'] not in suspended
