@@ -520,8 +520,7 @@ class ConnectorEndpointRegistry:
             raise ProviderDenied('Invalid connector-endpoint registry configuration.')
         self.current, self.allowed_uids, self.memberships = current, uids, memberships
         self.catalog = catalog
-        # ADR 0092: the tenant's skill library for a subject, and one skill's files.
-        self.company_skills, self.company_skill = company_skills, company_skill
+        # Retired ADR 0125 kwargs are validated above and ignored; actions answer empty/not found.
         self.catalog_skill = catalog_skill
         # ADR 0096: the tenant's plugin library for a subject, and one plugin's files.
         self.company_plugins, self.company_plugin = company_plugins, company_plugin
