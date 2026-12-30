@@ -3291,3 +3291,74 @@ test('agent switching shows optimistic header on cold load and skips duplicate h
   await expect(page.getByText('Question 2', {exact: true})).toBeVisible();
   await expect.poll(() => historyReads.filter(id => id === convB).length).toBe(2);
 });
+
+test('open failed turns close once on sight and a denied closure blocks submit', async ({page}) => {
+  const conv = '20000000-0000-4000-8000-000000000010';
+  const older = '00000000-0000-4000-8000-000000000011';
+  const answered = '00000000-0000-4000-8000-000000000012';
+  const newer = '00000000-0000-4000-8000-000000000013';
+  const failure = {code: 'provider-response-invalid', stage: 'provider-response',
+    message: 'The model provider returned an unsupported or incomplete response.'};
+  let turns: Turn[] = [
+    {message: older, cursor: 1, run: older, text: 'Older canceled turn', chunks: [],
+      state: 'canceled', outcome: 'incomplete', actions: [], failure},
+    {message: answered, cursor: 2, run: answered, text: 'Answered', chunks: ['Yes.'],
+      state: 'retired', outcome: 'completed', actions: []},
+    {message: newer, cursor: 3, run: newer, text: 'Newer failed turn', chunks: [],
+      state: 'retired', outcome: 'incomplete', actions: [], failure},
+  ];
+  let denyClose = false;
+  const closed: string[] = [];
+  const submits: string[] = [];
+  const routeChat = async (route: any) => {
+    const action = route.request().url().split('/').at(-1);
+    const body = route.request().postDataJSON();
+    if (action === 'authorize') return route.fulfill({json: {csrf: 'csrf'}});
+    if (action === 'history_page') return route.fulfill({json: {turns, next_before: null}});
+    if (action === 'stream_page') return route.fulfill({contentType: 'text/event-stream', body: ': current\n\n'});
+    if (action === 'cancel') {
+      closed.push(body.run);
+      if (denyClose) return route.fulfill({status: 409, json: {error: 'Closure unavailable.'}});
+      const match = turns.find(item => item.run === body.run);
+      if (match) match.outcome = 'canceled';
+      return route.fulfill({json: {state: 'retired'}});
+    }
+    if (action === 'submit') {
+      submits.push(body.text);
+      return route.fulfill({json: {message: newer, run: newer}});
+    }
+    return route.fulfill({json: []});
+  };
+  await shell(page);
+  await page.route('https://chat.test/chat/**', routeChat);
+  await page.evaluate(id => { location.hash = 'conversation=' + id; }, conv);
+  await page.addScriptTag({content: harness('chat.js')});
+  await expect(page.getByRole('button', {name: 'Retry'})).toHaveCount(2);
+  await expect.poll(() => [...closed].sort()).toEqual([older, newer].sort());
+  await page.locator('#chat-text').fill('Next question');
+  await page.locator('#send-chat').click();
+  await expect.poll(() => submits).toEqual(['Next question']);
+  expect([...closed].sort()).toEqual([older, newer].sort());
+
+  // When closing an open failed turn is refused (HTTP 409), submission is blocked and the draft stays.
+  denyClose = true;
+  closed.length = 0;
+  submits.length = 0;
+  turns = [{message: older, cursor: 1, run: older, text: 'Blocked turn', chunks: [],
+    state: 'canceled', outcome: 'incomplete', actions: [], failure}];
+  await page.unroute('https://chat.test/chat/**', routeChat);
+  await shell(page);
+  await page.route('https://chat.test/chat/**', routeChat);
+  await page.evaluate(id => { location.hash = 'conversation=' + id; }, conv);
+  await page.addScriptTag({content: harness('chat.js')});
+  await expect(page.locator('#chat-text')).toBeEnabled();
+  await expect.poll(() => closed.length).toBeGreaterThanOrEqual(1);
+  await expect(page.locator('.app-toast, #chat-error').filter({hasText: 'This request could not be completed.'}).first()).toBeVisible();
+  const cancelsBeforeSubmit = closed.length;
+  await page.locator('#chat-text').fill('Keep this unsent question');
+  await page.locator('#send-chat').click();
+  await expect.poll(() => closed.length).toBeGreaterThan(cancelsBeforeSubmit);
+  await expect(page.locator('#send-chat')).toBeEnabled();
+  await expect(page.locator('#chat-text')).toHaveValue('Keep this unsent question');
+  expect(submits).toEqual([]);
+});
