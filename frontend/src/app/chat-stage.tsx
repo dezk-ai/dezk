@@ -1,6 +1,6 @@
 /* Main chat column: header, agent float, conversation thread, starters, composer host, and assistant/room hosts. */
 import {memo, useEffect, useState, type ReactNode} from 'react';
-import {ADMIN_ONBOARDING_GREETING, ADMIN_ONBOARDING_STARTER, adminStarters, canSetupCompany, useAdminAssistantMeta} from '../admin-assistant';
+import {adminOnboardingGreeting, adminOnboardingStarter, adminStarters, canSetupCompany, useAdminAssistantMeta} from '../admin-assistant';
 import {AgentPill} from '../agent-pill';
 import type {Bootstrap} from '../app-types';
 import {GETTING_STARTED_GREETING, GETTING_STARTED_TOPICS, isGettingStarted} from '../bot-presets';
@@ -37,12 +37,12 @@ function ChatStarters() {
   const showOnboarding = isAdmin && canSetupCompany(adminAreas);
   const guide = isGettingStarted(current);
   const items: readonly (readonly [string, string])[] = isAdmin
-    ? [...(showOnboarding ? [ADMIN_ONBOARDING_STARTER] : []),
+    ? [...(showOnboarding ? [adminOnboardingStarter()] : []),
       ['What can I do?', 'What can I do here with my current roles?'],
       ...adminStarters().filter(s => adminAreas.includes(s.area)).map((s): [string, string] => [s.label, s.prompt])]
     : guide ? GETTING_STARTED_TOPICS : starters();
   return <section id="chat-starters" className={'chat-starters' + (guide || showOnboarding ? ' chat-greeting' : '')} aria-labelledby="chat-starters-title">
-    {(guide || showOnboarding) && <p className="chat-greeting-text">{guide ? GETTING_STARTED_GREETING : ADMIN_ONBOARDING_GREETING}</p>}
+    {(guide || showOnboarding) && <p className="chat-greeting-text">{guide ? GETTING_STARTED_GREETING : adminOnboardingGreeting()}</p>}
     <h3 id="chat-starters-title">{guide ? 'Topics' : 'Try a starting question'}</h3>
     <div>{items.map(([label, prompt], index) =>
       <button key={label} className={'chip' + (showOnboarding && index === 0 ? ' chip-primary' : '')} type="button" data-prompt={prompt}>{label}</button>)}</div></section>;
@@ -99,11 +99,13 @@ export const ChatStage = memo(function ChatStage({
   }, [shell.model_selection_available]);
   useEffect(() => {
     let alive = true;
+    let serial = 0;
     const refresh = () => {
+      const req = ++serial;
       fetch('/api/bootstrap', {credentials: 'same-origin'})
         .then(response => response.ok ? response.json() : null)
         .then(fresh => {
-          if (!alive || !fresh?.shell) return;
+          if (!alive || req !== serial || !fresh?.shell) return;
           const next = fresh.shell.model_selection_available;
           if (typeof next === 'boolean' || next === null) setModelAvailable(next);
         })

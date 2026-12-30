@@ -35,8 +35,12 @@
       ],
       "scenarios": [
         {
+          "path": "tenancy/test_model_endpoints.py",
+          "name": "test_the_selection_names_a_current_enabled_and_tested_endpoint"
+        },
+        {
           "path": "frontend/tests/admin-assistant.spec.ts",
-          "name": "the admin assistant offers starter prompts only for its areas, and a chip fills the composer without sending"
+          "name": "the admin assistant offers announcement starters and titles an announcement proposal card"
         }
       ]
     },
@@ -47,8 +51,8 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/admin-assistant.spec.ts",
-          "name": "the admin assistant opens from the rail in the chat view and a bot click returns to the bot"
+          "path": "tenancy/test_admin_assistant.py",
+          "name": "test_a_proposal_is_listed_with_its_review_link_and_changes_nothing"
         }
       ]
     },
@@ -59,8 +63,8 @@
       ],
       "scenarios": [
         {
-          "path": "tenancy/test_assistant_skills.py",
-          "name": "test_the_conversation_offers_two_read_only_skill_tools_and_no_skill_write"
+          "path": "tenancy/test_connector_mcp.py",
+          "name": "test_registration_discovers_tools_and_only_enabled_operations_are_offered"
         }
       ]
     },
@@ -71,8 +75,8 @@
       ],
       "scenarios": [
         {
-          "path": "frontend/tests/admin-assistant.spec.ts",
-          "name": "the admin assistant offers starter prompts only for its areas, and a chip fills the composer without sending"
+          "path": "tenancy/test_admin_assistant_access.py",
+          "name": "test_a_full_capability_owner_continues"
         }
       ]
     },

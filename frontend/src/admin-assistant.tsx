@@ -47,6 +47,11 @@ export const ADMIN_ONBOARDING_STARTER: readonly [string, string] = [
   'Set up my company',
   'Help me set up my company. Check what is already configured, tell me what is missing, and walk me through it one step at a time.',
 ];
+export const adminOnboardingGreeting = () => slotText('assistant.onboarding-greeting', ADMIN_ONBOARDING_GREETING);
+export const adminOnboardingStarter = (): readonly [string, string] => [
+  ADMIN_ONBOARDING_STARTER[0],
+  slotText('assistant.onboarding-prompt', ADMIN_ONBOARDING_STARTER[1]),
+];
 const SETUP_AREAS: readonly AdminArea[] = ['people', 'groups', 'company_model', 'models', 'catalog', 'network'];
 export const canSetupCompany = (areas: readonly AdminArea[]) => areas.some(area => SETUP_AREAS.includes(area));
 // tenancy/admin_assistant.py RETENTION: a conversation is deleted 30 days after its last change.
