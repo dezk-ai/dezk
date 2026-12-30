@@ -108,7 +108,7 @@ class HostnameChildWireTests(TestCase):
                      *sorted(set(re.findall(r'hostname_[a-z_]+\.',statement.current))))
                     for statement in (operation.value for operation in operations)}
         self.assertEqual(named(HostnameOperation),{(True,StateGroup.schema+'.')})
-        self.assertEqual(len(HostnameOperation),88)
+        self.assertEqual(len(HostnameOperation),86)
         class Other(Enum):
             READ=Statement('other','SELECT 1',0,True)
         class Records:

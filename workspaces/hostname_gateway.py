@@ -664,40 +664,6 @@ class HostnameConnectionStore:
         except (json.JSONDecodeError, TypeError, KeyError) as exc:
             raise HostnameConnectionError("Hostname connection finish failed.") from exc
 
-    def fence(self, *, owner, generation, now):
-        """Terminalize every active record for one exact current generation."""
-        owner = _connection_owner(owner)
-        generation = _connection_integer(generation, "workspace generation", minimum=1)
-        now = _connection_integer(now, "connection fence time")
-        try:
-            with self.lock, self.db:
-                _hostname_begin(self.db)
-                workspace = self._workspace(owner["workspace"])
-                if workspace is None or self._row_owner(workspace) != owner:
-                    raise self._denied()
-                if generation < workspace[3]:
-                    return {"fenced": 0, "generation": generation, "duplicate": True}
-                if generation > workspace[3]:
-                    raise self._denied()
-                rows = _hostname_execute(self.db, Op.CONNECTION_FENCE_CONNECTIONS_CONNECTION_ID_BODY_2, (owner['workspace'], generation)).fetchall()
-                for connection_id, encoded in rows:
-                    connection = json.loads(encoded)
-                    body = self.checked(connection)
-                    if body["state"] != "active" or now < body["opened_at"]:
-                        raise HostnameConnectionError("Connection fence time precedes open time.")
-                    terminal = _terminal(body, "fenced", now)
-                    _hostname_execute(self.db, Op.CONNECTION_FENCE_CONNECTIONS_BODY_STATE_TERMINAL, (_connection_canonical(terminal).decode('ascii'), connection_id))
-                _hostname_execute(self.db, Op.CONNECTION_FENCE_WORKSPACES_STATE_RETIRED, (owner['workspace'],))
-                return {
-                    "fenced": len(rows),
-                    "generation": generation,
-                    "duplicate": workspace[4] == "retired" and not rows,
-                }
-        except HostnameConnectionError:
-            raise
-        except (json.JSONDecodeError, TypeError, KeyError) as exc:
-            raise HostnameConnectionError("Hostname connection fence failed.") from exc
-
 
 ATTEMPT_FIELDS = frozenset({
     "schema", "attempt_id", "connection_id", "owner", "generation", "window",

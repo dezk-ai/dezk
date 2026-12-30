@@ -476,25 +476,6 @@ class _RouteEntry:
                         fn()
                 self._pool.submit(run_pooled)
 
-    def call(self, request, uid):
-        done = threading.Event()
-        result_box = []
-
-        def invoke():
-            try:
-                result_box.append((True, self.core.handle(request, uid)))
-            except BaseException as exc:
-                result_box.append((False, exc))
-            finally:
-                done.set()
-
-        self.submit(invoke)
-        done.wait()
-        ok, value = result_box[0]
-        if ok:
-            return value
-        raise value
-
     def trigger_maintain(self):
         with self._state_lock:
             if self._stopped or self._maintaining:
@@ -638,23 +619,8 @@ class Handler(socketserver.StreamRequestHandler):
             else:
                 request = decode_envelope(line)
             started = time.monotonic()
-            if isinstance(target_core, MuxCore):
-                if type(request) is dict and '$ready' in request:
-                    result = target_core.probe_ready(request, uid)
-                else:
-                    entry, inner = target_core.resolve(request)
-                    target_core = entry.core
-                    refusals = entry.refusal_log
-                    request = inner
-                    route_limit = _core_request_limit(target_core, uid)
-                    if len(line) > route_limit + _MUX_OVERHEAD or len(canonical(request).encode()) + 1 > route_limit:
-                        limit = route_limit
-                        raise RequestTooLarge
-                    _label_queries(target_core, request)
-                    result = entry.call(request, uid)
-            else:
-                _label_queries(target_core, request)
-                result = target_core.handle(request, uid)
+            _label_queries(target_core, request)
+            result = target_core.handle(request, uid)
             elapsed = time.monotonic() - started
             if elapsed >= 1:
                 # A serial server answers one caller at a time, so a slow operation

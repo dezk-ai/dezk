@@ -268,10 +268,6 @@ class HostnameOperation(Enum):
         "UPDATE hostname_state.connection_workspaces AS workspaces SET generation_hwm=:p0,state='active' WHERE configuration=:scope AND (workspace=:p1)", 2, False)
     CONNECTION_INSERT_CONNECTIONS_COUNT = Statement('connections',
         'SELECT count(*) FROM (SELECT connection_id,workspace,generation,body,state FROM hostname_state.connections WHERE configuration=:scope) AS connections', 0, True)
-    CONNECTION_FENCE_WORKSPACES_STATE_RETIRED = Statement('connections',
-        "UPDATE hostname_state.connection_workspaces AS workspaces SET state='retired' WHERE configuration=:scope AND (workspace=:p0)", 1, False)
-    CONNECTION_FENCE_CONNECTIONS_CONNECTION_ID_BODY_2 = Statement('connections',
-        "SELECT connection_id,body FROM (SELECT connection_id,workspace,generation,body,state FROM hostname_state.connections WHERE configuration=:scope) AS connections WHERE workspace=:p0 AND generation=:p1 AND state='active'", 2, True)
     GATEWAY_GET_ATTEMPTS_BODY_STATE = Statement('gateway',
         "SELECT body,state FROM (SELECT attempt_id,connection_id,workspace,generation,body,state FROM hostname_state.gateway_attempts WHERE configuration=:scope AND state<>'reserved') AS attempts WHERE attempt_id=:p0", 1, True)
     GATEWAY_RESERVE_RESERVATIONS_INSERT = Statement('gateway',
@@ -677,10 +673,6 @@ class MemoryHostnameRecords:
             if a[1] in workspaces:
                 workspaces[a[1]] = workspaces[a[1]] | dict(generation_hwm=a[0], state='active')
                 changed = 1
-        elif name == 'CONNECTION_FENCE_WORKSPACES_STATE_RETIRED':
-            if a[0] in workspaces:
-                workspaces[a[0]] = workspaces[a[0]] | dict(state='retired')
-                changed = 1
         elif name == 'CONNECTION_INSERT_CONNECTIONS_INSERT':
             if a[0] in rows:
                 raise ProviderDenied(REFUSAL)
@@ -694,12 +686,10 @@ class MemoryHostnameRecords:
             result = [(self._active_count(rows),)]
         elif name == 'CONNECTION_FENCE_CONNECTIONS_BODY_STATE_TERMINAL':
             changed = self._update_row(rows, a[1], body=a[0], state='terminal')
-        elif name in ('CONNECTION_FENCE_CONNECTIONS_CONNECTION_ID_BODY',
-                      'CONNECTION_FENCE_CONNECTIONS_CONNECTION_ID_BODY_2'):
-            older = name.endswith('_BODY')
+        elif name == 'CONNECTION_FENCE_CONNECTIONS_CONNECTION_ID_BODY':
             result = [(key, row['body']) for key, row in rows.items()
                       if row['workspace'] == a[0] and row['state'] == 'active'
-                      and (row['generation'] < a[1] if older else row['generation'] == a[1])]
+                      and row['generation'] < a[1]]
         else:
             raise ProviderDenied(REFUSAL)
         return Rows(result, changed)
