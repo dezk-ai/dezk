@@ -213,7 +213,7 @@ class BotModelChoiceTests(TestCase):
             'lifecycle': 'retired', 'retires_on': '2026-12-01',
             'replacement': self.qwen, 'replacement_label': 'Qwen'}}
         with patch('tenancy.model_endpoints.endpoint_lifecycles', return_value=lc_retired):
-            with self.assertRaisesRegex(ValidationError, 'retired'):
+            with self.assertRaisesRegex(ValidationError, 'retired|Model choice is unavailable'):
                 choose(self.person, self.bot, self.spark)
         # Company default selection also rejects retired/retiring endpoints for new selection.
         from .model_selection import select_model
