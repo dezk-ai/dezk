@@ -5613,6 +5613,13 @@ class SeveralBotsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         self.user('bot_memory_capture', bot=agent['id'], on=True)
         clock[0] += BATCH_SECONDS
         self.assertIsNone(model.memory_take(grant, ready=True))
+        # Off and on again while a batch is at the model: its facts are from before the new choice, so they are not saved.
+        clock[0] += BATCH_SECONDS
+        self.assertTrue(model.memory_take(grant, ready=True))
+        for on in (False, True):
+            self.user('bot_memory_capture', bot=agent['id'], on=on)
+        with self.assertRaisesRegex(ProviderDenied, 'took no batch'):
+            model.content(grant, 'agent.memory.save', schema=1, facts=['Has the manager Ola.'])
         # An agent whose tools leave memory out keeps no memory this way either.
         narrow = self.user('bot_create', name='Narrow', instructions='', tools=['terminal'])
         with self.assertRaises(ProviderDenied):
