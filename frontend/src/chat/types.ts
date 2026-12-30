@@ -386,6 +386,7 @@ export type ChatOps = {
   reconcileActive: () => Promise<void>;
   newestLive: () => string | null;
   rememberedBot: () => Bot | undefined;
+  firstLoginBot: () => Promise<Bot | undefined>;
   openingContext: () => string | null;
   refreshSchedules: (attempt: number) => Promise<void>;
   refreshJobs: (attempt: number) => Promise<void>;

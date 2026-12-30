@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "skill": "dezk-admin-onboarding",
+  "bundle": "scripts/platform_skill_seeds/dezk-admin-onboarding/SKILL.md",
+  "owners": [
+    "Product maintainers",
+    "Skill maintainers"
+  ],
+  "qualification_limit": "Source seed only. Publication requires scanning and qualification of the exact digest. Workflow checks verify application behavior, not model compliance, publication, or an operating-system boundary.",
+  "sections": [
+    {
+      "heading": "Check what is already set up",
+      "sources": [
+        "tenancy/admin_assistant.py",
+        "frontend/src/admin-assistant.tsx",
+        "frontend/src/app/chat-stage.tsx",
+        "frontend/src/chat/startup.ts"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_assistant_skills.py",
+          "name": "test_the_conversation_offers_two_read_only_skill_tools_and_no_skill_write"
+        },
+        {
+          "path": "frontend/tests/admin-assistant.spec.ts",
+          "name": "the admin assistant offers starter prompts only for its areas, and a chip fills the composer without sending"
+        }
+      ]
+    },
+    {
+      "heading": "Step 1: Confirm the AI model",
+      "sources": [
+        "tenancy/admin_assistant.py",
+        "frontend/src/app/chat-stage.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_model_endpoints.py",
+          "name": "test_the_selection_names_a_current_enabled_and_tested_endpoint"
+        },
+        {
+          "path": "frontend/tests/admin-assistant.spec.ts",
+          "name": "the admin assistant offers announcement starters and titles an announcement proposal card"
+        }
+      ]
+    },
+    {
+      "heading": "Step 2: Invite a small starter group",
+      "sources": [
+        "tenancy/admin_assistant.py"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_admin_assistant.py",
+          "name": "test_a_proposal_is_listed_with_its_review_link_and_changes_nothing"
+        }
+      ]
+    },
+    {
+      "heading": "Step 3: Connect one or two starter tools",
+      "sources": [
+        "tenancy/admin_assistant.py"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_connector_mcp.py",
+          "name": "test_registration_discovers_tools_and_only_enabled_operations_are_offered"
+        }
+      ]
+    },
+    {
+      "heading": "Step 4: Review access and guardrails",
+      "sources": [
+        "tenancy/admin_assistant.py"
+      ],
+      "scenarios": [
+        {
+          "path": "tenancy/test_admin_assistant_access.py",
+          "name": "test_a_full_capability_owner_continues"
+        }
+      ]
+    },
+    {
+      "heading": "Step 5: Launch the first working agent",
+      "sources": [
+        "frontend/src/chat/startup.ts",
+        "frontend/src/app/chat-stage.tsx"
+      ],
+      "scenarios": [
+        {
+          "path": "frontend/tests/agent-settings.spec.ts",
+          "name": "adding a bot confirms it, opens its chat and sets the model chosen for it"
+        }
+      ]
+    }
+  ]
+}

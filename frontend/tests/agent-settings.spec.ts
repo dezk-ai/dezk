@@ -105,6 +105,10 @@ test('adding a bot confirms it, opens its chat and sets the model chosen for it'
     if (action === 'history_page' && body.conversation === science) return {json: {turns: [], next_before: null}};
     return undefined;
   }});
+  // First login for a new non-admin member opens Getting Started by default.
+  await expect(page.locator('#chat-bot-line')).toHaveText('Getting Started');
+  await expect(page.locator('#chat-starters')).toContainText('Hi! I am here to help you learn Dezk.');
+  await page.locator('#bot-list').getByRole('button', {name: 'Assistant', exact: true}).click();
   await expect(page.locator('#chat-bot-line')).toHaveText('Assistant');
   await page.getByRole('button', {name: 'Add an agent'}).click();
   // The + opens the templates and the form, and repeats no list of agents.

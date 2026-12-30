@@ -78,7 +78,11 @@ async function resolveStartupStep(
     }
   }
   let target = targetState.id;
-  const preferred = !uuid(target) ? ctx.ops.rememberedBot() : undefined;
+  let preferred = !uuid(target) ? ctx.ops.rememberedBot() : undefined;
+  if (!uuid(target) && !preferred) {
+    preferred = await ctx.ops.firstLoginBot();
+    if (state.machine.stopped || isStartupSuperseded(state.machine) || state.conversation) return 'stop';
+  }
   if (preferred) {
     // The general list is bounded; this bot's context may be outside it.
     target = await ctx.ops.refreshBotConversations(preferred.id);

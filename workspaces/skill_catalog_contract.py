@@ -57,12 +57,13 @@ ASSISTANT_PLATFORM_SKILLS = {
               # The tools guide.
               ('dezk-help-tools', PLATFORM_GUIDE_ASSISTANT_PROFILE),
               # Setup that reads the company's state and prepares proposals.
-              ('dezk-admin-mcp', PLATFORM_GUIDE_ASSISTANT_PROFILE)),
+              ('dezk-admin-mcp', PLATFORM_GUIDE_ASSISTANT_PROFILE),
+              ('dezk-admin-onboarding', PLATFORM_GUIDE_ASSISTANT_PROFILE)),
 }
 # These are for the host assistants only: not in the Hub, and not selectable for an agent.
 # Owner, 2026-11-09: decision-brief and source-summary stay only as text skills that a member can add
 # to an assistant, which has no computer, web or connectors; an agent does this work without a skill.
-ASSISTANT_ONLY_SKILLS = ('dezk-admin-mcp', 'decision-brief', 'source-summary')
+ASSISTANT_ONLY_SKILLS = ('dezk-admin-mcp', 'dezk-admin-onboarding', 'decision-brief', 'source-summary')
 # ADR 0241 amendment 2026-11-05: what a member can add to a host assistant, besides its defaults.
 # An assistant has no computer, files, web or connectors, so each of these works from text in the chat.
 ASSISTANT_OFFERED_SKILLS = ('decision-brief', 'document-actions', 'source-summary')

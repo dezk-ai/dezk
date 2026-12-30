@@ -75,8 +75,13 @@ code{font-family:var(--mono);font-size:0.75rem;background:var(--surface);padding
 .chat-turn>button{align-self:flex-start;padding:6px 12px;font-size:0.75rem}
 .chat-starters{width:100%;margin:auto 0 0}.chat-starters h3{font-size:0.75rem;font-weight:600;color:var(--faint);margin:0 0 8px;letter-spacing:.04em}.chat-starters div{display:flex;flex-wrap:wrap;gap:8px}
 .chat-greeting-text{margin:0 0 12px;font-size:0.95rem;color:var(--text,inherit);max-width:42rem}
+.chat-no-model{width:100%;max-width:34rem;margin:auto 0 0;padding:18px 20px;background:var(--surface);border:1px solid var(--line);border-radius:0}
+.chat-no-model h3{margin:0 0 6px;font-size:1rem;font-weight:600;color:var(--text)}
+.chat-no-model p{margin:0 0 14px;font-size:0.875rem;color:var(--muted);line-height:1.45}
+.chat-no-model p:last-child{margin-bottom:0}
 .chip{background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:0;padding:8px 14px;font-weight:500;font-size:0.8125rem}.chip:hover{background:var(--surface-hover);filter:none}
-.thread:has(.chat-turn) .chat-starters{display:none}
+.chip.chip-primary{background:var(--accent);color:var(--accent-ink,#fff);border-color:var(--accent)}.chip.chip-primary:hover{filter:brightness(1.06)}
+.thread:has(.chat-turn) .chat-starters,.thread:has(.chat-turn) .chat-no-model{display:none}
 #chat-error{width:100%;margin:0}.empty{margin:auto;text-align:center}
 .composer{display:flex;align-items:flex-end;gap:8px;margin:0 18px 16px;padding:8px 8px 8px 10px;background:#191c22;border:1px solid var(--line);border-radius:0}
 .composer textarea{flex:1;min-width:0;resize:none;border:0;background:transparent;padding:8px 4px;line-height:1.45;max-height:180px;overflow-y:auto}.composer textarea::placeholder{color:var(--faint)}
@@ -334,10 +339,10 @@ code{font-family:var(--mono);font-size:0.75rem;background:var(--surface);padding
 .history-latest{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);width:36px;height:36px;min-width:36px;min-height:36px;z-index:2;padding:0;display:inline-grid;place-items:center;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--muted);box-shadow:0 2px 10px rgba(0,0,0,.35);transition:background-color 150ms ease,color 150ms ease,transform 120ms ease}.history-latest:hover{background:var(--surface-hover);color:var(--text);filter:none}.history-latest:active{transform:translateX(-50%) scale(0.94)}
 .react-history .chat-turn{min-width:0;overflow-wrap:anywhere}
 .react-history pre{max-width:100%;overflow:auto}
-.thread:has(.react-history .chat-turn) .chat-starters{display:none}
-.thread:has(.react-history[data-has-turns="true"]) .chat-starters{display:none}
-.thread:has(.react-history[data-loading="true"]) .chat-starters{display:none}
-.thread:has(.react-history .region-stopped) .chat-starters{display:none}
+.thread:has(.react-history .chat-turn) .chat-starters,.thread:has(.react-history .chat-turn) .chat-no-model{display:none}
+.thread:has(.react-history[data-has-turns="true"]) .chat-starters,.thread:has(.react-history[data-has-turns="true"]) .chat-no-model{display:none}
+.thread:has(.react-history[data-loading="true"]) .chat-starters,.thread:has(.react-history[data-loading="true"]) .chat-no-model{display:none}
+.thread:has(.react-history .region-stopped) .chat-starters,.thread:has(.react-history .region-stopped) .chat-no-model{display:none}
 @media(max-width:700px){
  .app,.app.panel-hidden,.app.panel-shown{grid-template-columns:60px minmax(0,1fr);height:var(--chat-viewport-height,100dvh)}
  .app > .rail{display:flex;padding-top:8px;padding-bottom:env(safe-area-inset-bottom)}
@@ -773,7 +778,7 @@ html[data-rail-rooms="collapsed"] #room-list{display:none}html[data-rail-rooms="
 .room-inline{display:flex;gap:6px;align-items:center;margin-top:6px}
 .room-inline select{flex:1;min-width:0}
 .room-sources fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:4px 12px}
-body.room-open #chat-starters{display:none}
+body.room-open #chat-starters,body.room-open #chat-no-model{display:none}
 /* A room covers the bot's icon and model with its own header (2026-10-11). */
 #chat-bot-avatar.room-avatar{font-size:0}#chat-bot-avatar.room-avatar>*{display:none}
 #chat-bot-avatar.room-avatar::after{content:'#';font-size:0.75rem}

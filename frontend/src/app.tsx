@@ -229,6 +229,8 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
     [shell.activity, filesAvailable, member, desktop.configured, desktop.locked_down, snapshots.rooms]);
 
   const companyPages = useMemo(() => buildCompanyPages(shell, companyTabs, railTabs, setTab, open), [shell, companyTabs, railTabs, setTab, open]);
+  const canOpenModels = Boolean(shell.settings && companyTabs.includes('models'));
+  const handleOpenModels = useCallback(() => { setTab('models'); open('settings'); }, [setTab, open]);
   const handleAbout = useCallback(() => {
     const active = document.activeElement;
     opener.current = active && active !== document.body ? active : null;
@@ -282,6 +284,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         skillUpdates={skillUpdates}
         statusPills={statusPills} approvalRoutes={approvalRoutes} rails={rails}
         onShowPanel={handleShowPanel}
+        onOpenModels={canOpenModels ? handleOpenModels : undefined}
         onOpenAgentSettings={openAgentSettings} onToggleAgentSettings={toggleAgentSettings}/></RegionBoundary>
       {shell.chat && <RegionBoundary name="The panes" className="pane-columns" resetKey={panes.panes.map(formatPane).join()}><Panes state={panes} csrf={csrf} choices={paneChoices}/></RegionBoundary>}
       <RegionBoundary name="The side panel" className={sidePanelVisible ? 'panel' : 'floating'}><RightSidebar data={data} csrf={csrf} assistantsOn={assistantsOn}
