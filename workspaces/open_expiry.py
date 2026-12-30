@@ -226,6 +226,7 @@ def expire_company(conversations, schedules, bots, *, tenant, days, now, spool_r
     more = more or counts['members_left'] > 0
     if spool_root is not None:
         counts['attachment_files'] = remove_expired_attachment_files(conversations, spool_root)
+    bots.assistant_purge(now=now)
     counts['marks'], also = _marks(conversations, bots, tenant)
     return dict(counts, more=more or also, erased=erased)
 
