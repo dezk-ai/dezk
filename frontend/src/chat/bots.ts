@@ -38,6 +38,7 @@ type BotsLocal = {
   gettingStartedRun: boolean;
   gettingStartedPromise: Promise<void> | null;
   pendingFirstLoginGettingStarted: boolean;
+  adminWaitExpired: boolean;
   botRetry: ReturnType<typeof setTimeout> | undefined;
   botListInFlight: Map<string, {rev: number; promise: Promise<string | null>}>;
   botListFreshAt: Map<string, number>;
@@ -262,6 +263,7 @@ async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | 
           try { await refreshBots(ctx, local); } catch { continue; }
         }
         if (local.pendingFirstLoginGettingStarted && !state.machine.stopped) {
+          local.adminWaitExpired = true;
           const pending = startGettingStarted(ctx, local);
           if (pending) await pending.catch(() => {});
           if (!state.machine.stopped) maybeApplyDelayedFirstLogin(ctx, local, true);
@@ -345,7 +347,9 @@ async function refreshBots(ctx: ChatContext, local: BotsLocal): Promise<void> {
   }
   ctx.views.skillsView?.changed();
   void ctx.ops.applyTemplateSkills();
-  void startGettingStarted(ctx, local);
+  if (!(page.adminAssistant && page.assistantBots && !local.adminWaitExpired)) {
+    void startGettingStarted(ctx, local);
+  }
 }
 
 // Open a conversation, asking again while the host is still publishing this
@@ -655,6 +659,7 @@ export function createBotsController(ctx: ChatContext) {
     gettingStartedRun: false,
     gettingStartedPromise: null,
     pendingFirstLoginGettingStarted: false,
+    adminWaitExpired: false,
     botRetry: undefined,
     botListInFlight: new Map(),
     botListFreshAt: new Map(),
