@@ -272,7 +272,6 @@ def share_store_reconcile():
     nothing and is logged as an error with its text; the sweep thread keeps running, and the next pass retries."""
     from workspaces.edition import EditionRefused
     from .published_pages import reconcile_store
-    from .share_store import StoreUnavailable
     if not audit_sink.enabled() or not getattr(settings, 'SHARE_STORE_ROOT', ''):
         return None
     try:
@@ -280,7 +279,7 @@ def share_store_reconcile():
     except EditionRefused as exc:
         log.error('Share store reconcile refused: %s', exc)
         return None
-    except (StoreUnavailable, OSError) as exc:
+    except Exception as exc:  # noqa: BLE001 - the next hour retries
         log.warning('Share store reconcile failed: %s', type(exc).__name__)
         return None
 
@@ -294,10 +293,13 @@ def start_hourly_sweep(*, interval=SWEEP_SECONDS, retry=SWEEP_RETRY_SECONDS, fir
         from django.db import close_old_connections
         sleep(first)
         while True:
+            result = None
             close_old_connections()
             try:
                 result = scheduled_sweep()
                 share_store_reconcile()
+            except Exception as exc:  # noqa: BLE001 - keep the hourly sweep thread alive
+                log.warning('Member sweep pass failed: %s', type(exc).__name__)
             finally:
                 close_old_connections()
             sleep(retry if result and (result.get('pending') or result.get('grants_pending')) else interval)
