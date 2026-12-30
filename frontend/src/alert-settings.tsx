@@ -1,6 +1,5 @@
-import {createRoot} from 'react-dom/client';
 import {useEffect, useState} from 'react';
-import {alertsEnabled, alertsSupported, disableAlerts, enableAlerts, renewAlerts} from './alerts';
+import {alertsEnabled, alertsSupported, disableAlerts, enableAlerts} from './alerts';
 import {InfoTip} from './info-tip';
 
 export function AlertSettings({csrf}: {csrf:string}) {
@@ -41,11 +40,4 @@ export function AlertSettings({csrf}: {csrf:string}) {
     {!alertsSupported()&&<p className="muted small">On iPhone, add the app to the Home Screen first.</p>}
     {message&&<p className="muted small settings-status" role="status">{message}</p>}
   </section>;
-}
-
-export function mountAlertSettings(container:HTMLElement, csrf:string) {
-  const root=createRoot(container);
-  void renewAlerts(csrf).catch(()=>{});
-  root.render(<AlertSettings csrf={csrf}/>);
-  return {unmount:()=>root.unmount()};
 }

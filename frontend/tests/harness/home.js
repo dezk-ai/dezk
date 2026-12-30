@@ -83,66 +83,16 @@
         if (id === 'chat-bot-edit') window.dispatchEvent(new CustomEvent('platform:bot-edit'));
         else panelView(id);
     });
-    const alertRoot = document.getElementById('alert-history-root');
-    if (alertRoot && window.PlatformChatView?.mountAlertCenter) {
-        window.PlatformChatView.mountAlertCenter(alertRoot, document.querySelector('#csrf-source input').value, count => {
-            const button = document.getElementById('alerts-button'), badge = document.getElementById('alert-nav-count');
-            if (button) {
-                button.setAttribute('aria-label', count ? `Alerts · ${count} unread` : 'Alerts');
-            }
-            if (badge) { badge.hidden = !count; badge.textContent = count > 99 ? '99+' : String(count); }
-        });
-    }
-    const alertSettings = document.getElementById('alert-settings-root');
-    if (alertSettings && window.PlatformChatView?.mountAlertSettings)
-        window.PlatformChatView.mountAlertSettings(alertSettings, document.querySelector('#csrf-source input').value);
-    if (typeof URLSearchParams !== 'undefined' && typeof location !== 'undefined' &&
-            new URLSearchParams(location.search).has('alert') && window.PlatformChatView?.resolveAlert) {
-        void window.PlatformChatView.resolveAlert(location.search).then(route => {
-            const url = new URL(location.href);
-            url.searchParams.delete('alert');
-            history.replaceState(null, '', url.pathname + url.search + url.hash);
-            if (route === 'drawer=alerts') openDrawer('alerts');
-            else if (route === 'drawer=connectors') openDrawer('connectors');
-            else if (route?.startsWith('conversation=')) location.hash = route;
-        });
-    }
     for (const drawer of drawers) drawer.querySelector('[data-close]')?.addEventListener('click', () => closeDrawers(true));
     scrim?.addEventListener('click', () => closeDrawers(true));
     // The rail stays above the scrim: choosing a bot while a drawer is open
     // switches to it and closes the drawer in one click (it once took two).
     document.getElementById('bot-list')?.addEventListener('click', event => { if (event.target.closest('button')) closeDrawers(); });
     document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeDrawers(true); screen?.classList.remove('expanded'); } });
-    if (document.getElementById('connector-notice')) openDrawer('connectors');  // a consent or revocation just landed
-    // A company save just landed; a connector action's result is shown on its card.
-    // Only a one-time notice opens Admin on load; its sections' own status
-    // lines (a loading placeholder, a count) are always there.
-    if (document.querySelector('#settings .settings-notice') || document.getElementById('connector-result')) openDrawer('settings');
-    // The Company drawer's tabs (Overview, Models, Connectors, Network, People; ADR 0076), each rendered only for a role that may act on it.
-    for (const tab of document.querySelectorAll('#settings .tab')) tab.addEventListener('click', () => {
-        for (const other of document.querySelectorAll('#settings .tab')) other.classList.toggle('active', other === tab);
-        for (const panel of document.querySelectorAll('#settings .tab-panel')) panel.hidden = panel.id !== tab.dataset.tab;
-    });
-    document.getElementById('collapse-panel')?.addEventListener('click', () => {
-        app?.classList.add('panel-hidden'); app?.classList.remove('panel-shown');
-    });
-    // The collapse control lives in the panel it hides; the header's button
-    // brings the panel back (and shows it on a narrow window).
-    document.getElementById('show-panel')?.addEventListener('click', () => {
-        app?.classList.remove('panel-hidden'); app?.classList.add('panel-shown');
-    });
     const screen = document.getElementById('screen');
     function expandScreen(on) { screen?.classList.toggle('expanded', on); }
     screen?.addEventListener('click', event => {
         if (event.target.closest('button')) return;
         if (!frame.hidden) expandScreen(!screen.classList.contains('expanded'));
-    });
-    document.getElementById('expand-screen')?.addEventListener('click', () => expandScreen(true));
-    document.getElementById('shrink-screen')?.addEventListener('click', () => expandScreen(false));
-    // The panel's Release computer control sits under the expanded screen
-    // (ADR 0110 amendment 2026-10-02); this button forwards to it.
-    document.getElementById('release-desktop-expanded')?.addEventListener('click', () => {
-        document.getElementById('release-desktop')?.click();
-        expandScreen(false);
     });
 })();
