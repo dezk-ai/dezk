@@ -611,11 +611,11 @@ def revoke_moved_grants(current, record):
     from .connector_grants import _retire_replaced_handle
     from .models import ConnectorGrant
     if (current is None or current.removed or record.kind != MCP
-            or _destination(current) == _destination(record)):
+            or (not record.removed and _destination(current) == _destination(record))):
         return 0
-    grants = list(ConnectorGrant.objects.select_for_update().filter(
+    grants = list(ConnectorGrant.objects.select_for_update(of=('self',)).filter(
         organization_id=record.organization_id, provider=record.label,
-        status=ConnectorGrant.Status.ACTIVE).select_related('subject'))
+        status=ConnectorGrant.Status.ACTIVE).order_by('pk').select_related('subject'))
     ConnectorGrant.objects.filter(pk__in=[grant.pk for grant in grants]).update(
         status=ConnectorGrant.Status.REVOKED, revoked_at=timezone.now())
     for grant in grants:
@@ -787,10 +787,11 @@ def remove_connector(member, record, retire=None):
         organization, current = _current_mcp(member, record)
         removed = _revision_of(member, organization, current, enabled=False, removed=True, operations=[],
                                effects={}, tools=[], suspended=[], protocol_revision='', sign_in={})
+        revoked_late = revoke_moved_grants(current, removed)
     # Notify extensions when a connector is removed so they can retire any associated state. A tree with extensions
     # that lacks its hook does not start (tenancy.apps) and refuses here (audit 17 P2H-13).
     required_run('connector.removed', organization_id=organization.pk, label=current.label)
-    return removed, len(grants)
+    return removed, len(grants) + revoked_late
 
 
 @transaction.atomic
@@ -972,7 +973,9 @@ def verify_mcp_token(organization, label, token):
     record = current_connector(organization, label)
     if record is None or record.kind != MCP or record.credential_mode != Connector.CredentialMode.PER_USER:
         raise ProviderDenied('That connector takes no personal token.')
-    resolved = effective_configuration(organization, label)
+    resolved = resolve_endpoint(None, registration_answer(record),
+                                ca_choices=settings.CONNECTOR_CA_CHOICES,
+                                private_allowed=settings.CONNECTOR_PRIVATE_ALLOWED)
     if resolved['transport'] is None:
         if refusal := route_refusal(resolved['source']):
             raise ProviderDenied(refusal)
@@ -985,3 +988,15 @@ def verify_mcp_token(organization, label, token):
         raise ProviderDenied(DISCOVERY_FAILURES.get(str(exc), 'The server could not be reached to verify the token.')
                              .replace('; nothing was recorded', '').replace(' Nothing was recorded.', '')) from None
     return record
+
+
+def check_verified_mcp_connector(locked, verified):
+    """Refuse to reserve or publish a token if the connector changed since verification."""
+    current = current_connector(locked.organization, verified.label)
+    teams = active_team_ids(locked) if current is not None and current.audience != EVERYONE else ()
+    if (current is None or current.pk != verified.pk or current.removed or current.kind != MCP
+            or current.route != Connector.Route.DIRECT_HOST
+            or current.credential_mode != Connector.CredentialMode.PER_USER
+            or connecting(current)[0] != 'token'
+            or not offered_to(current, teams)):
+        raise ValidationError('This connector changed while your token was being checked. Nothing was stored.')

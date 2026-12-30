@@ -74,14 +74,24 @@ class ConnectorGrantTests(TestCase):
 
     @patch('tenancy.connector_grants.rpc')
     def test_departure_during_custody_create_prevents_publication(self, rpc):
+        from django.db.models import QuerySet
         from tenancy.connector_grants import store_grant
+        locks = []
+        original_select_for_update = QuerySet.select_for_update
+
+        def record_lock(queryset, *args, **kwargs):
+            locks.append(queryset.model._meta.model_name)
+            return original_select_for_update(queryset, *args, **kwargs)
+
         def custody_response(socket, request):
             if request['action'] == 'create':
                 Membership.objects.filter(pk=self.member.pk).update(status=Membership.Status.SUSPENDED)
             return {}
         rpc.side_effect = custody_response
-        with self.assertRaisesRegex(ProviderDenied, 'not active'):
-            store_grant(self.member, b'token', ['mcp'], 'alice@example.test', provider='research')
+        with patch.object(QuerySet, 'select_for_update', record_lock):
+            with self.assertRaisesRegex(ProviderDenied, 'not active'):
+                store_grant(self.member, b'token', ['mcp'], 'alice@example.test', provider='research')
+        self.assertEqual(locks, ['organization', 'membership', 'organization', 'membership'])
         self.assertFalse(ConnectorGrant.objects.filter(status='active').exists())
 
     @patch('tenancy.connector_grants.rpc')

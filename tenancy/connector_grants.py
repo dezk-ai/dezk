@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from workspaces.service_rpc import rpc
 from workspaces.errors import ProviderDenied
-from .models import LABEL_CHARACTERS, ConnectorGrant, Membership
+from .models import LABEL_CHARACTERS, ConnectorGrant, Membership, Organization
 from .edition_text import text
 
 def grant_binding(member, provider, grant_version):
@@ -88,6 +88,8 @@ def store_grant(member, secret, scopes, account, *, provider, before_publish=Non
     # failed create must never acquire authority if a later attempt succeeds.
     try:
         with transaction.atomic(durable=True):
+            # Lock the organization before the membership to match connector writes and prevent deadlocks.
+            Organization.objects.select_for_update().filter(pk=member.organization_id).values_list('pk').first()
             locked = Membership.objects.select_for_update().get(pk=member.pk,
                 organization_id=member.organization_id, status=Membership.Status.ACTIVE)
             check_selection(locked)
@@ -109,6 +111,7 @@ def store_grant(member, secret, scopes, account, *, provider, before_publish=Non
                  'binding': grant_binding(member, provider, version),
                  'secret': base64.b64encode(secret).decode()})
         with transaction.atomic():
+            Organization.objects.select_for_update().filter(pk=member.organization_id).values_list('pk').first()
             locked = Membership.objects.select_for_update().get(pk=member.pk,
                 organization_id=member.organization_id, status=Membership.Status.ACTIVE)
             check_selection(locked)
