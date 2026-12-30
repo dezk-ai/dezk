@@ -833,7 +833,6 @@ No tool call, service start, or new authority repairs an invalid selection.
 | v3 without v2 | Refuse before binding, service start, or tool declaration. |
 | An unknown explicit feature | Keep the existing refusal. |
 
-The existing `FakeBrowserToolLauncher` is the executable fake for image selection and the worker entry.
 Its dependency regression precedes the production caller changes.
 The regression checks refusal for a v3-only image and the exact retained tool sets for valid selections.
 These checks are application guards at the existing browser broker boundary.
