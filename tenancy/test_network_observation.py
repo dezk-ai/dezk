@@ -153,7 +153,7 @@ class ObservationEndTests(NetworkObservationFixture, TestCase):
         with self.assertRaisesMessage(ValidationError, "immutable"):
             row.save()
 
-    def test_another_tenants_administrator_cannot_end_the_observation(self):
+    def test_observation_ending_checks_ending_actor_and_allows_demoted_starter(self):
         self.enforce()
         row = self.observe(company_defaults=["docs.example.com"])
         outsider = Membership.objects.create(
@@ -165,6 +165,64 @@ class ObservationEndTests(NetworkObservationFixture, TestCase):
                     action(outsider, row, now=self.now)
         row.refresh_from_db()
         self.assertEqual(row.state, "observing")
+
+        # After the starter loses their admin role, another admin can withdraw/enforce and expiry still works.
+        from .models import MembershipRole
+        withdraw_observation(self.network, row, now=self.now)
+        second_user = User.objects.create_user(username="second-net-admin")
+        second = Membership.objects.create(
+            organization=self.organization, user=second_user, role=Membership.Role.NETWORK_ADMIN)
+        # Demote starter after observation begins: withdrawal by another admin still works.
+        row = self.observe(company_defaults=["docs.example.com"])
+        MembershipRole.objects.filter(membership=self.network).delete()
+        MembershipRole.objects.create(membership=self.network, role=Membership.Role.MEMBER)
+        self.network.refresh_from_db()
+        withdraw_observation(second, row, now=self.now)
+        row.refresh_from_db()
+        self.assertEqual(row.state, "withdrawn")
+        self.assertEqual(row.ended_by_id, second.pk)
+
+        # Confirm the candidate payload is valid with an active admin, then refused for the demoted starter.
+        new_fields = dict(
+            organization=self.organization, candidate=row.candidate, candidate_digest=row.candidate_digest,
+            base_revision=row.base_revision, delta_counts=row.delta_counts,
+            started_at=self.now, expires_at=self.now + timedelta(days=14),
+        )
+        NetworkPolicyObservation(started_by=second, **new_fields).full_clean()
+        with self.assertRaisesMessage(ValidationError, "Network observation actor must be an active tenant administrator."):
+            NetworkPolicyObservation(started_by=self.network, **new_fields).full_clean()
+
+        # Suspend second after starting a fresh observation, then verify both suspended and demoted
+        # ending actors are refused while a third active admin can still enforce.
+        row2 = start_observation(second, now=self.now, **self.policy(company_defaults=["docs.example.com"]))
+        Membership.objects.filter(pk=second.pk).update(status=Membership.Status.SUSPENDED)
+        second.refresh_from_db()
+        third_user = User.objects.create_user(username="third-net-admin")
+        third = Membership.objects.create(
+            organization=self.organization, user=third_user, role=Membership.Role.SECURITY_ADMIN)
+        for label, bad_actor in (("suspended_second", second), ("demoted_starter", self.network)):
+            with self.subTest(bad_ending_actor=label):
+                row2.state = NetworkPolicyObservation.State.WITHDRAWN
+                row2.ended_at = self.now
+                row2.ended_by = bad_actor
+                with self.assertRaisesMessage(
+                    ValidationError, "Network observation ending actor must be an active tenant administrator."
+                ):
+                    row2.save()
+                row2.refresh_from_db()
+        enforce_observation(third, row2, now=self.now)
+        row2.refresh_from_db()
+        self.assertEqual(row2.state, "enforced")
+
+        # Expiration via expire_observations / current_observation also works when starter was demoted.
+        row3 = start_observation(third, now=self.now, **self.policy(company_defaults=["docs.example.com"]))
+        MembershipRole.objects.filter(membership=third).delete()
+        MembershipRole.objects.create(membership=third, role=Membership.Role.MEMBER)
+        Membership.objects.filter(pk=third.pk).update(status=Membership.Status.SUSPENDED)
+        later = self.now + timedelta(days=14)
+        self.assertIsNone(current_observation(self.organization, now=later))
+        row3.refresh_from_db()
+        self.assertEqual(row3.state, "expired")
 
 
 class ObservationViewTests(NetworkObservationFixture, TestCase):
