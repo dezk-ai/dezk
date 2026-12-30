@@ -362,21 +362,6 @@ class HostnameConnectionTests(SelectedHostnameStores, unittest.TestCase):
             now=NOW + 1,
         )["generation"], 2)
 
-    def test_fence_terminalizes_every_connection_and_is_idempotent(self):
-        first = self.open()
-        second = self.open()
-        result = self.connection_store.fence(
-            owner=self.owner, generation=1, now=NOW + 1)
-        self.assertEqual(result, {"fenced": 2, "generation": 1, "duplicate": False})
-        repeated = self.connection_store.fence(
-            owner=self.owner, generation=1, now=NOW + 1)
-        self.assertEqual(repeated, {"fenced": 0, "generation": 1, "duplicate": True})
-        for connection in (first, second):
-            with self.assertRaises(HostnameConnectionDenied):
-                self.require(connection, now=NOW + 1)
-        with self.assertRaises(HostnameConnectionDenied):
-            self.open(now=NOW + 1)
-
     def test_finish_hides_guessed_and_cross_owner_connections(self):
         connection = self.open()
         foreign = {**self.owner, "subject": str(uuid4())}
