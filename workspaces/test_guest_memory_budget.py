@@ -86,10 +86,15 @@ class StoreBudgetTests(SimpleTestCase):
             self.store.check_startup_capacity(self.member())
         self.host.guest_memory_budget_mib = None
         self.store.check_startup_capacity(self.member('large'))
-        # ADR 0287 rule 1: a provider that measures its guests charges their measured use.
+        # ADR 0287 rule 1: a provider that measures its guests charges their measured use,
+        # and can charge a custom boot_charge_mib for unmeasured boots.
         self.host.guest_memory_budget_mib = 3 * SMALL
         self.host.charged_mib = lambda state: SMALL // 4
         self.store.check_startup_capacity(self.member())
+        self.host.boot_charge_mib = lambda state: 3 * SMALL
+        with self.assertRaises(StartupCapacityUnavailable):
+            self.store.check_startup_capacity(self.member())
+        self.host.boot_charge_mib = None
         # ADR 0287 rule 4: at Red the host starts no computer although the charges fit;
         # below Red, and on a host that reads no level, the charges decide again.
         from .computer_density import ORANGE, RED
@@ -159,6 +164,19 @@ class ProviderBudgetTests(SimpleTestCase):
         self.assertEqual(self.backend().guest_memory_budget_mib, 28 * 1024)
         self.assertEqual(self.backend(13).guest_memory_budget_mib, 42 * 1024)
         self.assertEqual(desktop_host_memory_reserve(self.root), 13)
+        # #1952: a density that measures cgroup use can override budget_mib (no /1.125 double count).
+        measured = SimpleNamespace(
+            charge_mib=lambda state: SMALL // 2,
+            boot_charge_mib=lambda state: MEMBER_SIZES['small']['host_mib'],
+            budget_mib=lambda available_gib: available_gib * 1024,
+            level=lambda: 0,
+            rest=lambda level, background: None,
+            configure_root=lambda state, config: None,
+        )
+        with patch.object(DesktopBackend, 'computer_density', return_value=measured):
+            self.assertEqual(self.backend(5).guest_memory_budget_mib, 56 * 1024)
+            self.assertEqual(self.backend(5).boot_charge_mib({'image': 'test' + SIZE_LABEL.format('small')}),
+                             MEMBER_SIZES['small']['host_mib'])
 
     def test_a_reserve_that_leaves_less_than_one_small_guest_refuses_the_provider(self):
         for reserve in (57, 61, 90):

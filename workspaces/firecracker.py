@@ -720,7 +720,13 @@ class LocalWorkspaceStore:
             raise ProviderDenied('Invalid provider guest memory budget.')
         # The new guest's size is the one its boot image selects. A size source
         # may be a control-plane read, so it runs before the host-wide lock.
-        demand = self.backend.guest_mib_of(self._select_boot_image(state), strict=True) if budget else 0
+        if budget:
+            boot_image = self._select_boot_image(state)
+            boot_charge = getattr(self.backend, 'boot_charge_mib', None)
+            demand = (boot_charge(boot_image) if callable(boot_charge)
+                      else self.backend.guest_mib_of(boot_image, strict=True))
+        else:
+            demand = 0
         charge = getattr(self.backend, 'charged_mib', None)
         if budget and not callable(charge):
             charge = self.backend.guest_mib_of
