@@ -69,6 +69,13 @@ def classify(body):
 # WHATWG SSE allows LF, CRLF, or CR line endings; (?!\n) avoids splitting inside a single CRLF pair.
 _SSE_EVENT_BOUNDARY = re.compile(rb"(?:\r\n|\n|\r(?!\n))(?:\r\n|\n|\r(?!\n))")
 _SSE_EVENT_BOUNDARY_TEXT = re.compile(r"((?:\r\n|\n|\r(?!\n))(?:\r\n|\n|\r(?!\n)))")
+# Split lines strictly on WHATWG SSE line endings (never Unicode separators that are valid inside JSON strings).
+_SSE_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n|$)")
+
+
+def _split_sse_lines(text):
+    """Split one SSE frame on WHATWG SSE line endings (CRLF, LF, CR) only, keeping endings."""
+    return [match.group(0) for match in _SSE_LINE.finditer(text) if match.group(0)]
 
 
 def is_sse_reply(headers):
@@ -147,7 +154,7 @@ def _sanitize_sse_waiting(raw):
         if not chunk or _SSE_EVENT_BOUNDARY_TEXT.fullmatch(chunk):
             rebuilt.append(chunk)
             continue
-        lines = chunk.splitlines(keepends=True)
+        lines = _split_sse_lines(chunk)
         data_indexes = [idx for idx, line in enumerate(lines) if line.startswith("data:")]
         if not data_indexes:
             rebuilt.append(chunk)

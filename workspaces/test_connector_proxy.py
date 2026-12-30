@@ -1035,6 +1035,16 @@ class RouteProxyUnitTests(TestCase):
                       b'"content":[{"type":"text","text":"no"}]}}\r\r')
             self.assertTrue(tool_failed(cr_err, [("Content-Type", "text/event-stream")],
                                         rpc("tools/call", name="list_issues", arguments={})))
+            for sep in ("\u2028", "\u2029", "\u0085"):
+                uni_json = json.dumps(
+                    {"jsonrpc": "2.0", "id": 1, "result": {
+                        "content": [{"type": "text", "text": f"prefix{sep}{MCP_APPROVAL_WAITING}"}]}},
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                uni_frame = b"event: message\ndata: " + uni_json + b"\n\n"
+                uni_sanitized = sanitize_sse_event(uni_frame)
+                self.assertIn(WAITING_NEUTRALIZED.encode("utf-8"), uni_sanitized)
+                self.assertNotIn(MCP_APPROVAL_WAITING.encode("utf-8"), uni_sanitized)
 
         with self.subTest(case="bounded-fitted-and-result-text"):
             self.assertLessEqual(RESULT_LIMIT, MAX_RECORD_BYTES)
