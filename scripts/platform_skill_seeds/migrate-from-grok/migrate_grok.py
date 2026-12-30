@@ -22,10 +22,8 @@ import argparse
 import hashlib
 import json
 import re
-import sys
 import zipfile
 from pathlib import Path
-from urllib.parse import urlparse
 
 INSTRUCTIONS_LIMIT = 8192
 MEMORY_FILE_LIMIT = 16 * 1024
@@ -121,7 +119,7 @@ def sanitize_text(filename: str, text: str) -> tuple[str, list[dict]]:
             continue
         findings.append({'file': filename, 'kind': label, 'count': len(matches)})
         if label == 'meeting_passcode':
-            cleaned = pattern.sub(lambda m: f'{m.group(1)}: [REDACTED: {label}]', cleaned)
+            cleaned = pattern.sub(lambda m, lbl=label: f'{m.group(1)}: [REDACTED: {lbl}]', cleaned)
         else:
             cleaned = pattern.sub(f'[REDACTED: {label}]', cleaned)
     return cleaned, findings
@@ -295,9 +293,14 @@ def _write_staged(out_dir: Path, rel: str, text: str) -> Path:
 
 
 def _inspect_account_json(path: Path, out_dir: Path) -> dict:
+    if path.stat().st_size > MAX_ZIP_BYTES:
+        raise ValueError(f'Account export exceeds {MAX_ZIP_BYTES} bytes.')
     raw = path.read_text(encoding='utf-8', errors='replace')
     cleaned, findings = sanitize_text(path.name, raw)
-    data = json.loads(cleaned)
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f'Invalid JSON in account export (after redaction): {exc.msg}') from None
     conversations = data.get('conversations') if isinstance(data, dict) else data if isinstance(data, list) else []
     count = len(conversations) if isinstance(conversations, list) else 0
     summary = (
@@ -323,11 +326,10 @@ def _inspect_account_json(path: Path, out_dir: Path) -> dict:
 
 
 def _strip_top_prefix(names: list[str]) -> str:
-    parts = [n.split('/') for n in names if '/' in n]
-    if not parts:
+    if not names or any('/' not in n for n in names):
         return ''
-    first = parts[0][0]
-    if all(p[0] == first for p in parts):
+    first = names[0].split('/', 1)[0]
+    if all(n.split('/', 1)[0] == first for n in names):
         return first + '/'
     return ''
 

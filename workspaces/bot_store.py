@@ -675,8 +675,10 @@ class BotStore:
                         owner, name=_name(create['name']), instructions=_instructions(create['instructions']),
                         tools=None, model=None, icon=_icon(create['icon']), now=now)
                     applied = created['bot_version']
-                self.records.execute(BotOperation.DECIDE_INSTRUCTION_PROPOSAL_UPDATE,
+                cursor = self.records.execute(BotOperation.DECIDE_INSTRUCTION_PROPOSAL_UPDATE,
                     ('approved' if approve else 'declined', now, applied, row['id']))
+                if cursor.rowcount != 1:
+                    raise ProviderDenied('This proposal is no longer waiting.')
             return self.instruction_proposal(owner, proposal, now=now)
         bot = self._bot(owner, row['bot'])
         if approve and bot['current_version'] != row['base_version']:
