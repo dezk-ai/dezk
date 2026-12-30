@@ -529,6 +529,28 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
                     'content': 'The report is ready.' if model_calls == 1 else 'From the model.'})
                 if model_calls == 1:
                     self.assertEqual(last['usage'], {'input_tokens': 0, 'output_tokens': 0})
+        # The first round that time makes final still shows a finished file, with its answer; it runs no other tool.
+        # Before, a file that the last long round wrote never reached the member (live runs, 2026-12-30).
+        for name, model_calls in (('file.show', 2), ('desktop.alert', 3)):
+            with self.subTest(final_round=name):
+                turn, ran = self.subject_fixture(), []
+                turn.policy_expires_at = turn.policy_reevaluate_at = turn.grant['expires_at'] = turn.grant['run_deadline']
+                tools = {}
+                for tool in ('file.show', 'desktop.alert'):
+                    tools |= turn.host_tools(lambda _grant, request, call, ran=ran: (
+                        ran.append((request['round'], call['name'])), json.dumps({'outcome': 'shown'}))[1], name=tool)[1]
+                transport = BatchTransport([
+                    completed(tool_event(str(uuid4()), 'desktop.alert', {})),
+                    completed(tool_event(str(uuid4()), name, shown if name == 'file.show' else {})),
+                    completed(text_event('From the model.'))])
+                broker = turn.broker(transport, host_tools=tools)
+                await broker.respond_v2('trusted', turn.request(), deliver=turn.deliver)
+                broker.wall = lambda turn=turn: turn.grant['run_deadline'] - 5
+                await broker.respond_v2('trusted', turn.request(2), deliver=turn.deliver)
+                last = await broker.respond_v2('trusted', turn.request(3), deliver=turn.deliver)
+                self.assertEqual((last['outcome'], len(transport.calls)), ('completed', model_calls))
+                self.assertEqual(ran, [(1, 'desktop.alert')] + [(2, 'file.show')] * (name == 'file.show'))
+                self.assertEqual([sent[0]['allow_tools'] for sent in transport.calls], [True, True, False][:model_calls])
 
     async def test_tool_search_wrapper_resolves_to_reviewed_guest_called_host_tool(self):
         await self.check_guest_called_wrapper(array=False)
