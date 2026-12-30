@@ -842,6 +842,7 @@ class BotStore:
             return json.loads(found['event'])
         now_ms = int(time.time() * 1000) if now_ms is None else now_ms
         with self.records.transaction():
+            self.records.execute(BotOperation.ASSISTANT_PURGE_DELETE, (now_ms / 1000 - 3600,))
             marks, _closed = self._mark(owner, conversation, list(outside), held, now_ms / 1000)
             event = sign_call(key, owner['tenant'], owner['subject'], call=call, kind=row['kind'], bot=row['id'],
                               conversation=conversation, name=name, arguments=arguments,

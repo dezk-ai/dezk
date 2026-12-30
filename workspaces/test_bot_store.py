@@ -143,6 +143,12 @@ class BotStoreTests(BotDatabaseFixture, SimpleTestCase):
         for event in (answered, failed, expired):
             with self.subTest(call=event['call']), self.assertRaises(AssistantContractError):
                 self.store.assistant_poll(self.owner, event['call'], now_ms=now)
+        # Recording a new call purges assistant calls older than an hour in the same transaction.
+        old = record(now_ms=now)
+        fresh = record(now_ms=now + 3601 * 1000)
+        with self.assertRaises(AssistantContractError):
+            self.store.assistant_poll(self.owner, old['call'], now_ms=now)
+        self.assertEqual(self.store.assistant_poll(self.owner, fresh['call'], now_ms=now + 3601 * 1000)['state'], 'pending')
 
     def propose(self, bot, text='Answer in one line.', owner=None):
         owner = owner or self.owner
