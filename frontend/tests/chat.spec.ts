@@ -70,7 +70,7 @@ test('a turn its time or round limit ended is shown paused and Continue sends th
   const timed = {...turn(1), stopped: 'time', chunks: ['Two of three sections are done.']};
   // An answer from the final round that the correction limit forced is not shown as plain Completed.
   const corrected = {...turn(6), stopped: 'corrections', chunks: ['The fetched value is 42.']};
-  const limited = {...turn(2), outcome: 'round_limit', chunks: []};
+  const limited = {...turn(2), outcome: 'round_limit', chunks: ['Partial findings.']};
   const unanswered = {...turn(3), outcome: 'incomplete', state: 'retired', chunks: [],
     failure: {code: 'turn-time-limit', message: 'The turn reached its time limit before finishing.'}};
   const other = {...turn(4), outcome: 'incomplete', state: 'retired', chunks: [],
@@ -88,6 +88,7 @@ test('a turn its time or round limit ended is shown paused and Continue sends th
   await expect(turns.nth(0).locator('.chat-turn-status')).toHaveText('Paused at the time limit · Continue picks up where it stopped.');
   await expect(turns.nth(0).locator('.chat-answer')).toHaveText('Two of three sections are done.');
   await expect(turns.nth(1).locator('.chat-turn-status')).toContainText('the agent reached its step limit');
+  await expect(turns.nth(1).locator('.chat-answer')).toHaveText('Partial findings.');
   await expect(turns.nth(2).locator('.chat-turn-status')).toHaveText('Paused at the time limit · no answer yet. Continue picks up where it stopped.');
   await expect(turns.nth(3).locator('.chat-turn-status')).toHaveText('Not answered · send it again to retry.');
   await expect(turns.nth(4).locator('.chat-turn-status')).toHaveText('Paused at the correction limit · the agent answered '
@@ -1950,6 +1951,21 @@ test('an unverified answer without a notice of its check code shows the generic 
   });
   await expect(page.locator('.chat-turn-status')).toContainText('The agent may not have read the sources it needed.');
   await expect(page.locator('.chat-feedback')).toHaveCount(0);
+  // Alignment-notice visibility: quiet when advisory is unconfigured; visible for other unavailable/concern/hold states.
+  for (const [alignment, count] of [
+    [{mode: 'advisory', decision: 'unavailable', reason: 'No company alignment checker is configured.', statement_version: 1}, 0],
+    [{mode: 'advisory', decision: 'unavailable', reason: 'The advisory checker was unavailable.', statement_version: 1}, 1],
+    [{mode: 'advisory', decision: 'concern', reason: 'A concern was found.', statement_version: 1}, 1],
+    [{mode: 'required', decision: 'hold', reason: 'No company alignment checker is configured.', statement_version: 1}, 1],
+  ] as const) {
+    await page.evaluate(value => {
+      const w = window as any;
+      w.turns[0] = {...w.turns[0], outcome: 'completed', alignment: value, sources: [], citations: ['drive:file/f9@version/1']};
+      w.view.update('one', [...w.turns], false);
+    }, alignment);
+    await expect(page.locator('.chat-alignment')).toHaveCount(count);
+    await expect(page.locator('.chat-sources')).toContainText('The answer cites sources the agent did not read in this reply.');
+  }
 });
 
 // The recorded steps are the oracle for the label and the earlier draft.
@@ -3106,6 +3122,7 @@ test('a live answer shows an open code block before its closing fence arrives', 
 
 test('answer links are absolute http or https, and code, bare domains and other schemes stay text', async ({page}) => {
   await island(page, 1);
+  const longUrl = 'https://news.example.test/rss/articles/' + 'abc123'.repeat(40) + '?lang=en';
   const text = [
     'Code: `https://httpbin.org` and ``a `tick` https://example.com``.',
     'Unclosed: https://httpbin.org` here.',
@@ -3113,7 +3130,7 @@ test('answer links are absolute http or https, and code, bare domains and other 
     'Relative: [site](httpbin.org) and [root](/admin).',
     'Other: [mail](mailto:a@example.com) [run](javascript:alert(1)) [data](data:text/html,bad) [file](file:///etc/passwd) https://user:secret@evil.example.test/.',
     'Markup: <img src=x onerror="window.injected=true">.',
-    'Fine: [docs](https://example.com/docs) and https://example.org/a.',
+    `Fine: [docs](https://example.com/docs), https://example.org/a, and ${longUrl}.`,
     'Shown: [bank.example.com/login](https://evil.test/login) and [www.example.org](https://example.org/).',
     '```',
     'https://inside.example/fence',
@@ -3129,11 +3146,12 @@ test('answer links are absolute http or https, and code, bare domains and other 
   await expect(answer.locator('pre > code')).toHaveText('https://inside.example/fence');
   const links = answer.locator('a');
   // A label that reads as another host's address shows the host that the link opens.
-  await expect(links).toHaveText(['httpbin.org', 'docs', 'example.org', 'bank.example.com/login (evil.test)', 'www.example.org']);
+  await expect(links).toHaveText(['httpbin.org', 'docs', 'example.org', 'news.example.test', 'bank.example.com/login (evil.test)', 'www.example.org']);
   expect(await links.evaluateAll(all => all.map(a => a.getAttribute('href')))).toEqual(
-    ['https://httpbin.org/', 'https://example.com/docs', 'https://example.org/a', 'https://evil.test/login', 'https://example.org/']);
+    ['https://httpbin.org/', 'https://example.com/docs', 'https://example.org/a', longUrl, 'https://evil.test/login', 'https://example.org/']);
+  await expect(links.nth(3)).toHaveAttribute('title', longUrl);
   expect(await links.evaluateAll(all => all.map(a => [a.getAttribute('target'), a.getAttribute('rel')]))).toEqual(
-    Array(5).fill(['_blank', 'noopener noreferrer']));
+    Array(6).fill(['_blank', 'noopener noreferrer']));
   await expect(answer.locator('img, script')).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).injected)).toBeUndefined();
   await expect(answer).toContainText('Unclosed: httpbin.org` here.');
@@ -3141,6 +3159,12 @@ test('answer links are absolute http or https, and code, bare domains and other 
   await expect(answer).toContainText('Relative: [site](httpbin.org) and [root](/admin).');
   await expect(answer).toContainText('Other: mail [run](javascript:alert(1)) data file https://user:secret@evil.example.test/.');
   await expect(answer.locator('code a, pre a')).toHaveCount(0);
+  await page.context().route('https://example.com/**', route => route.fulfill({body: 'Synthetic destination'}));
+  const [popup] = await Promise.all([page.waitForEvent('popup'), links.filter({hasText: 'docs'}).click()]);
+  await popup.waitForLoadState();
+  expect(popup.url()).toBe('https://example.com/docs');
+  expect(await popup.evaluate(() => window.opener)).toBeNull();
+  await popup.close();
 });
 
 test('an answer with only a fenced block renders as code', async ({page}) => {
@@ -3313,12 +3337,19 @@ test('open failed turns close once on sight and a denied closure blocks submit',
       state: 'retired', outcome: 'incomplete', actions: [], failure},
   ];
   let denyClose = false;
+  let authorizeCalls = 0;
   const closed: string[] = [];
   const submits: string[] = [];
   const routeChat = async (route: any) => {
     const action = route.request().url().split('/').at(-1);
     const body = route.request().postDataJSON();
-    if (action === 'authorize') return route.fulfill({json: {csrf: 'csrf'}});
+    if (action === 'authorize') {
+      authorizeCalls += 1;
+      if (authorizeCalls === 1) {
+        return route.fulfill({status: 500, contentType: 'text/html', body: '<h1>Server Error (500)</h1>'});
+      }
+      return route.fulfill({json: {csrf: 'csrf'}});
+    }
     if (action === 'history_page') return route.fulfill({json: {turns, next_before: null}});
     if (action === 'stream_page') return route.fulfill({contentType: 'text/event-stream', body: ': current\n\n'});
     if (action === 'cancel') {
@@ -3338,7 +3369,9 @@ test('open failed turns close once on sight and a denied closure blocks submit',
   await page.route('https://chat.test/chat/**', routeChat);
   await page.evaluate(id => { location.hash = 'conversation=' + id; }, conv);
   await page.addScriptTag({content: harness('chat.js')});
-  await expect(page.getByRole('button', {name: 'Retry'})).toHaveCount(2);
+  await expect(page.getByRole('button', {name: 'Retry'})).toHaveCount(2, {timeout: 10_000});
+  expect(authorizeCalls).toBeGreaterThanOrEqual(2);
+  await expect(page.locator('#chat-status')).not.toHaveText('Signed out');
   await expect.poll(() => [...closed].sort()).toEqual([older, newer].sort());
   await page.locator('#chat-text').fill('Next question');
   await page.locator('#send-chat').click();
@@ -3359,10 +3392,10 @@ test('open failed turns close once on sight and a denied closure blocks submit',
   await expect(page.locator('#chat-text')).toBeEnabled();
   await expect.poll(() => closed.length).toBeGreaterThanOrEqual(1);
   await expect(page.locator('.app-toast, #chat-error').filter({hasText: 'This request could not be completed.'}).first()).toBeVisible();
-  const cancelsBeforeSubmit = closed.length;
   await page.locator('#chat-text').fill('Keep this unsent question');
+  const cancelOnSubmit = page.waitForRequest(req => req.url().endsWith('/chat/api/cancel'));
   await page.locator('#send-chat').click();
-  await expect.poll(() => closed.length).toBeGreaterThan(cancelsBeforeSubmit);
+  await cancelOnSubmit;
   await expect(page.locator('#send-chat')).toBeEnabled();
   await expect(page.locator('#chat-text')).toHaveValue('Keep this unsent question');
   expect(submits).toEqual([]);
