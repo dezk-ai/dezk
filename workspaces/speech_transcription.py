@@ -97,7 +97,7 @@ def endpoint_checked(value):
 def request_checked(request):
     """The closed `transcribe` request of the control plane: the endpoint, the clip as base64, its container and
     an optional two-letter language. The clip must be the container it names."""
-    if type(request) is not dict or set(request) != REQUEST_FIELDS or request['action'] != 'transcribe':
+    if type(request) is not dict or set(request) - {'headers'} != REQUEST_FIELDS or request['action'] != 'transcribe':
         raise ProviderDenied('Invalid speech request.')
     language = request['language']
     if language is not None and (type(language) is not str or len(language) != 2 or not language.isalpha()
@@ -162,7 +162,8 @@ def _extract_deepgram_transcript(parsed):
     return text if type(text) is str else None
 
 
-def transcribe(endpoint, clip, container, language, credential, *, deadline=DEADLINE_SECONDS, connection=None):
+def transcribe(endpoint, clip, container, language, credential, *, deadline=DEADLINE_SECONDS, connection=None,
+               headers=None):
     """Send one clip and answer ``{'outcome': 'succeeded', 'text': ...}`` or ``{'outcome': 'failed', 'failure':
     <one of FAILURES>}``. Nothing the provider sent is carried out except the text."""
     dialect = speech_dialect(endpoint)
@@ -183,7 +184,7 @@ def transcribe(endpoint, clip, container, language, credential, *, deadline=DEAD
     else:
         body, kind = form(endpoint['model'], clip, container, language)
         answer = exchange(endpoint, SUFFIX, body, kind, 'application/json', credential, MAX_ANSWER_BYTES,
-                          deadline=deadline, connection=connection)
+                          deadline=deadline, connection=connection, headers=headers)
     del credential
     if 'failure' in answer:
         return answer
@@ -199,7 +200,7 @@ def transcribe(endpoint, clip, container, language, credential, *, deadline=DEAD
 
 
 def exchange(endpoint, suffix, body, kind, accept, credential, limit, *, deadline=DEADLINE_SECONDS, connection=None,
-             auth_header=None, path=None):
+             auth_header=None, path=None, headers=None):
     """One ``POST`` of ``body`` to ``suffix`` under the endpoint's path prefix (or explicit ``path``), with one
     deadline for the whole exchange. Answers ``{'data': <the 200 answer, at most limit bytes>}`` or a failure
     (:func:`failure`). The speech output of ADR 0305 slice 2 (``speech_output``) sends its text through the same
@@ -238,7 +239,7 @@ def exchange(endpoint, suffix, body, kind, accept, credential, limit, *, deadlin
     watchdog.start()
     try:
         connection.request('POST', request_path, body,
-                           {header_name: header_value, 'Content-Type': kind, 'Accept': accept})
+                           {**(headers or {}), header_name: header_value, 'Content-Type': kind, 'Accept': accept})
         owned['sock'] = connection.sock
         if connection.sock is not None:
             connection.sock.settimeout(remaining())

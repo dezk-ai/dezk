@@ -4,6 +4,7 @@ from unittest.mock import patch
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from uuid import uuid4
 
@@ -72,10 +73,23 @@ class WebSearchServiceTests(WebSearchCapFixture, TestCase):
         self.assertEqual(self.events()[-1][1], 'read')
         self.assertEqual((self.custody_calls[-1]['reason'], self.cap.used(self.owner['tenant'])), ('web.search', 1))
         self.assertEqual(len(self.rows()), 1)
+        # The further headers of a turn reach only a transport that takes them; another provider never gets them.
+        further, sent = {'X-Further': 'one'}, []
+        self.assertEqual(self.service.handle({**call, 'headers': further}, WORKER)['outcome'], 'read')
+        taking = SimpleNamespace(takes_headers=True, search=lambda query, limit, key, headers=None: sent.append(headers) or [])
+        with patch.object(self.service, 'transports', {'brave': taking}):
+            self.service.handle({**call, 'headers': further}, WORKER)
+            self.service.handle(call, WORKER)
+            for bad in ({'Authorization': 'x'}, {'X-Api-Key': 'x'}, {'X-Further': 'a\r\nb'}, 'x',
+                        {f'X-Further-{n}': 'x' for n in range(5)}):
+                with self.subTest(bad=bad), self.assertRaises(ProviderDenied):
+                    self.service.handle({**call, 'headers': bad}, WORKER)
+        self.assertEqual(sent, [further, None])
+        used = self.cap.used(self.owner['tenant'])
         self.authorized = False
         self.assertEqual(self.service.handle(call, WORKER), {'outcome': 'denied'})
         self.authorized = True
-        self.assertEqual((self.events()[-1][1], self.cap.used(self.owner['tenant'])), ('denied', 1))
+        self.assertEqual((self.events()[-1][1], self.cap.used(self.owner['tenant'])), ('denied', used))
         # `web_extract`: Brave has no extract, and Tavily gives the Hermes page shape with a cut text.
         pages = {'action': 'call', 'owner': self.owner, 'dispatch': self.dispatch, 'operation': 'web.extract',
                  'arguments': {'urls': ['https://example.org/a', 'https://example.org/b'], 'char_limit': 2000}}

@@ -35,9 +35,11 @@ def _source_text(item):
 
 class HostWebTools:
     """One run's web tool calls. `call_service(request)` sends one request to the web search
-    service; `record_source(grant, source)` keeps a result URL as a source of the turn."""
+    service; `record_source(grant, source)` keeps a result URL as a source of the turn.
+    `headers` are the further provider headers of the turn (`workspaces.provider_headers`), usually none."""
 
-    def __init__(self, call_service, record_source):
+    def __init__(self, call_service, record_source, headers=None):
+        self.further = {'headers': dict(headers)} if headers else {}
         self.call_service, self.record_source, self.calls, self.reads = call_service, record_source, 0, 0
         self._lock = threading.Lock()
 
@@ -66,7 +68,7 @@ class HostWebTools:
         reply = self.call_service({
             'action': 'call', 'owner': dict(grant['owner']), 'dispatch': grant['run'], 'operation': operation,
             'arguments': {'urls': first, 'char_limit': second} if name == EXTRACT_TOOL_NAME
-            else {'query': first, 'limit': second}})
+            else {'query': first, 'limit': second}, **self.further})
         if cancelled is not None and cancelled.is_set():
             return _failed('Cancelled.')
         outcome = reply.get('outcome') if isinstance(reply, dict) else None

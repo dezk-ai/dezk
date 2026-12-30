@@ -385,6 +385,13 @@ def _allowance() -> SpeechAllowance | None:
     return part
 
 
+def _further_headers(member, endpoint):
+    # An extension can name further headers for a request of this member; the open edition names none.
+    from workspaces.provider_headers import member_headers
+    headers = member_headers(member.organization_id, member.pk, endpoint)
+    return {'headers': headers} if headers else {}
+
+
 def _registry(request):
     from workspaces.service_rpc import RPC_SPEECH_OUTPUT_RESPONSE_LIMIT, rpc
     if not settings.MODEL_SELECTION_REGISTRY_SOCKET:
@@ -532,7 +539,8 @@ def speech_transcribe(request):
         return refused
     try:
         answer = _registry({'action': 'transcribe', 'tenant': str(member.organization_id), 'endpoint': endpoint,
-                            'clip': base64.b64encode(clip).decode(), 'container': container, 'language': language})
+                            'clip': base64.b64encode(clip).decode(), 'container': container, 'language': language,
+                            **_further_headers(member, endpoint)})
     except (ProviderDenied, OSError, ValueError) as exc:
         logger.warning('Dictation registry call failed: %s', type(exc).__name__)
         audit_sink.emit(audit_sink.composed(SPEECH_ACTION, {**fields, 'outcome': 'unknown'}, composer))
@@ -639,7 +647,7 @@ def speech_speak(request):
     request_fields = {key: value for key, value in endpoint.items() if key != 'voice'}
     try:
         answer = _registry({'action': 'speak', 'tenant': str(member.organization_id), 'endpoint': request_fields,
-                            'text': text, 'voice': chosen_voice})
+                            'text': text, 'voice': chosen_voice, **_further_headers(member, endpoint)})
     except (ProviderDenied, OSError, ValueError) as exc:
         logger.warning('Speech output registry call failed: %s', type(exc).__name__)
         audit_sink.emit(audit_sink.composed(SPEAK_ACTION, {**fields, 'outcome': 'unknown'}, composer))

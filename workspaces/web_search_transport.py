@@ -389,18 +389,19 @@ class DezkSearchTransport:
     provider = 'dezk'
     tls = True
     allow_private = False
+    takes_headers = True
 
     def __init__(self, config=None):
         self.host, self.port, self.pinned, self.timeout, self.context = configure(config, self.provider)
 
-    def search(self, query, limit, key):
+    def search(self, query, limit, key, headers=None):
         checked_call(query, limit)
         token = checked_key(key)
         if not token.startswith(DEZK_TOKEN_PREFIX):
             raise SearchFailed('credential-expired')
         payload = json.dumps({'query': query, 'limit': limit}, separators=(',', ':')).encode('utf-8')
         value = _json_object(exchange(self, 'POST', '/v1/search', {
-            'Accept': 'application/json', 'Content-Type': 'application/json',
+            **(headers or {}), 'Accept': 'application/json', 'Content-Type': 'application/json',
             'Authorization': 'Bearer ' + token, 'User-Agent': USER_AGENT}, payload))
         data = value.get('data')
         web_items = data.get('web') if type(data) is dict else None

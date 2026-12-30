@@ -334,14 +334,14 @@ def native_web_provider(config, mode):
     return provider
 
 
-def host_web_tools_factory(config, record_web):
+def host_web_tools_factory(config, record_web, headers=None):
     """ADR 0259: the factory of one run's host web tools. A provider round trip takes longer
     than a host service's usual answer."""
     socket_path = config['guest_web_search']['socket']
 
     def factory():
         from .web_search_tools import HostWebTools
-        return HostWebTools(lambda request: rpc(socket_path, request, wait=30), record_web)
+        return HostWebTools(lambda request: rpc(socket_path, request, wait=30), record_web, headers)
     return factory
 
 
@@ -850,7 +850,7 @@ def assemble(config, *, session, ledger, audit, gate, policy_store=None, host_to
         if web_provider is not None and assistant['kind'] == ADMIN:
             from .web_search_contract import assistant_web_tools
             broker.native_web_tools = assistant_web_tools(web_provider)
-            broker.host_web_tools_factory = host_web_tools_factory(config, web_sources)
+            broker.host_web_tools_factory = host_web_tools_factory(config, web_sources, broker.request_headers)
         host_loop_settings(broker, config, session)
         return WorkerAssembly(mode, statement, profile, transport, broker)
     # ADR 0266 and docs/editions.md: the host calls of a connector kind; the open edition has none, and it refuses a
@@ -894,7 +894,7 @@ def assemble(config, *, session, ledger, audit, gate, policy_store=None, host_to
     if web_provider is not None:
         from .web_search_contract import native_web_tools
         broker.native_web_tools = native_web_tools(web_provider)
-        broker.host_web_tools_factory = host_web_tools_factory(config, web_sources)
+        broker.host_web_tools_factory = host_web_tools_factory(config, web_sources, broker.request_headers)
     # ADR 0243 section 7: the host runs the children. The launcher names delegation only for a
     # guest-tools bot and a private turn; a room turn never delegates.
     delegation = config.get('guest_delegation', False)
@@ -905,20 +905,22 @@ def assemble(config, *, session, ledger, audit, gate, policy_store=None, host_to
 
 
 # The settings of each round of a turn that a ``round.admit`` hook may give.
-ROUND_SETTINGS = frozenset({'round_limits', 'turn_route'})
+ROUND_SETTINGS = frozenset({'round_limits', 'turn_route', 'request_headers'})
 
 
 def round_settings(config, mode):
     """The settings of each round of the turn (docs/editions.md amendment of 2026-11-26): the terms of each round's
     reservation (``round_limits``, ``workspaces.model_broker.ModelBroker.round_limits``) and the route that admits
-    each round (``turn_route``). An extension gives them from the turn configuration and mode (the ``round.admit``
-    hooks). A setting that no hook gives has its open value: no terms and no route, so the broker admits each round
-    with no class check. A configuration whose stored key names a limit or a routing entry that no hook admits
+    each round (``turn_route``), and further headers for each model and search request of the turn
+    (``request_headers``, ``workspaces.provider_headers``). An extension gives them from the turn configuration
+    and mode (the ``round.admit`` hooks). A setting that no hook gives has its open value: no terms, no route and
+    no header, so the broker admits each round with no class check. A configuration whose stored key names a limit or a routing entry that no hook admits
     refuses (``NotOffered``), and so does an unknown setting.
     The settings come from the turn and the launcher, never from the guest.
     One registry read, with no database query."""
     from .edition import EditionRefused
     from .extensions import NotOffered, required_contribution
+    from .provider_headers import headers_checked
     # Audit 17 (P2H-15): a tree with extensions that lacks a round.admit hook refuses; it never drops the fields.
     settings = required_contribution('round.admit', config=config, mode=mode)
     if not isinstance(settings, dict) or not ROUND_SETTINGS.issuperset(settings):
@@ -927,13 +929,17 @@ def round_settings(config, mode):
     if (settings.get('round_limits') is None and config.get('spend_caps') is not None
             or settings.get('turn_route') is None and config.get('sovereign') is not None):
         raise NotOffered()
-    return {'round_limits': None, 'turn_route': None, **settings}
+    return {'round_limits': None, 'turn_route': None, **settings,
+            'request_headers': headers_checked(settings.get('request_headers'))}
 
 
 def set_round_settings(broker, config, mode):
     """Set the turn's round settings (:func:`round_settings`) on the broker."""
     for name, value in round_settings(config, mode).items():
         setattr(broker, name, value)
+    # Only the OpenAI-compatible transport takes further headers, so another provider never gets them.
+    if hasattr(getattr(broker, 'transport', None), 'request_headers'):
+        broker.transport.request_headers = broker.request_headers
 
 
 def set_turn_usage(broker, config, session):

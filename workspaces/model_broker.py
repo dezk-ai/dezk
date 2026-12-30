@@ -450,6 +450,8 @@ class ModelBroker(
     # ``round_limits`` of ``workspaces.worker_assembly.round_settings``), or None. The terms add their fields to the
     # reservation and read a refused reservation; the open edition has none.
     round_limits = None
+    # The further provider headers of the turn (``workspaces.provider_headers``); the open edition has none.
+    request_headers = {}
     # docs/editions.md decision 2g: the open edition's per-turn usage record, which takes each model call's tokens
     # (``ModelSession.record_turn_usage``), and the company's own rates by model. Both are None in a worker that
     # does not set them (``workspaces.worker_assembly.set_turn_usage``).
