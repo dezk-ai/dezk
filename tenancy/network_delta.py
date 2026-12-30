@@ -27,7 +27,7 @@ from workspaces.hostname_policy import (
     FINDING_CLASSES, MAX_CREDENTIALED, MAX_SUBJECTS, SCHEMA, summary_text,
 )
 from workspaces.hostname_policy import delta as compiled_delta
-from workspaces.network_platform_ranges import platform_address_rules, platform_ranges
+from workspaces.network_platform_ranges import platform_address_rules, platform_hostname_rules, platform_ranges
 
 from .address_policy import _address_rules, _team_address_grants
 from .hostname_policy import (
@@ -134,9 +134,12 @@ def compiled_by_subject(document, organization, at, *, membership=None):
     if document is None:
         return {subject: None for subject in teams}
     try:
+        platform_denials = platform_hostname_rules(settings.PLATFORM_DENIALS)
+        mandatory_mediation = platform_hostname_rules(settings.MANDATORY_MEDIATION)
         denials = platform_address_rules(platform_ranges(tuple(settings.NETWORK_PLATFORM_RANGES)))
+        mandatory_address_mediation = platform_address_rules(settings.MANDATORY_ADDRESS_MEDIATION)
     except HostnamePolicyError as exc:
-        raise ValidationError("Platform address range configuration is invalid.") from exc
+        raise ValidationError("Platform network policy configuration is invalid.") from exc
     compiled = {}
     result = {}
     for subject, applicable in teams.items():
@@ -144,7 +147,11 @@ def compiled_by_subject(document, organization, at, *, membership=None):
         if key not in compiled:
             source = policy_source_for_teams(
                 document, key, evaluated_at=at, expires_at=MAX_TIMESTAMP,
-                platform_revision=PLATFORM_REVISION, platform_address_denials=denials)
+                platform_revision=PLATFORM_REVISION,
+                platform_denials=platform_denials,
+                mandatory_mediation=mandatory_mediation,
+                platform_address_denials=denials,
+                mandatory_address_mediation=mandatory_address_mediation)
             try:
                 compiled[key] = compile_hostname_policy(source)
             except ProviderDenied as exc:

@@ -212,6 +212,7 @@ class HostnamePolicyAuthoringTests(TestCase):
 
     def test_current_source_compiles_platform_ranges_as_address_denials(self):
         from django.test import override_settings
+        from workspaces.hostname_passthrough import unrestricted_passthrough
         from workspaces.hostname_policy import decide_address
         self.create(mode="allow-all",
                     company_address_grants=[{"cidr": "0.0.0.0/0", "protocol": "tcp",
@@ -224,7 +225,12 @@ class HostnamePolicyAuthoringTests(TestCase):
             },
             "generation": 2,
         }, "allow-all")
-        with override_settings(NETWORK_PLATFORM_RANGES=("10.9.0.0/16",)):
+        with override_settings(
+            NETWORK_PLATFORM_RANGES=("10.9.0.0/16",),
+            PLATFORM_DENIALS=("*.corp.example.com",),
+            MANDATORY_MEDIATION=("mail.example.com",),
+            MANDATORY_ADDRESS_MEDIATION=("192.0.2.0/24",),
+        ):
             source = CurrentHostnamePolicySource(mode="allow-all", clock=lambda: 100)(context)
         self.assertEqual({rule["cidr"] for rule in source["platform_address_denials"]},
                          {"169.254.0.0/16", "127.0.0.0/8", "::1/128", "fe80::/10", "10.9.0.0/16"})
@@ -235,10 +241,28 @@ class HostnamePolicyAuthoringTests(TestCase):
                                           port=80, at=101)
                 self.assertEqual((decision["decision"], decision["reason"]),
                                  ("deny", "platform-denied"))
+        for hostname, protocol, port, reason in (
+            ("a.corp.example.com", "https", 443, "platform-denied"),
+            ("a.corp.example.com", "http", 80, "platform-denied"),
+            ("mail.example.com", "https", 443, "mandatory-mediated"),
+        ):
+            with self.subTest(hostname=hostname, protocol=protocol, port=port):
+                decision = decide(compiled, hostname=hostname, protocol=protocol,
+                                  port=port, at=101)
+                self.assertEqual((decision["decision"], decision["reason"]),
+                                 ("deny", reason))
+        self.assertFalse(unrestricted_passthrough(compiled))
+        decision = decide_address(compiled, address="192.0.2.10", protocol="tcp",
+                                  port=443, at=101)
+        self.assertEqual((decision["decision"], decision["reason"]),
+                         ("deny", "mandatory-mediated"))
         self.assertEqual(decide_address(compiled, address="8.8.8.8", protocol="tcp",
                                         port=80, at=101)["decision"], "allow")
         with self.assertRaisesRegex(ProviderDenied, "configuration is invalid"), \
                 override_settings(NETWORK_PLATFORM_RANGES=("10.9.1.1/16",)):
+            CurrentHostnamePolicySource(mode="allow-all", clock=lambda: 100)
+        with self.assertRaisesRegex(ProviderDenied, "configuration is invalid"), \
+                override_settings(PLATFORM_DENIALS=("bad host",)):
             CurrentHostnamePolicySource(mode="allow-all", clock=lambda: 100)
 
 
