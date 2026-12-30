@@ -3,6 +3,7 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
+from django.db import OperationalError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -90,13 +91,22 @@ class MemberSweepTests(_MemberSweepFixture, TestCase):
 
         def stop(seconds):
             intervals.append(seconds)
-            if len(intervals) == 4:
+            if len(intervals) == 5:
                 raise SystemExit
         # The first pass waits for the host, and a pending computer or grant is asked again soon.
-        with patch('tenancy.member_deletion.scheduled_sweep',
-                   side_effect=[{'pending': 1}, {'pending': 0, 'grants_pending': 1}, {'pending': 0}]) as hourly:
+        # A database error in either call is logged and retried instead of stopping the thread.
+        with override_settings(SECURITY_AUDIT_SOCKET='/run/audit.sock', SHARE_STORE_ROOT='/var/empty/share-store'), \
+                patch('tenancy.member_deletion.scheduled_sweep',
+                      side_effect=[{'pending': 1}, OperationalError('db'), {'pending': 0, 'grants_pending': 1},
+                                   {'pending': 0}]) as hourly, \
+                patch('tenancy.published_pages.reconcile_store',
+                      side_effect=[OperationalError('db'), {'deleted': 0, 'missing': [], 'stopped': 0},
+                                   {'deleted': 0, 'missing': [], 'stopped': 0}]) as reconcile, \
+                self.assertLogs('tenancy.member_deletion', level='WARNING') as logs:
             start_hourly_sweep(sleep=stop).join(timeout=5)
-        self.assertEqual((hourly.call_count, intervals), (3, [300, 300, 300, 3600]))
+        self.assertEqual((hourly.call_count, reconcile.call_count, intervals), (4, 3, [300, 300, 3600, 300, 3600]))
+        self.assertIn('WARNING:tenancy.member_deletion:Share store reconcile failed: OperationalError', logs.output)
+        self.assertIn('WARNING:tenancy.member_deletion:Member sweep pass failed: OperationalError', logs.output)
         workspace.refresh_from_db()
         self.assertEqual(workspace.observed_state, Workspace.State.DELETED)
         self.assertEqual([socket for socket, _ in calls], ['/run/authority.sock'] * 2)
