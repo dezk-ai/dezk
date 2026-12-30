@@ -950,14 +950,14 @@ class RemoteLlamaTransport(KeptConnection):
             return session.post(self.config['base_url'] + self._path(payload), json=wire,
                                 headers=self._headers(), allow_redirects=False)
         async with send() as response:
-            if response.status not in (400, 422) or not self._without_thinking(wire):
+            if response.status not in (400, 422) or not self._without_extras(wire):
                 yield response
                 return
         async with send() as response:
             yield response
 
-    def _without_thinking(self, wire):
-        """Whether ``wire`` had the model's earlier thinking, which this takes out."""
+    def _without_extras(self, wire):
+        """Whether ``wire`` had fields that a server can refuse, which this takes out."""
         return False
 
     def _path(self, payload):

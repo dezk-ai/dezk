@@ -193,11 +193,20 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
             {'type': 'reasoning.text', 'index': 0, 'text': 'Read it.', 'signature': 'SIGNED'},
             {'type': 'reasoning.encrypted', 'index': 1, 'data': 'SEALED'}])
         self.assertNotIn('reasoning', asked)
-        # A server that refuses the field gets the same request without it, and none for the rest of the turn.
+        self.assertNotIn('cache_control', json.dumps(self.seen[-1][2]))
+        # A server that refuses the field gets the same request without it, and none for the rest of the turn. A price
+        # for a cache write in the server's list puts cache marks on the instructions and the newest message, until then.
         self.refused_field, sent = 'reasoning_details', len(self.seen)
+        self.models['data'][1]['pricing'] = {'input_cache_write': '0.00000178125'}
+        turn = self.turn()
         for _ in range(2):
-            self.assertEqual((await self.events())[-1]['type'], 'response.completed')
-        self.assertEqual(['reasoning_details' in body['messages'][-2] for _, _, body in self.seen[sent:]], [True, False, False])
+            self.assertEqual((await self.events(turn))[-1]['type'], 'response.completed')
+        bodies = [body['messages'] for path, _, body in self.seen[sent:] if body]
+        self.assertEqual(['reasoning_details' in messages[-2] for messages in bodies], [True, False, False])
+        marked = [{'type': 'text', 'text': '42', 'cache_control': {'type': 'ephemeral'}}]
+        self.assertEqual([messages[-1]['content'] for messages in bodies], [marked, '42', '42'])
+        self.assertEqual([json.dumps(messages).count('cache_control') for messages in bodies], [2, 0, 0])
+        del self.connections[-4:]
         del self.seen[sent:]
         # Non-openai-api endpoints (e.g. OpenRouter) also alias dotted tool names on the wire
         # and map returned calls back to the host's dotted names.
