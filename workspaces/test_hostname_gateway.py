@@ -514,6 +514,69 @@ class HostnameGatewayTests(SelectedHostnameStores, unittest.TestCase):
         evidence = self.audit_store.inspect(denied_attempt)
         self.assertEqual((evidence["state"], evidence["terminal"]["outcome"]),
                          ("terminal", "denied"))
+        with self.subTest(store="memory"):
+            conn_path = self.root / "mem-connections.sqlite"
+            audit_path = self.root / "mem-audit.sqlite"
+            gw_path = self.root / "mem-gateway.sqlite"
+            durable_audit = HostnameGatewayAuditStore(audit_path, initialize=True, capacity=2)
+            self.addCleanup(durable_audit.close)
+
+            def mem_records(path, kind, cap=2):
+                return memory_records(self.selected_records(path, kind, {"capacity": cap}), kind)
+
+            mem_connections = HostnameConnectionStore(
+                conn_path, capacity=2, records=mem_records(conn_path, "connections"))
+            self.addCleanup(mem_connections.close)
+            mem_audit = HostnameGatewayAuditStore(
+                audit_path, capacity=2, records=mem_records(audit_path, "gateway-audit"))
+            self.addCleanup(mem_audit.close)
+            mem_gateway = HostnameGatewayCoordinator(
+                gw_path, mem_connections, self.mapping_store, self.binding_store, mem_audit,
+                self.dialer, capacity=2, records=mem_records(gw_path, "gateway"))
+            self.addCleanup(mem_gateway.close)
+            self.gateway = mem_gateway
+            for offset in range(3):
+                attempt = self.prepare(now=NOW + offset)
+                self.execute(attempt, now=NOW + offset)
+                mem_gateway.finish(
+                    attempt["attempt_id"], owner=self.owner, generation=1,
+                    window=self.window, outcome="closed", now=NOW + offset + 1)
+            denied_id = str(uuid4())
+            with self.assertRaises(HostnameGatewayDenied):
+                self.prepare(attempt_id=denied_id, destination="8.8.8.8", now=NOW + 4)
+            failed = self.prepare(now=NOW + 4)
+            mem_gateway.abort(
+                failed["attempt_id"], owner=self.owner, generation=1,
+                window=self.window, now=NOW + 4)
+            active1 = self.prepare(now=NOW + 5)
+            self.prepare(now=NOW + 5)
+            with self.assertRaises(HostnameGatewayDenied):
+                self.prepare(now=NOW + 5)
+            self.assertEqual(len(mem_gateway.db.records._tables["rows"]), 2)
+            self.assertEqual(len(mem_audit.db.records._tables["rows"]), 2)
+            self.assertEqual(len(mem_connections.db.records._tables["rows"]), 2)
+            self.assertEqual(self.execute(active1, now=NOW + 5)["state"], "connected")
+            mem_gateway.finish(
+                active1["attempt_id"], owner=self.owner, generation=1,
+                window=self.window, outcome="closed", now=NOW + 6)
+            before_rollback = dict(mem_audit.db.records._tables["rows"])
+            from .hostname_state import HostnameOperation as HostnameOp
+            with self.assertRaisesRegex(RuntimeError, "abort"), mem_audit.db.records.transaction():
+                mem_audit.db.records.command(
+                    HostnameOp.GATEWAY_AUDIT_RESERVE_EVENTS_INSERT,
+                    (str(uuid4()), str(uuid4()), self.owner["workspace"], "{}", "0" * 64),
+                )
+                raise RuntimeError("abort")
+            self.assertEqual(mem_audit.db.records._tables["rows"], before_rollback)
+            active3 = self.prepare(now=NOW + 6)
+            self.assertEqual(active3["state"], "prepared")
+            self.assertEqual(
+                self.selected_sql(
+                    durable_audit,
+                    "SELECT attempt_id,state,terminal::jsonb->>'outcome' FROM gateway_events",
+                ).fetchall(),
+                [(denied_id, "terminal", "denied")],
+            )
 
     def test_prepare_retry_recovers_a_durable_pre_admission_reservation(self):
         attempt_id = str(uuid4())

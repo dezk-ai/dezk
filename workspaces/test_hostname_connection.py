@@ -283,6 +283,46 @@ class HostnameConnectionTests(SelectedHostnameStores, unittest.TestCase):
         row = self.selected_sql(self.connection_store,
             "SELECT state FROM connections").fetchone()
         self.assertEqual(row, ("terminal",))
+        with self.subTest(store="memory"):
+            from .hostname_state import memory_records
+            memory_path = self.root / "memory-connections.sqlite"
+            memory_connections = HostnameConnectionStore(
+                memory_path, capacity=2,
+                records=memory_records(
+                    self.selected_records(memory_path, "connections", {"capacity": 2}),
+                    "connections",
+                ),
+            )
+            self.addCleanup(memory_connections.close)
+            self.connection_store = memory_connections
+            first = self.open()
+            second = self.open()
+            memory_connections.finish(
+                first["connection_id"], owner=self.owner, generation=1,
+                window=self.window, outcome="closed", now=NOW + 1)
+            memory_connections.finish(
+                second["connection_id"], owner=self.owner, generation=1,
+                window=self.window, outcome="fenced", now=NOW + 1)
+            third = self.open(now=NOW + 2)
+            self.assertEqual(set(memory_connections.db.records._tables["rows"]),
+                             {second["connection_id"], third["connection_id"]})
+            with self.assertRaises(HostnameConnectionError):
+                memory_connections.finish(
+                    second["connection_id"], owner=self.owner, generation=1,
+                    window=self.window, outcome="failed", now=NOW + 2)
+            fourth = self.open(now=NOW + 2)
+            self.assertEqual(set(memory_connections.db.records._tables["rows"]),
+                             {third["connection_id"], fourth["connection_id"]})
+            with self.assertRaisesRegex(HostnameConnectionDenied, "capacity"):
+                self.open(now=NOW + 2)
+            memory_connections.finish(
+                third["connection_id"], owner=self.owner, generation=1,
+                window=self.window, outcome="closed", now=NOW + 3)
+            fifth = self.open(now=NOW + 3)
+            self.assertEqual(set(memory_connections.db.records._tables["rows"]),
+                             {fourth["connection_id"], fifth["connection_id"]})
+            self.assertEqual(self.require(fourth, now=NOW + 3)["connection_id"],
+                             fourth["connection_id"])
 
     def test_generation_transition_fences_old_active_records(self):
         old = self.open()

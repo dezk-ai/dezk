@@ -551,6 +551,13 @@ DURABLE_GATEWAY_OUTCOMES = frozenset({'denied','uncertain'})
 DURABLE_ADDRESS_OUTCOMES = frozenset({'denied'})
 _EVENT_FIELDS = ('connection_id','workspace','reservation','reservation_digest','binding',
                  'binding_digest','state','terminal','terminal_digest')
+_TERMINAL_PREDICATES = {
+    'connections': lambda row: row['state'] == 'terminal',
+    'gateway': lambda row: row['state'] == 'terminal',
+    'gateway-audit': lambda row: row['state'] == 'terminal',
+    'passthrough-dialer': lambda row: row['state'] in ('closed', 'failed'),
+    'address-audit': lambda row: row['outcome'] is not None,
+}
 
 
 class MemoryHostnameRecords:
@@ -563,11 +570,17 @@ class MemoryHostnameRecords:
         self._tables = {'rows': {}, 'workspaces': {}, 'routes': {}}
         self._active = self._readonly = False
         self._pending = []
+        self._capacity = None
 
     def require_configuration(self, kind, values):
         if kind != self.kind:
             raise ProviderDenied(REFUSAL)
         self.durable.require_configuration(kind, values)
+        if kind in _TERMINAL_PREDICATES:
+            if (type(values) is not tuple or len(values) != 1
+                    or type(values[0]) is not int or values[0] < 1):
+                raise ProviderDenied(REFUSAL)
+            self._capacity = values[0]
         if kind not in DURABLE_KINDS:
             # Nothing of this kind is written durably, so its connection is not kept.
             self.durable.close()
@@ -629,6 +642,26 @@ class MemoryHostnameRecords:
         rows[key] = row | values
         return 1
 
+    def _active_count(self, rows):
+        terminal = _TERMINAL_PREDICATES[self.kind]
+        return sum(not terminal(row) for row in rows.values())
+
+    def _evict_terminal(self, rows):
+        if self._capacity is None or len(rows) < self._capacity:
+            return
+        terminal = _TERMINAL_PREDICATES[self.kind]
+        needed = len(rows) - self._capacity + 1
+        evict = []
+        for key, row in rows.items():
+            if terminal(row):
+                evict.append(key)
+                if len(evict) == needed:
+                    break
+        for key in evict:
+            del rows[key]
+        if len(rows) >= self._capacity:
+            raise ProviderDenied(REFUSAL)
+
     def _cmd_connections(self, name, a):
         rows, workspaces = self._tables['rows'], self._tables['workspaces']
         result, changed = [], 0
@@ -651,13 +684,14 @@ class MemoryHostnameRecords:
         elif name == 'CONNECTION_INSERT_CONNECTIONS_INSERT':
             if a[0] in rows:
                 raise ProviderDenied(REFUSAL)
+            self._evict_terminal(rows)
             rows[a[0]] = dict(workspace=a[1], generation=a[2], body=a[3], state='active')
             changed = 1
         elif name == 'CONNECTION_INSERT_CONNECTIONS_BODY_STATE':
             if (row := rows.get(a[0])) is not None:
                 result = [(row['body'], row['state'])]
         elif name == 'CONNECTION_INSERT_CONNECTIONS_COUNT':
-            result = [(len(rows),)]
+            result = [(self._active_count(rows),)]
         elif name == 'CONNECTION_FENCE_CONNECTIONS_BODY_STATE_TERMINAL':
             changed = self._update_row(rows, a[1], body=a[0], state='terminal')
         elif name in ('CONNECTION_FENCE_CONNECTIONS_CONNECTION_ID_BODY',
@@ -682,6 +716,7 @@ class MemoryHostnameRecords:
                 result = [(row['body'], row['state'])]
         elif name == 'GATEWAY_RESERVE_RESERVATIONS_INSERT':
             self._require_unique(rows, a[0], 'connection_id', a[1])
+            self._evict_terminal(rows)
             rows[a[0]] = dict(connection_id=a[1], workspace=a[2], generation=a[3], body=None,
                               state='reserved')
             changed = 1
@@ -693,7 +728,7 @@ class MemoryHostnameRecords:
                       for key, row in rows.items()
                       if not match(row) and (key == a[0] or row['connection_id'] == a[1])]
         elif name == 'GATEWAY_RESERVE_ATTEMPTS_SELECT_COUNT':
-            result = [(len(rows),)]
+            result = [(self._active_count(rows),)]
         elif name == 'GATEWAY_RELEASE_RESERVATION_RESERVATIONS_DELETE':
             if (row := rows.get(a[0])) is not None and not match(row):
                 del rows[a[0]]
@@ -724,6 +759,7 @@ class MemoryHostnameRecords:
                            row['terminal'], row['terminal_digest'])]
         elif name == 'GATEWAY_AUDIT_RESERVE_EVENTS_INSERT':
             self._require_unique(rows, a[0], 'connection_id', a[1])
+            self._evict_terminal(rows)
             rows[a[0]] = dict(zip(_EVENT_FIELDS, (a[1], a[2], a[3], a[4], None, None, 'reserved',
                                                   None, None), strict=True))
             changed = 1
@@ -731,7 +767,7 @@ class MemoryHostnameRecords:
             result = [(key, row['connection_id'], row['reservation'], row['reservation_digest'])
                       for key, row in rows.items() if key == a[0] or row['connection_id'] == a[1]]
         elif name == 'GATEWAY_AUDIT_RESERVE_EVENTS_COUNT':
-            result = [(len(rows),)]
+            result = [(self._active_count(rows),)]
         elif name == 'GATEWAY_AUDIT_BIND_EVENTS_BINDING_BINDING_DIGEST_STATE_BOUND':
             changed = self._update_row(rows, a[2], binding=a[0], binding_digest=a[1], state='bound')
         elif name == 'GATEWAY_AUDIT_FINISH_EVENTS_STATE_TERMINAL_TERMINAL_TERMINAL_DIGEST':
@@ -845,10 +881,11 @@ class MemoryHostnameRecords:
         if name == 'ADDRESS_AUDIT_RESERVE_ATTEMPTS_INSERT':
             if a[0] in rows:
                 raise ProviderDenied(REFUSAL)
+            self._evict_terminal(rows)
             rows[a[0]] = dict(insert=a, outcome=None, bytes=None)
             changed = 1
         elif name == 'ADDRESS_AUDIT_RESERVE_ATTEMPTS_COUNT':
-            result = [(len(rows),)]
+            result = [(self._active_count(rows),)]
         elif name == 'ADDRESS_AUDIT_FINISH_ATTEMPTS_OUTCOME_BYTES_2':
             if (row := rows.get(a[0])) is not None:
                 result = [(row['outcome'], row['bytes'])]
@@ -879,6 +916,7 @@ class MemoryHostnameRecords:
         elif name == 'DIAL_RESERVE_ATTEMPTS_INSERT':
             if a[0] in rows:
                 raise ProviderDenied(REFUSAL)
+            self._evict_terminal(rows)
             rows[a[0]] = dict(request=a[1], request_digest=a[2], state='started', receipt=None,
                               close_receipt=None)
             changed = 1
@@ -887,7 +925,7 @@ class MemoryHostnameRecords:
         elif name == 'DIAL_RESERVE_ATTEMPTS_STATE_FAILED':
             changed = self._update_row(rows, a[0], state='failed')
         elif name == 'DIAL_RESERVE_ATTEMPTS_COUNT':
-            result = [(len(rows),)]
+            result = [(self._active_count(rows),)]
         elif name == 'DIAL_FINISH_ATTEMPTS_STATE_CLOSED_CLOSE_RECEIPT':
             changed = self._update_row(rows, a[1], state='closed', close_receipt=a[0])
         else:
