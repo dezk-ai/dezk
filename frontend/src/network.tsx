@@ -330,7 +330,7 @@ export function Network({data: initial, csrf}: {data: NetworkSnapshot; csrf: str
       <DeltaPanel preview={current} error={previewError} busy={reviewing} onConfirm={confirm} idPrefix="network" observe={observe}/>
       <div className="network-save"><button type="submit" disabled={!supported || reviewing || (!dirty && data.revision !== null)}>{current ? 'Review again' : 'Review and save'}</button>
         {dirty && <><button type="button" className="secondary" onClick={reset}>Discard changes</button><span className="muted small" role="status">Unsaved changes</span></>}
-        {dirty && data.revision !== base.revision && <p className="muted small" role="status" id="network-base-stale">A policy change saved revision {data.revision} while you were editing. Your edits are still based on revision {base.revision ?? 'none'}; review shows what they would change, or discard them to start from the new revision.</p>}
+        {dirty && data.revision !== base.revision && <p className="muted small" role="status" id="network-base-stale">A policy change saved revision {data.revision} while you were editing. Your edits are still based on revision {base.revision ?? 'none'}, so they cannot be saved. Discard them to start from the new revision, then make them again.</p>}
       </div>
     </form>
 

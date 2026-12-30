@@ -364,6 +364,7 @@ test('An approval while the policy has unsaved edits keeps the edits and says th
   await expect(page.getByLabel('Default policy')).toHaveValue('allow-all');
   await expect(page.locator('#network-form input[name=base_revision]')).toHaveValue('4');
   await expect(page.locator('#network-base-stale')).toContainText('saved revision 5 while you were editing');
+  await expect(page.locator('#network-base-stale')).toContainText('so they cannot be saved');
   await page.getByRole('button',{name:'Discard changes'}).click();
   await expect(page.locator('#network-base-stale')).toHaveCount(0);
   await expect(page.locator('#network-form input[name=base_revision]')).toHaveValue('5');
