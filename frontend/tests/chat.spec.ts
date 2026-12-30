@@ -3371,7 +3371,8 @@ test('open failed turns close once on sight and a denied closure blocks submit',
   await page.addScriptTag({content: harness('chat.js')});
   await expect(page.getByRole('button', {name: 'Retry'})).toHaveCount(2, {timeout: 10_000});
   expect(authorizeCalls).toBeGreaterThanOrEqual(2);
-  await expect(page.locator('#chat-status')).not.toHaveText('Signed out');
+  await expect(page.locator('#chat-text')).toBeEnabled();
+  await expect(page.locator('#chat-status')).toHaveText('Up to date');
   await expect.poll(() => [...closed].sort()).toEqual([older, newer].sort());
   await page.locator('#chat-text').fill('Next question');
   await page.locator('#send-chat').click();
