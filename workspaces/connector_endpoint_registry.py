@@ -336,41 +336,6 @@ def catalog_checked(value, tenant):
     return answers
 
 
-# The retired company_skills and company_skill wire actions (ADR 0125) keep these
-# validators only for a rolling service upgrade; django_company_skills answers empty,
-# and nothing produces the full answer shape. Remove the actions and the validators
-# once no deployed runtime sends either action.
-SKILL_META = {'name': 64, 'description': 1024, 'identifier': 256, 'source': 32, 'trust_level': 32,
-              'scan_verdict': 32, 'digest': 64}
-
-
-def skill_checked(value, tenant, files=False):
-    """One company skill answer (ADR 0092) in the closed shape the runtime
-    keeps; with ``files`` the bundle's text files, in the store's bounds."""
-    from .skill_store import checked_bundle
-    expected = {'tenant', 'revision', 'enabled', *SKILL_META, *(('files',) if files else ())}
-    if not isinstance(value, dict) or set(value) != expected or value['tenant'] != tenant:
-        raise ProviderDenied('Invalid company skill answer.')
-    if type(value['revision']) is not int or value['revision'] < 1 or type(value['enabled']) is not bool:
-        raise ProviderDenied('Invalid company skill answer.')
-    for key, limit in SKILL_META.items():
-        if type(value[key]) is not str or not value[key] or len(value[key].encode('utf-8')) > limit:
-            raise ProviderDenied('Invalid company skill answer.')
-    if files:
-        checked_bundle({key: value[key] for key in ('name', 'description', 'identifier', 'source', 'trust_level',
-                                                     'scan_verdict', 'files')})
-    return dict(value)
-
-
-def skills_checked(values, tenant):
-    if not isinstance(values, list) or len(values) > 64:
-        raise ProviderDenied('Invalid company skill answer.')
-    checked = [skill_checked(value, tenant) for value in values]
-    if len({item['name'] for item in checked}) != len(checked):
-        raise ProviderDenied('Invalid company skill answer.')
-    return checked
-
-
 def catalog_skill_checked(value, tenant, subject, scope, catalog_id, revision, profile):
     """Closed authoring answer; IDs and content never substitute for owner checks."""
     from .skill_catalog_contract import PublishedSkillRevision
@@ -652,20 +617,17 @@ class ConnectorEndpointRegistry:
         if action == 'company_skills':
             if set(request) != {'action', 'tenant', 'subject'}:
                 raise ProviderDenied('Invalid connector-endpoint registry request.')
-            tenant, subject = _tenant(request['tenant']), _tenant(request['subject'])
-            if self.company_skills is None:
-                return []
-            return skills_checked(self.company_skills(tenant, subject), tenant)
+            _tenant(request['tenant']), _tenant(request['subject'])
+            # Retired ADR 0125 wire action answers empty during rolling upgrades.
+            return []
         if action == 'company_skill':
             if (set(request) != {'action', 'tenant', 'name', 'revision'} or type(request['name']) is not str
                     or not 1 <= len(request['name']) <= 64 or type(request['revision']) is not int
                     or not 1 <= request['revision'] < 2**53):
                 raise ProviderDenied('Invalid connector-endpoint registry request.')
-            tenant = _tenant(request['tenant'])
-            answer = self.company_skill(tenant, request['name'], request['revision']) if self.company_skill is not None else None
-            if answer is None:
-                raise ProviderDenied('Company skill not found.')
-            return skill_checked(answer, tenant, files=True)
+            _tenant(request['tenant'])
+            # Retired ADR 0125 wire action answers not found during rolling upgrades.
+            raise ProviderDenied('Company skill not found.')
         if action == 'catalog_skill':
             if set(request) != {'action', 'tenant', 'subject', 'scope', 'catalog_id', 'revision', 'profile'}:
                 raise ProviderDenied('Invalid connector-endpoint registry request.')
@@ -821,16 +783,6 @@ class RegistryClient:
         return memberships_checked(
             rpc(self.socket_path, {'action': 'memberships', 'tenant': tenant, 'subject': subject},
                 expected_uid=self.expected_uid))
-
-    def company_skills(self, tenant, subject):
-        return skills_checked(
-            rpc(self.socket_path, {'action': 'company_skills', 'tenant': tenant, 'subject': subject},
-                expected_uid=self.expected_uid), tenant)
-
-    def company_skill(self, tenant, name, revision):
-        return skill_checked(
-            rpc(self.socket_path, {'action': 'company_skill', 'tenant': tenant, 'name': name, 'revision': revision},
-                expected_uid=self.expected_uid), tenant, files=True)
 
     def catalog_skill(self, tenant, subject, scope, catalog_id, revision, profile):
         tenant, subject, catalog_id = _tenant(tenant), _tenant(subject), _tenant(catalog_id)
