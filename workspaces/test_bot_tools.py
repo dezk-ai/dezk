@@ -110,7 +110,8 @@ class BotToolTests(TestCase):
                             '- **Trigger type:** GitHub webhook\n'
                             'Passcode: demo9999\n'
                             'api_key=synthetic_demo_value_12345\n'
-                            'ya29.synthetic_oauth_token_1234567890\n'
+                            f'access_token={"J" * 160}!end\n'
+                            'ya29.synthetic_oauth_token_1234567890-\n'
                             'https://api.service.example.org/hooks\n')
                 zf.writestr('grok-workspace-backup/bots/news/apps.md',
                             'Uses postgres://user:pass@db/app and localStorage and fetch("/api/items")')
@@ -125,7 +126,10 @@ class BotToolTests(TestCase):
             self.assertTrue(any(r['kind'] == 'oauth_access_token' for r in report['redactions']))
             redacted_routines = (staged / 'raw/bots/news/routines.md').read_text()
             self.assertNotIn('synthetic_demo_value_12345', redacted_routines)
-            self.assertNotIn('synthetic_oauth_token_1234567890', redacted_routines)
+            self.assertNotIn('J' * 20, redacted_routines)
+            self.assertNotIn('!end', redacted_routines)
+            self.assertNotIn('synthetic_oauth_token_1234567890-', redacted_routines)
+            self.assertNotIn('ya29.', redacted_routines)
             bot = report['bots'][0]
             self.assertEqual((bot['name'], bot['completeness'], bot['memory_over_16kib'], bot['memory_indexed_to_context']),
                              ('Morning Newspaper', 'partial', True, True))

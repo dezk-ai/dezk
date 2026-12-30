@@ -57,7 +57,9 @@ export function mountChatPanels(ctx: ChatContext) {
       proposal: (id: string) => ctx.transport.request<Proposal>('bot_proposal', {proposal: id}),
       decideProposal: async (id: string, decision: 'approve' | 'decline') => {
         const result = await ctx.transport.request<Proposal>('bot_proposal_decide', {proposal: id, decision});
-        if (decision === 'approve') await ctx.ops.refreshBots().catch(() => {});
+        if (decision === 'approve') await ctx.ops.refreshBots().catch(error => {
+          console.warn('Could not refresh agents after approving proposal.', error);
+        });
         else void ctx.ops.refreshBots();
         return result;
       },
