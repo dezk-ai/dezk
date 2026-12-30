@@ -4,6 +4,7 @@ from unittest import TestCase, mock
 from uuid import uuid4
 
 from .browser_tool_config import browser_tool_configuration, published_browser_tools, worker_entry
+from .browser_tool_contract import browser_features
 from .firecracker import ProviderDenied
 
 
@@ -51,6 +52,10 @@ class BrowserToolConfigurationTests(TestCase):
         press = tools['browser.press']['declaration']['function']['parameters']['properties']['key']
         self.assertEqual(press['enum'][:3], ['Enter', 'Tab', 'Shift+Tab'])
         self.assertEqual(len(press['enum']), 15)
+        combined = worker_entry(self.binding, self.service,
+                                features=browser_features('fc:browser-console-v3:browser-console-v2'))
+        self.assertEqual(set(published_browser_tools(combined, self.binding, protocol_version=2)), set(tools))
+        self.assertIn('ref', tools['browser.type']['declaration']['function']['parameters']['properties'])
         for entry in tools.values():
             self.assertEqual((entry['action_class'], entry['review']), ('computer-use', 'executor'))
         from .model_broker import ModelBroker
