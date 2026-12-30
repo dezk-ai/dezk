@@ -63,6 +63,18 @@ def _parse_network_post(member, post):
     )
 
 
+def _check_base_revision(organization, post):
+    """Refuse a company policy preview or save whose form started from an older revision."""
+    if 'base_revision' not in post:
+        return
+    current = current_hostname_policy(organization)
+    expected = '' if current is None else str(current.revision)
+    if post.get('base_revision', '') != expected:
+        raise ValidationError(
+            'The network policy changed since you opened this form. '
+            'Reload the page to start from the latest revision.')
+
+
 def _network_preview(member, post):
     """The ADR 0120 delta for a posted company or group network form.
 
@@ -95,6 +107,7 @@ def network_policy_delta(request):
         raise Http404
     from .network_delta import confirm_token
     try:
+        _check_base_revision(member.organization, request.POST)
         result, _ = _network_preview(member, request.POST)
     except ValidationError as exc:
         return JsonResponse({'error': '; '.join(exc.messages)}, status=400)
@@ -114,6 +127,7 @@ def hostname_policy_update(request):
             # The tenant lock `create_hostname_policy` takes, taken first so the
             # delta is compared with the policy the save will replace.
             organization = Organization.objects.select_for_update().get(pk=member.organization_id)
+            _check_base_revision(organization, request.POST)
             fields = _parse_network_post(member, request.POST)
             result = policy_delta(organization, candidate_document(organization, **fields))
             if result['refused']:

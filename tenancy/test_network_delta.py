@@ -193,6 +193,17 @@ class NetworkDeltaTests(TestCase):
         document = current_hostname_policy(self.company)
         self.assertEqual(document.delta_counts, {**{cls: 0 for cls in FINDING_CLASSES}, 'mode-widened': 3})
         self.assertEqual(response['snapshots']['network']['preview'], reverse('network-policy-preview'))
+        next_form = {**COMPANY_FORM, 'mode': 'team-only'}
+        next_token = self.preview({**next_form, 'base_revision': '2'}).json()['confirm']
+        stale_preview = self.preview({**next_form, 'base_revision': '1'})
+        self.assertEqual(stale_preview.status_code, 400)
+        self.assertIn('changed since you opened this form', stale_preview.json()['error'])
+        stale_save = self.save({**next_form, 'base_revision': '1', 'confirm': next_token})
+        self.assertIn('changed since you opened this form', stale_save['text'])
+        self.assertEqual(current_hostname_policy(self.company).revision, 2)
+        current_save = self.save({**next_form, 'base_revision': '2', 'confirm': next_token})
+        self.assertIn('Network rules saved:', current_save['text'])
+        self.assertEqual(current_hostname_policy(self.company).revision, 3)
 
     def test_delta_counts_are_validated_on_the_revision(self):
         self.assertEqual(self.policy().delta_counts, {})

@@ -140,7 +140,8 @@ function ObservationPanel({observation, csrf}: {observation: Observation; csrf: 
 /** What the hook of a `connections.section` entry with the place network-tab receives: the snapshot, the root of the tab
  * (to know when it shows), the selected section, and the tab button of a section. */
 export type NetworkSectionProps = {data: NetworkSnapshot; csrf: string; root: RefObject<HTMLDivElement | null>;
-  section: string; setSection: (section: string) => void; tab: (name: string, label: string) => ReactNode};
+  section: string; setSection: (section: string) => void; tab: (name: string, label: string) => ReactNode;
+  onSnapshot?: (next: NetworkSnapshot) => void};
 /** The parts of the sections that the hook gives, at their places: `status` after the introduction, `tabs` after the
  * Access policy tab, and `panels` before the policy panel. */
 export type NetworkSection = {status?: ReactNode; tabs?: ReactNode; panels?: ReactNode};
@@ -188,15 +189,15 @@ export function Network({data: initial, csrf}: {data: NetworkSnapshot; csrf: str
   const reset = () => {setBase(data); setRules(initialRules(data)); setAddressRules(initialAddressRules(data)); setMode(data.mode);
     nextId.current = initialRules(data).length; nextAddressId.current = initialAddressRules(data).length;};
   useEffect(() => {if (data !== base && !dirty) reset();}, [data]);
+  const applySnapshot = (fresh: NetworkSnapshot) => {
+    setOrder(current => [...current, ...(fresh.egress_requests ?? []).map(item => item.id).filter(next => !current.includes(next))]);
+    setData(fresh);
+  };
   const decide = (id: string, destination: string, answer: DecisionAnswer) => {
     // A refusal is kept too, so a request that left the list still shows why.
     setDecided(current => ({...current, [id]: {destination, text: answer.text, ok: answer.ok}}));
     requestAnimationFrame(() => document.getElementById(`egress-${id}`)?.focus({preventScroll: true}));
-    if (answer.network) {
-      const fresh = answer.network;
-      setOrder(current => [...current, ...(fresh.egress_requests ?? []).map(item => item.id).filter(next => !current.includes(next))]);
-      setData(fresh);
-    }
+    if (answer.network) applySnapshot(answer.network);
   };
   const [view,setView]=useState<'hostnames'|'addresses'>('hostnames');
   const root=useRef<HTMLDivElement>(null);
@@ -251,7 +252,7 @@ export function Network({data: initial, csrf}: {data: NetworkSnapshot; csrf: str
     id={`network-section-${name}`} aria-controls={`network-section-panel-${name}`} aria-selected={section===name}
     className={'tab'+(section===name?' active':'')} onClick={()=>setSection(name)}>{label}</button>;
   const added=useSlot('connections.section').filter(entry=>(entry.data as {place?: string} | undefined)?.place==='network-tab')
-    .map(entry=>({id:entry.id,...entry.hook?.({data,csrf,root,section,setSection,tab:sectionTab} satisfies NetworkSectionProps) as NetworkSection}));
+    .map(entry=>({id:entry.id,...entry.hook?.({data,csrf,root,section,setSection,tab:sectionTab,onSnapshot:applySnapshot} satisfies NetworkSectionProps) as NetworkSection}));
   const parts=(part: keyof NetworkSection)=>added.map(item=><Fragment key={item.id}>{item[part]}</Fragment>);
   return <div ref={root} className="network-policy"><p className="muted">{slotText('network.subtitle', 'Control internet access.')}</p>
     {parts('status')}
@@ -271,6 +272,7 @@ export function Network({data: initial, csrf}: {data: NetworkSnapshot; csrf: str
     {(retiredRules>0||retiredAddressRules>0)&&<p className="error" role="alert" id="network-retired-rules">{[[retiredRules,'hostname rule'],[retiredAddressRules,'IP rule']].filter(([count])=>count).map(([count,noun])=>`${count} ${noun}${count===1?'':'s'}`).join(' and ')} still {retiredRules+retiredAddressRules===1?'belongs':'belong'} to a removed group and {retiredRules+retiredAddressRules===1?'applies':'apply'} to no one. Choose a current group or Company for each, or remove {retiredRules+retiredAddressRules===1?'it':'them'}.</p>}
     <form ref={form} method="post" action={data.action} id="network-form" onSubmit={submit}>
       <input type="hidden" name="csrfmiddlewaretoken" value={csrf}/>
+      <input type="hidden" name="base_revision" value={base.revision ?? ''}/>
       {Object.entries(fields(rules)).map(([name,value]) => <input key={name} type="hidden" name={name} value={value}/>)}
       {Object.entries(addressFields(addressRules)).map(([name,value]) => <input key={name} type="hidden" name={name} value={value}/>)}
       <input type="hidden" name="mode" value={mode}/>
@@ -328,7 +330,7 @@ export function Network({data: initial, csrf}: {data: NetworkSnapshot; csrf: str
       <DeltaPanel preview={current} error={previewError} busy={reviewing} onConfirm={confirm} idPrefix="network" observe={observe}/>
       <div className="network-save"><button type="submit" disabled={!supported || reviewing || (!dirty && data.revision !== null)}>{current ? 'Review again' : 'Review and save'}</button>
         {dirty && <><button type="button" className="secondary" onClick={reset}>Discard changes</button><span className="muted small" role="status">Unsaved changes</span></>}
-        {dirty && data.revision !== base.revision && <p className="muted small" role="status" id="network-base-stale">An approved access request saved revision {data.revision} while you were editing. Your edits are still based on revision {base.revision ?? 'none'}; review shows what they would change, or discard them to start from the new revision.</p>}
+        {dirty && data.revision !== base.revision && <p className="muted small" role="status" id="network-base-stale">A policy change saved revision {data.revision} while you were editing. Your edits are still based on revision {base.revision ?? 'none'}, so they cannot be saved. Discard them to start from the new revision, then make them again.</p>}
       </div>
     </form>
 

@@ -100,7 +100,7 @@ test('Network preserves every policy category while changing the mode',async({pa
   for(const mode of ['none','allow-all','team-only']){
     await page.getByLabel('Default policy').selectOption(mode);
     await reviewAndConfirm(page);
-    expect(await page.evaluate(()=>(window as any).submitted)).toEqual({action:'/network/save',body:{csrfmiddlewaretoken:'csrf',confirm:CONFIRM,mode,
+    expect(await page.evaluate(()=>(window as any).submitted)).toEqual({action:'/network/save',body:{csrfmiddlewaretoken:'csrf',base_revision:'4',confirm:CONFIRM,mode,
       company_defaults:'*.example.com',company_restrictions:'blocked.example.com',company_locks:'locked.example.com',team_grants:JSON.stringify({eng:['group.example.com']}),
       company_address_grants:JSON.stringify([{cidr:'203.0.113.0/24',protocol:'tcp',port_start:443,port_end:443}]),
       company_address_restrictions:'[]',company_address_locks:'[]',
@@ -362,9 +362,12 @@ test('An approval while the policy has unsaved edits keeps the edits and says th
   await expect(page.locator('#egress-req-1').getByRole('status')).toContainText('Egress request approved.');
   await page.getByRole('tab',{name:'Access policy',exact:true}).click();
   await expect(page.getByLabel('Default policy')).toHaveValue('allow-all');
+  await expect(page.locator('#network-form input[name=base_revision]')).toHaveValue('4');
   await expect(page.locator('#network-base-stale')).toContainText('saved revision 5 while you were editing');
+  await expect(page.locator('#network-base-stale')).toContainText('so they cannot be saved');
   await page.getByRole('button',{name:'Discard changes'}).click();
   await expect(page.locator('#network-base-stale')).toHaveCount(0);
+  await expect(page.locator('#network-form input[name=base_revision]')).toHaveValue('5');
   await expect(page.getByLabel('Default policy')).toHaveValue('defaults-plus-team');
 });
 
