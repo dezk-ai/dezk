@@ -239,6 +239,7 @@ class BotModelChoiceTests(TestCase):
             with self.assertRaisesRegex(ValidationError, 'retired|Model choice is unavailable'):
                 choose(self.person, self.bot, self.spark)
         # Company default and group policy reject switching onto retiring/retired qwen.
+        self.allow([self.spark])
         lc_qwen_retiring = {self.qwen.removeprefix('endpoint:'): {
             'lifecycle': 'retiring', 'retires_on': '2027-01-30',
             'replacement': self.spark, 'replacement_label': 'Spark'}}

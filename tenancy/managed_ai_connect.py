@@ -341,12 +341,13 @@ def _live_catalog_models(org, member=None, *, ttl_seconds=_CATALOG_CACHE_TTL_SEC
     def _cache_put(entries_tuple, ttl):
         if ttl <= 0:
             return
+        put_now = time.monotonic()
         org_str = str(org.pk)
         with _CATALOG_CACHE_LOCK:
             for stale in [k for k, (exp, _) in _CATALOG_CACHE.items()
-                          if exp <= now or (k[0] == org_str and k[1] == origin)]:
+                          if exp <= put_now or (k[0] == org_str and k[1] == origin)]:
                 _CATALOG_CACHE.pop(stale, None)
-            _CATALOG_CACHE[cache_key] = (now + ttl, entries_tuple)
+            _CATALOG_CACHE[cache_key] = (put_now + ttl, entries_tuple)
             while len(_CATALOG_CACHE) > _CATALOG_CACHE_MAX_ENTRIES:
                 oldest = min(_CATALOG_CACHE, key=lambda k: _CATALOG_CACHE[k][0])
                 _CATALOG_CACHE.pop(oldest, None)
