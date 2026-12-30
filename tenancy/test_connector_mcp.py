@@ -177,21 +177,26 @@ class MCPConnectorTests(ConnectorCatalogFixture):
         record = set_connector_operations(self.admin, record, ['search', 'read_page'], names={'read_page': [rule]})
         self.assertEqual((record.revision, registration_answer(record)['name_rules']), (4, {'read_page': [rule]}))
         self.assertEqual(endpoints.registration(tenant, 'docs')['name_rules'], {'read_page': [rule]})
+        # Editing connector settings keeps the name rules that still match enabled tools.
+        record = self.register(path='/mcp', audience=[str(self.engineering.pk)])
+        self.assertEqual((record.revision, record.name_rules), (5, {'read_page': [rule]}))
+        self.assertEqual(registration_answer(record)['name_rules'], {'read_page': [rule]})
+        self.assertEqual(endpoints.registration(tenant, 'docs')['name_rules'], {'read_page': [rule]})
         # The server changes search's schema: a re-discovery suspends it, read_page stays.
         self.state.tools[0] = {**SEARCH, 'inputSchema': {'type': 'object', 'properties': {'q': {'type': 'string'}}, 'required': ['q']}}
         record, summary = discover_connector(self.admin, record)
         self.assertEqual((record.revision, record.operations, record.suspended, summary['suspended']),
-                         (5, ['read_page'], ['search'], ['search']))
+                         (6, ['read_page'], ['search'], ['search']))
         # The suspended search can no longer look names up, so the rule is dropped, not published.
         self.assertEqual((record.name_rules, 'name_rules' in registration_answer(record)), ({}, False))
         self.assertEqual(endpoints.offered(tenant, member, 'docs'), ['read_page'])
         with self.assertRaisesRegex(ValidationError, 'suspended'):
             Connector(**{f.name: getattr(record, f.name) for f in Connector._meta.fields
                          if f.name not in ('id', 'created_at', 'revision', 'operations', 'effects')},
-                      revision=6, operations=['read_page', 'search'], effects={'read_page': 'read', 'search': 'read'}).save()
+                      revision=7, operations=['read_page', 'search'], effects={'read_page': 'read', 'search': 'read'}).save()
         # Re-enabling on a new revision offers it again on the new fingerprint.
         record = set_connector_operations(self.admin, record, ['read_page', 'search'])
-        self.assertEqual((record.revision, record.operations, record.suspended), (6, ['read_page', 'search'], []))
+        self.assertEqual((record.revision, record.operations, record.suspended), (7, ['read_page', 'search'], []))
         self.assertEqual(endpoints.offered(tenant, member, 'docs'), ['read_page', 'search'])
         self.assertEqual(record.tools[0]['fingerprint'], tool_fingerprint('search', self.state.tools[0]['inputSchema']))
         # A tool the server dropped leaves the enabled set; an edit keeps the discovery.
@@ -199,12 +204,13 @@ class MCPConnectorTests(ConnectorCatalogFixture):
         record, summary = discover_connector(self.admin, record)
         self.assertEqual((record.operations, [t['name'] for t in record.tools]), (['search'], ['search']))
         edited = self.register(audience=[str(self.engineering.pk)])
-        self.assertEqual((edited.revision, edited.operations, [t['name'] for t in edited.tools]), (8, ['search'], ['search']))
+        self.assertEqual((edited.revision, edited.operations, [t['name'] for t in edited.tools]), (9, ['search'], ['search']))
         self.assertEqual(endpoints.offered(tenant, member, 'docs'), ['search'])
         self.assertIsNone(endpoints.offered(tenant, str(self.outside.pk), 'docs'))
         # Another origin is another server: its tools must be discovered again.
         moved = self.register(origin='https://mcp2.example.test', audience=[str(self.engineering.pk)])
-        self.assertEqual((moved.revision, moved.operations, moved.tools, moved.protocol_revision), (9, [], [], ''))
+        self.assertEqual((moved.revision, moved.operations, moved.tools, moved.protocol_revision, moved.name_rules),
+                         (10, [], [], '', {}))
         # ADR 0095: its revision is unproven too, so it offers nothing at all.
         self.assertIsNone(endpoints.offered(tenant, member, 'docs'))
         # Re-discovering with a changed tool description alone suspends the tool without invalidating stored records.
@@ -347,6 +353,14 @@ class MCPConnectorTests(ConnectorCatalogFixture):
         record = Connector.objects.filter(label='docs').order_by('-revision').first()
         self.assertEqual((record.revision, record.operations, record.effects, record.name_rules),
                          (3, ['search', 'read_page'], {'search': 'read', 'read_page': 'write'}, {'read_page': [rule]}))
+        # Editing connector settings through the page keeps the saved name rule.
+        edited = self.after(reverse('connector-endpoint-update'), {
+            'label': 'docs', 'kind': 'mcp', 'origin': ORIGIN, 'path': '/api/mcp', 'credential_mode': 'per-user',
+            'enabled': 'on', 'audience': 'everyone'})
+        self.assertEqual(next(tool for row in edited.json()['snapshots']['connector_catalog']['rows'] if row['label'] == 'docs'
+                              for tool in row['tools'] if tool['name'] == 'read_page')['name_rule'], rule)
+        record = Connector.objects.filter(label='docs').order_by('-revision').first()
+        self.assertEqual((record.revision, record.name_rules), (4, {'read_page': [rule]}))
         # A schema change: the row marks the suspension until re-enabled.
         self.state.tools[0] = {**SEARCH, 'inputSchema': {'type': 'object', 'properties': {'q': {'type': 'string'}}}}
         again = self.after(reverse('connector-discover', args=['docs']), {})
@@ -367,7 +381,7 @@ class MCPConnectorTests(ConnectorCatalogFixture):
         self.assertIsNone(self.client.get(reverse('api-bootstrap')).json()['notices']['connector_result'])  # shown once
         self.assertEqual(probe.call_args.args[0]['path'], '/api/mcp')
         test = ConnectorEndpointTest.objects.get()
-        self.assertEqual((test.provider, test.outcome, test.connector.revision), ('docs', 'reachable', 4))
+        self.assertEqual((test.provider, test.outcome, test.connector.revision), ('docs', 'reachable', 5))
         # The page's own request gets the result and a fresh catalog as JSON and
         # leaves nothing behind for the next page load (ADR 0095 page work).
         answer = self.client.post(reverse('connector-endpoint-test'), {'label': 'docs'},
@@ -392,7 +406,7 @@ class MCPConnectorTests(ConnectorCatalogFixture):
         self.client.force_login(self.outside_user)
         self.assertEqual(self.client.post(reverse('connector-discover', args=['docs']), {}).status_code, 404)
         self.assertEqual(self.client.post(reverse('connector-operations', args=['docs']), {}).status_code, 404)
-        self.assertEqual(Connector.objects.filter(label='docs').count(), 4)
+        self.assertEqual(Connector.objects.filter(label='docs').count(), 5)
 
     def open_token_store(self):
         """The open edition's store of pasted MCP keys behind the real grant authority, called in this thread."""
