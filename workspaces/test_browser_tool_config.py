@@ -39,6 +39,9 @@ class BrowserToolConfigurationTests(TestCase):
 
     def test_relay_features_are_closed_and_select_the_declared_tools(self):
         five = ['browser.click', 'browser.find', 'browser.navigate', 'browser.read', 'browser.type']
+        self.assertEqual(browser_features(None), [])
+        no_image = worker_entry(self.binding, self.service, features=browser_features(None))
+        self.assertEqual(sorted(published_browser_tools(no_image, self.binding, protocol_version=2)), five)
         self.assertNotIn('features', self.enabled)
         self.assertEqual(sorted(published_browser_tools(self.enabled, self.binding, protocol_version=2)),
                          five)
@@ -54,8 +57,9 @@ class BrowserToolConfigurationTests(TestCase):
         self.assertEqual(len(press['enum']), 15)
         combined = worker_entry(self.binding, self.service,
                                 features=browser_features('fc:browser-console-v3:browser-console-v2'))
-        self.assertEqual(set(published_browser_tools(combined, self.binding, protocol_version=2)), set(tools))
-        self.assertIn('ref', tools['browser.type']['declaration']['function']['parameters']['properties'])
+        combined_tools = published_browser_tools(combined, self.binding, protocol_version=2)
+        self.assertEqual(set(combined_tools), set(tools))
+        self.assertIn('ref', combined_tools['browser.type']['declaration']['function']['parameters']['properties'])
         for entry in tools.values():
             self.assertEqual((entry['action_class'], entry['review']), ('computer-use', 'executor'))
         from .model_broker import ModelBroker
