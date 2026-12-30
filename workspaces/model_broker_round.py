@@ -521,12 +521,29 @@ class _RespondV2Round:
             note += SPOKEN_NOTE
         self.raw_context['messages'].append({'role': 'user', 'content': note})
 
+    def _shows_final_file(self):
+        """Whether this answer-only round may still show a finished file (ADR 0145).
+
+        A long round that wrote the file can be the last one before time closes the tools. The member then read about
+        a file that never arrived (live runs, 2026-12-30). Only the first round that time chose may show it, so a
+        refused call still leaves the round after it for a text answer. A family whose final round declares no tools
+        keeps that rule."""
+        broker = self.broker
+        if (not self.time_final or self.round_number >= self.round_limit
+                or getattr(getattr(broker.profile, 'presentation', None), 'final_tools', None) is False
+                or not any(tool['function']['name'] == _mb().FILE_SHOW for tool in self.declared)):
+            return False
+        return broker.ledger.turn_pacing(self.grant)[1] == self.round_number
+
+    def _tools_open(self):
+        return self.round_number != self.last_round or self._shows_final_file()
+
     def _append_runtime_notice(self, stable_prefix):
         mb = _mb()
         broker = self.broker
         round_number, round_limit, last_round = self.round_number, self.round_limit, self.last_round
         notice = ((mb.job_final_notice(broker.ledger.final_limit(self.grant)) if getattr(broker, '_job_turn', False)
-                   else mb.TIME_FINAL_NOTICE)
+                   else mb.TIME_FINAL_NOTICE) + (mb.FINAL_FILE_NOTICE if self._shows_final_file() else '')
                   if self.time_final
                   else mb.CONTENT_FINAL_NOTICE if self.content_final
                   else mb.SHELL_NOOP_FINAL_NOTICE.format(count=self.shell_noop_count) if self.shell_noop_final
@@ -640,7 +657,7 @@ class _RespondV2Round:
                         if getattr(broker.profile, 'accepts_closed_tools', False) else ())
         self.closed_options = {'closed_tools': closed_tools} if closed_tools else {}
         self.request_options = {**self.closed_options, **broker._bound_options(self.grant, self.round_number)}
-        allow_tools = self.round_number != self.last_round
+        allow_tools = self._tools_open()
         probed = self._probe_context_with_images(self.raw_context)
         # A turn that already compacted has made its one summary call; it keeps that history and shortens tool results.
         if (getattr(broker, '_forced_compaction', None) != broker._turn_key(self.grant) and broker._may_compact()
@@ -719,7 +736,7 @@ class _RespondV2Round:
         try:
             self.payload, self.input_bound, self.reserve = (
                 broker.profile.request(self.assembled, allow_tools=False, **request_options)
-                if self.round_number == self.last_round
+                if not self._tools_open()
                 else broker.profile.request(self.assembled, **request_options))
         except mb.DiagnosticDenied as exc:
             # The parts of a request refused as too large, for the run report (run 99a3e466 left none).
@@ -1377,7 +1394,8 @@ class _RespondV2Round:
                 broker.profile.max_output_tokens, self.argument_bytes)
         elif call['name'] == mb.UNAVAILABLE_TOOL:
             reviewed_call, routing_correction = call, mb.UNAVAILABLE_REFUSAL
-        elif self.round_number == self.last_round:
+        elif self.round_number == self.last_round and not (
+                call['name'] == mb.FILE_SHOW and self._shows_final_file()):
             reviewed_call, routing_correction = call, (
                 'The final model round is reserved for the answer. '
                 'This tool invocation ran nothing; no further tool calls are allowed.')
@@ -1602,7 +1620,7 @@ class _RespondV2Round:
         if getattr(broker.profile, 'scales_bound', False) is True:
             broker._observe_bound_scale(
                 self.grant, self.usage['input_tokens'], self.raw_context, self.assembled,
-                {**self.closed_options, 'allow_tools': self.round_number != self.last_round})
+                {**self.closed_options, 'allow_tools': self._tools_open()})
         self.outcome = ('tool_results_required' if self.observed else
                         'completed' if kind == 'response.completed' else 'failed')
         if (self.outcome == 'failed' and kind == 'response.incomplete'

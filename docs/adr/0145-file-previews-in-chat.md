@@ -597,3 +597,16 @@ Assistant turns and delegated subtasks do not end this way.
 This amendment does not change the bounds, the types or the content rules of `file.show`, and it needs no new computer image.
 
 Required tests: `workspaces/test_model_broker_v2_tools.py` ends a turn with the answer of a shown file and makes no model call, and calls the model in each of the cases above.
+
+## A finished file in the round that time makes final — 2026-12-30
+
+The host closes the tools when a turn's remaining time leaves no room for another round.
+A long round that writes a file can be the last round before that, and then the agent could only write text about a file that the member never received.
+The first round that time makes final now lets the agent show finished files, and its notice asks for the answer in the `answer` argument.
+Every other tool call in that round still runs nothing.
+When the member sees each file and one call has an answer, the turn ends with that text and no more model calls.
+In every other case the next round accepts text only.
+A model family whose final round declares no tools keeps its rule, so this change does not apply to it.
+The rounds that a round limit, repeated work or a content limit makes final do not change.
+
+Required tests: `workspaces/test_model_broker_v2_tools.py` shows a file in the round that time makes final, and runs no other tool there.

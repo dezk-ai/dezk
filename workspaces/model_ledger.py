@@ -185,6 +185,8 @@ def job_final_notice(limit):
 TIME_FINAL_NOTICE = ('[Host notice: this turn has nearly reached its time limit.] This is the final '
                      'round. Answer now without requesting more tools. Report what you completed, what '
                      'you found, and what remains, so the user can continue.')
+FINAL_FILE_NOTICE = (' One exception: if you finished a file that you have not shown yet, call file.show with it and '
+                     'put your answer in its answer argument. No other tool runs.')
 # A tool call whose arguments are not one JSON object never runs either.
 MALFORMED_CALL_REFUSAL = (
     'This tool call ran nothing because its arguments were not one valid JSON object. '
