@@ -411,8 +411,11 @@ class WebSearchTests(_WebSearchFixture, TestCase):
 
 
     def test_validation_failure_and_later_off_preserve_the_working_key(self):
-        original, _ = web_search.register_key(self.admin, KEY)
+        original, _ = web_search.register_key(self.admin, KEY, only_first=True)
         before = web_search.entry(self.company.pk).updated_at
+        with self.assertRaisesMessage(ValidationError, 'already has a web search setting'):
+            web_search.register_key(self.admin, KEY + 'automatic', only_first=True)
+        self.assertEqual(list(WebSearchKey.objects.values_list('pk', flat=True)), [original.pk])
         for outcome in ('credential-expired', 'throttled', 'provider-failed'):
             with self.subTest(outcome=outcome):
                 self.key_transport.fail = outcome
