@@ -439,6 +439,8 @@ EVENTS = ('member.adding', 'member.erasing', 'connector.removed', 'grant.revoked
           # Note: the further sources of a room profile (tenancy.rooms), and how a member connects to an MCP
           # server (tenancy.connector_endpoints).
           'room.sources', 'connector.connecting',
+          # The further headers of a speech request for a member (workspaces.provider_headers).
+          'provider.headers',
           # Note: the history row of an operator action (tenancy.operator_actions.operator_history).
           'operator.history')
 HOOK_KINDS = ('notify', 'veto', 'around', 'contribute')

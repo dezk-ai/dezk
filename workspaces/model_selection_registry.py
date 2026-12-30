@@ -103,6 +103,12 @@ def selection_checked(value, tenant):
             'local_model': None, 'endpoint': endpoint_checked(value['endpoint'])}
 
 
+def further_headers(request):
+    """The further headers of a speech request that the control plane named (``workspaces.provider_headers``)."""
+    from .provider_headers import headers_checked
+    return {'headers': headers_checked(request['headers'])} if 'headers' in request else {}
+
+
 def custody_credential(socket_path, expected_uid):
     """`credential(tenant, key)` over the model-provider key store socket: the
     key's text for a Test (reason `model.test`), which the caller uses for one
@@ -233,7 +239,7 @@ class ModelSelectionRegistry:
         endpoint, clip, container, language = request_checked(request)
         return self._with_speech_credential(
             tenant, endpoint, SPEECH_KEY_REASON,
-            lambda secret: self.transcribe(endpoint, clip, container, language, secret))
+            lambda secret: self.transcribe(endpoint, clip, container, language, secret, **further_headers(request)))
 
     def _transcribe_session(self, request):
         """One streaming dictation session (ADR 0305): resolve the company key for this handshake only, mint a
@@ -253,7 +259,7 @@ class ModelSelectionRegistry:
         endpoint, text, voice = request_checked(request)
         return self._with_speech_credential(
             tenant, endpoint, SPEECH_OUTPUT_KEY_REASON,
-            lambda secret: self.speak(endpoint, text, voice, secret))
+            lambda secret: self.speak(endpoint, text, voice, secret, **further_headers(request)))
 
     def _test(self, request):
         """The probe against a registered endpoint's target: no prompt, no

@@ -50,6 +50,7 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
             return web.json_response(self.models, status=self.status)
         async def chat(request):
             body = await request.json()
+            self.further = request.headers.get('X-Further')
             self.seen.append((request.path, request.headers.get('Authorization'), body))
             self.connections.append(request.transport)
             self.entered.set()
@@ -122,6 +123,16 @@ class OpenAIHTTPTests(IsolatedAsyncioTestCase):
         self.assertNotIn(SECRET, json.dumps(events))
         self.assertNotIn(SECRET, json.dumps(self.transport.config))
         self.assertNotIn('Authorization', self.transport._headers())
+        self.assertIsNone(self.further)
+        # The further headers that an extension gives a turn go with each request, also of a child, beside the key.
+        self.transport.request_headers = {'X-Further': 'one'}
+        child = self.transport.for_child()
+        self.addAsyncCleanup(child.stop_readers)
+        for transport in (self.transport, child):
+            self.further = None
+            await self.events(transport)
+            self.assertEqual((self.further, self.seen[-1][1]), ('one', 'Bearer ' + SECRET))
+        self.transport.request_headers = {}
         self.assertNotIn('chat_template_kwargs', self.seen[-1][2])
         self.assertNotIn('tools', self.seen[-1][2])
         self.assertNotIn('tool_choice', self.seen[-1][2])

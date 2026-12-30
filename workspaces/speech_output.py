@@ -591,7 +591,7 @@ def preview_text(voice):
 
 def request_checked(request):
     """The closed ``speak`` request of the control plane: the endpoint, one part of speech text and the voice."""
-    if type(request) is not dict or set(request) != REQUEST_FIELDS or request['action'] != 'speak':
+    if type(request) is not dict or set(request) - {'headers'} != REQUEST_FIELDS or request['action'] != 'speak':
         raise ProviderDenied('Invalid speech request.')
     text = request['text']
     if type(text) is not str or not 1 <= len(text) <= PART_CHARS or not text.strip():
@@ -604,7 +604,7 @@ def is_mp3(data):
     return data[:3] == b'ID3' or (len(data) >= 2 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0)
 
 
-def speak(endpoint, text, voice, credential, *, deadline=DEADLINE_SECONDS, connection=None):
+def speak(endpoint, text, voice, credential, *, deadline=DEADLINE_SECONDS, connection=None, headers=None):
     """Send one part of speech text and answer ``{'outcome': 'succeeded', 'audio': <MP3 as base64>}`` or
     ``{'outcome': 'failed', 'failure': <one of FAILURES>}``. Nothing the provider sent is carried out except the
     audio, and only MP3 audio is taken."""
@@ -624,7 +624,7 @@ def speak(endpoint, text, voice, credential, *, deadline=DEADLINE_SECONDS, conne
     else:
         body = json.dumps({'model': endpoint['model'], 'input': text, 'voice': voice, 'response_format': 'mp3'}).encode()
         answer = exchange(endpoint, SUFFIX, body, 'application/json', AUDIO_TYPE, credential, MAX_AUDIO_BYTES,
-                          deadline=deadline, connection=connection)
+                          deadline=deadline, connection=connection, headers=headers)
     del credential
     if 'failure' in answer:
         return answer

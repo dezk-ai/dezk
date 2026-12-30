@@ -25,6 +25,7 @@ from .edition import audit_accepted
 from .errors import ProviderDenied
 from .service_rpc import caller_denied
 from .identifiers import canonical_uuid, workspace_owner
+from .provider_headers import headers_checked
 from .web_search_contract import (CAPABILITY, CUSTODY_CLASS, DAILY_CAP_MAX, EXTRACT_OPERATION, KEYED_PROVIDERS,
                                   OPERATION, PROVIDERS,
                                   SearchArgumentsDenied, SearchFailed, bound_extract, bound_result, classify,
@@ -307,7 +308,7 @@ class WebSearchService:
         return {'outcome': label, 'title': title, 'ms': _elapsed(started)}
 
     def _validate(self, req):
-        if (not isinstance(req, dict) or set(req) != REQUEST_FIELDS or req['action'] != 'call'
+        if (not isinstance(req, dict) or set(req) - {'headers'} != REQUEST_FIELDS or req['action'] != 'call'
                 or req['operation'] not in (OPERATION, EXTRACT_OPERATION)):
             raise ProviderDenied('Invalid web search request.')
         owner = workspace_owner(req['owner'], ProviderDenied, 'Invalid web search owner.')
@@ -321,6 +322,7 @@ class WebSearchService:
 
     def _call(self, req, uid):
         owner, dispatch, query, limit = self._validate(req)
+        further = headers_checked(req.get('headers'))
         operation = req['operation']
         extract = operation == EXTRACT_OPERATION
         arguments = {'urls': query} if extract else {'query': query, 'limit': limit}
@@ -372,7 +374,9 @@ class WebSearchService:
             try:
                 outcome, logged = 'unknown', {'outcome': 'unknown'}
                 try:
-                    raw = transport.extract(query, key) if extract else transport.search(query, limit, key)
+                    # Only a transport that takes the further headers of the turn gets them.
+                    more = {'headers': further} if further and getattr(transport, 'takes_headers', False) else {}
+                    raw = transport.extract(query, key) if extract else transport.search(query, limit, key, **more)
                 except Exception as exc:
                     label = classify(exc)
                     if label == 'credential-expired':

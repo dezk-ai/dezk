@@ -562,6 +562,18 @@ class HostCatalogFitTests(TestCase):
         recorded, grant = [], {'owner': {'tenant': 't', 'subject': 's', 'workspace': 'w'}, 'run': 'r'}
         # ADR 0259: the host's web tools keep the Hermes shapes, and each result URL is a source.
         import json
+        # A round.admit hook can name further headers of the turn: they go to the model's transport and to each search.
+        further = {'X-Further': 'one'}
+        with mock.patch('workspaces.extensions.required_contribution', return_value={'request_headers': further}):
+            broker = SimpleNamespace(transport=SimpleNamespace(request_headers={}))
+            worker_assembly.set_round_settings(broker, {}, mode)
+        self.assertEqual((broker.transport.request_headers, broker.request_headers), (further, further))
+        with mock.patch('workspaces.extensions.required_contribution',
+                        return_value={'request_headers': {'Host': 'x'}}), self.assertRaises(ProviderDenied):
+            round_settings({}, mode)
+        with mock.patch.object(worker_assembly, 'rpc', return_value={'outcome': 'failed'}) as asked:
+            worker_assembly.host_web_tools_factory(web, None, further)().run(grant, 'web_search', {'query': 'q'})
+        self.assertEqual(asked.call_args.args[1]['headers'], further)
         tools = worker_assembly.host_web_tools_factory(web, lambda _grant, source: recorded.append(source))()
         found = {'title': 'A', 'url': 'https://a.example.com/x', 'description': 'd', 'position': 1}
         # The source keeps the cleaned title and snippet as plain text; an empty one is left out.
@@ -573,6 +585,7 @@ class HostCatalogFitTests(TestCase):
             self.assertEqual(json.loads(tools.run(grant, 'web_search', {'query': 'q'})),
                              {'success': True, 'data': {'web': [found, marked, bare]}})
             self.assertEqual(asked.call_args.args[1]['arguments'], {'query': 'q', 'limit': 5})
+            self.assertNotIn('headers', asked.call_args.args[1])
             self.assertIn('Nothing ran.', tools.run(grant, 'web_search', {'query': ''}))
             self.assertIn('Nothing ran.', tools.run(grant, 'web_extract', {'urls': ['http://user:pw@a.example.com/']}))
             self.assertEqual(asked.call_count, 1)

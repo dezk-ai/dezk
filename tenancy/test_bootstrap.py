@@ -433,12 +433,20 @@ class BootstrapTests(TestCase):
                                                    'model': 'gpt-4o-mini-transcribe',
                                                    'key': {'handle': str(version.handle), 'provider_workspace': 'w',
                                                            'key_id': 'openai-api', 'key_version': 1}})
+            self.assertNotIn('headers', request)
             self.assertEqual([record['outcome'] for record in records], ['reserved', 'succeeded'])
             self.assertEqual(emitted, [(made[0], True, 0), (made[1], False, 1)])
             self.assertEqual((records[1]['kind'], records[1]['clip_seconds'], records[1]['text_chars'], records[1]['member']),
                              ('speech.transcribe', 4, 25, str(self.member.pk)))
             self.assertNotIn('Friday', json.dumps(records))
             self.assertNotIn('opus', json.dumps(records))
+            # An extension names further headers for the provider's request of this member.
+            answers.append(lambda request: {'outcome': 'succeeded', 'text': 'Book the room for Friday.'})
+            with mock.patch('workspaces.extensions.contribute', return_value={'X-Further': 'one'}) as asked:
+                self.assertEqual(send().status_code, 200)
+            asked.assert_called_once_with('provider.headers', organization=str(self.company.pk),
+                                          subject=str(self.member.pk), provider='openai-api')
+            self.assertEqual(called.call_args.args[0]['headers'], {'X-Further': 'one'})
             # A failure class answers a plain sentence and records the class; a registry that does not answer is unknown.
             records.clear()
             answers.append(lambda request: {'outcome': 'failed', 'failure': 'key-refused'})

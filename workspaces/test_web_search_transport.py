@@ -129,6 +129,10 @@ class WebSearchTransportTests(TestCase):
         self.assertEqual((request['path'], request['headers']['Authorization']),
                          ('/v1/search', 'Bearer dezk_gw_test_key_01'))
         self.assertEqual(json.loads(request['body']), {'query': 'current release', 'limit': 3})
+        dezk.search('current release', 3, b'dezk_gw_test_key_01', headers={'X-Further': 'one'})
+        request = self.state['requests'][-1]
+        self.assertEqual((request['headers']['X-Further'], request['headers']['Authorization']),
+                         ('one', 'Bearer dezk_gw_test_key_01'))
         with self.assertRaises(SearchFailed) as raised:
             dezk.search('current release', 3, b'sk-not-dezk-key')
         self.assertEqual(raised.exception.label, 'credential-expired')

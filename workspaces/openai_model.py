@@ -267,17 +267,20 @@ class OpenAITransport(RemoteLlamaTransport):
         self._listed = False
         # The tenant and member of the turn, which the broker sets from the turn's grant.
         self.cache_scope = None
+        # The further headers of the turn, which only an extension gives (workspaces.provider_headers).
+        self.request_headers = {}
 
     def for_child(self):
         """An independent transport for a delegated child so concurrent siblings do not share
         single-stream ``_active``, ``_secret``, ``_readers``, or ``_last_decoder`` state."""
         clone = type(self)(self.endpoint, self.profile, sock_read_timeout=self.sock_read_timeout)
         clone.stream_observer = self.stream_observer
+        clone.request_headers = self.request_headers
         return clone
 
     def _headers(self):
         key = self._secret
-        return {'Accept': 'text/event-stream', **({'Authorization': 'Bearer ' + key} if key else {})}
+        return {**self.request_headers, 'Accept': 'text/event-stream', **({'Authorization': 'Bearer ' + key} if key else {})}
 
     def _wire(self, payload):
         allow_x_search = getattr(self.profile, 'x_search', False) and payload.get('tool_choice') != 'none'

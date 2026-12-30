@@ -991,10 +991,11 @@ class RegistryTestActionTests(TestCase):
         from .speech_transcription import MAX_CLIP_BYTES, answer_checked, transcribe
 
         class Speech(BaseHTTPRequestHandler):
-            answers, posts = [], []
+            answers, posts, further = [], [], []
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers['Content-Length']))
+                Speech.further.append(self.headers.get('X-Further'))
                 auth = self.headers.get('Authorization')
                 if auth is None and self.headers.get('xi-api-key') is not None:
                     auth = 'xi-api-key:' + self.headers.get('xi-api-key')
@@ -1045,6 +1046,14 @@ class RegistryTestActionTests(TestCase):
         self.assertIn(b'name="model"\r\n\r\nwhisper-1', body)
         self.assertIn(b'name="language"\r\n\r\nen', body)
         self.assertEqual(custody.requests[-1]['reason'], 'speech.transcribe')
+        # The further headers that an extension names go with the clip and the text, beside the key.
+        Speech.answers.append((200, b'{"text": "ok"}'))
+        core.handle({**request, 'headers': {'X-Further': 'one'}}, 1001)
+        Speech.answers.append((200, b'ID3sound'))
+        core.handle({'action': 'speak', 'tenant': self.tenant, 'endpoint': endpoint, 'text': 'Hello.', 'voice': 'nova',
+                     'headers': {'X-Further': 'two'}}, 1001)
+        self.assertEqual(Speech.further, [None, 'one', 'two'])
+        self.assertEqual(Speech.posts[-1][1], 'Bearer sk-speech-company')
         # Each provider answer maps to one failure class; nothing else the provider said comes back.
         for status, data, kind in ((401, b'{"error": "bad key sk-speech-company"}', 'key-refused'),
                                    (400, b'{}', 'refused'), (503, b'busy', 'provider-error'),
@@ -1097,6 +1106,7 @@ class RegistryTestActionTests(TestCase):
                          ({**request, 'clip': base64.b64encode(b'RIFF....WAVE').decode()}, 1001),
                          ({**request, 'clip': base64.b64encode(clip[:4] + bytes(MAX_CLIP_BYTES)).decode()}, 1001),
                          ({**request, 'language': 'English'}, 1001), ({**request, 'extra': 1}, 1001),
+                         ({**request, 'headers': {'Authorization': 'Bearer x'}}, 1001),
                          ({**request, 'endpoint': {**endpoint, 'provider': 'openai-api'}}, 1001),
                          ({**request, 'endpoint': {**endpoint, 'provider': 'anthropic'}}, 1001),
                          ({**request, 'tenant': 'x'}, 1001)):
