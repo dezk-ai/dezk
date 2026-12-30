@@ -559,7 +559,7 @@ def register_model_endpoint(member, *, label, kind, base_url, model, context_tok
 
 
 @transaction.atomic
-def set_enabled(member, record, enabled, probed=False):
+def set_enabled(member, record, enabled, probed=False, test_result=None):
     """A revision with the flag changed and every other field kept; a saved
     effort the model no longer accepts is clamped as a turn would clamp it."""
     _administrator(member)
@@ -576,6 +576,8 @@ def set_enabled(member, record, enabled, probed=False):
         strict_tool_rules=record.strict_tool_rules, skill_list=record.skill_list, compact_at=record.compact_at,
         cache_warmup=record.cache_warmup, check_ending=record.check_ending,
         correction_limit=record.correction_limit, x_search=record.x_search)
+    if test_result is not None:
+        record_test(member, revised, test_result)
     # Notify an extension when a model endpoint is revised; none in the open edition.
     from workspaces.model_class import model_calls
     extension = model_calls()
@@ -668,13 +670,32 @@ def needs_test(previous, *, kind, base_url, model, context_tokens, max_output_to
                          x_search=previous.x_search if x_search is None else x_search)
 
 
+def carried_reachable_test(record):
+    """The reachable test payload to carry onto a new revision that keeps the same
+    connection without re-probing, or None when no qualifying test exists."""
+    if record is None or not record.enabled:
+        return None
+    tests = record.tests.filter(outcome=ModelEndpointTest.Outcome.REACHABLE)
+    if record.kind == ModelEndpoint.Kind.OLLAMA:
+        test = tests.exclude(model_digest='').order_by('tested_at', 'pk').first()
+    else:
+        test = tests.order_by('-tested_at', '-pk').first()
+    if test is None:
+        return None
+    return {
+        'outcome': test.outcome, 'server_version': test.server_version,
+        'model_digest': test.model_digest, 'model_path': test.model_path,
+        'thinking': test.thinking, 'efforts': test.efforts,
+    }
+
+
 @transaction.atomic
 def revise_model_endpoint(member, record, *, kind, base_url, model, context_tokens,
                           max_output_tokens, use_key=False, enabled=True, display_name=None, model_key=None,
                           effort=None, probed=False, prompt_cache=None, family=None, reads_images=None,
                           round_limit=None, run_seconds=None, sampling=None, strict_tool_rules=None,
                           skill_list=None, compact_at=None, cache_warmup=None,
-              check_ending=None, correction_limit=None, x_search=None):
+                          check_ending=None, correction_limit=None, x_search=None, test_result=None):
     """Replace a current tenant endpoint with a new immutable revision."""
     _administrator(member)
     Organization.objects.select_for_update().get(pk=member.organization_id)
@@ -733,6 +754,8 @@ def revise_model_endpoint(member, record, *, kind, base_url, model, context_toke
         strict_tool_rules=strict_tool_rules, skill_list=skill_list, compact_at=compact_at, cache_warmup=cache_warmup,
         check_ending=check_ending, correction_limit=correction_limit, x_search=x_search,
         display_name=record.display_name if display_name is None else display_name, probed=probed)
+    if test_result is not None:
+        record_test(member, revised, test_result)
     # Notify an extension when a model endpoint is revised; none in the open edition.
     from workspaces.model_class import model_calls
     extension = model_calls()

@@ -1142,7 +1142,7 @@ def validate_tuned_changes(record, changes):
 def apply_tuned_settings(member, record, *, revision, changes):
     """Apply administrator-confirmed ergonomic settings to ``record`` as a new immutable revision."""
     from .model_access import allowed
-    from .model_endpoints import (_administrator, is_current, revise_model_endpoint)
+    from .model_endpoints import (_administrator, carried_reachable_test, is_current, revise_model_endpoint)
     from .models import ModelEndpoint, Organization
 
     _administrator(member)
@@ -1156,10 +1156,11 @@ def apply_tuned_settings(member, record, *, revision, changes):
 
     validated = validate_tuned_changes(record, changes)
     max_output_tokens = validated.pop('max_output_tokens', record.max_output_tokens)
+    test_result = carried_reachable_test(record) if record.kind == ModelEndpoint.Kind.OLLAMA else None
     return revise_model_endpoint(
         member, record,
         kind=record.kind, base_url=record.base_url, model=record.model,
         context_tokens=record.context_tokens, max_output_tokens=max_output_tokens,
         use_key=record.key_id is not None, enabled=record.enabled,
-        probed=False, **validated,
+        probed=False, test_result=test_result, **validated,
     )
