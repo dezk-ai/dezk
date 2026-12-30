@@ -354,7 +354,9 @@ def save_settings(member, *, enabled, audience, daily_cap, provider=None):
 
 
 @sensitive_variables('secret')
-def register_key(member, secret, provider=None, *, enabled=True, audience=None, daily_cap=None):
+def register_key(member, secret, provider=None, *, enabled=True, audience=None, daily_cap=None, only_first=False):
+    """Store, test and turn on a key. With ``only_first`` the company must have no web search setting yet, so an automatic
+    setup never changes what an administrator saved, also not at the same moment."""
     try:
         values = _values(member, enabled, audience, daily_cap, provider)
         if not enabled:
@@ -369,6 +371,8 @@ def register_key(member, secret, provider=None, *, enabled=True, audience=None, 
                 member = _fresh_administrator(member)
                 values = _values(member, **values)
                 snapshot = _snapshot(member.organization_id, values['provider'])
+                if only_first and snapshot[0] is not None:
+                    raise ValidationError('Your company already has a web search setting. Nothing was stored.')
                 record = WebSearchKey.objects.create(organization_id=member.organization_id, provider=values['provider'],
                     key_version=snapshot[2] + 1, registered_by=member, state=WebSearchKey.State.RETIRING)
         except IntegrityError as error:
