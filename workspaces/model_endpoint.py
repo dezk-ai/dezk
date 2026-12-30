@@ -616,6 +616,121 @@ def _checked_probe_credential(kind, credential, message):
     return credential
 
 
+def _bedrock_control_host(base_url):
+    """Return the derived AWS Bedrock control hostname when ``base_url`` is a
+    checked HTTPS Bedrock runtime host on the default port, or None otherwise."""
+    from .aws_sigv4 import parse_bedrock_host
+
+    parts = urlsplit(base_url)
+    if parts.scheme != 'https' or parts.port is not None:
+        return None
+    try:
+        _, control_host = parse_bedrock_host(parts.hostname)
+    except ValueError:
+        return None
+    return control_host
+
+
+def _bedrock_catalog_rows(control_host, timeout, headers_for):
+    """Read streaming inference profiles and on-demand foundation models from
+    an AWS Bedrock control host, returning ``(rows, statuses, complete)``."""
+    control = _Probe(f'https://{control_host}', timeout)
+    rows = []
+    statuses = []
+    complete = True
+    for path, key in (('/inference-profiles', 'inferenceProfileSummaries'),
+                      ('/foundation-models', 'modelSummaries')):
+        next_token = None
+        seen_tokens = set()
+        endpoint_complete = False
+        for _ in range(10):
+            query = {'nextToken': next_token} if next_token else ''
+            req_path = f"{path}?nextToken={quote(next_token, safe='')}" if next_token else path
+            status, data = control.get(req_path, headers_for(path, query))
+            statuses.append(status)
+            if status != 200:
+                break
+            body = _json(data)
+            items = body.get(key)
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    if item.get('responseStreamingSupported') is False:
+                        continue
+                    if path == '/foundation-models' and 'inferenceTypesSupported' in item:
+                        types = item.get('inferenceTypesSupported')
+                        if not isinstance(types, list) or 'ON_DEMAND' not in types:
+                            continue
+                    rows.append(item)
+            token = body.get('nextToken')
+            if not isinstance(token, str) or not token:
+                endpoint_complete = True
+                break
+            if token in seen_tokens:
+                break
+            seen_tokens.add(token)
+            next_token = token
+        if not endpoint_complete:
+            complete = False
+    return rows, statuses, complete
+
+
+def _bedrock_catalog_ids(rows):
+    ids = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw_id = row.get('inferenceProfileId') or row.get('modelId') or row.get('id')
+        try:
+            ids.add(normalized_model('bedrock', raw_id))
+        except EndpointInvalid:
+            pass
+        raw_arn = row.get('inferenceProfileArn')
+        if isinstance(raw_arn, str):
+            try:
+                ids.add(normalized_model('bedrock', raw_arn))
+            except EndpointInvalid:
+                pass
+    return ids
+
+
+def _probe_bedrock_openai(target, client, control_host, timeout, credential):
+    """Probe an OpenAI-compatible Bedrock runtime host using a bearer API key.
+
+    Sends the key only to the control host derived by ``parse_bedrock_host``
+    to verify the model against the catalog when permitted, and always checks
+    the runtime ``chat/completions`` route with an empty messages list."""
+    auth_header = {'Authorization': 'Bearer ' + credential}
+    try:
+        rows, statuses, complete = _bedrock_catalog_rows(
+            control_host, timeout, headers_for=lambda _path, _query: auth_header)
+    except ssl.SSLError:
+        raise
+    except (OSError, http.client.HTTPException, ValueError, TimeoutError, socket.timeout):
+        rows, statuses, complete = [], [], False
+    if any(status == 401 for status in statuses):
+        return _result('key-refused')
+    catalog_verified = False
+    if 200 in statuses:
+        try:
+            lookup_model = normalized_model('bedrock', target['model'])
+        except EndpointInvalid:
+            lookup_model = None
+        if lookup_model is not None and lookup_model in _bedrock_catalog_ids(rows):
+            catalog_verified = True
+        elif complete and lookup_model is not None and not lookup_model.startswith('arn:'):
+            return _result('model-missing')
+    body = json.dumps({'model': target['model'], 'messages': []}).encode()
+    status, _ = client.send('POST', openai_api_path(target['base_url'], 'chat/completions'),
+                            body, {'Content-Type': 'application/json', **auth_header})
+    if status in (401, 403):
+        return _result('key-refused')
+    if status in (200, 400, 422):
+        return _result('reachable') if catalog_verified else {**_result('reachable'), 'model_unverified': True}
+    return _result('unreachable')
+
+
 def _bedrock_signing_creds(base_url, credential, timeout):
     from .aws_sigv4 import assume_role_sync, parse_bedrock_credential, parse_bedrock_host, sts_host_for_bedrock_host
     host = urlsplit(base_url).hostname
@@ -792,6 +907,9 @@ def probe(target, *, timeout=PROBE_TIMEOUT, credential=None):
                 return _result('version-mismatch', server_version=build, model_path=path)
             return _result('reachable', server_version=build, model_path=path)
         if kind == 'openai':
+            control_host = _bedrock_control_host(target['base_url'])
+            if control_host is not None and credential:
+                return _probe_bedrock_openai(target, client, control_host, timeout, credential)
             headers = {'Authorization': 'Bearer ' + credential} if credential else {}
             status, data = client.get(openai_api_path(target['base_url'], 'models'), headers)
             if status in (401, 403):
@@ -993,43 +1111,17 @@ def _discover_bedrock(target, timeout, credential):
             return {'outcome': 'tls-refused', 'models': []}
         except (ValueError, OSError, http.client.HTTPException, TimeoutError, socket.timeout):
             return {'outcome': 'key-refused', 'models': []}
-        control = _Probe(f'https://{control_host}', timeout)
-        rows = []
-        statuses = []
-        for path, key in (('/inference-profiles', 'inferenceProfileSummaries'),
-                          ('/foundation-models', 'modelSummaries')):
-            next_token = None
-            for _ in range(10):
-                query = {'nextToken': next_token} if next_token else ''
-                req_path = f"{path}?nextToken={quote(next_token, safe='')}" if next_token else path
-                headers = sign_request(
-                    'GET', control_host, path, query, {}, b'',
-                    region=region, service='bedrock',
-                    access_key_id=creds['access_key_id'],
-                    secret_access_key=creds['secret_access_key'],
-                    session_token=creds.get('session_token'),
-                )
-                status, data = control.get(req_path, headers)
-                statuses.append(status)
-                if status != 200:
-                    break
-                body = _json(data)
-                items = body.get(key)
-                if isinstance(items, list):
-                    for item in items:
-                        if not isinstance(item, dict):
-                            continue
-                        if item.get('responseStreamingSupported') is False:
-                            continue
-                        if path == '/foundation-models' and 'inferenceTypesSupported' in item:
-                            types = item.get('inferenceTypesSupported')
-                            if not isinstance(types, list) or 'ON_DEMAND' not in types:
-                                continue
-                        rows.append(item)
-                token = body.get('nextToken')
-                if not isinstance(token, str) or not token:
-                    break
-                next_token = token
+        rows, statuses, _ = _bedrock_catalog_rows(
+            control_host,
+            timeout,
+            headers_for=lambda path, query: sign_request(
+                'GET', control_host, path, query, {}, b'',
+                region=region, service='bedrock',
+                access_key_id=creds['access_key_id'],
+                secret_access_key=creds['secret_access_key'],
+                session_token=creds.get('session_token'),
+            ),
+        )
         if 200 in statuses:
             return {'outcome': 'ok', 'models': _discover_entries('bedrock', rows)}
         if all(status in (401, 403) for status in statuses):
@@ -1040,6 +1132,19 @@ def _discover_bedrock(target, timeout, credential):
     finally:
         if isinstance(creds, dict):
             creds.clear()
+
+
+def _discover_bedrock_openai(control_host, timeout, credential):
+    auth_header = {'Authorization': 'Bearer ' + credential}
+    rows, statuses, _ = _bedrock_catalog_rows(
+        control_host, timeout, headers_for=lambda _path, _query: auth_header)
+    if 200 in statuses:
+        return {'outcome': 'ok', 'models': _discover_entries('bedrock', rows)}
+    if any(status == 401 for status in statuses):
+        return {'outcome': 'key-refused', 'models': []}
+    if statuses and all(status in (403, 404, 405) for status in statuses):
+        return {'outcome': 'unsupported', 'models': []}
+    return {'outcome': 'unreachable', 'models': []}
 
 
 def discover_models(target, *, timeout=PROBE_TIMEOUT, credential=None):
@@ -1083,6 +1188,9 @@ def discover_models(target, *, timeout=PROBE_TIMEOUT, credential=None):
                 after_id = last_id
             return {'outcome': 'ok', 'models': _discover_entries(kind, rows)}
         if kind == 'openai':
+            control_host = _bedrock_control_host(target['base_url'])
+            if control_host is not None and credential:
+                return _discover_bedrock_openai(control_host, timeout, credential)
             headers = {'Authorization': 'Bearer ' + credential} if credential else {}
             status, data = client.get(openai_api_path(target['base_url'], 'models'), headers)
             if status in (401, 403):
