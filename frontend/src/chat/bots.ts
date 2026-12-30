@@ -217,14 +217,14 @@ const firstLoginTarget = (bots: Bot[]): Bot | undefined =>
   bots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended)
   || bots.find(bot => isGettingStarted(bot) && !bot.suspended);
 
-function maybeApplyDelayedFirstLogin(ctx: ChatContext, local: BotsLocal): void {
+function maybeApplyDelayedFirstLogin(ctx: ChatContext, local: BotsLocal, allowFallback = false): void {
   const {page, state} = ctx;
   if (!local.pendingFirstLoginGettingStarted || state.machine.stopped || state.lastTurns.length !== 0
       || roomOpen() || extensionAssistantOpen()
       || (state.conversation && ctx.storage.draft(state.conversation)?.text.trim())) {
     return;
   }
-  const target = page.adminAssistant && page.assistantBots
+  const target = !allowFallback && page.adminAssistant && page.assistantBots
     ? state.knownBots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended)
     : firstLoginTarget(state.knownBots);
   if (!target) return;
@@ -247,7 +247,7 @@ async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | 
     while (!state.machine.stopped && Date.now() < deadline) {
       await sleep(400);
       if (state.machine.stopped) return undefined;
-      await refreshBots(ctx, local);
+      try { await refreshBots(ctx, local); } catch { continue; }
       if (state.machine.stopped) return undefined;
       const published = state.knownBots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended);
       if (published) return published;
@@ -255,12 +255,20 @@ async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | 
     if (state.machine.stopped) return undefined;
     local.pendingFirstLoginGettingStarted = true;
     void (async () => {
-      for (let i = 0; i < 5 && local.pendingFirstLoginGettingStarted && !state.machine.stopped; i++) {
-        await sleep(1500);
-        if (!local.pendingFirstLoginGettingStarted || state.machine.stopped) return;
-        await refreshBots(ctx, local);
+      try {
+        for (let i = 0; i < 5 && local.pendingFirstLoginGettingStarted && !state.machine.stopped; i++) {
+          await sleep(1500);
+          if (!local.pendingFirstLoginGettingStarted || state.machine.stopped) return;
+          try { await refreshBots(ctx, local); } catch { continue; }
+        }
+        if (local.pendingFirstLoginGettingStarted && !state.machine.stopped) {
+          const pending = startGettingStarted(ctx, local);
+          if (pending) await pending.catch(() => {});
+          if (!state.machine.stopped) maybeApplyDelayedFirstLogin(ctx, local, true);
+        }
+      } finally {
+        local.pendingFirstLoginGettingStarted = false;
       }
-      local.pendingFirstLoginGettingStarted = false;
     })();
     return undefined;
   }
