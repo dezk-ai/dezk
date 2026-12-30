@@ -445,7 +445,8 @@ class BootstrapTests(TestCase):
             with mock.patch('workspaces.extensions.contribute', return_value={'X-Further': 'one'}) as asked:
                 self.assertEqual(send().status_code, 200)
             asked.assert_called_once_with('provider.headers', organization=str(self.company.pk),
-                                          subject=str(self.member.pk), provider='openai-api')
+                                          subject=str(self.member.pk), provider='openai-api',
+                                          base_url=OPENAI_API_BASE)
             self.assertEqual(called.call_args.args[0]['headers'], {'X-Further': 'one'})
             # A failure class answers a plain sentence and records the class; a registry that does not answer is unknown.
             records.clear()

@@ -26,8 +26,9 @@ def headers_checked(value):
     return dict(value)
 
 
-def member_headers(organization_id, member_id, provider):
-    """The further headers of a speech request to ``provider`` for one member of a company."""
+def member_headers(organization_id, member_id, endpoint):
+    """The further headers of a speech request to ``endpoint`` for one member of a company. The hook gets the address,
+    so that it gives a header only to the service that the header is for."""
     from .extensions import contribute
     return headers_checked(contribute('provider.headers', organization=str(organization_id), subject=str(member_id),
-                                      provider=provider))
+                                      provider=endpoint['provider'], base_url=endpoint['base_url']))

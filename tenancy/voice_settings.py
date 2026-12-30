@@ -388,7 +388,7 @@ def _allowance() -> SpeechAllowance | None:
 def _further_headers(member, endpoint):
     # An extension can name further headers for a request of this member; the open edition names none.
     from workspaces.provider_headers import member_headers
-    headers = member_headers(member.organization_id, member.pk, endpoint['provider'])
+    headers = member_headers(member.organization_id, member.pk, endpoint)
     return {'headers': headers} if headers else {}
 
 
