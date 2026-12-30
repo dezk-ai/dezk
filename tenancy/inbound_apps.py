@@ -314,13 +314,28 @@ def bot_list(member):
     return items
 
 
-def _stop(app, member, reason, request=None):
+def _claim(row):
+    revision = row.revision + 1
+    InboundApp.objects.filter(pk=row.pk).update(revision=revision)
+    return revision
+
+
+def _reserve_app_revision(pk):
+    with transaction.atomic(durable=True):
+        row = InboundApp.objects.select_for_update().filter(pk=pk).first()
+        if row is None or row.state == InboundApp.State.STOPPED:
+            return None
+        return _claim(row)
+
+
+def _stop(app, member, reason, request=None, *, revision):
     if app.state == InboundApp.State.STOPPED:
         return
+    if app.revision != revision:
+        raise ProviderDenied('A newer app publication replaced this request.')
     # A stopped app wakes no computer.
     from publication.desktop import revoke_app_wakes
     revoke_app_wakes(app, 'stopped')
-    revision = app.revision + 1
     publish(request, {'action': 'app.publish', 'record': _record(app, member, state='stopped', revision=revision)})
     app.state = InboundApp.State.STOPPED
     app.revision = revision
@@ -331,12 +346,13 @@ def _stop(app, member, reason, request=None):
         lc.on_app_stop(app)
 
 
-def _pause(app, member, request=None):
+def _pause(app, member, request=None, *, revision):
     """The owner's pause. The edge serves nothing for the app and ends its visits; the app
     keeps its link, command, port, folder, reach and shares, and Resume makes it active again."""
+    if app.revision != revision:
+        raise ProviderDenied('A newer app publication replaced this request.')
     from publication.desktop import revoke_app_wakes
     revoke_app_wakes(app, 'stopped')
-    revision = app.revision + 1
     publish(request, {'action': 'app.publish', 'record': _record(app, member, state='paused', revision=revision)})
     app.state, app.revision, app.stopped_at = InboundApp.State.PAUSED, revision, timezone.now()
     app.save(update_fields=['state', 'revision', 'stopped_at'])
@@ -374,13 +390,14 @@ def _audit(member, event, app, composer, **detail):
         'tenant': str(member.organization_id), 'member': str(member.pk), 'app': str(app.pk), **detail}, composer))
 
 
-def _resume(app, member, request=None, *, composer):
+def _resume(app, member, request=None, *, composer, revision):
     """The same link serves again; the next request starts the program, as after approval."""
+    if app.revision != revision:
+        raise ProviderDenied('A newer app publication replaced this request.')
     reach = resume_reach(app, member)
     _audit(member, 'apps.resume', app, composer, reach=reach)
     if reach != InboundApp.Visibility.COMPANY:
         app.shares.all().delete()
-    revision = app.revision + 1
     publish(request, {'action': 'app.publish', 'record': _record(app, member, state='active', revision=revision,
                                                                  visibility=reach)})
     app.state, app.revision, app.stopped_at, app.visibility = InboundApp.State.ACTIVE, revision, None, reach
@@ -465,8 +482,19 @@ def _chosen(body, member):
 KEEP = object()
 
 
+def _resolved_reach(app, visibility, access, shares):
+    current = shares_of(app)
+    shares = current if shares is KEEP else shares
+    if visibility != InboundApp.Visibility.COMPANY:
+        shares = []
+    if shares:
+        access = best_access([value for _, value in shares])
+    access = access or app.access
+    return shares, access, _share_key(current) != _share_key(shares)
+
+
 def set_visibility(app, member, visibility, request=None, access=None, shares=KEEP, audited=True, via=None,
-                   composer=_RESOLVE):
+                   composer=_RESOLVE, revision=None):
     """Publish an active app's new visibility and access; the edge applies it within 5 seconds
     and ends its visits when the app becomes public. `access` None keeps the current one.
 
@@ -482,15 +510,10 @@ def set_visibility(app, member, visibility, request=None, access=None, shares=KE
         composer = _records()
     if app.state != InboundApp.State.ACTIVE:
         return
+    if revision is not None and app.revision != revision:
+        raise ProviderDenied('A newer app publication replaced this request.')
     send = via or publish
-    current = shares_of(app)
-    shares = current if shares is KEEP else shares
-    if visibility != InboundApp.Visibility.COMPANY:
-        shares = []
-    if shares:
-        access = best_access([value for _, value in shares])
-    access = access or app.access
-    changed = _share_key(current) != _share_key(shares)
+    shares, access, changed = _resolved_reach(app, visibility, access, shares)
     # ADR 0295: an owner's change of reach, access or shares gives its outcome fields to the audit sink first. A caller
     # that passes `audited=False` gives none here.
     if audited and (changed or (app.visibility, app.access) != (visibility, access)):
@@ -509,7 +532,8 @@ def set_visibility(app, member, visibility, request=None, access=None, shares=KE
         # Only a members-only app wakes its owner's computer for a colleague.
         from publication.desktop import revoke_app_wakes
         revoke_app_wakes(app, 'visibility')
-    revision = app.revision + 1
+    if revision is None:
+        revision = app.revision + 1
     send(request, {'action': 'app.publish', 'record': _record(app, member, state='active', revision=revision,
                                                               visibility=visibility, access=access)})
     if visibility == InboundApp.Visibility.PUBLIC and app.visibility != visibility:
@@ -601,9 +625,13 @@ def apps(request):
 @login_required
 @require_POST
 def stop_app(request, app):
-    with transaction.atomic():
+    with transaction.atomic(durable=True):
         member, row = _mine(request, InboundApp, app)
-        _stop(row, member, 'owner', request)
+        revision = None if row.state == InboundApp.State.STOPPED else _claim(row)
+    if revision is not None:
+        with transaction.atomic():
+            member, row = _mine(request, InboundApp, app)
+            _stop(row, member, 'owner', request, revision=revision)
     halt_notice(row, request)
     return redirect('inbound-apps')
 
@@ -615,11 +643,16 @@ def rotate_app(request, app):
     """End the old link at once and publish the same app under a new app id."""
     composer = _records()
     lc = _lifecycle()
+    with transaction.atomic(durable=True):
+        member, row = _mine(request, InboundApp, app)
+        if row.state != InboundApp.State.ACTIVE or not permits(member):
+            raise Http404
+        revision = _claim(row)
     with transaction.atomic():
         member, row = _mine(request, InboundApp, app)
         if row.state != InboundApp.State.ACTIVE or not permits(member):
             raise Http404
-        _stop(row, member, 'rotated', request)
+        _stop(row, member, 'rotated', request, revision=revision)
         created = _create(member, row, request, composer=composer)
         if lc is not None:
             lc.on_app_replace(row, created)
@@ -634,14 +667,22 @@ def listed(organization):
                 membership__organization=organization, state=InboundApp.State.ACTIVE).order_by('-created_at')[:200]]
 
 
-@transaction.atomic
 def administrator_stop(member, app):
-    member = administrator(member)
-    row = InboundApp.objects.select_for_update().select_related('membership').filter(
-        pk=app, membership__organization_id=member.organization_id).first()
-    if row is None:
-        raise ValidationError('App unavailable.')
-    _stop(row, row.membership, 'administrator')
+    with transaction.atomic(durable=True):
+        member = administrator(member)
+        row = InboundApp.objects.select_for_update().select_related('membership').filter(
+            pk=app, membership__organization_id=member.organization_id).first()
+        if row is None:
+            raise ValidationError('App unavailable.')
+        revision = None if row.state == InboundApp.State.STOPPED else _claim(row)
+    if revision is not None:
+        with transaction.atomic():
+            member = administrator(member)
+            row = InboundApp.objects.select_for_update().select_related('membership').filter(
+                pk=app, membership__organization_id=member.organization_id).first()
+            if row is None:
+                raise ValidationError('App unavailable.')
+            _stop(row, row.membership, 'administrator', revision=revision)
     return row
 
 
@@ -661,8 +702,12 @@ def stop_member_apps(member):
     failed = []
     for row in InboundApp.objects.filter(membership_id=member.pk, state__in=(InboundApp.State.ACTIVE, InboundApp.State.PAUSED)):
         try:
+            revision = _reserve_app_revision(row.pk)
+            if revision is None:
+                continue
             with transaction.atomic():
-                _stop(InboundApp.objects.select_for_update().get(pk=row.pk), row.membership, 'membership')
+                locked = InboundApp.objects.select_for_update().select_related('membership').get(pk=row.pk)
+                _stop(locked, locked.membership, 'membership', revision=revision)
         except (ProviderDenied, OSError, TimeoutError):
             failed.append(row.pk)
     return failed
@@ -681,8 +726,12 @@ def revoke_unpermitted_apps(organization_id, request=None):
         if permits(member) and (row.visibility == InboundApp.Visibility.PRIVATE or may_share(member)):
             continue
         try:
+            revision = _reserve_app_revision(row.pk)
+            if revision is None:
+                continue
             with transaction.atomic():
-                _stop(InboundApp.objects.select_for_update().get(pk=row.pk), member, 'policy', request)
+                locked = InboundApp.objects.select_for_update().select_related('membership').get(pk=row.pk)
+                _stop(locked, locked.membership, 'policy', request, revision=revision)
         except (ProviderDenied, OSError, TimeoutError):
             failed.append(row.pk)
     return failed
@@ -714,8 +763,12 @@ def stop_unpermitted_apps(organization_id, *, member):
             failed.append(row.pk)
             continue
         try:
+            revision = _reserve_app_revision(row.pk)
+            if revision is None:
+                continue
             with transaction.atomic():
-                _stop(InboundApp.objects.select_for_update().get(pk=row.pk), row.membership, 'regulated')
+                locked = InboundApp.objects.select_for_update().select_related('membership').get(pk=row.pk)
+                _stop(locked, locked.membership, 'regulated', revision=revision)
         except (ProviderDenied, OSError, TimeoutError):
             # The withdrawal may have reached the host before the failure; it is not retried blindly,
             # the next cycle publishes it again from the unchanged record.
@@ -773,13 +826,21 @@ def expire_public_apps(organizations, now=None):
     failed = []
     for pk in sorted(pks):
         try:
+            with transaction.atomic(durable=True):
+                app = InboundApp.objects.select_for_update().select_related('membership').filter(
+                    pk=pk, membership__organization_id__in=tenants, state=InboundApp.State.ACTIVE,
+                    visibility__in=(InboundApp.Visibility.PUBLIC, InboundApp.Visibility.COMPANY)).first()
+                if app is None or not link_expired(app, current):
+                    continue
+                revision = _claim(app)
             with transaction.atomic():
                 app = InboundApp.objects.select_for_update().select_related('membership').filter(
                     pk=pk, membership__organization_id__in=tenants, state=InboundApp.State.ACTIVE,
                     visibility__in=(InboundApp.Visibility.PUBLIC, InboundApp.Visibility.COMPANY)).first()
                 if app is None or not link_expired(app, current):
                     continue
-                set_visibility(app, app.membership, InboundApp.Visibility.PRIVATE, audited=False, via=_expiry_publish)
+                set_visibility(app, app.membership, InboundApp.Visibility.PRIVATE, audited=False, via=_expiry_publish,
+                               revision=revision)
         except (ProviderDenied, OSError, TimeoutError) as exc:
             logging.getLogger(__name__).warning('Public link expiry refused: app=%s reason=%s', pk, type(exc).__name__)
             failed.append(pk)
@@ -852,57 +913,83 @@ def apps_api_action(request, action):
     composer = _records()
     lc = _lifecycle()
     try:
-        with transaction.atomic():
-            if action in ('approve', 'decline'):
-                member, row = _mine(request, InboundAppRequest, target)
-                if row.state != InboundAppRequest.State.PENDING or row.expires_at <= timezone.now():
-                    error = 'This request is no longer waiting for approval.'
-                elif action == 'decline':
-                    row.state, row.decided_at = InboundAppRequest.State.DECLINED, timezone.now()
-                    row.save(update_fields=['state', 'decided_at'])
-                    notice = f'{row.name} was declined.'
-                else:
-                    Membership.objects.select_for_update().get(pk=member.pk)
-                    # An owner-only app runs only for the member.
-                    chosen = InboundApp.Visibility.PRIVATE if row.owner_only else _chosen(body, member)
-                    shared = row.owner_only and body.get('visibility') not in (None, '', InboundApp.Visibility.PRIVATE)
-                    prepared = None
-                    if not shared and chosen is not None and lc is not None:
-                        try:
-                            prepared = lc.prepare_app(member, chosen, body)
-                        except ValidationError as exc:
-                            error = exc.message
-                    if not shared and not error and chosen == InboundApp.Visibility.PRIVATE and permits(member):
-                        # A running app on this port gives way to the new one. An owner-only
-                        # app also ends every share and paused app of the port, which serve the same program.
-                        older = (InboundApp.objects.filter(membership=member, port=row.port,
-                                                           state__in=(InboundApp.State.ACTIVE, InboundApp.State.PAUSED))
-                                 if row.owner_only else _active(member).filter(visibility=chosen, port=row.port))
-                        for old in older:
-                            _stop(old, member, 'owner', request)
-                    if shared or error:
-                        error = error or OWNER_ONLY
-                    elif not permits(member):
-                        error = 'Your company or group does not allow inbound apps.'
-                    elif (full := _full(member)) is not None:
-                        error = full
-                    elif chosen is None:
-                        error = SHARE_REFUSAL if not may_share(member) else 'Your company does not allow public links.'
+        if action in ('approve', 'decline'):
+            prepared, reserved, phase1_chosen = None, {}, None
+            if action == 'approve':
+                with transaction.atomic(durable=True):
+                    member, row = _mine(request, InboundAppRequest, target)
+                    if row.state != InboundAppRequest.State.PENDING or row.expires_at <= timezone.now():
+                        error = 'This request is no longer waiting for approval.'
                     else:
-                        app = _create(member, row, request, chosen, composer=composer)
-                        if lc is not None:
-                            lc.after_app_save(app, prepared)
-                        row.state, row.decided_at = InboundAppRequest.State.APPROVED, timezone.now()
+                        Membership.objects.select_for_update().get(pk=member.pk)
+                        # An owner-only app runs only for the member.
+                        chosen = InboundApp.Visibility.PRIVATE if row.owner_only else _chosen(body, member)
+                        phase1_chosen = chosen
+                        shared = row.owner_only and body.get('visibility') not in (None, '', InboundApp.Visibility.PRIVATE)
+                        if not shared and chosen is not None and lc is not None:
+                            try:
+                                prepared = lc.prepare_app(member, chosen, body)
+                            except ValidationError as exc:
+                                error = exc.message
+                        if not shared and not error and chosen == InboundApp.Visibility.PRIVATE and permits(member):
+                            older = (InboundApp.objects.select_for_update().filter(
+                                membership=member, port=row.port,
+                                state__in=(InboundApp.State.ACTIVE, InboundApp.State.PAUSED))
+                                if row.owner_only else _active(member).select_for_update().filter(
+                                    visibility=chosen, port=row.port)).order_by('pk')
+                            reserved = {old.pk: _claim(old) for old in older}
+            if not error:
+                with transaction.atomic():
+                    member, row = _mine(request, InboundAppRequest, target)
+                    if row.state != InboundAppRequest.State.PENDING or row.expires_at <= timezone.now():
+                        error = 'This request is no longer waiting for approval.'
+                    elif action == 'decline':
+                        row.state, row.decided_at = InboundAppRequest.State.DECLINED, timezone.now()
                         row.save(update_fields=['state', 'decided_at'])
-                        _supersede(member, row)
-                        running = chosen == InboundApp.Visibility.PRIVATE
-                        notice = f"{row.name} is {'running' if running else 'shared'}. {_reach(app)}"
-            else:
+                        notice = f'{row.name} was declined.'
+                    else:
+                        Membership.objects.select_for_update().get(pk=member.pk)
+                        # An owner-only app runs only for the member.
+                        chosen = InboundApp.Visibility.PRIVATE if row.owner_only else _chosen(body, member)
+                        if chosen != phase1_chosen:
+                            raise ProviderDenied('A newer app publication replaced this request.')
+                        shared = row.owner_only and body.get('visibility') not in (None, '', InboundApp.Visibility.PRIVATE)
+                        if not shared and not error and chosen == InboundApp.Visibility.PRIVATE and permits(member):
+                            # A running app on this port gives way to the new one. An owner-only
+                            # app also ends every share and paused app of the port, which serve the same program.
+                            older = (InboundApp.objects.select_for_update().filter(
+                                membership=member, port=row.port,
+                                state__in=(InboundApp.State.ACTIVE, InboundApp.State.PAUSED))
+                                if row.owner_only else _active(member).select_for_update().filter(
+                                    visibility=chosen, port=row.port)).order_by('pk')
+                            for old in older:
+                                if old.pk not in reserved:
+                                    raise ProviderDenied('A newer app publication replaced this request.')
+                                _stop(old, member, 'owner', request, revision=reserved[old.pk])
+                        if shared or error:
+                            error = error or OWNER_ONLY
+                        elif not permits(member):
+                            error = 'Your company or group does not allow inbound apps.'
+                        elif (full := _full(member)) is not None:
+                            error = full
+                        elif chosen is None:
+                            error = SHARE_REFUSAL if not may_share(member) else 'Your company does not allow public links.'
+                        else:
+                            app = _create(member, row, request, chosen, composer=composer)
+                            if lc is not None:
+                                lc.after_app_save(app, prepared)
+                            row.state, row.decided_at = InboundAppRequest.State.APPROVED, timezone.now()
+                            row.save(update_fields=['state', 'decided_at'])
+                            _supersede(member, row)
+                            running = chosen == InboundApp.Visibility.PRIVATE
+                            notice = f"{row.name} is {'running' if running else 'shared'}. {_reach(app)}"
+        else:
+            revision, prepared, phase1_chosen = None, None, None
+            with transaction.atomic(durable=True):
                 member, row = _mine(request, InboundApp, target)
                 if row.state == InboundApp.State.STOPPED:
                     error = 'This app is already stopped.'
                 elif action == 'resume':
-                    # Resume runs the checks of an approval and narrows a reach the member may no longer use.
                     Membership.objects.select_for_update().get(pk=member.pk)
                     if row.state != InboundApp.State.PAUSED:
                         error = 'This app is not paused.'
@@ -911,20 +998,14 @@ def apps_api_action(request, action):
                     elif (full := _full(member, running=True)) is not None:
                         error = full
                     else:
-                        narrowed = resume_reach(row, member) != row.visibility
-                        _resume(row, member, request, composer=composer)
-                        notice = (f'{row.name} is running again at the same link. {_reach(row)}'
-                                  + (' Its reach is narrower, because your company or group allows less now.' if narrowed else ''))
+                        revision = _claim(row)
                 elif row.state == InboundApp.State.PAUSED and action != 'stop':
                     error = 'Resume this app first.'
-                elif action == 'pause':
-                    _pause(row, member, request)
-                    notice, stopped = f'{row.name} is paused. Its link opens nothing until you resume it.', row
-                elif action == 'stop':
-                    _stop(row, member, 'owner', request)
-                    notice, stopped = f'{row.name} is stopped. Its link no longer works.', row
+                elif action in ('pause', 'stop'):
+                    revision = _claim(row)
                 elif action == 'visibility':
                     chosen, access = _chosen(body, member), body.get('access')
+                    phase1_chosen = chosen
                     try:
                         shares = _shares(body['shares'], member) if 'shares' in body else KEEP
                         prepared = lc.prepare_app(member, chosen, body, app=row) if lc is not None and chosen is not None else None
@@ -938,18 +1019,80 @@ def apps_api_action(request, action):
                         elif access is not None and access not in InboundApp.Access.values:
                             error = 'Choose view or edit.'
                         else:
-                            set_visibility(row, member, chosen, request, access, shares, composer=composer)
-                            if lc is not None:
-                                lc.after_app_save(row, prepared)
-                            notice = f'{row.name}: {_reach(row)}'
+                            _, resolved_access, _ = _resolved_reach(row, chosen, access, shares)
+                            if (row.visibility, row.access) != (chosen, resolved_access):
+                                revision = _claim(row)
                 elif not permits(member):
                     error = 'Your company or group does not allow inbound apps.'
                 else:
-                    _stop(row, member, 'rotated', request)
-                    created = _create(member, row, request, composer=composer)
-                    if lc is not None:
-                        lc.on_app_replace(row, created)
-                    notice = f'{row.name} has a new link. The old link no longer works.'
+                    revision = _claim(row)
+            if not error:
+                with transaction.atomic():
+                    member, row = _mine(request, InboundApp, target)
+                    if row.state == InboundApp.State.STOPPED:
+                        error = 'This app is already stopped.'
+                    elif action == 'resume':
+                        # Resume runs the checks of an approval and narrows a reach the member may no longer use.
+                        Membership.objects.select_for_update().get(pk=member.pk)
+                        if row.state != InboundApp.State.PAUSED:
+                            error = 'This app is not paused.'
+                        elif not permits(member):
+                            error = 'Your company or group does not allow inbound apps.'
+                        elif (full := _full(member, running=True)) is not None:
+                            error = full
+                        else:
+                            if revision is None:
+                                raise ProviderDenied('A newer app publication replaced this request.')
+                            narrowed = resume_reach(row, member) != row.visibility
+                            _resume(row, member, request, composer=composer, revision=revision)
+                            notice = (f'{row.name} is running again at the same link. {_reach(row)}'
+                                      + (' Its reach is narrower, because your company or group allows less now.' if narrowed else ''))
+                    elif row.state == InboundApp.State.PAUSED and action != 'stop':
+                        error = 'Resume this app first.'
+                    elif action == 'pause':
+                        if revision is None:
+                            raise ProviderDenied('A newer app publication replaced this request.')
+                        _pause(row, member, request, revision=revision)
+                        notice, stopped = f'{row.name} is paused. Its link opens nothing until you resume it.', row
+                    elif action == 'stop':
+                        if revision is None:
+                            raise ProviderDenied('A newer app publication replaced this request.')
+                        _stop(row, member, 'owner', request, revision=revision)
+                        notice, stopped = f'{row.name} is stopped. Its link no longer works.', row
+                    elif action == 'visibility':
+                        chosen, access = _chosen(body, member), body.get('access')
+                        if chosen != phase1_chosen:
+                            raise ProviderDenied('A newer app publication replaced this request.')
+                        try:
+                            shares = _shares(body['shares'], member) if 'shares' in body else KEEP
+                        except ValidationError as exc:
+                            error = exc.message
+                        else:
+                            if row.owner_only and chosen != InboundApp.Visibility.PRIVATE:
+                                error = OWNER_ONLY
+                            elif chosen is None:
+                                error = SHARE_REFUSAL if not may_share(member) else 'Your company does not allow public links.'
+                            elif access is not None and access not in InboundApp.Access.values:
+                                error = 'Choose view or edit.'
+                            else:
+                                _, resolved_access, _ = _resolved_reach(row, chosen, access, shares)
+                                if revision is None and (row.visibility, row.access) != (chosen, resolved_access):
+                                    raise ProviderDenied('A newer app publication replaced this request.')
+                                set_visibility(row, member, chosen, request, access, shares, composer=composer,
+                                               revision=revision)
+                                if lc is not None:
+                                    lc.after_app_save(row, prepared)
+                                notice = f'{row.name}: {_reach(row)}'
+                    elif not permits(member):
+                        error = 'Your company or group does not allow inbound apps.'
+                    else:
+                        if revision is None:
+                            raise ProviderDenied('A newer app publication replaced this request.')
+                        _stop(row, member, 'rotated', request, revision=revision)
+                        created = _create(member, row, request, composer=composer)
+                        if lc is not None:
+                            lc.on_app_replace(row, created)
+                        notice = f'{row.name} has a new link. The old link no longer works.'
     except ValidationError:
         raise Http404 from None
     except (ProviderDenied, OSError, TimeoutError):

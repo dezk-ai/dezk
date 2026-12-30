@@ -740,6 +740,67 @@ class InboundAppTests(TestCase):
         self.assertEqual(stop_member_apps(self.member), [])
         third.refresh_from_db()
         self.assertEqual(third.stopped_reason, 'membership')
+        # A lost RPC reply after the edge persisted revision 2 must not pin the app at a stale revision.
+        import json
+        from . import inbound_apps
+        normal_publish = inbound_apps.publish.side_effect
+        lost = set()
+
+        def lose_once(request, operation):
+            result = normal_publish(request, operation)
+            if operation['action'] == 'app.publish' and operation['record']['app'] in lost:
+                lost.remove(operation['record']['app'])
+                raise TimeoutError('lost reply')
+            return result
+
+        def act(action, body):
+            token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"',
+                              self.browser.get(reverse('home')).content.decode()).group(1)
+            return self.browser.post(reverse('inbound-apps-api-action', args=[action]), json.dumps(body),
+                                     content_type='application/json', HTTP_X_CSRFTOKEN=token)
+
+        def switch_off(_row):
+            with self.captureOnCommitCallbacks(execute=True):
+                disable_inbound_apps(self.admin)
+
+        with patch.object(inbound_apps.publish, 'side_effect', side_effect=lose_once):
+            for idx, (reason, stop) in enumerate((
+                ('owner', lambda row: self.assertEqual(
+                    self.post(reverse('inbound-app-stop', args=[row.pk])).status_code, 302)),
+                ('administrator', lambda row: administrator_stop(self.admin, str(row.pk))),
+                ('membership', lambda row: self.assertEqual(stop_member_apps(self.member), [])),
+                ('policy', switch_off),
+            ), start=1):
+                self.allow()
+                row = self.approve(self.request(port=8090 + idx))
+                lost.add(str(row.pk))
+                self.assertEqual(act('visibility', {'id': str(row.pk), 'visibility': 'public'}).status_code, 400)
+                self.assertEqual(self.registry.apps[str(row.pk)]['revision'], 2)
+                self.assertEqual(self.registry.apps[str(row.pk)]['visibility'], 'public')
+                row.refresh_from_db()
+                self.assertEqual((row.state, row.visibility), (InboundApp.State.ACTIVE, InboundApp.Visibility.COMPANY))
+                if idx > 1:
+                    self.assertEqual(row.revision, 2)
+                stop(row)
+                row.refresh_from_db()
+                self.assertEqual((row.state, row.visibility, row.stopped_reason, row.revision),
+                                 (InboundApp.State.STOPPED, InboundApp.Visibility.COMPANY, reason, 3))
+                self.assertEqual((self.registry.apps[str(row.pk)]['state'], self.registry.apps[str(row.pk)]['revision']),
+                                 ('stopped', 3))
+            self.allow()
+            paused = self.approve(self.request(port=8095))
+            lost.add(str(paused.pk))
+            self.assertEqual(act('pause', {'id': str(paused.pk)}).status_code, 400)
+            self.assertEqual((self.registry.apps[str(paused.pk)]['state'],
+                              self.registry.apps[str(paused.pk)]['revision']), ('paused', 2))
+            paused.refresh_from_db()
+            self.assertEqual((paused.state, paused.revision), (InboundApp.State.ACTIVE, 2))
+            self.assertEqual(act('stop', {'id': str(paused.pk)}).status_code, 200)
+            paused.refresh_from_db()
+            self.assertEqual((paused.state, paused.stopped_reason, paused.revision),
+                             (InboundApp.State.STOPPED, 'owner', 3))
+            self.assertEqual((self.registry.apps[str(paused.pk)]['state'],
+                              self.registry.apps[str(paused.pk)]['revision']), ('stopped', 3))
         self.assertEqual(self.registry.by_digest, {})
 
     def test_security_list_names_the_member_of_each_active_app(self):
