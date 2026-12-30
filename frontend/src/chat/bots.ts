@@ -1,6 +1,6 @@
 /* Agent rail, conversation lists, bot switching, active-context reconciliation, and Getting Started setup. */
 import {setAgentLookup} from '../agent-directory';
-import {GETTING_STARTED} from '../bot-presets';
+import {GETTING_STARTED, isGettingStarted} from '../bot-presets';
 import {mountBots, type Bot} from '../bots';
 import {retry, sleep, type ClientError} from '../client';
 import {showToast} from '../toast';
@@ -34,6 +34,7 @@ type BotsLocal = {
   listRead: number;
   activeRead: boolean;
   gettingStartedRun: boolean;
+  gettingStartedPromise: Promise<void> | null;
   botRetry: ReturnType<typeof setTimeout> | undefined;
   botListInFlight: Map<string, {rev: number; promise: Promise<string | null>}>;
   botListFreshAt: Map<string, number>;
@@ -194,6 +195,20 @@ const openingContext = (ctx: ChatContext) => {
   return bot ? newestWith(ctx, bot.id) : newestLive(ctx);
 };
 
+async function firstLoginBot(ctx: ChatContext, local: BotsLocal): Promise<Bot | undefined> {
+  const {page, state, storage} = ctx;
+  if (page.gettingStarted?.due !== true) return undefined;
+  if (state.recent === null || state.recent.length > 0) return undefined;
+  if (state.scope && uuid(storage.recall('bot'))) return undefined;
+  const admin = state.knownBots.find(bot => bot.kind === 'admin_assistant' && !bot.suspended);
+  if (admin) return admin;
+  if (local.gettingStartedPromise) {
+    await local.gettingStartedPromise;
+    if (state.machine.stopped) return undefined;
+  }
+  return state.knownBots.find(bot => isGettingStarted(bot) && !bot.suspended);
+}
+
 /* Owner, 2026-11-07: a new member gets a "Getting Started" agent beside Assistant, once. The page
  * claims it first, so two open pages make one agent; a member who deletes it does not get it again. The agent's
  * help guides are selected as any template's are, by applyTemplateSkills. A failed claim or create is not
@@ -250,7 +265,7 @@ async function refreshBots(ctx: ChatContext, local: BotsLocal): Promise<void> {
   }
   ctx.views.skillsView?.changed();
   void ctx.ops.applyTemplateSkills();
-  void makeGettingStarted(ctx, local);
+  if (!local.gettingStartedPromise) local.gettingStartedPromise = makeGettingStarted(ctx, local);
 }
 
 // Open a conversation, asking again while the host is still publishing this
@@ -556,6 +571,7 @@ export function createBotsController(ctx: ChatContext) {
     listRead: 0,
     activeRead: false,
     gettingStartedRun: false,
+    gettingStartedPromise: null,
     botRetry: undefined,
     botListInFlight: new Map(),
     botListFreshAt: new Map(),
@@ -610,6 +626,7 @@ export function createBotsController(ctx: ChatContext) {
     reconcileActive: () => reconcileActive(ctx, local),
     newestLive: () => newestLive(ctx),
     rememberedBot: () => rememberedBot(ctx),
+    firstLoginBot: () => firstLoginBot(ctx, local),
     openingContext: () => openingContext(ctx),
     refreshBots: () => refreshBots(ctx, local),
     renderRail: () => renderRail(ctx, local),

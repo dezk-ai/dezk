@@ -124,6 +124,7 @@ export function startChat(page: ChatPage) {
     reconcileActive: bots.reconcileActive,
     newestLive: bots.newestLive,
     rememberedBot: bots.rememberedBot,
+    firstLoginBot: bots.firstLoginBot,
     openingContext: bots.openingContext,
     refreshSchedules: panels.refreshSchedules,
     refreshJobs: panels.refreshJobs,

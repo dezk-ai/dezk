@@ -282,6 +282,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         skillUpdates={skillUpdates}
         statusPills={statusPills} approvalRoutes={approvalRoutes} rails={rails}
         onShowPanel={handleShowPanel}
+        onOpenModels={shell.settings && companyTabs.includes('models') ? () => { setTab('models'); open('settings'); } : undefined}
         onOpenAgentSettings={openAgentSettings} onToggleAgentSettings={toggleAgentSettings}/></RegionBoundary>
       {shell.chat && <RegionBoundary name="The panes" className="pane-columns" resetKey={panes.panes.map(formatPane).join()}><Panes state={panes} csrf={csrf} choices={paneChoices}/></RegionBoundary>}
       <RegionBoundary name="The side panel" className={sidePanelVisible ? 'panel' : 'floating'}><RightSidebar data={data} csrf={csrf} assistantsOn={assistantsOn}

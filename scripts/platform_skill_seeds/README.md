@@ -119,8 +119,8 @@ The seed needs a scan and a qualification of its exact digest before qualified p
 
 ## Admin assistant setup
 
-`dezk-admin-mcp` is for the Admin assistant only.
-It reads the company's state and prepares proposals, and it does not appear in the hub.
+`dezk-admin-mcp` and `dezk-admin-onboarding` are for the Admin assistant only.
+They read the company's state and prepare proposals, and they do not appear in the hub.
 
 ## Help review
 

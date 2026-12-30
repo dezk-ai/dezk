@@ -42,6 +42,13 @@ export const ADMIN_NAME = 'Admin assistant';
 // The rail subtitle, the intro, and the About details: fixed text, never from the model or the client.
 export const ADMIN_SUBTITLE = 'Helps you manage your company. Proposes changes for you to confirm.';
 export const ADMIN_INTRO = 'The Admin assistant helps you manage your company and proposes changes for you to confirm.';
+export const ADMIN_ONBOARDING_GREETING = 'Welcome! I can help you set up your company one step at a time, and nothing changes until you confirm each proposal.';
+export const ADMIN_ONBOARDING_STARTER: readonly [string, string] = [
+  'Set up my company',
+  'Help me set up my company. Check what is already configured, tell me what is missing, and walk me through it one step at a time.',
+];
+const SETUP_AREAS: readonly AdminArea[] = ['people', 'groups', 'company_model', 'models', 'catalog', 'network'];
+export const canSetupCompany = (areas: readonly AdminArea[]) => areas.some(area => SETUP_AREAS.includes(area));
 // tenancy/admin_assistant.py RETENTION: a conversation is deleted 30 days after its last change.
 export const ADMIN_RETENTION_DAYS = 30;
 

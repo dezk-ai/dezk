@@ -1,6 +1,6 @@
 /* Main chat column: header, agent float, conversation thread, starters, composer host, and assistant/room hosts. */
-import {memo, type ReactNode} from 'react';
-import {adminStarters, useAdminAssistantMeta} from '../admin-assistant';
+import {memo, useEffect, useState, type ReactNode} from 'react';
+import {ADMIN_ONBOARDING_GREETING, ADMIN_ONBOARDING_STARTER, adminStarters, canSetupCompany, useAdminAssistantMeta} from '../admin-assistant';
 import {AgentPill} from '../agent-pill';
 import type {Bootstrap} from '../app-types';
 import {GETTING_STARTED_GREETING, GETTING_STARTED_TOPICS, isGettingStarted} from '../bot-presets';
@@ -34,16 +34,31 @@ function ChatStarters() {
   const current = listed.bots.find(bot => bot.id === listed.current);
   const adminAreas = useAdminAssistantMeta().areas;
   const isAdmin = current?.kind === 'admin_assistant';
+  const showOnboarding = isAdmin && canSetupCompany(adminAreas);
   const guide = isGettingStarted(current);
   const items: readonly (readonly [string, string])[] = isAdmin
-    ? [['What can I do?', 'What can I do here with my current roles?'],
+    ? [...(showOnboarding ? [ADMIN_ONBOARDING_STARTER] : []),
+      ['What can I do?', 'What can I do here with my current roles?'],
       ...adminStarters().filter(s => adminAreas.includes(s.area)).map((s): [string, string] => [s.label, s.prompt])]
     : guide ? GETTING_STARTED_TOPICS : starters();
-  return <section id="chat-starters" className={'chat-starters' + (guide ? ' chat-greeting' : '')} aria-labelledby="chat-starters-title">
-    {guide && <p className="chat-greeting-text">{GETTING_STARTED_GREETING}</p>}
+  return <section id="chat-starters" className={'chat-starters' + (guide || showOnboarding ? ' chat-greeting' : '')} aria-labelledby="chat-starters-title">
+    {(guide || showOnboarding) && <p className="chat-greeting-text">{guide ? GETTING_STARTED_GREETING : ADMIN_ONBOARDING_GREETING}</p>}
     <h3 id="chat-starters-title">{guide ? 'Topics' : 'Try a starting question'}</h3>
-    <div>{items.map(([label, prompt]) =>
-      <button key={label} className="chip" type="button" data-prompt={prompt}>{label}</button>)}</div></section>;
+    <div>{items.map(([label, prompt], index) =>
+      <button key={label} className={'chip' + (showOnboarding && index === 0 ? ' chip-primary' : '')} type="button" data-prompt={prompt}>{label}</button>)}</div></section>;
+}
+
+function NoModelNotice({available, onOpenModels}: {available: boolean | null; onOpenModels?: () => void}) {
+  const unavailable = available === false;
+  return <section id="chat-no-model" className="chat-no-model" aria-labelledby="chat-no-model-title">
+    <h3 id="chat-no-model-title">{unavailable ? 'Company model is unavailable' : onOpenModels ? 'Add a model to start chatting' : 'No AI model is set up yet'}</h3>
+    <p>{onOpenModels
+      ? unavailable
+        ? 'The saved company default model is currently unavailable. Choose an available model in Admin → Models.'
+        : 'Your company does not have an active AI model yet. Choose or register a model in Admin → Models to start using agents.'
+      : 'Ask a company administrator to choose a model in Admin → Models before starting a chat.'}</p>
+    {onOpenModels && <button type="button" className="primary" onClick={onOpenModels}>Open Admin → Models</button>}
+  </section>;
 }
 
 /* A crash in a small part of the stage leaves the conversation and the message box, which are roots of their own, in the page. */
@@ -68,6 +83,7 @@ export type ChatStageProps = {
   approvalRoutes: {list: string; decide: string; forget: string} | null | undefined;
   rails: ResolvedRail[];
   onShowPanel: () => void;
+  onOpenModels?: () => void;
   onOpenAgentSettings: (section?: AgentSection, nextOpener?: Element | null) => void;
   onToggleAgentSettings: (nextOpener?: Element | null) => void;
 };
@@ -75,8 +91,27 @@ export type ChatStageProps = {
 export const ChatStage = memo(function ChatStage({
   shell, member, organization, phone, simple, agentSettingsOpen, drawerOpen, roomOpen, assistantOpen, extensionAssistantOpen = false,
   headerControls, showComputer, computerChip, skillUpdates, statusPills, approvalRoutes, rails,
-  onShowPanel, onOpenAgentSettings, onToggleAgentSettings,
+  onShowPanel, onOpenModels, onOpenAgentSettings, onToggleAgentSettings,
 }: ChatStageProps) {
+  const [modelAvailable, setModelAvailable] = useState<boolean | null>(shell.model_selection_available);
+  useEffect(() => {
+    setModelAvailable(shell.model_selection_available);
+  }, [shell.model_selection_available]);
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      fetch('/api/bootstrap', {credentials: 'same-origin'})
+        .then(response => response.ok ? response.json() : null)
+        .then(fresh => {
+          if (!alive || !fresh?.shell) return;
+          const next = fresh.shell.model_selection_available;
+          if (typeof next === 'boolean' || next === null) setModelAvailable(next);
+        })
+        .catch(() => {});
+    };
+    window.addEventListener('platform:models-changed', refresh);
+    return () => { alive = false; window.removeEventListener('platform:models-changed', refresh); };
+  }, []);
   const nonBotPanel = roomOpen || assistantOpen || extensionAssistantOpen;
   const showUpdates = shell.chat && !nonBotPanel ? skillUpdates : 0;
   const updateSuffix = skillUpdatePhrase(showUpdates);
@@ -145,7 +180,7 @@ export const ChatStage = memo(function ChatStage({
           data-mcp-list-url={shell.mcp_write_approvals?.list} data-mcp-decide-url={shell.mcp_write_approvals?.decide}
           data-mcp-forget-url={shell.mcp_write_approvals?.forget} data-mcp-mark-read-url={shell.mcp_write_approvals?.mark_read}>
           <p id="write-approvals-status" role="status"></p></section>}
-        <Part name="The starting questions"><ChatStarters/></Part>
+        <Part name="The starting questions">{modelAvailable === true ? <ChatStarters/> : <NoModelNotice available={modelAvailable} onOpenModels={onOpenModels}/>}</Part>
         <p id="chat-error" className="error" role="alert" hidden></p>
       </> : <p className="muted empty">Chat isn't set up for your company yet. Ask whoever runs Dezk for your company.</p>}
     </section>
