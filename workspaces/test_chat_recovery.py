@@ -2353,14 +2353,15 @@ class CapacityWaitTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         from scripts.chat_runtime import HostRouter
         self.assertEqual(STOP_AFTER[GREEN], 3600)
 
-        def idle_candidate(host_name, *, idle_since, background=False, busy=False, idle_ok=True):
+        def idle_candidate(host_name, *, idle_since, background=False, busy=False, idle_ok=True, running=()):
             ws = str(uuid4())
             cand = ChatHost.__new__(ChatHost)
             cand.owner = SimpleNamespace(workspace=ws, fields=lambda w=ws: {'workspace': w})
             cand.lock = threading.Lock()
             cand.session = {'generation': 1, 'started': 0.0, 'idle_since': idle_since, 'background': background}
             cand.admitting = 'slot' if busy else None
-            cand.dispatched_slots = set()
+            cand.dispatched_slots = {'ended-turn'}  # Each candidate served a turn before.
+            cand.turn_threads = dict.fromkeys(running)
             cand.wake_holds_start = lambda: False
             cand.idle = lambda: idle_ok
             cand.placement_host = lambda h=host_name: h
@@ -2371,6 +2372,7 @@ class CapacityWaitTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         too_fresh = idle_candidate('host-0', idle_since=now - 10)
         busy_cand = idle_candidate('host-0', idle_since=now - 600, busy=True)
         not_idle_q = idle_candidate('host-0', idle_since=now - 500, idle_ok=False)
+        running_cand = idle_candidate('host-0', idle_since=now - 950, running=('turn',))
         locked_cand = idle_candidate('host-0', idle_since=now - 700)
         locked_ready, locked_release = threading.Event(), threading.Event()
         def hold_lock():
@@ -2386,7 +2388,7 @@ class CapacityWaitTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         short_idle = idle_candidate('host-0', idle_since=now - 120)
         long_idle = idle_candidate('host-0', idle_since=now - 400)
         bg_idle = idle_candidate('host-0', idle_since=now - 5, background=True)
-        router = HostRouter([too_fresh, busy_cand, not_idle_q, locked_cand, bad_session,
+        router = HostRouter([too_fresh, busy_cand, not_idle_q, running_cand, locked_cand, bad_session,
                              other_host, short_idle, long_idle, bg_idle])
         try:
             self.assertTrue(router.make_room('host-0', exclude=owner['workspace']))
@@ -2401,6 +2403,7 @@ class CapacityWaitTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             too_fresh.end_session.assert_not_called()
             busy_cand.end_session.assert_not_called()
             not_idle_q.end_session.assert_not_called()
+            running_cand.end_session.assert_not_called()
             other_host.end_session.assert_not_called()
             self.assertTrue(router.make_room('cap-1', exclude=owner['workspace']))
             other_host.end_session.assert_called_once_with('make-room')
