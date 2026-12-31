@@ -41,6 +41,9 @@ GUEST_LOGIN_CEILING_SECONDS = 180
 CONSOLE_PART = 1024 * 1024
 
 
+CONSOLE_PROBE_SECONDS = 5  # A healthy start writes each marker well before this.
+
+
 def console_scan(console, markers, offset=0):
     """Whether the guest console holds one of `markers` at or after `offset`, and the size read.
 
@@ -1970,19 +1973,27 @@ class JailerBackend:
     def file_size_limit(self):
         return 134217728
 
-    def wait_console(self, state, marker, timeout=20, ceiling=None):
+    def wait_console(self, state, marker, timeout=20, ceiling=None, probe=None):
         """Wait for `marker` (or any of a tuple of markers) in the guest console. Without `ceiling` the wait ends after `timeout`
         seconds. With `ceiling`, a console that keeps growing renews the wait, so it ends
-        `timeout` seconds after the last new output, and never later than `ceiling` seconds."""
+        `timeout` seconds after the last new output, and never later than `ceiling` seconds.
+        ``probe()``, when given, is asked once a second after CONSOLE_PROBE_SECONDS; True ends the wait. The login
+        terminal resets the console while a service writes its marker, and part of the marker can be lost."""
         markers = (marker,) if isinstance(marker, str) else tuple(marker)
         start = time.monotonic()
         deadline = start + timeout
         console = self.jail(state).parent / "console.log"
-        seen, size = -1, 0
+        seen, size, probe_at = -1, 0, start + CONSOLE_PROBE_SECONDS
         while time.monotonic() < deadline:
             found, size = console_scan(console, markers, size)
             if found:
                 return
+            if probe is not None and time.monotonic() >= probe_at:
+                if probe() is True:
+                    logging.getLogger(__name__).warning(
+                        'Guest console lost a ready marker; the service answers: %s', markers[0])
+                    return
+                probe_at = time.monotonic() + 1
             if ceiling is not None and size != seen:
                 seen = size
                 deadline = min(start + max(ceiling, timeout), max(deadline, time.monotonic() + timeout))

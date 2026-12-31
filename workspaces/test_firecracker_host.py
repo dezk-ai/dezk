@@ -103,6 +103,19 @@ class HostControllerReadinessTests(SimpleTestCase):
                     with self.assertRaisesRegex(ProviderDenied, outcome):
                         backend.wait_console(state, "login:", timeout=60, ceiling=180)
                 self.assertTrue(ended[0] < clock[0] <= ended[1], clock[0])
+        # The login terminal can reset the console inside a marker (load test, 2026-12-31): the service is asked.
+        console.write_text("start.sh[1272]: DESKTOP_RELAY_REA\x1b[!p\x1b]104\x1b[0m\nroot@ubuntu-fc-uvm:~# ")
+        clock, answers = [0.0], [False, True]
+
+        def ask():
+            answers.append(clock[0])
+            return answers.pop(0)
+        with patch("workspaces.firecracker.time.monotonic", side_effect=lambda: clock[0]), \
+                patch("workspaces.firecracker.time.sleep", side_effect=lambda _seconds: clock.__setitem__(0, clock[0] + 0.5)), \
+                self.assertLogs("workspaces.firecracker", level="WARNING") as logs:
+            backend.wait_console(state, "DESKTOP_RELAY_READY", timeout=35, probe=ask)
+        self.assertEqual((answers, clock[0]), ([5.0, 6.0], 6.0))
+        self.assertIn("lost a ready marker", logs.output[0])
 
     def test_wrong_read_only_partial_or_conflicting_mount_is_denied(self):
         for raw in (
