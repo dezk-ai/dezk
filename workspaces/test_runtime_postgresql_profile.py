@@ -77,6 +77,20 @@ class CheckedSpawnProfileTests(TestCase):
                 self.assertIn('phase='+phase,message)
                 self.assertIn('service=synthetic-content',message)
                 self.assertNotIn('private-',message)
+                self.assertEqual(factory.budget.release.call_count,int(phase=='connect'))
+
+        # A caller that waited for a slot uses the connection that the previous holder kept during the wait. It opens
+        # no login of its own, so many waiting callers do not pass the login limit of the role.
+        kept=Mock()
+        def waited():
+            factory._idle_kept[factory._key()]=[(kept,Mock())]
+            return 31
+        factory.budget.acquire.side_effect=waited
+        with patch.object(BoundedServiceConnectionFactory,'_reusable',return_value=True), \
+             patch('workspaces.runtime_postgresql_profile._BudgetedConnection.connect') as connect:
+            self.assertIs(factory(),kept)
+        connect.assert_not_called()
+        kept.attach_slot.assert_called_once_with(31,factory.budget.release)
 
     def test_cleanup_failure_takes_precedence_with_body_as_context(self):
         body = ProviderDenied('body')

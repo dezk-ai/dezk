@@ -171,15 +171,20 @@ class BoundedServiceConnectionFactory:
         connection.close()
 
     def __call__(self):
-        connection=self._take_idle()
-        if connection is None:return self._open(budgeted=True)
+        # Take the slot first, then look for a kept connection. A caller that waited for a slot then uses the
+        # connection that the previous holder kept. It looked before the wait earlier, found none, and opened its
+        # own: many waiting callers opened and closed logins until the login limit of the role refused them.
         try:descriptor=self.budget.acquire()
         except ProviderDenied:
             logging.getLogger(__name__).warning(
                 'Service database open refused: service=%s phase=connection-budget error=ProviderDenied',
                 self.application_name)
-            connection.close()
             raise self.failure_type(self.refusal) from None
+        try:connection=self._take_idle()
+        except BaseException:
+            self.budget.release(descriptor)
+            raise
+        if connection is None:return self._open(descriptor)
         connection.attach_slot(descriptor,self.budget.release)
         return connection
 
@@ -218,17 +223,16 @@ class BoundedServiceConnectionFactory:
     def listener(self):
         """One LISTEN connection outside the slot budget; see
         ``CheckedServiceRecords.listener``."""
-        return self._open(budgeted=False)
+        return self._open()
 
-    def _open(self,*,budgeted):
-        connection=descriptor=None
+    def _open(self,descriptor=None):
+        """A new connection that holds the slot ``descriptor``, or one outside the budget without it."""
+        connection,budgeted=None,descriptor is not None
         phase='identity'
         try:
             if os.geteuid() not in (0,self.expected_uid) or any(key.startswith('PG') for key in os.environ):raise ValueError
             phase='certificate'
             profile=self.profile;_ca(profile.sslrootcert)
-            phase='connection-budget'
-            if budgeted:descriptor=self.budget.acquire()
             phase='connect'
             connection=(_BudgetedConnection if budgeted else psycopg.Connection).connect(
                 dbname=profile.database,user=profile.user,password=profile.password,
