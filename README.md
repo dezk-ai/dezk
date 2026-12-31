@@ -129,6 +129,20 @@ The [changelog](CHANGELOG.md) lists what is new in each release.
 
 These are design rules of the edition, not a security guarantee: no external security review has tested them (see [SECURITY.md](SECURITY.md)).
 
+## Coming from Grok Bot?
+
+Dezk Community Edition covers the same core workflow—dedicated computers, multi-agent rooms, interactive artifacts, published apps, skills, routines and voice—in an open-source, self-hosted package where you choose the models.
+
+| Area | Dezk Community Edition | Grok Bot |
+| --- | --- | --- |
+| Licence and hosting | Open source (Apache 2.0), self-hosted on your Linux KVM host | Proprietary hosted service |
+| Models | Any model: Ollama, vLLM, `llama.cpp`, Anthropic, OpenAI, Gemini, xAI (Grok), Mistral, Together AI, Amazon Bedrock or Dezk Managed AI | xAI Grok models |
+| Agent loop and secrets | Host-driven agent loop; connector tokens stay in a host secret store outside the member's microVM | Managed in xAI's hosted environment |
+| Network and write controls | Host-enforced per-group egress rules and MCP write approvals outside the microVM | Managed by xAI's hosted environment |
+| Member computers | One Firecracker microVM per member with persistent disk, live watchable desktop, browser and terminal | Hosted computer per member |
+| Collaboration and outputs | Multi-agent rooms, interactive artifacts, published apps, skills (`/learn`, Skills Hub), routines, goals, background jobs and hands-free voice wake words | Multi-agent rooms, Grok Studio artifacts, apps, skills, routines and voice |
+| Migration | Built-in `migrate-from-grok` skill imports agents, memory, skills, routines and artifacts from a Grok Bot export | Export from Grok Bot chat or account archive |
+
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before you put real data in an install.
