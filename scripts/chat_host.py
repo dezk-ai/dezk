@@ -90,8 +90,8 @@ BACKGROUND_STOP_AFTER = {GREEN: BOT_IDLE_SECONDS, YELLOW: BOT_IDLE_SECONDS, ORAN
 # ADR 0287 rule 6: above Green a background turn does not start a stopped computer; it waits in the queue,
 # and after this long it fails with a plain message. A member's turn goes first meanwhile.
 BACKGROUND_WAIT_SECONDS = 15 * 60
-# When a member's interactive turn hits a startup capacity refusal at Green, an idle computer on the
-# same host can be stopped to make room instead of waiting for STOP_AFTER[GREEN]. Background-idle
+# When a member's interactive turn hits a startup capacity refusal below Red, an idle computer on the
+# same host can be stopped to make room instead of waiting for STOP_AFTER of the level. Background-idle
 # computers have no member waiting and are eligible immediately (ADR 0287 rules 6 and 9).
 MAKE_ROOM_MIN_IDLE_SECONDS = 60
 MAKE_ROOM_MAX_EVICTIONS = 4
@@ -644,10 +644,10 @@ class ChatHost:
             self.lock.release()
 
     def try_make_room(self, *, interactive, turn_id=None):
-        """Ask the router to stop one idle computer on the same host when an interactive turn waits at Green.
+        """Ask the router to stop one idle computer on the same host when an interactive turn waits below Red.
 
-        Refuses for background turns (ADR 0287 rule 6) and above Green (where pressure rules already rest
-        and stop idle computers, and Red refuses regardless of charges). Caps evictions per turn across retries
+        Refuses for background turns (ADR 0287 rule 6) and at Red, which refuses each start regardless of
+        charges and already stops a computer after 60 s of idle time. Caps evictions per turn across retries
         so a single waiting turn cannot drain the host.
         """
         if not interactive:
@@ -655,7 +655,7 @@ class ChatHost:
         hook = getattr(self, 'make_room', None)
         if not callable(hook):
             return False
-        if self.pressure() != GREEN:
+        if self.pressure() == RED:
             return False
         evictions = self.__dict__.setdefault('make_room_evictions', {})
         if turn_id is not None:
