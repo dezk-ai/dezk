@@ -179,6 +179,7 @@ class BotToolTests(TestCase):
             (staged / 'context/evil/memory.md').symlink_to(outside)
             installed2 = mod.install_context(staged, ctx_dir)
             self.assertNotIn('evil', {d['slug'] for d in installed2['installed_dossiers']})
+            self.assertIn('evil/memory.md', installed2['skipped_unsafe'])
             self.assertEqual(set(installed2['skipped_existing']), {'shared', 'news'})
             self.assertEqual(installed2['installed_dossiers'], [])
             # Existing dossiers stay untouched unless overwrite=True.

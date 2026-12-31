@@ -606,21 +606,26 @@ def install_context(staged_dir: Path, context_dir: Path, *, overwrite: bool = Fa
     dest_root.mkdir(parents=True, exist_ok=True)
     installed: list[dict] = []
     skipped_existing: list[str] = []
+    skipped_unsafe: list[str] = []
     if src_root.is_dir():
         for src in sorted(src_root.rglob('memory.md')):
             if src.is_symlink():
+                skipped_unsafe.append(str(src.relative_to(src_root)))
                 continue
             resolved_src = src.resolve()
             try:
                 rel = resolved_src.relative_to(src_root)
             except ValueError:
+                skipped_unsafe.append(str(src.relative_to(src_root)))
                 continue
             if rel.is_absolute() or '..' in rel.parts or len(rel.parts) != 2:
+                skipped_unsafe.append(str(rel))
                 continue
             dest = (dest_root / rel).resolve()
             try:
                 dest.relative_to(dest_root)
             except ValueError:
+                skipped_unsafe.append(str(rel))
                 continue
             if dest.exists() and not overwrite:
                 skipped_existing.append(rel.parts[0])
@@ -674,6 +679,7 @@ def install_context(staged_dir: Path, context_dir: Path, *, overwrite: bool = Fa
         'context_dir': str(dest_root),
         'installed_dossiers': installed,
         'skipped_existing': skipped_existing,
+        'skipped_unsafe': skipped_unsafe,
         'shared_memory_index': shared_index,
         'bot_memory_indexes': bot_indexes,
     }
