@@ -341,7 +341,7 @@ def _inspect_account_json(path: Path, out_dir: Path) -> dict:
     )
     _clear_managed_outputs(out_dir)
     _write_staged(out_dir, 'account-summary.md', summary)
-    return {
+    report = {
         'format': 'account-json',
         'conversations': count,
         'quarantined_files': [],
@@ -353,6 +353,8 @@ def _inspect_account_json(path: Path, out_dir: Path) -> dict:
         'app_issues': [],
         'todos': [],
     }
+    _write_staged(out_dir, 'report.json', json.dumps(report, indent=2, sort_keys=True) + '\n')
+    return report
 
 
 def _strip_top_prefix(names: list[str]) -> str:
@@ -583,7 +585,7 @@ def format_compact_summary(report: dict, out_dir: Path) -> dict:
         'report_path': str(out_dir / 'report.json'),
         'quarantined_files': report.get('quarantined_files', []),
         'skipped_binary_or_scratch': report.get('skipped_binary_or_scratch', 0),
-        'redaction_files': len(redactions),
+        'redaction_files': len({item['file'] for item in redactions if 'file' in item}),
         'redaction_total_matches': sum(by_kind.values()),
         'redactions_by_kind': dict(sorted(by_kind.items())),
         'shared_memory': {'bytes': shared['bytes'], 'status': shared.get('status', 'empty')} if shared else None,
@@ -598,11 +600,12 @@ def format_compact_summary(report: dict, out_dir: Path) -> dict:
     return summary
 
 
-def install_context(staged_dir: Path, context_dir: Path) -> dict:
+def install_context(staged_dir: Path, context_dir: Path, *, overwrite: bool = False) -> dict:
     src_root = (staged_dir / 'context').resolve()
     dest_root = context_dir.expanduser().resolve()
     dest_root.mkdir(parents=True, exist_ok=True)
     installed: list[dict] = []
+    skipped_existing: list[str] = []
     if src_root.is_dir():
         for src in sorted(src_root.rglob('memory.md')):
             if src.is_symlink():
@@ -613,12 +616,15 @@ def install_context(staged_dir: Path, context_dir: Path) -> dict:
             except ValueError:
                 continue
             if rel.is_absolute() or '..' in rel.parts or len(rel.parts) != 2:
-                raise ValueError(f'Unsafe context path: {rel}')
+                continue
             dest = (dest_root / rel).resolve()
             try:
                 dest.relative_to(dest_root)
             except ValueError:
-                raise ValueError(f'Context path escapes destination: {rel}') from None
+                continue
+            if dest.exists() and not overwrite:
+                skipped_existing.append(rel.parts[0])
+                continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             text = resolved_src.read_text(encoding='utf-8')
             dest.write_text(text, encoding='utf-8')
@@ -667,6 +673,7 @@ def install_context(staged_dir: Path, context_dir: Path) -> dict:
     return {
         'context_dir': str(dest_root),
         'installed_dossiers': installed,
+        'skipped_existing': skipped_existing,
         'shared_memory_index': shared_index,
         'bot_memory_indexes': bot_indexes,
     }
@@ -736,6 +743,7 @@ def main(argv: list[str] | None = None) -> int:
     p_ctx = sub.add_parser('install-context', help='Copy staged memory dossiers into ~/context/<slug>/memory.md')
     p_ctx.add_argument('staged', type=Path)
     p_ctx.add_argument('dest', type=Path)
+    p_ctx.add_argument('--overwrite', action='store_true', help='Replace existing memory.md dossiers in dest')
     args = parser.parse_args(argv)
     if args.cmd == 'inspect':
         report = inspect_archive(args.archive, args.out)
@@ -761,7 +769,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == 'convert-skills':
         print(json.dumps(convert_skills(args.staged, args.dest), indent=2, sort_keys=True))
     elif args.cmd == 'install-context':
-        print(json.dumps(install_context(args.staged, args.dest), indent=2, sort_keys=True))
+        print(json.dumps(install_context(args.staged, args.dest, overwrite=args.overwrite), indent=2, sort_keys=True))
     return 0
 
 
