@@ -142,8 +142,7 @@ class PausedTurnTests(ModelBrokerV2Fixture):
         self.assertEqual(broker.repeat_stop, {'round': 7, 'rounds': 4})
 
         # A streak of rounds that each call only one tool, with new arguments and results each time, is not
-        # repeated work; Qwen 3.8 ran 58 such execute_code rounds in a live run. With the thresholds at 2 and
-        # 4 here, round 3 is told and round 5 is the final answer round.
+        # repeated work. With the thresholds at 2 and 4 here, round 3 is told and round 5 is the final answer round.
         from unittest.mock import patch
         from . import model_broker
         from .model_broker import SAME_TOOL_FINAL_NOTICE, SAME_TOOL_NOTICE
@@ -166,3 +165,10 @@ class PausedTurnTests(ModelBrokerV2Fixture):
         self.assertIn(SAME_TOOL_FINAL_NOTICE.format(count=4, tool='connector.mail.read'), texts[4])
         self.assertEqual([payload['allow_tools'] for payload, _ in transport.calls], [True] * 4 + [False])
         self.assertEqual(broker.repeat_stop, {'round': 5, 'rounds': 4, 'tool': 'connector.mail.read'})
+        # Different commands in a row are normal work: they make no streak, so the turn goes on.
+        def rounds(name):
+            return [{'round': n, 'record': {'type': 'tool_call', 'name': name, 'arguments': {'command': f'step {n}'}}}
+                    for n in range(1, 31)]
+        self.assertEqual(model_broker.same_tool_rounds(rounds('read_file')), (30, 'read_file'))
+        for name in ('terminal', 'execute_code'):
+            self.assertEqual(model_broker.same_tool_rounds(rounds(name)), (0, None))

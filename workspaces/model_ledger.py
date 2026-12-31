@@ -137,10 +137,9 @@ REPEATED_WORK_NOTICE_ROUNDS = 2
 REPEATED_WORK_FINAL_ROUNDS = 4
 # Tools that a model calls again on purpose to wait for a change; as in Hermes's stall guard.
 REPEATABLE_TOOLS = frozenset({'process_manage'})
-# Rounds that each call only one and the same tool, with any arguments. On dev, Qwen 3.8 ran 58 execute_code
-# rounds through raw filings for one dashboard and reached its time limit with no answer (run 012f1d9e); each
-# call differed, so saw no repeat. The notice comes after SAME_TOOL_NOTICE_ROUNDS such rounds and the
-# final answer round after SAME_TOOL_FINAL_ROUNDS, as Hermes's guardrails warn and then halt a same-tool streak.
+# Rounds that each call only one and the same read or connector tool, with any arguments; each call differs, so
+# the repeated-work count sees nothing. The notice comes after SAME_TOOL_NOTICE_ROUNDS such rounds and the final
+# answer round after SAME_TOOL_FINAL_ROUNDS.
 SAME_TOOL_NOTICE = ('[Host notice: the last {count} rounds each called only {tool}.] Check that these steps '
                     'still move the request forward. If you have what the request needs, answer now; otherwise '
                     'take the step that finishes it. If the rounds go on this way, the host ends the turn.')
@@ -149,6 +148,11 @@ SAME_TOOL_FINAL_NOTICE = ('[Host notice: the last {count} rounds each called onl
                           'found, and what remains, so the user can continue.')
 SAME_TOOL_NOTICE_ROUNDS = 12
 SAME_TOOL_FINAL_ROUNDS = 24
+# Many different commands in a row are normal work, so these tools make no streak, as Hermes's guardrails never halt
+# different commands (its FAILURE_TOLERANT_TOOL_NAMES). In a live run the stop ended a form task after 24 useful
+# commands. Qwen 3.8 once ran 58 execute_code rounds and reached its time limit with no answer; the
+# time limit now chooses a final answer round itself, and repeated work and the round limit still end such a turn.
+COMMAND_TOOLS = frozenset({'terminal', 'terminal.run', 'execute_code'})
 # The content service refuses a turn's guest-declared records past AGENT_GUEST_CONTENT_LIMIT, and the refusal
 # ends the turn. On dev a GPT-6.1 Terra dashboard turn reached it after 85 rounds with no answer (run b25507a3).
 # From this share of the limit the next round is the final answer round, as at the time limit.
@@ -1237,7 +1241,7 @@ def repeated_work_rounds(records, cleared_call_ids=()):
 
 def same_tool_rounds(records):
     """(count, tool): how many of the latest rounds, counted back from the newest, called only one and the
-    same tool, with any arguments. A round with a poll or wait call ends the count. Derived from the
+    same tool, with any arguments. A round with a poll, wait or command call ends the count. Derived from the
     transcript alone, so a replay rebuilds it exactly."""
     by_round = {}
     for item in records:
@@ -1249,7 +1253,7 @@ def same_tool_rounds(records):
         names = by_round[round_number]
         name = next(iter(names)) if len(names) == 1 else None
         if ((expected is not None and round_number != expected) or not isinstance(name, str)
-                or repeatable_tool(name) or (tool is not None and name != tool)):
+                or repeatable_tool(name) or name in COMMAND_TOOLS or (tool is not None and name != tool)):
             break
         tool, count, expected = name, count + 1, round_number - 1
     return count, tool
