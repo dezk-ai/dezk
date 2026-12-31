@@ -8,6 +8,7 @@ it never grants or reapplies authority.
 
 import os
 import time
+from typing import NamedTuple
 from uuid import uuid4
 
 from . import browser_network
@@ -105,6 +106,16 @@ def _open_address(state, milliseconds):
     )
 
 
+class _StartPlan(NamedTuple):
+    key: tuple
+    subject: str
+    context: dict
+    applied: object
+    policy: dict
+    all_fences: int
+    subject_change: int
+
+
 class NodeHostnameNetwork:
     def __init__(self, node, lifecycle, *, clock=time.time, open_dns=_open_dns,
                  open_address=_open_address):
@@ -120,6 +131,9 @@ class NodeHostnameNetwork:
         self._observed = {}
         self._observed_checked = set()
         self._widenings = {}
+        self._all_fences = 0
+        self._subject_changes = {}
+        self._starting = set()
 
     def _widens(self, installed, candidate, at):
         """Cached pure_widening: the result covers the installed document's
@@ -266,6 +280,10 @@ class NodeHostnameNetwork:
                 missing = object()
                 changed_subjects = {subject for subject in self._policies.keys() | policies.keys()
                                     if self._policies.get(subject, missing) != policies.get(subject, missing)}
+            if all_subjects:
+                self._all_fences += 1
+            for subject in changed_subjects:
+                self._subject_changes[subject] = self._subject_changes.get(subject, 0) + 1
             if all_subjects or changed_subjects:
                 errors = []
                 for context in store.tenant_contexts(document.binding.tenant):
@@ -326,16 +344,59 @@ class NodeHostnameNetwork:
             raise ProviderDenied('Node hostname policy denies access.')
         return applied, policy, now, deadline
 
-    def start(self, state):
+    def _same_start_authority(self, plan, applied, policy):
+        same_or_newer = (applied == plan.applied or applied.revision > plan.applied.revision)
+        return (same_or_newer
+                and applied.binding == plan.applied.binding
+                and applied.restriction_high_water == plan.applied.restriction_high_water
+                and applied.expires_at_ms >= plan.applied.expires_at_ms
+                and policy == plan.policy
+                and self._all_fences == plan.all_fences
+                and self._subject_changes.get(plan.subject, 0) == plan.subject_change)
+
+    def _prepare_start(self, state):
+        from .hostname_policy_binding import HostnamePolicyBindingError
         base = self.lifecycle
         with base.store.lifecycle_lock():
-            applied, policy, now, deadline = self._authority(state)
+            applied, policy, _now, _deadline = self._authority(state)
             context = generation_context(state, policy['mode'])
-            runtime = self._mode(policy['mode'])
-            window = str(uuid4())
+            key = (context['owner']['workspace'], context['generation'])
+            if key in self._starting:
+                raise ProviderDenied('Node hostname generation start is already active.')
             try:
+                base.binding_store.require_generation_open(
+                    owner=context['owner'], generation=context['generation'])
+            except HostnamePolicyBindingError as exc:
+                raise ProviderDenied('Node hostname generation is retired.') from exc
+            base.store.check_installable(context, policy)
+            subject = context['owner']['subject']
+            plan = _StartPlan(
+                key, subject, context, applied, policy,
+                self._all_fences, self._subject_changes.get(subject, 0),
+            )
+            self._starting.add(key)
+            return plan
+
+    def _start_services(self, state, plan):
+        self._mode(plan.policy['mode']).runtime.start(state)
+
+    def _abort_start(self, plan):
+        with self.lifecycle.store.lifecycle_lock():
+            try:
+                self._fence(plan.context)
+            finally:
+                self._starting.discard(plan.key)
+
+    def _finish_start(self, state, plan):
+        base = self.lifecycle
+        with base.store.lifecycle_lock():
+            try:
+                applied, policy, now, deadline = self._authority(state)
+                if not self._same_start_authority(plan, applied, policy):
+                    raise ProviderDenied('Node hostname authority changed during start.')
+                context = plan.context
+                window = str(uuid4())
                 base.store.install_compiled(context, policy)
-                runtime.runtime.start(state)
                 self._write_observed(context)
                 base.window_audit_store.reserve(policy, owner=state['owner'], generation=state['generation'],
                     window=window, expires_at=deadline, now=now)
@@ -355,8 +416,19 @@ class NodeHostnameNetwork:
                     raise ProviderDenied('Node hostname authority changed during start.')
                 return receipt(context, 'ready')
             except Exception:
-                self._fence(context)
+                self._fence(plan.context)
                 raise
+            finally:
+                self._starting.discard(plan.key)
+
+    def start(self, state):
+        plan = self._prepare_start(state)
+        try:
+            self._start_services(state, plan)
+        except BaseException:
+            self._abort_start(plan)
+            raise
+        return self._finish_start(state, plan)
 
     def renew(self, state):
         base = self.lifecycle

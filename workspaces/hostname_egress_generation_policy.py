@@ -92,11 +92,17 @@ class GenerationHostnamePolicyStore:
         """Order policy installation plus service start against restriction cleanup."""
         with self.lock:
             descriptor = _private_file(self.path.with_suffix('.lifecycle.lock'))
+            locked = False
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX)
+                locked = True
                 yield
             finally:
-                os.close(descriptor)
+                try:
+                    if locked:
+                        fcntl.flock(descriptor, fcntl.LOCK_UN)
+                finally:
+                    os.close(descriptor)
 
     def _allow_tenant(self, tenant):
         if _hostname_execute(self.database, Op.POLICY_DENIAL_GET_NODE_NETWORK_DENIALS_1, (tenant,)).fetchone():
@@ -152,31 +158,46 @@ class GenerationHostnamePolicyStore:
     def install(self, context, source):
         return self.install_compiled(context, compile_generation_policy(context, source))
 
-    def install_compiled(self, context, policy):
+    def _checked_install(self, context, policy):
         from .node_authority import checked_hostname_policy
+        context = _context(context)
+        self._allow_tenant(context['owner']['tenant'])
+        policy = checked_hostname_policy(_canonical(policy).encode('ascii'))
+        if policy['mode'] != context['mode']:
+            raise ProviderDenied('Generation hostname mode conflicts.')
+        workspace, generation = context["owner"]["workspace"], context["generation"]
+        encoded_context, encoded_policy = _canonical(context), _canonical(policy)
+        row = _hostname_execute(self.database, Op.POLICY_INSTALL_GENERATIONS_CONTEXT_DIGEST_CONTEXT_POLICY_DIGEST_POLICY_STATE, (workspace, generation)).fetchone()
+        expected = (
+            context["context_digest"], encoded_context,
+            policy["digest"], encoded_policy, "active",
+        )
+        if row is not None:
+            if row != expected:
+                raise ProviderDenied("Hostname egress generation policy conflicts.")
+            return context, policy, encoded_context, encoded_policy, True
+        highwater = _hostname_execute(self.database, Op.POLICY_INSTALL_GENERATIONS_MAX_GENERATION, (workspace, workspace)).fetchone()[0]
+        if highwater is not None and generation <= highwater:
+            raise ProviderDenied("Hostname egress generation policy replay denied.")
+        return context, policy, encoded_context, encoded_policy, False
+
+    def check_installable(self, context, policy):
+        """Verify tenant admission and generation replay guards without writing a row."""
         with self.lock:
-            context = _context(context)
-            self._allow_tenant(context['owner']['tenant'])
-            policy = checked_hostname_policy(_canonical(policy).encode('ascii'))
-            if policy['mode'] != context['mode']:
-                raise ProviderDenied('Generation hostname mode conflicts.')
-            workspace, generation = context["owner"]["workspace"], context["generation"]
-            encoded_context, encoded_policy = _canonical(context), _canonical(policy)
+            self._checked_install(context, policy)
+
+    def install_compiled(self, context, policy):
+        with self.lock:
             with self._transaction():
-                row = _hostname_execute(self.database, Op.POLICY_INSTALL_GENERATIONS_CONTEXT_DIGEST_CONTEXT_POLICY_DIGEST_POLICY_STATE, (workspace, generation)).fetchone()
-                expected = (
-                    context["context_digest"], encoded_context,
-                    policy["digest"], encoded_policy, "active",
-                )
-                if row is not None:
-                    if row != expected:
-                        raise ProviderDenied("Hostname egress generation policy conflicts.")
+                context, policy, encoded_context, encoded_policy, duplicate = self._checked_install(context, policy)
+                if duplicate:
                     return {"installed": True, "duplicate": True,
                             "policy_digest": policy["digest"]}
-                highwater = _hostname_execute(self.database, Op.POLICY_INSTALL_GENERATIONS_MAX_GENERATION, (workspace, workspace)).fetchone()[0]
-                if highwater is not None and generation <= highwater:
-                    raise ProviderDenied("Hostname egress generation policy replay denied.")
-                _hostname_execute(self.database, Op.POLICY_INSTALL_GENERATIONS_INSERT, (workspace, generation, context['context_digest'], encoded_context, policy['digest'], encoded_policy, 'active'))
+                _hostname_execute(self.database, Op.POLICY_INSTALL_GENERATIONS_INSERT, (
+                    context["owner"]["workspace"], context["generation"],
+                    context['context_digest'], encoded_context,
+                    policy['digest'], encoded_policy, 'active',
+                ))
             return {"installed": True, "duplicate": False,
                     "policy_digest": policy["digest"]}
 
