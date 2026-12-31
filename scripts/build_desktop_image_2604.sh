@@ -14,13 +14,13 @@ hermes_inputs="${HERMES_INPUT_ROOT:?set HERMES_INPUT_ROOT to a prepared Hermes 0
 stack="${DESKTOP_STACK_ROOT:?set DESKTOP_STACK_ROOT to a completed scripts/build_desktop_stack_2604.sh root}"
 package_inputs="${DESKTOP_PACKAGE_INPUT_ROOT:?set DESKTOP_PACKAGE_INPUT_ROOT to the scripts/fetch_desktop_image_inputs.sh directory}"
 # docs/editions.md amendment of 2026-11-25: Dezk Community Edition boots the image of this build. Its snapshot and kernel are
-# the ones of the commercial image that it follows (package refresh, guest kernel 6.18.65). Its browser is
+# the ones of the commercial image that it follows (package refresh, guest kernel 6.18.69). Its browser is
 # Chromium. A guest overlay can install another browser in its place (scripts/package_guest_overlays.py).
 snapshot=20261118T000000Z
 base_sha256=8ac42362fee815a73b0b26fe267e9aa823d3262c9bedd6508f83a7ef92112dfd
-# The kernel file keeps its historical name vmlinux-6.18.44; scripts/build_guest_kernel.py builds 6.18.65.
-kernel_sha256=58c32295819cb0e1525762917741c34d345559ab23905e5f26096293fe700ae9
-kernel_version=6.18.65
+# The kernel file keeps its historical name vmlinux-6.18.44; scripts/build_guest_kernel.py builds 6.18.69.
+kernel_sha256=dd1bc4d08d945806d4082ce0a39ec3e977c3de38338d8c7a159d56e022825bf9
+kernel_version=6.18.69
 # Dezk Community Edition ships Chromium, which may be redistributed, and not Chrome. Ubuntu 26.04
 # has Chromium only as a snap, which a squashfs guest cannot run, so these are the Debian 13 security packages
 # (snapshot.debian.org, debian-security 20261220T084516Z) and the libjpeg62-turbo library that they need (debian

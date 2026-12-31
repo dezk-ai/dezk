@@ -28,6 +28,8 @@ KERNEL_SERIES = {
     "414a5207f700886d2be65989714eb7ac5ebd70763685254cfac13485a5b28c38": "6.18",
     # vmlinux-6.18.65 with that configuration (the weekly refresh of 2026-12-08)
     "58c32295819cb0e1525762917741c34d345559ab23905e5f26096293fe700ae9": "6.18",
+    # vmlinux-6.18.69 with that configuration (the weekly refresh of 2026-12-31)
+    "dd1bc4d08d945806d4082ce0a39ec3e977c3de38338d8c7a159d56e022825bf9": "6.18",
 }
 
 

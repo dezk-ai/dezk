@@ -1,12 +1,12 @@
 {
- "apt_snapshot": "20261223T000000Z",
+ "apt_snapshot": "20261231T000000Z",
  "chromium_version": "156.0.8078.159",
  "guest_files": {
   "guest/browser/chrome-policy.json": "0d6ba319a362c7d4a394d7f34cbe9e668ed81d86885548a4d97c4af8f172b724",
   "guest/browser/desktop-browser-relay.service": "0fc74880209077b59d2a59de7b8cc3ce0f7f46e37be033d0d59627ba84341457",
   "guest/browser/downloads.py": "d2c33ffed43c52ebfef6b3eca17cb4b1eee374633fcd5888277ecdf5b4151101",
   "guest/browser/home.py": "411724204106a4ffde7842901583dac6cf99bac3866eb3cd17b0aa9f200439df",
-  "guest/browser/relay.py": "898ae54aa2fa694b807fc33bcb85e37ddff50de2e553031da8e8fa2df956b32d",
+  "guest/browser/relay.py": "f7f4b0a39eb96479e94bb0ce4a0cdef10353d8057ec59688c67bd7a5e80061ee",
   "guest/desktop/app_relay.py": "4d98fbb357268b9714edeed952275c2e946c27a512d9006b928cb26618df0100",
   "guest/desktop/boot_mode.py": "a79ff53d7e7a04bd52f7537d94d6f24fc3c1693e313798d9054265e495e47991",
   "guest/desktop/browser_ready.py": "235dedb112e2a07250206dbb82af9fc5dcefbb272cb1af945dad33e85b3f702f",
@@ -40,13 +40,13 @@
   "guest/hermes/diagnostics.py": "6e86bbced25c005ef887f2ae6e756be37f293bd3a689d90a2e5199dbe3f8002a",
   "guest/hermes/file_lock.py": "56094dc58fbfeab7f58de746dc07b52ff6b81de5730407e0bc23dc909aa01fc8",
   "guest/hermes/file_undo.py": "7928314d4055bab15c357853c8cf23e8bb345b0980d6b9f7bf664f6a191a0224",
-  "guest/hermes/hashline_edit.py": "8e16b1b995c623508476738dbc3dea57396fcba6fd3bd8e34399cc239309eea9",
+  "guest/hermes/hashline_edit.py": "7d5f47824b99c9d567154c174ce122388e32587be401c557fa5391ecb6d9586f",
   "guest/hermes/local_mcp.py": "c2aef5028d44b594255a1c25221bb9083f607daf6815b42395071b021094eb4d",
   "guest/hermes/memory_v2.py": "21f7929dc2bd30d8945ac3fdcf64ff93ca7505c3316c6bfe87823a80e7df65da",
   "guest/hermes/observations.py": "4982ecde951fca2b893a0fba1dc1defad3084d346653be78b0432c543f8aa225",
   "guest/hermes/planning.py": "efb795ffc517c7ba184b240f4f6345b144a7a39d10c4797a50a6428973792271",
   "guest/hermes/project_context.py": "69f40f1d28cc38e32b6e10752ad0ead6a6bbf6d8ea915bd672f00d6ff7cc5808",
-  "guest/hermes/protocol.py": "f9454cf02ec05f61ec18eded061b7022f0196aa87e879c5e6d0fdb4fee329bc3",
+  "guest/hermes/protocol.py": "c4037ce168e039bf24cff09cfcfe1220a3b653b7b4041527566bb77c8eb5eb77",
   "guest/hermes/room_skills.py": "13ca6de994f801e1fd894342c07c4151d8133923b73abb0720d78f3f8d54347c",
   "guest/hermes/seams.py": "3bf7d2ed07198062f99250277b3ca56c4d8ba8665fe05497b5239752583ad99f",
   "guest/hermes/security_guidance.py": "6ebf88b128bb4c85e36c83af0b66bfe6c66f27f44345005a442135dfa5485b86",
@@ -65,7 +65,7 @@
   "guest/workspace_files.py": "496e9a0361d22b6bdf418f964c47215cac8662f6764b5512669fa23efc62f863",
   "workspaces/browser_download_capacity_contract.py": "c1ff7f088c517fb841c138b54a2d96413a71d5219f7a10bff69d01ae5d654d78"
  },
- "kernel_sha256": "58c32295819cb0e1525762917741c34d345559ab23905e5f26096293fe700ae9",
- "kernel_version": "6.18.65",
- "root_sha256": "60dc42c6e1c8de45fb98cc8238d6e77ef6c1dcd14535b42f6db997860133d324"
+ "kernel_sha256": "dd1bc4d08d945806d4082ce0a39ec3e977c3de38338d8c7a159d56e022825bf9",
+ "kernel_version": "6.18.69",
+ "root_sha256": "9bac830ae62cb98febaaad88a8541d44db9718f370b55562135856e81cf8d633"
 }
