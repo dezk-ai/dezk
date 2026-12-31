@@ -84,6 +84,14 @@ flowchart TB
 The loop calls the model with each tool result until it has an answer.
 The host starts a stopped microVM from its disk when a tool needs that member’s computer.
 
+### Why the agent loop runs outside the VM
+
+- **No VM boot for host-only turns**: text replies, memory lookups, web search and remote MCP calls finish without starting the member's microVM. Idle computers stay stopped, saving host memory and avoiding cold-start delay until a turn needs the terminal, files, code or browser.
+- **Model keys and connector tokens stay outside the VM**: model API keys, system prompts and MCP server tokens stay on the host rather than in the guest filesystem or environment, so shell commands or browser code inside the microVM cannot read them directly.
+- **Host-side controls and approvals**: MCP write approvals, per-step permission checks, mid-turn steering and `/stop` run on the host outside the guest environment, not inside the same sandbox as the agent's tools.
+- **Crash recovery across guest restarts**: because turn state is recorded on the host, a turn, background job or goal resumes from its last recorded step after a restart or a guest failure.
+- **One tool harness for every model**: the host runs the same loop, parallel read-only tool calls and tool-catalog checks across Ollama, vLLM, Anthropic, OpenAI, Gemini, Amazon Bedrock and other providers, keeping the microVM a small tool runner with no model client inside.
+
 ## Features
 
 The [changelog](CHANGELOG.md) lists what is new in each release.
