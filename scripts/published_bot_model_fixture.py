@@ -366,8 +366,9 @@ class LiveModelFixture:
         then `<workspace>:<lane>`, each its own process. A replay of a completed run claims the reviewer
         that served it. The caller releases the claim when the turn ends."""
         claims = self.__dict__.setdefault('reviewer_claims', set())
-        completed = self.completed_reviewer_runs.get(workspace)
         with _REVIEWER_CLAIMS:
+            # Read under the lock: the end of an idle reviewer forgets the run that it served (``release_idle_reviewers``).
+            completed = self.completed_reviewer_runs.get(workspace)
             if isinstance(completed, tuple) and completed[0] == run:
                 key, replay = completed[1], True
             else:
