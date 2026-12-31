@@ -1914,6 +1914,11 @@ class ChatHost:
             logging.getLogger(__name__).warning(
                 'Bot session ended: generation=%s reason=%s', target, reason)
             self.log_computer_use('stopped', reason)
+        release = getattr(self.model, 'release_idle_reviewers', None)
+        if callable(release):
+            # Off this thread: the end of a process can take seconds, and this tick may stop other computers.
+            threading.Thread(target=release, args=(self.owner.fields()['workspace'],), daemon=True,
+                             name='reviewer-release').start()
 
     def end_room_turn(self, message, failure):
         """ADR 0133: a room turn whose dispatch failed before the model finished

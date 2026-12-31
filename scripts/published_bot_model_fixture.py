@@ -386,6 +386,30 @@ class LiveModelFixture:
         with _REVIEWER_CLAIMS:
             self.__dict__.setdefault('reviewer_claims', set()).discard(key)
 
+    def release_idle_reviewers(self, workspace):
+        """The computer of this workspace stopped: end each of its reviewers that no turn holds.
+
+        A reviewer uses about 50 MiB, and one for each member who had a turn stayed until the install stopped. The
+        next turn starts its own (``claim_reviewer``). A replay of a completed run then finds no reviewer that
+        served it and is refused, as after a restart of the host."""
+        workspace = str(workspace)
+        for key in [key for key in list(self.reviewers.entries) if key.partition(':')[0] == workspace]:
+            claims = self.__dict__.setdefault('reviewer_claims', set())
+            with _REVIEWER_CLAIMS:
+                if key in claims:
+                    continue
+                claims.add(key)
+            try:
+                # It leaves the required services before it closes, as in ``release_workspace``.
+                self.experiment.processes.pop('reviewer-' + key[:8] + key[36:], None)
+                reviewer = self.reviewers.entries.get(key)
+                self.reviewers.drop(key)
+                callbacks = self.experiment.cleanup_callbacks
+                if reviewer is not None and reviewer.close in callbacks:
+                    callbacks.remove(reviewer.close)
+            finally:
+                self.release_reviewer(key)
+
     def prepare_model_audit(self, binding, config):
         """The model audit entries of a worker's configuration: a launch service's target of the round records, or
         the open worker audit (``open_worker_audit``) only in an open tree; a tree with extensions without the part
