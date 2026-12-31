@@ -747,10 +747,14 @@ class LocalWorkspaceStore:
                 raise StartupCapacityUnavailable('Computer startup capacity is busy. Try again shortly.')
             # ADR 0287 rule 4: below the last mark (Red) the host starts no computer, whatever
             # the charges say, and the turn stays queued. The level comes from the backend's ComputerDensity.
+            # A density that holds its level for a time gives the level of its last reading as ``start_level``:
+            # the memory that stopped computers returned is then usable at once.
             density = getattr(self.backend, 'computer_density', None) if budget else None
             if callable(density):
                 from .computer_density import RED
-                if density().level() == RED:
+                density = density()
+                level = getattr(density, 'start_level', None)
+                if (level if callable(level) else density.level)() == RED:
                     logging.getLogger(__name__).warning('Startup refused at the red memory level.')
                     raise StartupCapacityUnavailable('Computer startup capacity is busy. Try again shortly.')
             yield
