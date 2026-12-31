@@ -111,19 +111,19 @@ test('Models shows one list of boxes, keeps one open, and reopens the box a form
   await expect(page.getByLabel('Provider')).not.toBeVisible();
   await page.getByRole('button',{name:'+ Add a model'}).click();
   await expect(page.locator('#model-box-add > details')).toHaveAttribute('open','');
-  // A provider and a model come first; a template keeps the connection details folded.
+  // A provider comes first with no hardcoded model list; connection details open immediately.
   await expect(page.getByLabel('Provider')).toHaveValue('anthropic');
-  await expect(page.getByLabel('Model',{exact:true})).toHaveValue('claude-fable-5-2');
-  await expect(page.getByLabel('Name shown to members')).toHaveValue('Claude Fable 5.2');
-  await expect(page.getByLabel('Model',{exact:true}).locator('option')).toHaveText(
-    ['Claude Fable 5.2', 'Claude Fable 5.1', 'Claude Opus 5.6', 'Claude Opus 5.5', 'Claude Sonnet 5.5', 'Claude Haiku 5.5', 'Other model…']);
+  await expect(page.locator('#model-endpoint-template')).toHaveCount(0);
+  await expect(page.getByLabel('API address',{exact:true})).toBeVisible();
+  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://api.anthropic.com');
+  await expect(page.getByLabel('Model ID',{exact:true})).toBeVisible();
+  await expect(page.getByLabel('Name shown to members')).toHaveValue('');
   await page.getByLabel('Provider').selectOption('openai');
-  await expect(page.getByLabel('Model',{exact:true})).toHaveValue('gpt-6.1-sol');
+  await expect(page.locator('#model-endpoint-template')).toHaveCount(0);
+  await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://api.openai.com');
   await page.getByLabel('Provider').selectOption('anthropic');
-  // Owner, 2026-11-12: the token limits stay in view; only the API address and model ID fold.
-  await expect(page.getByLabel('API address',{exact:true})).toBeHidden();
   await expect(page.getByLabel('Context window (tokens)')).toBeVisible();
-  await expect(page.getByLabel('Context window (tokens)')).toHaveValue('262144');
+  await expect(page.getByLabel('Maximum response (tokens)')).toBeVisible();
   await page.getByLabel('Provider').selectOption('own');
   await expect(page.getByLabel('Server software')).toHaveValue('openai');
   await expect(page.getByLabel('Context window (tokens)')).toBeVisible();
@@ -277,7 +277,12 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
     'Other OpenAI-compatible or self-hosted server']);
   await page.getByLabel('Provider').selectOption('bedrock-converse');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-runtime.us-east-1.amazonaws.com');
-  await expect(page.getByLabel('Model ID')).toHaveValue('us.anthropic.claude-opus-4-6-v1');
+  await expect(page.locator('#model-endpoint-template')).toHaveCount(0);
+  await expect(page.getByLabel('Model ID')).toHaveValue('');
+  await page.getByLabel('Model ID').fill('us.anthropic.claude-opus-4-6-v1');
+  await page.getByLabel('Name shown to members').fill('Bedrock Opus');
+  await page.getByLabel('Context window (tokens)').fill('200000');
+  await page.getByLabel('Maximum response (tokens)').fill('4096');
   await expect(page.getByLabel('Prompt caching')).toHaveValue('on');
   await expect(page.getByLabel('Reads images')).toHaveValue('off');
   await expect(page.getByLabel('AWS Bedrock (IAM / Access Key) key')).toHaveValue('key-bedrock');
@@ -310,10 +315,11 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await page.getByLabel('Provider').selectOption('bedrock');
   await expect(page.locator('#model-endpoint-form')).toContainText('bedrock-mantle.<region>.api.aws/v1 address lists fewer models and may lack newer partner models.');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1');
-  await expect(page.getByLabel('Name shown to members')).toHaveValue('Amazon Ergo 1.0 (Global)');
-  await expect(page.getByLabel('Model ID')).toHaveValue('global.amazon.ergo-1.0');
-  await expect(page.getByLabel('Context window (tokens)')).toHaveValue('262144');
-  await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('4096');
+  await expect(page.locator('#model-endpoint-template')).toHaveCount(0);
+  await expect(page.getByLabel('Name shown to members')).toHaveValue('');
+  await expect(page.getByLabel('Model ID')).toHaveValue('');
+  await expect(page.getByLabel('Context window (tokens)')).toHaveValue('');
+  await expect(page.getByLabel('Maximum response (tokens)')).toHaveValue('');
   await page.getByLabel('Provider').selectOption('gemini');
   await expect(page.getByLabel('API address',{exact:true})).toHaveValue('https://generativelanguage.googleapis.com/v1beta/openai');
   await expect(page.getByLabel('Name shown to members')).toHaveValue('');
@@ -335,9 +341,8 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   });
   await page.getByRole('button',{name:'Load models from server'}).click();
   await expect(page.getByText('Loaded 2 models from the server (2 legacy or retiring hidden).')).toBeVisible();
-  await expect(page.locator('#model-endpoint-template optgroup[label="Loaded from server"] option')).toHaveText(['Qwen 3.8 Max (qwen/qwen3.8-max)']);
-  await page.locator('#model-endpoint-template').selectOption('qwen/qwen3.8-max');
-  await expect(page.locator('#model-endpoint-template')).toHaveValue('qwen/qwen3.8-max');
+  await expect(page.locator('#model-endpoint-template')).toHaveCount(0);
+  await page.getByLabel('Loaded models (2)').selectOption('qwen/qwen3.8-max');
   await expect(page.getByLabel('Model ID')).toHaveValue('qwen/qwen3.8-max');
   await expect(page.getByLabel('Name shown to members')).toHaveValue('Qwen 3.8 Max');
   await page.getByLabel('Filter loaded models').fill('deepseek');
@@ -446,7 +451,8 @@ test('Models Authentication follows the exact OpenAI API URL and lists only keys
   await expect(page.locator('#model-endpoint-template option[value="anthropic/claude-sonnet-5.5"]')).toContainText('$3.45 in / $17.25 out per M');
   await expect(page.locator('#model-endpoint-form .model-add-pricing')).toContainText('Pricing: $3.45 in · $17.25 out per M tokens · $0.345 cache read · Dezk Managed AI');
   await page.getByLabel('Provider').selectOption('anthropic');
-  await page.locator('#model-endpoint-template').selectOption('claude-sonnet-5-5');
+  await expect(page.locator('#model-endpoint-template')).toHaveCount(0);
+  await page.getByLabel('Model ID',{exact:true}).fill('claude-sonnet-5-5');
   await expect(page.locator('#model-endpoint-form .model-add-pricing')).toContainText('Pricing: $2 in · $10 out per M tokens · $0.20 cache read · Estimated rate');
   await page.getByLabel('Provider').selectOption('dezk-managed-ai');
   await expect(page.locator('#model-endpoint-key')).toHaveCount(0);

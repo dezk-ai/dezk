@@ -29,8 +29,7 @@ export function managedCatalogTemplates(catalog?: ManagedAiCatalogEntry[]): Mode
 }
 
 export function providerTemplates(provider: (typeof MODEL_PROVIDERS)[number], data: Pick<SetupSnapshot, 'managed_ai'>): ModelTemplate[] {
-  if (provider.id === 'dezk-managed-ai') return managedCatalogTemplates(data.managed_ai?.catalog);
-  return provider.models;
+  return provider.id === 'dezk-managed-ai' ? managedCatalogTemplates(data.managed_ai?.catalog) : [];
 }
 
 // ── 1. Registration form reducer ────────────────────────────────────────────
