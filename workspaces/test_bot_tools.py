@@ -161,6 +161,14 @@ class BotToolTests(TestCase):
             by_name = {s['name']: s for s in skills}
             self.assertIn('daily-digest', by_name)
             self.assertIn('name: daily-digest', Path(by_name['daily-digest']['path']).read_text())
+            # Consecutive inspections into the same staged dir must not retain stale skills from an earlier archive.
+            archive2 = root / 'second.zip'
+            with zipfile.ZipFile(archive2, 'w') as zf:
+                zf.writestr('grok-workspace-backup/bots/ops/agent.md', '# Ops\nCheck alerts.\n')
+                zf.writestr('grok-workspace-backup/bots/ops/skills/triage.md', '# Triage\nCheck severity.\n')
+            mod.inspect_archive(archive2, staged)
+            skills2 = mod.convert_skills(staged, root / 'skills-out-2')
+            self.assertEqual([s['name'] for s in skills2], ['triage'])
             bomb = root / 'bomb.zip'
             with zipfile.ZipFile(bomb, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr('big.md', 'a' * (mod.MAX_ENTRY_BYTES + 10))
