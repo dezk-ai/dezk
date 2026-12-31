@@ -54,7 +54,7 @@ SECRET_PATTERNS = (
     ('bearer_token', re.compile(r'\bBearer\s+[A-Za-z0-9._-]{20,}\b')),
     ('private_key', re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)')),
     ('meeting_passcode', re.compile(r'(?i)(passcode|access\s+code|meeting\s+pwd|pwd)\s*[:=]\s*([A-Za-z0-9_-]{4,32})')),
-    ('kv_secret', re.compile(r'(?i)(api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd)(\s*[:=]\s*)(?:"([^"]{12,})"|\'([^\']{12,})\'|([^\s"\']{12,}))')),
+    ('kv_secret', re.compile(r'(?i)(api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd)(["\']?\s*[:=]\s*)(?:"([^"\r\n]{12,})"|\'([^\'\r\n]{12,})\'|([^\s"\']{12,}))')),
     ('unsub_token_url', re.compile(r'https?://[^\s"\'<>]*(?:unsubscribe|optout|opt-out)[^\s"\'<>]*[?&][^\s"\'<>]+', re.I)),
     ('tax_id_ein', re.compile(r'\b\d{2}-\d{7}\b')),
     ('ssn', re.compile(r'\b\d{3}-\d{2}-\d{4}\b')),
