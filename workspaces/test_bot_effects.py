@@ -2883,17 +2883,35 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         resumed = self.user('schedule_pause', conversation=conversation, schedule=proposed['id'], paused=False)
         self.assertNotIn('paused', resumed)
         self.assertEqual(resumed['due'], rfc3339(start + 600 + 3 * 3600))  # the two missed slots are skipped
-        # Run now moves a pending routine's due time to now; paused or foreign routines are refused.
+        # Run now queues an immediate run without shifting the scheduled due anchor; paused or foreign routines are refused.
+        self.now += 1800
+        self.authority_session(authority, revision=3)
         self.user('schedule_pause', conversation=conversation, schedule=proposed['id'], paused=True)
         self.assertIn('refused', self.user('schedule_run_now', conversation=conversation, schedule=proposed['id']))
         self.user('schedule_pause', conversation=conversation, schedule=proposed['id'], paused=False)
         with self.assertRaisesRegex(ProviderDenied, 'Content access denied'):
             self.user('schedule_run_now', conversation=str(uuid4()), schedule=proposed['id'])
+        anchor = start + 600 + 3 * 3600
         ran = self.user('schedule_run_now', conversation=conversation, schedule=proposed['id'])
-        self.assertEqual(ran['due'], rfc3339(self.now))
-        self.assertEqual([item['id'] for item in content.handle({'action': 'schedule.due'}, 300)], [proposed['id']])
+        self.assertEqual(ran['due'], rfc3339(anchor))
+        self.assertEqual(ran['run_now'], rfc3339(self.now))
+        self.assertEqual([(item['id'], item['due']) for item in content.handle({'action': 'schedule.due'}, 300)],
+                         [(proposed['id'], self.now)])
         content.handle({'action': 'schedule.wake', 'schedule': proposed['id'], 'request': str(uuid4())}, 300)
-        self.assertEqual(self.user('schedules', conversation=conversation)[0]['due'], rfc3339(self.now + 3600))
+        after = self.user('schedules', conversation=conversation)[0]
+        self.assertEqual(after['due'], rfc3339(anchor))
+        self.assertNotIn('run_now', after)
+        # Pausing cancels a pending immediate-run request.
+        self.assertEqual(self.user('schedule_run_now', conversation=conversation, schedule=proposed['id'])['run_now'],
+                         rfc3339(self.now))
+        paused_again = self.user('schedule_pause', conversation=conversation, schedule=proposed['id'], paused=True)
+        self.assertNotIn('run_now', paused_again)
+        self.user('schedule_pause', conversation=conversation, schedule=proposed['id'], paused=False)
+        # The normal scheduled wake still advances along the original recurrence cadence.
+        self.now = anchor
+        self.authority_session(authority, revision=4)
+        content.handle({'action': 'schedule.wake', 'schedule': proposed['id'], 'request': str(uuid4())}, 300)
+        self.assertEqual(self.user('schedules', conversation=conversation)[0]['due'], rfc3339(anchor + 3600))
 
     def test_only_the_owner_edits_a_routine_and_a_woken_turn_keeps_its_prompt(self):
         """The edit applies from the next wake; the turn already

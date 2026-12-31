@@ -14,6 +14,8 @@ export type Routine = {id: string; prompt: string; due: string; every_seconds?: 
   nothing_to_report?: boolean;
   // ADR 0042, 2026-10-12: when the owner paused this repeating routine.
   paused?: string;
+  // When the owner requested an immediate run without changing the scheduled due time.
+  run_now?: string;
   // The owner's edit count, and when a repeating routine ends.
   revision?: number; until?: string | null;
   calendar?: {weekdays: number[]; start_local: string; end_local: string; timezone: string}};

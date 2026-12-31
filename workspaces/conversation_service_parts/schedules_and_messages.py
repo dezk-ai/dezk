@@ -97,6 +97,9 @@ class ScheduleAndMessageMixin:
                 self.reconcile_schedules(throttled=True)
             due = []
             for row in rows:
+                run_now_at = row['run_now_at']
+                immediate = run_now_at is not None and run_now_at <= now
+                effective_due = min(row['due'], run_now_at) if immediate else row['due']
                 # ADR 0133, 2026-10-11: a routine that posts to a room runs only
                 # while its owner's approval of the room and its members stands.
                 held = self.rooms.relay_state(row['id']) if self.rooms is not None else None
@@ -106,7 +109,13 @@ class ScheduleAndMessageMixin:
                 if held not in (None, 'active') and not (row['every'] is None and now - row['due'] > cs.LATE_SECONDS):
                     self.schedules.skip(row['id'], now)
                     continue
-                if now - row['due'] > cs.LATE_SECONDS:
+                if immediate and now - run_now_at > cs.LATE_SECONDS:
+                    if now - row['due'] > cs.LATE_SECONDS:
+                        self.schedules.expire(row['id'], 'missed')
+                    else:
+                        self.schedules.clear_run_now(row['id'])
+                    continue
+                if not immediate and now - row['due'] > cs.LATE_SECONDS:
                     # A one-time routine still awaiting its room's
                     # approval expires on time too, not when approved late.
                     self.schedules.expire(row['id'], 'missed')
@@ -121,7 +130,7 @@ class ScheduleAndMessageMixin:
                 if found is None or found[0]['payload']['owner']['subject'] != row['subject']:
                     continue
                 payload = found[0]['payload']
-                due.append({'id': row['id'], 'conversation': row['conversation'], 'due': row['due'],
+                due.append({'id': row['id'], 'conversation': row['conversation'], 'due': effective_due,
                             'owner': payload['owner'], 'session_digest': row['authority_digest'],
                             'permission_revision': payload['permission_revision']})
             self.end_finished_relays(now)
@@ -132,8 +141,11 @@ class ScheduleAndMessageMixin:
         cs.identifier(request['schedule'])
         cs.identifier(request['request'])
         # ADR 0042, 2026-10-12: a wake that races the owner's pause is not due.
+        now = self.wall()
         row = self.schedules.pending_one(request['schedule'])
-        if row is None or row['due'] > self.wall():
+        effective_due = None if row is None else (
+            min(row['due'], row['run_now_at']) if row['run_now_at'] is not None else row['due'])
+        if row is None or effective_due > now:
             raise cs.ProviderDenied('Schedule not due.')
         if self.rooms is not None and self.rooms.relay_state(row['id']) not in (None, 'active'):
             raise cs.ProviderDenied('Schedule not due.')
@@ -153,7 +165,7 @@ class ScheduleAndMessageMixin:
         finally:
             store.close()
         self.changed(owner, row['conversation'])
-        self.schedules.fired(row['id'], message, now=self.wall())
+        self.schedules.fired(row['id'], message, now=now)
         self.consumer.check(content)
         # ADR 0052: the wake runs under the conversation's bot, current at the wake.
         bot_version = None

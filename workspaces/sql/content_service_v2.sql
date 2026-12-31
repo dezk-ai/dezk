@@ -759,4 +759,8 @@ ALTER TABLE "agent_goals" ADD COLUMN "authority" text NULL;
 -- Add field waiting_since to agentgoal
 --
 ALTER TABLE "agent_goals" ADD COLUMN "waiting_since" double precision NULL;
+--
+-- Add field run_now_at to schedule
+--
+ALTER TABLE "schedules" ADD COLUMN "run_now_at" double precision NULL;
 COMMIT;

@@ -103,6 +103,12 @@ test('the owner pauses and resumes a repeating routine; a one-time one has no pa
   await expect(list.getByRole('button', {name: 'Run routine now: Prepare the client brief'})).toBeEnabled();
   await list.getByRole('button', {name: 'Run routine now: Prepare the client brief'}).click();
   expect(await page.evaluate(() => (window as any).runCalls)).toEqual([{conversation: 'one', id: 'brief'}]);
+  await page.evaluate(() => (window as any).routines.update('one', [
+    {id: 'brief', prompt: 'Prepare the client brief', due: '2027-03-15T13:00:00Z', every_seconds: 86400,
+     run_now: '2027-03-14T15:00:00Z'},
+    {id: 'news', prompt: 'Summarize the news', due: '2027-03-15T14:00:00Z'}]));
+  await expect(list.locator('.chat-schedule').first()).toContainText('Runs in a moment.');
+  await expect(list.getByRole('button', {name: 'Run routine now: Prepare the client brief'})).toBeDisabled();
   await expect(list.getByRole('button', {name: /^Pause routine/})).toHaveCount(1);
   await list.getByRole('button', {name: 'Pause routine: Prepare the client brief'}).click();
   expect(await page.evaluate(() => (window as any).pauseCalls)).toEqual([{conversation: 'one', id: 'brief', paused: true}]);

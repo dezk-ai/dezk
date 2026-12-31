@@ -33,11 +33,12 @@ class Schedule(models.Model):
     stopped_at = models.FloatField(null=True)
     ended_at = models.FloatField(null=True)
     paused_at = models.FloatField(null=True)
+    run_now_at = models.FloatField(null=True)
     revision = models.BigIntegerField(db_default=0)
     name = models.TextField(null=True)
     runtime_privileges = frozenset({'SELECT', 'INSERT', 'DELETE'})
     runtime_updates = frozenset({'conversation', 'authority_digest', 'state', 'reason', 'ended_at',
-        'paused_at', 'due', 'fired_at', 'fired_message', 'fired_count', 'prompt', 'name', 'every',
+        'paused_at', 'run_now_at', 'due', 'fired_at', 'fired_message', 'fired_count', 'prompt', 'name', 'every',
         'until', 'calendar', 'timezone', 'revision', 'stopped_reason', 'stopped_at'})
 
     class Meta:
