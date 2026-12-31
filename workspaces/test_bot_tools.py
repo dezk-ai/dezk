@@ -111,6 +111,7 @@ class BotToolTests(TestCase):
                             'Passcode: demo9999\n'
                             'api_key=synthetic_demo_value_12345\n'
                             '"api_key": "json_synthetic_secret_12345"\n'
+                            'password="first_line\nsecond_line_long"\n'
                             'password="short"\nnext="value"\n'
                             f'access_token={"J" * 160}!end\n'
                             'ya29.synthetic_oauth_token_1234567890-\n'
@@ -129,6 +130,8 @@ class BotToolTests(TestCase):
             redacted_routines = (staged / 'raw/bots/news/routines.md').read_text()
             self.assertNotIn('synthetic_demo_value_12345', redacted_routines)
             self.assertNotIn('json_synthetic_secret_12345', redacted_routines)
+            self.assertIn('"api_key": "[REDACTED: kv_secret]"', redacted_routines)
+            self.assertIn('password="first_line\nsecond_line_long"', redacted_routines)
             self.assertIn('password="short"\nnext="value"', redacted_routines)
             self.assertNotIn('J' * 20, redacted_routines)
             self.assertNotIn('!end', redacted_routines)
@@ -175,6 +178,9 @@ class BotToolTests(TestCase):
             with self.assertRaisesRegex(ValueError, 'exceeds'):
                 mod.inspect_archive(bomb, root / 'bomb-out')
             acct = root / 'prod-grok-backend.json'
-            acct.write_text(json.dumps({'conversations': [{'id': '1'}, {'id': '2'}]}))
+            acct.write_text(json.dumps({
+                'conversations': [{'id': '1', 'api_key': 'json_synthetic_secret_12345'}, {'id': '2'}],
+            }))
             acct_report = mod.inspect_archive(acct, root / 'acct-staged')
             self.assertEqual((acct_report['format'], acct_report['conversations']), ('account-json', 2))
+            self.assertTrue(any(r['kind'] == 'kv_secret' for r in acct_report['redactions']))
