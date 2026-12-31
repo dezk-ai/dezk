@@ -399,6 +399,10 @@ class LiveModelFixture:
                 if key in claims:
                     continue
                 claims.add(key)
+                # A replay that starts from here on takes no claim on the reviewer that ends.
+                completed = self.completed_reviewer_runs.get(workspace)
+                if isinstance(completed, tuple) and completed[1] == key:
+                    del self.completed_reviewer_runs[workspace]
             try:
                 # It leaves the required services before it closes, as in ``release_workspace``.
                 self.experiment.processes.pop('reviewer-' + key[:8] + key[36:], None)
