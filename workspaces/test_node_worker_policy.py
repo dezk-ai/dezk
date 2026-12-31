@@ -335,7 +335,15 @@ class NodeWorkerPolicyTests(NodeWorkerPolicyFixture):
         fixture.experiment.processes = dict.fromkeys(names)
         fixture.experiment.cleanup_callbacks = [idle.close, held.close]
         required = []
-        fixture.reviewers.drop.side_effect = lambda key: required.append((key, list(fixture.experiment.processes)))
+        # A replay that starts while its reviewer ends does not get that reviewer.
+        fixture.completed_reviewer_runs[workspace] = ('run-3', workspace)
+
+        def drop(key):
+            required.append((key, list(fixture.experiment.processes)))
+            late = fixture.claim_reviewer(workspace, 'run-3')
+            self.assertEqual((late[0], late[2]), (workspace + ':2', False))
+            fixture.release_reviewer(late[0])
+        fixture.reviewers.drop.side_effect = drop
         fixture.release_idle_reviewers(workspace)
         self.assertEqual(required, [(workspace, names[1:])])
         self.assertEqual(fixture.experiment.cleanup_callbacks, [held.close])
