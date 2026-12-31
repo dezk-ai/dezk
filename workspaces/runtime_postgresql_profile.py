@@ -184,7 +184,7 @@ class BoundedServiceConnectionFactory:
         except BaseException:
             self.budget.release(descriptor)
             raise
-        if connection is None:return self._open(descriptor)
+        if connection is None:return self._open(budgeted=True,descriptor=descriptor)
         connection.attach_slot(descriptor,self.budget.release)
         return connection
 
@@ -223,11 +223,11 @@ class BoundedServiceConnectionFactory:
     def listener(self):
         """One LISTEN connection outside the slot budget; see
         ``CheckedServiceRecords.listener``."""
-        return self._open()
+        return self._open(budgeted=False)
 
-    def _open(self,descriptor=None):
-        """A new connection that holds the slot ``descriptor``, or one outside the budget without it."""
-        connection,budgeted=None,descriptor is not None
+    def _open(self,*,budgeted,descriptor=None):
+        """A new connection. A budgeted one takes over the slot ``descriptor`` of its caller, also on a failure."""
+        connection=None
         phase='identity'
         try:
             if os.geteuid() not in (0,self.expected_uid) or any(key.startswith('PG') for key in os.environ):raise ValueError
