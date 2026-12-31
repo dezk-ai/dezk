@@ -224,6 +224,8 @@ class EndpointShapeTests(TestCase):
              'retires_on': '2027-01-30', 'replacement': 'moonshotai/kimi-k3.1', 'prose': 'ignored'},
             {'id': 'bad/retiring', 'name': 'Bad', 'lifecycle': 'retiring', 'retires_on': 'not-a-date'},
             {'id': 'active/ok', 'name': 'Active', 'lifecycle': 'active'},
+            {'id': 'active/warn', 'name': 'Active Warn', 'lifecycle': 'active',
+             'retires_on': '2027-06-01', 'replacement': 'active/ok'},
             {'id': 'plain/old', 'name': 'Plain'},
             {'id': 'old/gone', 'name': 'Gone', 'lifecycle': 'retired'},
         ])
@@ -235,6 +237,10 @@ class EndpointShapeTests(TestCase):
         self.assertEqual(by_id['bad/retiring']['lifecycle'], 'legacy')
         self.assertNotIn('retires_on', by_id['bad/retiring'])
         self.assertEqual(by_id['active/ok']['lifecycle'], 'active')
+        self.assertEqual(
+            (by_id['active/warn']['lifecycle'], by_id['active/warn']['retires_on'], by_id['active/warn']['replacement']),
+            ('active', '2027-06-01', 'active/ok'),
+        )
         self.assertNotIn('lifecycle', by_id['plain/old'])
         bedrock_entries = _discover_entries('bedrock', [
             {'modelId': 'anthropic.claude-sonnet-4-5', 'modelName': 'Sonnet 4.5', 'modelLifecycle': {'status': 'LEGACY'}},

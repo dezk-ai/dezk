@@ -309,11 +309,15 @@ def _clear_managed_outputs(out_dir: Path) -> None:
     """Remove outputs from an earlier inspect run without following symlinks."""
     for subdir in ('raw', 'context', 'memory'):
         target = out_dir / subdir
-        if target.exists() and not target.is_symlink() and target.is_dir():
+        if target.is_symlink():
+            target.unlink()
+        elif target.exists() and target.is_dir():
             shutil.rmtree(target)
     for fname in ('report.json', 'account-summary.md'):
         target = out_dir / fname
-        if target.exists() and not target.is_symlink() and target.is_file():
+        if target.is_symlink():
+            target.unlink()
+        elif target.exists() and target.is_file():
             target.unlink()
 
 
