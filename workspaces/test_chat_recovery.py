@@ -2346,10 +2346,10 @@ class CapacityWaitTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.assertEqual(failure, {'code': 'computer-recovery-required', 'stage': 'host'})
             self.assertIn('Manage computer', public(failure)['message'])
             self.assertNotIn('workspace', public(failure)['message'].lower())
-        # Interactive turn hitting StartupCapacityUnavailable at Green asks make_room to evict
+        # Interactive turn hitting StartupCapacityUnavailable below Red asks make_room to evict
         # background-idle first, then longest-idle >= 60 s on the same host; Red, background turns, and
         # held candidate locks do not evict.
-        from scripts.chat_host import STOP_AFTER, GREEN, RED
+        from scripts.chat_host import STOP_AFTER, GREEN, ORANGE, RED, YELLOW
         from scripts.chat_runtime import HostRouter
         self.assertEqual(STOP_AFTER[GREEN], 3600)
 
@@ -2410,15 +2410,16 @@ class CapacityWaitTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         finally:
             locked_release.set()
             lock_thread.join(timeout=2)
-        # Interactive turn retries at Green after make_room; Red and background turns never call make_room.
-        host, dispatcher, owner, context = self.host()
-        host.room_turn = False
-        host.pressure = lambda: GREEN
-        host.first_boot.side_effect = [StartupCapacityUnavailable('busy'), None]
-        host.make_room = Mock(return_value=True)
-        host.tick()
-        self.assertEqual(host.first_boot.call_count, 2)
-        host.make_room.assert_called_once_with('host-0', exclude=owner['workspace'])
+        # Interactive turn retries below Red after make_room; Red and background turns never call make_room.
+        for level in (GREEN, YELLOW, ORANGE):
+            host, dispatcher, owner, context = self.host()
+            host.room_turn = False
+            host.pressure = lambda level=level: level
+            host.first_boot.side_effect = [StartupCapacityUnavailable('busy'), None]
+            host.make_room = Mock(return_value=True)
+            host.tick()
+            self.assertEqual(host.first_boot.call_count, 2)
+            host.make_room.assert_called_once_with('host-0', exclude=owner['workspace'])
         red_host, red_disp, _red_owner, _red_ctx = self.host()
         red_host.room_turn = False
         red_host.pressure = lambda: RED
