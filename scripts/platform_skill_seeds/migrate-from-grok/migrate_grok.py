@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -296,6 +297,18 @@ def _write_staged(out_dir: Path, rel: str, text: str) -> Path:
     return dest
 
 
+def _clear_managed_outputs(out_dir: Path) -> None:
+    """Remove outputs from an earlier inspect run without following symlinks."""
+    for subdir in ('raw', 'context', 'memory'):
+        target = out_dir / subdir
+        if target.exists() and not target.is_symlink() and target.is_dir():
+            shutil.rmtree(target)
+    for fname in ('report.json', 'account-summary.md'):
+        target = out_dir / fname
+        if target.exists() and not target.is_symlink() and target.is_file():
+            target.unlink()
+
+
 def _inspect_account_json(path: Path, out_dir: Path) -> dict:
     if path.stat().st_size > MAX_ZIP_BYTES:
         raise ValueError(f'Account export exceeds {MAX_ZIP_BYTES} bytes.')
@@ -314,6 +327,7 @@ def _inspect_account_json(path: Path, out_dir: Path) -> dict:
         f'\nDo not copy raw chat transcripts into Dezk memory.\n'
         f'Extract recurring instructions, skills, and open decisions into focused notes.\n'
     )
+    _clear_managed_outputs(out_dir)
     _write_staged(out_dir, 'account-summary.md', summary)
     return {
         'format': 'account-json',
@@ -388,9 +402,12 @@ def inspect_archive(archive_path: Path, out_dir: Path) -> dict:
             cleaned, hits = sanitize_text(rel, content)
             redactions.extend(hits)
             texts[rel] = cleaned
-            _write_staged(out_dir, f'raw/{rel}', cleaned)
             if rel.endswith(('.py', '.js', '.ts', '.tsx', '.html', '.sql', '.json')) or rel.endswith('apps.md'):
                 app_issues.extend(scan_app_issues(rel, cleaned))
+
+    _clear_managed_outputs(out_dir)
+    for rel, cleaned in texts.items():
+        _write_staged(out_dir, f'raw/{rel}', cleaned)
 
     is_workspace = any(k.startswith('bots/') for k in texts) or any(k.startswith('shared/') for k in texts)
     fmt = 'workspace-backup' if is_workspace else 'single-bot-backup'
