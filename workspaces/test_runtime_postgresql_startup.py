@@ -164,8 +164,9 @@ class CurrentRootRuntimeDeadlineTests(ModelLedgerPostgreSQLFixture, SimpleTestCa
     def check_pool_reuse(self, factory):
         # A released clean connection serves the next call of any factory
         # of the same profile and name. It gives its slot back while kept, so other
-        # clients can take both slots; a reuse then waits for a slot and refuses
-        # without one. It closes after the idle hold. A single-threaded process keeps none.
+        # clients can take both slots; a reuse waits for a slot and refuses without
+        # one, and the kept connections stay for the next call. They close after the idle hold.
+        # A single-threaded process keeps none.
         factory=BoundedServiceConnectionFactory(factory.profile,expected_uid=factory.expected_uid,
             application_name='agent-platform-runtime-reuse',refusal='Runtime reuse unavailable.')
         self.addCleanup(factory.close)
@@ -189,7 +190,7 @@ class CurrentRootRuntimeDeadlineTests(ModelLedgerPostgreSQLFixture, SimpleTestCa
         held=[factory.budget.acquire(),factory.budget.acquire()]
         try:
             with self.assertRaises(ProviderDenied):factory()
-            self.assertTrue(first.closed)
+            self.assertFalse(first.closed or spare.closed)
         finally:
             for descriptor in held:os.close(descriptor)
         factory.idle_seconds=0.25
