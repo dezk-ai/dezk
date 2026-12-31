@@ -601,7 +601,8 @@ class ChatHost:
         idle_since = session.get('idle_since')
         if type(idle_since) not in (int, float):
             return None
-        if getattr(self, 'admitting', None) is not None or getattr(self, 'dispatched_slots', None):
+        # A running turn holds its thread, as in ``tick``. ``dispatched_slots`` keeps the slots of ended turns.
+        if getattr(self, 'admitting', None) is not None or self.turn_threads:
             return None
         if self.wake_holds_start():
             return None
