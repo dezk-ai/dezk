@@ -8,6 +8,7 @@ It does not measure resident memory or enforce a cgroup limit.
 import hashlib
 import json
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -104,6 +105,12 @@ class StoreBudgetTests(SimpleTestCase):
             self.store.check_startup_capacity(self.member())
         level[0] = ORANGE
         self.store.check_startup_capacity(self.member())
+        # A density that holds its level gives its last reading for a start, in both directions.
+        for held, read in ((RED, ORANGE), (ORANGE, RED)):
+            self.host.computer_density = Mock(return_value=SimpleNamespace(
+                level=Mock(return_value=held), start_level=Mock(return_value=read)))
+            with self.assertRaises(StartupCapacityUnavailable) if read == RED else nullcontext():
+                self.store.check_startup_capacity(self.member())
         self.host.computer_density = None
         self.store.check_startup_capacity(self.member())
         # docs/editions.md decision 2e: the open density charges the declared memory, rests nothing, boots the
