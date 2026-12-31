@@ -611,6 +611,7 @@ class TurnEffectsMixin:
             reason = str(exc)
             return {'refused': 'not-your-bot' if reason == 'Agent not found.'
                     else 'changed' if 'changed since' in reason
+                    else 'too-many-pending' if 'Too many pending' in reason
                     else 'invalid'}
 
     def _effect_app(self, action, request, grant, bot, opts):

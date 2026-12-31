@@ -43,6 +43,11 @@ class BotToolTests(TestCase):
         self.assertEqual(self.calls[-1], ({'run': 'r'}, 'bot.propose_create',
                                           {'name': 'News Desk', 'instructions': 'Brief me.',
                                            'icon': 'chart', 'reason': 'Migrated.'}))
+        self.answer = {'refused': 'too-many-pending'}
+        self.assertEqual(
+            self.run_tool({'name': 'News Desk', 'instructions': 'Brief me.', 'reason': 'Migrated.'},
+                          tool=self.create_tool, name='bot.propose_create'),
+            {'refused': 'too-many-pending'})
 
     def test_bad_arguments_are_refused_before_the_host(self):
         for arguments in ({'mode': 'append', 'text': 'x'}, {'mode': 'append', 'text': 'x', 'reason': 'y', 'tools': []},

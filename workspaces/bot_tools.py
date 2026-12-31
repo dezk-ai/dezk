@@ -16,7 +16,8 @@ from .errors import ProviderDenied
 RESULT_LIMIT = 2 * 1024
 INSTRUCTIONS_LIMIT = 8192
 REASON_LIMIT = 500
-REFUSALS = frozenset(('unavailable', 'not-your-bot', 'changed', 'unchanged', 'invalid', 'invalid-arguments'))
+REFUSALS = frozenset(('unavailable', 'not-your-bot', 'changed', 'unchanged', 'too-many-pending',
+                      'invalid', 'invalid-arguments'))
 
 DECLARATION = {'type': 'function', 'function': {
     'name': 'bot.propose_instructions',

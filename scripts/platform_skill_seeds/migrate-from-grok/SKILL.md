@@ -1,7 +1,7 @@
 ---
 name: migrate-from-grok
 description: "Migrate Grok Bot agents, memories, skills, routines, artifacts, and simple apps into Dezk from a workspace-wide export zip, single-bot zip, account JSON, or browser sign-in."
-version: 1.1.2
+version: 1.1.3
 author: Dezk
 license: MIT
 metadata:
@@ -83,6 +83,7 @@ Use `bot.propose_create` to emit a card under your reply for each bot the member
 - Pass a one-sentence `reason`.
 - Do **not** call `bot.propose_create` until the member chooses which bots to import.
 - Emit a card for **every** confirmed bot in the same turn and compare the emitted card count against `bots` in the summary before finishing.
+- If `bot.propose_create` returns `{"refused": "too-many-pending"}`, pause proposing further agents, tell the member to click **Create agent** or **Decline** on existing pending agent cards first, and resume proposing the remaining agents in batches once slots are free.
 - Tell the member to click **Create agent** on each card they want.
 - For updating the current agent's own instructions, use `bot.propose_instructions`.
 
@@ -119,6 +120,7 @@ When a migrated memory exceeds these limits (real Grok exports often reach 19 to
 Never recreate a routine blindly from cached config:
 - **Skip** every routine with status `retired`, `paused`, or `stale-enabled` (even when raw config says `enabled: true`).
 - **Ask for explicit confirmation** on every `unverified` routine before calling `cronjob_manage`.
+- Create each agent's routines inside **that newly created agent** (after the member clicks **Create agent** and **Open agent**), not on `Assistant`.
 - Move any routine prompt longer than **2,000 UTF-8 bytes** (or multi-step procedure) into a `SKILL.md` skill and reference it from the short routine prompt.
 - Start migrated routines in **draft or read-only shadow mode** beside Grok Bot for 1 to 2 weeks.
 - For **event-driven routines** (Slack, Teams, GitHub, email, Linear, Sentry, PagerDuty, webhooks), explain that Dezk routines are schedule-based today and offer two plans:
