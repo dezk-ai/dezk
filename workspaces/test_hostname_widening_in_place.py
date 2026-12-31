@@ -9,7 +9,7 @@ upstream sockets, and the guest are fakes.
 import json
 import socket
 import threading
-from unittest import TestCase, skipUnless
+from unittest import TestCase, skipUnless, mock
 
 from .hostname_dns import GenerationDNSAuthority
 from .hostname_passthrough import GenerationPassthroughGateway, HostnamePassthroughDialer
@@ -91,8 +91,24 @@ class PureWideningInPlaceTests(HostnameParentFixture, TestCase):
     def setUp(self):
         fixtures.NodeHostnameApplicationTests.setUp(self)
         self.apply()
-        self.network.start(self.state)
+        # The host starts the services while packets are denied and installs the policy only after they are ready:
+        # they start without a policy and refuse each question until then.
+        services = self.lifecycle.runtime.adapter.services
+        ready = services.ready
+
+        def start_services(context):
+            self.build_services()
+            self.assertNotEqual(self.resolve('portal.example.com')[0], 0)
+            return ready(context)
+        with mock.patch.object(services, 'ready', side_effect=start_services) as started:
+            self.network.start(self.state)
+        started.assert_called_once()
         self.narrow = self.compiled
+        self.flows = []
+        self.addCleanup(lambda: [flow.close() for flow in self.flows])
+
+    def build_services(self):
+        """The DNS authority and the gateway of the generation, as its closed service builds them at its start."""
         state_root = self.root / 'dns-state'
         state_root.mkdir(mode=0o700)
         self.upstreams = []
@@ -125,8 +141,6 @@ class PureWideningInPlaceTests(HostnameParentFixture, TestCase):
             self.gateway = GenerationPassthroughGateway(self.dns, connection_factory=connect,
                                                         host_addresses=lambda: frozenset())
         self.addCleanup(self.gateway.close)
-        self.flows = []
-        self.addCleanup(lambda: [flow.close() for flow in self.flows])
 
     def resolve(self, hostname):
         """The DNS rcode and, when answered, the synthetic IPv4 address."""
