@@ -508,12 +508,117 @@ class NodeHostnameApplicationTests(HostnameParentFixture, TestCase):
             replace(self.document().policies[0], hostname_policy=b'{}')
 
     def test_restriction_during_packet_open_cleans_up_before_returning(self):
+        import threading
         self.apply()
         self.open_dns.side_effect = lambda *_: self.node.require_revision(2)
         with self.assertRaises(ProviderDenied):
             self.network.start(self.state)
         self.assertIn('services-stopped', self.events)
         self.window_checks(self.lifecycle.window_audit_store, 'fenced', count=1)
+
+        def run_blocked_start(state, action):
+            target_context = generation_context_for(self, state['generation'])
+            entered, release = threading.Event(), threading.Event()
+            errors, results = [], []
+            services = self.lifecycle.runtime.adapter.services
+            original_ready = services.ready
+            def blocking_ready(context):
+                if context['context_digest'] == target_context['context_digest']:
+                    entered.set()
+                    if not release.wait(2):
+                        raise RuntimeError('Test services.ready was not released.')
+                return original_ready(context)
+            def worker():
+                try:
+                    results.append(self.network.start(state))
+                except Exception as exc:
+                    errors.append(exc)
+            with mock.patch.object(services, 'ready', side_effect=blocking_ready):
+                thread = threading.Thread(target=worker)
+                thread.start()
+                try:
+                    self.assertTrue(entered.wait(2))
+                    action()
+                finally:
+                    release.set()
+                    thread.join(2)
+            self.assertFalse(thread.is_alive())
+            return results, errors
+
+        # (a) Concurrent require_revision during services.ready fences the running
+        # generation immediately without blocking and makes the starting generation fail closed.
+        self.setUp()
+        self.apply(revision=1)
+        self.network.start(self.state)
+        gen2 = {**self.state, 'generation': 2}
+        self.events.clear()
+        self.open_dns.reset_mock()
+        results, errors = run_blocked_start(
+            gen2,
+            lambda: NodeNetworkRestrictions(self.node, self.lifecycle).require_revision(2),
+        )
+        self.assertEqual(results, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], ProviderDenied)
+        self.open_dns.assert_not_called()
+        self.assertIn('services-stopped', self.events)
+        self.window_checks(self.lifecycle.window_audit_store, 'fenced', count=1)
+        from .hostname_policy_binding import HostnamePolicyBindingError
+        with self.assertRaises(HostnamePolicyBindingError):
+            self.lifecycle.binding_store.require_generation_open(owner=self.owner, generation=2)
+
+        # (b) Restriction plus replacement document applied during services.ready still
+        # rejects and fences the starting generation.
+        self.setUp()
+        self.apply(revision=1)
+        gen3 = {**self.state, 'generation': 3}
+        self.events.clear()
+        self.open_dns.reset_mock()
+        def restrict_and_replace():
+            NodeNetworkRestrictions(self.node, self.lifecycle).require_revision(3)
+            self.apply(revision=3, restriction=3)
+        results, errors = run_blocked_start(gen3, restrict_and_replace)
+        self.assertEqual(results, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], ProviderDenied)
+        self.assertEqual(str(errors[0]), 'Node hostname authority changed during start.')
+        self.open_dns.assert_not_called()
+        self.assertIn('services-stopped', self.events)
+
+        # (c) Subject policy narrowing or shorter document expiry during services.ready
+        # fails closed without opening packets.
+        for label, change in (
+            ('narrow', lambda: self.apply(revision=2, enforced=self.narrower())),
+            ('shorter-expiry', lambda: self.apply(revision=2, ttl=15)),
+        ):
+            with self.subTest(change=label):
+                self.setUp()
+                self.apply(revision=1, ttl=30)
+                gen = {**self.state, 'generation': 4}
+                self.events.clear()
+                self.open_dns.reset_mock()
+                results, errors = run_blocked_start(gen, change)
+                self.assertEqual(results, [])
+                self.assertEqual(len(errors), 1)
+                self.assertIsInstance(errors[0], ProviderDenied)
+                self.open_dns.assert_not_called()
+                self.assertIn('services-stopped', self.events)
+
+        # (d) Concurrent second start of the same generation fails immediately without
+        # fencing the first start, which finishes cleanly.
+        self.setUp()
+        self.apply(revision=1)
+        gen5 = {**self.state, 'generation': 5}
+        self.events.clear()
+        self.open_dns.reset_mock()
+        def duplicate_start():
+            with self.assertRaisesRegex(ProviderDenied, 'Node hostname generation start is already active.'):
+                self.network.start(gen5)
+        results, errors = run_blocked_start(gen5, duplicate_start)
+        self.assertEqual(errors, [])
+        self.assertEqual(results[0]['state'], 'ready')
+        self.open_dns.assert_called_once()
+        self.assertNotIn('services-stopped', self.events)
 
     def test_failed_service_cleanup_still_finalizes_window_audit(self):
         self.apply()

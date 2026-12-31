@@ -54,6 +54,8 @@ class NodeNetworkWorld:
         self.tenants = {self.launch_tenant: (node, NodeHostnameNetwork(node, lifecycle), source)}
         self.interval = interval
         self.lock = threading.RLock()
+        self._starting = 0
+        self._starts_done = threading.Condition(self.lock)
         self.refresh_lock = threading.Lock()
         # When each other company's refresh began failing, while it still fails.
         self.failing_since = {}
@@ -245,11 +247,37 @@ class NodeNetworkWorld:
                 self.lifecycle.runtime.adapter.packets.deny(context)
                 self.offline.add(key)
                 result = receipt(context, 'ready')
-            else:
+                self.states[key] = deepcopy(state)
+                self.renewed.pop(key, None)
+                return result
+            prepare_start = getattr(network, '_prepare_start', None)
+            if prepare_start is None:
                 result = network.start(state)
-            self.states[key] = deepcopy(state)
-            self.renewed.pop(key, None)
-            return result
+                self.states[key] = deepcopy(state)
+                self.renewed.pop(key, None)
+                return result
+            plan = prepare_start(state)
+            self._starting += 1
+        try:
+            try:
+                network._start_services(state, plan)
+            except BaseException:
+                with self.lock:
+                    network._abort_start(plan)
+                raise
+            with self.lock:
+                if not self.ready or self.stop_event.is_set():
+                    network._abort_start(plan)
+                    raise ProviderDenied('World node network unavailable.')
+                result = network._finish_start(state, plan)
+                self.states[key] = deepcopy(state)
+                self.renewed.pop(key, None)
+                return result
+        finally:
+            with self.lock:
+                self._starting -= 1
+                if self._starting == 0:
+                    self._starts_done.notify_all()
 
     def fence(self, state):
         with self.lock:
@@ -328,6 +356,12 @@ class NodeNetworkWorld:
             for node, _, _ in self.tenants.values():
                 node.invalidate()
             self._close_states()
+            deadline = time.monotonic() + 20
+            while self._starting > 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ProviderDenied('World network start did not finish before close.')
+                self._starts_done.wait(timeout=remaining)
             for node, _, _ in self.tenants.values():
                 node.close()
             for store in (self.lifecycle.store, self.lifecycle.binding_store, self.lifecycle.window_audit_store):

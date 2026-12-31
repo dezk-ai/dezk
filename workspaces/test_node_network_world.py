@@ -148,6 +148,51 @@ class NodeWorldTests(HostnameParentFixture, TestCase):
             self.source.current.return_value = self.document(revision=3).encode()
             self.world.refresh()
             renew.assert_called_once_with(self.state)
+        # A slow generation start waits outside both locks, lets refresh renew
+        # running generations, and opens using the renewed document deadline.
+        slow = {**self.state, 'generation': 2}
+        slow_context = fixtures.generation_context_for(self, 2)
+        entered, release = threading.Event(), threading.Event()
+        errors = []
+        results = []
+        services = self.lifecycle.runtime.adapter.services
+        original_ready = services.ready
+        def blocking_ready(context):
+            if context['context_digest'] == slow_context['context_digest']:
+                entered.set()
+                if not release.wait(2):
+                    raise RuntimeError('Test services.ready was not released.')
+            return original_ready(context)
+        def run_slow_start():
+            try:
+                results.append(self.world.start(slow))
+            except Exception as exc:
+                errors.append(exc)
+        self.open_dns.reset_mock()
+        with mock.patch.object(services, 'ready', side_effect=blocking_ready):
+            thread = threading.Thread(target=run_slow_start)
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                self.open_dns.assert_not_called()
+                self.now += 5
+                self.source.current.return_value = self.document(revision=4, ttl=30).encode()
+                self.world.refresh()
+                self.assertEqual(self.node.applied().revision, 4)
+                gen1 = self.lifecycle.binding_store.current(
+                    self.compiled, owner=self.owner, generation=1, now=self.now)
+                self.assertEqual(gen1['window_expires_at'], self.now + 30)
+            finally:
+                release.set()
+                thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(results[0]['state'], 'ready')
+        self.assertIn((self.owner['workspace'], 2), self.world.states)
+        gen2 = self.lifecycle.binding_store.current(
+            self.compiled, owner=self.owner, generation=2, now=self.now)
+        self.assertEqual(gen2['window_expires_at'], self.now + 30)
+        self.assertIn(mock.call(slow, 30_000), self.open_dns.call_args_list)
 
     def test_trusted_compiled_wildcard_survives_node_transport_validation(self):
         from .hostname_policy import compile_policy
@@ -196,6 +241,55 @@ class NodeWorldTests(HostnameParentFixture, TestCase):
         self.source.current.return_value = self.document(revision=3).encode()
         self.world.refresh()  # recovery still needs a fresh generation
         self.world.start({**self.state, 'generation': 2})
+        # Closing the world while a generation is starting aborts and fences it
+        # without opening packets or tracking it.
+        closing = {**self.state, 'generation': 3}
+        closing_context = fixtures.generation_context_for(self, 3)
+        entered, release = threading.Event(), threading.Event()
+        errors = []
+        close_errors = []
+        services = self.lifecycle.runtime.adapter.services
+        original_ready = services.ready
+        def blocking_ready(context):
+            if context['context_digest'] == closing_context['context_digest']:
+                entered.set()
+                if not release.wait(2):
+                    raise RuntimeError('Test services.ready was not released.')
+            return original_ready(context)
+        def run_closing_start():
+            try:
+                self.world.start(closing)
+            except Exception as exc:
+                errors.append(exc)
+        def run_close():
+            try:
+                self.world.close()
+            except Exception as exc:
+                close_errors.append(exc)
+        self.events.clear()
+        self.open_dns.reset_mock()
+        with mock.patch.object(services, 'ready', side_effect=blocking_ready):
+            thread = threading.Thread(target=run_closing_start)
+            close_thread = threading.Thread(target=run_close)
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                close_thread.start()
+                self.assertTrue(self.world.stop_event.wait(2))
+            finally:
+                release.set()
+                thread.join(2)
+                if close_thread.ident is not None:
+                    close_thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(close_thread.is_alive())
+        self.assertEqual(close_errors, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], ProviderDenied)
+        self.assertEqual(str(errors[0]), 'World node network unavailable.')
+        self.assertIn('services-stopped', self.events)
+        self.open_dns.assert_not_called()
+        self.assertNotIn((self.owner['workspace'], 3), self.world.states)
 
     def test_subject_policy_removal_preserves_other_subject_generation(self):
         document = self.document()
