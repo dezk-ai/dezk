@@ -1429,7 +1429,10 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             return 'turn-interrupted'
         previous = resume_record(row['resume'])
         attempt = 1 if previous is None else previous['attempt']
-        since = now if previous is None else previous['since']
+        # A wait for the computer before the turn's first run is no interruption, so the time limits start after it.
+        waited = previous is not None and previous['reason'] == STARTUP_CAPACITY and not (
+            previous['crashes'] or previous.get('waits') or previous.get('paused'))
+        since = now if previous is None or waited else previous['since']
         waits = (0 if previous is None else previous.get('waits', 0)) + waiting
         crashes = (0 if previous is None else previous.get('crashes', attempt - 1)) + (reason in CRASH_REASONS)
         paused = 0 if previous is None else previous.get('paused', 0)

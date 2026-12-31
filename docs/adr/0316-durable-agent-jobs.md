@@ -200,7 +200,8 @@ This reason does not count as a crash: the limit of 3 attempts and the limit of 
 A turn has at most 32 attempts, and the run time of a job still ends the job's turn.
 A turn that reaches this limit ends with `computer-not-started`.
 A room turn and an app wake are bound to their first slot, so they end after the 60 seconds, as before.
-A turn that begins with no computer (ADR 0243) waits at its first tool call for up to 4 minutes, and a Stop ends this wait.
+A turn that begins with no computer (ADR 0243) waits at its first tool call for up to 180 seconds before its start is admitted, and a Stop ends this wait.
+After its start is admitted, it can wait 60 seconds more.
 
 Phase 1 does not cover these cases; such a turn ends as an interrupted turn, as before:
 

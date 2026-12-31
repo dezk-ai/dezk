@@ -1274,13 +1274,15 @@ class ChatHost:
         No lock is held, so a member's Stop ends the wait. The boot's own checks decide after it."""
         check = getattr(self.computer, 'check_startup_capacity', None)
         context = claim.get('context') or {}
-        deadline = time.monotonic() + DEFERRED_CAPACITY_WAIT_SECONDS
+        deadline, evictions = time.monotonic() + DEFERRED_CAPACITY_WAIT_SECONDS, 0
         while callable(check) and time.monotonic() < deadline and not self.host_turn(claim).run.retired:
             try:
                 check(self.owner)
                 return
             except StartupCapacityUnavailable:
-                if self.try_make_room(interactive=context.get('background') is not True, turn_id=context.get('message')):
+                if evictions < MAKE_ROOM_MAX_EVICTIONS and self.try_make_room(
+                        interactive=context.get('background') is not True, turn_id=context.get('message')):
+                    evictions += 1
                     continue
             with closing(self.queue()) as queue:
                 turn = queue.turn_record(claim['owner'], self.claim_turn(claim, queue))

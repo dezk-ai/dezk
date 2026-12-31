@@ -7,6 +7,7 @@ from unittest import TestCase
 from uuid import uuid4
 
 from .bot_dispatch import BotDispatcher
+from .controller_records import AdmissionOperation
 from .dispatch_queue import JOB_ATTEMPTS, attempt_run
 from .desktop_authority import canonical_bytes
 from testing.controller_admission_test_support import ControllerAdmissionPostgreSQLFixture
@@ -450,6 +451,11 @@ class BotDispatchTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 resumed = set()
                 queue.states(self.owner, [message], resumed=resumed)
                 self.assertEqual(resumed, set())  # The member sees a queued turn, not an interrupted one.
+                # The wait before the first run does not count in the hour of a later crash.
+                with queue.records.transaction(readonly=True):
+                    row = queue._execute(AdmissionOperation.TURN_RESUME_SELECT, (message,)).fetchone()
+                    crashed = queue._next_attempt({**row, 'state': 'admitted'}, 'host-restart', self.now + 4000)
+                self.assertEqual((crashed['since'], crashed['crashes']), (self.now + 4000, 1))
                 for attempt in range(2, JOB_ATTEMPTS + 1):
                     claim = queue.acquire(self.owner, 'bot')
                     self.assertEqual(claim['slot'], attempt_run(message, attempt))
