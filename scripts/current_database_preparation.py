@@ -124,7 +124,9 @@ def member_roles():
 # the server's max_connections and the install's ConnectionUsedPercent alarm are the ceiling. On 2026-11-20
 # no client held more than 8 connections on dev or another install (3 h, every 5 s, with dev upgrades). The limit
 # follows the schema that the member owns; the control plane owns public and shares the app role limit.
-SCHEMA_CONNECTION_LIMITS = {'public': 80, 'content_service': 80, 'controller_execution': 32}
+# The hostname state role is not one client: the egress service of each running computer and the browser service
+# of each turn log in with it. With 16, 15 running computers used every login (load test, 2026-12-31).
+SCHEMA_CONNECTION_LIMITS = {'public': 80, 'content_service': 80, 'controller_execution': 32, 'hostname_state': 120}
 LEAF_CONNECTION_LIMIT, MIGRATOR_CONNECTION_LIMIT = 16, 8
 
 

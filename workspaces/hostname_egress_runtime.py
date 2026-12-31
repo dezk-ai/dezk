@@ -188,7 +188,7 @@ class HostnameEgressSupervisor:
             database = self._journal(context, serving=serving)
             return lock, database, database.state
         except BaseException:
-            os.close(lock)
+            self._release(lock)
             raise
 
     @staticmethod
@@ -204,6 +204,15 @@ class HostnameEgressSupervisor:
     def _close(lock, database):
         try:
             database.close()
+        finally:
+            HostnameEgressSupervisor._release(lock)
+
+    @staticmethod
+    def _release(lock):
+        # A child that another thread starts at this moment holds a copy of the descriptor until its exec, and a
+        # close alone leaves the lock with that copy: the next open was refused (load test, 2026-12-31).
+        try:
+            fcntl.flock(lock, fcntl.LOCK_UN)
         finally:
             os.close(lock)
 
@@ -311,7 +320,7 @@ class HostnameEgressSupervisor:
             if not parent.retired_unenrolled_generation(context):
                 raise ProviderDenied('Unenrolled hostname cleanup changed.')
             return True
-        finally:os.close(descriptor)
+        finally:self._release(descriptor)
 
     def fence(self, context):
         # A prepared guardian can retire before egress ever starts.  Retain a

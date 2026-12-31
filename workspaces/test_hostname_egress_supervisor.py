@@ -1,6 +1,8 @@
 """Tests for durable generation-scoped hostname egress supervision."""
+import os
 from copy import deepcopy
 from unittest import TestCase, skipUnless
+from unittest.mock import patch
 from uuid import uuid4
 
 from .firecracker import ProviderDenied
@@ -67,8 +69,20 @@ class HostnameEgressSupervisorTests(HostnameParentFixture, TestCase):
             "packets-denied", "services-started", "services-ready", "packets-denied",
         ])
         self.events.clear()
-        self.assertEqual(self.supervisor.start(deepcopy(self.context))["state"], "ready")
-        self.assertEqual(self.events, ["packets-denied", "services-ready"])
+        # A child process that starts during a step holds a copy of the lock's descriptor until its exec. The step
+        # still releases the lock, or the next step is refused (load test, 2026-12-31).
+        copies, opened = [], self.supervisor._open
+        self.addCleanup(lambda: [os.close(copy) for copy in copies])
+
+        def open_and_copy(*args, **kwargs):
+            lock, database, state = opened(*args, **kwargs)
+            copies.append(os.dup(lock))
+            return lock, database, state
+        with patch.object(self.supervisor, "_open", open_and_copy):
+            self.assertEqual(self.supervisor.start(deepcopy(self.context))["state"], "ready")
+            self.assertEqual(self.events, ["packets-denied", "services-ready"])
+            self.assertEqual(self.supervisor.fence(deepcopy(self.context))["state"], "fenced")
+            self.assertEqual(self.supervisor.absent(deepcopy(self.context))["state"], "absent")
 
 
     def test_start_failure_attempts_complete_ordered_cleanup(self):

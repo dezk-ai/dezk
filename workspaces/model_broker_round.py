@@ -1590,6 +1590,14 @@ class _RespondV2Round:
             # the event is checked against the wire (bridge) names.
             # A review block on a call made through tool_call once
             # failed here, ending the turn (iteration 506).
+            from .browser_console import browser_refusal, is_browser_refusal
+            from .conversations import resolved_agent_record
+            # The next round reads an unresolved bridge call by the name of the tool that it asked for.
+            if mb.browser_page_result(resolved_agent_record(observed_call, {})['name'], routing_correction) and not (
+                    is_browser_refusal(routing_correction)):
+                # A correction holds no page content, so it has no source. In the closed refusal shape the next
+                # round accepts it; as plain text it ended the turn (load test, 2026-12-31).
+                routing_correction = browser_refusal(routing_correction)
             await self._emit_host_tool_result(call, observed_call, observed_call['name'], routing_correction)
             return
         if (broker.assistant is not None and broker.host_tools is not None
