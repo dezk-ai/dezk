@@ -1604,8 +1604,12 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         with patch('scripts.chat_host.rpc', return_value=True):
             self.host.stop(self.claim)
         self.retire_slot()
+        released = threading.Event()
+        self.host.model.release_idle_reviewers = Mock(side_effect=lambda workspace: released.set())
         with self.assertLogs('scripts.chat_host', 'WARNING') as logs:
             self.host.end_session('desktop-request', generation=1)
+        self.assertTrue(released.wait(5))  # The stopped computer's review processes end too.
+        self.host.model.release_idle_reviewers.assert_called_once_with(self.host.owner.fields()['workspace'])
         # The idle timeout replay links this stop to the workspace's next boot, by a digest.
         self.assertRegex(logs.output[-1], r'Computer use: workspace=[0-9a-f]{12} event=stopped reason=desktop-request')
         self.assertTrue(self.fenced)

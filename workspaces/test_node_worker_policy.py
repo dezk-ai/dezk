@@ -326,6 +326,20 @@ class NodeWorkerPolicyTests(NodeWorkerPolicyFixture):
         fixture.completed_reviewer_runs[workspace] = ('run-2', workspace + ':1')
         replayed = fixture.claim_reviewer(workspace, 'run-2')
         self.assertEqual((replayed[0], replayed[2]), (workspace + ':1', True))
+        # The computer stopped: a reviewer that no turn holds ends and leaves the required services first; a held one
+        # and another workspace's stay.
+        held, idle, other = (mock.Mock() for _ in range(3))
+        fixture.reviewers.entries = {workspace: idle, workspace + ':1': held, 'other': other}
+        fixture.release_reviewer(workspace)
+        names = ['reviewer-' + workspace[:8], 'reviewer-' + workspace[:8] + ':1', 'reviewer-other']
+        fixture.experiment.processes = dict.fromkeys(names)
+        fixture.experiment.cleanup_callbacks = [idle.close, held.close]
+        required = []
+        fixture.reviewers.drop.side_effect = lambda key: required.append((key, list(fixture.experiment.processes)))
+        fixture.release_idle_reviewers(workspace)
+        self.assertEqual(required, [(workspace, names[1:])])
+        self.assertEqual(fixture.experiment.cleanup_callbacks, [held.close])
+        self.assertEqual(fixture.claim_reviewer(workspace, 'run-4')[0], workspace)
 
     def test_scripted_web_workload_keeps_published_settings(self):
         # docs/editions.md: the open controls; a launch service checks the controls that its part adds.
