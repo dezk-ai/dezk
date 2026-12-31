@@ -417,6 +417,8 @@ class ScheduleStore:
             result['stopped'] = {'reason': row['stopped_reason'], 'at': rfc3339(row['stopped_at'])}
         if row['paused_at'] is not None:
             result['paused'] = rfc3339(row['paused_at'])
+        if row['run_now_at'] is not None:
+            result['run_now'] = rfc3339(row['run_now_at'])
         return result
 
     @stored(readonly=True)
@@ -875,7 +877,7 @@ class ScheduleStore:
         with self.records.transaction():
             self.records.execute(ScheduleOperation.DUE_UPDATE,
                             (now, now))
-        return self.records.execute(ScheduleOperation.DUE_SELECT, (now,)).fetchall()
+        return self.records.execute(ScheduleOperation.DUE_SELECT, (now, now)).fetchall()
 
     @stored()
     def fired(self, identifier, message, now=None):
@@ -893,8 +895,11 @@ class ScheduleStore:
             if chained is not None:
                 self.records.execute(ScheduleOperation.FIRED_INSERT, (chained, identifier, chained, now))
             if row['every'] is not None:
-                following = (next_calendar_due(max(row['due'], now), json.loads(row['calendar']), row['every'])
-                             if row['calendar'] is not None else next_due(row['due'], row['every'], now, row['timezone']))
+                if row['run_now_at'] is not None and row['due'] > now:
+                    following = row['due']
+                else:
+                    following = (next_calendar_due(max(row['due'], now), json.loads(row['calendar']), row['every'])
+                                 if row['calendar'] is not None else next_due(row['due'], row['every'], now, row['timezone']))
                 if row['until'] is None or following <= row['until']:
                     self.records.execute(ScheduleOperation.FIRED_UPDATE_2, (following, now, message, identifier))
                     return
@@ -934,7 +939,7 @@ class ScheduleStore:
 
     @stored()
     def run_now(self, owner, conversation, identifier, now=None, *, room_approved=True):
-        """Move a pending unpaused routine's due time to now so the scheduler wakes it on the next poll."""
+        """Record an immediate run request without changing the routine's scheduled due time."""
         owner = self._owner(owner)
         _uuid(conversation, 'conversation')
         _uuid(identifier, 'identifier')
@@ -951,8 +956,15 @@ class ScheduleStore:
                 raise ScheduleRefused('This routine is stopped and cannot run right now.')
             if not room_approved:
                 raise ScheduleRefused('Approve the room before running this routine now.')
-            self.records.execute(ScheduleOperation.RUN_NOW_UPDATE, (min(row['due'], now), identifier))
+            requested = now if row['run_now_at'] is None else min(row['run_now_at'], now)
+            self.records.execute(ScheduleOperation.RUN_NOW_UPDATE, (requested, identifier))
         return self.view(self.records.execute(ScheduleOperation.PROPOSE_SELECT_2, (identifier,)).fetchone())
+
+    @stored()
+    def clear_run_now(self, identifier):
+        """Clear an expired immediate-run request without changing the routine's scheduled due time."""
+        with self.records.transaction():
+            self.records.execute(ScheduleOperation.CLEAR_RUN_NOW_UPDATE, (_uuid(identifier, 'identifier'),))
 
     def _edited(self, row, spec, timezone, now):
         """The bounds of an owner's edit: those of a proposal,
@@ -1022,7 +1034,12 @@ class ScheduleStore:
         now = time.time() if now is None else now
         with self.records.transaction():
             row = self.records.execute(ScheduleOperation.FIRED_SELECT, (identifier,)).fetchone()
-            if row is None or row['every'] is None or row['due'] > now:
+            if row is None:
+                return False
+            if row['run_now_at'] is not None and row['run_now_at'] <= now and row['due'] > now:
+                self.records.execute(ScheduleOperation.CLEAR_RUN_NOW_UPDATE, (identifier,))
+                return True
+            if row['every'] is None or row['due'] > now:
                 return False
             following = (next_calendar_due(max(row['due'], now), json.loads(row['calendar']), row['every'])
                          if row['calendar'] is not None else next_due(row['due'], row['every'], now, row['timezone']))

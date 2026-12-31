@@ -161,34 +161,36 @@ class ScheduleOperation(Enum):
         "UPDATE schedules SET state='expired', reason='ended-while-paused', ended_at=%s,\n                "
         "paused_at=NULL WHERE state='pending' AND paused_at IS NOT NULL AND until IS NOT NULL AND until<%s")
     DUE_SELECT = (
-        "SELECT * FROM schedules WHERE state='pending' AND paused_at IS NULL AND due<=%s ORDER BY due")
+        "SELECT * FROM schedules WHERE state='pending' AND paused_at IS NULL AND (due<=%s OR run_now_at<=%s) "
+        'ORDER BY LEAST(due, COALESCE(run_now_at, due))')
     FIRED_UPDATE = (
         "UPDATE schedules SET state='fired', fired_at=%s, fired_message=%s,\n                "
-        'fired_count=fired_count+1, ended_at=%s WHERE id=%s')
+        'fired_count=fired_count+1, ended_at=%s, run_now_at=NULL WHERE id=%s')
     FIRED_INSERT = (
         'INSERT INTO schedule_turns (message, schedule, origin, sequence, started) VALUES (%s,%s,%s,0,%s) ON '
         'CONFLICT(message) DO NOTHING')
     FIRED_SELECT = "SELECT * FROM schedules WHERE id=%s AND state='pending'"
     FIRED_UPDATE_2 = (
         'UPDATE schedules SET due=%s, fired_at=%s, fired_message=%s,\n                        '
-        'fired_count=fired_count+1 WHERE id=%s')
-    PAUSE_UPDATE = 'UPDATE schedules SET paused_at=%s WHERE id=%s'
+        'fired_count=fired_count+1, run_now_at=NULL WHERE id=%s')
+    PAUSE_UPDATE = 'UPDATE schedules SET paused_at=%s, run_now_at=NULL WHERE id=%s'
     PAUSE_SELECT = (
         'SELECT * FROM schedules WHERE id=%s AND tenant=%s AND subject=%s AND conversation=%s\n              '
         "  AND state='pending' ")
     PAUSE_UPDATE_2 = (
         "UPDATE schedules SET state='expired', reason='ended-while-paused', ended_at=%s,\n                   "
-        '     paused_at=NULL WHERE id=%s')
+        '     paused_at=NULL, run_now_at=NULL WHERE id=%s')
     PAUSE_UPDATE_3 = 'UPDATE schedules SET due=%s, paused_at=NULL WHERE id=%s'
-    RUN_NOW_UPDATE = 'UPDATE schedules SET due=%s, stopped_reason=NULL, stopped_at=NULL WHERE id=%s'
+    RUN_NOW_UPDATE = 'UPDATE schedules SET run_now_at=%s, stopped_reason=NULL, stopped_at=NULL WHERE id=%s'
+    CLEAR_RUN_NOW_UPDATE = 'UPDATE schedules SET run_now_at=NULL WHERE id=%s'
     OWNED_SELECT = (
         'SELECT * FROM schedules WHERE id=%s AND tenant=%s AND subject=%s AND conversation=%s AND '
         "state='pending'")
     EDIT_UPDATE = (
         'UPDATE schedules SET prompt=%s, name=%s, due=%s, every=%s, until=%s, calendar=%s, timezone=%s, '
-        'revision=revision+1 WHERE id=%s')
-    SKIP_UPDATE = "UPDATE schedules SET state='expired', reason='room-not-approved', ended_at=%s WHERE id=%s"
-    SKIP_UPDATE_2 = 'UPDATE schedules SET due=%s WHERE id=%s'
+        'run_now_at=NULL, revision=revision+1 WHERE id=%s')
+    SKIP_UPDATE = "UPDATE schedules SET state='expired', reason='room-not-approved', ended_at=%s, run_now_at=NULL WHERE id=%s"
+    SKIP_UPDATE_2 = 'UPDATE schedules SET due=%s, run_now_at=NULL WHERE id=%s'
     PROPOSED_BY_SELECT = (
         'SELECT id FROM schedules WHERE tenant=%s AND subject=%s AND conversation=%s AND proposer_run=%s')
     CHAIN_SELECT = 'SELECT * FROM schedule_turns WHERE message=%s'
