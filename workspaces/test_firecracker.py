@@ -493,6 +493,54 @@ class LauncherAPIModeTests(SimpleTestCase):
             with self.subTest(backend=type(backend).__name__):
                 self.assertEqual(backend.api_arguments({}), ["--no-api"])
                 self.assertEqual(backend.file_size_limit(), 134217728)
+        # --private-uid-exclusion also covers JailerBackend.allocate_uid().
+        import os
+        from .service_identities import (
+            UID_EXCLUSION_ENV, format_uid_exclusions, normalize_uid_exclusions, parse_uid_exclusion_env,
+        )
+        self.assertEqual(parse_uid_exclusion_env(""), ())
+        self.assertEqual(parse_uid_exclusion_env("100000-109999,300000-300099"),
+                         ((100000, 109999), (300000, 300099)))
+        self.assertEqual(format_uid_exclusions(((100000, 109999), (300000, 300099))),
+                         "100000-109999,300000-300099")
+        for bad in ("100000", "200-100", "0-10", "100-2147483648", "100-200,", " 100-200", "abc-def", 123):
+            with self.subTest(bad_env=bad), self.assertRaises(ProviderDenied):
+                parse_uid_exclusion_env(bad)
+        for bad_ranges in ("100-200", ((True, 2),), ((0, 10),), ((200, 100),), ((100,),)):
+            with self.subTest(bad_ranges=bad_ranges), self.assertRaises(ProviderDenied):
+                normalize_uid_exclusions(bad_ranges)
+        with TemporaryDirectory() as root:
+            from .service_identities import IdentityReservations
+            real_reservations = IdentityReservations(directory=root)
+            reservations = mock.Mock()
+            reservations.reserve.side_effect = lambda candidates, count, tag, extra_used=(): [next(iter(candidates))]
+            with patch("workspaces.service_identities.IdentityReservations", return_value=reservations):
+                backend = JailerBackend.__new__(JailerBackend)
+                backend.root = Path(root)
+                backend.excluded_uids = ((100000, 109999),)
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop(UID_EXCLUSION_ENV, None)
+                    self.assertEqual(backend.allocate_uid(), 110000)
+                backend.excluded_uids = ()
+                with patch.dict(os.environ, {UID_EXCLUSION_ENV: "100000-109999"}, clear=False):
+                    self.assertEqual(backend.allocate_uid(), 110000)
+                with patch.dict(os.environ, {UID_EXCLUSION_ENV: "100000-109999"}, clear=False):
+                    backend.excluded_uids = ((110000, 110005),)
+                    self.assertEqual(backend.allocate_uid(), 110006)
+                with patch.dict(os.environ, {UID_EXCLUSION_ENV: "bad"}, clear=False):
+                    with self.assertRaises(ProviderDenied):
+                        backend.allocate_uid()
+                # Exhausted range passes no candidates and IdentityReservations.reserve() fails closed.
+                backend.excluded_uids = ((100000, 199999),)
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop(UID_EXCLUSION_ENV, None)
+                    seen = []
+                    reservations.reserve.side_effect = lambda candidates, count, tag, extra_used=(): (
+                        seen.append(list(candidates)) or real_reservations.reserve(
+                            candidates, count, tag=tag, extra_used=extra_used))
+                    with self.assertRaisesRegex(ProviderDenied, "Identity range exhausted"):
+                        backend.allocate_uid()
+                    self.assertEqual(seen, [[]])
 
 
 # --- Merged from workspaces/test_jailer_process_map.py ---

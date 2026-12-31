@@ -1606,9 +1606,11 @@ class JailerBackend:
                                 self.BASE_SERIES)
 
     def __init__(self, root, artifacts, *, disk_root=None,
-                 require_disk_writeback_isolation=False):
+                 require_disk_writeback_isolation=False, excluded_uids=None):
         if os.geteuid() != 0:
             raise ProviderDenied("Jailer backend requires a trusted root host invocation.")
+        from workspaces.service_identities import normalize_uid_exclusions
+        self.excluded_uids = normalize_uid_exclusions(excluded_uids)
         self.root = Path(root).absolute()
         # Refuse a host root writable by another user, including any ancestor.
         for parent in (self.root, *self.root.parents):
@@ -1713,7 +1715,11 @@ class JailerBackend:
         # The choice is made under the host allocation lock and reserved while
         # this controller lives, so concurrent roots never pick the same uid
         # between the scan and the guest's first process.
-        from workspaces.service_identities import IdentityReservations
+        from workspaces.service_identities import (
+            IdentityReservations, UID_EXCLUSION_ENV, normalize_uid_exclusions, parse_uid_exclusion_env,
+        )
+        excluded = (normalize_uid_exclusions(getattr(self, "excluded_uids", ()))
+                    + parse_uid_exclusion_env(os.environ.get(UID_EXCLUSION_ENV, "")))
         journal = set()
         for path in self.root.glob("*.json"):
             try:
@@ -1721,8 +1727,11 @@ class JailerBackend:
             except ValueError:
                 continue
             journal.add(json.loads(path.read_text())["state"]["uid"])
+        candidates = ([uid for uid in range(100000, 200000)
+                       if not any(low <= uid <= high for low, high in excluded)]
+                      if excluded else range(100000, 200000))
         return IdentityReservations().reserve(
-            range(100000, 200000), 1, tag=f"jailer:{self.root}", extra_used=journal)[0]
+            candidates, 1, tag=f"jailer:{self.root}", extra_used=journal)[0]
 
     def disk(self, state):
         root = getattr(self, "disk_root", self.root / "disks")

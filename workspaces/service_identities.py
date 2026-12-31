@@ -19,6 +19,7 @@ import hashlib
 import os
 from pathlib import Path
 import pwd
+import re
 import stat
 
 from workspaces.errors import ProviderDenied
@@ -26,6 +27,49 @@ from workspaces.errors import ProviderDenied
 # Per effective uid, so an unprivileged test run never claims the root fixtures' directory.
 RESERVATIONS = Path(f'/run/lock/agent-platform-identities-{os.geteuid()}')
 LOCKS = Path('/run/lock')
+UID_EXCLUSION_ENV = 'DEZK_PRIVATE_UID_EXCLUSION'
+_UID_RANGE = re.compile(r'([0-9]+)-([0-9]+)')
+
+
+def _normalize_uid_range(low, high):
+    if (type(low) is not int or type(high) is not int
+            or not 0 < low <= high < 2**31):
+        raise ProviderDenied('Invalid uid exclusion range.')
+    return low, high
+
+
+def normalize_uid_exclusions(ranges):
+    """Validate and return a tuple of inclusive ``(low, high)`` uid ranges."""
+    if ranges is None:
+        return ()
+    if isinstance(ranges, (str, bytes)):
+        raise ProviderDenied('Invalid uid exclusion range.')
+    normalized = []
+    for entry in ranges:
+        if not isinstance(entry, (tuple, list)) or len(entry) != 2:
+            raise ProviderDenied('Invalid uid exclusion range.')
+        normalized.append(_normalize_uid_range(entry[0], entry[1]))
+    return tuple(normalized)
+
+
+def parse_uid_exclusion_env(raw):
+    """Parse comma-separated inclusive ``LOW-HIGH`` uid ranges from ``DEZK_PRIVATE_UID_EXCLUSION``."""
+    if raw is None or raw == '':
+        return ()
+    if type(raw) is not str:
+        raise ProviderDenied('Malformed DEZK_PRIVATE_UID_EXCLUSION.')
+    ranges = []
+    for item in raw.split(','):
+        match = _UID_RANGE.fullmatch(item)
+        if not match:
+            raise ProviderDenied('Malformed DEZK_PRIVATE_UID_EXCLUSION.')
+        ranges.append(_normalize_uid_range(int(match.group(1)), int(match.group(2))))
+    return tuple(ranges)
+
+
+def format_uid_exclusions(ranges):
+    """Validate and format inclusive ``(low, high)`` uid ranges for ``DEZK_PRIVATE_UID_EXCLUSION``."""
+    return ','.join(f'{low}-{high}' for low, high in normalize_uid_exclusions(ranges))
 
 
 def _private_directory(path):
