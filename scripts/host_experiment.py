@@ -30,9 +30,11 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from workspaces.service_identities import IdentityReservations
+from workspaces.service_identities import IdentityReservations, UID_EXCLUSION_ENV, format_uid_exclusions
 from workspaces.firecracker import JailerBackend, ProviderDenied
 from workspaces.edition import launch_edition_of
+
+_UNSET = object()
 
 try:
     from host_support import private_file
@@ -195,6 +197,7 @@ class HostExperiment:
         self.processes = {}
         self.servers = []
         self.group = None
+        self._apply_uid_exclusion()
         try:
             # The source of the service identities of this start, where it is not the host reservations.
             self.allocations = self.select_allocations()
@@ -221,6 +224,7 @@ class HostExperiment:
             if creation is not None:creation._bind_experiment(self)
             self._fresh_current_creation = creation
         except BaseException as primary:
+            self._restore_uid_exclusion()
             # No service starts in this constructor. Keep retained paths for
             # inspection, but do not strand this failed caller's reservations.
             if self.reserved_uids:
@@ -429,10 +433,35 @@ class HostExperiment:
         self.reserved_uids.extend(chosen)
         return chosen
 
+    def _apply_uid_exclusion(self):
+        excluded = getattr(self.args, 'private_uid_exclusion', None) or ()
+        if not excluded:
+            return
+        formatted = format_uid_exclusions(excluded)
+        if not hasattr(self, '_prior_uid_exclusion'):
+            self._prior_uid_exclusion = os.environ.get(UID_EXCLUSION_ENV, _UNSET)
+        os.environ[UID_EXCLUSION_ENV] = formatted
+
+    def _restore_uid_exclusion(self):
+        if not hasattr(self, '_prior_uid_exclusion'):
+            return
+        prior = self._prior_uid_exclusion
+        del self._prior_uid_exclusion
+        if prior is _UNSET:
+            os.environ.pop(UID_EXCLUSION_ENV, None)
+        else:
+            os.environ[UID_EXCLUSION_ENV] = prior
+
     def release_services(self):
         """Release what the further services hold in this process at cleanup; this edition holds nothing."""
 
     def cleanup(self):
+        try:
+            self._cleanup()
+        finally:
+            self._restore_uid_exclusion()
+
+    def _cleanup(self):
         self.harness_stage('cleanup')
         while self.cleanup_callbacks:
             self.cleanup_callbacks.pop()()

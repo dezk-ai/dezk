@@ -70,6 +70,24 @@ class IndependentAuditIdentityTests(TestCase):
             experiment.identities.reserve.side_effect = ProviderDenied('Held IDs: 510102 (another root).')
             with self.subTest(recorded=recorded), self.assertRaisesRegex(RuntimeError, message):
                 source.reserve([510100, 510101, 510102], 1, tag='chat')
+        # HostExperiment propagates --private-uid-exclusion through DEZK_PRIVATE_UID_EXCLUSION and restores it.
+        import os
+        from workspaces.service_identities import UID_EXCLUSION_ENV
+        env_case = Experiment.__new__(Experiment)
+        env_case.args = SimpleNamespace(private_uid_exclusion=[(100000, 109999), (300000, 300099)])
+        env_case.cleanup_callbacks, env_case.processes, env_case.servers, env_case.group = [], {}, [], None
+        env_case.reserved_uids, env_case.identities = [], Mock()
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(UID_EXCLUSION_ENV, None)
+            env_case._apply_uid_exclusion()
+            self.assertEqual(os.environ.get(UID_EXCLUSION_ENV), '100000-109999,300000-300099')
+            env_case.cleanup()
+            self.assertNotIn(UID_EXCLUSION_ENV, os.environ)
+        with patch.dict(os.environ, {UID_EXCLUSION_ENV: '400000-400009'}, clear=False):
+            env_case._apply_uid_exclusion()
+            self.assertEqual(os.environ.get(UID_EXCLUSION_ENV), '100000-109999,300000-300099')
+            env_case._restore_uid_exclusion()
+            self.assertEqual(os.environ.get(UID_EXCLUSION_ENV), '400000-400009')
 
     def test_shared_audit_identity_refuses_before_selection_or_process(self):
         import chat_runtime
