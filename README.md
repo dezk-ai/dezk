@@ -13,7 +13,6 @@ Each member gets their own computer: a Firecracker microVM with a desktop, a bro
 The agent loop runs on the host, outside the member's computer, so an agent keeps answering while that computer is stopped, and it starts the computer only when a tool needs it.
 
 Dezk Community Edition is the open edition of Dezk, under the Apache License 2.0.
-A commercial edition adds plugins for compliance, scale and integration with company systems on the same core.
 
 ![A conversation with an agent about vendor renewals, beside the live desktop of the member's own computer](docs/assets/dezk-workspace.png)
 
@@ -85,58 +84,72 @@ flowchart TB
 The loop calls the model with each tool result until it has an answer.
 The host starts a stopped microVM from its disk when a tool needs that member’s computer.
 
-## What it has
+### Why the agent loop runs outside the VM
+
+- **No VM boot for host-only turns**: text replies, memory lookups, web search and remote MCP calls finish without starting the member's microVM. Idle computers stay stopped, saving host memory and avoiding cold-start delay until a turn needs the terminal, files, code or browser.
+- **Model keys and connector tokens stay outside the VM**: model API keys, system prompts and MCP server tokens stay on the host rather than in the guest filesystem or environment, so shell commands or browser code inside the microVM cannot read them directly.
+- **Host-side controls and approvals**: MCP write approvals, per-step permission checks, mid-turn steering and `/stop` run on the host outside the guest environment, not inside the same sandbox as the agent's tools.
+- **Crash recovery across guest restarts**: because turn state is recorded on the host, a turn, background job or goal resumes from its last recorded step after a restart or a guest failure.
+- **One tool harness for every model**: the host runs the same loop, parallel read-only tool calls and tool-catalog checks across Ollama, vLLM, Anthropic, OpenAI, Gemini, Amazon Bedrock and other providers, keeping the microVM a small tool runner with no model client inside.
+
+## Features
 
 The [changelog](CHANGELOG.md) lists what is new in each release.
 
-### Agents and their work
+### Agents, workspace and tools
 
-- An agent loop on the host, with model calls outside the member's computer.
-- One Firecracker microVM computer for each member, with a desktop and a browser that the member can watch.
-- The [Hermes Agent](https://github.com/NousResearch/hermes-agent) tools in the computer: terminal, files, browser and code, and the skills that come with Hermes.
-- Background jobs: an agent runs long work in the background and reports when it ends. You can see, steer and stop each job, and set a spend limit and a model for the jobs of an agent.
-- Goals: an agent proposes a goal, you start it, and the agent works on it over several runs until it is done or its budget ends.
-- Steering: send a note while an agent works, and it uses the note in the same turn.
-- Recovery: a turn that a crash or a restart stopped continues from its last recorded step.
-- Memory with dated entries, and a work log that the agent can search.
-- Rooms with several members and agents, routines, published apps, web search through the host, and an Admin assistant.
-- Voice: dictation, read-aloud, and hands-free talk with a "Hey Dezk" wake word or your own wake phrase. Dictation needs a speech service that an administrator sets.
+- **Host-driven agent loop**: the agent loop runs on the host outside the member's computer, so an agent keeps answering while the computer is stopped and starts it only when a tool needs it. Read-only tools run in parallel.
+- **Firecracker microVM computers**: each member gets an isolated Linux microVM (KVM) with a persistent disk, desktop, terminal and browser. An idle computer stops and starts again from its disk at the next turn.
+- **Live desktop and browser watching**: watch an agent work in its desktop and browser, take control when needed, or give an agent its own separate browser.
+- **Hermes Agent tools**: terminal, file, code and browser tools inside the computer from [Hermes Agent](https://github.com/NousResearch/hermes-agent), along with the skills that come with Hermes.
+- **Artifacts, documents and diagrams**: interactive artifacts (`.page.json` pages in a browser sandbox), Markdown documents, Office files (`docx`, `xlsx`, `pptx`, PDF), code previews and diagrams (Mermaid flowcharts, timelines and SVG export) open in a side-by-side pane with version history and `/artifact`.
+- **Published apps and share links**: build and publish live interactive web apps, pages and files to colleagues, teams or 7-day public share links, with pause, resume and update controls.
+- **Files and previews**: browse, upload, manage, preview and download files on the member's computer and in chat attachments (`/files`, `/attach`), with large tool results saved to workspace files instead of truncated.
+- **Skills and Skills Hub**: enable Platform, Company and personal skills, browse and install verified skills from the Skills Hub, invoke a skill with `/<skill-name>`, load skills automatically by keywords, or draft personal skills with `/learn`. Built-in skills cover web research, document creation, dashboards, interactive charts, diagrams, project plans (Gantt charts), data analysis, CRM rooms, contract review, vendor renewals, meeting prep and migrating from Grok.
+- **Voice, dictation and wake words**: voice dictation (speech-to-text through a speech service set by an administrator, such as OpenAI, Groq, Deepgram or Dezk Managed AI), read-aloud (text-to-speech), and hands-free talk with a "Hey Dezk" wake word or custom wake phrase.
+- **Background jobs**: run long tasks in the background and report when they end, with live progress, steering, stop controls, per-agent model selection and per-agent job spend limits.
+- **Goals**: an agent proposes a multi-run goal that you start, then works across runs until it is done or its budget ends, with resume and clear controls.
+- **Routines (scheduled tasks)**: schedule one-time or recurring agent runs in plain language or with `/routine`, with time zones, approval for room-posting routines and silent runs when there is nothing new to report.
+- **Rooms (multi-agent collaboration)**: team chat rooms with several members and agents (`@` mentions, up to four agents per post and agent-to-agent follow-ups), a shared room folder, live record views and owner review before connector-backed answers post.
+- **Steering, clarifying questions and crash recovery**: send steering notes while an agent works so it adjusts in the same turn, answer structured multiple-choice questions inline, and resume a turn from its last recorded step after a crash or restart.
+- **Memory, notes and work log**: dated memory entries (`/remember`), optional automatic fact capture with undo, agent-to-agent messages, to-do lists and a searchable work log.
+- **Conversations and slash commands**: multiple personal agents per member, agent templates, conversation search (`/search`), conversation history and resume (`/resume`), context compaction (`/compact`) and slash commands (`/help`, `/model`, `/skills`, `/files`, `/artifact`, `/routine`, `/room`, `/stop`).
+- **Web search**: host-side web search and page fetching through the host network.
+- **Alerts and Web Push**: member notifications and Web Push alerts for finished runs, pending approvals and room activity.
+- **Interface and themes**: Full and Simple layouts, Dark and Light themes, and windowed settings for agents, rooms and accounts.
 
-### Models
+### Models and providers
 
-- Ollama, a model server that the host can reach, or a hosted API, with templates for common providers.
-- Amazon Bedrock and Dezk Managed AI.
-- Model settings that an administrator can tune in Admin.
+- **Local and self-hosted models**: Ollama, vLLM, `llama.cpp` (`llama-server`) or any OpenAI-compatible model server the host can reach.
+- **Hosted APIs and provider templates**: Anthropic, OpenAI, Gemini, Groq, xAI (Grok), Mistral, Together AI, Amazon Bedrock and Dezk Managed AI, with model catalog loading from the server.
+- **Per-agent model and reasoning effort**: choose allowed models per agent, set reasoning effort levels, see cost tiers from company rates and tune model settings in Admin.
 
-### Company and control
+### Company, connectors and controls
 
-- One company for each install, with roles, teams and tenant rules that are designed to fail closed.
-- Sign-in with a password and an authenticator app.
-- Connectors to MCP servers that need no OAuth, through a host route proxy, with approval of each write.
-- Host-enforced network rules for each group: hostname and IPv4 rules, access requests from agents, and a report of what a rule would block.
-- An idle computer stops, and it starts again from its disk at the next turn.
+- **Company, roles and teams**: one company per install with composable roles (Company owner, Company administrator, Security administrator, Activity viewer and Member), groups, teams and tenant rules designed to fail closed.
+- **Sign-in and two-factor authentication (2FA)**: password sign-in (at least 12 characters for new passwords) with authenticator app (TOTP) enrollment, per-address rate limiting, fresh session keys and recent-sign-in checks for role and ownership changes.
+- **MCP connectors and write approvals**: connect remote Model Context Protocol (MCP) servers (without OAuth) through a host route proxy, keeping server tokens in a host secret store outside the member's computer, with untrusted-content marking and explicit Allow once, Always allow or Deny write approvals.
+- **Host-enforced network rules (egress policy)**: per-group hostname and IPv4 allow and deny rules enforced outside each microVM, access requests from agents and a report of what a rule would block.
+- **Computer sizing and reset**: per-member and company-default computer sizes (processors, memory and disk) applied on cold start, plus administrator computer reset.
+- **Admin assistant**: a built-in assistant that reads live company settings, guides company setup and helps configure MCP servers and policies.
+- **Data retention**: automatic deletion of conversation records after a configured number of days.
+- **Company plugins and extensions**: install company plugins and extend the core through documented extension registries (`workspaces/extensions.py`).
 
-These are design rules of the edition, not a security guarantee: no external security review has tested them (see `SECURITY.md`).
+These are design rules of the edition, not a security guarantee: no external security review has tested them (see [SECURITY.md](SECURITY.md)).
 
-<a id="what-it-does-not-have"></a>
+## Coming from Grok Bot?
 
-## Community vs. Enterprise
+Dezk Community Edition covers the same core workflow—dedicated computers, multi-agent rooms, interactive artifacts, published apps, skills, routines and voice—in an open-source, self-hosted package where you choose the models.
 
-The table shows what each edition includes:
-
-| Capability | Community | Enterprise |
+| Area | Dezk Community Edition | Grok Bot |
 | --- | --- | --- |
-| Agent loop, Firecracker microVMs, Hermes tools, rooms & voice wake words | Included | Included |
-| Password + authenticator sign-in & non-OAuth MCP connectors | Included | Included |
-| Single sign-on (SSO) & SCIM | — | Commercial |
-| OAuth connectors (Google Workspace, Microsoft 365, OAuth MCP sign-in) | — | Commercial |
-| Audit records and audit export | — | Commercial |
-| KMS for stored conversation and disk keys | Same-host key files | Commercial |
-| Computer backups, snapshots, hibernation & memory overcommit density | — | Commercial |
-| Multi-company tenancy | One company per install | Commercial |
-| Usage page, company spend caps & billing | Limits for background jobs and goals only | Commercial |
-| Desktop client application & internal VPN access | — | Commercial |
-| Managed AWS fleet | — | Commercial |
+| Licence and hosting | Open source (Apache 2.0), self-hosted on your Linux KVM host | Proprietary hosted service |
+| Models | Any model: Ollama, vLLM, `llama.cpp`, Anthropic, OpenAI, Gemini, xAI (Grok), Mistral, Together AI, Amazon Bedrock or Dezk Managed AI | xAI Grok models |
+| Agent loop and secrets | Host-driven agent loop; connector tokens stay in a host secret store outside the member's microVM | Managed in xAI's hosted environment |
+| Network and write controls | Host-enforced per-group egress rules and MCP write approvals outside the microVM | Managed by xAI's hosted environment |
+| Member computers | One Firecracker microVM per member with persistent disk, live watchable desktop, browser and terminal | Hosted computer per member |
+| Collaboration and outputs | Multi-agent rooms, interactive artifacts, published apps, skills (`/learn`, Skills Hub), routines, goals, background jobs and hands-free voice wake words | Multi-agent rooms, Grok Studio artifacts, apps, skills, routines and voice |
+| Migration | Built-in `migrate-from-grok` skill imports agents, memory, skills, routines and artifacts from a Grok Bot export | Export from Grok Bot chat or account archive |
 
 ## Security
 
