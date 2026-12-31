@@ -112,6 +112,14 @@ def slugify(value: str) -> str:
     return (slug[:48] or 'item').strip('-')
 
 
+def _redact_kv(match: re.Match, label: str) -> str:
+    if match.group(3) is not None:
+        return f'{match.group(1)}{match.group(2)}"[REDACTED: {label}]"'
+    if match.group(4) is not None:
+        return f"{match.group(1)}{match.group(2)}'[REDACTED: {label}]'"
+    return f'{match.group(1)}{match.group(2)}[REDACTED: {label}]'
+
+
 def sanitize_text(filename: str, text: str) -> tuple[str, list[dict]]:
     findings: list[dict] = []
     cleaned = text
@@ -123,7 +131,7 @@ def sanitize_text(filename: str, text: str) -> tuple[str, list[dict]]:
         if label == 'meeting_passcode':
             cleaned = pattern.sub(lambda m, lbl=label: f'{m.group(1)}: [REDACTED: {lbl}]', cleaned)
         elif label == 'kv_secret':
-            cleaned = pattern.sub(lambda m, lbl=label: f'{m.group(1)}{m.group(2)}[REDACTED: {lbl}]', cleaned)
+            cleaned = pattern.sub(lambda m, lbl=label: _redact_kv(m, lbl), cleaned)
         else:
             cleaned = pattern.sub(f'[REDACTED: {label}]', cleaned)
     return cleaned, findings
