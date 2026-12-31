@@ -171,10 +171,13 @@ export function RoutineEditor({title, initial, kinds, window: hasWindow = false,
     try {
       const result = await submit(form);
       if ('saved' in result) { close(true); return; }
-      if ('conflict' in result) setConflict(result.conflict);
+      if ('conflict' in result) { setConflict(result.conflict); setShown(value => ({...value, checking: false})); }
       else if ('refused' in result) setShown({refused: result.refused, field: result.field ?? null, checking: false});
-      else setProblem(result.problem);
-    } catch { setProblem('The routine was not saved. Refresh before trying again.'); }
+      else { setProblem(result.problem); setShown(value => ({...value, checking: false})); }
+    } catch {
+      setProblem('The routine was not saved. Refresh before trying again.');
+      setShown(value => ({...value, checking: false}));
+    }
     finally { locked.current = false; setSaving(false); }
   };
   const reload = () => { if (!conflict) return; conflict.adopt(); setForm(conflict.form); setConflict(null); };

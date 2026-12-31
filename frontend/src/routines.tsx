@@ -163,12 +163,14 @@ function RoutineRow({item, cancel, room, pause, run, edit, others = []}: {item: 
     room: RoomDecision; pause: (id: string, paused: boolean) => Promise<void>;
     run?: (id: string) => Promise<void>; edit?: RoutineEdit; others?: string[]}) {
   const [editing, setEditing] = useState(false);
+  const [ranNow, setRanNow] = useState(false);
+  useEffect(() => {
+    if (ranNow && Date.parse(item.due) > Date.now() + 15000) setRanNow(false);
+  }, [item.due, ranNow]);
   const label = routineLabel(item);
-  const due = Date.parse(item.due);
-  const soon = Number.isFinite(due) && due <= Date.now();
   return <RoutineItem id={item.id} label={label} prompt={item.prompt} when={whenText(item)} paused={Boolean(item.paused)}
     lines={!item.paused && (!item.stopped || item.stopped.reason === 'computer-not-started')
-      ? soon ? ['Runs in a moment.'] : item.every_seconds ? [`Next run: ${nextRunText(item)}`] : [] : []}
+      ? ranNow ? ['Runs in a moment.'] : item.every_seconds ? [`Next run: ${nextRunText(item)}`] : [] : []}
     details={<p className="routine-paused-note">{PAUSED_RUN_NOTE}</p>}
     extra={item.room && <RoutineRoomApproval item={item} approve={room} full={false}/>}
     notes={<>{/* An extension's note of runs that stopped for a reason of its own. */}
@@ -181,9 +183,11 @@ function RoutineRow({item, cancel, room, pause, run, edit, others = []}: {item: 
     {item.problem && item.problem.count > 0 && <p className="routine-problem" role="status">{problemText(item.problem)}</p>}
     {item.nothing_to_report && !item.problem && <p className="routine-quiet muted" role="status">The last run completed with nothing to report.</p>}
     {item.paused && <p className="routine-paused" role="status">You paused it on {shortTime(item.paused)}. It does not run until you resume it; times it missed are skipped.</p>}</>}
+    run={run ? {start: async () => { await run(item.id); setRanNow(true); },
+      disabled: Boolean(item.paused)
+        || Boolean(item.stopped && item.stopped.reason !== 'computer-not-started')
+        || (Boolean(item.room) && item.room!.state !== 'active')} : undefined}
     // Pausing is undone by Resume, so it asks nothing; missed times are skipped, not run later.
-    run={run ? {start: () => run(item.id),
-      disabled: Boolean(item.paused) || (Boolean(item.room) && item.room!.state !== 'active')} : undefined}
     pause={item.every_seconds ? paused => pause(item.id, paused) : undefined}
     edit={edit && {editing, open: () => setEditing(true), editor: <RoutineEditForm item={item} describe={whenText}
       close={() => setEditing(false)} others={others}

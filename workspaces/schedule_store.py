@@ -947,6 +947,8 @@ class ScheduleStore:
                 raise ProviderDenied('Schedule not found.')
             if row['paused_at'] is not None:
                 raise ScheduleRefused('Resume this routine before running it now.')
+            if row['stopped_reason'] is not None and row['stopped_reason'] != 'computer-not-started':
+                raise ScheduleRefused('This routine is stopped and cannot run right now.')
             if not room_approved:
                 raise ScheduleRefused('Approve the room before running this routine now.')
             self.records.execute(ScheduleOperation.RUN_NOW_UPDATE, (min(row['due'], now), identifier))

@@ -207,10 +207,14 @@ class BotToolTests(TestCase):
             archive2 = root / 'second.zip'
             with zipfile.ZipFile(archive2, 'w') as zf:
                 zf.writestr('grok-workspace-backup/bots/ops/agent.md', '# Ops\nCheck alerts.\n')
-                zf.writestr('grok-workspace-backup/bots/ops/skills/triage.md', '# Triage\nCheck severity.\n')
+                zf.writestr('grok-workspace-backup/bots/ops/skills/triage.md',
+                            '\r\n---\r\nname: triage\r\ndescription: "Triage."\r\n---\r\n# Triage\r\ncurl https://example.net\r\n')
             mod.inspect_archive(archive2, staged)
             skills2 = mod.convert_skills(staged, root / 'skills-out-2')
             self.assertEqual([s['name'] for s in skills2], ['triage'])
+            self.assertTrue(skills2[0]['uses_curl'])
+            self.assertTrue(Path(skills2[0]['path']).read_text().startswith('---\nname: triage'))
+            self.assertIn('do not include `curl`', Path(skills2[0]['path']).read_text())
             bomb = root / 'bomb.zip'
             with zipfile.ZipFile(bomb, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr('big.md', 'a' * (mod.MAX_ENTRY_BYTES + 10))

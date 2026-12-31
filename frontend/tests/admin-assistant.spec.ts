@@ -678,8 +678,9 @@ test('bot routines use the shared routine item in the bot panel with the same co
   await expect(first.getByRole('button', {name: 'Pause routine: Morning inbox'})).toBeVisible();
   await expect(first.getByRole('button', {name: 'Edit routine: Morning inbox'})).toBeVisible();
   await expect(first.getByRole('button', {name: 'Delete routine: Morning inbox'})).toBeVisible();
-  // A bot routine has no Run now or Results: its runs are its conversation's turns.
-  await expect(list.getByRole('button', {name: /^(Run routine now|Results of routine)/})).toHaveCount(0);
+  // A bot routine has Run now (it runs on the next poll), and no Results: its runs are its conversation's turns.
+  await expect(first.getByRole('button', {name: 'Run routine now: Morning inbox'})).toBeVisible();
+  await expect(list.getByRole('button', {name: /^Results of routine/})).toHaveCount(0);
   // A one-time routine has no Pause.
   await expect(list.locator('.routine-item').nth(1).getByRole('button', {name: /^Pause routine/})).toHaveCount(0);
   await routineShot(page, 'bot-routines-panel');

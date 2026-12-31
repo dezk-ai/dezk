@@ -716,14 +716,12 @@ def convert_skills(staged_dir: Path, dest_dir: Path) -> list[dict]:
         uses_curl = bool(re.search(r'\b(?:curl|wget)\b', body, re.I))
         note = ('> Note: Dezk computers do not include `curl` or `wget`; use `web_search` for public '
                 'web information or Python (`urllib.request`) for allowlisted HTTP endpoints.\n\n')
-        if body.lstrip().startswith('---\n'):
-            skill_text = body
+        if body.lstrip().startswith(('---\n', '---\r\n')):
+            skill_text = body.lstrip()
             if uses_curl and 'do not include `curl`' not in skill_text:
-                end_front = re.match(r'^---\n.*?\n---\n\s*', skill_text, re.S)
+                end_front = re.match(r'^---\r?\n.*?\r?\n---\r?\n\s*', skill_text, re.S)
                 if end_front:
                     skill_text = skill_text[:end_front.end()] + note + skill_text[end_front.end():]
-                else:
-                    skill_text = note + skill_text
         else:
             front = (
                 f'---\n'
