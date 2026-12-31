@@ -1105,8 +1105,8 @@ def _lifecycle_fields(row, kind, model_id):
         lifecycle = 'legacy'
     if not lifecycle and (retires_on or replacement):
         lifecycle = 'legacy'
-    if lifecycle == 'active' and not retires_on and not replacement:
-        return {}
+    if lifecycle == 'active':
+        return {'lifecycle': 'active'}
     out = {}
     if lifecycle:
         out['lifecycle'] = lifecycle

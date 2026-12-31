@@ -224,6 +224,7 @@ class EndpointShapeTests(TestCase):
              'retires_on': '2027-01-30', 'replacement': 'moonshotai/kimi-k3.1', 'prose': 'ignored'},
             {'id': 'bad/retiring', 'name': 'Bad', 'lifecycle': 'retiring', 'retires_on': 'not-a-date'},
             {'id': 'active/ok', 'name': 'Active', 'lifecycle': 'active'},
+            {'id': 'plain/old', 'name': 'Plain'},
             {'id': 'old/gone', 'name': 'Gone', 'lifecycle': 'retired'},
         ])
         by_id = {item['id']: item for item in entries}
@@ -233,14 +234,15 @@ class EndpointShapeTests(TestCase):
         self.assertNotIn('prose', by_id['moonshotai/kimi-k3'])
         self.assertEqual(by_id['bad/retiring']['lifecycle'], 'legacy')
         self.assertNotIn('retires_on', by_id['bad/retiring'])
-        self.assertNotIn('lifecycle', by_id['active/ok'])
+        self.assertEqual(by_id['active/ok']['lifecycle'], 'active')
+        self.assertNotIn('lifecycle', by_id['plain/old'])
         bedrock_entries = _discover_entries('bedrock', [
             {'modelId': 'anthropic.claude-sonnet-4-5', 'modelName': 'Sonnet 4.5', 'modelLifecycle': {'status': 'LEGACY'}},
             {'modelId': 'anthropic.claude-sonnet-5-5', 'modelName': 'Sonnet 5.5', 'modelLifecycle': {'status': 'ACTIVE'}},
         ])
         b_map = {item['id']: item for item in bedrock_entries}
         self.assertEqual(b_map['anthropic.claude-sonnet-4-5']['lifecycle'], 'legacy')
-        self.assertNotIn('lifecycle', b_map['anthropic.claude-sonnet-5-5'])
+        self.assertEqual(b_map['anthropic.claude-sonnet-5-5']['lifecycle'], 'active')
         self.assertEqual(discover_result_checked({'outcome': 'ok', 'models': entries})['models'], entries)
         for bad_entry in (
             {'id': 'a', 'label': '', 'context_tokens': None, 'max_output_tokens': None, 'lifecycle': 'deprecated'},
