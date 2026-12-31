@@ -94,18 +94,21 @@ class ModelLedgerLauncher:
                 with self._sweep_lock:self._sweeping=False
 
     def later_attempt_can_end(self,binding,descriptor):
-        """ADR 0316: whether a later attempt of the turn ``binding['run']`` can end before its namespace may close."""
+        """ADR 0316: whether a later attempt of the turn ``binding['run']`` can end before its namespace may close.
+        A turn that waited for its computer (``startup-capacity``) had no run, so it has no namespace yet and allocates
+        its first one. The retained configuration row still refuses a namespace that the sweep closed."""
         from workspaces.model_ledger_database import read_model_ledger_profile
         from workspaces.model_ledger_namespace import namespace_for_run
         from workspaces.run_namespace_cleanup import attempt_can_end
         profile=read_model_ledger_profile(descriptor,expected_uid=self.uid)
-        return attempt_can_end(self.allocation_root,namespace_for_run(profile.store,binding['owner'],binding['run']),
-                               now=time.time())
+        namespace=namespace_for_run(profile.store,binding['owner'],binding['run'])
+        return (not os.path.lexists(Path(self.allocation_root)/namespace)
+                or attempt_can_end(self.allocation_root,namespace,now=time.time()))
 
     @contextmanager
     def turn(self,*,root,binding):
         descriptor=None
-        # ADR 0316: a later attempt allocates nothing new; it attaches its turn's namespace.
+        # ADR 0316: a later attempt attaches its turn's namespace.
         later=ledger_run(binding)!=binding['run'];binding={**binding,'run':ledger_run(binding)}
         try:
             try:

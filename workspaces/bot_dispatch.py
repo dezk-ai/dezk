@@ -12,11 +12,11 @@ from uuid import UUID, uuid5
 from .desktop_authority import (canonical_bytes, digest_checked, integer_checked,
                                 identity_checked, uuid_checked)
 from .denials import WAIT_CODES
-from .dispatch_queue import WorkspaceAdmission
+from .dispatch_queue import STARTUP_CAPACITY, WorkspaceAdmission
 from .admission_owner import owner_checked
 from .controller_selection import admission_records
 from .edition import audit_accepted
-from .errors import ProviderDenied
+from .errors import ProviderDenied, StartupCapacityUnavailable
 from .model_protocol import DEFAULT_RUN_SECONDS, MAX_RUN_SECONDS
 from .policy_decision import (PolicyDecisionStore, compile_policy_input,
                               compile_terminal_outcome)
@@ -390,10 +390,12 @@ class BotDispatcher:
                 self._finish_policy(claim['slot'], dispatch_policy, 'confirmed',
                     {'outcome': outcome}, {'audit_event': event})
                 return claim
-            except Exception:
+            except Exception as exc:
+                # ADR 0316: a turn whose computer found no capacity had no guest, so it waits in the queue again.
+                waits = isinstance(exc, StartupCapacityUnavailable) and exc.waiting_slot == claim['slot']
                 try:
                     self.stop(json_copy(claim))
-                    queue.retire(owner, claim['slot'])
+                    queue.retire(owner, claim['slot'], resume=(STARTUP_CAPACITY, self.wall()) if waits else None)
                 except Exception:
                     pass  # Durable slot remains quarantined for reconciliation.
                 if preparation is not None and not prepared:

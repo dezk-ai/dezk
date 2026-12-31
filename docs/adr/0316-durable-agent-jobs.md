@@ -186,10 +186,21 @@ The chat, Stop and Take control still name the turn.
 The queue row holds the closed record `resume: {attempt, reason, since}`.
 The record of a job's turn adds `crashes`, its count of crash resumes (section 3, choices of slice 2b).
 `since` is the time of the first interruption; the queue holds no start time of a turn, and a run is at most 15 minutes long.
-Phase 1 uses one reason: `host-restart`.
+Phase 1 uses one reason for a crash: `host-restart`.
 The host gives it only for a held slot that an earlier process dispatched.
 A turn with a stored end is not resumed.
 These are application guards in the host and the ledger, not a security boundary.
+
+Implementation choice of 2026-12-31: the reason `startup-capacity`.
+The host can stop a computer to start it again for the agent, and another computer can take the memory between the two.
+The host waits 60 seconds for memory inside the dispatch, and then the turn goes back to the queue with this reason.
+The turn had no guest and no model round, so its next attempt is its first run and no work repeats.
+The turn then waits in the queue until the host has memory, as a turn does before its dispatch.
+This reason does not count as a crash: the limit of 3 attempts and the limit of 1 hour do not apply to it.
+A turn has at most 32 attempts, and the run time of a job still ends the job's turn.
+A turn that reaches this limit ends with `computer-not-started`.
+A room turn and an app wake are bound to their first slot, so they end after the 60 seconds, as before.
+A turn that begins with no computer (ADR 0243) waits at its first tool call for up to 4 minutes, and a Stop ends this wait.
 
 Phase 1 does not cover these cases; such a turn ends as an interrupted turn, as before:
 

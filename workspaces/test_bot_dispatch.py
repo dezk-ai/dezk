@@ -7,10 +7,10 @@ from unittest import TestCase
 from uuid import uuid4
 
 from .bot_dispatch import BotDispatcher
-from .dispatch_queue import attempt_run
+from .dispatch_queue import JOB_ATTEMPTS, attempt_run
 from .desktop_authority import canonical_bytes
 from testing.controller_admission_test_support import ControllerAdmissionPostgreSQLFixture
-from .firecracker import ProviderDenied
+from .firecracker import ProviderDenied, StartupCapacityUnavailable
 from testing.policy_fixture_records import fixture_policy_store
 
 
@@ -430,6 +430,34 @@ class BotDispatchTests(ControllerAdmissionPostgreSQLFixture, TestCase):
             self.assertEqual((self.turn_state(message), queue.failure(self.owner, message)),
                              ('queued' if end is None else 'retired', end))
             queue.cancel(self.owner, message)
+        # A computer that found no capacity had no guest: the turn waits in the queue again and its next attempt runs.
+        # The host does not name the slot of a turn that cannot wait; that turn is retired. The attempts have a limit.
+        def full(claim):
+            error = StartupCapacityUnavailable('busy')
+            error.waiting_slot = claim['slot'] if waits else None
+            raise error
+        for waits in (True, False):
+            message = str(uuid4())
+            queue.enqueue(self.owner, message, {**self.context, 'message': message})
+            with self.assertRaises(StartupCapacityUnavailable):
+                self.dispatcher(prepare=full).dispatch(self.owner, self.cookie_digest)
+            self.assertEqual((self.turn_state(message), queue.failure(self.owner, message)),
+                             ('queued' if waits else 'retired', None))
+            if waits:
+                self.assertEqual(self.controller_execute(
+                    'SELECT resume FROM controller_execution.turns WHERE store=%s AND id=%s', (self.controller_store, message)
+                    ).fetchone()[0], '{"attempt":2,"crashes":0,"reason":"startup-capacity","since":1000.0}')
+                resumed = set()
+                queue.states(self.owner, [message], resumed=resumed)
+                self.assertEqual(resumed, set())  # The member sees a queued turn, not an interrupted one.
+                for attempt in range(2, JOB_ATTEMPTS + 1):
+                    claim = queue.acquire(self.owner, 'bot')
+                    self.assertEqual(claim['slot'], attempt_run(message, attempt))
+                    self.retired.add(claim['slot'])
+                    self.assertEqual(queue.retire(self.owner, claim['slot'], resume=('startup-capacity', self.now)),
+                                     attempt < JOB_ATTEMPTS)
+                self.assertEqual((self.turn_state(message), queue.failure(self.owner, message)),
+                                 ('retired', {'code': 'computer-not-started', 'stage': 'host'}))
 
     def test_audit_outage_and_expired_source_prevent_launch(self):
         def unavailable(request):
