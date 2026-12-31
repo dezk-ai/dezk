@@ -335,8 +335,15 @@ class NodeWorkerPolicyTests(NodeWorkerPolicyFixture):
         fixture.experiment.processes = dict.fromkeys(names)
         fixture.experiment.cleanup_callbacks = [idle.close, held.close]
         required = []
-        # A replay that starts while its reviewer ends does not get that reviewer.
-        fixture.completed_reviewer_runs[workspace] = ('run-3', workspace)
+        # A replay that starts while its reviewer ends does not get that reviewer: both read the completed run
+        # under the lock of the claims.
+        locked = self
+
+        class Completed(dict):
+            def get(self, *args):
+                locked.assertTrue(launcher._REVIEWER_CLAIMS.locked())
+                return super().get(*args)
+        fixture.completed_reviewer_runs = Completed({workspace: ('run-3', workspace)})
 
         def drop(key):
             required.append((key, list(fixture.experiment.processes)))
