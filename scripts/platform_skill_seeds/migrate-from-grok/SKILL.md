@@ -1,7 +1,7 @@
 ---
 name: migrate-from-grok
 description: "Migrate Grok Bot agents, memories, skills, routines, artifacts, and simple apps into Dezk from a workspace-wide export zip, single-bot zip, account JSON, or browser sign-in."
-version: 1.1.0
+version: 1.1.1
 author: Dezk
 license: MIT
 metadata:
@@ -99,7 +99,7 @@ python3 /run/workspace/home/grok-migration/migrate_grok.py install-context /run/
 ```
 
 When a migrated memory exceeds these limits (real Grok exports often reach 19 to 33 KiB):
-- Confirm `install-context` copied the **full dossier** into `~/context/<agent-slug>/memory.md` (and `~/context/shared/memory.md`).
+- Confirm `install-context` copied the **full dossier** into `~/context/<agent-slug>/memory.md` (and `~/context/shared/memory.md`); it skips any file that already exists unless the member asks to replace it (`--overwrite`).
 - Put the compact indexed summary from `staged/memory/shared-MEMORY.md` (and per-bot `staged/memory/bots/<slug>/MEMORY.md`) into `USER.md` / `MEMORY.md` with explicit file pointers.
 - Move open checklists (`todos` in `report.json`) into the `agent-todo` skill rather than memory.
 
