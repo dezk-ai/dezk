@@ -699,10 +699,10 @@ class GenerationPassthroughGateway:
             raise ValueError("Host interface address source is invalid.")
         self.dns = dns_authority
         self.host_addresses = host_addresses
-        # Fail at start without a current policy. The policy is read again
-        # for each connection, because a pure widening replaces it in place
-        # (ADR 0121).
-        self.dns.policies.require(self.dns.context, now=self.dns._now())
+        # The policy is read for each connection, which is refused without a
+        # current one: a pure widening replaces it in place (ADR 0121), and the
+        # host installs the first one only after this service is ready, while
+        # packets are denied (``NodeHostnameNetwork.start``).
         root = Path(self.dns.mappings.path).parent
         capacity = self.dns.mappings.capacity
         def records(kind):
