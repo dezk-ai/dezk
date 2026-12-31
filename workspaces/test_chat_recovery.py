@@ -355,6 +355,11 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertIsNone(self.host.defer({**self.claim, 'generation': 1}))
         self.assertEqual(self.host.turns, {})
         self.host.backend.boot_image_for = lambda state: pinned + ':resource-large-adr0139'
+        # A turn that already waited for its computer does not begin with none.
+        waited = {**self.claim, 'generation': 1, 'context': {'message': 'm'}}
+        self.host.turn_waits = {'m': {'boots': True}}
+        self.assertIsNone(self.host.defer(waited))
+        self.host.turn_waits = {}
         self.assertEqual(self.host.defer({**self.claim, 'generation': 1}), 3)
         self.assertEqual(self.host.generation(self.owner), 3)
         self.assertIsNone(self.host.defer(claim))  # one deferred turn at a time
@@ -380,7 +385,12 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         worker, control = socket.socketpair()
         self.addCleanup(worker.close)
         worker.sendall(b'A')
-        self.host.serve_attach(claim, control)
+        # The boot waits for startup capacity before it is admitted.
+        from .firecracker import StartupCapacityUnavailable
+        capacity = self.host.store.check_startup_capacity = Mock(side_effect=[StartupCapacityUnavailable('busy'), None])
+        with patch('scripts.chat_host.time.sleep') as slept:
+            self.host.serve_attach(claim, control)
+        self.assertEqual((capacity.call_count, slept.call_count), (2, 1))
         answer, descriptors, _flags, _address = socket.recv_fds(worker, 1, 1)
         self.assertEqual((answer, len(descriptors)), (b'K', 1))
         os.close(descriptors[0])
@@ -420,7 +430,9 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         worker, control = socket.socketpair()
         self.addCleanup(worker.close)
         worker.sendall(b'A')
+        capacity.side_effect = StartupCapacityUnavailable('busy')  # The cancel also ends the wait for capacity.
         self.host.serve_attach(claim, control)
+        self.assertEqual(capacity.call_count, 3)
         self.assertEqual(worker.recv(1), b'N')
         self.assertTrue(deferred.attach_canceled)
         # A cancel during a model round ends as that cancel, with or without a computer.
@@ -2273,6 +2285,26 @@ class CapacityWaitTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertEqual(host.first_boot.call_count, 2)
         dispatcher.dispatch.assert_called_once_with(owner, context['session_digest'])
         self.assertEqual(host.failures, [])
+        # The dispatched turn found no capacity for its second boot: it stays in the queue with no failure. With an
+        # unconfirmed cleanup it stays admitted, and the cleanup of a later tick returns it.
+        def full(_owner, _digest):
+            error = StartupCapacityUnavailable('busy')
+            error.waiting_slot = context['message']
+            if admitted:
+                with closing(self.admission_queue(Path(host.path), eligible=lambda *args: True,
+                             generation=lambda owner: 1, fenced=lambda claim: False)) as queue:
+                    queue.acquire(owner, 'bot')
+            raise error
+        dispatcher.dispatch.side_effect = full
+        host.first_boot = Mock()
+        for admitted in (False, True):
+            host.tick()
+            with closing(host.queue()) as queue:
+                self.assertEqual(queue.turn_record(owner, context['message'])['state'], 'admitted' if admitted else 'queued')
+                self.assertIsNone(queue.failure(owner, context['message']))
+            self.assertEqual((host.failures, host.__dict__.get('paused_slots', {})),
+                             ([], {context['message']: ('startup-capacity', None)} if admitted else {}))
+        self.assertEqual(host.later_attempt(context['message']), {'resume': 'startup-capacity', 'until': None})
         # A first_boot startup timeout ends the queued turn with its plain diagnostic instead of
         # leaving it queued to retry into a recovery refusal on the next tick, and the next turn's
         # recovery refusal records its own plain diagnostic.
@@ -2552,13 +2584,15 @@ class PreparedBootCapacityTests(TestCase):
     def test_the_wait_ends_at_its_bound_and_other_denials_are_not_retried(self):
         from .firecracker import StartupCapacityUnavailable
         from scripts.chat_host import STARTUP_CAPACITY_WAIT_SECONDS
-        host = self.host(StartupCapacityUnavailable('busy'))
-        clock = iter([0, 1, STARTUP_CAPACITY_WAIT_SECONDS + 1])
-        with patch('scripts.chat_host.time.monotonic', side_effect=lambda: next(clock)), \
-                patch('scripts.chat_host.time.sleep'):
-            with self.assertRaises(StartupCapacityUnavailable):
-                host.boot_prepared_waiting({'slot': 's'}, {'generation': 1})
-        self.assertEqual(host.boot_prepared.call_count, 2)
+        # At the bound the turn returns to the queue. A wake and a room turn are bound to their first slot and end.
+        for room, wakes, waiting in ((False, {}, 's'), (False, {'s': {}}, None), (True, {}, None)):
+            host = self.host(StartupCapacityUnavailable('busy'))
+            host.room_turn, host.app_wakes = room, wakes
+            with patch('scripts.chat_host.time.monotonic', side_effect=[0, 1, STARTUP_CAPACITY_WAIT_SECONDS + 1]), \
+                    patch('scripts.chat_host.time.sleep'):
+                with self.assertRaises(StartupCapacityUnavailable) as refused:
+                    host.boot_prepared_waiting({'slot': 's'}, {'generation': 1})
+            self.assertEqual((host.boot_prepared.call_count, refused.exception.waiting_slot), (2, waiting))
         host = self.host(ProviderDenied('Stale generation.'))
         with patch('scripts.chat_host.time.sleep') as sleep, self.assertRaises(ProviderDenied):
             host.boot_prepared_waiting({'slot': 's'}, {'generation': 1})

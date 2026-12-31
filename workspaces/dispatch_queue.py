@@ -62,8 +62,12 @@ QUEUED_FLAG_SETS = (frozenset(), frozenset({'read_only'}), frozenset({'backgroun
 # record's ``until``. ``waits`` counts these waits.
 # Its part on questions adds ``member-answer``: the turn waits the same way for its member's answer. ``paused`` is the
 # time that the turn waited, and still waits, for answers. The clocks of the turn and of its job do not count it.
+# ``startup-capacity``: the computer of a dispatched turn did not start, because the host had no memory or preparation
+# slot for it. The turn had no guest and no model round, so its next attempt is its first run. It waits in the queue
+# until the host has capacity, as a turn does before its dispatch. Only JOB_ATTEMPTS and a job's run time bound it.
 CRASH_REASONS = ('host-restart',)
-RESUME_REASONS = (*CRASH_REASONS, 'run-deadline', *WAIT_CODES)
+STARTUP_CAPACITY = 'startup-capacity'
+RESUME_REASONS = (*CRASH_REASONS, 'run-deadline', STARTUP_CAPACITY, *WAIT_CODES)
 RESUME_ATTEMPTS = 3
 RESUME_SECONDS = 3600
 JOB_ATTEMPTS = 32
@@ -1425,7 +1429,10 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             return 'turn-interrupted'
         previous = resume_record(row['resume'])
         attempt = 1 if previous is None else previous['attempt']
-        since = now if previous is None else previous['since']
+        # A wait for the computer before the turn's first run is no interruption, so the time limits start after it.
+        waited = previous is not None and previous['reason'] == STARTUP_CAPACITY and not (
+            previous['crashes'] or previous.get('waits') or previous.get('paused'))
+        since = now if previous is None or waited else previous['since']
         waits = (0 if previous is None else previous.get('waits', 0)) + waiting
         crashes = (0 if previous is None else previous.get('crashes', attempt - 1)) + (reason in CRASH_REASONS)
         paused = 0 if previous is None else previous.get('paused', 0)
@@ -1439,6 +1446,11 @@ class WorkspaceAdmission(FleetAdmissionMixin):
                 return 'question-limit'
             until = min(until, now + QUESTION_WAIT_SECONDS - paused)
             paused = min(QUESTION_WAIT_SECONDS, paused + max(0, until - now))
+        elif reason == STARTUP_CAPACITY:
+            if job is not None and now >= job_deadline(job, paused) - JOB_ATTEMPT_MIN_SECONDS:
+                return 'job-time-limit'
+            if attempt >= JOB_ATTEMPTS:
+                return 'computer-not-started'
         elif job is None:
             if waiting:
                 if (not row['background'] or attempt >= JOB_ATTEMPTS or until >= since + paused + ROUTINE_WAIT_SECONDS
@@ -1453,7 +1465,8 @@ class WorkspaceAdmission(FleetAdmissionMixin):
             if attempt >= JOB_ATTEMPTS or crashes >= RESUME_ATTEMPTS:
                 return reason if waiting else 'turn-interrupted'
         return {'attempt': attempt + 1, 'reason': reason, 'since': since,
-                **({'crashes': crashes} if job is not None or waits or paused or asking else {}),
+                **({'crashes': crashes} if job is not None or waits or paused or asking or reason == STARTUP_CAPACITY
+                   or 'crashes' in (previous or {}) else {}),
                 **({'waits': waits} if waits else {}), **({'until': until} if waiting or asking else {}),
                 **({'paused': paused} if paused or asking else {})}
 

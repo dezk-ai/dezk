@@ -148,6 +148,15 @@ class RetainedModelLauncherTests(TestCase):
                         pass
                     execute.assert_not_called()
                 self.assertEqual(can_end.call_args.args[0]['run'], turn)
+        # A turn that never ran has no namespace, and its later attempt allocates the first one. An allocation that
+        # did not complete still refuses it.
+        with TemporaryDirectory() as root, \
+                patch('workspaces.model_ledger_database.read_model_ledger_profile', return_value=SimpleNamespace(store='s')), \
+                patch('workspaces.model_ledger_namespace.namespace_for_run', return_value='n'), \
+                patch.object(self.instance, 'allocation_root', Path(root)):
+            self.assertTrue(self.instance.later_attempt_can_end(self.binding, 0))
+            (Path(root) / 'n').mkdir()
+            self.assertFalse(self.instance.later_attempt_can_end(self.binding, 0))
 
     def test_failed_proof_never_repairs_and_closes_descriptor(self):
         failure = ProviderDenied('synthetic closed refusal')

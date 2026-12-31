@@ -13,6 +13,9 @@ class ProviderDenied(Exception):
 class StartupCapacityUnavailable(ProviderDenied):
     """No preparation slot or guest memory is free; no new boot effect has started."""
 
+    # ADR 0316: the bot slot whose turn returns to the queue and waits there, set by the host that prepared it.
+    waiting_slot = None
+
 
 class FreshnessUnavailable(ProviderDenied):
     """A denial that is transient by construction: the consumer's published

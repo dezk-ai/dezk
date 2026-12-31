@@ -44,7 +44,7 @@ FRESH_WAIT_SECONDS = 60
 CANCEL_IN_PLACE_SECONDS = 3
 from workspaces.service_rpc import rpc
 from workspaces.edition import COMMERCIAL, OPEN, audit_sink, open_tree
-from workspaces.dispatch_queue import BOT_CONTEXT_FIELDS, RetirementPending, WorkspaceAdmission
+from workspaces.dispatch_queue import BOT_CONTEXT_FIELDS, STARTUP_CAPACITY, RetirementPending, WorkspaceAdmission
 from workspaces.controller_selection import admission_records
 from workspaces.errors import ProviderDenied, StartupCapacityUnavailable
 from workspaces.model_broker import round_timing_checked
@@ -61,6 +61,9 @@ PREPARED_WAIT_SECONDS = 180
 # long for a slot before it fails. Room guests are deleted seconds after
 # their turn, so concurrent room turns free capacity quickly.
 STARTUP_CAPACITY_WAIT_SECONDS = 60
+# A deferred turn (ADR 0243) waits this long for startup capacity before its boot is admitted. Its worker waits
+# TURN_SECONDS for the computer, which also covers the bound above and the boot itself.
+DEFERRED_CAPACITY_WAIT_SECONDS = 180
 # A held generation's hostname policy is pinned at its start and expires
 # (ADR 0011 freshness); the egress supervisor fences the generation then.
 # The session ends this much earlier, and a turn with less than a default run's
@@ -674,7 +677,9 @@ class ChatHost:
     def boot_prepared_waiting(self, claim, state):
         """Boot inside an admitted dispatch preparation. Its preparation policy
         is already admitted for this slot and cannot be replayed, so a busy
-        startup capacity is waited for here, bounded, rather than refused."""
+        startup capacity is waited for here, bounded, rather than refused.
+        After the bound, the turn returns to the queue and its next attempt has its
+        own slot (ADR 0316). A wake and a room turn are bound to their first slot and end."""
         deadline = time.monotonic() + STARTUP_CAPACITY_WAIT_SECONDS
         context = claim.get('context') if isinstance(claim, dict) else None
         interactive = not (isinstance(context, dict) and context.get('background') is True)
@@ -683,14 +688,36 @@ class ChatHost:
         while True:
             try:
                 return self.boot_prepared(claim, state)
-            except StartupCapacityUnavailable:
+            except StartupCapacityUnavailable as exc:
                 if evictions < MAKE_ROOM_MAX_EVICTIONS and self.try_make_room(
                         interactive=interactive, turn_id=turn_id):
                     evictions += 1
                     continue
                 if time.monotonic() >= deadline:
+                    from workspaces.denials import diagnostic
+                    exc.diagnostic = diagnostic('computer-not-started')
+                    if not getattr(self, 'room_turn', False) and claim['slot'] not in self.wakes():
+                        exc.waiting_slot = claim['slot']
                     raise
                 time.sleep(0.5)
+
+    def waits_for_startup(self, turn, error):
+        """ADR 0316: whether this dispatched turn is back in the queue because its computer found no capacity.
+        A slot whose cleanup was not confirmed returns its turn at the cleanup of a later tick (``later_attempt``)."""
+        slot = getattr(error, 'waiting_slot', None)
+        if slot is None:
+            return False
+        with closing(self.queue()) as queue:
+            record = queue.turn_record(self.owner.fields(), turn)
+            if record is None or record['state'] not in ('queued', 'admitted'):
+                error.diagnostic = queue.failure(self.owner.fields(), turn) or error.diagnostic
+                return False
+        if record['state'] == 'admitted':
+            self.__dict__.setdefault('paused_slots', {})[slot] = (STARTUP_CAPACITY, None)
+        # Its next attempt waits in the queue for its computer, also when it could begin with none (``deferral``).
+        self.__dict__.setdefault('turn_waits', {}).setdefault(turn, {'seen': time.monotonic(), 'startup': 0})['boots'] = True
+        logging.getLogger(__name__).warning('Agent turn waits for a computer: turn=%s', turn)
+        return True
 
     def stop_generation(self, generation, *, wait=True):
         return self.computer.stop(self.owner, generation)
@@ -1142,7 +1169,9 @@ class ChatHost:
         if (getattr(self, 'room_turn_helpers', False) or not callable(defers)
                 or any(turn.deferred is not None for turn in (self.turns or {}).values())
                 or self.external_lifecycle()
-                or claim.get('channel_class') == 'coexisting' or claim['slot'] in self.wakes()):
+                or claim.get('channel_class') == 'coexisting' or claim['slot'] in self.wakes()
+                or self.__dict__.get('turn_waits', {}).get(
+                    (claim.get('context') or {}).get('message'), {}).get('boots')):
             return None
         state = self.computer.inspect(self.owner)
         if state.get('state') != 'stopped' or state.get('last_fenced_generation', 0) < 1:
@@ -1240,7 +1269,29 @@ class ChatHost:
         self.connect_guest(claim, state)
         control.close()
 
+    def wait_deferred_capacity(self, claim):
+        """Wait, bounded, until the computer of a deferred turn would fit, before its boot is admitted.
+        No lock is held, so a member's Stop ends the wait. The boot's own checks decide after it."""
+        check = getattr(self.computer, 'check_startup_capacity', None)
+        context = claim.get('context') or {}
+        deadline, evictions = time.monotonic() + DEFERRED_CAPACITY_WAIT_SECONDS, 0
+        while callable(check) and time.monotonic() < deadline and not self.host_turn(claim).run.retired:
+            try:
+                check(self.owner)
+                return
+            except StartupCapacityUnavailable:
+                if evictions < MAKE_ROOM_MAX_EVICTIONS and self.try_make_room(
+                        interactive=context.get('background') is not True, turn_id=context.get('message')):
+                    evictions += 1
+                    continue
+            with closing(self.queue()) as queue:
+                turn = queue.turn_record(claim['owner'], self.claim_turn(claim, queue))
+            if turn is None or turn['state'] != 'admitted':
+                return
+            time.sleep(0.5)
+
     def boot_deferred(self, claim):
+        self.wait_deferred_capacity(claim)
         dispatcher = self.dispatch_broker()
         try:
             dispatcher.attach(deepcopy(claim))
@@ -2709,6 +2760,11 @@ class ChatHost:
                     running.completed = True  # Eligible for release, not fencing.
                     self.continue_schedule(self.served_turn(claim, turn['id']))
             except Exception as exc:
+                if claim is None and self.waits_for_startup(turn['id'], exc):
+                    self.__dict__.pop('admitted_turn', None)
+                    phases.mark('startup_capacity_wait')
+                    self.count_startup_wait(turn['id'])
+                    return
                 phases.mark('admission_failed')
                 kept = self.left_for_restart(claim)
                 from workspaces.denials import diagnostic, from_exception
