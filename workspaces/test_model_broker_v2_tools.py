@@ -1100,21 +1100,31 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
     async def test_unknown_deferred_call_gets_a_correction_and_runs_nothing(self):
         """An unknown name failed the whole turn after earlier calls had run
         (iteration 337, 2026-09-27); the model now reads a closed correction."""
-        wrapper = {'name': 'unknown_tool', 'arguments': {}}
-        transport = BatchTransport([
-            completed(tool_event(str(uuid4()), 'tool_call', wrapper)),
-        ])
-        broker = self.broker(transport)
-        bridge = [self.declaration(name) for name in (
-            'skills_search', 'tool_search', 'tool_describe', 'tool_call')]
-        terminal = await broker.respond_v2(
-            'trusted', self.request(tools=bridge), deliver=self.deliver)
-        self.assertEqual(terminal['outcome'], 'tool_results_required')
-        self.assertIsNone(broker.last_diagnostic)
-        self.assertEqual(broker.tool_routing_reasons, ['unknown-name'])
-        self.assertEqual([item['record']['type'] for item in self.records], ['tool_call', 'tool_result'])
-        self.assertIn('no tool with that name', self.records[1]['record']['content'])
-        self.assertEqual(self.content_outcomes, [])
+        from .conversations import resolved_agent_records
+        for name in ('unknown_tool', 'browser_read'):
+            with self.subTest(name=name):
+                fixture = self.subject_fixture()
+                # As the content store: a stored bridge call reads as a call of the tool that it named.
+                stored = fixture.agent_context
+                fixture.agent_context = lambda grant, stored=stored: {
+                    **(value := stored(grant)), 'records': resolved_agent_records(value['records'])}
+                broker = fixture.broker(BatchTransport([
+                    completed(tool_event(str(uuid4()), 'tool_call', {'name': name, 'arguments': {}})),
+                    completed(text_event('That tool is not available.'))]))
+                bridge = [fixture.declaration(tool) for tool in (
+                    'skills_search', 'tool_search', 'tool_describe', 'tool_call')]
+                terminal = await broker.respond_v2(
+                    'trusted', fixture.request(tools=bridge), deliver=fixture.deliver)
+                self.assertEqual(terminal['outcome'], 'tool_results_required')
+                self.assertIsNone(broker.last_diagnostic)
+                self.assertEqual(broker.tool_routing_reasons, ['unknown-name'])
+                self.assertEqual([item['record']['type'] for item in fixture.records], ['tool_call', 'tool_result'])
+                self.assertIn('no tool with that name', fixture.records[1]['record']['content'])
+                self.assertEqual(fixture.content_outcomes, [])
+                # The correction of a browser read looked like page text with no source, and the turn ended (2026-12-31).
+                second = await broker.respond_v2(
+                    'trusted', fixture.request(2, tools=bridge), deliver=fixture.deliver)
+                self.assertEqual(second['outcome'], 'completed')
 
     def test_tool_search_bridge_requires_all_three_tools_and_current_host_name(self):
         _outputs, tools = self.host_tools(name='connector.mail.search')
@@ -2239,13 +2249,15 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         self.assertEqual(outputs, [])
         self.assertEqual([item['record']['type'] for item in self.records], ['tool_call', 'tool_result'])
         refusal = self.records[-1]['record']['content']
-        self.assertEqual(refusal, truncated_call_refusal(broker.profile.max_output_tokens))
+        from .browser_console import browser_refusal
+        self.assertEqual(refusal, browser_refusal(truncated_call_refusal(broker.profile.max_output_tokens)))
         self.assertIn(f'{broker.profile.max_output_tokens} tokens', refusal)
         self.assertIn('about 2048 characters', truncated_call_refusal(1024))
         self.assertIn('about 12000 characters', truncated_call_refusal(8192))
         self.assertIn('about 32768 characters', truncated_call_refusal(16384, 65536))
 
     async def test_a_call_over_the_argument_bound_runs_nothing_and_the_model_reads_why(self):
+        from .browser_console import browser_refusal
         from .model_broker import oversized_call_refusal
         outputs, tools = self.host_tools()
         call_id = str(uuid4())
@@ -2255,7 +2267,7 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         terminal = await broker.respond_v2('trusted', self.request(), deliver=self.deliver)
         self.assertEqual(terminal['outcome'], 'tool_results_required')
         self.assertEqual(outputs, [])
-        self.assertEqual(self.records[-1]['record']['content'], oversized_call_refusal())
+        self.assertEqual(self.records[-1]['record']['content'], browser_refusal(oversized_call_refusal()))
         # Every call reaches the guest, so a guest that names no bound is held
         # to 16 KiB, and one that names 64 KiB runs a 20 KB call but not a 70 KB one.
         from .model_broker import oversized_call_refusal
@@ -2298,15 +2310,20 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
                 validate_request({**self.request(), 'answer_bytes': value})
 
     async def test_a_call_with_malformed_arguments_runs_nothing_and_the_model_reads_why(self):
+        from .browser_console import browser_refusal
         from .model_broker import MALFORMED_CALL_REFUSAL
         outputs, tools = self.host_tools()
         event = tool_event(str(uuid4()), 'browser.read')
         event['item']['malformed'] = True
-        broker = self.broker(BatchTransport([completed(event)]), host_tools=tools)
+        broker = self.broker(BatchTransport([completed(event), completed(text_event('No page was read.'))]),
+                             host_tools=tools)
         terminal = await broker.respond_v2('trusted', self.request(), deliver=self.deliver)
         self.assertEqual(terminal['outcome'], 'tool_results_required')
         self.assertEqual(outputs, [])
-        self.assertEqual(self.records[-1]['record']['content'], MALFORMED_CALL_REFUSAL)
+        self.assertEqual(self.records[-1]['record']['content'], browser_refusal(MALFORMED_CALL_REFUSAL))
+        # The next round took the plain text for page text with no source, and the turn ended (2026-12-31).
+        second = await broker.respond_v2('trusted', self.request(2), deliver=self.deliver)
+        self.assertEqual(second['outcome'], 'completed')
 
     async def test_a_review_block_on_a_bridged_call_beside_a_passing_one(self):
         """Iteration 506: Haiku blocked one of several calls in a round, one made
