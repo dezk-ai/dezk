@@ -444,7 +444,9 @@ def inspect_archive(archive_path: Path, out_dir: Path) -> dict:
     if connectors_text:
         domains.update(extract_domains(connectors_text))
 
+    shared_bytes = len(shared_memory_text.encode('utf-8'))
     shared_index, shared_split = split_memory(shared_memory_text, MEMORY_AUTO_READ_CHARS, '~/context/shared/memory.md')
+    shared_dossier = '~/context/shared/memory.md' if shared_memory_text.strip() else None
     if shared_memory_text:
         _write_staged(out_dir, 'context/shared/memory.md', shared_memory_text)
         _write_staged(out_dir, 'memory/shared-MEMORY.md', shared_index)
@@ -477,7 +479,9 @@ def inspect_archive(archive_path: Path, out_dir: Path) -> dict:
             domains.update(extract_domains(content))
 
         mem_bytes = len(memory_md.encode('utf-8'))
+        mem_chars = len(memory_md.strip())
         dossier_rel = f'context/{slug}/memory.md'
+        dossier_path = f'~/{dossier_rel}' if memory_md.strip() else None
         mem_index, mem_split = split_memory(memory_md, MEMORY_AUTO_READ_CHARS, f'~/{dossier_rel}')
         if memory_md.strip():
             _write_staged(out_dir, dossier_rel, memory_md)
@@ -495,7 +499,8 @@ def inspect_archive(archive_path: Path, out_dir: Path) -> dict:
             'memory_bytes': mem_bytes,
             'memory_over_16kib': mem_bytes > MEMORY_FILE_LIMIT,
             'memory_indexed_to_context': mem_split,
-            'dossier_path': f'~/{dossier_rel}' if memory_md.strip() else None,
+            'memory_status': memory_status(mem_bytes, mem_chars, dossier_path),
+            'dossier_path': dossier_path,
             'skills_found': sorted(skill_files),
             'suggested_platform_skills': suggested_skills,
             'routines': routines,
@@ -508,9 +513,10 @@ def inspect_archive(archive_path: Path, out_dir: Path) -> dict:
         'skipped_binary_or_scratch': len(skipped_binary),
         'redactions': redactions,
         'shared_memory': {
-            'bytes': len(shared_memory_text.encode('utf-8')),
-            'over_16kib': len(shared_memory_text.encode('utf-8')) > MEMORY_FILE_LIMIT,
+            'bytes': shared_bytes,
+            'over_16kib': shared_bytes > MEMORY_FILE_LIMIT,
             'indexed_to_context': shared_split,
+            'status': memory_status(shared_bytes, len(shared_memory_text.strip()), shared_dossier),
             'user_auto_read_limit': USER_AUTO_READ_CHARS,
             'memory_auto_read_limit': MEMORY_AUTO_READ_CHARS,
         },
@@ -522,6 +528,148 @@ def inspect_archive(archive_path: Path, out_dir: Path) -> dict:
     }
     _write_staged(out_dir, 'report.json', json.dumps(report, indent=2, sort_keys=True) + '\n')
     return report
+
+
+def memory_status(mem_bytes: int, mem_chars: int, dossier_path: str | None) -> str:
+    if mem_bytes == 0 or mem_chars == 0:
+        return 'empty'
+    kib = mem_bytes / 1024.0
+    if mem_bytes > MEMORY_FILE_LIMIT:
+        return f'OVER 16 KiB ({kib:.1f} KiB -> {dossier_path})'
+    if mem_chars > MEMORY_AUTO_READ_CHARS:
+        return f'fits in 16 KiB ({kib:.1f} KiB; indexed -> {dossier_path})'
+    return f'fits in auto-read ({kib:.1f} KiB)'
+
+
+def format_compact_summary(report: dict, out_dir: Path) -> dict:
+    redactions = report.get('redactions', [])
+    by_kind: dict[str, int] = {}
+    for item in redactions:
+        kind = item.get('kind', 'unknown')
+        by_kind[kind] = by_kind.get(kind, 0) + int(item.get('count', 1))
+    bots_compact: list[dict] = []
+    for bot in report.get('bots', []):
+        active: list[str] = []
+        unverified: list[str] = []
+        skipped_stale: list[str] = []
+        for r in bot.get('routines', []):
+            rname = r.get('name', 'unnamed')
+            if r.get('skip_import'):
+                skipped_stale.append(rname)
+            elif r.get('requires_confirmation'):
+                unverified.append(rname)
+            else:
+                active.append(rname)
+        bots_compact.append({
+            'slug': bot['slug'],
+            'name': bot['name'],
+            'icon': bot.get('icon'),
+            'completeness': bot.get('completeness'),
+            'instructions_bytes': bot.get('instructions_bytes', 0),
+            'over_8kib': bool(bot.get('over_8kib')),
+            'memory_status': bot.get('memory_status', 'empty'),
+            'skills_count': len(bot.get('skills_found', [])),
+            'suggested_platform_skills': bot.get('suggested_platform_skills', []),
+            'routines_summary': {
+                'active': active,
+                'unverified': unverified,
+                'skipped_stale': skipped_stale,
+            },
+        })
+    shared = report.get('shared_memory')
+    connector_buckets = {k: len(v) for k, v in sorted(report.get('connectors', {}).items())}
+    summary = {
+        'format': report.get('format'),
+        'report_path': str(out_dir / 'report.json'),
+        'quarantined_files': report.get('quarantined_files', []),
+        'skipped_binary_or_scratch': report.get('skipped_binary_or_scratch', 0),
+        'redaction_files': len(redactions),
+        'redaction_total_matches': sum(by_kind.values()),
+        'redactions_by_kind': dict(sorted(by_kind.items())),
+        'shared_memory': {'bytes': shared['bytes'], 'status': shared.get('status', 'empty')} if shared else None,
+        'bots': bots_compact,
+        'egress_domains': report.get('egress_domains', []),
+        'connector_buckets': connector_buckets,
+        'app_issues_count': len(report.get('app_issues', [])),
+        'todos_count': len(report.get('todos', [])),
+    }
+    if 'conversations' in report:
+        summary['conversations'] = report['conversations']
+    return summary
+
+
+def install_context(staged_dir: Path, context_dir: Path) -> dict:
+    src_root = (staged_dir / 'context').resolve()
+    dest_root = context_dir.expanduser().resolve()
+    dest_root.mkdir(parents=True, exist_ok=True)
+    installed: list[dict] = []
+    if src_root.is_dir():
+        for src in sorted(src_root.rglob('memory.md')):
+            if src.is_symlink():
+                continue
+            resolved_src = src.resolve()
+            try:
+                rel = resolved_src.relative_to(src_root)
+            except ValueError:
+                continue
+            if rel.is_absolute() or '..' in rel.parts or len(rel.parts) != 2:
+                raise ValueError(f'Unsafe context path: {rel}')
+            dest = (dest_root / rel).resolve()
+            try:
+                dest.relative_to(dest_root)
+            except ValueError:
+                raise ValueError(f'Context path escapes destination: {rel}') from None
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            text = resolved_src.read_text(encoding='utf-8')
+            dest.write_text(text, encoding='utf-8')
+            raw_bytes = len(text.encode('utf-8'))
+            installed.append({
+                'slug': rel.parts[0],
+                'path': str(dest),
+                'bytes': raw_bytes,
+                'over_16kib': raw_bytes > MEMORY_FILE_LIMIT,
+            })
+
+    mem_root = (staged_dir / 'memory').resolve()
+    shared_index = None
+    shared_file = mem_root / 'shared-MEMORY.md'
+    if shared_file.is_file() and not shared_file.is_symlink():
+        stext = shared_file.read_text(encoding='utf-8')
+        sbytes = len(stext.encode('utf-8'))
+        shared_index = {
+            'path': str(shared_file),
+            'chars': len(stext),
+            'bytes': sbytes,
+            'over_16kib': sbytes > MEMORY_FILE_LIMIT,
+        }
+    bot_indexes: list[dict] = []
+    bots_mem_root = mem_root / 'bots'
+    if bots_mem_root.is_dir():
+        for idx_file in sorted(bots_mem_root.rglob('MEMORY.md')):
+            if idx_file.is_symlink():
+                continue
+            resolved_idx = idx_file.resolve()
+            try:
+                rel = resolved_idx.relative_to(bots_mem_root)
+            except ValueError:
+                continue
+            if len(rel.parts) != 2 or '..' in rel.parts:
+                continue
+            btext = resolved_idx.read_text(encoding='utf-8')
+            bbytes = len(btext.encode('utf-8'))
+            bot_indexes.append({
+                'slug': rel.parts[0],
+                'path': str(resolved_idx),
+                'chars': len(btext),
+                'bytes': bbytes,
+                'over_16kib': bbytes > MEMORY_FILE_LIMIT,
+            })
+    return {
+        'context_dir': str(dest_root),
+        'installed_dossiers': installed,
+        'shared_memory_index': shared_index,
+        'bot_memory_indexes': bot_indexes,
+    }
 
 
 def convert_skills(staged_dir: Path, dest_dir: Path) -> list[dict]:
@@ -581,14 +729,39 @@ def main(argv: list[str] | None = None) -> int:
     p_ins = sub.add_parser('inspect', help='Inspect and sanitize a Grok Bot export archive')
     p_ins.add_argument('archive', type=Path)
     p_ins.add_argument('--out', type=Path, required=True)
+    p_ins.add_argument('--full', action='store_true', help='Print the full report instead of the compact summary')
     p_sk = sub.add_parser('convert-skills', help='Wrap exported skill markdown into SKILL.md folders')
     p_sk.add_argument('staged', type=Path)
     p_sk.add_argument('dest', type=Path)
+    p_ctx = sub.add_parser('install-context', help='Copy staged memory dossiers into ~/context/<slug>/memory.md')
+    p_ctx.add_argument('staged', type=Path)
+    p_ctx.add_argument('dest', type=Path)
     args = parser.parse_args(argv)
     if args.cmd == 'inspect':
-        print(json.dumps(inspect_archive(args.archive, args.out), indent=2, sort_keys=True))
+        report = inspect_archive(args.archive, args.out)
+        if args.full:
+            print(json.dumps(report, indent=2, sort_keys=True))
+        else:
+            summary = format_compact_summary(report, args.out)
+            lines = ['{']
+            keys = sorted(summary)
+            for idx, key in enumerate(keys):
+                comma = ',' if idx + 1 < len(keys) else ''
+                val = summary[key]
+                if key == 'bots' and isinstance(val, list) and val:
+                    lines.append('  "bots": [')
+                    for b_idx, bot in enumerate(val):
+                        b_comma = ',' if b_idx + 1 < len(val) else ''
+                        lines.append(f'    {json.dumps(bot, sort_keys=True)}{b_comma}')
+                    lines.append(f'  ]{comma}')
+                else:
+                    lines.append(f'  {json.dumps(key)}: {json.dumps(val, sort_keys=True)}{comma}')
+            lines.append('}')
+            print('\n'.join(lines))
     elif args.cmd == 'convert-skills':
         print(json.dumps(convert_skills(args.staged, args.dest), indent=2, sort_keys=True))
+    elif args.cmd == 'install-context':
+        print(json.dumps(install_context(args.staged, args.dest), indent=2, sort_keys=True))
     return 0
 
 

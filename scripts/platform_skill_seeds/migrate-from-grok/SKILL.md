@@ -1,7 +1,7 @@
 ---
 name: migrate-from-grok
 description: "Migrate Grok Bot agents, memories, skills, routines, artifacts, and simple apps into Dezk from a workspace-wide export zip, single-bot zip, account JSON, or browser sign-in."
-version: 1.0.0
+version: 1.1.0
 author: Dezk
 license: MIT
 metadata:
@@ -68,17 +68,21 @@ python3 /run/workspace/home/grok-migration/migrate_grok.py convert-skills /run/w
 ```
 
 Report plainly before changing anything:
-- Every **quarantined** `.env`/unsafe file and every **redacted** secret count (never print secret values).
-- Each bot found, its **completeness** (`full` vs `partial` — tell the member which partial bots need a quick 1:1 delta export if they want full current memory).
+- Every **quarantined** `.env`/unsafe file and the **`redaction_total_matches`** count alongside **`redaction_files`** and **`redactions_by_kind`** (never print secret values or mix file counts with match counts).
+- Each bot found, its **completeness** (`full` vs `partial` — tell the member which partial bots need a quick 1:1 delta export if they want full current memory), and its exact **`memory_status`** string verbatim so oversized memories (`OVER 16 KiB`) are never described as under 16 KiB.
 - Every **suggested built-in platform skill** (`stock-quotes-news`, `inbox-triage`, `dashboard`, `build-and-share-app`, `diagrams`, `create-and-deliver-documents`, `agent-todo`, `web-research`, `analyze-local-files`, `markdown-documents`).
+
+Note: `inspect` prints a compact summary by default and writes the full details to `/run/workspace/home/grok-migration/staged/report.json`. Pass `--full` only when you need the complete JSON on stdout.
 
 ## Step 3: Propose new agents (one click each)
 
 Use `bot.propose_create` to emit a card under your reply for each bot the member confirms they want to create:
-- Keep instructions at or under **8,192 UTF-8 bytes** (move long procedures into `SKILL.md` skills).
+- Preserve substantive standing instructions from each bot's sanitized `agent.md` (up to **8,192 UTF-8 bytes**); omit only secrets or oversized reference tables that belong in `~/context/<slug>/memory.md`, rather than collapsing the role into a short blurb.
+- If a source bot name contains an obvious spelling typo, point it out in your summary and suggest the corrected spelling while keeping its `~/context/<slug>/memory.md` path mapped.
 - Pass a matching `icon` slug from the report when present.
 - Pass a one-sentence `reason`.
 - Do **not** call `bot.propose_create` until the member chooses which bots to import.
+- Emit a card for **every** confirmed bot in the same turn and compare the emitted card count against `bots` in the summary before finishing.
 - Tell the member to click **Create agent** on each card they want.
 - For updating the current agent's own instructions, use `bot.propose_instructions`.
 
@@ -88,9 +92,15 @@ Dezk enforces a **16 KiB** hard limit per memory file and auto-reads only the st
 - `USER.md`: first **1,400 chars**.
 - Shared `MEMORY.md` and per-agent `MEMORY.md`: first **2,200 chars**.
 
+Once the member confirms the import, run `install-context` in the **same turn** as proposing agents:
+
+```bash
+python3 /run/workspace/home/grok-migration/migrate_grok.py install-context /run/workspace/home/grok-migration/staged ~/context
+```
+
 When a migrated memory exceeds these limits (real Grok exports often reach 19 to 33 KiB):
-- Keep the **full dossier** at `~/context/<agent-slug>/memory.md` (and `~/context/shared/memory.md`).
-- Put the compact indexed summary produced by `migrate_grok.py` into `USER.md` / `MEMORY.md` with explicit file pointers.
+- Confirm `install-context` copied the **full dossier** into `~/context/<agent-slug>/memory.md` (and `~/context/shared/memory.md`).
+- Put the compact indexed summary from `staged/memory/shared-MEMORY.md` (and per-bot `staged/memory/bots/<slug>/MEMORY.md`) into `USER.md` / `MEMORY.md` with explicit file pointers.
 - Move open checklists (`todos` in `report.json`) into the `agent-todo` skill rather than memory.
 
 ## Step 5: Convert skills, pages, and simple apps
